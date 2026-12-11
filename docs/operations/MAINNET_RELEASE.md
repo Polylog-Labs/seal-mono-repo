@@ -72,6 +72,8 @@ The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Eth
 | `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
 | `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Fork verifier rebuilt from this key. Public L1 installation pending |
 
+Use `just test-release-prover` on the frozen commit to verify the five shipped prover files and their source manifest. The command uses the pinned single-threaded package to generate fresh transfer and consolidation proofs, checks the transfer’s batch slot with the native relayer admission checker, and verifies both proofs with the compiled Solidity verifiers. The browser rehearsal exercises the threaded package separately.
+
 ### Open formal-verification assumptions
 
 Formal verification does not gate launch. The release owner has yet to record a

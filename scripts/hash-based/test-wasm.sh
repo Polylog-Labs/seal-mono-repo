@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The browser prover under Node (docs/SPEC.md §7): build the WASM package (`make wasm`), make
+# The browser prover under Node (docs/SPEC.md §7): build the WASM package, or use --release
+# to verify the pinned bytes shipped in the wallet. Make
 # fresh notes with the CLI, prove a transfer (2 inputs, a private relayer fee note) and a
 # consolidation (3 notes + 5 dummies) with WASM from JSON witnesses, prove the transfer a second
 # time to check that masks and salts are fresh per call (docs/ZK.md §10), prove it as a batch slot
@@ -12,8 +13,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="${WASM_WORK:-$ROOT/.local/hash-based/test-wasm}"
-PKG="$ROOT/.local/hash-based/wasm/pkg"
+if [[ $# == 0 ]]; then
+  WORK="${WASM_WORK:-$ROOT/.local/hash-based/test-wasm}"
+  PKG="$ROOT/.local/hash-based/wasm/pkg"
+  "$ROOT/scripts/hash-based/wasm.sh"
+elif [[ $# == 1 && $1 == --release ]]; then
+  WORK="${WASM_WORK:-$ROOT/.local/hash-based/test-release-wasm}"
+  PKG="$ROOT/releases/prover/seal-wasm/pkg"
+  node --experimental-strip-types "$ROOT/scripts/build/release-stark-prover.ts" --check
+else
+  echo "usage: test-wasm.sh [--release]" >&2
+  exit 2
+fi
 # The proofs are checked by the verifiers only, so the ctx is arbitrary (not deployed).
 CHAIN_ID=31337
 POOL=0x00000000000000000000000000000000000e4001
@@ -22,7 +33,6 @@ EXPIRY=1800003600
 E18=000000000000000000
 
 rm -rf "$WORK" && mkdir -p "$WORK"
-"$ROOT/scripts/hash-based/wasm.sh"
 (cd "$ROOT/crates" && cargo build --release --locked -q -p seal-stark-cli)
 CLI="${CARGO_TARGET_DIR:-$ROOT/crates/target}/release/seal-stark"
 
