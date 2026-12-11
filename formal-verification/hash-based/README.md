@@ -110,14 +110,14 @@ The model assumes the following about the world outside the pool:
 |---|---|---|
 | 1 Authorization | `Goal_authorization` | stated |
 | 1 Refund delay | `Goal_refundDelay` | stated |
-| 1 Refund per payment | `Goal_refundPerPayment` | stated; its core `pendingNullifier_perLeaf` is **proved** (Q10) |
+| 1 Refund per payment | `Goal_refundPerPayment` | **proved** (`refundPerPayment`, Q10) |
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
 | 2 Single spending: leaves | `Goal_singleSpending` | stated |
 | 3 Conservation | `Goal_conservation` | stated |
 | 3 Idle backing | `Goal_backingIdle` | stated |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
-| 5 Exit: the note is unspent | `Goal_exitUnspent` | stated |
+| 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | stated |
 
 Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
@@ -135,6 +135,11 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   claim and refund may use different keys. The proof uses the observed hash blocks and
   excludes an empty opening in the earlier snapshot.
 * Two leaves of one pending commitment have two nullifiers (`pendingNullifier_perLeaf`, Q10).
+  In every reachable state, `nfInv_reachable` identifies the marked nullifiers exactly
+  with those of accepted proofs. Under witness extraction and collision resistance on
+  the observed blocks plus the two blocks of the candidate nullifier, a matching mark
+  must come from an enabled input consuming this index (`LiveNullifiers.lean`). That
+  excludes both a pending claim or refund at another index and any dummy input.
 * Listing is add-only (`registered_monotone`), and spent nullifiers stay spent
   (`spent_monotone`).
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
@@ -144,6 +149,12 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
 deposit 100, `commitRoot`, a private transfer of 60 with a dummy input, then a withdraw of the 60
 to address 3 against the uncommitted root. It is reachable, `Extracted` and `HashPremises`
 hold, and the only payment is 60 of token 5 to address 3.
+
+`Example.oneClaimed` instantiates both live-note results with no remaining assumptions.
+Two deposits of 100 shares have identical pending commitments. The recipient spends the
+first leaf into ordinary notes of 60 and 40 shares. Only index 0 is consumed. Its pending
+nullifier is marked, while the second payment and the ordinary 40-share change note have
+unmarked nullifiers.
 
 ## Circuit integrity and witness hiding
 
@@ -522,10 +533,8 @@ execution against the modeled root commitment, nullifier updates, and payout.
   times of leaves under the root.
 * Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
   `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
-* Prove `Goal_refundPerPayment` from `pendingNullifier_perLeaf`: a marked nullifier was
-  published by an accepted proof, whose witness opens the leaf at its index.
 * Prove `Goal_backingIdle`, an invariant over `pay`, `redeem`, `deposit` and `claim`. It needs a
   lemma that `pendingTotal` behaves under `filter`.
-* Prove `Goal_exitUnspent` and `Goal_exitLive` (construct the `commitRoot` and `transact` steps,
+* Prove `Goal_exitLive` (construct the `commitRoot` and `transact` steps,
   as `Example.run` does).
 * Prove that the frontier of `_insert` computes `rootOf`.

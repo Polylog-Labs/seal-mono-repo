@@ -8,7 +8,9 @@ import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame
 import SealPool.Proved
+import SealPool.LiveNullifiers
 import SealPool.Example
+import SealPool.LiveExample
 import SealPool.Soundness
 import SealPool.ShareCarries
 import SealPool.OpeningBinding
