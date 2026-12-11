@@ -444,7 +444,7 @@ impl Api {
         &self,
         client: &Client,
         work: Work,
-        scope: Option<(&str, Option<&[u8]>)>,
+        scope: Option<(&'static str, Option<&[u8]>)>,
     ) -> Option<Response> {
         self.charge_write(client, scope, || self.spend(work))
     }
@@ -458,7 +458,7 @@ impl Api {
     fn charge_write(
         &self,
         client: &Client,
-        scope: Option<(&str, Option<&[u8]>)>,
+        scope: Option<(&'static str, Option<&[u8]>)>,
         spend: impl FnOnce() -> bool,
     ) -> Option<Response> {
         let at = Instant::now();
@@ -466,15 +466,16 @@ impl Api {
         let budget = clients.entry(&client.identity, at);
         let key = scope.filter(|_| !client.onion).map(|(kind, subject)| {
             (
-                cooldown_identity(&client.identity, subject),
-                kind.to_owned(),
+                kind,
+                subject.map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes))),
             )
         });
-        let time = now();
         if let Some(key) = &key
-            && let Err(seconds) = cooling(&budget.cooldowns, key, time)
+            && let Some(until) = budget.cooldowns.get(key)
+            && *until > at
         {
-            return Some(cooldown(seconds));
+            let remaining = (*until - at).as_secs_f64().ceil() as u64;
+            return Some(cooldown(remaining));
         }
         let rate = if client.onion {
             ONION_REQUESTS_PER_MINUTE
@@ -493,10 +494,10 @@ impl Api {
         }
         budget.writes = Some(bucket);
         if let Some(key) = key {
+            budget.cooldowns.retain(|_, until| *until > at);
             budget
                 .cooldowns
-                .retain(|(_, kind), last| time.saturating_sub(*last) < cooldown_seconds(kind));
-            budget.cooldowns.insert(key, time);
+                .insert(key, at + Duration::from_secs(cooldown_seconds(key.0)));
         }
         None
     }
@@ -681,7 +682,7 @@ struct ClientBudgets {
     general: Bucket,
     status: Bucket,
     writes: Option<Bucket>,
-    cooldowns: BTreeMap<(Vec<u8>, String), u64>,
+    cooldowns: BTreeMap<(&'static str, Option<[u8; 32]>), Instant>,
 }
 
 /// Request, write and cooldown state share the same per-client eviction boundary.
@@ -714,6 +715,75 @@ impl RateLimit {
         };
         bucket.take(budget.per_minute(), at)
     }
+}
+
+/// Preview the shared budgets before allocating client history. Commit them only when
+/// the client's own budget admits the request. No lock spans an await.
+fn request_budget(
+    api: &Api,
+    client: &Client,
+    onion: bool,
+    book: bool,
+    budget: Budget,
+) -> Option<Response> {
+    let at = Instant::now();
+    let time = now();
+    let mut onion_budget = onion.then(|| api.onion.lock().expect("onion mutex"));
+    let mut next_onion = onion_budget.as_deref().copied();
+    if let Some(minute) = &mut next_onion
+        && let Some(seconds) = onion_retry_after(minute, time)
+    {
+        return Some(retry_response(
+            seconds,
+            "This relayer's onion service is busy. Retry shortly.",
+        ));
+    }
+    let mut prefix_budgets =
+        (!client.prefixes.is_empty()).then(|| api.prefixes.lock().expect("prefix budgets"));
+    let mut charged = Vec::with_capacity(client.prefixes.len());
+    if let Some(prefixes) = prefix_budgets.as_deref() {
+        for (key, factor) in &client.prefixes {
+            let limit = CLIENT_REQUESTS_PER_MINUTE * factor;
+            let mut slot = prefixes
+                .peek(key)
+                .copied()
+                .unwrap_or_else(|| Bucket::full(limit, at));
+            if let Err(seconds) = slot.take(limit, at) {
+                return Some(retry_response(seconds, "Try again later"));
+            }
+            charged.push((key, slot));
+        }
+    }
+    if !client.onion {
+        if book {
+            if let Some(seconds) = api
+                .book_reads
+                .lock()
+                .expect("book rate mutex")
+                .retry_after(client.identity.clone(), time)
+            {
+                super::metrics::METRICS.rate_limited("book");
+                return Some(retry_response(seconds, "Order book read limit exceeded."));
+            }
+        } else if let Err(seconds) =
+            api.clients
+                .lock()
+                .expect("rate mutex")
+                .take(&client.identity, budget, at)
+        {
+            super::metrics::METRICS.rate_limited(budget.label());
+            return Some(retry_response(seconds, "Try again later"));
+        }
+    }
+    if let Some(prefixes) = prefix_budgets.as_deref_mut() {
+        for (key, slot) in charged {
+            prefixes.put(key.clone(), slot);
+        }
+    }
+    if let (Some(stored), Some(next)) = (onion_budget.as_deref_mut(), next_onion) {
+        *stored = next;
+    }
+    None
 }
 
 fn onion_identity(api: &Api) -> Vec<u8> {
@@ -839,18 +909,6 @@ async fn guard_inner(
     let circuit = if onion { tor_circuit(peer) } else { None };
     // Onion clients share one identity unless the onion service names each one's circuit.
     let shared = onion && circuit.is_none();
-    // A full shared budget must not create any new per-circuit state. Charge it
-    // after the individual checks so rejected requests cannot crowd out other circuits.
-    if onion {
-        let budget = api.onion.lock().expect("onion mutex");
-        let t = now();
-        if budget.0 == t / 60 && budget.1 >= ONION_REQUESTS_PER_MINUTE {
-            return retry_response(
-                60 - t % 60,
-                "This relayer's onion service is busy. Retry shortly.",
-            );
-        }
-    }
     let (identity, prefixes) = match circuit {
         Some(circuit) => (circuit_identity(&api, circuit), Vec::new()),
         None if onion => (onion_identity(&api), Vec::new()),
@@ -859,58 +917,16 @@ async fn guard_inner(
             Err(_) => return fail(StatusCode::BAD_REQUEST, "Invalid client identity"),
         },
     };
-    let at = Instant::now();
-    {
-        let mut buckets = api.prefixes.lock().expect("prefix budgets");
-        for (key, factor) in &prefixes {
-            let limit = CLIENT_REQUESTS_PER_MINUTE * factor;
-            let bucket = buckets.get_or_insert_mut(key.clone(), || Bucket::full(limit, at));
-            if let Err(seconds) = bucket.take(limit, at) {
-                return retry_response(seconds, "Try again later");
-            }
-        }
-    }
-    request.extensions_mut().insert(Client {
+    let client = Client {
         identity: identity.clone(),
         prefixes,
         onion: shared,
-    });
-    // A client's own limits come first. A request its address or Tor circuit may not make never
-    // draws on the budget all Tor clients share, so one circuit cannot exhaust it for the rest.
-    if !shared {
-        if public_book {
-            if let Some(seconds) = api
-                .book_reads
-                .lock()
-                .expect("book rate mutex")
-                .retry_after(identity.clone(), now())
-            {
-                super::metrics::METRICS.rate_limited("book");
-                return retry_response(seconds, "Order book read limit exceeded.");
-            }
-        } else {
-            let budget = Budget::of(&request);
-            let taken =
-                api.clients
-                    .lock()
-                    .expect("rate mutex")
-                    .take(&identity, budget, Instant::now());
-            if let Err(seconds) = taken {
-                super::metrics::METRICS.rate_limited(budget.label());
-                return retry_response(seconds, "Try again later");
-            }
-        }
+    };
+    if let Some(response) = request_budget(&api, &client, onion, public_book, Budget::of(&request))
+    {
+        return response;
     }
-    if onion {
-        let busy = onion_retry_after(&mut api.onion.lock().expect("onion mutex"), now());
-        if let Some(seconds) = busy {
-            super::metrics::METRICS.rate_limited("onion");
-            return retry_response(
-                seconds,
-                "This relayer's onion service is busy. Retry shortly.",
-            );
-        }
-    }
+    request.extensions_mut().insert(client);
     let (_write, _permit) = if public_book || slot_free(&request) {
         (None, None)
     } else {
@@ -1050,7 +1066,7 @@ fn retry_response(seconds: impl std::fmt::Display, message: &str) -> Response {
     response
 }
 
-fn cooldown(seconds: i32) -> Response {
+fn cooldown(seconds: u64) -> Response {
     retry_response(
         seconds,
         "Intent service cooldown. Keep this proof and retry after the indicated delay.",
@@ -1070,40 +1086,6 @@ fn cooldown_seconds(kind: &str) -> u64 {
     } else {
         COOLDOWN_SECONDS
     }
-}
-
-/// The identity a cooldown is kept under: the client's own, or with `subject` the client's for
-/// that subject alone, such as one RFQ pair quote. 32 bytes either way, as the database expects.
-fn cooldown_identity(identity: &[u8], subject: Option<&[u8]>) -> Vec<u8> {
-    match subject {
-        None => identity.to_vec(),
-        Some(subject) => {
-            let mut hash = Sha256::new();
-            hash.update(b"seal.admission-subject:");
-            hash.update((identity.len() as u64).to_be_bytes());
-            hash.update(identity);
-            hash.update(subject);
-            hash.finalize().to_vec()
-        }
-    }
-}
-
-/// The in-memory cooldown: `Err` with the seconds left while `key` was admitted within its kind's
-/// cooldown (`cooldown_seconds`). Records
-/// nothing.
-fn cooling(
-    cooldowns: &BTreeMap<(Vec<u8>, String), u64>,
-    key: &(Vec<u8>, String),
-    time: u64,
-) -> Result<(), i32> {
-    let seconds = cooldown_seconds(&key.1);
-    if let Some(at) = cooldowns.get(key) {
-        let elapsed = time.saturating_sub(*at);
-        if elapsed < seconds {
-            return Err((seconds - elapsed) as i32);
-        }
-    }
-    Ok(())
 }
 
 async fn quote(
@@ -2052,56 +2034,127 @@ mod tests {
         }
     }
 
-    /// A pair is admitted under its quote: one client's submissions of two pairs, such as a
-    /// maker's for two takers, or a taker's fallback beside the maker's submission from the same
-    /// address, do not wait on each other. A repeat of one quote does, and other kinds and
-    /// clients keep their own cooldowns.
-    #[test]
-    fn rfq_pairs_cool_down_per_client_and_quote() {
-        let mut cooldowns = BTreeMap::new();
-        let client = vec![1u8; 32];
-        let key = |subject: Option<&[u8]>, kind: &str| {
-            let identity = cooldown_identity(&client, subject);
-            assert_eq!(identity.len(), 32);
-            (identity, kind.to_owned())
-        };
-        let time = 1_000_000;
-        let first = key(Some(b"quote-a"), "rfq-submit");
-        assert_eq!(cooling(&cooldowns, &first, time), Ok(()));
-        cooldowns.insert(first.clone(), time);
-        // Another quote from the same client is admitted at once.
-        let second = key(Some(b"quote-b"), "rfq-submit");
-        assert_ne!(first.0, second.0);
-        assert_eq!(cooling(&cooldowns, &second, time + 1), Ok(()));
-        // The same quote again waits out its cooldown, and is admitted after it.
-        assert_eq!(cooling(&cooldowns, &first, time + 4), Err(11));
-        assert_eq!(cooling(&cooldowns, &first, time + 15), Ok(()));
-        // Without a subject the client's own identity is kept, as for every other write.
-        assert_eq!(key(None, "submit").0, client);
-        cooldowns.insert(key(None, "submit"), time + 15);
-        assert_eq!(cooling(&cooldowns, &key(None, "quote"), time + 16), Ok(()));
-        assert_eq!(
-            cooling(&cooldowns, &key(None, "submit"), time + 16),
-            Err(14)
-        );
-        // A subject is bound to its client.
-        assert_ne!(cooldown_identity(&[2u8; 32], Some(b"quote-a")), first.0);
+    fn client(id: u8) -> Client {
+        Client {
+            identity: vec![id; 32],
+            prefixes: vec![],
+            onion: false,
+        }
     }
 
-    /// Two quotes back to back, as a withdrawal and its unwrap: the second waits two seconds at
-    /// most, while a write still waits fifteen.
-    #[test]
-    fn a_quote_cools_down_briefly_and_a_write_fully() {
-        let mut cooldowns = BTreeMap::new();
-        let quote = (vec![3u8; 32], "quote".to_owned());
-        let submit = (vec![3u8; 32], "submit".to_owned());
-        let time = 2_000_000;
-        cooldowns.insert(quote.clone(), time);
-        cooldowns.insert(submit.clone(), time);
-        assert_eq!(cooling(&cooldowns, &quote, time + 1), Err(1));
-        assert_eq!(cooling(&cooldowns, &quote, time + 2), Ok(()));
-        assert_eq!(cooling(&cooldowns, &submit, time + 2), Err(13));
-        assert_eq!(cooling(&cooldowns, &submit, time + 15), Ok(()));
+    fn stamp(sequence: u32) -> Work {
+        Work {
+            digest: Sha256::digest(sequence.to_be_bytes()).into(),
+            expiry: (now() / 300 + 2) * 300,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn validated_writes_preserve_work_until_their_own_cooldown_expires() {
+        let api = test_api(|_| {});
+        let first = client(1);
+        let second = client(2);
+        let pair = |subject: &'static [u8]| Some(("rfq-accept", Some(subject)));
+        assert!(
+            api.admit_write(&first, stamp(1), pair(b"quote-a"))
+                .is_none()
+        );
+        assert!(
+            api.admit_write(&first, stamp(2), pair(b"quote-b"))
+                .is_none()
+        );
+        assert!(
+            api.admit_write(&second, stamp(3), pair(b"quote-a"))
+                .is_none()
+        );
+        let held = api.admit_write(&first, stamp(4), pair(b"quote-a")).unwrap();
+        assert_eq!(held.headers()["retry-after"], "15");
+        assert!(
+            api.admit_write(&first, stamp(5), Some(("quote", None)))
+                .is_none()
+        );
+        let held = api
+            .admit_write(&first, stamp(6), Some(("quote", None)))
+            .unwrap();
+        assert_eq!(held.headers()["retry-after"], "2");
+        time::advance(Duration::from_secs(2)).await;
+        assert!(
+            api.admit_write(&first, stamp(6), Some(("quote", None)))
+                .is_none()
+        );
+        time::advance(Duration::from_secs(13)).await;
+        assert!(
+            api.admit_write(&first, stamp(4), pair(b"quote-a"))
+                .is_none()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stamp_budget_is_shared_across_write_routes_and_refills_without_spending_refused_work()
+    {
+        let api = test_api(|_| {});
+        let first = client(1);
+        let second = client(2);
+        for i in 0..CLIENT_WRITES_PER_MINUTE - 1 {
+            assert!(api.admit_write(&first, stamp(i), None).is_none());
+        }
+        assert!(api.admit_backup_attempt(&first).is_none());
+        let pending = stamp(100);
+        let limit = api.admit_write(&first, pending, None).unwrap();
+        assert_eq!(limit.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(limit.headers()["retry-after"], "1");
+        assert!(api.admit_write(&second, stamp(101), None).is_none());
+        time::advance(Duration::from_secs(1)).await;
+        assert!(api.admit_write(&first, pending, None).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn table_pressure_and_rejected_requests_preserve_another_clients_budgets() {
+        let api = test_api(|_| {});
+        let capacity = NonZeroUsize::new(4).unwrap();
+        *api.clients.lock().unwrap() = RateLimit::new(capacity.get());
+        *api.prefixes.lock().unwrap() = LruCache::new(capacity);
+        *api.book_reads.lock().unwrap() = BookReadLimit {
+            readers: LruCache::new(capacity),
+            blocked: LruCache::new(capacity),
+        };
+        for i in 0..40 {
+            let mut next = client(i);
+            next.prefixes = vec![(vec![i, 1], 16), (vec![i, 2], 64)];
+            assert!(request_budget(&api, &next, false, false, Budget::General).is_none());
+            assert!(request_budget(&api, &next, false, true, Budget::General).is_none());
+            assert!(
+                api.admit_write(&next, stamp(u32::from(i)), Some(("submit", None)))
+                    .is_none()
+            );
+            let mut book = api.book_reads.lock().unwrap();
+            book.readers.get_mut(&next.identity).unwrap().requests = BOOK_ABUSE_PER_MINUTE;
+            assert!(book.retry_after(next.identity, now()).is_some());
+        }
+        let mut busy = client(50);
+        busy.prefixes = vec![(vec![51], 16), (vec![52], 64)];
+        for _ in 0..CLIENT_REQUESTS_PER_MINUTE {
+            assert!(request_budget(&api, &busy, false, false, Budget::General).is_none());
+        }
+        let tokens = api.prefixes.lock().unwrap().peek(&vec![51]).unwrap().tokens;
+        assert_eq!(
+            request_budget(&api, &busy, false, false, Budget::General)
+                .unwrap()
+                .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            api.prefixes.lock().unwrap().peek(&vec![51]).unwrap().tokens,
+            tokens
+        );
+        let mut fresh = client(51);
+        fresh.prefixes = busy.prefixes;
+        assert!(request_budget(&api, &fresh, false, true, Budget::General).is_none());
+        assert!(request_budget(&api, &fresh, false, false, Budget::General).is_none());
+        assert!(
+            api.admit_write(&fresh, stamp(200), Some(("submit", None)))
+                .is_none()
+        );
     }
 
     /// A circuit's refused requests never draw on the budget every Tor client shares: one circuit

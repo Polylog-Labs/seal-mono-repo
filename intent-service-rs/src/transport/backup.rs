@@ -315,6 +315,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_backup_clients_get_capacity_after_quota_history_turns_over() {
+        let mut quota = CopyQuota {
+            day: 0,
+            stored: lru::LruCache::new(NonZeroUsize::new(8).unwrap()),
+        };
+        for i in 0..80 {
+            let client = Client {
+                identity: vec![i, 0],
+                prefixes: vec![(vec![i, 1], 16), (vec![i, 2], 64)],
+                onion: false,
+            };
+            assert!(quota.reserve(&client, 100));
+            assert!(quota.stored.len() <= 8);
+        }
+        let fresh = Client {
+            identity: vec![80, 0],
+            prefixes: vec![(vec![80, 1], 16), (vec![80, 2], 64)],
+            onion: false,
+        };
+        assert!(quota.reserve(&fresh, 100));
+        quota.release(&fresh, 100);
+        for key in [&fresh.identity, &fresh.prefixes[0].0, &fresh.prefixes[1].0] {
+            assert_eq!(quota.stored.peek(key), Some(&0));
+        }
+    }
+
+    #[test]
     fn a_client_stores_a_bounded_number_of_new_copies_a_day() {
         let mut quota = CopyQuota::default();
         let (one, two) = (vec![1; 32], vec![2; 32]);
