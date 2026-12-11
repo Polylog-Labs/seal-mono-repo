@@ -48,6 +48,10 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
   expect(health.ok()).toBe(true);
   const status = await health.json();
   expect(status.ok).toBe(true);
+  expect(source.release.sourceCommit).toMatch(/^[0-9a-f]{40}$/);
+  expect(status.commit).toMatch(/^[0-9a-f]{7,40}$/);
+  expect(source.release.sourceCommit.startsWith(status.commit)).toBe(true);
+  expect(status.version).toEqual(expect.stringMatching(/\S/));
   expect(Number(status.chainId)).toBe(1);
   expect(getAddress(status.pool)).toBe(pool);
   const infoResponse = await request.get(
