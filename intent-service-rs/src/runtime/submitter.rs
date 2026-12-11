@@ -57,7 +57,11 @@ pub async fn send(config: &Config, rpc: &Rpc, raw: &str) -> Result<Value> {
                 .private_rpc_url
                 .as_deref()
                 .unwrap_or("https://rpc.flashbots.net");
-            let private = Rpc::endpoint(url.into(), Duration::from_secs(5))?;
+            let private = Rpc::endpoint(
+                url.into(),
+                Duration::from_secs(5),
+                reqwest::redirect::Policy::none(),
+            )?;
             let hash = private
                 .request("eth_sendRawTransaction", json!([raw]))
                 .await?;
@@ -199,7 +203,12 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let rpc = Rpc::endpoint(url.clone(), Duration::from_secs(3)).unwrap();
+        let rpc = Rpc::endpoint(
+            url.clone(),
+            Duration::from_secs(3),
+            reqwest::redirect::Policy::none(),
+        )
+        .unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
         let mut config = support::config();
         config.chain_id = 1;
@@ -209,6 +218,46 @@ mod tests {
             seen.lock().unwrap().as_slice(),
             ["web3_clientVersion", "eth_sendRawTransaction"]
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn direct_private_submission_requires_the_original_endpoint_and_transaction_hash() {
+        use axum::response::Redirect;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let acknowledgements = Arc::new(AtomicUsize::new(0));
+        let calls = acknowledgements.clone();
+        let app = Router::new()
+            .route("/chain", post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["method"], "web3_clientVersion");
+                Json(json!({"jsonrpc":"2.0","id":body["id"],"result":"Geth/local-test"}))
+            }))
+            .route("/direct", post(move |Json(body): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(body["method"], "eth_sendRawTransaction");
+                    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":format!("{:#x}", keccak256([2u8]))}))
+                }
+            }))
+            .route("/moved", post(|| async { Redirect::temporary("/direct") }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let rpc = Rpc::at(format!("{url}/chain")).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut config = support::config();
+        config.chain_id = 1;
+        config.submitter.private_rpc_url = Some(format!("{url}/direct"));
+        assert_eq!(
+            send(&config, &rpc, "0x02").await.unwrap(),
+            format!("{:#x}", keccak256([2u8]))
+        );
+        assert!(send(&config, &rpc, "0x03").await.is_err());
+        assert_eq!(acknowledgements.load(Ordering::Relaxed), 2);
+        config.submitter.private_rpc_url = Some(format!("{url}/moved"));
+        assert!(send(&config, &rpc, "0x02").await.is_err());
+        assert_eq!(acknowledgements.load(Ordering::Relaxed), 2);
         server.abort();
     }
 

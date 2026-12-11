@@ -10,7 +10,7 @@ use alloy::{
     sol_types::SolCall,
 };
 use anyhow::{Result, ensure};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -555,11 +555,12 @@ impl Rpc {
             limiter,
             RPC_DEADLINE,
             reference_gas::Reference::configured(),
+            Policy::default(),
         )
     }
-    /// A client of a mainnet gas endpoint (`reference_gas`): its own modest rate limit, each
-    /// request and its retries within `deadline`.
-    pub fn endpoint(url: String, deadline: Duration) -> Result<Self> {
+    /// A single endpoint with its own rate limit and deadline. Signed private submissions
+    /// disable redirects so the request body stays with the configured operator.
+    pub fn endpoint(url: String, deadline: Duration, redirects: Policy) -> Result<Self> {
         let parsed = Url::parse(&url)?;
         ensure!(
             parsed.scheme() == "https"
@@ -572,6 +573,7 @@ impl Rpc {
             Limiter::new(2.0, 4.0),
             deadline,
             reference_gas::Reference::new(Vec::new()),
+            redirects,
         )
     }
     /// A client whose mainnet gas price comes from `mainnet`, for tests.
@@ -582,6 +584,7 @@ impl Rpc {
             Limiter::new(0.0, 1.0),
             RPC_DEADLINE,
             reference_gas::Reference::new(mainnet),
+            Policy::default(),
         )
     }
     fn build(
@@ -589,10 +592,14 @@ impl Rpc {
         limiter: Limiter,
         deadline: Duration,
         mainnet: reference_gas::Reference,
+        redirects: Policy,
     ) -> Result<Self> {
         Ok(Self {
             shared: Arc::new(Shared {
-                client: Client::builder().timeout(deadline).build()?,
+                client: Client::builder()
+                    .timeout(deadline)
+                    .redirect(redirects)
+                    .build()?,
                 url,
                 next: AtomicU64::new(1),
                 limiter,
@@ -1547,6 +1554,7 @@ mod tests {
             Limiter::new(1.0, 1.0),
             Duration::from_millis(20),
             reference_gas::Reference::new(Vec::new()),
+            Policy::default(),
         )
         .unwrap();
         rpc.shared.limiter.acquire(Priority::Foreground).await;
