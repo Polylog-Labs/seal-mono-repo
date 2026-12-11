@@ -1,4 +1,4 @@
-import SealPool.Proved
+import SealPool.Conservation
 import SealPool.Merkle
 
 /-!
@@ -137,7 +137,8 @@ theorem validPos : ValidPosition (dep H) 5 0 :=
 premise holding, and Bob paid. -/
 theorem run (hsh : InjOn H.shareLimbs (· < SHARE_BOUND)) :
     ∃ t s, Reachable (dep H) t s ∧ Extracted (dep H) s ∧ HashPremises (dep H) s ∧
-      s.payments = [⟨5, 3, 60, false⟩] ∧ s.totalShares 5 = 40 ∧ s.bal 5 = 40 := by
+      s.payments = [⟨5, 3, 60, false⟩] ∧ s.totalShares 5 = 40 ∧ s.bal 5 = 40 ∧
+      consumed s = [0, 1] := by
   have r1 : Reachable (dep H) 1 _ :=
     Reachable.step (env := env 1 1) (c := .registerPosition 5 0) Reachable.init (Nat.le_refl _)
       (Step.registerPosition rfl validPos rfl rfl)
@@ -168,7 +169,7 @@ theorem run (hsh : InjOn H.shareLimbs (· < SHARE_BOUND)) :
             exact payout_idle (by show modeOf 5 = 0; decide) (by show (60 : Nat) ≤ 100; decide)
               (by show tokenOf 5 ≠ 0; decide) (by show (60 : Nat) ≤ 100; decide)
               (by show (3 : Nat) ≠ 0; decide) (by show (60 : Nat) ≠ 0; decide)⟩)
-  refine ⟨_, _, r5, ?_, ⟨fun a b _ _ _ e => hinj a b e, fun pre asset shares _ _ => hz (cmBlock H pre asset shares), hsh⟩, rfl, rfl, rfl⟩
+  refine ⟨_, _, r5, ?_, ⟨fun a b _ _ _ e => hinj a b e, fun pre asset shares _ _ => hz (cmBlock H pre asset shares), hsh⟩, rfl, rfl, rfl, rfl⟩
   intro p hp
   change p ∈ [] ++ [Accepted.tx (st1 H) (w1 H) 4] ++ [Accepted.tx (st2 H) (w2 H) 5] at hp
   simp only [List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil,
@@ -223,9 +224,12 @@ example (cm pre : Term) (scope : Nat) :
 /-- **Non-vacuity**, with no hypothesis left: the run exists for the term hash. -/
 theorem nonvacuous :
     ∃ t s, Reachable (dep termHash) t s ∧ Extracted (dep termHash) s ∧
-      HashPremises (dep termHash) s ∧ s.payments = [⟨5, 3, 60, false⟩] :=
-  let ⟨t, s, h1, h2, h3, h4, _⟩ := run (H := termHash) termHash_injective termHash_ne_zero
-    (fun a b _ _ h => by simpa [termHash] using h)
-  ⟨t, s, h1, h2, h3, h4⟩
+      HashPremises (dep termHash) s ∧ s.payments = [⟨5, 3, 60, false⟩] ∧
+      consumed s = [0, 1] ∧ (consumed s).Nodup ∧ liveShares s 5 = 40 := by
+  obtain ⟨t, s, hr, ex, hash, paid, supply, _, spent⟩ :=
+    run (H := termHash) termHash_injective termHash_ne_zero
+      (fun a b _ _ h => by simpa [termHash] using h)
+  exact ⟨t, s, hr, ex, hash, paid, spent, singleSpending _ t s hr ex hash,
+    (conservation _ t s hr ex hash 5).symm.trans supply⟩
 
 end SealPool.Example
