@@ -50,7 +50,8 @@ const POOL = new Contract(
   seal.pool,
   [
     "function totalShares(uint256) view returns (uint256)",
-    "function nullifierCount() view returns (uint256)",
+    "function nullifierSpent(bytes32) view returns (bool)",
+    "event Transact(bytes32 indexed nf0,bytes32 indexed nf1,bytes32 cm0,bytes32 cm1,bytes32 cm2,uint256 firstIndex,bytes32 memoHash,bytes32 hint)",
     "function commitRoot() returns (bytes32)",
   ],
   rpc,
@@ -127,7 +128,20 @@ async function send(
     .click();
 }
 
-test("the production app on the hash-based pool: deposit, pay and collect, withdraw, reclaim, link, combine, convert, restore", async ({
+async function receiveAddress(page: Page) {
+  await nav(page, /^(Shielded transfers|Transfers)$/);
+  await page.getByRole("tab", { name: "Receive", exact: true }).click();
+  await page
+    .getByRole("button", { name: "My private address", exact: true })
+    .click();
+  const bobAddress = await page
+    .getByRole("textbox", { name: "Your private address", exact: true })
+    .inputValue();
+  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  return bobAddress;
+}
+
+test("the production app on the hash-based pool: deposit, pay and collect, withdraw, link, combine, convert, restore", async ({
   browser,
 }) => {
   const contexts: BrowserContext[] = [];
@@ -152,17 +166,7 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await expect(
       bob.page.getByRole("button", { name: "Refresh balances", exact: true }),
     ).toBeVisible({ timeout: 60_000 });
-    await nav(bob.page, /^(Shielded transfers|Transfers)$/);
-    await bob.page.getByRole("tab", { name: "Receive", exact: true }).click();
-    await bob.page
-      .getByRole("button", { name: "My private address", exact: true })
-      .click();
-    const bobAddress = await bob.page
-      .getByRole("textbox", { name: "Your private address", exact: true })
-      .inputValue();
-    await bob.page
-      .getByRole("button", { name: "Close dialog", exact: true })
-      .click();
+    const bobAddress = await receiveAddress(bob.page);
     // A SEAL address: `SEAL_` and its letters-only checksummed encoding.
     expect(bobAddress).toMatch(/^SEAL_[A-Za-z]+$/);
     await send(alice.page, "ETH", "0.25", bobAddress);
@@ -334,7 +338,34 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await refreshUntil(restored, /ETH/);
     await expect(balances(restored)).toContainText("USDC");
 
-    // 8. Reclaim a second payment after seven days. Run after all relayed actions.
+    expect(alice.problems, "Alice's browser").toEqual([]);
+    expect(bob.problems, "Bob's browser").toEqual([]);
+    expect(restoredProblems, "Restored account's browser").toEqual([]);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});
+
+test("a matured reclaim spends wallet gas when a connected relayer cannot quote", async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.SEAL_BEFORE_RECOVERY === "1",
+    "The database recovery drill stops after the first relayed actions.",
+  );
+  const alice = await person(browser);
+  try {
+    const bob = await person(browser);
+    let bobAddress: string;
+    try {
+      bobAddress = await receiveAddress(bob.page);
+    } finally {
+      // Closing the recipient prevents its wallet from collecting the test payment.
+      await bob.context.close();
+    }
+    await walletDeposit(alice.page, "ETH", "0.25", "idle");
+    await refreshUntil(alice.page, /ETH/);
+    const sent = alice.page.getByRole("region", { name: "Your transfers" });
     await send(alice.page, "ETH", "0.05", bobAddress);
     // Reclaimable, the default for a SEAL address: only it can be taken back.
     await confirmAndFinish(
@@ -350,21 +381,18 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await (
       await (POOL.connect(keeper) as Contract).getFunction("commitRoot")()
     ).wait();
-    // Seven days on, the fork's head is a week past the relayer's clock, and it quotes nothing
-    // for a head from the future (a real chain never shows it one). So the relayer is offline to
-    // every page before chain time moves: the reclaim goes from Alice's own wallet, which works
-    // without any relayer, and Bob's app plans no collection of the payment. Each page checks
-    // the relayer every 30 s; its next check finds it down.
-    const info = `${environment.relayerUrl.replace(/\/$/, "")}/relay/info`;
-    await Promise.all(
-      [alice.page, bob.page, restored].map(async (page) => {
-        await page.route(info, (route) => route.abort("connectionrefused"));
-        await page.waitForEvent("requestfailed", {
-          predicate: (request) => request.url() === info,
-          timeout: 60_000,
-        });
-      }),
-    );
+    // Keep Alice connected to the relayer. Only quote requests fail, so the reclaim
+    // review must switch to her wallet even though the service still advertises itself.
+    const relayUrl = environment.relayerUrl.replace(/\/$/, "");
+    let quoteAttempts = 0;
+    await alice.page.route(relayUrl + "/relay/quote", (route) => {
+      quoteAttempts++;
+      return route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Quote unavailable" }),
+      });
+    });
     const snapshot = await rpc.send("evm_snapshot", []);
     try {
       await rpc.send("evm_increaseTime", [7 * 24 * 3600 + 120]);
@@ -378,6 +406,14 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
         .getByRole("button", { name: "Reclaim", exact: true })
         .first()
         .click();
+      await expect(
+        alice.page
+          .getByRole("dialog", { name: "Review reclaim" })
+          .getByText("Paid in ETH by your wallet", { exact: true }),
+      ).toBeVisible({ timeout: 60000 });
+      expect(quoteAttempts).toBeGreaterThan(0);
+      const beforeRefund = await rpc.getBlockNumber();
+      const gasWallet = await rpc.getBalance(alice.wallet.address);
       await confirmAndFinish(
         alice.page,
         "Review reclaim",
@@ -385,14 +421,29 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
         /Payment taken back|Back in your balance/,
       );
       await closeReceipt(alice.page);
+      const spends = await POOL.queryFilter(
+        POOL.filters.Transact(),
+        beforeRefund + 1,
+      );
+      const receipts = await Promise.all(
+        spends.map((event) => event.getTransactionReceipt()),
+      );
+      const paid = receipts.find(
+        (receipt) => receipt.from === alice.wallet.address,
+      );
+      expect(paid?.status).toBe(1);
+      const spend = spends.find(
+        (event) => event.transactionHash === paid!.hash,
+      )!;
+      expect(await POOL.nullifierSpent(spend.topics[1])).toBe(true);
+      expect(await POOL.nullifierSpent(spend.topics[2])).toBe(true);
+      expect(await rpc.getBalance(alice.wallet.address)).toBeLessThan(
+        gasWallet,
+      );
     } finally {
       expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
     }
-
-    expect(alice.problems, "Alice's browser").toEqual([]);
-    expect(bob.problems, "Bob's browser").toEqual([]);
-    expect(restoredProblems, "Restored account's browser").toEqual([]);
   } finally {
-    for (const context of contexts) await context.close();
+    await alice.context.close();
   }
 });

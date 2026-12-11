@@ -1069,6 +1069,7 @@ export function PositionApp({
         newRoot?: boolean;
         /** Its immediate option, in English: "Claim now". */
         now?: string;
+        payWithWallet?: () => Promise<unknown>;
         execute: (relay: PositionActionRelay) => Promise<unknown>;
       };
     }
@@ -5804,7 +5805,7 @@ export function PositionApp({
       !batchable ||
       !shown.relayed ||
       !shown.execute ||
-      !batchRouteOffered(config)
+      (!batchRouteOffered(config) && !batchable.payWithWallet)
     )
       return shown;
     const [direct, gate] = await Promise.all([
@@ -5814,7 +5815,21 @@ export function PositionApp({
       batchGate("transfer", batchable.position, batchable.newRoot),
     ]);
     const directFee = direct?.fee?.shares;
-    if (directFee === undefined) return shown;
+    if (!direct || directFee === undefined) {
+      if (!batchable.payWithWallet) return shown;
+      spendNeedsGas(false);
+      return {
+        ...shown,
+        submissionMethod: "wallet",
+        relayed: false,
+        terms: [spendTerm(false)],
+        batchable: undefined,
+        execute: batchable.payWithWallet,
+      };
+    }
+    // The direct reclaim also uses the quote obtained during review.
+    if (batchable.payWithWallet)
+      shown = { ...shown, execute: () => batchable.execute(direct) };
     const position = positions.find((p) => p.id === batchable.position);
     const feeText = (shares: bigint) =>
       (position &&
@@ -5844,7 +5859,7 @@ export function PositionApp({
       },
     });
     if (!batched) return shown;
-    const direct_ = shown.execute;
+    const direct_ = shown.execute!;
     return {
       ...shown,
       settlement: batched.offer,
@@ -6107,6 +6122,7 @@ export function PositionApp({
         batchable: {
           now: en("Take back now"),
           position: position.id,
+          payWithWallet: async () => wallet.reclaim(await signer(), commitment),
           execute: async (relay) => {
             const sent = await wallet.reclaim(undefined, commitment, relay);
             return sent.batch
