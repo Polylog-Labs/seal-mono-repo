@@ -104,17 +104,23 @@ impl Reference {
         self.endpoints.get_or_init(|| {
             self.urls
                 .iter()
-                .filter_map(|url| match Rpc::endpoint(url.clone(), ENDPOINT_DEADLINE) {
-                    Ok(rpc) => Some(Endpoint {
-                        rpc,
-                        verified: AtomicBool::new(false),
-                    }),
-                    Err(_) => {
-                        crate::runtime::direct::log(
-                            "mainnet gas endpoint refused",
-                            json!({"host":host(url),"reason":"Not an https URL"}),
-                        );
-                        None
+                .filter_map(|url| {
+                    match Rpc::endpoint(
+                        url.clone(),
+                        ENDPOINT_DEADLINE,
+                        reqwest::redirect::Policy::default(),
+                    ) {
+                        Ok(rpc) => Some(Endpoint {
+                            rpc,
+                            verified: AtomicBool::new(false),
+                        }),
+                        Err(_) => {
+                            crate::runtime::direct::log(
+                                "mainnet gas endpoint refused",
+                                json!({"host":host(url),"reason":"Not an https URL"}),
+                            );
+                            None
+                        }
                     }
                 })
                 .collect()

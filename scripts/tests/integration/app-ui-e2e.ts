@@ -10,14 +10,32 @@ import { startForkEnvironment } from "../../lib/position-fork.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
 import { rehearseRpcFailover } from "./relayer-rpc-failover.ts";
 import { rehearseRelayerRestore } from "./relayer-restore.ts";
+import { rehearseBuilderFallback } from "./rfq-builder-fork.ts";
 
 const args = process.argv.slice(2);
 const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
+const builderFallback = args.includes("--builder-fallback");
 const playwrightArgs = args.filter(
-  (arg) => !["--serve", "--restore-db", "--failover-rpc"].includes(arg),
+  (arg) =>
+    ![
+      "--serve",
+      "--restore-db",
+      "--failover-rpc",
+      "--builder-fallback",
+    ].includes(arg),
 );
+if (builderFallback && (serve || restore || failover || playwrightArgs.length))
+  throw new Error(
+    "Run --builder-fallback alone to exercise the two-proof RFQ.",
+  );
+if (builderFallback)
+  playwrightArgs.push(
+    "rfq.spec.ts",
+    "--grep",
+    "the local maker quotes USDC for WETH",
+  );
 if (serve && (restore || failover))
   throw new Error("Recovery drills need a completed browser run.");
 const rpcFile = resolve(repositoryRoot, ".local/mainnet-rpc.env");
@@ -59,6 +77,10 @@ const environment = await startForkEnvironment(directory, {
   block,
 });
 const { config, service, stack } = environment;
+if (!stack.webUrl) {
+  await environment.stop();
+  throw new Error("The app integration test needs the wallet web server.");
+}
 const description = {
   url: stack.webUrl.replace(/\/$/, ""),
   rpcUrl: config.rpcUrl,
@@ -112,7 +134,9 @@ try {
       );
       child.on("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
     });
-  exitCode = await runBrowser(restore || failover);
+  exitCode = builderFallback
+    ? await rehearseBuilderFallback(environment, directory, runBrowser)
+    : await runBrowser(restore || failover);
   if ((restore || failover) && exitCode === 0) {
     if (restore) await rehearseRelayerRestore(service, directory);
     if (failover) await rehearseRpcFailover(service);

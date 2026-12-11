@@ -611,9 +611,7 @@ pub(crate) async fn recover_direct_with_policy(
     if !saved.quote.has_direct_window(head.timestamp)? {
         return Ok(json!({"state":"rejected","reason":"expired","hash":hash}));
     }
-    let result = rpc
-        .request("eth_sendRawTransaction", json!([saved.raw]))
-        .await;
+    let result = super::submitter::send(config, rpc, &saved.raw).await;
     let seen = match result {
         Ok(value) => value
             .as_str()

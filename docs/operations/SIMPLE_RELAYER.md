@@ -48,15 +48,24 @@ token in its other position. The proof's action hash binds the adapter, destinat
 precommitment. The relayer submits the conversion and is paid the quoted fee out of the redeemed
 asset before it is deposited in the destination position. Enable quoting with `actionGas.convert`.
 
-**Submitter.** Transactions go to the public mempool through `SEAL_RPC_URL`. A transaction over
-`submitter.bundleAboveBytes` (default 131,072 bytes, the most Geth and Reth keep in their pools)
-goes instead as an `eth_sendBundle` bundle to each HTTPS URL in `submitter.builders`, targeting
-the next `bundleBlocks` blocks (default 3), and to the mempool when no builder is listed. A
-transact is about 82 KB of calldata and a consolidation about 89 KB, so no relayed transaction
-needs a builder today, and none is configured by default:
+**Submitter.** On Ethereum, the executor sends direct spends to Flashbots Protect by default.
+Signed transactions over `submitter.bundleAboveBytes` (131,072 bytes by default) go to
+`https://relay.flashbots.net` as `eth_sendBundle`. A configured list of builders replaces that
+relay. All listed builders receive the signed transaction and its target blocks, so choose
+operators you trust with the calldata and timing. The solver has its own submission policy.
+Other chains use the chain RPC unless private submission or builders are configured.
+
+A two-proof RFQ can exceed the threshold. For each eligible block the executor can target up
+to `bundleBlocks` upcoming blocks (default 3). When a block passes without inclusion it checks
+the executor nonce, simulates the same signed settlement and retries through the builder set.
+The signed deadline bounds every request. Within two Ethereum slots of expiry the executor
+stops retrying and leaves an unused nonce to ordinary nonce repair. The maker checks the
+settlement event before treating a trade as filled. A failed bundle stays off the public mempool.
+
+An example override for a reviewed provider follows.
 
 ```json
-"submitter": { "builders": ["https://builder.example"], "bundleAboveBytes": 131072, "bundleBlocks": 3 }
+"submitter": { "privateRpcUrl": "https://private.example", "builders": ["https://builder.example"], "bundleAboveBytes": 131072, "bundleBlocks": 3 }
 ```
 
 **Roots.** A proof names a root that holds its notes. When the newest committed root

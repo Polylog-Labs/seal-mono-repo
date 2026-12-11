@@ -407,7 +407,10 @@ impl Instance {
             .values()
             .filter(|record| record.signed.is_some())
             .collect();
-        if signed.is_empty() && journal.data.nonce_repair.is_none() {
+        if signed.is_empty()
+            && journal.data.nonce_repair.is_none()
+            && journal.data.rfq_bundle.is_none()
+        {
             return Ok(Vec::new());
         }
         let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
@@ -1277,6 +1280,18 @@ async fn unfinalized(rpc: &Rpc, config: &Config, journal: &Journal) -> Result<Ve
                 "Signed transaction {} of request {id} is not shown to be final. Wait, then retry.",
                 record.hash.as_deref().unwrap_or("with no hash")
             ));
+        }
+    }
+    if let Some(bundle) = &journal.data.rfq_bundle {
+        use alloy::consensus::{Transaction, transaction::SignerRecoverable};
+        let tx = super::nonce::decode(&bundle.raw)?;
+        ensure!(
+            tx.recover_signer()? == config.executor && tx.chain_id() == Some(config.chain_id),
+            "Saved RFQ identity mismatch"
+        );
+        if !super::nonce::finalized_nonce(config, rpc, &rpc.head(config).await?, tx.nonce()).await?
+        {
+            found.push("RFQ bundle is not final. Wait, then retry.".to_owned());
         }
     }
     if let Some(repair) = &journal.data.nonce_repair {
