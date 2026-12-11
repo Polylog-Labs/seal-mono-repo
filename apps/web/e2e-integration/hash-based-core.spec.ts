@@ -355,7 +355,10 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
     const position = positionOf("USDC", "aave");
     const usdc = new Contract(
       position.token,
-      ["function balanceOf(address) view returns(uint256)"],
+      [
+        "function balanceOf(address) view returns(uint256)",
+        "event Transfer(address indexed from,address indexed to,uint256 value)",
+      ],
       rpc,
     );
     await walletDeposit(alice.page, "USDC", "500", "aave");
@@ -385,14 +388,25 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
         POOL.interface.parseLog(event)?.args.recipient === alice.wallet.address,
     );
     expect(payout).toBeDefined();
-    const { assets, fee } = POOL.interface.parseLog(payout!)!.args;
+    const { assets, fee, relayer } = POOL.interface.parseLog(payout!)!.args;
     expect(fee).toBeGreaterThan(0n);
+    expect(assets).toBeGreaterThan(fee);
     expect(BigInt(await usdc.balanceOf(alice.wallet.address)) - before).toBe(
       assets - fee,
     );
     const receipt = await payout!.getTransactionReceipt();
     expect(receipt.status).toBe(1);
-    expect(receipt.from).not.toBe(alice.wallet.address);
+    expect(receipt.from.toLowerCase()).toBe(environment.executor.toLowerCase());
+    const payments = await usdc.queryFilter(
+      usdc.filters.Transfer(seal.pool, relayer),
+      receipt.blockNumber,
+      receipt.blockNumber,
+    );
+    expect(
+      payments
+        .filter((event) => event.transactionHash === receipt.hash)
+        .map((event) => usdc.interface.parseLog(event)!.args.value),
+    ).toEqual([fee]);
   } finally {
     await alice.context.close();
   }

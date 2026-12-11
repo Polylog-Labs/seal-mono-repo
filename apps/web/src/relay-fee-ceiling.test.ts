@@ -11,7 +11,11 @@ import type { Config } from "./types";
 
 vi.mock("./rpc", () => ({
   accountRpc: vi.fn(),
-  latestBlock: async () => ({ number: 33, timestamp: 1000, baseFeePerGas: 8n }),
+  latestBlock: async () => ({
+    number: 33,
+    timestamp: 100_000,
+    baseFeePerGas: 8n,
+  }),
 }));
 const id = "0x" + "0".repeat(64);
 const pool = "0x" + "1".repeat(40);
@@ -138,6 +142,53 @@ it("rounds a token ceiling in smallest units and rejects a missing price", () =>
   expect(feeTokenCeiling(10n ** 15n, 6, 2000n, 1n)).toBe(2_000_000n);
   expect(feeTokenCeiling(1n, 6, 2000n, 1n)).toBe(1n);
   expect(() => feeTokenCeiling(1n, 6, 2000n, 0n)).toThrow();
+});
+
+it("requires a fresh round for both sides of a USDC withdrawal quote", async () => {
+  const ethFeed = "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419";
+  const token = "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  const position = {
+    id: "0x" + token.slice(2).padStart(64, "0"),
+    symbol: "USDC",
+    token,
+    mode: "idle" as const,
+    decimals: 6,
+  };
+  const usdc = {
+    ...config,
+    sealPool: { ...config.sealPool!, positions: [position] },
+  };
+  const iface = new Interface([
+    "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)",
+  ]);
+  let ethAge = 3960;
+  let usdcAge = 91_080;
+  const call = async (tx: { to: string; blockTag: number }) => {
+    expect(tx.blockTag).toBe(33);
+    const native = tx.to.toLowerCase() === ethFeed;
+    const updated = 100_000 - (native ? ethAge : usdcAge);
+    return iface.encodeFunctionResult("latestRoundData", [
+      7n,
+      (native ? 2000n : 1n) * 10n ** 8n,
+      updated,
+      updated,
+      7n,
+    ]);
+  };
+  vi.mocked(accountRpc).mockReturnValue({
+    call,
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  await checkMainnetFee(usdc, "withdraw", position.id, 1n);
+  ethAge++;
+  await expect(
+    checkMainnetFee(usdc, "withdraw", position.id, 1n),
+  ).rejects.toThrow(/fresh/);
+  ethAge = 0;
+  usdcAge++;
+  await expect(
+    checkMainnetFee(usdc, "withdraw", position.id, 1n),
+  ).rejects.toThrow(/fresh/);
 });
 
 it("requires a disclosed mainnet maker charge and checks its upper bound", async () => {
