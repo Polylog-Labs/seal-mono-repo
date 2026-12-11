@@ -153,7 +153,7 @@ export function SettlementPicker({
           onChange={() => pick(false)}
         />
         <span>
-          <strong>{t("Send now")}</strong>
+          <strong>{say(offer.now ?? en("Send now"))}</strong>
           <small>
             {say(en`${offer.direct.fee} fee · settles in about a minute`)}
           </small>
@@ -273,7 +273,9 @@ export function SettlementPicker({
           <strong>
             {advice.pick === "batch"
               ? t("Recommended: Batched")
-              : t("Recommended: Send now")}
+              : t("Recommended: {action}", {
+                  action: say(offer.now ?? en("Send now")),
+                })}
           </strong>{" "}
           {advice.text.map((sentence) => say(sentence)).join(" ")}
         </p>

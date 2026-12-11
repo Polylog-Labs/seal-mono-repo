@@ -1042,6 +1042,8 @@ export function PositionApp({
       batchable?: {
         position: string;
         newRoot?: boolean;
+        /** Its immediate option, in English: "Claim now". */
+        now?: string;
         execute: (relay: PositionActionRelay) => Promise<unknown>;
       };
     }
@@ -3634,6 +3636,7 @@ export function PositionApp({
           // Each batch slot pays its own fee out of the payout: what arrives follows it.
           const withdrawSettlement = await batchOffer({
             gate,
+            now: en("Withdraw now"),
             direct: {
               fee: relayTerm.value,
               units: fee,
@@ -5272,8 +5275,11 @@ export function PositionApp({
     gate,
     direct,
     slot,
+    now,
   }: {
     gate: BatchGate | undefined;
+    /** The immediate option, in English, named for the action: "Withdraw now". */
+    now?: string;
     direct: { fee: string; units: bigint; review: ChoiceReview };
     slot: (
       relay: PositionActionRelay,
@@ -5306,6 +5312,7 @@ export function PositionApp({
     let picked: BatchQuoteView | undefined;
     const offer: SettlementOffer = {
       direct: { fee: direct.fee, review: direct.review },
+      now,
       tiers: gate.route.tiers,
       windows: gate.route.windows,
       defaultTier: gate.route.defaultTier,
@@ -5554,6 +5561,7 @@ export function PositionApp({
       shares.toString();
     const batched = await batchOffer({
       gate,
+      now: batchable.now,
       direct: {
         fee: feeText(directFee),
         units: directFee,
@@ -5831,6 +5839,7 @@ export function PositionApp({
           return wallet.reclaim(await spendSigner(relay), commitment, relay);
         },
         batchable: {
+          now: en("Take back now"),
           position: position.id,
           execute: async (relay) => {
             const sent = await wallet.reclaim(undefined, commitment, relay);
@@ -5980,6 +5989,7 @@ export function PositionApp({
           await claimLink(relay, await spendSigner(relay));
         },
         batchable: {
+          now: en("Claim now"),
           position: positionOf(asset) ?? file.position,
           execute: async (relay) => {
             await wallet.importPayment(file);
@@ -6242,6 +6252,7 @@ export function PositionApp({
         collect && shown && transferFee !== undefined && feeText(transferFee)
           ? await batchOffer({
               gate: batchClaim,
+              now: en("Collect now"),
               direct: {
                 fee: shown,
                 units: transferFee,

@@ -131,7 +131,7 @@ describe("the review's recommendation", () => {
       why: "quiet",
       text: [
         "No one else is waiting.",
-        "A batch may not form in time; sending now costs 0.40 USDC.",
+        "A batch may not form in time; settling now costs 0.40 USDC.",
       ],
     });
     expect(advise(queue({ queued: 1 }))?.text[0]).toBe(
@@ -154,7 +154,7 @@ describe("the review's recommendation", () => {
       text: [
         "No one else is waiting.",
         "Gas is 30% above its 30-day median, so waiting may find a cheaper batch.",
-        "A batch may not form in time; sending now costs 0.40 USDC.",
+        "A batch may not form in time; settling now costs 0.40 USDC.",
       ],
     });
     // A likely batch is still recommended when gas is high.

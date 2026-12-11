@@ -99,7 +99,7 @@ export function batchAdvice({
       ? en("Only 1 other is waiting.")
       : en`Only ${queue.queued} others are waiting.`
     : en("No one else is waiting.");
-  const sendNow = en`A batch may not form in time; sending now costs ${directFee}.`;
+  const sendNow = en`A batch may not form in time; settling now costs ${directFee}.`;
   const high = gasAboveMedian(state.gas);
   if (high !== undefined)
     return {

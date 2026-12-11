@@ -108,6 +108,8 @@ export function savingPercent(direct: bigint, batch: bigint) {
  */
 export interface SettlementOffer {
   direct: { fee: string; review: ChoiceReview };
+  /** The immediate option, in English, named for the action: "Claim now"; "Send now" if absent. */
+  now?: string;
   /** The relayer's tiers and waits (`/relay/info`), and the waits this action may take. */
   tiers: readonly BatchTier[];
   windows: readonly BatchWindow[];
