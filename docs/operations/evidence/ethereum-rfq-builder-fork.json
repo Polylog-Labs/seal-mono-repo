@@ -1,0 +1,25 @@
+{
+  "network": "Anvil",
+  "chainId": 31337,
+  "forkBlock": 26610259,
+  "forkHash": "0x0b8b2f026337318d04c9841d4f23a0f0d15746e2667e96c52d9442c9d71bb88c",
+  "adapter": "0x1964f5A7d583130075098Fb2BcD0a6f8597d8db5",
+  "executor": "0xc479c6830f32F793C788cE6b8c83a4CBBCaCFcc7",
+  "hash": "0x83a7e25f24d042ecb39893ed897aad7f8d49c29ea8f4cad5db7c42b511bc0057",
+  "calldataBytes": 164740,
+  "signedBytes": 164857,
+  "firstTarget": 26610374,
+  "included": 26610375,
+  "latencyMs": 11156,
+  "primaryTargets": [
+    26610374,
+    26610375
+  ],
+  "backupTargets": [
+    26610374,
+    26610375
+  ],
+  "signedDeadline": 1797032216,
+  "blockTimestamp": 1797032042,
+  "gas": 10035827
+}
