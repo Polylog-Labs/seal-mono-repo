@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -21,7 +21,7 @@ assert.ok(
 );
 if (process.env.VERCEL_ENV === "production") {
   for (const key of Object.keys(process.env)) {
-    if (key.startsWith("VITE_") || key === "SEAL_TESTNET_RUN") {
+    if (key.startsWith("VITE_") || key.startsWith("SEAL_")) {
       throw new Error(
         `Hosted deployment inputs must come from the repository: ${key}`,
       );
@@ -36,6 +36,10 @@ if (process.env.VERCEL_ENV === "production" && target !== "testnet") {
 assert.ok(
   !process.env.VITE_CONFIG_URL || process.env.VITE_CONFIG_URL === configUrl,
 );
+const production = process.env.VERCEL_ENV === "production";
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+if (production) git("diff", "--quiet", "HEAD", "--", ".");
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {
@@ -119,4 +123,51 @@ if (target === "testnet") {
       "Vercel must confine every wallet worker",
     );
   }
+}
+
+// Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
+if (target === "testnet") {
+  const inputs = [
+    "config/npm/package-lock.json",
+    "config/node-version",
+    "apps/web/vercel.json",
+    "releases/prover/seal-wasm/manifest.json",
+    "config/sepolia/testnet-config.json",
+    "config/sepolia/relayer-pins.json",
+    "config/sepolia/deployment-receipts.json",
+  ];
+  const hashes = Object.fromEntries(
+    await Promise.all(
+      inputs.map(async (file) => [
+        file,
+        createHash("sha256")
+          .update(await readFile(resolve(root, file)))
+          .digest("hex"),
+      ]),
+    ),
+  );
+  const inputManifest = {
+    version: 1,
+    target,
+    configUrl,
+    commit: git("rev-parse", "HEAD"),
+    sourceTree: git("rev-parse", "HEAD^{tree}"),
+    sourceModified:
+      git("status", "--porcelain", "--untracked-files=no").length > 0,
+    node: process.version,
+    npm: execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(),
+    platform: process.platform,
+    architecture: process.arch,
+    files: hashes,
+  };
+  if (production)
+    assert.equal(
+      inputManifest.sourceModified,
+      false,
+      "The production build changed tracked inputs",
+    );
+  await writeFile(
+    resolve(output, ".well-known/seal-build-inputs.json"),
+    JSON.stringify(inputManifest, null, 2) + "\n",
+  );
 }
