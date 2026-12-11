@@ -4,6 +4,7 @@ import { IntentServiceRequestError } from "./relay-queue";
 import { contractErrorText } from "./contract-errors";
 import { WalletForkMismatchError } from "./rpc";
 import { ProofOutOfMemory, ProofWorkerUnavailable } from "./stark-prover";
+import { sealErrorText } from "./seal-errors";
 
 /** Ethers can wrap RPC outages as CALL_EXCEPTION with empty revert data. */
 function rpcFailureText(error: unknown): string | undefined {
@@ -120,6 +121,8 @@ export function errorText(error: unknown): string {
   if (error instanceof WalletForkMismatchError) return error.message;
   if (error instanceof ProofWorkerUnavailable) return error.message;
   if (error instanceof ProofOutOfMemory) return error.message;
+  const sealText = sealErrorText(error);
+  if (sealText) return sealText;
   const e = (error || {}) as {
     reason?: string;
     message?: string;

@@ -131,9 +131,14 @@ describe("maker choice", () => {
 
 describe("formats", () => {
   it("formats amounts and countdowns for one line", () => {
-    expect(routeAmount(10n ** 18n, 18)).toBe("1");
-    expect(routeAmount(3_500_123_456n, 6)).toBe("3,500.123456");
-    expect(routeAmount(312_500_000_000_000n, 18)).toBe("0.000312");
+    expect(routeAmount(10n ** 18n, 18, "WETH", "nearest")).toBe("1");
+    expect(routeAmount(3_500_123_456n, 6, "XAUT", "nearest")).toBe(
+      "3,500.123456",
+    );
+    expect(routeAmount(3_500_123_456n, 6, "USDC", "nearest")).toBe("3,500.123");
+    expect(routeAmount(312_500_000_000_000n, 18, "WETH", "nearest")).toBe(
+      "0.000313",
+    );
     expect(countdown(65)).toBe("1:05");
     expect(countdown(9.7)).toBe("0:09");
     expect(countdown(-3)).toBe("0:00");

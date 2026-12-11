@@ -13,122 +13,22 @@
  *
  * Every page must stay free of uncaught exceptions and unexpected relayer responses.
  */
+import { expect, test, type BrowserContext } from "@playwright/test";
+import { closeReceipt, confirmAndFinish, walletDeposit } from "./fixtures/app";
 import {
-  expect,
-  test,
-  type Browser,
-  type BrowserContext,
-  type Page,
-} from "@playwright/test";
-import { Interface } from "ethers";
-import { createAccount } from "../e2e/fixtures/account-setup";
-import { chainWallet } from "./fixtures/chain-wallet";
-import {
-  closeReceipt,
-  confirmAndFinish,
-  dock,
-  walletDeposit,
-  watchProblems,
-} from "./fixtures/app";
-import { config, environment, fundedWallet, rpc } from "./fixtures/environment";
-
-const seal = config.sealPool as { pool: string; batchSettlement?: string };
-const relayer: string = environment.relayerUrl;
-
-async function person(browser: Browser) {
-  const wallet = await fundedWallet({}, "20");
-  const context = await browser.newContext();
-  await chainWallet(context, wallet);
-  const page = await context.newPage();
-  const problems = watchProblems(page);
-  await page.goto("/");
-  await createAccount(page);
-  await page.getByRole("button", { name: "Connect wallet" }).first().click();
-  await expect(
-    page.getByRole("button", {
-      name: new RegExp(`Test wallet · ${wallet.address.slice(0, 6)}`),
-    }),
-  ).toBeVisible();
-  return { wallet, context, page, problems };
-}
-
-const nav = (page: Page, name: string | RegExp) =>
-  page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name, exact: typeof name === "string" })
-    .click();
-const balances = (page: Page) =>
-  page.getByRole("region", { name: "Asset balances" });
-const waiting = (page: Page) => page.locator("ul.activity-batch-waits > li");
-/** A payment to a SEAL address: reclaimable unless the sender picks Direct. */
-const REVIEW = /^Review (direct|reclaimable) payment$/;
-
-/** The Send panel on idle ETH, filled for `recipient` as `kind`, then its review opened. */
-async function send(
-  page: Page,
-  amount: string,
-  recipient: string,
-  kind: "Direct" | "Reclaimable",
-) {
-  await nav(page, /^(Shielded transfers|Transfers)$/);
-  const card = page.getByRole("region", { name: "Private account actions" });
-  await expect(card).toBeVisible();
-  const chosen = card.getByRole("button", { name: "Transfer asset" });
-  if (!(await chosen.innerText()).includes("ETH")) {
-    await chosen.click();
-    await page
-      .getByRole("option", { name: /^ETH\b/ })
-      .first()
-      .click();
-  }
-  const sources = card.getByRole("group", { name: "Send from" });
-  if (await sources.isVisible())
-    await sources.getByRole("button", { name: /^Idle/ }).click();
-  await card.getByRole("textbox", { name: /^Amount/ }).fill(amount);
-  await card.getByRole("button", { name: "To an address" }).click();
-  await card.getByRole("textbox", { name: "To", exact: true }).fill(recipient);
-  await card
-    .getByRole("group", { name: "How it arrives" })
-    .getByRole("radio", { name: new RegExp(`^${kind}`) })
-    .check();
-  await card.getByRole("button", { name: "Review transfer" }).click();
-}
-
-/** In the open review: Batched, Group (4), and the shortest wait. */
-async function pickGroupBatch(page: Page) {
-  const review = dock(page).getByRole("dialog", { name: REVIEW });
-  const choice = review.getByRole("group", { name: "When it settles" });
-  await expect(choice).toBeVisible({ timeout: 120_000 });
-  await expect(choice).toContainText(/settles in about a minute/);
-  await choice.getByRole("radio", { name: /^Batched/ }).check();
-  const tiers = choice.getByRole("radiogroup", {
-    name: "Cheaper if you can wait",
-  });
-  const group = tiers.locator('[data-tier="4"]');
-  // Every tier's fee comes from one batch answer; Group saves a little over sending now.
-  await expect(group).toContainText(/saves \d+%/, { timeout: 60_000 });
-  await expect(tiers.locator('[data-tier="16"]')).toContainText("Cheapest");
-  await group.getByRole("radio").check();
-  await choice
-    .getByRole("radiogroup", { name: "How long it may wait" })
-    .getByRole("radio", { name: "1 h" })
-    .check();
-  await expect(review).toContainText("Within 1 hour, in a batch");
-}
-
-/** Bob's private address, from his Receive tab. */
-async function addressOf(page: Page) {
-  await nav(page, /^(Shielded transfers|Transfers)$/);
-  await page.getByRole("tab", { name: "Receive", exact: true }).click();
-  await page
-    .getByRole("button", { name: "My private address", exact: true })
-    .click();
-  const address = await page
-    .getByRole("textbox", { name: "Your private address", exact: true })
-    .inputValue();
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
-  return address;
-}
+  addressOf,
+  balances,
+  nav,
+  person,
+  pickGroupBatch,
+  poolBatches,
+  REVIEW,
+  relayer,
+  seal,
+  send,
+  waiting,
+} from "./fixtures/batch";
+import { rpc } from "./fixtures/environment";
 
 test("four batched payments from one person settle together in one batch", async ({
   browser,
@@ -149,6 +49,7 @@ test("four batched payments from one person settle together in one batch", async
 
     // 2–3. Four batched payments; each waits for the others.
     // Direct and reclaimable payments both batch, in the same batch.
+    const from = await rpc.getBlockNumber();
     const amounts = ["0.11", "0.12", "0.13", "0.14"];
     for (const [i, amount] of amounts.entries()) {
       await send(
@@ -197,18 +98,9 @@ test("four batched payments from one person settle together in one batch", async
     // relayer's batch signer sent to BatchSettlement.
     const signer = (await (await fetch(`${relayer}/relay/info`)).json()).batch
       .signer as string;
-    const submitted = new Interface([
-      "event BatchSubmitted(bytes32 indexed digest, uint256 settled, uint256 skipped)",
-    ]);
-    const latest = await rpc.getBlockNumber();
-    const batches = await rpc.getLogs({
-      address: seal.pool,
-      topics: [submitted.getEvent("BatchSubmitted")!.topicHash],
-      fromBlock: latest - 300,
-      toBlock: latest,
-    });
+    const batches = await poolBatches(from);
     expect(batches).toHaveLength(1);
-    expect(submitted.parseLog(batches[0])!.args.settled).toBe(4n);
+    expect(batches[0].settled).toBe(4);
     const settle = (await rpc.getTransaction(batches[0].transactionHash))!;
     expect(settle.from.toLowerCase()).toBe(signer.toLowerCase());
     expect(settle.to!.toLowerCase()).toBe(seal.batchSettlement!.toLowerCase());

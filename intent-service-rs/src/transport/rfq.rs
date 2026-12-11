@@ -108,6 +108,13 @@ pub(crate) async fn quote(
     let Some(desk) = api.rfq.get() else {
         return unavailable();
     };
+    let Ok(request) = wire::parse::<QuoteRequest>(&body, MAX_QUOTE_BODY) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Invalid quote request.",
+        );
+    };
     // A quote holds the maker's notes, so it costs work; its cooldown is a quote's, apart from
     // the relayer's own quotes.
     if let Err(response) = admission_of(
@@ -123,13 +130,6 @@ pub(crate) async fn quote(
     {
         return response;
     }
-    let Ok(request) = wire::parse::<QuoteRequest>(&body, MAX_QUOTE_BODY) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "Invalid quote request.",
-        );
-    };
     match desk.quote(request).await {
         Ok(quote) => {
             log(

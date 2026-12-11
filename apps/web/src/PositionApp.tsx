@@ -319,6 +319,7 @@ import type { PoolPosition } from "./types";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
+  pickInputs,
   relayOperation as relayOperationOf,
   type BatchSlotQueued,
   type BatchTier,
@@ -358,9 +359,12 @@ import {
   savingPercent,
   sendNowReview,
   sentNowResult,
+  SEVERAL_HINT,
+  slotHold,
   slotWindows,
   isPendingBatchWait,
   type BatchQuoteView,
+  type HoldingSpend,
   type BatchSlotLabel,
   type ChoiceReview,
   type SettlementOffer,
@@ -387,6 +391,7 @@ import { rememberWithdrawDestination } from "./withdraw-destinations";
 import { exitWarnings, WITHDRAWAL_HISTORY_NOTICE } from "./exit-linkage";
 // Share/asset previews from public totals: no user amount ever goes to the node.
 import {
+  convertToAssets,
   poolPreviewRedeem,
   previewDeposit,
   previewRedeem,
@@ -467,7 +472,12 @@ import {
 } from "./order-resume";
 import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
-import { freeFunds, positionFunds, sendFrom } from "./position-funds";
+import {
+  freeFunds,
+  positionFunds,
+  sendFrom,
+  type InFlightHold,
+} from "./position-funds";
 import {
   forgetWallet,
   rememberWallet,
@@ -538,6 +548,12 @@ type Operation = keyof typeof actionCopy;
  * slot count, one kept for the account's own state. The app holds the hash-based pool to it too.
  */
 const ORDER_SLOTS = 32;
+const WITHDRAWAL_PUBLIC = en(
+  "The withdrawal address and amount are public onchain.",
+);
+const LINK_NOTE = en(
+  "Anyone with the link can claim it. You can cancel it until then, and SEAL won’t claim it after it expires. Unclaimed after 7 days, you can also reclaim it.",
+);
 const shareRateOf = (
   p: PoolPosition,
   read: ShareRate | undefined,
@@ -557,17 +573,23 @@ const LIMIT_NEEDS_WALLET = en(
   "Connect a wallet to place a limit order with funds that just arrived, or place it in a few minutes.",
 );
 /** A wallet's spendable shares of `position`, as last synced. */
-const spendableShares = (wallet: PositionWallet, position: string) =>
-  wallet.spendable
+/** What actions in flight spend beyond their change: shown on the Overview as pending. */
+const leavingOf = (hold: InFlightHold | undefined) =>
+  hold && hold.assets > hold.change ? hold.assets - hold.change : 0n;
+/** The shares of a position a new action may spend now: no open order holds them, and no action
+ * in flight spends them. */
+const freeShares = (wallet: PositionWallet, position: string) =>
+  wallet.collectable
     .filter((n) => n.note.asset === BigInt(position))
     .reduce((sum, n) => sum + n.note.value, 0n);
 /** How long a market order's price takes to fall from the quote to the minimum. */
 const MARKET_AUCTION_SECONDS = 60n;
 const MARKET_ORDER_LIFETIME_SECONDS = 300;
-/** A quiet sync this often while the page is in view, so delivered payments and changes made on
- * another device appear without a click. Sync reads the pool's public logs, the same for everyone,
- * so it tells the node nothing about the account. */
-const BACKGROUND_SYNC_MS = 60_000;
+/** A quiet sync this often while the page is in view (about a block), so a payment someone sends
+ * appears in Activity within seconds of landing, and changes made on another device without a
+ * click. Sync reads the pool's public logs, the same for everyone, so it tells the node nothing
+ * about the account. Returning to the tab, or opening Activity, syncs at once. */
+const BACKGROUND_SYNC_MS = 15_000;
 /** An expired order the last sync saw open: synced again each block, for five minutes at most. */
 const LAPSED_SYNC_MS = 12_000;
 const LAPSED_SYNC_FOR_MS = 5 * 60_000;
@@ -1047,6 +1069,7 @@ export function PositionApp({
         newRoot?: boolean;
         /** Its immediate option, in English: "Claim now". */
         now?: string;
+        payWithWallet?: () => Promise<unknown>;
         execute: (relay: PositionActionRelay) => Promise<unknown>;
       };
     }
@@ -1177,6 +1200,16 @@ export function PositionApp({
   const [orderStep, setOrderStep] = useState<number>();
   const [balances, setBalances] = useState<
     Record<string, { shares: bigint; assets: bigint; shareDecimals: number }>
+  >({});
+  /**
+   * Per position, what the account's actions in flight spend (`SealAccountWallet.inFlightFunds`),
+   * in its token's units, as the last sync read them: their input notes (`assets`), none of it
+   * free now, and their `change`, which the Overview counts in its balance; what goes beyond the
+   * change shows there as pending. `balances` holds none of it: its notes are those an action can
+   * spend now or an open order holds.
+   */
+  const [inFlightFunds, setInFlightFunds] = useState<
+    Record<string, InFlightHold>
   >({});
   /** `balances` holds the open account's figures: as saved, or synced. Until then they show as
    * loading, never as zero. */
@@ -1340,7 +1373,7 @@ export function PositionApp({
       return;
     }
     const value = BigInt(file.shares);
-    const shares = en`${formatSwapAmount(value, shareDecimalsOf(position))} ${position.symbol} shares`;
+    const shares = en`${formatSwapAmount(value, shareDecimalsOf(position), `${position.symbol} shares`, "nearest")} ${position.symbol} shares`;
     void (
       // From public totals: the node never sees the link's amount.
       previewRedeem(
@@ -1350,7 +1383,7 @@ export function PositionApp({
       )
         .then((assets) =>
           update({
-            amount: `${formatSwapAmount(assets, position.decimals)} ${position.symbol}`,
+            amount: `${formatSwapAmount(assets, position.decimals, position.symbol, "nearest")} ${position.symbol}`,
           }),
         )
         .catch(() => update({ amount: shares }))
@@ -1401,27 +1434,52 @@ export function PositionApp({
     // Also refreshes which notes back open intents, before balances are read.
     const intents = client.options.intents ? await client.intents() : [];
     const totals: Record<string, VaultTotals> = {};
+    const flights: Record<string, InFlightHold> = {};
     const entries = await Promise.all(
       positions.map(async (p) => {
         const shares = client.spendable
           .filter((n) => n.note.asset === BigInt(p.id))
           .reduce((sum, n) => sum + n.note.value, 0n);
-        if (shares)
+        const flying = client.inFlightFunds.filter(
+          (f) => BigInt(f.position) === BigInt(p.id),
+        );
+        const spends = flying.reduce((sum, f) => sum + f.spends, 0n);
+        const change = flying.reduce((sum, f) => sum + f.change, 0n);
+        if (shares || spends)
           totals[p.id.toLowerCase()] = await vaultTotals(client, p.id);
+        const assets = (value: bigint) =>
+          value ? poolPreviewRedeem(totals[p.id.toLowerCase()], value) : 0n;
+        if (spends)
+          flights[p.id] = {
+            assets: assets(spends),
+            change: assets(change),
+            actions: flying.map((f) => ({
+              id: f.id,
+              batch: f.batch,
+              assets: assets(f.spends),
+            })),
+          };
         return [
           p.id,
           {
             shares,
-            assets: shares
-              ? poolPreviewRedeem(totals[p.id.toLowerCase()], shares)
-              : 0n,
+            assets: assets(shares),
             shareDecimals: shareDecimalsOf(p),
+            change,
           },
         ] as const;
       }),
     );
     if (mount.current && !owner?.locked) {
-      setBalances(Object.fromEntries(entries));
+      setBalances(
+        Object.fromEntries(
+          entries.map(([id, { shares, assets, shareDecimals }]) => [
+            id,
+            { shares, assets, shareDecimals },
+          ]),
+        ),
+      );
+      setInFlightFunds(flights);
       setBalancesKnown(true);
       if (owner)
         void saveRates(owner, {
@@ -1432,11 +1490,15 @@ export function PositionApp({
               shareDecimals,
             ]),
           ),
-          // Shown on the next unlock before its sync, so the balance never looks gone.
+          // Shown on the next unlock before its sync, so the balance never looks gone: with the
+          // change of actions in flight, as the Overview counts it.
           shares: Object.fromEntries(
             entries
-              .filter(([, { shares }]) => shares)
-              .map(([id, { shares }]) => [id.toLowerCase(), shares]),
+              .filter(([, { shares, change }]) => shares + change)
+              .map(([id, { shares, change }]) => [
+                id.toLowerCase(),
+                shares + change,
+              ]),
           ),
           // The sync has read every log: the next page load's privacy card starts from these.
           notes:
@@ -1467,8 +1529,23 @@ export function PositionApp({
     };
     // Payments to this account arrive with the pool's logs, through the memo store.
     const timer = setInterval(background, BACKGROUND_SYNC_MS);
-    return () => clearInterval(timer);
+    // Back to the tab: what arrived while it was hidden shows at once.
+    const shown = () => {
+      if (document.visibilityState === "visible") void background();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [wallet, session]);
+  // Opening Activity syncs at once, unless a sync just ran.
+  useEffect(() => {
+    if (page !== "activity" || !wallet || !session || session.locked) return;
+    if (working.current || pendingSync.current) return;
+    if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
+    void refresh(wallet, session).catch(() => {});
+  }, [page, wallet, session]);
   /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
   function refreshQuietly() {
     if (refreshing || working.current) return;
@@ -1654,6 +1731,7 @@ export function PositionApp({
     const saved = savedBalances(positions, rates, shareDecimalsOf);
     if (!saved || !mount.current || owner.locked) return;
     setBalances(saved);
+    setInFlightFunds({});
     setBalancesKnown(true);
     setSavedNotes(rates?.notes);
   }
@@ -1683,6 +1761,7 @@ export function PositionApp({
       setCompleted(undefined);
       setReview(undefined);
       setBalances({});
+      setInFlightFunds({});
       setBalancesKnown(false);
       setSavedNotes(undefined);
       setAccountSyncedAt(0);
@@ -1702,6 +1781,7 @@ export function PositionApp({
     }
     syncAttempt.current = next;
     setBalances({});
+    setInFlightFunds({});
     setBalancesKnown(false);
     setSavedNotes(undefined);
     setSyncing(true);
@@ -2031,14 +2111,15 @@ export function PositionApp({
   const shareDecimals =
     balances[source]?.shareDecimals ?? shareDecimalsOf(selected);
   const reviewNetwork = networkName(config);
-  /** A review's amount, as every amount shows: down, unless it is paid (`token-amount.ts`). */
+  /** A review's amount, as every amount shows (`token-amount.ts`), rounded `rounding`. */
   const reviewedAmount = (
     value: bigint,
     decimals: number,
-    rounding?: AmountRounding,
-  ) => formatTokenAmount(value, decimals, rounding);
+    symbol: string,
+    rounding: AmountRounding,
+  ) => formatTokenAmount(value, decimals, symbol, rounding);
   /** Shares of the selected position as its token, at this account's rate. */
-  const selectedShares = (shares: bigint, rounding?: AmountRounding) =>
+  const selectedShares = (shares: bigint, rounding: AmountRounding) =>
     positionSharesText(
       selected,
       shares,
@@ -2153,7 +2234,12 @@ export function PositionApp({
     symbol = selected.symbol,
   ) => {
     try {
-      return reviewAmount(parseUnits(amount, decimals), decimals, symbol).text;
+      return reviewAmount(
+        parseUnits(amount, decimals),
+        decimals,
+        symbol,
+        "nearest",
+      ).text;
     } catch {
       return "";
     }
@@ -2245,6 +2331,7 @@ export function PositionApp({
             parseUnits(minimum || "0", target.decimals),
             target.decimals,
             target.symbol,
+            "down",
           ).text;
         } catch {
           return floor;
@@ -2282,7 +2369,10 @@ export function PositionApp({
               : enteredAmount()
             : (() => {
                 try {
-                  return selectedShares(parseUnits(amount, shareDecimals));
+                  return selectedShares(
+                    parseUnits(amount, shareDecimals),
+                    "nearest",
+                  );
                 } catch {
                   return "";
                 }
@@ -2332,7 +2422,7 @@ export function PositionApp({
             ? [{ label: en("To"), value: fromWallet(recipient.trim()) }]
             : []),
         ],
-        note: en("The withdrawal address and amount are public onchain."),
+        note: WITHDRAWAL_PUBLIC,
         terms: [
           { label: en("Minimum receive"), value: pendingValue, emphasis: true },
           feeRow,
@@ -2344,7 +2434,7 @@ export function PositionApp({
       ? enteredAmount()
       : (() => {
           try {
-            return selectedShares(parseUnits(amount, shareDecimals));
+            return selectedShares(parseUnits(amount, shareDecimals), "nearest");
           } catch {
             return "";
           }
@@ -2536,8 +2626,12 @@ export function PositionApp({
     if (operation === "deposit") {
       if (!connection) throw new Error("Connect a funding wallet.");
       const assets = parseUnits(amount, selected.decimals);
-      const depositAmount = (value: bigint) =>
-        `${reviewedAmount(value, selected.decimals)} ${selected.symbol}`;
+      // The deposit to the nearest, its fee up, what it credits at least down.
+      const depositAmount = (
+        value: bigint,
+        rounding: AmountRounding = "nearest",
+      ) =>
+        `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`;
       const sponsored =
         depositMethod === "relayer"
           ? await reviewSealSponsoredDeposit(
@@ -2583,12 +2677,12 @@ export function PositionApp({
               label: en("Intent service fee"),
               value:
                 sponsored.expectedFee === sponsored.fee
-                  ? en`Up to ${depositAmount(sponsored.fee)}`
-                  : en`About ${depositAmount(sponsored.expectedFee)} · up to ${depositAmount(sponsored.fee)} if gas rises`,
+                  ? en`Up to ${depositAmount(sponsored.fee, "up")}`
+                  : en`About ${depositAmount(sponsored.expectedFee, "up")} · up to ${depositAmount(sponsored.fee, "up")} if gas rises`,
             },
             {
               label: en("You receive"),
-              value: en`At least ${depositAmount(sponsored.credited)}`,
+              value: en`At least ${depositAmount(sponsored.credited, "down")}`,
               emphasis: true,
             },
             {
@@ -2791,11 +2885,13 @@ export function PositionApp({
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
         const floor = reviewAmount(
           parseUnits(minimum || "0", target.decimals),
           target.decimals,
           target.symbol,
+          "down",
         );
         setReview({
           ...reviewFields(
@@ -2820,15 +2916,20 @@ export function PositionApp({
         });
         return;
       }
-      const available = spendableShares(wallet, source);
+      // What is free now: never notes an open order holds or an action in flight spends.
+      const available = freeShares(wallet, source);
       const shares: bigint = sharesBeside
         ? await sharesBeside()
         : assetYieldConversion && convertAll
           ? available
           : parseUnits(amount, shareDecimals);
       if (shares <= 0n) throw new Error("Enter a positive amount.");
+      // Refused here, before any proof, in the token: what is free now and what waits to settle.
       if (shares > available)
-        throw new Error("The selected amount exceeds your available balance.");
+        throw (
+          (await wallet.fundsTooLow(source, shares).catch(() => undefined)) ??
+          new Error("The selected amount exceeds your available balance.")
+        );
       if (operation === "order" && orderType === "rfq") {
         // The maker's quote is for the round's exact sale, and its fee is paid on top.
         const offer = rfq.selected;
@@ -2865,16 +2966,17 @@ export function PositionApp({
           },
           buy: { symbol: into.symbol, decimals: into.decimals },
         });
-        const received = `${formatSwapAmount(tradeReceive.net, into.decimals)} ${into.symbol}`;
+        const received = `${formatSwapAmount(tradeReceive.net, into.decimals, into.symbol, "nearest")} ${into.symbol}`;
         const selling = reviewAmount(
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
         /** What this review read from the notes: the balance, and the notes the trade spends. */
         const tradeNotes = () =>
           notesSignature({
-            available: spendableShares(wallet, source),
+            available: freeShares(wallet, source),
             plan: orderNotes(
               freeNotes(source),
               sold + offer.feeShares,
@@ -3118,8 +3220,14 @@ export function PositionApp({
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
-        const floor = reviewAmount(requested, target.decimals, target.symbol);
+        const floor = reviewAmount(
+          requested,
+          target.decimals,
+          target.symbol,
+          "down",
+        );
         /** The order's own proof, then its publication. */
         /** The intent confirming asks of the wallet, with the chain's clock at `now`. */
         const intentRequest = (
@@ -3426,8 +3534,8 @@ export function PositionApp({
         const minShares = (expected * 995n) / 1000n;
         if (minAssets <= 0n || minShares <= 0n)
           throw new Error("Enter a larger conversion amount.");
-        const assetText = (value: bigint) =>
-          `${reviewedAmount(value, selected.decimals)} ${selected.symbol}`;
+        const assetText = (value: bigint, rounding: AmountRounding) =>
+          `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`;
         const conversionLinks = exitWarnings({
           logs: wallet.view?.logs ?? [],
           position: source,
@@ -3440,7 +3548,9 @@ export function PositionApp({
                 ? en("Review · Earn with Aave")
                 : en("Review · Stop earning")
               : en("Review conversion"),
-            assetYieldConversion ? assetText(assets) : selectedShares(shares),
+            assetYieldConversion
+              ? assetText(assets, "nearest")
+              : selectedShares(shares, "nearest"),
             en("Conversion terms"),
             assetYieldConversion
               ? en("Generate conversion proof")
@@ -3471,9 +3581,10 @@ export function PositionApp({
                   ? en("Expected after fees")
                   : en("Minimum receive")
                 : en("Minimum underlying"),
-              value: assetText(
-                relay && assetYieldConversion ? assets - relayFee : minAssets,
-              ),
+              value:
+                relay && assetYieldConversion
+                  ? assetText(assets - relayFee, "nearest")
+                  : assetText(minAssets, "down"),
               emphasis: assetYieldConversion,
             },
             ...(assetYieldConversion
@@ -3485,6 +3596,8 @@ export function PositionApp({
                       minShares,
                       balances[destination]?.shareDecimals ??
                         shareDecimalsOf(target),
+                      `${target.symbol} shares`,
+                      "down",
                     ),
                     title: formatUnits(
                       minShares,
@@ -3497,7 +3610,7 @@ export function PositionApp({
             relay
               ? {
                   label: en("Relay fee"),
-                  value: `${reviewedAmount(relayFee, selected.decimals, "up")} ${selected.symbol}`,
+                  value: `${reviewedAmount(relayFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`,
                 }
               : { label: en("Network gas"), value: en("Paid in ETH") },
           ],
@@ -3579,8 +3692,8 @@ export function PositionApp({
           throw new Error(
             `After fees, you can send at most ${
               requestedTransfer
-                ? `${reviewedAmount(await previewRedeem(wallet, source, sendPlan.max), selected.decimals)} ${selected.symbol}`
-                : selectedShares(sendPlan.max)
+                ? `${reviewedAmount(await previewRedeem(wallet, source, sendPlan.max), selected.decimals, selected.symbol, "down")} ${selected.symbol}`
+                : selectedShares(sendPlan.max, "down")
             }.`,
           );
         const relayTerm = relay
@@ -3588,7 +3701,7 @@ export function PositionApp({
               label: en("Relay fee"),
               value:
                 operation === "withdraw"
-                  ? `${reviewedAmount(relay.publicFee ?? 0n, selected.decimals, "up")} ${selected.symbol}`
+                  ? `${reviewedAmount(relay.publicFee ?? 0n, selected.decimals, selected.symbol, "up")} ${selected.symbol}`
                   : selectedShares(feeShares, "up"),
             }
           : {
@@ -3618,6 +3731,7 @@ export function PositionApp({
             assets - fee,
             selected.decimals,
             selected.symbol,
+            "nearest",
           );
           const withdrawTerms = (
             paid = fee,
@@ -3626,7 +3740,7 @@ export function PositionApp({
           ) => [
             {
               label: en("Minimum receive"),
-              value: `${reviewedAmount(minAssets - paid, selected.decimals)} ${selected.symbol}`,
+              value: `${reviewedAmount(minAssets - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
               emphasis: true,
             },
             feeTerm,
@@ -3647,11 +3761,12 @@ export function PositionApp({
             },
             slot: async (slotRelay, window) => {
               const slotFee = slotRelay.publicFee ?? 0n;
-              const feeText = `${reviewedAmount(slotFee, selected.decimals, "up")} ${selected.symbol}`;
+              const feeText = `${reviewedAmount(slotFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`;
               const arrives = reviewAmount(
                 assets - slotFee,
                 selected.decimals,
                 selected.symbol,
+                "nearest",
               );
               return {
                 fee: feeText,
@@ -3666,7 +3781,14 @@ export function PositionApp({
                   ),
                 },
                 use: arrives.text,
+                // Its fee comes out of the payout: the notes hold the amount alone.
+                spends: shares,
               };
+            },
+            hold: {
+              spend: "withdrawal",
+              position: source,
+              note: WITHDRAWAL_PUBLIC,
             },
           });
           way.slot = withdrawSettlement?.chosen;
@@ -3684,7 +3806,7 @@ export function PositionApp({
               { label: en("From"), value: liveLabel(selected) },
               { label: en("To"), value: fromWallet(address) },
             ],
-            note: en("The withdrawal address and amount are public onchain."),
+            note: WITHDRAWAL_PUBLIC,
             privacyNotice: WITHDRAWAL_HISTORY_NOTICE,
             // The contract check asks the funding wallet's own node, never the app's RPC.
             recipientCheck: await recipientCheck(
@@ -3721,7 +3843,7 @@ export function PositionApp({
           });
         } else if (sendAs === "link") {
           const assets: bigint = await previewRedeem(wallet, source, shares);
-          const display = `${reviewedAmount(assets, selected.decimals)} ${selected.symbol}`;
+          const display = `${reviewedAmount(assets, selected.decimals, selected.symbol, "nearest")} ${selected.symbol}`;
           const cap = linkCapError(
             selected.symbol as TokenSymbol,
             formatUnits(assets, selected.decimals),
@@ -3753,8 +3875,10 @@ export function PositionApp({
                   ),
                 },
                 use: undefined,
+                spends: shares + slotFee,
               };
             },
+            hold: { spend: "link", position: source, note: LINK_NOTE },
           });
           way.slot = linkSettlement?.chosen;
           setReview({
@@ -3771,9 +3895,7 @@ export function PositionApp({
               { label: en("From"), value: liveLabel(selected) },
               { label: en("To"), value: en("Whoever opens the link first") },
             ],
-            note: en(
-              "Anyone with the link can claim it. You can cancel it until then, and SEAL won’t claim it after it expires. Unclaimed after 7 days, you can also reclaim it.",
-            ),
+            note: LINK_NOTE,
             terms: linkTerms(),
             settlement: linkSettlement?.offer,
             execute: async () => {
@@ -3829,9 +3951,9 @@ export function PositionApp({
           // In the asset when the amount was entered in it, else in position shares.
           const shown = async (value: bigint) =>
             requestedTransfer ? previewRedeem(wallet, source, value) : value;
-          const unit = (value: bigint, rounding?: AmountRounding) =>
+          const unit = (value: bigint, rounding: AmountRounding) =>
             requestedTransfer
-              ? `${reviewedAmount(value, selected.decimals, rounding)} ${selected.symbol}`
+              ? `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`
               : selectedShares(value, rounding);
           type Plan = Exclude<NonNullable<typeof sendPlan>, { max: bigint }>;
           const receiveOf = async (route: Plan) =>
@@ -3842,10 +3964,15 @@ export function PositionApp({
           /** The hero amount of a plan: what arrives. */
           const heroOf = (route: Plan, arrives: bigint) =>
             route.whole
-              ? unit(arrives)
+              ? unit(arrives, "nearest")
               : requestedTransfer
-                ? reviewAmount(arrives, selected.decimals, selected.symbol).text
-                : selectedShares(route.shares);
+                ? reviewAmount(
+                    arrives,
+                    selected.decimals,
+                    selected.symbol,
+                    "nearest",
+                  ).text
+                : selectedShares(route.shares, "nearest");
           const termsAt = async (
             route: Plan = plan,
             fee = feeShares,
@@ -3863,7 +3990,12 @@ export function PositionApp({
               ? [
                   {
                     label: en("Position shares sent"),
-                    value: reviewedAmount(route.carried, shareDecimals),
+                    value: reviewedAmount(
+                      route.carried,
+                      shareDecimals,
+                      `${selected.symbol} shares`,
+                      "nearest",
+                    ),
                     title: formatUnits(route.carried, shareDecimals),
                   },
                 ]
@@ -3874,6 +4006,13 @@ export function PositionApp({
             },
             { label: en("Proof"), value: en("Generated on this device") },
           ];
+          const paymentNote = direct
+            ? en(
+                "Final once it confirms: it arrives in their balance with nothing to claim. You can’t take it back, and you won’t see when they spend it.",
+              )
+            : en(
+                "You get a link to send them; they open it to claim. If they don’t claim it within 7 days, you can take it back.",
+              );
           // On a batch slot its lower fee leaves the plan as it is, or a Max payment carries more.
           const paymentSettlement = await batchOffer({
             gate,
@@ -3901,7 +4040,21 @@ export function PositionApp({
                   terms: await termsAt(slotPlan, slotFee, batchTerm(window)),
                 },
                 use: { plan: slotPlan, receive: slotReceive },
+                spends: slotPlan.debit,
               };
+            },
+            hold: {
+              spend: "payment",
+              position: source,
+              note: paymentNote,
+              ...(direct && groupRoute
+                ? {
+                    several: () => {
+                      setReview(undefined);
+                      setSeveralAsked((n) => n + 1);
+                    },
+                  }
+                : {}),
             },
           });
           way.slot = paymentSettlement?.chosen;
@@ -3953,13 +4106,7 @@ export function PositionApp({
                   : en("Reclaimable · they claim it"),
               },
             ],
-            note: direct
-              ? en(
-                  "Final once it confirms: it arrives in their balance with nothing to claim. You can’t take it back, and you won’t see when they spend it.",
-                )
-              : en(
-                  "You get a link to send them; they open it to claim. If they don’t claim it within 7 days, you can take it back.",
-                ),
+            note: paymentNote,
             terms: await termsAt(),
             settlement: paymentSettlement?.offer,
             proofNote:
@@ -4691,6 +4838,7 @@ export function PositionApp({
       position,
       value,
       shareRateOf(position, balances[position.id]),
+      "nearest",
     );
   };
   const symbolOf = (asset: bigint) =>
@@ -4928,6 +5076,7 @@ export function PositionApp({
                 position,
                 note.note.value,
                 shareRateOf(position, balances[position.id]),
+                "nearest",
               ),
               timestamp: Date.now(),
               txHash: hash ?? "",
@@ -5278,12 +5427,16 @@ export function PositionApp({
    * review, its fee set against the direct one's `units`. Undefined when the default slot saves
    * nothing.
    * `chosen` is the slot picked, with its relay and what `slot` made of it, when one is.
+   * `hold`: a spend of this account's own notes, whose slot says what it holds of the balance
+   * until its batch settles (`slotHold`) from the shares each slot `spends`, beside `hold.note`
+   * (the review's own).
    */
   const batchOffer = async <T,>({
     gate,
     direct,
     slot,
     now,
+    hold,
   }: {
     gate: BatchGate | undefined;
     /** The immediate option, in English, named for the action: "Withdraw now". */
@@ -5292,7 +5445,21 @@ export function PositionApp({
     slot: (
       relay: PositionActionRelay,
       window: BatchWindow,
-    ) => Promise<{ fee: string; units: bigint; review: ChoiceReview; use: T }>;
+    ) => Promise<{
+      fee: string;
+      units: bigint;
+      review: ChoiceReview;
+      use: T;
+      /** The shares the slot spends: the amount and, when its inputs pay it, its fee. */
+      spends?: bigint;
+    }>;
+    hold?: {
+      spend: HoldingSpend;
+      position: string;
+      note: string;
+      /** Opens Send to several for the token: a single payment's review offers it. */
+      several?: () => void;
+    };
   }) => {
     if (!gate || !wallet) return undefined;
     const made = new Map<string, { relay: PositionActionRelay; use: T }>();
@@ -5304,13 +5471,42 @@ export function PositionApp({
     ): Promise<BatchQuoteView> => {
       const shown = await slot(relay, window);
       made.set(key(tier, window), { relay, use: shown.use });
+      const holding =
+        hold && shown.spends !== undefined
+          ? await slotHolding(hold, shown.spends, Number(relay.deadline)).catch(
+              () => undefined,
+            )
+          : undefined;
       return {
         tier,
         window,
         fee: shown.fee,
         saving: savingPercent(direct.units, shown.units),
         deadline: Number(relay.deadline),
-        review: shown.review,
+        review: holding
+          ? {
+              ...shown.review,
+              terms: [...(shown.review.terms ?? []), ...holding.terms],
+              note: (
+                <>
+                  {say(hold!.note)} {say(holding.note)}
+                  {hold!.several && (
+                    <>
+                      {" "}
+                      {say(SEVERAL_HINT)}{" "}
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={hold!.several}
+                      >
+                        {t("Send to several")}
+                      </button>
+                    </>
+                  )}
+                </>
+              ),
+            }
+          : shown.review,
       };
     };
     const first = await view(gate.relay, gate.tier, gate.window).catch(
@@ -5343,6 +5539,47 @@ export function PositionApp({
       chosen: () =>
         picked ? made.get(key(picked.tier, picked.window)) : undefined,
     };
+  };
+  /**
+   * What a batch slot spending `spends` shares of `hold.position` holds of the balance until its
+   * batch settles or times out, by `deadline`: the free notes it takes (`pickInputs`, those under
+   * a committed root first, as the proof picks them), their change, and what stays free, in the
+   * token as the swap's review says an order's.
+   */
+  const slotHolding = async (
+    hold: { spend: HoldingSpend; position: string },
+    spends: bigint,
+    deadline: number,
+  ) => {
+    const position = positions.find((p) => p.id === hold.position);
+    if (!wallet || !position) return undefined;
+    const free = wallet.freeNotes(hold.position);
+    const sum = (notes: readonly { shares: bigint }[]) =>
+      notes.reduce((total, n) => total + n.shares, 0n);
+    const committed = free.filter((n) => n.committed);
+    let notes: { shares: bigint }[] | undefined;
+    try {
+      notes =
+        (committed.length < free.length && sum(committed) >= spends
+          ? pickInputs(committed, spends)
+          : undefined) ?? pickInputs(free, spends);
+    } catch {
+      return undefined;
+    }
+    if (!notes?.length) return undefined;
+    const whole = sum(notes);
+    const totals = await vaultTotals(wallet, hold.position);
+    const assets = (shares: bigint) =>
+      shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
+    return slotHold({
+      spend: hold.spend,
+      whole: assets(whole),
+      change: assets(whole > spends ? whole - spends : 0n),
+      free: assets(sum(free) - whole),
+      until: batchUntil(deadline),
+      text: (units, rounding) =>
+        `${formatSwapAmount(units, position.decimals, position.symbol, rounding)} ${position.symbol}`,
+    });
   };
   /** A batch slot's deadline (Unix seconds) as its wait says it: "3:12 PM". */
   const batchUntil = (deadline: number) =>
@@ -5386,6 +5623,8 @@ export function PositionApp({
   const groupQuotes = useRef(
     new Map<string, { at: number; slots: ReturnType<typeof batchRelays> }>(),
   );
+  /** Counts each "Send to several" a payment's review opens, for the send card to follow. */
+  const [severalAsked, setSeveralAsked] = useState(0);
   useEffect(() => {
     if (!session || !relaySpends || !batchRouteOffered(config)) {
       setGroupRoute(undefined);
@@ -5417,10 +5656,10 @@ export function PositionApp({
     const decimals = from.decimals;
     const feeOf = async (shares: bigint) => ({
       shares,
-      text: `${reviewedAmount(await previewRedeem(wallet, pos, shares), decimals, "up")} ${symbol}`,
+      text: `${reviewedAmount(await previewRedeem(wallet, pos, shares), decimals, symbol, "up")} ${symbol}`,
     });
     const shown = (amount: string) =>
-      `${reviewedAmount(parseUnits(amount, decimals), decimals)} ${symbol}`;
+      `${reviewedAmount(parseUnits(amount, decimals), decimals, symbol, "nearest")} ${symbol}`;
     const entryOf = (row: { to: string; amount: string }) => ({
       kind: "send" as const,
       token: symbol,
@@ -5566,7 +5805,7 @@ export function PositionApp({
       !batchable ||
       !shown.relayed ||
       !shown.execute ||
-      !batchRouteOffered(config)
+      (!batchRouteOffered(config) && !batchable.payWithWallet)
     )
       return shown;
     const [direct, gate] = await Promise.all([
@@ -5576,7 +5815,21 @@ export function PositionApp({
       batchGate("transfer", batchable.position, batchable.newRoot),
     ]);
     const directFee = direct?.fee?.shares;
-    if (directFee === undefined) return shown;
+    if (!direct || directFee === undefined) {
+      if (!batchable.payWithWallet) return shown;
+      spendNeedsGas(false);
+      return {
+        ...shown,
+        submissionMethod: "wallet",
+        relayed: false,
+        terms: [spendTerm(false)],
+        batchable: undefined,
+        execute: batchable.payWithWallet,
+      };
+    }
+    // The direct reclaim also uses the quote obtained during review.
+    if (batchable.payWithWallet)
+      shown = { ...shown, execute: () => batchable.execute(direct) };
     const position = positions.find((p) => p.id === batchable.position);
     const feeText = (shares: bigint) =>
       (position &&
@@ -5606,7 +5859,7 @@ export function PositionApp({
       },
     });
     if (!batched) return shown;
-    const direct_ = shown.execute;
+    const direct_ = shown.execute!;
     return {
       ...shown,
       settlement: batched.offer,
@@ -5708,6 +5961,11 @@ export function PositionApp({
    * once, for the normal fee from a quote made now. Its batch slot is then skipped and never
    * charged. Its activity entry is recorded with the direct transaction.
    */
+  /** A form's Send now for a payment waiting for its batch: its own review, as in Activity. */
+  const sendWaitingNow = (id: string) => {
+    const row = batchWaits.find((item) => item.id === id);
+    if (row) sendBatchNow(row);
+  };
   const sendBatchNow = (row: BatchWaitRow) => {
     if (!wallet || !session) return;
     const title = row.label?.title ?? batchActionTitle(row.record.operation);
@@ -5725,7 +5983,7 @@ export function PositionApp({
         const relay = await fundsRelay(config, operation, at, wallet.chainTime);
         const fee =
           operation === "withdraw"
-            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, "up")} ${held.symbol}`
+            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, held.symbol, "up")} ${held.symbol}`
             : positionSharesText(
                 held,
                 relay.fee?.shares ?? 0n,
@@ -5864,6 +6122,7 @@ export function PositionApp({
         batchable: {
           now: en("Take back now"),
           position: position.id,
+          payWithWallet: async () => wallet.reclaim(await signer(), commitment),
           execute: async (relay) => {
             const sent = await wallet.reclaim(undefined, commitment, relay);
             return sent.batch
@@ -5956,7 +6215,7 @@ export function PositionApp({
       return {
         ...reviewFields(
           en("Move to main balance"),
-          `${formatSwapAmount(balance.assets, position.decimals)} ${position.symbol}`,
+          `${formatSwapAmount(balance.assets, position.decimals, position.symbol, "nearest")} ${position.symbol}`,
           en("Move terms"),
           en("Move to main balance"),
         ),
@@ -6441,6 +6700,7 @@ export function PositionApp({
                         held,
                         payment.note.value,
                         shareRateOf(held, balances[held.id]),
+                        "nearest",
                       ),
                     },
                   });
@@ -6630,6 +6890,26 @@ export function PositionApp({
   );
   const tradable = (id: string) =>
     (balances[id]?.assets ?? 0n) - heldByOrders(id);
+  /** What actions in flight hold, each named as this device saved it: what it pays, to whom, and
+   * by when its batch must settle. */
+  const inFlightHolds = Object.fromEntries(
+    Object.entries(inFlightFunds).map(([id, hold]) => [
+      id,
+      {
+        ...hold,
+        actions: hold.actions.map((action) => {
+          const label = session?.vault.batchSlots?.[action.id];
+          const to = label?.entry?.recipient;
+          return {
+            ...action,
+            amount: label?.amount,
+            to: to && (addressName(to, known) ?? sealAddressLabel(to)),
+            by: label && batchUntil(label.deadline),
+          };
+        }),
+      },
+    ]),
+  );
   /** Each position's balance, what open orders hold of it and which (position-funds.ts). */
   const funds = positionFunds({
     positions,
@@ -6646,6 +6926,7 @@ export function PositionApp({
         notes: row.notes,
         expiresAt: row.terms.expiresAt,
       })),
+    inFlight: inFlightHolds,
   });
   /** Shares of a position in its token: at the public book's rate, else this account's; an idle
    * position has one share per unit. Unknown otherwise, and never shown as a count of
@@ -6855,6 +7136,8 @@ export function PositionApp({
                     {formatTokenAmount(
                       balance?.assets ?? 0n,
                       position.decimals,
+                      position.symbol,
+                      "down",
                     )}
                     {balance?.shares ? (
                       <small
@@ -6868,6 +7151,8 @@ export function PositionApp({
                           amount: formatTokenAmount(
                             balance.shares,
                             balance.shareDecimals,
+                            `${position.symbol} shares`,
+                            "down",
                           ),
                         })}
                       </small>
@@ -6895,9 +7180,22 @@ export function PositionApp({
       </div>
     </section>
   );
+  /**
+   * Each position's balance as the Overview counts it: what can be spent or an open order holds,
+   * and the change of actions in flight. What they spend beyond it shows there as pending.
+   */
+  const overviewBalances = Object.fromEntries(
+    Object.entries(balances).map(([id, balance]) => [
+      id,
+      {
+        ...balance,
+        assets: balance.assets + (inFlightFunds[id]?.change ?? 0n),
+      },
+    ]),
+  );
   /** Main balance plus every other address: the account's total. */
   const accountTotals = totalBalances(
-    balances,
+    overviewBalances,
     owners.owners.map((owner) => owner.balances),
   );
   const elsewhere = owners.owners.filter(
@@ -7459,11 +7757,15 @@ export function PositionApp({
     positions.find((p) => p.id.toLowerCase() === address.toLowerCase()) ??
     positions.find((p) => p.underlying.toLowerCase() === address.toLowerCase());
   /** Shares as their asset, at this account's rate; idle shares are a fixed 10^6 a unit. */
-  const shareAmount = (p: PoolPosition, shares: bigint) =>
-    positionSharesText(p, shares, shareRateOf(p, balances[p.id]));
+  const shareAmount = (
+    p: PoolPosition,
+    shares: bigint,
+    rounding: AmountRounding,
+  ) => positionSharesText(p, shares, shareRateOf(p, balances[p.id]), rounding);
+  /** A payment's or link's amount, to the nearest. */
   const noteShares = (asset: bigint, shares: bigint) => {
     const p = positions.find((item) => BigInt(item.id) === asset);
-    return p && shareAmount(p, shares);
+    return p && shareAmount(p, shares, "nearest");
   };
   /** Wallet-sent actions with no transaction hash that still hold notes: the person may release them. */
   const walletWaits =
@@ -7513,13 +7815,16 @@ export function PositionApp({
       : undefined;
   const ownKeys = ownRecords && ownIndex(ownRecords);
   const detailFormat: DetailFormat = {
-    shares: (id, shares) => {
+    shares: (id, shares, rounding) => {
       const p = positionAt(id);
-      return p && shareAmount(p, shares);
+      return p && shareAmount(p, shares, rounding);
     },
-    assets: (id, units) => {
+    assets: (id, units, rounding) => {
       const p = positionAt(id);
-      return p && `${formatSwapAmount(units, p.decimals)} ${p.symbol}`;
+      return (
+        p &&
+        `${formatSwapAmount(units, p.decimals, p.symbol, rounding)} ${p.symbol}`
+      );
     },
     token: (id) => {
       const p = positionAt(id);
@@ -7652,7 +7957,7 @@ export function PositionApp({
         date: item.timestamp,
         amount: hidden
           ? "••••"
-          : item.detail && say(capAmountText(item.detail)),
+          : item.detail && say(capAmountText(item.detail, "nearest")),
         asset: item.token as string | undefined,
         status: t("Complete"),
         settled: true,
@@ -8642,6 +8947,9 @@ export function PositionApp({
           : undefined
       }
       sendFunds={sendFunds}
+      funds={balancesShown ? funds[source] : undefined}
+      onActivity={() => navigate("activity")}
+      onSendNow={sendWaitingNow}
       amount={amount}
       setAmount={setAmount}
       recipient={recipient}
@@ -8844,10 +9152,21 @@ export function PositionApp({
                   <AssetList
                     table
                     assets={config.tokens.map((token) => {
-                      const total = assetBalance(token.symbol, false);
+                      const own = positions.filter(
+                        (p) => p.symbol === token.symbol,
+                      );
+                      const total = own.reduce(
+                        (sum, p) =>
+                          sum + (overviewBalances[p.id]?.assets ?? 0n),
+                        0n,
+                      );
+                      const leaving = own.reduce(
+                        (sum, p) => sum + leavingOf(inFlightFunds[p.id]),
+                        0n,
+                      );
                       const vault = aaveFor(token.symbol);
                       const earning = vault
-                        ? (balances[vault.id]?.assets ?? 0n)
+                        ? (overviewBalances[vault.id]?.assets ?? 0n)
                         : 0n;
                       const idle =
                         vault && idleFor(vault) && total > earning
@@ -8862,6 +9181,9 @@ export function PositionApp({
                         ),
                         idle: Number(formatUnits(idle, token.decimals)),
                         earning: earning > 0n && idle === 0n,
+                        pending: leaving
+                          ? Number(formatUnits(leaving, token.decimals))
+                          : undefined,
                       };
                     })}
                     onEarn={(symbol) => {
@@ -9015,6 +9337,9 @@ export function PositionApp({
                   : undefined
               }
               cancelOrder={setCancelling}
+              inFlight={balancesShown ? inFlightHolds : undefined}
+              openActivity={() => navigate("activity")}
+              sendNow={sendWaitingNow}
               balances={
                 balancesShown
                   ? Object.fromEntries(
@@ -9199,6 +9524,8 @@ export function PositionApp({
             )}
             funds={fundsBySymbol}
             onCancelOrder={setCancelling}
+            onActivity={() => navigate("activity")}
+            onSendNow={sendWaitingNow}
             onWithdraw={(symbol, value, to, position) => {
               const from =
                 positions.find((p) => p.id === position) ??
@@ -9382,6 +9709,10 @@ export function PositionApp({
               )
             }
             funds={fundsBySymbol}
+            onCancelOrder={setCancelling}
+            onActivity={() => navigate("activity")}
+            onSendNow={sendWaitingNow}
+            severalAsked={severalAsked}
             several={
               groupRoute && wallet
                 ? (start, close) => {

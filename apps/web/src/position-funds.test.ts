@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  NOTHING_IN_FLIGHT,
   freeFunds,
   fundsShortfall,
+  inFlightRemedies,
   largestFunds,
   positionFunds,
   sendFrom,
@@ -36,6 +38,7 @@ const funds = (
         },
       ]
     : [],
+  inFlight: NOTHING_IN_FLIGHT,
 });
 
 const copy = (
@@ -399,6 +402,7 @@ describe("each position's funds from the account's notes", () => {
       total: 1993_940000n,
       held: 100_000000n,
       orders: [{ id: "a", assets: 100_000000n, expiresAt: 1_700_000_180_000 }],
+      inFlight: NOTHING_IN_FLIGHT,
     });
     expect(result[AAVE]).toEqual({
       id: AAVE,
@@ -406,6 +410,7 @@ describe("each position's funds from the account's notes", () => {
       total: 1100_000000n,
       held: 0n,
       orders: [],
+      inFlight: NOTHING_IN_FLIGHT,
     });
   });
 
@@ -421,10 +426,174 @@ describe("each position's funds from the account's notes", () => {
   });
 });
 
+describe("an amount that actions in flight stand in the way of", () => {
+  /** A payment waiting for its batch, as the app names it from its saved label. */
+  const slot = (id: string, assets: number, amount: string, to = "Bob") => ({
+    id,
+    batch: true,
+    assets: usdc(assets),
+    amount,
+    to,
+    by: "5:58 PM",
+  });
+  const holding = (
+    free: number,
+    actions: PositionFunds["inFlight"]["actions"],
+    change: number,
+  ): PositionFunds => ({
+    ...funds("idle", free),
+    inFlight: {
+      assets: actions.reduce((sum, a) => sum + a.assets, 0n),
+      change: usdc(change),
+      actions,
+    },
+  });
+  const say = (
+    position: PositionFunds,
+    value: number,
+    verb: "Sell" | "Withdraw" | "Send" = "Send",
+    options = { sendNow: true, activity: true },
+  ) =>
+    shortfallCopy(fundsShortfall([position], "idle", usdc(value))!, {
+      symbol: "USDC",
+      verb,
+      amount,
+      now,
+      ...options,
+    });
+
+  it("all of it in one payment waiting for its batch: says which, its change, and offers Send now", () => {
+    // One note of 100 USDC; a 5 USDC payment waits for its batch over it.
+    const out = say(holding(0, [slot("0xa", 100, "5 USDC")], 94.9), 20);
+    expect(out.lines).toEqual([
+      "Your USDC is held by a payment waiting in a batch (5 USDC to Bob, by 5:58 PM).",
+      "Its change, 94.9 USDC, returns when the batch settles.",
+    ]);
+    expect(out.remedies).toEqual([
+      { kind: "sendNow", id: "0xa", label: "Send the waiting payment now" },
+    ]);
+    // Never a count of shares.
+    expect(out.lines.join(" ")).not.toMatch(/shares/);
+  });
+
+  it("part of it: says what is free now, and offers it, beside Send now for each", () => {
+    // The owner's case: 3,000 USDC typed, 698.33 free, 2,900 in two batched payments.
+    const out = say(
+      holding(
+        698.33,
+        [slot("0xa", 1500, "100 USDC"), slot("0xb", 1400, "200 USDC", "Carol")],
+        2600,
+      ),
+      3000,
+    );
+    expect(out.lines).toEqual([
+      "2,900 USDC is held by 2 payments waiting in a batch.",
+      "Their change, 2,600 USDC, returns when they settle.",
+      "You can send up to 698.33 USDC now.",
+    ]);
+    expect(out.remedies).toEqual([
+      { kind: "sendNow", id: "0xa", label: "Send the 100 USDC payment now" },
+      { kind: "sendNow", id: "0xb", label: "Send the 200 USDC payment now" },
+      {
+        kind: "use",
+        label: "Send 698.33 instead",
+        position: "idle",
+        amount: usdc(698.33),
+      },
+    ]);
+  });
+
+  it("many payments waiting: Send now for the first few, Activity for the rest", () => {
+    const many = ["0xa", "0xb", "0xc", "0xd"].map((id) =>
+      slot(id, 10, "1 USDC"),
+    );
+    const out = say(holding(0, many, 30), 5);
+    expect(out.remedies.map((r) => r.kind)).toEqual([
+      "sendNow",
+      "sendNow",
+      "sendNow",
+      "activity",
+    ]);
+    // A card that can't send now offers Activity alone.
+    expect(
+      say(holding(0, many, 30), 5, "Send", {
+        sendNow: false,
+        activity: true,
+      }).remedies,
+    ).toEqual([{ kind: "activity", label: "Open Activity" }]);
+  });
+
+  it("an action not waiting for a batch: no Send now, said in the card's verb", () => {
+    const direct = {
+      id: "0xa",
+      batch: false,
+      assets: usdc(100),
+    };
+    const out = say(holding(10, [direct], 60), 50, "Withdraw");
+    expect(out.lines).toEqual([
+      "100 USDC is held by an action that hasn’t settled yet.",
+      "Its change, 60 USDC, returns when it settles.",
+      "You can withdraw up to 10 USDC now.",
+    ]);
+    expect(out.remedies.map((r) => r.kind)).toEqual(["use"]);
+  });
+
+  it("more than everything, notes in flight included, is simply too much", () => {
+    const position = holding(10, [slot("0xa", 100, "5 USDC")], 90);
+    expect(fundsShortfall([position], "idle", usdc(111))?.over).toBe(true);
+    expect(fundsShortfall([position], "idle", usdc(110))?.over).toBe(false);
+  });
+
+  it("are counted per position, from what the account says they spend", () => {
+    const IDLE = "0x01",
+      AAVE = "0x02";
+    const hold = {
+      assets: 5n,
+      change: 2n,
+      actions: [{ id: "0xa", batch: true, assets: 5n }],
+    };
+    expect(
+      positionFunds({
+        positions: [
+          { id: IDLE, mode: "idle" },
+          { id: AAVE, mode: "aave" },
+        ],
+        balances: { [IDLE]: { assets: 10n, shares: 10n } },
+        notes: [],
+        orders: [],
+        inFlight: { [IDLE]: hold },
+      }),
+    ).toMatchObject({
+      [IDLE]: { total: 10n, inFlight: hold },
+      [AAVE]: { total: 0n, inFlight: NOTHING_IN_FLIGHT },
+    });
+  });
+});
+
 it("says when an order expires, in the largest whole unit", () => {
   expect(untilText(now + 2.5 * 60_000, now)).toBe("in 3 min");
   expect(untilText(now + 59 * 60_000, now)).toBe("in 59 min");
   expect(untilText(now + 5 * 3_600_000, now)).toBe("in 5 h");
   expect(untilText(now + 3 * 86_400_000, now)).toBe("in 3 days");
   expect(untilText(now - 1, now)).toBeUndefined();
+});
+
+describe("Send now for waiting payments whose amounts aren't known", () => {
+  it("numbers them, so each button reads apart", () => {
+    const remedies = inFlightRemedies(
+      {
+        assets: 10n,
+        change: 0n,
+        actions: [
+          { id: "a", batch: true, assets: 5n },
+          { id: "b", batch: true, assets: 5n },
+        ],
+      },
+      { sendNow: true, activity: true },
+    );
+    expect(remedies.map((r) => r.label)).toEqual([
+      "Send waiting payment 1 now",
+      "Send waiting payment 2 now",
+    ]);
+  });
 });

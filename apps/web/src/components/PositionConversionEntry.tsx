@@ -94,7 +94,12 @@ export function PositionConversionEntry({
             ? undefined
             : hidden
               ? "••••"
-              : formatSwapAmount(shares, shareDecimals)
+              : formatSwapAmount(
+                  shares,
+                  shareDecimals,
+                  `${source.symbol} shares`,
+                  "down",
+                )
         }
         maximum={
           shares

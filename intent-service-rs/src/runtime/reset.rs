@@ -1,4 +1,4 @@
-//! `reset`: drops every account and note datum this service stores and replaces the keys that data
+//! `reset`: drops the account and note data managed under the service keys and replaces the keys that data
 //! was sealed under, keeping the executor, its nonce and spending, and the operator's settings.
 //!
 //! The order is what makes an interrupted reset safe. A marker beside the journal is written
@@ -38,8 +38,7 @@ use zeroize::Zeroizing;
 /// start creates them with this release's migrations. `seal_relayer` is the queue of the split
 /// service earlier releases had, and `seal_rfq` the maker directory: no start creates
 /// either again.
-const DROPPED: [&str; 9] = [
-    "seal_backup",
+const DROPPED: [&str; 8] = [
     "seal_batch",
     "seal_book",
     "seal_deferred",
@@ -51,7 +50,7 @@ const DROPPED: [&str; 9] = [
 ];
 /// `seal_rescue` (`migrations/015_rescue_ledger.sql`) holds spending records, no account data.
 #[cfg(test)]
-const KEPT: [&str; 1] = ["seal_rescue"];
+const KEPT: [&str; 2] = ["seal_rescue", "seal_backup"];
 
 /// Directories beside the journal whose files are moved to the backup, and the name inside each
 /// that stays: proof profiles are public and large.
@@ -288,7 +287,7 @@ impl Instance {
             ));
         }
         lines.push(
-            "Kept: the executor, its nonce and daily spending, rescue budgets, storage limits, settings, database, deployment selection and certificates.".into(),
+            "Kept: the executor, its nonce and daily spending, rescue budgets, encrypted account backups, storage limits, settings, database, deployment selection and certificates.".into(),
         );
         lines.push(
             "Dropped for good: the database rows, with any fee notes the split queue of an earlier release kept there. The journal and fee ledger are cleared, and copied to the backup first, still encrypted. Unclaimed fees in them can then be recovered only by hand. To keep them, claim them or save them with export-fees PRIVATE_OUTPUT first, with the version that recorded them: this version reads only the hash-based pool's fee notes, recorded under SEAL_FEE_SPEND_KEY, and export-fees stops at the first it cannot read, so export any incompatible notes with the release that recorded them before updating.".into(),
@@ -1227,10 +1226,7 @@ async fn drop_data(
 }
 
 /// The schemas whose `state` row holds a storage limit, with the migrations that create them.
-const LIMITED: [(&str, &str); 2] = [
-    ("seal_backup", crate::storage::backup::SCHEMA),
-    ("seal_delivery", crate::storage::delivery::SCHEMA),
-];
+const LIMITED: [(&str, &str); 1] = [("seal_delivery", crate::storage::delivery::SCHEMA)];
 
 async fn limits(client: &tokio_postgres::Client) -> Result<BTreeMap<String, i64>> {
     let mut found = BTreeMap::new();
@@ -1893,8 +1889,8 @@ mod tests {
                  INSERT INTO seal_book.intents(id,chain_id,adapter,intent,expires_at)
                    VALUES(decode(repeat('0b',32),'hex'),1,decode(repeat('02',20),'hex'),'{}',1);
                  INSERT INTO seal_book.reservations VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('0c',32),'hex'),decode(repeat('0b',32),'hex'));
-                 INSERT INTO seal_backup.copies(id,token) VALUES(decode(repeat('0d',32),'hex'),decode(repeat('0e',32),'hex'));
-                 INSERT INTO seal_backup.stamps VALUES(decode(repeat('0f',32),'hex'),1);
+                 INSERT INTO seal_backup.copies(id,token) VALUES(decode(repeat('0d',32),'hex'),decode(repeat('0e',32),'hex')) ON CONFLICT DO NOTHING;
+                 INSERT INTO seal_backup.stamps VALUES(decode(repeat('0f',32),'hex'),1) ON CONFLICT DO NOTHING;
                  UPDATE seal_backup.state SET max_bytes=88;
                  INSERT INTO seal_rfq.listings VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('10',20),'hex'),'{}',1,1);
                  INSERT INTO seal_deposit_addresses.watched(chain_id,factory,address,terms,state,expires_at,next_check_at)
@@ -1903,6 +1899,7 @@ mod tests {
                  INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
                    VALUES(repeat('17',32),1,'p','e','settled','{}','','',1);
                  INSERT INTO seal_batch.locks VALUES('k',repeat('17',32));
+                 INSERT INTO seal_batch.gas VALUES(1,'local',1,'100');
                  INSERT INTO seal_batch.batches VALUES('b',1,'p','e',false,'{}',1);
                  INSERT INTO seal_deposit_addresses.sponsored(chain_id,adapter,owner,nonce,id,submission,fee,state,deadline,next_check_at,created_at)
                    VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('13',20),'hex'),'1',decode(repeat('14',32),'hex'),'{}','1','queued',1,1,1);
@@ -2016,7 +2013,12 @@ mod tests {
                 .unwrap()
                 .join("\n");
             drop(opened);
-            assert!(lines.contains("SEAL_DATABASE_URL: seal_backup.copies, 1 rows."));
+            assert!(lines.contains("encrypted account backups"));
+            assert!(
+                !full
+                    .iter()
+                    .any(|(table, _)| table.starts_with("seal_backup."))
+            );
             assert_eq!(census(&client).await.unwrap(), full);
             assert_eq!(snapshot(&root), before);
             drop(journal);
@@ -2036,7 +2038,7 @@ mod tests {
                 }
             };
             assert_reset(&root, &backup, &before);
-            // Only the two limits are left of the dropped schemas.
+            // Only the delivery storage limit is left of the dropped schemas.
             for (table, count) in census(&client).await.unwrap() {
                 let expected = i64::from(table.ends_with(".state"));
                 assert_eq!(count, expected, "{table}");
@@ -2052,6 +2054,8 @@ mod tests {
             assert!(!exists(&client, "seal_relayer", "jobs").await.unwrap());
             for table in [
                 "seal_rescue.spend",
+                "seal_backup.stamps",
+                "seal_backup.copies",
                 "other.notes",
                 "seal_other.notes",
                 "public.jobs",
@@ -2146,7 +2150,7 @@ mod tests {
         let notes = "other.notes";
         for (add, undo, named) in [
             (
-                "CREATE VIEW other.copies AS SELECT * FROM seal_backup.copies",
+                "CREATE VIEW other.copies AS SELECT * FROM seal_delivery.memos",
                 "DROP VIEW other.copies",
                 "relation other.copies",
             ),
@@ -2161,7 +2165,7 @@ mod tests {
                 "constraint notes_job_fkey of other.notes",
             ),
             (
-                "ALTER TABLE other.notes ADD stamp seal_backup.stamps",
+                "ALTER TABLE other.notes ADD stamp seal_book.intents",
                 "ALTER TABLE other.notes DROP stamp",
                 "column other.notes.stamp",
             ),
@@ -2188,7 +2192,7 @@ mod tests {
                 "default privileges r in seal_book",
             ),
             (
-                "CREATE RULE copied AS ON INSERT TO other.notes DO ALSO INSERT INTO seal_backup.stamps DEFAULT VALUES",
+                "CREATE RULE copied AS ON INSERT TO other.notes DO ALSO INSERT INTO seal_book.intents DEFAULT VALUES",
                 "DROP RULE copied ON other.notes",
                 "rule copied of other.notes",
             ),
@@ -2254,7 +2258,7 @@ mod tests {
         let watch = database.pool().get().await.unwrap();
         let own = [pid(&client).await, pid(&worker).await, pid(&watch).await];
         for (work, connects, named) in [(
-            "BEGIN; LOCK TABLE seal_backup.copies IN ACCESS SHARE MODE",
+            "BEGIN; LOCK TABLE seal_delivery.memos IN ACCESS SHARE MODE",
             true,
             "is connected",
         )] {

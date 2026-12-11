@@ -19,10 +19,7 @@ import { WalletForkMismatchError } from "../rpc";
 import { walletNetworkReader } from "../wallet";
 import type { WalletNetworkSwitch } from "../use-wallet-network-switch";
 import { networkName } from "../network";
-import {
-  exitMaximum,
-  roundDepositSuggestion,
-} from "../exit-linkage";
+import { exitMaximum, roundDepositSuggestion } from "../exit-linkage";
 import { normalizeAmountInput } from "../math";
 import { parsePaymentAddress } from "../files";
 import { formatSwapAmount } from "../swap-amount";
@@ -37,8 +34,12 @@ import { RelayerDownNotice } from "./RelayerDownNotice";
 import { WithdrawDestination } from "./WithdrawDestination";
 import { FundsShortfallNote } from "./FundsFrom";
 import {
+  freeFunds,
   fundsShortfall,
+  inFlightCopy,
+  inFlightRemedies,
   shortfallCopy,
+  type FundsRemedy,
   type PositionFunds,
 } from "../position-funds";
 import { en, say, t } from "../../../shared/i18n/core";
@@ -91,6 +92,9 @@ export function PositionFundsEntry({
   known = [],
   amountProblem,
   sendFunds,
+  funds,
+  onActivity,
+  onSendNow,
   pick,
 }: {
   action: FundsAction;
@@ -156,6 +160,12 @@ export function PositionFundsEntry({
    * so an amount the chosen one can't cover names the one that can, with a switch to it.
    */
   sendFunds?: readonly PositionFunds[];
+  /** The chosen position's funds: what its actions in flight hold, said when the amount needs it. */
+  funds?: PositionFunds;
+  /** Opens Activity, where a payment waiting for its batch can be sent now. */
+  onActivity?: () => void;
+  /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
+  onSendNow?: (id: string) => void;
   /** The position to start from when the asset changes; else the same mode's. */
   pick?: (symbol: TokenSymbol) => PoolPosition | undefined;
 }) {
@@ -177,6 +187,8 @@ export function PositionFundsEntry({
     (ethOption && payWithEth) ||
     (deposit && BigInt(position.underlying) === 0n);
   const decimals = deposit || assetAmount ? position.decimals : shareDecimals;
+  const unit =
+    deposit || assetAmount ? position.symbol : `${position.symbol} shares`;
   const [funding, setFunding] = useState<{
     key: string;
     balance?: bigint;
@@ -275,11 +287,35 @@ export function PositionFundsEntry({
       ? shortfallCopy(shortfall, {
           symbol: position.symbol,
           verb: "Send",
-          amount: (units) => formatSwapAmount(units, decimals),
+          amount: (units) => formatSwapAmount(units, decimals, unit, "down"),
           now: Date.now(),
           cancel: false,
+          sendNow: Boolean(onSendNow),
+          activity: Boolean(onActivity),
         })
-      : undefined;
+      : insufficient && !deposit && funds && funds.inFlight.assets > 0n
+        ? {
+            // Withdrawals, and sends counted in shares: what actions in flight hold, in the token.
+            lines: inFlightCopy(funds.inFlight, freeFunds(funds), {
+              verb: action === "send" ? "Send" : "Withdraw",
+              symbol: position.symbol,
+              named: (units) =>
+                `${formatSwapAmount(units, position.decimals, position.symbol, "down")} ${position.symbol}`,
+            }),
+            remedies: inFlightRemedies(funds.inFlight, {
+              sendNow: Boolean(onSendNow),
+              activity: Boolean(onActivity),
+            }),
+          }
+        : undefined;
+  const remedy = (way: FundsRemedy) => {
+    if (way.kind === "activity") return onActivity?.();
+    if (way.kind === "sendNow") return onSendNow?.(way.id);
+    if (way.kind !== "use") return;
+    const next = positions.find((p) => p.id === way.position);
+    if (next) choose(next, true);
+    if (way.amount !== undefined) setAmount(formatUnits(way.amount, decimals));
+  };
   // Without the unwrap application, unwrapping is a call from the receiving
   // wallet, so it must be this one. With it, any address can receive ETH.
   const unwrapApplication = Boolean(config.walletDeployment?.eth);
@@ -406,7 +442,7 @@ export function PositionFundsEntry({
             balance={
               available === undefined
                 ? undefined
-                : formatSwapAmount(available, decimals)
+                : formatSwapAmount(available, decimals, unit, "down")
             }
             maximum={
               available !== undefined && available > 0n
@@ -435,7 +471,9 @@ export function PositionFundsEntry({
                       (fundingProblem === "network"
                         ? t("Your funding wallet is on a different network.")
                         : fundingProblem === "rpc"
-                          ? t("Your funding wallet is using a different local fork.")
+                          ? t(
+                              "Your funding wallet is using a different local fork.",
+                            )
                           : t(
                               "The wallet balance is temporarily unavailable.",
                             ))}
@@ -555,7 +593,12 @@ export function PositionFundsEntry({
                 onClick={() => setAmount(formatUnits(roundDeposit, decimals))}
               >
                 {t("Deposit {amount} {symbol}", {
-                  amount: formatSwapAmount(roundDeposit, decimals),
+                  amount: formatSwapAmount(
+                    roundDeposit,
+                    decimals,
+                    unit,
+                    "nearest",
+                  ),
                   symbol: position.symbol,
                 })}
               </button>
@@ -632,13 +675,7 @@ export function PositionFundsEntry({
             <FundsShortfallNote
               lines={shortfallNote.lines}
               remedies={shortfallNote.remedies}
-              onRemedy={(remedy) => {
-                if (remedy.kind !== "use") return;
-                const next = positions.find((p) => p.id === remedy.position);
-                if (next) choose(next, true);
-                if (remedy.amount !== undefined)
-                  setAmount(formatUnits(remedy.amount, decimals));
-              }}
+              onRemedy={remedy}
               disabled={busy}
             />
           ) : (

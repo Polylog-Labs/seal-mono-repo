@@ -200,6 +200,8 @@ export class PoolView {
   /** Committed roots in order, each with the leaves under it. */
   readonly roots: { root: string; leaves: number; block: number }[];
   private readonly at = new Map<string, number>();
+  /** The transaction that spent each nullifier. */
+  private readonly by = new Map<string, string>();
   constructor(
     readonly head: ChainHead,
     readonly logs: readonly PoolEvent[],
@@ -225,11 +227,17 @@ export class PoolView {
           break;
         case "Transact":
           log.cm.forEach((cm, k) => placed.push([log.firstIndex + k, cm]));
-          for (const nf of log.nf) this.spent.add(nf);
+          for (const nf of log.nf) {
+            this.spent.add(nf);
+            this.by.set(nf, log.tx);
+          }
           break;
         case "Consolidate":
           placed.push([log.leaf, log.cm]);
-          for (const nf of log.nf) this.spent.add(nf);
+          for (const nf of log.nf) {
+            this.spent.add(nf);
+            this.by.set(nf, log.tx);
+          }
           break;
       }
     placed.sort((x, y) => x[0] - y[0]);
@@ -259,6 +267,10 @@ export class PoolView {
   }
   isSpent(nf: string) {
     return this.spent.has(lower(nf));
+  }
+  /** The transaction that spent `nf`, if the logs hold it. */
+  spentBy(nf: string): string | undefined {
+    return this.by.get(lower(nf));
   }
   /** The latest committed root over at least `leaves` leaves: the one a proof should name. */
   committedRoot(leaves: number) {

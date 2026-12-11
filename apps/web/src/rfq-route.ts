@@ -1,5 +1,5 @@
 import { en } from "../../shared/i18n/core";
-import { formatTokenAmount } from "./token-amount";
+import { formatTokenAmount, type AmountRounding } from "./token-amount";
 import type { Config } from "./types";
 
 /**
@@ -481,9 +481,13 @@ export const ASK_AGAIN: ReadonlySet<DarkPoolMiss> = new Set([
   "used",
 ]);
 
-/** A maker's amount as every token amount shows: "1", "3,500.123456", "0.000312". Down. */
-export const routeAmount = (value: bigint, decimals: number): string =>
-  formatTokenAmount(value, decimals);
+/** A maker's amount as every token amount shows: "1", "3,500.123456", "0.000312". */
+export const routeAmount = (
+  value: bigint,
+  decimals: number,
+  symbol: string,
+  rounding: AmountRounding,
+): string => formatTokenAmount(value, decimals, symbol, rounding);
 
 /** "1:05", "0:09". */
 export function countdown(seconds: number): string {

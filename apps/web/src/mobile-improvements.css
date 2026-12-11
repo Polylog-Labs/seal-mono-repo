@@ -273,6 +273,13 @@
     padding-block: 9px;
     font-size: 12px;
   }
+  /* A long value ("No protocol fee" in Russian) wraps on the right rather than squeezing the
+     name beside it into a narrow column. */
+  .protocol-fees-summary dd {
+    max-width: 50%;
+    white-space: normal;
+    text-align: right;
+  }
   .protocol-fees .panel-heading {
     gap: 12px;
     flex-wrap: wrap;

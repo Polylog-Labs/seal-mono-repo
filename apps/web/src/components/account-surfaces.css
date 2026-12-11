@@ -430,6 +430,22 @@ a.activity-explorer-link:focus-visible {
   background: none;
   border-radius: 0;
 }
+.account-activity-list .activity-icon.is-token {
+  position: relative;
+  background: none;
+  border-radius: 0;
+}
+.account-activity-list .activity-icon.is-token .token-badge {
+  width: 100%;
+  height: 100%;
+}
+.activity-kind-mark.positive {
+  color: var(--green);
+  background: #eaf8f3;
+}
+[data-theme="blue"] .activity-kind-mark.positive {
+  background: #15382f;
+}
 .activity-swap-mark {
   position: absolute;
   left: -3px;

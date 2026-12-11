@@ -39,6 +39,24 @@ For comparison, one relayed direct withdrawal costs 4,506,234 gas, so four direc
 
 The reference relayer submits one proof per transaction on the direct route. On its batch route it queues transfers and withdrawals and settles up to sixteen in one aggregated proof once their fees pay for it ([Intent service](../../intent-service-rs/README.md#batch-route)). A proof made for a batch uses a different hash inside the proof, so the wallet chooses the route before it proves. The split verification route has not had an independent cryptographic audit.
 
+## Ethereum launch cost scenarios
+
+The table uses gas receipts from the mainnet fork at block 26,605,792, with the sixteen-member receipt from the Geth Osaka benchmark above. Each column gives the effective gas price and an illustrative ETH/USD price. The calculation is gas × gwei × ETH/USD ÷ 1 billion. Figures cover execution gas, including calldata, before relayer markup or a profit floor. The wallet obtains the executable quote before signing. [Fork measurements](../../config/measured-gas.json)
+
+| Action | Gas | 1 gwei, $2,000/ETH | 5 gwei, $3,000/ETH | 20 gwei, $4,000/ETH |
+| --- | ---: | ---: | ---: | ---: |
+| Deposit ETH into its idle position | 120,868 | $0.24 | $1.81 | $9.67 |
+| Commit the root over new notes (inline in a spend's transaction) | 1,028,479 | $2.06 | $15.43 | $82.28 |
+| Claim a payment through the relayer (one note, fee note) | 4,421,045 | $8.84 | $66.32 | $353.68 |
+| Pay through the relayer (two notes, fee note) | 4,558,173 | $9.12 | $68.37 | $364.65 |
+| Withdraw through the relayer (two notes, public fee) | 4,491,603 | $8.98 | $67.37 | $359.33 |
+| Merge 8 notes into one | 4,569,784 | $9.14 | $68.55 | $365.58 |
+| Merge notes through the relayer: its fee transact, then the consolidation | 9,009,116 | $18.02 | $135.14 | $720.73 |
+| Three-member batch, per filled member | 5,291,235 | $10.58 | $79.37 | $423.30 |
+| Sixteen-member batch, per filled member (Geth Osaka) | 1,279,565 | $2.56 | $19.19 | $102.37 |
+
+A batch divides its cost among the members that actually settle. At the middle price a three-member batch costs more per member than an immediate withdrawal. Waiting for a well-filled sixteen-member cohort materially reduces that cost. The wallet offers a wait for eligible transfers and withdrawals when the quoted batch saves money. A swap executes on its own route. The release owner still needs to approve the public fee policy and high-gas threshold.
+
 ## UI budgets
 
 | Action           | Gas budget | Unsigned bytes |

@@ -155,8 +155,6 @@ test("a failed site build blocks every promotion and a successful batch deploys 
     GIT_COMMITTER_NAME: "Fixture",
     GIT_AUTHOR_EMAIL: "fixture@example.invalid",
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-    NODE_FOR_TEST: process.execPath,
-    CALLS: calls,
     // macOS: the git shim needs the developer directory a machine without Xcode's license uses.
     ...(process.env.DEVELOPER_DIR
       ? { DEVELOPER_DIR: process.env.DEVELOPER_DIR }
@@ -176,17 +174,23 @@ test("a failed site build blocks every promotion and a successful batch deploys 
     readFileSync(join(scripts, "ci/affected.ts")),
   );
   mkdirSync(join(repo, "config/npm"), { recursive: true });
+  mkdirSync(join(repo, "scripts/git-hooks"), { recursive: true });
+  writeFileSync(
+    join(repo, "scripts/git-hooks/pre-push"),
+    readFileSync(join(scripts, "git-hooks/pre-push")),
+  );
   writeFileSync(join(repo, "config/npm/package-lock.json"), "{}");
   git("add", ".");
   git("commit", "--quiet", "-m", "base");
   const base = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", base);
   writeFileSync(join(repo, "config/npm/package.json"), "{}");
   git("add", ".");
   git("commit", "--quiet", "-m", "touch every site");
   const target = git("rev-parse", "HEAD");
   writeTool(
     "node",
-    `if [ "$1" = -p ]; then echo 24; else exec "$NODE_FOR_TEST" "$@"; fi`,
+    `if [ "$1" = -p ]; then echo 24; else exec "${process.execPath}" "$@"; fi`,
   );
   writeTool(
     "npm",
@@ -195,6 +199,7 @@ test("a failed site build blocks every promotion and a successful batch deploys 
   writeTool(
     "vercel",
     `
+CALLS="$HOME/calls"
 printf '%s %s\\n' "$1" "$VERCEL_PROJECT_ID" >> "$CALLS"
 case "$1" in
   pull)
@@ -204,7 +209,7 @@ case "$1" in
   build)
     test "$VERCEL_INSTALL_COMPLETED" = 1
     test "$VERCEL_ENV" = production
-    if [ "$FAIL_SECOND" = 1 ] && [ "$(grep -c '^build ' "$CALLS")" = 2 ]; then exit 1; fi
+    if [ -f "$HOME/fail-second" ] && [ "$(grep -c '^build ' "$CALLS")" = 2 ]; then exit 1; fi
     mkdir -p .vercel/output
     echo "$VERCEL_PROJECT_ID" > .vercel/output/config.json ;;
   deploy)
@@ -215,11 +220,12 @@ esac`,
   );
   const invoke = (fail: boolean, dry = false) => {
     writeFileSync(calls, "");
+    if (fail) writeFileSync(join(fixture, "fail-second"), "");
+    else rmSync(join(fixture, "fail-second"), { force: true });
     execFileSync("sh", [join(scripts, "git-hooks/pre-push")], {
       cwd: repo,
       env: {
         ...env,
-        FAIL_SECOND: fail ? "1" : "0",
         SEAL_DEPLOY_DRY: dry ? "1" : "0",
       },
       input: `refs/heads/main ${target} refs/heads/main ${base}\n`,

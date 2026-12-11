@@ -282,7 +282,7 @@ describe("a swap's row: what it sold and bought", () => {
       shares: (id, shares) =>
         id === USDC
           ? `${units(shares, 12)} USDC shares`
-          : format.shares(id, shares),
+          : format.shares(id, shares, "nearest"),
       shareUnits: (id, shares) =>
         id === USDC ? undefined : format.shareUnits!(id, shares),
     };
@@ -429,14 +429,14 @@ describe("a swap's detail: where it stands, as its row says", () => {
       {
         label: "Sold",
         value: "3,000 DAI",
-        amount: true,
+        amount: "nearest",
         token: "DAI",
         place: "lead",
       },
       {
         label: "Received",
         value: "2,998.71 USDC",
-        amount: true,
+        amount: "nearest",
         token: "USDC",
         place: "lead",
       },

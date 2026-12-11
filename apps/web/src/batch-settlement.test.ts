@@ -15,6 +15,7 @@ import {
   releaseReasonText,
   savingPercent,
   skipReasonText,
+  slotHold,
   slotWindows,
   windowShort,
   type BatchWait,
@@ -308,5 +309,42 @@ describe("this device's batch labels in its vault", () => {
     const opened = await decryptVault(await encryptVault(vault, key), key);
     expect(opened.batchSlots).toEqual(vault.batchSlots);
     expect(JSON.stringify(appRecords(vault) ?? {})).not.toContain(ID);
+  });
+});
+
+describe("what a batch slot holds of the balance until it settles, as the swap says an order's", () => {
+  const text = (units: bigint) =>
+    `${(Number(units) / 1e6).toLocaleString("en-US")} USDC`;
+  const hold = (spend: "payment" | "link" | "withdrawal", free: bigint) =>
+    slotHold({
+      spend,
+      whole: 100_000000n,
+      change: 95_000000n,
+      free,
+      until: "5:58 PM",
+      text,
+    });
+
+  it("the whole note, its change, and what stays free", () => {
+    expect(hold("payment", 40_000000n)).toEqual({
+      terms: [
+        {
+          label: "Held until it settles",
+          value: "100 USDC · 95 USDC returns after",
+        },
+        { label: "Still spendable", value: "40 USDC" },
+      ],
+      note: "This payment holds 100 USDC of your balance until its batch settles or times out (5:58 PM); 95 USDC of it comes back then.",
+    });
+    expect(hold("payment", 0n).terms[1].value).toBe("0 USDC");
+  });
+
+  it("names each kind of spend", () => {
+    expect(hold("link", 1n).note).toBe(
+      "This payment link holds 100 USDC of your balance until its batch settles or times out (5:58 PM); 95 USDC of it comes back then.",
+    );
+    expect(hold("withdrawal", 1n).note).toBe(
+      "This withdrawal holds 100 USDC of your balance until its batch settles or times out (5:58 PM); 95 USDC of it comes back then.",
+    );
   });
 });

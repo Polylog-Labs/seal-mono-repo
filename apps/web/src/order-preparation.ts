@@ -112,13 +112,14 @@ export function orderPreparation({
   /** The split can't happen: the order holds `held` (in token units) until it closes. */
   hold?: { held: bigint; reason: HoldReason };
 }): OrderPreparation {
-  const text = (value: bigint, rounding?: AmountRounding) =>
-    `${formatSwapAmount(value, decimals, rounding)} ${symbol}`;
+  // What the order holds and returns, to the nearest; what stays spendable, down.
+  const text = (value: bigint, rounding: AmountRounding = "nearest") =>
+    `${formatSwapAmount(value, decimals, symbol, rounding)} ${symbol}`;
   const balanceTerms = (reserved: string, spendable?: bigint) => [
     { label: en("Held until it closes"), value: reserved },
     ...(spendable === undefined
       ? []
-      : [{ label: en("Still spendable"), value: text(spendable) }]),
+      : [{ label: en("Still spendable"), value: text(spendable, "down") }]),
   ];
   const held = (whole: bigint) => {
     const returning = whole - amount;
@@ -179,7 +180,7 @@ export function orderPreparation({
         {
           id: "hold",
           label: en`Hold the whole ${text(split.held!)} until it closes (1 proof)`,
-          detail: en`${formatSwapAmount(whole.returning, decimals)} comes back when it fills, expires or is cancelled.`,
+          detail: en`${formatSwapAmount(whole.returning, decimals, symbol, "nearest")} comes back when it fills, expires or is cancelled.`,
           proofs: 1,
           terms: whole.terms,
           network: SOLVER_GAS,

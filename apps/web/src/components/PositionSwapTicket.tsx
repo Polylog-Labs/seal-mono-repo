@@ -58,12 +58,14 @@ import "./trade/trade.css";
 import { useSwapRefresh } from "../use-swap-refresh";
 import { expiryInMinutes, type OrderExpiry } from "./OrderExpiryField";
 import {
+  NOTHING_IN_FLIGHT,
   fundsName,
   fundsShortfall,
   shortfallCopy,
   spendFrom,
   type FundsRemedy,
   type HoldingOrder,
+  type InFlightHold,
   type PositionFunds,
 } from "../position-funds";
 import { FundsFrom, FundsShortfallNote } from "./FundsFrom";
@@ -115,6 +117,12 @@ interface Props {
   holdingOrders?: Record<string, readonly HoldingOrder[]>;
   /** Opens an open order's cancellation. */
   cancelOrder?: (id: string) => void;
+  /** What each position's actions in flight spend (none of it in `balances`), by position id. */
+  inFlight?: Record<string, InFlightHold>;
+  /** Opens Activity, where a payment waiting for its batch can be sent now. */
+  openActivity?: () => void;
+  /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
+  sendNow?: (id: string) => void;
   /** A review is open beside the ticket: the main button submits it. */
   reviewing?: { label: string; submit: () => void; disabled?: boolean };
   /** Called when the ticket changes while a review is open: the review's terms are stale. */
@@ -166,6 +174,9 @@ export function PositionSwapTicket({
   heldByOrders,
   holdingOrders,
   cancelOrder,
+  inFlight,
+  openActivity,
+  sendNow,
   opened,
   open,
   marketAvailable,
@@ -201,6 +212,7 @@ export function PositionSwapTicket({
       total: free(p) + held,
       held,
       orders: holdingOrders?.[p.id] ?? [],
+      inFlight: inFlight?.[p.id] ?? NOTHING_IN_FLIGHT,
     };
   };
   /** The position picked by hand, kept until the token changes. */
@@ -412,6 +424,8 @@ export function PositionSwapTicket({
       amount: (units) => stableCentsAmount(units, sell.decimals, sell.symbol),
       now: Date.now(),
       cancel: Boolean(cancelOrder),
+      sendNow: Boolean(sendNow),
+      activity: Boolean(openActivity),
     });
   /** Both positions hold some of the token: the ticket offers the other. */
   const splitFunds =
@@ -430,7 +444,11 @@ export function PositionSwapTicket({
   const remedy = (way: FundsRemedy) =>
     way.kind === "cancel"
       ? cancelOrder?.(way.order)
-      : choosePosition(way.position, way.amount);
+      : way.kind === "activity"
+        ? openActivity?.()
+        : way.kind === "sendNow"
+          ? sendNow?.(way.id)
+          : choosePosition(way.position, way.amount);
   // An order that splits its note first runs two private proofs: said quietly, with the nearest
   // amount that runs one, never under the pair's smallest order. A maker's trade isn't split.
   const smallestOrder =
@@ -563,20 +581,23 @@ export function PositionSwapTicket({
         })
       : undefined;
   // The Buy amount is what lands after every fee: a limit order's exactly, a maker's quote
-  // exactly, a swap's expected amount. Rounded down, never up.
+  // exactly, a swap's expected amount.
+  const quoted = manual
+    ? undefined
+    : rfq
+      ? offer && {
+          units: quoteNet(offer),
+          decimals: offerInto?.decimals ?? buy.decimals,
+        }
+      : market && { units: market.start, decimals: buy.decimals };
+  // Exact, for the checks and its USD value; the field shows it rounded to the nearest.
   const output = manual
     ? limit
-    : rfq
-      ? offer
-        ? plainSwapAmount(
-            quoteNet(offer),
-            offerInto?.decimals ?? buy.decimals,
-            true,
-          )
-        : undefined
-      : market
-        ? plainSwapAmount(market.start, buy.decimals, true)
-        : undefined;
+    : quoted && formatUnits(quoted.units, quoted.decimals);
+  const shownOutput = manual
+    ? limit
+    : quoted &&
+      plainSwapAmount(quoted.units, quoted.decimals, buy.symbol, "nearest");
   // The token's positions that may receive a maker's payment, the ticket's first.
   const buyPositions = [
     buy.id,
@@ -802,7 +823,9 @@ export function PositionSwapTicket({
               label={t("Sell from")}
               positions={sellFunds}
               chosen={sell.id}
-              amount={(units) => formatSwapAmount(units, sell.decimals)}
+              amount={(units) =>
+                formatSwapAmount(units, sell.decimals, sell.symbol, "down")
+              }
               onChoose={(p) => choosePosition(p.id)}
               disabled={busy}
             />
@@ -810,11 +833,16 @@ export function PositionSwapTicket({
         }
         held={
           heldByOrders?.[sell.id]
-            ? formatSwapAmount(heldByOrders[sell.id], sell.decimals)
+            ? formatSwapAmount(
+                heldByOrders[sell.id],
+                sell.decimals,
+                sell.symbol,
+                "nearest",
+              )
             : undefined
         }
         onMax={balance !== undefined ? () => sellMax(balance) : undefined}
-        output={output}
+        output={shownOutput}
         onOutputAmount={
           manual
             ? (v) => {
@@ -887,7 +915,12 @@ export function PositionSwapTicket({
                       }}
                     >
                       {t("Use {amount} for 1", {
-                        amount: formatSwapAmount(proofs.use, sell.decimals),
+                        amount: formatSwapAmount(
+                          proofs.use,
+                          sell.decimals,
+                          sell.symbol,
+                          "nearest",
+                        ),
                       })}
                     </button>
                   </>
@@ -925,10 +958,16 @@ export function PositionSwapTicket({
         // in, where the swap opens after them, then the least it receives at max slippage.
         <dl className="swap-breakdown" aria-label={t("How your swap adds up")}>
           <SwapDetail
-            label={en`Market quote for ${formatSwapAmount(sellAmount, sell.decimals)} ${sell.symbol}`}
-            title={reviewAmount(current.amount, buy.decimals, buy.symbol).title}
+            label={en`Market quote for ${formatSwapAmount(sellAmount, sell.decimals, sell.symbol, "nearest")} ${sell.symbol}`}
+            title={
+              reviewAmount(current.amount, buy.decimals, buy.symbol, "nearest")
+                .title
+            }
           >
-            {reviewAmount(current.amount, buy.decimals, buy.symbol).text}
+            {
+              reviewAmount(current.amount, buy.decimals, buy.symbol, "nearest")
+                .text
+            }
           </SwapDetail>
           {market.fees.map((fee) => {
             const term = feeTerm(fee, "market");
@@ -940,9 +979,15 @@ export function PositionSwapTicket({
           })}
           <SwapDetail
             label={en("Expected")}
-            title={reviewAmount(market.start, buy.decimals, buy.symbol).title}
+            title={
+              reviewAmount(market.start, buy.decimals, buy.symbol, "nearest")
+                .title
+            }
           >
-            {reviewAmount(market.start, buy.decimals, buy.symbol).text}
+            {
+              reviewAmount(market.start, buy.decimals, buy.symbol, "nearest")
+                .text
+            }
           </SwapDetail>
         </dl>
       ) : null}
@@ -951,7 +996,13 @@ export function PositionSwapTicket({
           <Rich
             text="You receive at least <strong>{amount} {symbol}</strong> after fees, at {slippage}% max slippage"
             values={{
-              amount: formatSwapAmount(minimumUnits, buy.decimals),
+              // A floor: never shown above what it guarantees.
+              amount: formatSwapAmount(
+                minimumUnits,
+                buy.decimals,
+                buy.symbol,
+                "down",
+              ),
               symbol: buy.symbol,
               slippage,
             }}
@@ -964,7 +1015,12 @@ export function PositionSwapTicket({
           {t(
             "Your slippage leaves less than a solver's gas (about {solverGas} {symbol}), so the swap may not fill. Allow more slippage.",
             {
-              solverGas: formatSwapAmount(solverGas, buy.decimals, "up"),
+              solverGas: formatSwapAmount(
+                solverGas,
+                buy.decimals,
+                buy.symbol,
+                "up",
+              ),
               symbol: buy.symbol,
             },
           )}

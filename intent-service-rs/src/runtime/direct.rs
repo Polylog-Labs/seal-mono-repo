@@ -473,7 +473,6 @@ impl Direct {
                             balance_at = now();
                         }
                         let mut next = engine.journal.data.clone();
-                        next.records.retain(|_, r| r.signed.is_some() || r.completed_at.is_none_or(|t| t >= now().saturating_sub(86400)));
                         next.budgets.retain(|day, _| day.parse::<u64>().is_ok_and(|d| d >= (now()/86400).saturating_sub(7)));
                         if (next.records.len() != engine.journal.data.records.len() || next.budgets.len() != engine.journal.data.budgets.len()) && engine.journal.commit(next).is_err() {
                             log("recovery storage unavailable", json!({}));
@@ -1013,15 +1012,7 @@ impl Engine {
             self.advance_saved(&id, true).await;
         } else {
             ensure!(
-                self.journal.data.records.len() < 10000
-                    && self
-                        .journal
-                        .data
-                        .records
-                        .values()
-                        .filter(|r| r.completed_at.is_none())
-                        .count()
-                        < 1000,
+                self.journal.data.has_admission_capacity(),
                 AdmissionError::Capacity
             );
             let deadline: u64 = request["quote"]["deadline"]
@@ -1029,7 +1020,10 @@ impl Engine {
                 .ok_or(AdmissionError::Invalid)?
                 .parse()
                 .map_err(|_| AdmissionError::Invalid)?;
-            ensure!(deadline > now(), AdmissionError::Invalid);
+            ensure!(
+                quote::has_inclusion_window(deadline, now()),
+                AdmissionError::Invalid
+            );
             let operation = Record::operation_of(&request);
             log(
                 "intent received",
@@ -1226,6 +1220,24 @@ impl Engine {
             })
             .map(|(id, record)| (id.clone(), record.clone()))
             .collect();
+        // Keep validated replacements for the lifespan of the quote. Count only
+        // supersessions of the same input; unrelated spends remain independent.
+        if !conflicts.is_empty() {
+            let recent = now().saturating_sub(300);
+            let repeated = self
+                .journal
+                .data
+                .records
+                .values()
+                .filter(|r| {
+                    r.reason.as_deref() == Some("superseded")
+                        && r.completed_at.is_some_and(|at| at >= recent)
+                        && r.nullifiers.iter().any(|n| nullifiers.contains(n))
+                })
+                .take(4)
+                .count();
+            ensure!(repeated < 4, AdmissionError::Conflict);
+        }
         // This request has passed authorization and on-chain simulation. It can
         // replace unsigned work, but cannot revoke bytes already signed for the
         // network. Keep quote-ID/ciphertext conflicts separate from this case.
@@ -1275,7 +1287,6 @@ impl Engine {
                 .into(),
             );
             old.completed_at = Some(now());
-            old.nullifiers.clear();
             old.request = None;
             old.remote = false;
         }
@@ -2822,7 +2833,14 @@ mod database_tests {
             engine.journal.data.records[&first_id].reason.as_deref(),
             Some("superseded")
         );
-        assert!(engine.journal.data.records[&first_id].nullifiers.is_empty());
+        let retired = &engine.journal.data.records[&first_id];
+        assert!(retired.completed_at.is_some());
+        assert!(retired.request.is_none());
+        assert!(!retired.nullifiers.is_empty());
+        assert_eq!(
+            retired.nullifiers,
+            engine.journal.data.records[&second_id].nullifiers
+        );
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         let client = engine.worker.db.get().await.unwrap();
         let rows = client
@@ -2834,17 +2852,47 @@ mod database_tests {
 
         engine.journal = Journal::load(root.join("journal.bin"), [9; 32], "test".into()).unwrap();
         assert_eq!(engine.submit(first).await.unwrap()["error"], "superseded");
+        // The first replacement already counts. Three more can take ownership of
+        // these inputs; the next must leave the last accepted request recoverable.
+        let mut current = second;
+        for _ in 0..3 {
+            current = request(&engine.worker.config, &engine.worker.rpc).await;
+            assert_eq!(
+                engine.submit(current.clone()).await.unwrap()["state"],
+                "queued"
+            );
+        }
+        engine.journal = Journal::load(root.join("journal.bin"), [9; 32], "test".into()).unwrap();
+        let before = serde_json::to_value(&engine.journal.data).unwrap();
+        let excess = request(&engine.worker.config, &engine.worker.rpc).await;
+        assert_eq!(
+            engine
+                .submit(excess)
+                .await
+                .unwrap_err()
+                .downcast_ref::<AdmissionError>(),
+            Some(&AdmissionError::Conflict)
+        );
+        assert_eq!(serde_json::to_value(&engine.journal.data).unwrap(), before);
+        let current_id = journal::id(current["quote"]["id"].as_str().unwrap()).unwrap();
+        let rows = client
+            .query("SELECT id FROM seal_deferred.intents", &[])
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get::<_, String>(0), current_id);
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         engine.worker.config.daily_budget_wei = "20000000".into();
         assert_eq!(
-            engine.submit(second.clone()).await.unwrap()["state"],
+            engine.submit(current.clone()).await.unwrap()["state"],
             "broadcast"
         );
         assert_eq!(
-            engine.journal.data.records[&second_id]
+            engine.journal.data.records[&current_id]
                 .signed
                 .as_ref()
                 .unwrap()["quote"],
-            second["quote"]
+            current["quote"]
         );
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
         assert_eq!(engine.journal.data.next_nonce, 1);

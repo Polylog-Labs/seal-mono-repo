@@ -1,0 +1,25 @@
+{
+  "environment": "Loopback Anvil Ethereum fork with an isolated PostgreSQL relayer",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26608237,
+    "blockHash": "0x97fc6d444ab439f1a32e76a28fe734531cbf8b55b8bd8c14c1902bcfc7b20922"
+  },
+  "deploymentSource": "51a13ba6b4796149041bce609275d7f32526bf38",
+  "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+  "manager": "0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9",
+  "contracts": 21,
+  "deploymentTransactions": 18,
+  "registeredPositions": 7,
+  "wallet": {
+    "buildTarget": "mainnet --rehearsal",
+    "browserChainLabel": "Devnet fork"
+  },
+  "relayer": {
+    "health": true,
+    "chainId": 1,
+    "pool": "0xf337011ed92ddf4653f9e919a522520cf5d0d101",
+    "mode": "simulate",
+    "positionsAdvertised": 7
+  }
+}

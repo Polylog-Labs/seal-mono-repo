@@ -168,6 +168,7 @@ mod tests {
     fn client(identity: u8, onion: bool) -> Client {
         Client {
             identity: vec![identity; 32],
+            prefixes: Vec::new(),
             onion,
         }
     }

@@ -7,7 +7,10 @@ import {
   type TicketMode,
 } from "../../src/components/PositionSwapTicket";
 import { ShieldPage } from "../../src/components/shield/ShieldPage";
-import type { PositionFunds } from "../../src/position-funds";
+import {
+  NOTHING_IN_FLIGHT,
+  type PositionFunds,
+} from "../../src/position-funds";
 import { applyAppearance, readAppearance } from "../../src/use-theme";
 import type { Config } from "../../src/types";
 // The application's stylesheets, in main.tsx's order.
@@ -63,8 +66,16 @@ const funds: PositionFunds[] = [
     total: IDLE,
     held,
     orders: held ? [order] : [],
+    inFlight: NOTHING_IN_FLIGHT,
   },
-  { id: aave.id, mode: "aave", total: AAVE, held: 0n, orders: [] },
+  {
+    id: aave.id,
+    mode: "aave",
+    total: AAVE,
+    held: 0n,
+    orders: [],
+    inFlight: NOTHING_IN_FLIGHT,
+  },
 ];
 
 function Ticket() {

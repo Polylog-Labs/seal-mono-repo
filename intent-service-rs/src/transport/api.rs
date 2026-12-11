@@ -24,8 +24,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use lru::LruCache;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::num::NonZeroUsize;
 use std::{
     collections::{BTreeMap, HashMap},
     net::{IpAddr, SocketAddr},
@@ -61,76 +63,101 @@ const BOOK_READS_PER_MINUTE: u32 = 300;
 const BOOK_ABUSE_PER_MINUTE: u32 = 600;
 const BOOK_TIMEOUT_SECONDS: u64 = 3600;
 
+const CLIENT_HISTORY: NonZeroUsize = NonZeroUsize::new(8192).unwrap();
+
 #[derive(Default)]
 struct BookReader {
     minute: u64,
     requests: u32,
-    blocked_until: u64,
 }
 
-#[derive(Default)]
 struct BookReadLimit {
-    minute: u64,
-    readers: HashMap<Vec<u8>, BookReader>,
+    readers: LruCache<Vec<u8>, BookReader>,
+    blocked: LruCache<Vec<u8>, u64>,
+}
+
+impl Default for BookReadLimit {
+    fn default() -> Self {
+        Self {
+            readers: LruCache::new(CLIENT_HISTORY),
+            blocked: LruCache::new(CLIENT_HISTORY),
+        }
+    }
 }
 
 impl BookReadLimit {
     fn retry_after(&mut self, identity: Vec<u8>, timestamp: u64) -> Option<u64> {
+        if let Some(until) = self.blocked.peek(&identity)
+            && *until > timestamp
+        {
+            return Some(*until - timestamp);
+        }
         let minute = timestamp / 60;
-        let minute_remaining = 60 - timestamp % 60;
-        if self.minute != minute {
-            self.minute = minute;
-            self.readers
-                .retain(|_, reader| reader.blocked_until > timestamp);
-        }
-        if self.readers.len() >= 8192 && !self.readers.contains_key(&identity) {
-            return Some(minute_remaining);
-        }
-        let reader = self.readers.entry(identity).or_default();
-        if reader.blocked_until > timestamp {
-            return Some(reader.blocked_until - timestamp);
-        }
-        if reader.minute != minute || reader.blocked_until != 0 {
+        let reader = self
+            .readers
+            .get_or_insert_mut(identity.clone(), BookReader::default);
+        if reader.minute != minute {
             *reader = BookReader {
                 minute,
-                ..Default::default()
+                requests: 0,
             };
         }
         reader.requests += 1;
         if reader.requests > BOOK_ABUSE_PER_MINUTE {
-            reader.blocked_until = timestamp + BOOK_TIMEOUT_SECONDS;
+            self.blocked.put(identity, timestamp + BOOK_TIMEOUT_SECONDS);
             Some(BOOK_TIMEOUT_SECONDS)
         } else {
-            (reader.requests > BOOK_READS_PER_MINUTE).then_some(minute_remaining)
+            (reader.requests > BOOK_READS_PER_MINUTE).then_some(60 - timestamp % 60)
         }
     }
 }
 
-/// Admission work stays valid for two five-minute epochs; this many live stamps fit at once.
-const MAX_STAMPS: usize = 1 << 17;
-
-/// Admission work already spent, until it expires. A stamp admits one write.
+/// Two rotating Bloom filters for the two valid admission epochs. A false
+/// positive asks for new work. A live stamp is never evicted to admit another.
 #[derive(Default)]
 struct Stamps {
-    minute: u64,
-    spent: HashMap<[u8; 32], u64>,
+    epochs: [StampEpoch; 2],
+}
+
+#[derive(Default)]
+struct StampEpoch {
+    expiry: u64,
+    bits: Vec<u64>,
 }
 
 impl Stamps {
-    fn spent(&self, stamp: &[u8; 32], time: u64) -> bool {
-        self.spent.get(stamp).is_some_and(|expiry| *expiry > time)
+    // Eight MiB per active epoch. The work digest supplies eight independent slices.
+    const WORDS: usize = 1 << 20;
+
+    fn bits(stamp: &[u8; 32]) -> impl Iterator<Item = (usize, u64)> + '_ {
+        stamp.chunks_exact(4).map(|part| {
+            let index = u32::from_be_bytes(part.try_into().expect("four bytes")) as usize;
+            ((index >> 6) % Self::WORDS, 1u64 << (index & 63))
+        })
     }
-    /// Records a stamp as spent. False when it already was, or when the store is full of live
-    /// stamps: either way the request needs new work.
+
+    fn spent(&self, stamp: &[u8; 32], time: u64) -> bool {
+        self.epochs.iter().any(|epoch| {
+            epoch.expiry > time
+                && Self::bits(stamp).all(|(word, mask)| epoch.bits[word] & mask != 0)
+        })
+    }
+
     fn spend(&mut self, stamp: [u8; 32], expiry: u64, time: u64) -> bool {
-        if self.minute != time / 60 || self.spent.len() >= MAX_STAMPS {
-            self.minute = time / 60;
-            self.spent.retain(|_, expiry| *expiry > time);
-        }
-        if self.spent(&stamp, time) || self.spent.len() >= MAX_STAMPS {
+        if time >= expiry || self.spent(&stamp, time) {
             return false;
         }
-        self.spent.insert(stamp, expiry);
+        let epoch = &mut self.epochs[((expiry / 300) % 2) as usize];
+        if epoch.expiry != expiry {
+            if epoch.expiry > time {
+                return false;
+            }
+            epoch.expiry = expiry;
+            epoch.bits = vec![0; Self::WORDS];
+        }
+        for (word, mask) in Self::bits(&stamp) {
+            epoch.bits[word] |= mask;
+        }
         true
     }
 }
@@ -247,6 +274,7 @@ pub struct Api {
     pub quote_key: [u8; 32],
     pub admission_key: [u8; 32],
     clients: Mutex<RateLimit>,
+    prefixes: Mutex<LruCache<Vec<u8>, Bucket>>,
     book_reads: Mutex<BookReadLimit>,
     /// The onion budget's minute and its count so far.
     onion: Mutex<(u64, u32)>,
@@ -265,7 +293,7 @@ pub struct Api {
     pub backup: Option<super::backup::Backups>,
     /// The pool's finalized logs, which apps may start their history from.
     pub history: super::history::History,
-    cooldowns: Mutex<HashMap<(Vec<u8>, String), u64>>,
+    cooldowns: Mutex<LruCache<(Vec<u8>, String), u64>>,
     pub health: super::health::Health,
     pub checks: super::checks::Checks,
     /// The maker this relayer hosts, once it runs: it answers `/relay/rfq/*`.
@@ -299,6 +327,7 @@ impl Api {
             quote_key,
             admission_key,
             clients: Mutex::new(RateLimit::new(MAX_CLIENTS)),
+            prefixes: Mutex::new(LruCache::new(CLIENT_HISTORY)),
             book_reads: Mutex::new(BookReadLimit::default()),
             onion: Mutex::new((0, 0)),
             stamps: Mutex::new(Stamps::default()),
@@ -310,7 +339,7 @@ impl Api {
             direct: None,
             delivery: None,
             backup: None,
-            cooldowns: Mutex::new(HashMap::new()),
+            cooldowns: Mutex::new(LruCache::new(CLIENT_HISTORY)),
             health: Default::default(),
             checks: Default::default(),
             rfq: Default::default(),
@@ -461,6 +490,7 @@ pub struct Onion;
 #[derive(Clone)]
 pub(crate) struct Client {
     pub(crate) identity: Vec<u8>,
+    pub(crate) prefixes: Vec<(Vec<u8>, u32)>,
     /// True when the client shares the one onion identity: it came through the onion service and
     /// that service exports no circuits. Such clients are bounded together, never one by one.
     pub(crate) onion: bool,
@@ -775,16 +805,40 @@ async fn guard_inner(
     let circuit = if onion { tor_circuit(peer) } else { None };
     // Onion clients share one identity unless the onion service names each one's circuit.
     let shared = onion && circuit.is_none();
-    let identity = match circuit {
-        Some(circuit) => circuit_identity(&api, circuit),
-        None if onion => onion_identity(&api),
-        None => match client_identity(&api, peer, request.headers()) {
-            Ok(identity) => identity,
+    // A full shared budget must not create any new per-circuit state. Charge it
+    // after the individual checks so rejected requests cannot crowd out other circuits.
+    if onion {
+        let budget = api.onion.lock().expect("onion mutex");
+        let t = now();
+        if budget.0 == t / 60 && budget.1 >= ONION_REQUESTS_PER_MINUTE {
+            return retry_response(
+                60 - t % 60,
+                "This relayer's onion service is busy. Retry shortly.",
+            );
+        }
+    }
+    let (identity, prefixes) = match circuit {
+        Some(circuit) => (circuit_identity(&api, circuit), Vec::new()),
+        None if onion => (onion_identity(&api), Vec::new()),
+        None => match client_keys(&api, peer, request.headers()) {
+            Ok(keys) => keys,
             Err(_) => return fail(StatusCode::BAD_REQUEST, "Invalid client identity"),
         },
     };
+    let at = Instant::now();
+    {
+        let mut buckets = api.prefixes.lock().expect("prefix budgets");
+        for (key, factor) in &prefixes {
+            let limit = CLIENT_REQUESTS_PER_MINUTE * factor;
+            let bucket = buckets.get_or_insert_mut(key.clone(), || Bucket::full(limit, at));
+            if let Err(seconds) = bucket.take(limit, at) {
+                return retry_response(seconds, "Try again later");
+            }
+        }
+    }
     request.extensions_mut().insert(Client {
         identity: identity.clone(),
+        prefixes,
         onion: shared,
     });
     // A client's own limits come first. A request its address or Tor circuit may not make never
@@ -908,11 +962,8 @@ pub(crate) fn quote_failure(error: &anyhow::Error) -> (&'static str, String) {
     };
     (reason, message.into())
 }
-pub(crate) fn client_identity(
-    api: &Api,
-    peer: SocketAddr,
-    headers: &HeaderMap,
-) -> anyhow::Result<Vec<u8>> {
+type ClientKeys = (Vec<u8>, Vec<(Vec<u8>, u32)>);
+fn client_keys(api: &Api, peer: SocketAddr, headers: &HeaderMap) -> anyhow::Result<ClientKeys> {
     let ip = if api.config.trusted_proxies.contains(&peer.ip()) {
         anyhow::ensure!(
             headers.get_all("x-real-ip").iter().count() == 1,
@@ -926,21 +977,37 @@ pub(crate) fn client_identity(
     } else {
         peer.ip()
     };
-    let normalized = match ip {
-        IpAddr::V4(v) => v.to_string(),
-        IpAddr::V6(v) => {
-            if let Some(v4) = v.to_ipv4_mapped() {
-                v4.to_string()
-            } else {
-                hex::encode(&v.octets()[..8])
-            }
-        }
+    let ip = ip.to_canonical();
+    let (normalized, prefixes) = match ip {
+        IpAddr::V4(v) => (v.to_string(), vec![(hex::encode(&v.octets()[..3]), 16)]),
+        IpAddr::V6(v) => (
+            hex::encode(&v.octets()[..8]),
+            vec![
+                (hex::encode(&v.octets()[..7]), 16),
+                (hex::encode(&v.octets()[..6]), 64),
+            ],
+        ),
     };
-    Ok(hex::decode(crypto::mac(
-        &api.admission_key,
-        format!("seal.client:{normalized}").as_bytes(),
-    ))?)
+    let mac = |text: String| {
+        hex::decode(crypto::mac(&api.admission_key, text.as_bytes())).expect("HMAC hex")
+    };
+    Ok((
+        mac(format!("seal.client:{normalized}")),
+        prefixes
+            .into_iter()
+            .map(|(prefix, n)| (mac(format!("seal.prefix:{prefix}")), n))
+            .collect(),
+    ))
 }
+#[cfg(test)]
+pub(crate) fn client_identity(
+    api: &Api,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> anyhow::Result<Vec<u8>> {
+    Ok(client_keys(api, peer, headers)?.0)
+}
+
 fn retry_response(seconds: impl std::fmt::Display, message: &str) -> Response {
     let mut response = fail(StatusCode::TOO_MANY_REQUESTS, message);
     response
@@ -999,20 +1066,19 @@ fn cooldown_identity(identity: &[u8], subject: Option<&[u8]>) -> Vec<u8> {
 }
 
 /// The in-memory cooldown: `Err` with the seconds left while `key` was admitted within its kind's
-/// cooldown (`cooldown_seconds`), or while too many keys are tracked to admit a new one. Records
+/// cooldown (`cooldown_seconds`). Records
 /// nothing.
 fn cooling(
-    cooldowns: &mut HashMap<(Vec<u8>, String), u64>,
+    cooldowns: &mut LruCache<(Vec<u8>, String), u64>,
     key: &(Vec<u8>, String),
     time: u64,
 ) -> Result<(), i32> {
-    cooldowns.retain(|(_, kind), at| time.saturating_sub(*at) < cooldown_seconds(kind));
     let seconds = cooldown_seconds(&key.1);
     if let Some(at) = cooldowns.get(key) {
-        return Err((seconds - time.saturating_sub(*at)) as i32);
-    }
-    if cooldowns.len() >= 8192 {
-        return Err(seconds as i32);
+        let elapsed = time.saturating_sub(*at);
+        if elapsed < seconds {
+            return Err((seconds - elapsed) as i32);
+        }
     }
     Ok(())
 }
@@ -1052,7 +1118,7 @@ pub(crate) async fn admission_of(
     if !api.spend(work) {
         return Err(api.work_required());
     }
-    cooldowns.insert(key, now());
+    cooldowns.put(key, now());
     Ok(())
 }
 async fn quote(
@@ -1077,21 +1143,6 @@ async fn quote(
     // A batch quote answers every slot at once, from the same hot prices, with its own cooldown
     // apart from the direct quote a review asks beside it (as an RFQ quote has); each still needs
     // its own work.
-    let batch_route = serde_json::from_slice::<Value>(&body)
-        .is_ok_and(|value| value.get("route").and_then(Value::as_str) == Some("batch"));
-    if let Err(response) = admission_of(
-        &api,
-        &client,
-        &headers,
-        path.as_str(),
-        "quote",
-        batch_route.then_some(b"batch".as_slice()),
-        &body,
-    )
-    .await
-    {
-        return response;
-    }
     let Ok(input) = wire::parse::<relay::QuoteRequest>(&body, 1024) else {
         return fail(StatusCode::BAD_REQUEST, "Invalid quote request");
     };
@@ -1108,14 +1159,27 @@ async fn quote(
         );
     }
     if !batch
-        && input
-            .timeout_seconds
-            .is_some_and(|seconds| !(1..=quote::MAX_RELAYED_SECONDS).contains(&seconds))
+        && input.timeout_seconds.is_some_and(|seconds| {
+            !(quote::DIRECT_INCLUSION_SECONDS..=quote::MAX_RELAYED_SECONDS).contains(&seconds)
+        })
     {
         return fail(
             StatusCode::BAD_REQUEST,
-            "Intent timeout must be between 1 and 600 seconds",
+            "Intent timeout must be between 24 and 600 seconds",
         );
+    }
+    if let Err(response) = admission_of(
+        &api,
+        &client,
+        &headers,
+        path.as_str(),
+        "quote",
+        batch.then_some(b"batch".as_slice()),
+        &body,
+    )
+    .await
+    {
+        return response;
     }
     let Some(fee_key) = &api.fee_key else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "Quote unavailable");
@@ -1127,7 +1191,7 @@ async fn quote(
             .fee_grid
             .batch(
                 &api.config,
-                &api.rpc,
+                &api.rpc.background(),
                 &api.quote_key,
                 fee_key,
                 &input.operation,
@@ -1155,7 +1219,7 @@ async fn quote(
         .fee_grid
         .direct(
             &api.config,
-            &api.rpc,
+            &api.rpc.background(),
             &api.quote_key,
             fee_key,
             &input.operation,
@@ -1519,7 +1583,7 @@ mod tests {
     }
 
     #[test]
-    fn spent_work_is_refused_until_it_expires_and_a_full_store_refuses_new_work() {
+    fn spent_work_is_refused_until_its_epoch_expires() {
         let mut stamps = Stamps::default();
         let time = 1_000_000;
         assert!(stamps.spend([1; 32], time + 600, time));
@@ -1528,16 +1592,10 @@ mod tests {
         assert!(stamps.spend([2; 32], time + 600, time));
         // Expired work is forgotten; by then its epoch no longer passes the admission check.
         assert!(!stamps.spent(&[1; 32], time + 600));
-        let mut full = Stamps::default();
-        for i in 0..MAX_STAMPS as u32 {
-            let mut stamp = [0; 32];
-            stamp[..4].copy_from_slice(&i.to_be_bytes());
-            full.spent.insert(stamp, time + 600);
-        }
-        assert!(!full.spend([9; 32], time + 600, time));
-        // Once they expire there is room again.
-        assert!(full.spend([9; 32], time + 1200, time + 600));
-        assert_eq!(full.spent.len(), 1);
+        assert!(stamps.spend([3; 32], time + 900, time + 300));
+        assert!(stamps.spent(&[1; 32], time + 599));
+        assert!(stamps.spend([4; 32], time + 1200, time + 600));
+        assert!(stamps.spent(&[3; 32], time + 600));
     }
 
     fn test_api(change: impl FnOnce(&mut Config)) -> Arc<Api> {
@@ -1739,13 +1797,13 @@ mod tests {
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("service_at_capacity"));
-        // A slot freed during the wait is taken: the quote reaches its handler, which asks for work.
+        // A slot freed during the wait is taken: the quote reaches its handler, which validates the quote body.
         let release = async move {
             time::sleep(Duration::from_millis(100)).await;
             drop(held);
         };
         let ((), admitted) = tokio::join!(release, app.clone().oneshot(quote()));
-        assert_eq!(admitted.unwrap().status(), 428);
+        assert_eq!(admitted.unwrap().status(), 400);
     }
 
     #[test]
@@ -1910,7 +1968,7 @@ mod tests {
         let (_, status) = exchange(address, &post("192.0.2.1", 2, "{}"), short).await;
         assert_eq!(status, Some(429));
         let (_, status) = exchange(address, &post("192.0.2.77", 2, "{}"), short).await;
-        assert_eq!(status, Some(428));
+        assert_eq!(status, Some(400));
         // At the deadline each stalled body is answered and its slot freed.
         use tokio::io::AsyncReadExt;
         let mut answer = [0u8; 12];
@@ -1920,7 +1978,7 @@ mod tests {
             .unwrap();
         assert_eq!(&answer[9..12], b"408");
         let (_, status) = exchange(address, &post("192.0.2.1", 2, "{}"), short).await;
-        assert_eq!(status, Some(428));
+        assert_eq!(status, Some(400));
         server.abort();
     }
 
@@ -2002,7 +2060,7 @@ mod tests {
     /// clients keep their own cooldowns.
     #[test]
     fn rfq_pairs_cool_down_per_client_and_quote() {
-        let mut cooldowns = HashMap::new();
+        let mut cooldowns = LruCache::new(CLIENT_HISTORY);
         let client = vec![1u8; 32];
         let key = |subject: Option<&[u8]>, kind: &str| {
             let identity = cooldown_identity(&client, subject);
@@ -2012,7 +2070,7 @@ mod tests {
         let time = 1_000_000;
         let first = key(Some(b"quote-a"), "rfq-submit");
         assert_eq!(cooling(&mut cooldowns, &first, time), Ok(()));
-        cooldowns.insert(first.clone(), time);
+        cooldowns.put(first.clone(), time);
         // Another quote from the same client is admitted at once.
         let second = key(Some(b"quote-b"), "rfq-submit");
         assert_ne!(first.0, second.0);
@@ -2022,7 +2080,7 @@ mod tests {
         assert_eq!(cooling(&mut cooldowns, &first, time + 15), Ok(()));
         // Without a subject the client's own identity is kept, as for every other write.
         assert_eq!(key(None, "submit").0, client);
-        cooldowns.insert(key(None, "submit"), time + 15);
+        cooldowns.put(key(None, "submit"), time + 15);
         assert_eq!(
             cooling(&mut cooldowns, &key(None, "quote"), time + 16),
             Ok(())
@@ -2039,12 +2097,12 @@ mod tests {
     /// most, while a write still waits fifteen.
     #[test]
     fn a_quote_cools_down_briefly_and_a_write_fully() {
-        let mut cooldowns = HashMap::new();
+        let mut cooldowns = LruCache::new(CLIENT_HISTORY);
         let quote = (vec![3u8; 32], "quote".to_owned());
         let submit = (vec![3u8; 32], "submit".to_owned());
         let time = 2_000_000;
-        cooldowns.insert(quote.clone(), time);
-        cooldowns.insert(submit.clone(), time);
+        cooldowns.put(quote.clone(), time);
+        cooldowns.put(submit.clone(), time);
         assert_eq!(cooling(&mut cooldowns, &quote, time + 1), Err(1));
         assert_eq!(cooling(&mut cooldowns, &quote, time + 2), Ok(()));
         assert_eq!(cooling(&mut cooldowns, &submit, time + 2), Err(13));

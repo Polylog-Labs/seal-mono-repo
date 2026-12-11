@@ -12,6 +12,7 @@ import { AbiCoder, keccak256 } from "ethers";
 import type {
   BatchSlotResult,
   ConsolidateResult,
+  NoteFile,
   TransactResult,
   TransactWitness,
 } from "./types.js";
@@ -186,6 +187,15 @@ export function sentTransactionHash(error: unknown) {
     : undefined;
 }
 
+/**
+ * Whether `record` holds its notes at `chainTime`: while it is open, its batch slot not dropped
+ * (`released`) and its hold not run out (`inFlightHoldsUntil`).
+ */
+export const holdsNotes = (record: InFlightRecord, chainTime: bigint) =>
+  !isFinalInFlight(record.state) &&
+  !record.released &&
+  chainTime <= inFlightHoldsUntil(record);
+
 /** Notes held by open records: not spendable by another action until the record is final. */
 export function reservedByInFlight(
   records: InFlightRecord[] | undefined,
@@ -193,16 +203,49 @@ export function reservedByInFlight(
 ) {
   const reserved = new Set<string>();
   for (const record of records ?? [])
-    if (
-      !isFinalInFlight(record.state) &&
-      !record.released &&
-      chainTime <= inFlightHoldsUntil(record)
-    )
+    if (holdsNotes(record, chainTime))
       // By nullifier: notes with equal commitments (one deposit address, one amount) are separate
       // notes, and a relayed consolidation's fee transact lists its nullifier with the notes.
       for (const held of [...record.nullifiers, ...record.notes])
         reserved.add(held);
   return reserved;
+}
+
+/** A note an action in flight makes for the account itself, as its proof carries it. */
+export interface InFlightOwnNote {
+  position: string;
+  shares: bigint;
+  cm: string;
+}
+
+/**
+ * The notes `record`'s proof (`request`) makes for the account itself: a transact's change
+ * (output 1), a split's note to itself (output 0), a consolidation's merged note and a relayed
+ * consolidation's fee transact's change. Empty notes are left out.
+ */
+export function inFlightOwnNotes(record: InFlightRecord): InFlightOwnNote[] {
+  const request = record.request;
+  if (!request) return [];
+  const { proof } = request;
+  const notes: (NoteFile | undefined)[] =
+    proof.method === "consolidate"
+      ? [proof.mergedNote]
+      : [
+          proof.changeNote,
+          record.operation === "split" ? proof.paymentNote : undefined,
+        ];
+  if (request.paying) notes.push(request.paying.proof.changeNote);
+  return notes.flatMap((note) =>
+    note?.position && note.cm && note.shares && BigInt(note.shares) > 0n
+      ? [
+          {
+            position: note.position,
+            shares: BigInt(note.shares),
+            cm: note.cm.toLowerCase(),
+          },
+        ]
+      : [],
+  );
 }
 
 export type InFlightChoice = "retry" | "reroute" | "cancel";

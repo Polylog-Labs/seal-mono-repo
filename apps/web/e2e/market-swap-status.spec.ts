@@ -141,7 +141,7 @@ for (const [name, viewport] of [
       .toEqual([
         "Proof generated|done|4.1 s",
         "Published to solvers|done|0.6 s",
-        "Auction|running|Now 99.69006 DAI · 1:04 → minimum",
+        "Auction|running|Now 99.69 DAI · 1:04 → minimum",
         "Filled by a solver|waiting|",
         "Private balance updated|waiting|",
       ]);

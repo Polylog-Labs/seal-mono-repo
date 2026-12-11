@@ -1127,6 +1127,16 @@ main {
   font-size: 10px;
   line-height: 1.5;
 }
+/* What an action in flight spends beyond its change, under the balance it left (AssetList). */
+.asset-pending {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 /* Where yield comes from: one quiet line, not a card. */
 .asset-protocol {
   display: inline-flex;

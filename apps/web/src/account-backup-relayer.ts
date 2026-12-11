@@ -1,3 +1,4 @@
+import { en } from "../../shared/i18n/core";
 import { admittedFetch } from "@seal-pool/sdk";
 import {
   BACKUP_FORMAT,
@@ -20,8 +21,8 @@ import type { Config } from "./types";
  *
  * Copies are written in slot order 0, 1, 2, … (the next slot is remembered on this device, and
  * found again by a scan after a restore). This device erases its own copies older than its newest
- * RETAINED. When a relayer that held none of this device's recent copies stores one, the next
- * copy skips to the next power of two, so that relayer's copies start where a restore looks even
+ * RETAINED on each relayer. A relayer joining or losing its previous copy starts at a power
+ * of two, so that relayer's copies start where a restore looks even
  * if every earlier slot was on relayers that are gone. A restore finds each run of copies from
  * slot 0 and from every power of two (a search that doubles, then halves), then reads each
  * backwards and merges every copy it finds.
@@ -33,7 +34,7 @@ const MAX_RELAYERS = 10;
 export const RETAINED = 3;
 /** Slots past the first missing one a restore still checks (a copy every relayer lost). */
 export const GAP = 4;
-/** A restore stops reading backwards after this many slots in a row without a stored copy. */
+/** A restore stops reading backwards after this many slots in a row without an authenticated copy or erase marker. */
 const RUN = 32;
 /** The highest power of two a run of copies starts at. */
 const MAX_ANCHOR = 2 ** 32;
@@ -157,13 +158,17 @@ export async function readSlot(
   keys: BackupKeys,
   index: number,
   request: Fetch = fetch,
+  local = false,
 ): Promise<SlotRead> {
   const id = await keys.slot(index);
   let response: Response;
   try {
-    response = await request(`${relayer}/archive/backup/${id}`, {
-      signal: AbortSignal.timeout(60_000),
-    });
+    response = await request(
+      `${relayer}/archive/backup/${id}${local ? "?local" : ""}`,
+      {
+        signal: AbortSignal.timeout(60_000),
+      },
+    );
   } catch {
     return { state: "unreachable" };
   }
@@ -189,20 +194,37 @@ export async function readSlot(
 }
 
 /** Every relayer's answer for each slot, asked once. */
-function slotReader(keys: BackupKeys, relayers: string[], request: Fetch) {
+function slotReader(
+  keys: BackupKeys,
+  relayers: string[],
+  request: Fetch,
+  recover = false,
+) {
+  const unavailable = new Set<string>();
+  const offline = new Set<string>();
+  const readFrom = async (url: string, index: number): Promise<SlotRead> => {
+    if (offline.has(url)) return { state: "unreachable" };
+    let read = await readSlot(url, keys, index, request);
+    if (recover && read.state === "unreachable") {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      read = await readSlot(url, keys, index, request);
+    }
+    if (recover && read.state === "unreachable") offline.add(url);
+    if (recover && (read.state === "invalid" || read.state === "unreachable"))
+      unavailable.add(url);
+    return read;
+  };
   const reads = new Map<number, Promise<SlotRead[]>>();
   const look = (index: number) => {
     let read = reads.get(index);
     if (!read) {
-      read = Promise.all(
-        relayers.map((relayer) => readSlot(relayer, keys, index, request)),
-      );
+      read = Promise.all(relayers.map((relayer) => readFrom(relayer, index)));
       reads.set(index, read);
     }
     return read;
   };
   const exists = async (index: number) => (await look(index)).some(present);
-  return { look, exists };
+  return { look, exists, unavailable };
 }
 
 /**
@@ -343,11 +365,21 @@ export interface UploadResult {
   stored: string[];
   /** Relayers that couldn't take it now. */
   missed: string[];
+  full?: string[];
   /** The copy stored was a write signed earlier, not this file: upload again. */
   stale: boolean;
 }
 
-type Outcome = "stored" | "taken" | "failed";
+export class BackupStoreFullError extends Error {
+  constructor() {
+    super(
+      en(
+        "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.",
+      ),
+    );
+  }
+}
+type Outcome = "stored" | "taken" | "full" | "failed";
 async function postWrite(
   relayer: string,
   write: SignedWrite,
@@ -366,6 +398,7 @@ async function postWrite(
       },
     );
     if (response.ok) return "stored";
+    if (response.status === 507) return "full";
     return response.status === 409 ? "taken" : "failed";
   } catch {
     signal?.throwIfAborted();
@@ -378,8 +411,8 @@ async function postWrite(
  * holds another device's copy in the same slot keeps it. A copy stays listed until each answered.
  */
 async function eraseOld(keys: BackupKeys, log: BackupLog, request: Fetch) {
-  const remaining: OwnCopy[] = [];
-  for (const { index, relayers } of log.erase.slice(-MAX_ERASE)) {
+  const remaining = log.erase.slice(MAX_ERASE);
+  for (const { index, relayers } of log.erase.slice(0, MAX_ERASE)) {
     const [id, token] = await Promise.all([
       keys.slot(index),
       keys.eraseToken(index),
@@ -396,8 +429,19 @@ async function eraseOld(keys: BackupKeys, log: BackupLog, request: Fetch) {
               signal: AbortSignal.timeout(15_000),
             },
           );
-          // Erased, never stored there, or not ours to erase: nothing more to do.
-          return response.ok || [403, 404].includes(response.status);
+          if (response.status === 404) {
+            // A lost archive may also have lost the latest copy. Verify it before
+            // considering this erase complete. The next upload checks it again.
+            const latest = [...log.own]
+              .reverse()
+              .find((copy) => copy.relayers.includes(relayer));
+            return (
+              latest !== undefined &&
+              (await readSlot(relayer, keys, latest.index, request, true))
+                .state === "stored"
+            );
+          }
+          return response.ok || response.status === 403;
         } catch {
           return false;
         }
@@ -435,12 +479,47 @@ export async function uploadBackup(
   const reader = () => slotReader(keys, relayers, request).exists;
   let log = await store.read();
   log ??= newBackupLog((await findEnds(reader())).at(-1) ?? 0);
+  const history = log.own;
+  const nextIndex = log.pending?.index ?? log.next;
+  const verified = await Promise.all(
+    relayers.map(async (relayer) => {
+      const latest = [...history]
+        .reverse()
+        .find((copy) => copy.relayers.includes(relayer));
+      if (!latest) return undefined;
+      const last = await readSlot(relayer, keys, latest.index, request, true);
+      if (last.state !== "stored" || nextIndex - latest.index <= GAP)
+        return last.state;
+      // A returning archive can still hold its old copy after missing an entire run.
+      // Join a discoverable anchor unless the preceding slot connects the new run.
+      const preceding = await readSlot(
+        relayer,
+        keys,
+        nextIndex - 1,
+        request,
+        true,
+      );
+      return present(preceding) ? "stored" : preceding.state;
+    }),
+  );
+  const needsAnchor = (i: number) =>
+    verified[i] === undefined
+      ? history.length > 0
+      : verified[i] !== "stored" && verified[i] !== "unreachable";
   for (let attempt = 0; attempt < 3; attempt++) {
     signal?.throwIfAborted();
     const fresh = !log.pending;
     if (!log.pending) {
       let index = log.next;
-      while ((log.signed[index] ?? 0) >= SIGNATURES) index++;
+      while (true) {
+        if (relayers.some((_, i) => needsAnchor(i))) {
+          if (index > MAX_ANCHOR)
+            throw new Error("No discoverable backup slot is available.");
+          index = index === 0 ? 0 : nextAnchor(index);
+        }
+        if ((log.signed[index] ?? 0) < SIGNATURES) break;
+        index++;
+      }
       log.signed[index] = (log.signed[index] ?? 0) + 1;
       log.pending = await signedWrite(keys, index, fileText, now());
       // Saved before any relayer sees the signature, so a retry sends the same bytes.
@@ -448,19 +527,40 @@ export async function uploadBackup(
     }
     const write = log.pending;
     const outcomes = await Promise.all(
-      relayers.map((relayer) => postWrite(relayer, write, request, signal)),
+      relayers.map((relayer, i) =>
+        verified[i] === "unreachable" ||
+        (needsAnchor(i) &&
+          write.index !== 0 &&
+          (write.index > MAX_ANCHOR || nextAnchor(write.index) !== write.index))
+          ? Promise.resolve<Outcome>("failed")
+          : postWrite(relayer, write, request, signal),
+      ),
     );
+    const full = relayers.filter((_, i) => outcomes[i] === "full");
     const stored = relayers.filter((_, i) => outcomes[i] === "stored");
+    // A pending non-anchor write may predate a database loss. Its key remains
+    // spent. If no target could receive it, make the next write discoverable.
+    if (
+      !fresh &&
+      !stored.length &&
+      !outcomes.includes("taken") &&
+      relayers.some((_, i) => needsAnchor(i)) &&
+      relayers.every(
+        (_, i) => needsAnchor(i) || verified[i] === "unreachable",
+      ) &&
+      write.index > 0 &&
+      nextAnchor(write.index) !== write.index
+    ) {
+      delete log.pending;
+      log.next = Math.max(log.next, write.index + 1);
+      await store.write(log);
+      continue;
+    }
     if (stored.length) {
       delete log.pending;
       // A relayer that holds none of this device's recent copies (it joined, or was away) can't be
       // found from slot 0 by itself: the next copy starts a run a restore looks for.
-      const joined = log.own.length
-        ? stored.some(
-            (relayer) =>
-              !log!.own.some((copy) => copy.relayers.includes(relayer)),
-          )
-        : write.index > 0;
+      const joined = !log.own.length && write.index > 0;
       // Where another device's copy holds this slot on some relayer, the slot is shared: this
       // device never erases it, or it would erase that copy too.
       if (
@@ -470,7 +570,23 @@ export async function uploadBackup(
         log.own.push({ index: write.index, relayers: stored });
       log.next = Math.max(log.next, write.index + 1);
       if (joined) log.next = nextAnchor(log.next);
-      while (log.own.length > RETAINED) log.erase.push(log.own.shift()!);
+      // Count separately on each archive. A missed upload must leave that
+      // archive's retained generations intact, even while other archives advance.
+      const counts = new Map<string, number>();
+      for (const copy of [...log.own].reverse()) {
+        const expired = copy.relayers.filter((relayer) => {
+          const count = (counts.get(relayer) ?? 0) + 1;
+          counts.set(relayer, count);
+          return count > RETAINED;
+        });
+        if (expired.length) {
+          log.erase.push({ index: copy.index, relayers: expired });
+          copy.relayers = copy.relayers.filter(
+            (relayer) => !expired.includes(relayer),
+          );
+        }
+      }
+      log.own = log.own.filter((copy) => copy.relayers.length);
       for (const slot of Object.keys(log.signed))
         if (Number(slot) < log.next - 64) delete log.signed[slot];
       await store.write(log);
@@ -480,6 +596,7 @@ export async function uploadBackup(
         index: write.index,
         stored,
         missed: relayers.filter((relayer) => !stored.includes(relayer)),
+        ...(full.length ? { full } : {}),
         stale: !fresh,
       };
     }
@@ -490,6 +607,7 @@ export async function uploadBackup(
         taken.map((relayer) => readSlot(relayer, keys, write.index, request)),
       )
     ).some(present);
+    if (!used && full.length) throw new BackupStoreFullError();
     if (!used) throw new Error("No relayer stored the backup.");
     // Another device wrote this slot: continue after its copies.
     delete log.pending;
@@ -517,13 +635,14 @@ export async function fetchAllBackups(
   keys: BackupKeys,
   relayers: string[],
   request: Fetch = fetch,
-): Promise<RestoredBackup[]> {
-  const { look, exists } = slotReader(keys, relayers, request);
-  const first = await look(0);
-  if (relayers.length && first.every((read) => read.state === "unreachable"))
-    throw new Error(
-      "The relayer didn’t answer. Check your connection and try again.",
-    );
+) {
+  const { look, exists, unavailable } = slotReader(
+    keys,
+    relayers,
+    request,
+    true,
+  );
+  await look(0);
   const ends = await findEnds(exists);
   const seen = new Set<string>();
   const visited = new Set<number>();
@@ -533,10 +652,8 @@ export async function fetchAllBackups(
       if (visited.has(index)) break; // A higher run already read from here down.
       visited.add(index);
       const reads = await look(index);
-      let found = false;
       reads.forEach((read, i) => {
         if (read.state !== "stored") return;
-        found = true;
         if (seen.has(read.text)) return;
         seen.add(read.text);
         restored.push({
@@ -547,7 +664,7 @@ export async function fetchAllBackups(
           notes: [],
         });
       });
-      run = found ? 0 : run + 1;
+      run = reads.some(present) ? 0 : run + 1;
     }
-  return restored;
+  return { copies: restored, unavailable: [...unavailable] };
 }

@@ -40,12 +40,17 @@ export function IdleAaveBalances({
   /** Balances are on screen (saved or synced); before that, dashes. */
   shown: boolean;
 }) {
-  const amount = (units: bigint, decimals: number, value?: number) =>
+  const amount = (
+    units: bigint,
+    decimals: number,
+    symbol: string,
+    value?: number,
+  ) =>
     hidden ? (
       "••••"
     ) : (
       <>
-        {formatTokenAmount(units, decimals)}
+        {formatTokenAmount(units, decimals, symbol, "down")}
         <small className="idle-aave-usd">{units ? usd(value) : "—"}</small>
       </>
     );
@@ -92,8 +97,12 @@ export function IdleAaveBalances({
                       <span>{row.symbol}</span>
                     </span>
                   </th>
-                  <td>{amount(row.idle, row.decimals, row.idleUsd)}</td>
-                  <td>{amount(row.aave, row.decimals, row.aaveUsd)}</td>
+                  <td>
+                    {amount(row.idle, row.decimals, row.symbol, row.idleUsd)}
+                  </td>
+                  <td>
+                    {amount(row.aave, row.decimals, row.symbol, row.aaveUsd)}
+                  </td>
                 </tr>
               ))}
           </tbody>

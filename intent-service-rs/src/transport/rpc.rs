@@ -229,6 +229,8 @@ pub struct Limiter {
     bucket: Mutex<(f64, Instant)>,
     /// Foreground requests waiting for a token.
     waiting: AtomicUsize,
+    foreground_queue: tokio::sync::Mutex<()>,
+    background_queue: tokio::sync::Mutex<()>,
 }
 struct Waiting<'a>(&'a AtomicUsize);
 impl Drop for Waiting<'_> {
@@ -244,6 +246,8 @@ impl Limiter {
             burst,
             bucket: Mutex::new((burst, Instant::now())),
             waiting: AtomicUsize::new(0),
+            foreground_queue: Default::default(),
+            background_queue: Default::default(),
         }
     }
     /// The endpoint's limit: `SEAL_RPC_RATE` requests per second (0 for none) with bursts of
@@ -298,6 +302,11 @@ impl Limiter {
             self.waiting.fetch_add(1, Ordering::SeqCst);
             Waiting(&self.waiting)
         });
+        // Tokio mutexes grant each priority class its tokens in arrival order.
+        let _turn = match priority {
+            Priority::Foreground => self.foreground_queue.lock().await,
+            Priority::Background => self.background_queue.lock().await,
+        };
         while let Err(wait) = self.take(priority) {
             tokio::time::sleep(wait).await;
         }
@@ -753,8 +762,13 @@ impl Rpc {
             self.priority
         };
         let limiter = &self.shared.limiter;
-        limiter.acquire(priority).await;
         let deadline = Instant::now() + self.shared.deadline;
+        tokio::time::timeout_at(deadline, limiter.acquire(priority))
+            .await
+            .map_err(|_| RpcError {
+                method: method.into(),
+                kind: "timeout",
+            })?;
         let id = self.shared.next.fetch_add(1, Ordering::Relaxed);
         let body = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
         let mut attempt = 0;
@@ -1521,6 +1535,27 @@ mod tests {
             Some(("rpc_rejected".into(), "eth_sendRawTransaction".into()))
         );
         assert_eq!(script.seen.lock().unwrap().len(), 3, "none was retried");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_first_token_wait_uses_the_request_deadline() {
+        let script = Arc::new(Script::default());
+        let (url, server) = serve(script.clone()).await;
+        let rpc = Rpc::build(
+            url,
+            Limiter::new(1.0, 1.0),
+            Duration::from_millis(20),
+            reference_gas::Reference::new(Vec::new()),
+        )
+        .unwrap();
+        rpc.shared.limiter.acquire(Priority::Foreground).await;
+        let error = rpc.request("eth_blockNumber", json!([])).await.unwrap_err();
+        assert_eq!(
+            rpc_cause(&error),
+            Some(("rpc_timeout".into(), "eth_blockNumber".into()))
+        );
+        assert!(script.seen.lock().unwrap().is_empty());
         server.abort();
     }
 

@@ -1,9 +1,4 @@
-/**
- * Folder auto-save (desktop Chrome and Edge): the person picks a folder once
- * and the app rewrites the account file there after each change, keeping the
- * copy before it. The file opens with the recovery words. The folder handle stays in this
- * browser; the file is the same one "Save backup" downloads.
- */
+/** Folder auto-save writes a dated encrypted generation for each changed account. */
 const DATABASE = "seal-account-backup-v1";
 const STORE = "folders";
 
@@ -36,6 +31,7 @@ interface FolderRecord {
   handle: BackupFolderHandle;
   name: string;
   chosenAt: number;
+  writer: string;
 }
 type Picker = (options: {
   id: string;
@@ -58,11 +54,6 @@ export function folderBackupSupported() {
     return false;
   }
 }
-
-export const folderFileName = (id: string) =>
-  `seal-account-${id.slice(2, 8).toLowerCase()}.json`;
-export const previousFileName = (id: string) =>
-  `seal-account-${id.slice(2, 8).toLowerCase()}.previous.json`;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -97,9 +88,17 @@ const key = (id: string) => id.toLowerCase();
 
 export async function backupFolder(id: string): Promise<FolderRecord | null> {
   try {
-    const record = await run<FolderRecord | undefined>("readonly", (store) =>
-      store.get(key(id)),
-    );
+    const record = await run<FolderRecord | undefined>("readwrite", (store) => {
+      const request: IDBRequest<FolderRecord | undefined> = store.get(key(id));
+      request.onsuccess = () => {
+        const saved = request.result;
+        if (saved?.handle && !saved.writer) {
+          saved.writer = crypto.randomUUID();
+          store.put(saved, key(id));
+        }
+      };
+      return request;
+    });
     return record?.handle ? record : null;
   } catch {
     return null;
@@ -113,6 +112,7 @@ export async function rememberBackupFolder(
     handle,
     name: handle.name,
     chosenAt: Date.now(),
+    writer: crypto.randomUUID(),
   };
   await run("readwrite", (store) => store.put(record, key(id)));
   return record;
@@ -167,32 +167,28 @@ async function writeFile(handle: BackupFileHandle, text: string) {
   }
 }
 
-/**
- * Rewrites the account file, first moving the current one to `.previous`.
- * Each write lands whole (the browser swaps the file on close), so a failure
- * leaves the last good copy in place.
- */
+/** A generation is named by its encrypted contents. A stale tab, a restored device
+ * or a backwards clock cannot replace another snapshot. A retry is idempotent. */
 export async function writeFolderBackup(
   handle: BackupFolderHandle,
   id: string,
+  writer: string,
+  exportedAt: number,
   text: string,
 ) {
-  let current: string | undefined;
-  try {
-    current = await (await handle.getFileHandle(folderFileName(id)))
-      .getFile()
-      .then((f) => f.text());
-  } catch (error) {
-    if (!(error instanceof Error && error.name === "NotFoundError"))
-      throw error;
-  }
-  if (current && current !== text)
-    await writeFile(
-      await handle.getFileHandle(previousFileName(id), { create: true }),
-      current,
-    );
-  await writeFile(
-    await handle.getFileHandle(folderFileName(id), { create: true }),
-    text,
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
   );
+  const digest = Array.from(new Uint8Array(hash), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  const time = new Date(exportedAt).toISOString().replaceAll(":", "-");
+  const name = `seal-account-${id.slice(2, 10).toLowerCase()}-${writer}-${time}-${digest}.json`;
+  const file = await handle.getFileHandle(name, { create: true });
+  const saved = await (await file.getFile()).text();
+  if (saved === text) return;
+  if (saved)
+    throw new Error("The backup generation already contains different data.");
+  await writeFile(file, text);
 }

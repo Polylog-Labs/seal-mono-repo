@@ -52,6 +52,14 @@ impl Record {
     pub fn needs_recovery(&self) -> bool {
         self.completed_at.is_none() || self.signed.is_some()
     }
+
+    fn keep_for_recovery(&self) -> bool {
+        self.needs_recovery()
+            || self
+                .follow_up
+                .as_ref()
+                .is_some_and(|f| matches!(f["state"].as_str(), Some("waiting" | "broadcast")))
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +76,45 @@ pub struct Data {
     /// nonce, hash, cost and every earlier fee of the same nonce, saved before it is broadcast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<Value>,
+}
+impl Data {
+    /// Signed bytes remain recoverable until reconciled, even if the status is terminal.
+    pub fn has_admission_capacity(&self) -> bool {
+        self.records
+            .values()
+            .filter(|r| r.completed_at.is_none())
+            .take(1000)
+            .count()
+            < 1000
+    }
+
+    /// Keep live quote IDs for replay checks, every recoverable record, and recent
+    /// terminal status history for clients that return after their quote expires.
+    fn prune_history(&mut self, time: u64) {
+        const HISTORY: usize = 1000;
+        self.records.retain(|_, record| {
+            record.keep_for_recovery()
+                || record.deadline >= time
+                || record
+                    .completed_at
+                    .is_some_and(|at| time.saturating_sub(at) <= 86_400)
+        });
+        if self.records.len() <= HISTORY {
+            return;
+        }
+        let mut terminal: Vec<_> = self
+            .records
+            .iter()
+            .filter(|(_, record)| !record.keep_for_recovery() && record.deadline < time)
+            .map(|(id, record)| (record.completed_at, id.clone()))
+            .collect();
+        if terminal.len() > HISTORY {
+            terminal.sort_unstable();
+            for (_, id) in &terminal[..terminal.len() - HISTORY] {
+                self.records.remove(id);
+            }
+        }
+    }
 }
 pub struct Journal {
     pub data: Data,
@@ -221,12 +268,12 @@ impl Journal {
                     &bytes[28..],
                     &bytes[12..28],
                 )?);
-                let data: Data = serde_json::from_slice(&plaintext)?;
+                let mut data: Data = serde_json::from_slice(&plaintext)?;
                 ensure!(
                     data.version == 1 && data.identity == identity,
                     "Journal identity mismatch"
                 );
-                ensure!(data.records.len() <= 10000, "Journal at capacity");
+                data.prune_history(crate::transport::rpc::now());
                 data
             }
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -267,6 +314,7 @@ impl Journal {
     }
     pub fn commit(&mut self, mut data: Data) -> Result<()> {
         ensure!(!self.poisoned, "Local recovery storage needs attention");
+        data.prune_history(crate::transport::rpc::now());
         for record in data.records.values_mut() {
             let stage = super::progress::stage(&record.state, record.reason.as_deref());
             let p = record.progress.get_or_insert_with(Default::default);
@@ -373,6 +421,62 @@ mod tests {
             ledger_commitments(&ledger).unwrap(),
             BTreeSet::from(["aa".to_owned(), "bb".to_owned()])
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_and_commits_preserve_live_work_when_terminal_history_is_large() {
+        let root = env::temp_dir().join(format!(
+            "seal-history-{}",
+            hex::encode(crypto::random_key())
+        ));
+        let path = root.join("journal.bin");
+        let mut journal = Journal::load(path.clone(), [9; 32], "deployment".into()).unwrap();
+        let mut data = journal.data.clone();
+        let now = crate::transport::rpc::now();
+        let terminal: Record = serde_json::from_value(serde_json::json!({
+            "digest":"d", "state":"confirmed", "deadline": now-1, "nullifiers":[], "remote":false,
+            "completedAt":now-1
+        }))
+        .unwrap();
+        for number in 0..10001 {
+            data.records.insert(number.to_string(), terminal.clone());
+        }
+        assert!(data.has_admission_capacity());
+        let mut signed = terminal.clone();
+        signed.signed = Some(serde_json::json!({"raw":"saved bytes"}));
+        data.records.insert("signed".into(), signed);
+        let mut active = terminal.clone();
+        active.completed_at = None;
+        data.records.insert("active".into(), active);
+        let mut follow = terminal.clone();
+        follow.follow_up = Some(serde_json::json!({"state":"waiting"}));
+        data.records.insert("follow".into(), follow);
+        let mut live_quote = terminal;
+        live_quote.deadline = now + 600;
+        data.records.insert("valid".into(), live_quote);
+        data.next_nonce = 17;
+        // A legacy encrypted snapshot can contain more terminal rows than current commits keep.
+        let mut tag = [0; 16];
+        let iv = [3; 12];
+        let enc = encrypt_aead(
+            Cipher::aes_256_gcm(),
+            &[9; 32],
+            Some(&iv),
+            b"deployment",
+            &serde_json::to_vec(&data).unwrap(),
+            &mut tag,
+        )
+        .unwrap();
+        fs::write(&path, [&iv[..], &tag, &enc].concat()).unwrap();
+        journal = Journal::load(path.clone(), [9; 32], "deployment".into()).unwrap();
+        assert_eq!(journal.data.records.len(), 1004);
+        journal.commit(journal.data.clone()).unwrap();
+        let reopened = Journal::open(path, [9; 32], "deployment").unwrap().unwrap();
+        for id in ["signed", "active", "follow", "valid"] {
+            assert!(reopened.data.records.contains_key(id));
+        }
+        assert_eq!(reopened.data.next_nonce, 17);
         fs::remove_dir_all(root).unwrap();
     }
 

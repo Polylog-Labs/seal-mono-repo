@@ -25,7 +25,9 @@ export function ownerSummary(
     .filter(([, b]) => b.shares > 0n)
     .map(([id, b]) => {
       const p = positions.find((item) => item.id === id);
-      return p ? `${formatSwapAmount(b.assets, p.decimals)} ${p.symbol}` : "";
+      return p
+        ? `${formatSwapAmount(b.assets, p.decimals, p.symbol, "down")} ${p.symbol}`
+        : "";
     })
     .filter(Boolean);
   if (!parts.length) return en("Empty");

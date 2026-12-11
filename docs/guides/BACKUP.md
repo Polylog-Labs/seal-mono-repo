@@ -16,7 +16,7 @@ The first copy goes as soon as backup is on. If the app opens with a copy overdu
 
 ## Save to a folder
 
-On desktop Chrome and Edge, choose **Settings → Account and backup → Save to a folder → Choose folder**. A folder that your cloud drive syncs works well. The app writes `seal-account-<id>.json` there a few seconds after each change and keeps the copy before it as `seal-account-<id>.previous.json`. It is the same account file that **Download** saves: encrypted with your words, so it needs no password.
+On desktop Chrome and Edge, choose **Settings → Account and backup → Save to a folder → Choose folder**. A folder that your cloud drive syncs works well. The app saves a dated encrypted account file after each change. Its name includes the device identifier, so two devices sharing the folder keep separate histories. Choose the most recent file from each device when recovering. Older generations remain in the folder until you remove them. Your recovery words open each file.
 
 After the browser restarts, it may ask again before the app can write to the folder. The bell then shows **Allow saving to your folder**.
 

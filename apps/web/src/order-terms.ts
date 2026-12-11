@@ -1,5 +1,5 @@
 import { currentLocale, en, say, t } from "../../shared/i18n/core";
-import { formatTokenAmount } from "./token-amount";
+import { formatTokenAmount, type AmountRounding } from "./token-amount";
 import type {
   TokenUnits,
   TradeFee,
@@ -48,8 +48,13 @@ export function expiryText(ms: number, now = Date.now()): string {
 }
 
 /** "99.19161 DAI", and its exact amount for the tooltip when the display rounds it. */
-export function reviewAmount(value: bigint, decimals: number, symbol: string) {
-  const shown = `${formatTokenAmount(value, decimals)} ${symbol}`;
+export function reviewAmount(
+  value: bigint,
+  decimals: number,
+  symbol: string,
+  rounding: AmountRounding,
+) {
+  const shown = `${formatTokenAmount(value, decimals, symbol, rounding)} ${symbol}`;
   const exact = `${exactUnits(value, decimals)} ${symbol}`;
   return { text: shown, title: exact === shown ? undefined : exact };
 }
@@ -128,7 +133,7 @@ export function feeTerm(fee: TradeFee, route: TradeRoute): OrderTerm {
               )
           : undefined,
     };
-  const shown = `${formatTokenAmount(fee.amount, fee.decimals, "up")} ${fee.symbol}`;
+  const shown = `${formatTokenAmount(fee.amount, fee.decimals, fee.symbol, "up")} ${fee.symbol}`;
   const exact = `${exactUnits(fee.amount, fee.decimals)} ${fee.symbol}`;
   if (fee.side === "sell") {
     const title = en`${exact}, charged in ${fee.symbol}: paid from your ${fee.symbol} on top of what you sell. Nothing comes out of what you receive.`;
@@ -161,8 +166,8 @@ export function receiveTerms(
   buy: TokenUnits,
 ): OrderTerm[] {
   const { route } = receive;
-  const amount = (value: bigint) =>
-    reviewAmount(value, buy.decimals, buy.symbol);
+  const amount = (value: bigint, rounding: AmountRounding = "nearest") =>
+    reviewAmount(value, buy.decimals, buy.symbol, rounding);
   const rows: OrderTerm[] = [];
   if (receive.gross !== undefined) {
     const gross = amount(receive.gross);
@@ -189,7 +194,8 @@ export function receiveTerms(
       ),
     });
   }
-  const net = amount(receive.net);
+  // A market swap's is its minimum: never shown above it.
+  const net = amount(receive.net, route === "market" ? "down" : "nearest");
   rows.push({
     label: NET[route].label,
     value: net.text,
@@ -204,8 +210,8 @@ export function receiveTerms(
  * what it receives after them (a swap's expected amount and its minimum, a limit order's exact
  * amount), a swap's auction from its opening down to that minimum, what one way of placing it
  * adds, then how it fills, when it expires, and who pays the network gas, unless a Solver gas row
- * says it already. Amounts show at the app's precision, received ones rounded down and fees up,
- * with the exact amount in their tooltip.
+ * says it already. Amounts show at the app's precision (`formatTokenAmount`): minimums rounded
+ * down, fees up, the rest to the nearest, with the exact amount in their tooltip.
  */
 export function orderTerms({
   symbol,
@@ -236,9 +242,10 @@ export function orderTerms({
   network: OrderTerm;
 }): OrderTerm[] {
   const { net: minimum, start } = receive;
-  const floor = reviewAmount(minimum, decimals, symbol);
-  const opening = reviewAmount(start, decimals, symbol);
-  const plain = (value: bigint) => formatTokenAmount(value, decimals);
+  const floor = reviewAmount(minimum, decimals, symbol, "down");
+  const opening = reviewAmount(start, decimals, symbol, "nearest");
+  const plain = (value: bigint) =>
+    formatTokenAmount(value, decimals, symbol, "nearest");
   return [
     ...receiveTerms(receive, { symbol, decimals }),
     ...(start > minimum

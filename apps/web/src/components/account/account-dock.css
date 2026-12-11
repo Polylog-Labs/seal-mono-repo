@@ -332,8 +332,11 @@
 .account-security .setting-row .button {
   white-space: nowrap;
 }
+/* The text asks for a readable width before it shrinks: when the buttons beside it leave less,
+   the row wraps (phones) and the buttons go below. With a zero basis the row never wrapped, and
+   the text was squeezed to a word, or a letter, per line. */
 .account-security .setting-row > div:first-child {
-  flex: 1;
+  flex: 1 1 15rem;
   min-width: 0;
 }
 /* A row whose buttons carry long labels: text above, buttons below, labels wrap. */

@@ -1,4 +1,6 @@
+import { en } from "../../shared/i18n/core";
 import {
+  AccountFileError,
   UnsupportedAccountFormatError,
   WrongPasswordError,
   importVaultKey,
@@ -730,9 +732,9 @@ export function discardNewAccount(account: NewAccount | undefined) {
  * backup copies the same words open add what they can't (received notes, requests, payments sent,
  * intents, RFQ legs, actions in flight). Their documents are merged into this device's copy: this
  * deployment's entry into its vault, the others into the registry until their deployment opens.
- * A copy with an unsupported format is refused (`UnsupportedAccountFormatError`): the one chosen stops the restore,
- * backup copies are skipped. An account already on this device is merged, and from now on unlocks
- * with `devicePassword`.
+ * Report unreadable relayer copies individually and continue with every readable copy. A file
+ * explicitly selected by the user must open. An existing account is merged and unlocks with
+ * the new device password.
  */
 export async function restorePrivateAccount(
   config: Config,
@@ -771,13 +773,17 @@ async function restoreAccount(
     const id = fresh.id;
     const existing = await readAccessRecord(id).catch(() => null);
     const opened: AccountDocument[] = [];
-    let skipped = 0;
-    for (const text of options.files ?? [])
+    const skippedCopies = new Map<number, string>();
+    for (const [index, text] of (options.files ?? []).entries())
       try {
         opened.push((await readAccountFile(text, vaultKey)).document);
       } catch (error) {
-        if (!(error instanceof UnsupportedAccountFormatError)) throw error;
-        skipped++;
+        skippedCopies.set(
+          index,
+          error instanceof AccountFileError
+            ? error.message
+            : en("This account file is damaged."),
+        );
       }
     if (options.chosenFile !== undefined)
       opened.push(
@@ -879,13 +885,34 @@ async function restoreAccount(
       device,
       exportedAt: document.exportedAt,
       merged: Boolean(current || existing || opened.length),
-      /** Backup copies with an unsupported format, left out of the restore. */
-      skipped,
+      skipped: skippedCopies.size,
+      skippedCopies,
     };
   } catch (error) {
     raw.fill(0);
     throw error;
   }
+}
+
+/** Merge relayer documents into the still-unlocked account using its existing access method. */
+export async function mergeRecoveredBackups(
+  config: Config,
+  session: Session,
+  files: string[],
+  guard: () => void,
+) {
+  const restored = await restoreAccount(
+    config,
+    await recoveryPhrase(session),
+    null,
+    {
+      current: session,
+      files,
+      beforeMerge: guard,
+    },
+  );
+  restored.vaultKey.fill(0);
+  return restored.skippedCopies;
 }
 
 /** The vault key the words derive, if they open this device's copy of account `id`. */
