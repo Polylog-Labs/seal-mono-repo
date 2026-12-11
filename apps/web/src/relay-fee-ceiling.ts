@@ -124,3 +124,15 @@ export async function checkMainnetFee(
       "This relayer fee exceeds the wallet’s independently calculated limit.",
     );
 }
+
+/** A mainnet maker must disclose the network charge before the wallet can compare it. */
+export async function checkMainnetRfqFee(
+  config: Config,
+  position: string,
+  networkShares?: string,
+) {
+  if ((config.fork?.chainId ?? config.chainId) !== 1) return;
+  if (!networkShares || !/^\d{1,39}$/.test(networkShares))
+    throw new Error("The maker did not disclose a valid network fee.");
+  await checkMainnetFee(config, "rfq", position, BigInt(networkShares));
+}

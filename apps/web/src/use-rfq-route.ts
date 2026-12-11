@@ -1,4 +1,4 @@
-import { checkMainnetFee } from "./relay-fee-ceiling";
+import { checkMainnetRfqFee } from "./relay-fee-ceiling";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FetchRequest, JsonRpcProvider, type Signer } from "ethers";
 import type { RfqStage } from "./rfq-route";
@@ -318,7 +318,7 @@ export function useRfqRoute({
             wallet.sdk.options.helpers,
             Math.floor(Date.now() / 1000),
           );
-          if (quote.costs) await checkMainnetFee(config,"rfq",pair.buyPosition,BigInt(quote.costs.networkShares));
+          await checkMainnetRfqFee(config, pair.buyPosition, quote.costs?.networkShares);
           const buyShares = BigInt(quote.buyShares);
           const costInAssets = (shares: string) => {
             if (typeof shares !== "string" || !/^\d{1,39}$/.test(shares))

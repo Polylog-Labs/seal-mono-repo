@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Interface, ZeroAddress } from "ethers";
 import {
   checkMainnetFee,
+  checkMainnetRfqFee,
   feeCeilingWei,
   feeTokenCeiling,
 } from "./relay-fee-ceiling";
@@ -75,4 +76,17 @@ it("rounds a token ceiling in smallest units and rejects a missing price", () =>
   expect(feeTokenCeiling(10n ** 15n, 6, 2000n, 1n)).toBe(2_000_000n);
   expect(feeTokenCeiling(1n, 6, 2000n, 1n)).toBe(1n);
   expect(() => feeTokenCeiling(1n, 6, 2000n, 0n)).toThrow();
+});
+
+it("requires a disclosed mainnet maker charge and checks its upper bound", async () => {
+  vi.mocked(accountRpc).mockReturnValue({
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  await expect(checkMainnetRfqFee(config, id)).rejects.toThrow(/disclose/);
+  await checkMainnetRfqFee(config, id, "0");
+  const limit = feeCeilingWei("rfq", 10n);
+  await checkMainnetRfqFee(config, id, String(limit));
+  await expect(
+    checkMainnetRfqFee(config, id, String(limit + 1n)),
+  ).rejects.toThrow(/exceeds/);
 });
