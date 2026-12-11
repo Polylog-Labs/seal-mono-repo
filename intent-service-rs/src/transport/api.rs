@@ -1108,13 +1108,13 @@ async fn quote(
         );
     }
     if !batch
-        && input
-            .timeout_seconds
-            .is_some_and(|seconds| !(1..=quote::MAX_RELAYED_SECONDS).contains(&seconds))
+        && input.timeout_seconds.is_some_and(|seconds| {
+            !(quote::DIRECT_INCLUSION_SECONDS..=quote::MAX_RELAYED_SECONDS).contains(&seconds)
+        })
     {
         return fail(
             StatusCode::BAD_REQUEST,
-            "Intent timeout must be between 1 and 600 seconds",
+            "Intent timeout must be between 24 and 600 seconds",
         );
     }
     let Some(fee_key) = &api.fee_key else {

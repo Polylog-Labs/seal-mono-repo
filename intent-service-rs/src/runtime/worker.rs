@@ -297,6 +297,11 @@ pub async fn prepare_direct(
             .map_err(|_| AdmissionError::DeploymentUnavailable)?;
         head
     };
+    if !enqueue.quote.has_direct_window(head.timestamp)? {
+        return Ok(Evaluated::Decided(
+            json!({"state":"rejected","reason":"expired"}),
+        ));
+    }
     let all: Vec<[u8; 32]> = checked
         .iter()
         .flat_map(relay::Checked::nullifiers)
@@ -429,6 +434,9 @@ async fn sign_call(
     let Ok(head) = &quote::signing_head(config, q, head) else {
         return Ok(deferred("gas_price_limit"));
     };
+    if !q.has_direct_window(head.timestamp)? {
+        return Ok(json!({"state":"rejected","reason":"expired"}));
+    }
     let estimate = simulated.estimate;
     let gas_budget = quote::gas_budget(config, q)?;
     let Some(gas) = execution_gas(estimate, gas_budget, config.gas_headroom_bps)? else {
@@ -476,6 +484,10 @@ async fn sign_call(
         );
         rpc.canonical(head).await?;
         q.authenticate_for_signing(config, quote_key)?;
+        ensure!(
+            q.has_direct_window(head.timestamp)?,
+            "Quote too close to expiry"
+        );
         let signer = signer.ok_or_else(|| anyhow::anyhow!("Executor key missing"))?;
         ensure!(signer.address() == config.executor, "Executor mismatch");
         let tx = TxEip1559 {
@@ -549,7 +561,7 @@ pub(crate) async fn recover_direct_with_policy(
     if receipt_only {
         return Ok(json!({"state":"receipt_pending","hash":hash}));
     }
-    if uint(&saved.quote.deadline)? <= U256::from(rpc::now().max(head.timestamp)) {
+    if !saved.quote.has_direct_window(head.timestamp)? {
         return Ok(json!({"state":"rejected","reason":"expired","hash":hash}));
     }
     saved.quote.authenticate(config, quote_key)?;
@@ -596,6 +608,9 @@ pub(crate) async fn recover_direct_with_policy(
     ensure!(cost <= uint(&saved.cost)?, "Reserved budget exceeded");
     rpc.canonical(&head).await?;
     progress::report("executing").await;
+    if !saved.quote.has_direct_window(head.timestamp)? {
+        return Ok(json!({"state":"rejected","reason":"expired","hash":hash}));
+    }
     let result = rpc
         .request("eth_sendRawTransaction", json!([saved.raw]))
         .await;
