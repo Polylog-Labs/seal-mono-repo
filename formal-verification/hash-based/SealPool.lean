@@ -7,6 +7,7 @@ import SealPool.Merkle
 import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame
+import SealPool.IdleBacking
 import SealPool.Proved
 import SealPool.LiveNullifiers
 import SealPool.Example

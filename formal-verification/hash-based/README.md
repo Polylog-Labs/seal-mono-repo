@@ -114,7 +114,7 @@ The model assumes the following about the world outside the pool:
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
 | 2 Single spending: leaves | `Goal_singleSpending` | stated |
 | 3 Conservation | `Goal_conservation` | stated |
-| 3 Idle backing | `Goal_backingIdle` | stated |
+| 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
@@ -142,6 +142,12 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   excludes both a pending claim or refund at another index and any dummy input.
 * Listing is add-only (`registered_monotone`), and spent nullifiers stay spent
   (`spent_monotone`).
+* `IdleBacking.lean` proves that each idle balance still covers outstanding shares and all
+  ETH credits at every step. A redemption reserves enough for both the recipient and the
+  fee. A failed ETH push converts the amount to a credit. A successful `claim` removes
+  exactly that caller's credits, even if several payments had to be deferred.
+  `claimReady` constructs this step for any nonzero credit whose caller accepts ETH and
+  proves that every other caller retains their balance.
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
 
 **Non-vacuity.** `Example.run` holds for any hash whose `out` is injective and never gives zero.
@@ -533,8 +539,6 @@ execution against the modeled root commitment, nullifier updates, and payout.
   times of leaves under the root.
 * Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
   `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
-* Prove `Goal_backingIdle`, an invariant over `pay`, `redeem`, `deposit` and `claim`. It needs a
-  lemma that `pendingTotal` behaves under `filter`.
 * Prove `Goal_exitLive` (construct the `commitRoot` and `transact` steps,
   as `Example.run` does).
 * Prove that the frontier of `_insert` computes `rootOf`.
