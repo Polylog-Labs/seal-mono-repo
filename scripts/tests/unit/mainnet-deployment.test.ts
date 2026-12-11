@@ -74,7 +74,38 @@ before(async () => {
     await writeFile(join(directory, name + ".json"), JSON.stringify(value));
 });
 after(async () => rm(directory, { recursive: true, force: true }));
+const byName = Object.fromEntries(
+  contracts.map((entry: any) => [entry.name, getAddress(entry.address)]),
+);
+const dependencies: Record<string, Record<string, string>> = {
+  [byName.SealPool]: {
+    hasher: byName.Poseidon1KB16,
+    verifier: byName.TransactVerifierP100T,
+    consolidateVerifier: byName.ConsolidateVerifierP100T,
+    rootVerifier: byName.BatchSettlement,
+  },
+  [byName.TransactVerifierP100T]: {
+    DATA: byName.TransactP100TData,
+    OOD: byName.TransactConstraintsP100T,
+  },
+  [byName.ConsolidateVerifierP100T]: {
+    DATA: byName.ConsolidateP100TData,
+    OOD: byName.ConsolidateConstraintsP100T,
+  },
+  [byName.BatchSettlement]: {
+    aggregateVerifier: byName.RootVerifierTransact16P100,
+  },
+  [byName.RootVerifierTransact16P100]: {
+    DATA0: byName.RootTransact16P100Data0,
+    DATA1: byName.RootTransact16P100Data1,
+    DATA2: byName.RootTransact16P100Data2,
+  },
+};
 const state = new Interface([
+  ...Array.from(
+    new Set(Object.values(dependencies).flatMap(Object.keys)),
+    (getter) => `function ${getter}() view returns (address)`,
+  ),
   "function POOL_MANAGER() view returns(address)",
   "function aavePool() view returns(address)",
   "function weth() view returns(address)",
@@ -87,8 +118,12 @@ const rpc = {
   async call(tx: TransactionRequest) {
     assert.equal(tx.blockTag, height);
     const read = state.parseTransaction({ data: String(tx.data) })!;
+    const target = getAddress(String(tx.to));
+    const dependency = dependencies[target]?.[read.name];
+    if (dependency)
+      return state.encodeFunctionResult(read.fragment, [dependency]);
     assert.equal(
-      getAddress(String(tx.to)),
+      target,
       getAddress(read.name === "feeBps" ? layout.intentAdapter : layout.pool),
     );
     const values: Record<string, unknown> = {
@@ -107,7 +142,10 @@ const rpc = {
     number: tag === "latest" ? height : tag,
     hash: blockHash,
   }),
-  getCode: async (address: string) => codes.get(getAddress(address)) ?? "0x",
+  getCode: async (address: string, at: number) => {
+    assert.equal(at, height);
+    return codes.get(getAddress(address)) ?? "0x";
+  },
   getTransactionReceipt: async (hash: string) => {
     const tx = blocks.get(hash) as
       | { blockHash: string; block: number; address: string }
@@ -251,4 +289,24 @@ test("rejects a missing pool registration, a changed fill fee and a replaced ver
     })),
     /verification block changed/,
   );
+});
+
+test("every verifier dependency must match its named creation even when all pinned runtimes exist", async () => {
+  for (const [source, getters] of Object.entries(dependencies)) {
+    for (const getter of Object.keys(getters)) {
+      await assert.rejects(
+        verifyMainnetDeployment(directory, () => ({
+          ...rpc,
+          call: async (tx: TransactionRequest) =>
+            getAddress(String(tx.to)) === source &&
+            tx.data === state.encodeFunctionData(getter)
+              ? state.encodeFunctionResult(getter, [layout.pool])
+              : rpc.call(tx),
+        })),
+        new RegExp(
+          "Verifier wiring mismatch: .*\\." + getter + " must point to",
+        ),
+      );
+    }
+  }
 });

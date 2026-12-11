@@ -70,7 +70,7 @@ The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Eth
 | `seal-intent-service` | Native relayer host, locked release build per [setup](../../intent-service-rs/SETUP.md) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal` | Native CLI installed alongside relayer when present, per [launcher](../../intent-service-rs/run.sh) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
-| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Installed key and verifier linkage missing evidence |
+| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Fork verifier rebuilt from this key. Public L1 installation pending |
 
 ### Open formal-verification assumptions
 
@@ -93,6 +93,18 @@ For a separately authorized live deployment, the release owner supplies the depl
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
+
+#### Rebuild and compare the L1 verifiers
+
+From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.
+
+```sh
+python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-verifier-runtimes.json
+```
+
+The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.
+
+The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.json) records a rehearsal from Ethereum block 26,609,377. All 13 regenerated Solidity sources matched the reviewed checkout. At fork block 26,609,493 the 13 reconstructed runtime images matched both the installed code and the named deployment receipts. Repeat this comparison on the frozen release candidate and record its public L1 block before opening deposits.
 
 #### Exercise the hosted build with a fresh fork relayer
 
