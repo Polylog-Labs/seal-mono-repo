@@ -194,5 +194,6 @@ Open questions are listed in `docs/OPEN_QUESTIONS.md`.
 `seal-stark` keeps every allocation of at least 16 MiB in unlinked scratch files under
 `/var/tmp` (Linux) while it proves a batch, and uses mimalloc for the rest. On a 16 GiB Apple
 M2 Pro at four workers, 16 slots aggregate in 195.84 s with a 0.70 GB process footprint. The
-root proof maps at most 19.85 GB of scratch, so the command needs 22 GB of free disk there.
+root proof maps at most 3.8 GiB of scratch, so the command asks for 6 GB of free disk there;
+with less, or with `--scratch off`, it keeps everything in memory.
 SPEC §B.5 has the measurements.
