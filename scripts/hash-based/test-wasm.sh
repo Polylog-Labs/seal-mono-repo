@@ -11,6 +11,7 @@
 # Every key, blinding, mask and salt comes from OS randomness (crypto.getRandomValues in WASM).
 # Needs: Rust toolchain with wasm32-unknown-unknown, wasm-pack, Node >= 20, Foundry, jq.
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ $# == 0 ]]; then
