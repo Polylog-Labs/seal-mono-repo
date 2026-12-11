@@ -430,6 +430,15 @@ pub fn marked_up(total: U256, markup_bps: u64, floor: U256) -> Result<(U256, U25
 /// quote that outlived it could be spent when gas is dear. A relayed action's proof binds its
 /// deadline, so a client proves within this.
 pub const MAX_RELAYED_SECONDS: u64 = 600;
+/// An Ethereum slot is twelve seconds. Leave two slots for new direct executions.
+pub const DIRECT_INCLUSION_SECONDS: u64 = 2 * crate::batch::engine::BLOCK_SECONDS;
+
+pub fn has_inclusion_window(deadline: u64, timestamp: u64) -> bool {
+    deadline
+        .checked_sub(timestamp)
+        .is_some_and(|remaining| remaining >= DIRECT_INCLUSION_SECONDS)
+}
+
 /// What a quote request without `timeoutSeconds` gets.
 pub const DEFAULT_INTENT_SECONDS: u64 = MAX_RELAYED_SECONDS;
 /// Contracts require a nonzero deadline. This representable far-future value disables
@@ -651,6 +660,14 @@ pub(crate) fn verify(secret: &[u8], bytes: &[u8], signature: &str) -> Result<()>
 }
 
 impl Quote {
+    /// Direct action proofs bind the signed quote deadline. A verified head can be
+    /// ahead of local time; elapsed simulation or signing time also consumes the window.
+    pub fn has_direct_window(&self, head_time: u64) -> Result<bool> {
+        Ok(has_inclusion_window(
+            uint(&self.deadline)?.try_into()?,
+            now().max(head_time),
+        ))
+    }
     /// Actions this quote prices: one transaction's, a consolidation's pair included.
     pub fn batch_size(&self) -> u64 {
         1
@@ -775,8 +792,9 @@ impl Quote {
         secret: &[u8],
     ) -> Result<Self> {
         ensure!(
-            self.route == Route::Direct && (1..=MAX_RELAYED_SECONDS).contains(&seconds),
-            "A relayed quote lasts 1 to 600 seconds"
+            self.route == Route::Direct
+                && (DIRECT_INCLUSION_SECONDS..=MAX_RELAYED_SECONDS).contains(&seconds),
+            "A relayed quote lasts 24 to 600 seconds"
         );
         self.issued(fee_key, now() + seconds, secret)
     }
@@ -1114,6 +1132,14 @@ impl<'a> Terms<'a> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn direct_inclusion_requires_two_full_slots() {
+        assert!(!super::has_inclusion_window(112, 100));
+        assert!(!super::has_inclusion_window(123, 100));
+        assert!(super::has_inclusion_window(124, 100));
+        assert!(!super::has_inclusion_window(99, 100));
+    }
+
     use super::*;
 
     #[test]
