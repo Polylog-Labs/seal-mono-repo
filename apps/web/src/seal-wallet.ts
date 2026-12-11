@@ -161,7 +161,7 @@ export async function fundsRelay(
     BigInt(quote.fee),
     newRoot,
   );
-  return reviewedRelay(client, quote);
+  return reviewedRelay(config, client, quote);
 }
 
 /** What the relayer step says when the relayer didn't answer the submission. */
@@ -224,7 +224,8 @@ export function followedRelay(
  * again (`requote`) when the wallet finds its notes need the inline commit priced in: a batch slot
  * stays a batch slot of the same tier, waiting no longer than it may over the current root.
  */
-export function reviewedRelay(
+function reviewedRelay(
+  config: Config,
   client: ReturnType<typeof relayClient>,
   quote: RelayQuote,
   timeoutSeconds?: BatchWindow,
@@ -232,7 +233,24 @@ export function reviewedRelay(
   const reviewed = (relay: PositionActionRelay): PositionActionRelay => ({
     ...followedRelay(relay, relay.quoteId ?? quote.id),
     next: undefined,
-    requote: async (newRoot) => reviewed(await relay.requote!(newRoot)),
+    requote: async (newRoot) => {
+      // The SDK keeps the operation, position and tier, but the replacement
+      // quote has its own fee. Reprice it before returning it to the prover.
+      const next = await relay.requote!(newRoot);
+      const amount = next.publicFee ?? next.fee?.shares;
+      if (amount === undefined)
+        throw new Error("The replacement quote has no fee.");
+      await checkMainnetFee(
+        config,
+        quote.operation,
+        quote.feePosition,
+        quote.route === "batch"
+          ? [{ tier: quote.tier, fee: String(amount) }]
+          : amount,
+        newRoot,
+      );
+      return reviewed(next);
+    },
   });
   return reviewed(client.relay(quote, { timeoutSeconds }));
 }
@@ -351,7 +369,11 @@ export async function batchRelays(
       let slot = made.get(key);
       const quote = slot ? undefined : batchQuote(quotes, tier, window);
       if (quote) {
-        slot = { relay: reviewedRelay(client, quote, window), tier, window };
+        slot = {
+          relay: reviewedRelay(config, client, quote, window),
+          tier,
+          window,
+        };
         made.set(key, slot);
       }
       return slot;

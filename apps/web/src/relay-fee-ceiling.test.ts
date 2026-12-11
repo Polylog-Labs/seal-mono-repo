@@ -234,3 +234,78 @@ it("requires a disclosed mainnet maker charge and checks its upper bound", async
     checkMainnetRfqFee(config, id, String(limit + 1n)),
   ).rejects.toThrow(/exceeds/);
 });
+
+it.each(["direct", "batch"] as const)(
+  "checks the %s fee again when a fresh note needs an inline commit",
+  async (route) => {
+    const { fundsRelay, batchRelay } = await import("./seal-wallet");
+    const batch = route === "batch";
+    const operation = batch ? "withdraw" : "transfer";
+    const relayer = "0x" + "2".repeat(40);
+    const submissionKey = "3".repeat(64);
+    const setup = {
+      ...config,
+      relayerUrl: "https://relay.example",
+      relayerSubmissionKey: submissionKey,
+    };
+    const info = {
+      stack: "hash-based",
+      chainId: "1",
+      pool,
+      relayer,
+      operations: [operation],
+      submissionKey,
+    };
+    const tier = 16;
+    const cap = batch
+      ? feeCeilingWei("withdraw", 12n, true, {
+          tier,
+          token: ZeroAddress,
+          mode: "idle",
+        })
+      : feeCeilingWei("transfer", 10n, true) + 1n;
+    const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+    vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+    let refreshed = cap;
+    // Only the HTTP responses are fixtures. Use the SDK's actual quote and
+    // requote paths, including the reduced wait for a new batch root.
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/relay/info")) return Response.json(info);
+      expect(url).toMatch(/\/relay\/quote$/);
+      const request = JSON.parse(String(init?.body));
+      const newRoot = !!request.newRoot;
+      const window = newRoot ? 3600 : 14400;
+      const quote = {
+        ...info,
+        id: (newRoot ? "4" : "5").repeat(64),
+        operation,
+        feePosition: id,
+        fee: String(newRoot ? refreshed : 1n),
+        ...(batch ? { tier } : { feeNote: { pre: id } }),
+        newRoot,
+        deadline: String(100_000 + (batch ? window : 300)),
+        route,
+        transport: "private-queue",
+        sizeClass: batch ? 196608 : 98304,
+      };
+      return Response.json(batch ? { quotes: [{ quote, window }] } : quote);
+    });
+    try {
+      const initial = batch
+        ? (await batchRelay(setup, "withdraw", id, 100_000n, {
+            tier,
+            window: 14400,
+            route: { tiers: [tier], windows: [3600, 14400], defaultTier: tier },
+          }))!.relay
+        : await fundsRelay(setup, "transfer", id, 100_000n);
+      const accepted = await initial.requote!(true);
+      expect(accepted.publicFee ?? accepted.fee?.shares).toBe(cap);
+      if (batch) expect(accepted.timeoutSeconds).toBe(3600);
+      refreshed++;
+      await expect(initial.requote!(true)).rejects.toThrow(/exceeds/);
+      expect(gas).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
