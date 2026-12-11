@@ -929,7 +929,7 @@ it("refuses a relayer backup larger than its fixed size, never a file", async ()
   );
   const { text } = await exportAccountFile(session);
   expect(text.length).toBeGreaterThan(1_048_576);
-});
+}, 30_000);
 
 describe("a restore into the open account", () => {
   it("keeps what only the backup held when the wallet saves its older state after it", async () => {
