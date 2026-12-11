@@ -2302,10 +2302,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Tek bir gizli adım onlara yeni bir kimlik verir: yine sizin, aynı tutar, eksi {fee} ücret.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Tek bir gizli adım onlara yeni bir kimlik verir: yine sizin, aynı tutar. Ağ ücretini cüzdanınız ETH olarak öder.",
   "One proof": "Tek kanıt",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "Kayıtlı bir kopya SEAL'in önceki bir sürümünden geliyordu ve dışarıda bırakıldı. Kelimeler ve zincir geri getirebildiğini getirir.",
-    "other": "# kayıtlı kopya SEAL'in önceki bir sürümünden geliyordu ve dışarıda bırakıldı. Kelimeler ve zincir geri getirebildiğini getirir."
-  },
   "One withdrawal": "Tek bir çekim",
   "Onion address": "Onion adresi",
   "Only 1 other is waiting.": "Yalnızca 1 işlem daha bekliyor.",
@@ -3242,6 +3238,10 @@
   "Since your last deposit": "Son yatırmanızdan beri",
   "Size ({asset})": "Büyüklük ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Büyüklükler iki anlamlı basamağa aşağı yuvarlanır; böylece tam tutarınız paylaşılmaz.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Okunamayan bir yedek kopya atlandı.",
+    "other": "Okunamayan # yedek kopya atlandı."
+  },
   "Sold": "Satıldı",
   "Sold from your Aave earning balance": "Aave getiri bakiyenizden satıldı",
   "Solver": "Solver",

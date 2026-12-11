@@ -334,6 +334,27 @@ describe("relayer backup", () => {
     expect(result.index).toBe(stored.at(-1)! + 1);
   }, 120_000);
 
+  it("restores the lost phone's copy after 100 laptop uploads", async () => {
+    const keys = await deriveBackupKeys(prf(51));
+    const relayer = new FakeRelayer("https://archive.example");
+    const request = network(relayer);
+    const laptop = memory();
+    const note = JSON.stringify({ received: "phone payment" });
+    await uploadBackup(keys, note, [relayer.url], { store: memory(), request });
+    for (let index = 0; index < 100; index++)
+      await uploadBackup(keys, file(index), [relayer.url], {
+        store: laptop,
+        request,
+      });
+    const restored = await fetchAllBackups(keys, [relayer.url], request);
+    expect(restored.map((copy) => copy.text)).toEqual([
+      file(99),
+      file(98),
+      file(97),
+      note,
+    ]);
+  }, 120_000);
+
   it("finds the end of thousands of copies in a few dozen reads, past small holes", async () => {
     for (const [end, holes] of [
       [0, []],
@@ -403,7 +424,7 @@ describe("relayer backup", () => {
       const read = new Set<number>();
       const found = await findEnds(async (i) => (read.add(i), held(i)));
       expect(found).toEqual(ends);
-      // A restore then reads at most RUN slots backwards from each end.
+      // Discovery is logarithmic; recovery then walks the authenticated history.
       expect(read.size).toBeLessThan(90);
     }
   });

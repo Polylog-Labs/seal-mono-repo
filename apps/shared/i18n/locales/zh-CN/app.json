@@ -2249,9 +2249,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "一个隐私步骤会给它们新的身份：仍属于你，金额相同，减去 {fee} 费用。",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "一个隐私步骤会给它们新的身份：仍属于你，金额相同。你的钱包以 ETH 支付网络费。",
   "One proof": "一个证明",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "other": "# 个已保存副本来自较早版本的 SEAL，已被略过。助记词和链上记录会找回能找回的内容。"
-  },
   "One withdrawal": "一笔提取",
   "Onion address": "Onion 地址",
   "Only 1 other is waiting.": "只有另外 1 个在等待。",
@@ -3177,6 +3174,9 @@
   "Since your last deposit": "自你最近一次存入以来",
   "Size ({asset})": "数量（{asset}）",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "数量会向下取整到两位有效数字，因此不会分享你的精确数量。",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "other": "已跳过 # 份无法读取的备份。"
+  },
   "Sold": "已卖出",
   "Sold from your Aave earning balance": "从你的 Aave 生息余额卖出",
   "Solver": "求解器",

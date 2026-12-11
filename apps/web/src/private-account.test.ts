@@ -354,11 +354,12 @@ it("restores on a fresh device from the words alone, merging every file and back
     phrase,
     "fresh device pw",
     {
-      files: [text],
+      files: ["{", text, "{}"],
       cost,
     },
   );
   track(restored.session);
+  expect([...restored.skippedCopies.keys()]).toEqual([0, 2]);
   expect(restored.session.vault.sealWallet!.notes).toEqual([received(0xd1)]);
   // Nothing says how far a copy read the memos: they are read again.
   expect(restored.session.vault.sealWallet!.memosScanned).toBe(0);
@@ -416,13 +417,19 @@ it("refuses an account file made with other words", async () => {
   const { session } = await create();
   const { text } = await exportAccountFile(session);
   const other = await prepareNewAccount(config, password, { cost });
-  for (const copies of [{ files: [text] }, { chosenFile: text }])
-    await expect(
-      restorePrivateAccount(config, other.phrase, password, {
-        ...copies,
-        cost,
-      }),
-    ).rejects.toThrow(/other recovery words/);
+  await expect(
+    restorePrivateAccount(config, other.phrase, password, {
+      chosenFile: text,
+      cost,
+    }),
+  ).rejects.toThrow(/other recovery words/);
+  const restored = await restorePrivateAccount(config, other.phrase, password, {
+    files: [text],
+    cost,
+  });
+  track(restored.session);
+  expect(restored.skippedCopies.get(0)).toMatch(/other recovery words/);
+  expect(restored.session.address).toBe(other.id);
   discardNewAccount(other);
 });
 

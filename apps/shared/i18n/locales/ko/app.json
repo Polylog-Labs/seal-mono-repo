@@ -2249,9 +2249,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "한 번의 프라이빗 단계로 노트들에 새 신원을 부여해요. 여전히 내 것이며, 수수료 {fee}만 빠진 같은 금액이에요.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "한 번의 프라이빗 단계로 노트들에 새 신원을 부여해요. 여전히 내 것이며 금액도 같아요. 네트워크 수수료는 지갑에서 ETH로 지불해요.",
   "One proof": "증명 1회",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "other": "저장된 사본 #개가 이전 버전의 SEAL에서 만들어져 제외됐어요. 복구 단어와 체인으로 되찾을 수 있는 것은 되찾아요."
-  },
   "One withdrawal": "출금 한 건",
   "Onion address": "Onion 주소",
   "Only 1 other is waiting.": "기다리는 다른 작업은 1개뿐이에요.",
@@ -3177,6 +3174,9 @@
   "Since your last deposit": "마지막 입금 이후",
   "Size ({asset})": "수량 ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "규모는 유효 숫자 두 자리로 내림하므로 정확한 금액은 공유되지 않아요.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "other": "읽을 수 없는 백업 #개를 건너뛰었습니다."
+  },
   "Sold": "매도함",
   "Sold from your Aave earning balance": "Aave 수익 잔액에서 매도함",
   "Solver": "솔버",

@@ -2249,9 +2249,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "プライベートなステップ1回でそれぞれ新しいIDになります。引き続きあなたのもので、額は手数料{fee}を引いた同じ額です。",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "プライベートなステップ1回でそれぞれ新しいIDになります。引き続きあなたのもので、額は同じです。ネットワーク手数料はウォレットがETHで支払います。",
   "One proof": "証明1回",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "other": "保存済みのコピー#件はSEALの以前のバージョンのもので、使われませんでした。リカバリーフレーズとチェーンから戻せるものは戻ります。"
-  },
   "One withdrawal": "1件の出金",
   "Onion address": "onionアドレス",
   "Only 1 other is waiting.": "ほかに待っているのは1件だけです。",
@@ -3177,6 +3174,9 @@
   "Since your last deposit": "最後の入金以降",
   "Size ({asset})": "数量（{asset}）",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "数量は有効数字2桁に切り捨てられるため、正確な金額は共有されません。",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "other": "読み取れないバックアップを#件スキップしました。"
+  },
   "Sold": "売却額",
   "Sold from your Aave earning balance": "Aaveの運用残高から売却",
   "Solver": "ソルバー",

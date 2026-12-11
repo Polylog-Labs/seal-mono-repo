@@ -107,9 +107,8 @@ export function RestoreAccountFlow({
   const [error, setError] = useState("");
   const [restored, setRestored] = useState<{
     merged: boolean;
-    /** Copies this version couldn't read, left out. */
     skipped: number;
-    copies: number;
+    reasons: string[];
   }>();
   async function act(label: string, action: () => Promise<void>) {
     if (working) return;
@@ -251,14 +250,16 @@ export function RestoreAccountFlow({
               found.phrase = "";
               const newest = Math.max(
                 0,
-                ...found.backups.map((b) => b.storedAt),
+                ...found.backups.flatMap((b, i) =>
+                  result.skippedCopies.has(i) ? [] : [b.storedAt],
+                ),
               );
               if (newest) recordBackup(result.session, newest, "relayer");
               recordPasswordCheck(result.session.address);
               setRestored({
                 merged: result.merged,
                 skipped: result.skipped,
-                copies: files.length + (extra ? 1 : 0),
+                reasons: [...new Set(result.skippedCopies.values())],
               });
               await onRestored(result.session, result.vaultKey, result.device);
               // A weak new password is allowed; SEAL keeps offering to change it.
@@ -326,9 +327,10 @@ export function RestoreAccountFlow({
             <p className="field-note">
               {plural(
                 restored.skipped,
-                "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can.",
-                "# saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.",
-              )}
+                "Skipped one unreadable backup copy.",
+                "Skipped # unreadable backup copies.",
+              )}{" "}
+              {restored.reasons.map((reason) => say(reason)).join(" ")}
             </p>
           )}
           <p>

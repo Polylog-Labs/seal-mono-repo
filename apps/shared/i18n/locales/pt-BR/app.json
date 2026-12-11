@@ -2355,11 +2355,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Uma etapa privada dá a elas uma nova identidade: continuam suas, mesmo valor, menos uma taxa de {fee}.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Uma etapa privada dá a elas uma nova identidade: continuam suas, mesmo valor. Sua carteira paga a taxa de rede em ETH.",
   "One proof": "Uma prova",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "Uma cópia salva veio de uma versão anterior do SEAL e ficou de fora. As palavras e a blockchain trazem de volta o que for possível.",
-    "many": "# cópias salvas vieram de uma versão anterior do SEAL e ficaram de fora. As palavras e a blockchain trazem de volta o que for possível.",
-    "other": "# cópias salvas vieram de uma versão anterior do SEAL e ficaram de fora. As palavras e a blockchain trazem de volta o que for possível."
-  },
   "One withdrawal": "Um saque",
   "Onion address": "Endereço onion",
   "Only 1 other is waiting.": "Só há mais 1 aguardando.",
@@ -3307,6 +3302,11 @@
   "Since your last deposit": "Desde seu último depósito",
   "Size ({asset})": "Tamanho ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Os tamanhos são arredondados para baixo a dois algarismos significativos, então seu valor exato não é compartilhado.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Uma cópia de segurança ilegível foi ignorada.",
+    "many": "# cópias de segurança ilegíveis foram ignoradas.",
+    "other": "# cópias de segurança ilegíveis foram ignoradas."
+  },
   "Sold": "Vendido",
   "Sold from your Aave earning balance": "Vendido do seu saldo que rende na Aave",
   "Solver": "Solver",

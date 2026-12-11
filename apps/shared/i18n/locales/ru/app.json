@@ -2409,12 +2409,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Один приватный шаг даёт им новую идентичность: они по-прежнему ваши, сумма та же, минус комиссия {fee}.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Один приватный шаг даёт им новую идентичность: они по-прежнему ваши, сумма та же. Комиссию сети платит ваш кошелёк в ETH.",
   "One proof": "Один пруф",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "# сохранённая копия была создана более ранней версией SEAL и не использована. Слова и блокчейн вернут всё, что можно.",
-    "few": "# сохранённые копии были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно.",
-    "many": "# сохранённых копий были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно.",
-    "other": "# сохранённой копии были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно."
-  },
   "One withdrawal": "Один вывод",
   "Onion address": "Onion-адрес",
   "Only 1 other is waiting.": "Ждёт только ещё 1 действие.",
@@ -3373,6 +3367,12 @@
   "Since your last deposit": "С вашего последнего депозита",
   "Size ({asset})": "Размер ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Размеры округляются вниз до двух значащих цифр, поэтому точная сумма не раскрывается.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Пропущена # нечитаемая резервная копия.",
+    "few": "Пропущены # нечитаемые резервные копии.",
+    "many": "Пропущено # нечитаемых резервных копий.",
+    "other": "Пропущено # нечитаемых резервных копий."
+  },
   "Sold": "Продано",
   "Sold from your Aave earning balance": "Продано с вашего доходного баланса в Aave",
   "Solver": "Солвер",

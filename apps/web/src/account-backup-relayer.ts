@@ -33,7 +33,7 @@ const MAX_RELAYERS = 10;
 export const RETAINED = 3;
 /** Slots past the first missing one a restore still checks (a copy every relayer lost). */
 export const GAP = 4;
-/** A restore stops reading backwards after this many slots in a row without a stored copy. */
+/** A restore stops reading backwards after this many slots in a row without an authenticated copy or erase marker. */
 const RUN = 32;
 /** The highest power of two a run of copies starts at. */
 const MAX_ANCHOR = 2 ** 32;
@@ -533,10 +533,8 @@ export async function fetchAllBackups(
       if (visited.has(index)) break; // A higher run already read from here down.
       visited.add(index);
       const reads = await look(index);
-      let found = false;
       reads.forEach((read, i) => {
         if (read.state !== "stored") return;
-        found = true;
         if (seen.has(read.text)) return;
         seen.add(read.text);
         restored.push({
@@ -547,7 +545,7 @@ export async function fetchAllBackups(
           notes: [],
         });
       });
-      run = found ? 0 : run + 1;
+      run = reads.some(present) ? 0 : run + 1;
     }
   return restored;
 }
