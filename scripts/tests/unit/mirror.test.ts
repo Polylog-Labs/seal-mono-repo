@@ -32,6 +32,8 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
   assert.deepEqual(
     workerPaths(vercel, [
       "index.html",
+      "assets/workers/session-abc123.js",
+      "assets/workers-old/ordinary.js",
       "prover/stark-prover.js",
       "prover/pkg/seal_wasm.js",
       "prover/pkg/seal_wasm_bg.wasm",
@@ -41,6 +43,7 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
       "/prover/pkg/seal_wasm_bg.wasm",
       "/prover/stark-prover.js",
       "/unlock-worker.js",
+      "/assets/workers/session-abc123.js",
     ],
   );
   assert.throws(() =>
