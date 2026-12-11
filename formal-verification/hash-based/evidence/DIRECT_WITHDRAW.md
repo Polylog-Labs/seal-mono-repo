@@ -79,3 +79,14 @@ import SealPool
 LEAN
 )
 ```
+
+
+## Reclaim candidate rehearsal
+
+The [second receipt and state reads](reclaim-fork-direct-withdraw.json) record
+the wallet reclaim candidate `f4be093c71e24938de4f0d17521382bda26e6db6` on an Anvil fork
+of Ethereum block 26,608,214. The direct transaction consumed two fresh nullifiers
+and burned 125,000,000,000,000,000 idle ETH shares. The recipient gained the same number of wei.
+The sender paid 5,449,574 gas. All eleven SDK stages passed, including the later
+seven-day reclaim and the separate relayed settlement. The comparison above
+still leaves the deployed bytecode refinement open.
