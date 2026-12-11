@@ -204,7 +204,6 @@ def configuration_calls(journal, config, profile, immutables):
         ("pool wrapped ETH", pool, "weth()", [], config["weth"]),
         ("pool batch wrapper", pool, "rootVerifier()", [], wrapper),
         ("pool manager", pool, "POOL_MANAGER()", [], config["poolManager"]),
-        ("legacy eight-slot verifier", wrapper, "eightSlotVerifier()", [], config["eightSlotVerifier"]),
         ("aggregate verifier", wrapper, "aggregateVerifier()", [], config["aggregateVerifier"]),
     ]
     addresses = {item["name"]: item["address"] for item in journal["contracts"]}
