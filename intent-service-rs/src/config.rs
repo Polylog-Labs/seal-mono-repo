@@ -289,6 +289,9 @@ impl Batch {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Submitter {
+    /// Private raw transaction endpoint for direct spends. Ethereum defaults to Flashbots Protect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_rpc_url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub builders: Vec<String>,
     #[serde(default = "submitter_defaults::bundle_above_bytes")]
@@ -309,6 +312,7 @@ impl Default for Submitter {
     fn default() -> Self {
         Self {
             builders: Vec::new(),
+            private_rpc_url: None,
             bundle_above_bytes: submitter_defaults::bundle_above_bytes(),
             bundle_blocks: submitter_defaults::bundle_blocks(),
         }
@@ -320,7 +324,8 @@ impl Submitter {
     }
     fn validate(&self) -> Result<()> {
         config_ensure!(
-            self.builders.len() <= 8
+            self.private_rpc_url.as_deref().is_none_or(private_endpoint)
+                && self.builders.len() <= 8
                 && self.builders.iter().all(|url| private_endpoint(url))
                 && (32_768..=1_048_576).contains(&self.bundle_above_bytes)
                 && (1..=25).contains(&self.bundle_blocks),

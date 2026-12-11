@@ -1,15 +1,10 @@
-//! How a signed transaction reaches a block: the public mempool, or a bundle to builders.
-//!
-//! One proof per transaction keeps every relayed transaction near 80 KB, under the 128 KiB that
-//! Geth and Reth keep in their pools, so the mempool carries everything by default. A transaction
-//! above `submitter.bundleAboveBytes` goes instead as a bundle (`eth_sendBundle`) to each of
-//! `submitter.builders`, targeting the next `bundleBlocks` blocks, when builders are configured.
-//! Without builders it goes to the mempool like the rest. Builder URLs are configuration only:
-//! nothing here chooses a builder, and the local fork configures none.
-
+//! Route signed executor transactions through the configured private RPC or bundle builders.
 use alloy::primitives::keccak256;
+use alloy::signers::{SignerSync, local::Secp256k1Signer};
 use anyhow::{Result, ensure};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
+use std::{sync::OnceLock, time::Duration};
 
 use crate::{config::Config, transport::rpc::Rpc};
 
@@ -17,13 +12,18 @@ use crate::{config::Config, transport::rpc::Rpc};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Route {
     Mempool,
+    Private,
     Bundle,
 }
 
 /// The route of a signed transaction of `bytes` bytes.
 pub fn route(config: &Config, bytes: usize) -> Route {
-    if bytes > config.submitter.bundle_above_bytes && !config.submitter.builders.is_empty() {
+    if bytes > config.submitter.bundle_above_bytes
+        && (config.chain_id == 1 || !config.submitter.builders.is_empty())
+    {
         Route::Bundle
+    } else if config.chain_id == 1 || config.submitter.private_rpc_url.is_some() {
+        Route::Private
     } else {
         Route::Mempool
     }
@@ -35,6 +35,23 @@ pub async fn send(config: &Config, rpc: &Rpc, raw: &str) -> Result<Value> {
     let bytes = hex::decode(raw.trim_start_matches("0x"))?;
     match route(config, bytes.len()) {
         Route::Mempool => rpc.request("eth_sendRawTransaction", json!([raw])).await,
+        Route::Private => {
+            let url = config
+                .submitter
+                .private_rpc_url
+                .as_deref()
+                .unwrap_or("https://rpc.flashbots.net");
+            let private = Rpc::endpoint(url.into(), Duration::from_secs(5))?;
+            let hash = private
+                .request("eth_sendRawTransaction", json!([raw]))
+                .await?;
+            ensure!(
+                hash.as_str()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(&format!("{:#x}", keccak256(&bytes)))),
+                "Private RPC returned a different transaction hash"
+            );
+            Ok(hash)
+        }
         Route::Bundle => {
             let block =
                 crate::transport::rpc::number(&rpc.request("eth_blockNumber", json!([])).await?)?;
@@ -54,25 +71,66 @@ pub fn bundle_requests(config: &Config, raw: &str, block: u64) -> Vec<Value> {
         .collect()
 }
 
-/// Sends the bundle to every configured builder. Succeeds when one accepted it for each target
-/// block it was sent for; a builder's answer is never trusted beyond that.
+/// Builder admission is distinct from inclusion. The existing executor journal retains the
+/// transaction and reconciles its receipt or cancels the nonce when the quote expires.
 async fn bundle(config: &Config, raw: &str, block: u64) -> Result<()> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(Duration::from_secs(4))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let mut accepted = false;
-    for url in &config.submitter.builders {
-        for request in bundle_requests(config, raw, block) {
-            let answered = client.post(url).json(&request).send().await;
-            if let Ok(response) = answered
-                && response.status().is_success()
-                && let Ok(body) = response.json::<Value>().await
-                && body.get("error").is_none()
+    let mut urls = config.submitter.builders.clone();
+    if config.chain_id == 1 && urls.is_empty() {
+        urls.push("https://relay.flashbots.net".into());
+    }
+    let requests = bundle_requests(config, raw, block);
+    let mut sends = Vec::new();
+    static IDENTITY: OnceLock<Secp256k1Signer> = OnceLock::new();
+    let identity = IDENTITY.get_or_init(Secp256k1Signer::random);
+    for request in &requests {
+        let body = serde_json::to_string(request)?;
+        let digest = format!("{:#x}", keccak256(body.as_bytes()));
+        let signature = identity.sign_message_sync(digest.as_bytes())?;
+        let auth = format!("{:#x}:{signature}", identity.address());
+        for url in &urls {
+            if url.trim_end_matches('/') == "https://relay.flashbots.net"
+                && raw.trim_start_matches("0x").len() > 600_000
             {
-                accepted = true;
+                continue;
             }
+            let req = client
+                .post(url)
+                .header("content-type", "application/json")
+                .header("X-Flashbots-Signature", &auth)
+                .body(body.clone());
+            let id = request["id"].clone();
+            sends.push(async move {
+                let response = req
+                    .send()
+                    .await
+                    .ok()?
+                    .error_for_status()
+                    .ok()?
+                    .json::<Value>()
+                    .await
+                    .ok()?;
+                let hash = response
+                    .pointer("/result/bundleHash")?
+                    .as_str()?
+                    .parse::<alloy::primitives::B256>()
+                    .ok()?;
+                (response["jsonrpc"] == "2.0"
+                    && response["id"] == id
+                    && response.get("error").is_none()
+                    && !hash.is_zero())
+                .then_some(())
+            });
         }
+    }
+    let mut results = stream::iter(sends).buffer_unordered(8);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut accepted = false;
+    while let Ok(Some(result)) = tokio::time::timeout_at(deadline, results.next()).await {
+        accepted |= result.is_some();
     }
     ensure!(accepted, "No builder accepted the bundle");
     Ok(())
@@ -92,6 +150,10 @@ mod tests {
         config.submitter.builders = vec!["https://builder.example".into()];
         assert_eq!(route(&config, 100_000), Route::Mempool);
         assert_eq!(route(&config, 131_073), Route::Bundle);
+        config.chain_id = 1;
+        config.submitter.builders.clear();
+        assert_eq!(route(&config, 100_000), Route::Private);
+        assert_eq!(route(&config, 131_073), Route::Bundle);
         let requests = bundle_requests(&config, "0x02", 9);
         assert_eq!(requests.len(), 3);
         assert_eq!(requests[0]["method"], "eth_sendBundle");
@@ -109,7 +171,7 @@ mod tests {
                 let kept = kept.clone();
                 async move {
                     kept.lock().unwrap().push(body.clone());
-                    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"bundleHash":"0x01"}}))
+                    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"bundleHash":format!("0x{}", "01".repeat(32))}}))
                 }
             }),
         );
@@ -122,7 +184,10 @@ mod tests {
         bundle(&config, "0x02aa", 100).await.unwrap();
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
-        assert_eq!(seen[1]["params"][0]["blockNumber"], "0x66");
+        assert!(
+            seen.iter()
+                .any(|request| request["params"][0]["blockNumber"] == "0x66")
+        );
         server.abort();
     }
 }
