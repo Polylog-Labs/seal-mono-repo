@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import type { Provider, TransactionResponse } from "ethers";
-import { DeploymentJournal, JOURNAL_FILE } from "../../lib/deploy-journal.ts";
+import { DeploymentJournal, JOURNAL_FILE, lockDeploymentRun } from "../../lib/deploy-journal.ts";
 
 const identity = {
   chainId: 11155111,
@@ -35,6 +35,17 @@ function chain() {
   };
   return { provider, send, mined, sent: () => nonce };
 }
+
+test("a held deployment directory excludes another writer and can be reopened", async () => {
+  const directory = await mkdtemp(resolve(tmpdir(), "seal-deploy-lock-"));
+  const holder = await lockDeploymentRun(directory);
+  try {
+    await assert.rejects(lockDeploymentRun(directory), /Another process holds/);
+  } finally {
+    await holder.close();
+  }
+  await (await lockDeploymentRun(directory)).close();
+});
 
 test("records each step once and reuses it on the next run", async () => {
   const directory = await mkdtemp(resolve(tmpdir(), "journal-"));

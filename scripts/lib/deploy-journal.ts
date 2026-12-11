@@ -19,7 +19,8 @@
  * unconfirmed again and is waited for (or re-broadcast) on the next run.
  */
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Provider, TransactionReceipt, TransactionResponse } from "ethers";
 
@@ -74,6 +75,27 @@ async function writeAtomic(path: string, value: unknown) {
   const temporary = `${path}.${process.pid}.tmp`;
   await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   await rename(temporary, path);
+}
+
+/** Hold the kernel lock on the directory itself. Closing the handle or exiting releases it. */
+export async function lockDeploymentRun(directory: string) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const handle = await open(directory, "r");
+  try {
+    // fd 3 shares the parent's open file description. Never unlink or replace a lock file.
+    const lock = spawnSync("python3", ["-I", "-c", [
+      "import fcntl, sys",
+      "try: fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+      "except BlockingIOError: sys.exit(75)",
+    ].join("\n")], { stdio: ["ignore", "ignore", "pipe", handle.fd], encoding: "utf8" });
+    if (lock.error) throw lock.error;
+    assert.notEqual(lock.status, 75, "Another process holds the deployment journal");
+    assert.equal(lock.status, 0, "Cannot lock the deployment directory: " + lock.stderr);
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
 }
 
 export class DeploymentJournal {

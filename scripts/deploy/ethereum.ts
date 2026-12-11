@@ -3,11 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  mkdir,
   readFile,
   readdir,
   rename,
-  rmdir,
   writeFile,
 } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
@@ -31,7 +29,7 @@ import {
   detectTarget,
   isLoopback,
 } from "../lib/deploy-chain.ts";
-import { DeploymentJournal } from "../lib/deploy-journal.ts";
+import { DeploymentJournal, lockDeploymentRun } from "../lib/deploy-journal.ts";
 import { ethereumListingBatch } from "../lib/ethereum-listings.ts";
 import {
   deploySealPool,
@@ -86,7 +84,7 @@ for (const file of files) {
     plan.update(JSON.stringify([file, artifact.bytecode.object]));
 }
 const fingerprint = plan.digest("hex");
-let lock = false;
+let lock: Awaited<ReturnType<typeof lockDeploymentRun>> | undefined;
 try {
   const target = await detectTarget(rpc, endpoint);
   assert.equal(
@@ -147,9 +145,7 @@ try {
   };
   console.log(JSON.stringify(preflight));
   if (values.finalize || values.fork || values.broadcast) {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await mkdir(join(directory, "broadcast.lock"), { mode: 0o700 });
-    lock = true;
+    lock = await lockDeploymentRun(directory);
   }
   if (values.finalize) {
     assert.ok(
@@ -397,6 +393,6 @@ try {
     );
   }
 } finally {
-  if (lock) await rmdir(join(directory, "broadcast.lock"));
+  await lock?.close();
   rpc.destroy();
 }
