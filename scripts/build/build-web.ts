@@ -6,18 +6,23 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
 import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
-  options: { target: { type: "string" } },
+  options: { target: { type: "string" }, rehearsal: { type: "string" } },
 });
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
-  target === "testnet" ? "/testnet-config.json" : "/preview-config.json";
+  target === "mainnet"
+    ? "/mainnet-config.json"
+    : target === "testnet"
+      ? "/testnet-config.json"
+      : "/preview-config.json";
 assert.ok(
-  ["preview", "testnet"].includes(target),
-  "Select preview or testnet.",
+  ["preview", "testnet", "mainnet"].includes(target),
+  "Select preview, testnet or mainnet.",
 );
 if (process.env.VERCEL_ENV === "production") {
   for (const key of Object.keys(process.env)) {
@@ -28,7 +33,7 @@ if (process.env.VERCEL_ENV === "production") {
     }
   }
 }
-if (process.env.VERCEL_ENV === "production" && target !== "testnet") {
+if (process.env.VERCEL_ENV === "production" && target === "preview") {
   throw new Error(
     "A reviewed SealPool deployment is required for a production site.",
   );
@@ -36,6 +41,23 @@ if (process.env.VERCEL_ENV === "production" && target !== "testnet") {
 assert.ok(
   !process.env.VITE_CONFIG_URL || process.env.VITE_CONFIG_URL === configUrl,
 );
+assert.ok(
+  !process.env.SEAL_WALLET_REHEARSAL_RUN,
+  "Use --rehearsal to select a local run",
+);
+if (values.rehearsal) {
+  assert.ok(
+    target === "mainnet" && !process.env.VERCEL_ENV,
+    "A fork rehearsal must be an explicit local mainnet build",
+  );
+  process.env.SEAL_WALLET_REHEARSAL_RUN = resolve(values.rehearsal);
+}
+if (target === "mainnet")
+  await verifyMainnetDeployment(
+    process.env.SEAL_WALLET_REHEARSAL_RUN ?? resolve(root, "config/ethereum"),
+    undefined,
+    Boolean(values.rehearsal),
+  );
 const production = process.env.VERCEL_ENV === "production";
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -93,7 +115,7 @@ await writeFile(indexPath, html);
 
 // Vercel loads headers from the project configuration before it runs the build.
 // Compare those routes with the policy emitted by this exact wallet bundle.
-if (target === "testnet") {
+if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
   const { document, proofWorker } = JSON.parse(
     await readFile(resolve(output, "security-headers.json"), "utf8"),
   );
@@ -126,15 +148,23 @@ if (target === "testnet") {
 }
 
 // Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
-if (target === "testnet") {
+if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
   const inputs = [
     "config/npm/package-lock.json",
     "config/node-version",
     "apps/web/vercel.json",
     "releases/prover/seal-wasm/manifest.json",
-    "config/sepolia/testnet-config.json",
-    "config/sepolia/relayer-pins.json",
-    "config/sepolia/deployment-receipts.json",
+    ...[
+      configUrl.slice(1),
+      "relayer-pins.json",
+      "deployment-receipts.json",
+    ].map(
+      (file) =>
+        "config/" +
+        (target === "mainnet" ? "ethereum" : "sepolia") +
+        "/" +
+        file,
+    ),
   ];
   const hashes = Object.fromEntries(
     await Promise.all(

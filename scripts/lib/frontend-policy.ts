@@ -51,6 +51,7 @@ export function frontendPolicy(
   configurations,
   {
     development = false,
+    rehearsal = false,
     walletConnect = false,
     customRpc = false,
     relayer = undefined as string | undefined,
@@ -92,7 +93,14 @@ export function frontendPolicy(
           !["http:", "https:"].includes(url.protocol) ||
           url.username ||
           url.password ||
-          (!development && (config.local || url.protocol !== "https:"))
+          (!development &&
+            (config.local || url.protocol !== "https:") &&
+            !(
+              rehearsal &&
+              config.local &&
+              config.fork?.chainId === 1 &&
+              ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+            ))
         )
           throw new Error(
             "Hosted CSP requires reviewed HTTPS deployment endpoints",
@@ -190,7 +198,8 @@ export function frontendPolicyPlugin({
           "CSP generation requires a local deployment catalog file",
         );
       const file =
-        path === "/testnet-config.json" && testnetConfig
+        (path === "/testnet-config.json" || path === "/mainnet-config.json") &&
+        testnetConfig
           ? testnetConfig
           : development && path.startsWith("/@fs/")
             ? path.slice(4)
@@ -214,6 +223,7 @@ export function frontendPolicyPlugin({
         [config, preview, basePreview, { rpcUrl: "https://mainnet.base.org" }],
         {
           development,
+          rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
           customRpc: development,
           walletConnect: false,
           relayer: env.VITE_SEAL_RELAYER,

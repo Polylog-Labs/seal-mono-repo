@@ -44,7 +44,10 @@ async fn main() {
 async fn run() -> anyhow::Result<()> {
     // Preserve an explicit launcher choice before loading a private environment.
     let inherited_subsidy = env::var_os("SEAL_SUBSIDIZE_TESTNET_GAS");
-    if let Some(run) = env::var_os("SEAL_TESTNET_RUN").filter(|run| !run.is_empty()) {
+    if let Some(run) = env::var_os("SEAL_DEPLOYMENT_RUN")
+        .or_else(|| env::var_os("SEAL_TESTNET_RUN"))
+        .filter(|run| !run.is_empty())
+    {
         let _ = runtime::standalone::LAUNCHER_RUN.set(run.into());
     }
     let mut args = env::args().skip(1);
@@ -68,6 +71,14 @@ async fn run() -> anyhow::Result<()> {
         }
     }
     match command.as_str() {
+        "deployment-directory" => {
+            let path = env::var("SEAL_DEPLOYMENT_RUN")?;
+            anyhow::ensure!(
+                std::path::Path::new(&path).is_absolute() && !path.chars().any(char::is_control),
+                "Invalid deployment directory"
+            );
+            println!("{path}");
+        }
         "init" => runtime::standalone::initialize(&env::current_dir()?)?,
         "setup" => {
             let mut execute = false;
