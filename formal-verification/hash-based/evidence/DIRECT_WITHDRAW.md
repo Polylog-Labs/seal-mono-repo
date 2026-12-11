@@ -46,13 +46,19 @@ reachable payout in the model's example. Each of these four existing
 theorems reports `[propext, Quot.sound]` under `#print axioms`.
 The table records one execution of the candidate contracts.
 
-The first refinement obligation is to show that the Solidity call's
-decoded public values and prestate represent the model's `TxStmt` and
-state. This includes relating the stored frontier's current root to the
-model's padded tree, and supplying the admitted witness at the verifier
-interface. Commit `ba178d085` is unavailable in this checkout and on the
-remote. The general backing and direct-exit arguments, including the
-frontier refinement, remain open.
+The [current model](../README.md) proves idle and Aave backing and a
+constructive direct withdrawal under its stated premises. `Frontier.reachable_root`
+relates the incremental algorithm to the padded tree for every reachable
+state. The [Solidity comparison](../../../seal-pool/packages/contracts/test/seal/SealPoolFrontier.t.sol)
+checks the pool's branch registers and its actual Poseidon path hasher on
+concrete deposits and at synthetic capacity boundaries.
+
+The next implementation obligation is to relate the deployed call's
+decoded public values and storage to `TxStmt` and the model state. This
+includes the EVM layout and assembly for the frontier and the correspondence
+of the hashers. Verifier acceptance must also supply the witness assumed
+at the model boundary. A successful receipt cannot establish either universal
+property.
 
 ## Replay
 
@@ -90,3 +96,13 @@ and burned 125,000,000,000,000,000 idle ETH shares. The recipient gained the sam
 The sender paid 5,449,574 gas. All eleven SDK stages passed, including the later
 seven-day reclaim and the separate relayed settlement. The comparison above
 still leaves the deployed bytecode refinement open.
+
+## Wallet exit during a relayer outage
+
+A [separate rehearsal](../../../docs/operations/evidence/ethereum-holder-exit-fork.json)
+used the built wallet on a local chain-1 fork of Ethereum block 26,609,260.
+The relayer was unreachable before and after submission, with zero successful
+responses. The holder paid 5,505,422 gas and withdrew 0.1 ETH with no relayer
+fee. The evidence identifies its own source revision, wallet bundle, deployment
+plan, transaction and balance changes. The subsequent Lean proofs do not change
+the contracts used for that execution.

@@ -4,6 +4,7 @@ import SealPool.Relation
 import SealPool.State
 import SealPool.Step
 import SealPool.Merkle
+import SealPool.Frontier
 import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame
@@ -19,6 +20,11 @@ import SealPool.ShareCarries
 import SealPool.OpeningBinding
 import SealPool.ShareRows
 import SealPool.SpendBinding
+import SealPool.History
+import SealPool.Authorization
+import SealPool.SingleSpending
+import SealPool.Conservation
+import SealPool.RefundExample
 import SealPool.SparseOpenings
 import SealPool.SplitRoot
 import SealPool.RecursiveStatements

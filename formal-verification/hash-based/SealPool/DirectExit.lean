@@ -1,3 +1,4 @@
+import SealPool.Conservation
 import SealPool.IdleBacking
 import SealPool.LiveNullifiers
 import SealPool.Merkle
@@ -160,19 +161,17 @@ theorem exitLive (dep : Deployment D) : Goal_exitLive dep := by
   refine ⟨_, _, _, commit, tx, ⟨tokenOf n.asset, to, n.shares, deferred⟩, ?_, rfl, rfl⟩
   simp [payments]
 
-/-- For an in-range, live ordinary note, combine the nullifier and backing invariants
-with the concrete witness. No independent assumption about the wallet's own nullifier
-or the pool's balance is needed. The share supply and leaf opening remain explicit. -/
+/-- A live ordinary note, its opening and the usual hash and extraction premises give
+the Merkle leaf, share range, supply, backing and freshness of its real nullifier.
+The holder still needs room for three leaves and a fresh, distinct dummy. -/
 theorem directWithdrawal {dep : Deployment D} {s : State D} {t k : Nat} {n : Note D}
     {sk blind rho : D} {to : Addr} (hr : Reachable dep t s)
     (he : Extracted dep s) (hh : HashPremises dep s)
     (note : s.notes[k]? = some n) (live : k ∉ consumed s)
     (opening : n.pre = preOf dep.H (pkOf dep.H sk) blind)
-    (leaf : s.leaves[k]? = some (cmOf dep.H n.pre n.asset n.shares))
     (collision : CollisionFreeOn dep.H (fun b => Observed dep s b ∨ b = .nk sk k dep.scope ∨
       b = .node (cmOf dep.H n.pre n.asset n.shares) (dep.H.out (.nk sk k dep.scope))))
     (idle : modeOf n.asset = 0) (positive : n.shares ≠ 0)
-    (bounded : n.shares < SHARE_BOUND) (supply : n.shares ≤ s.totalShares n.asset)
     (space : s.leaves.length + 3 ≤ MAX_LEAVES)
     (unused : s.nullifierSpent (dummyNullifier dep sk rho) = false)
     (distinct : dummyNullifier dep sk rho ≠ noteNullifier dep sk k n)
@@ -185,6 +184,12 @@ theorem directWithdrawal {dep : Deployment D} {s : State D} {t k : Nat} {n : Not
       (deferred = true → pendingOf s₂ to = pendingOf s to + n.shares) ∧
       s₂.totalShares n.asset = s.totalShares n.asset - n.shares ∧
       s₂.nullifierSpent (noteNullifier dep sk k n) = true := by
+  have history := History.reachable hr he
+  have leaf : s.leaves[k]? = some (cmOf dep.H n.pre n.asset n.shares) := by
+    rw [history.leaves, SpendBinding.leaves, List.getElem?_map, note]
+    rfl
+  have bounded := (history.bounded n (List.mem_of_getElem? note)).1
+  have supply := liveNoteCovered hr he hh note live
   have fresh := exitUnspent dep t s hr he hh k n sk blind note live opening collision
   have small : n.asset < 2 ^ 160 := Nat.lt_of_div_eq_zero (by decide) idle
   have balance : n.shares ≤ s.bal (tokenOf n.asset) := by
