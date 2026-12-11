@@ -89,6 +89,11 @@ fee growth. For a sponsored deposit the allowance covers 800,000 gas, including 
 and adapter work. The expected charge uses the normal gas price. The signed maximum
 can cover twice the next base fee plus one priority fee. Both charges must fit.
 
+For a two-proof RFQ the wallet uses two transfer budgets. The [maker](../guides/MAKER.md#gas)
+defaults to 11,200,000 gas and a 10% markup when gas pricing is enabled. An operator
+can override either value. A quote with a missing or excessive network charge stays
+out of the review screen. Other makers’ valid quotes remain eligible.
+
 For token fees the wallet reads the relevant Ethereum price feeds at one block and
 requires fresh rounds. Withdrawals, conversions and sponsored deposits pay in underlying
 units. Transfers, consolidations and the RFQ network charge use position shares.

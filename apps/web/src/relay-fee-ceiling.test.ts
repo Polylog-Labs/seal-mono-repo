@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { Interface, ZeroAddress } from "ethers";
+import { isBatchTier } from "@seal-pool/sdk/stark";
+import mixed from "../../../docs/operations/evidence/ethereum-mixed-batches-fork.json";
 import {
   checkMainnetFee,
   checkMainnetRfqFee,
@@ -122,6 +124,24 @@ it("checks the sponsored deposit quote and the signed cap independently with one
       maximum: maximum + 1n,
     }),
   ).rejects.toThrow(/exceeds/);
+});
+
+it("covers the actual per-position gas quotes from all 28 mixed fork withdrawals", () => {
+  expect(mixed.batches.map((batch) => batch.tier)).toEqual([4, 8, 16]);
+  for (const { tier, actions } of mixed.batches) {
+    if (!isBatchTier(tier)) throw new Error("Unknown receipt tier");
+    expect(actions).toHaveLength(tier);
+    for (const { mode, symbol, quotedGas } of actions) {
+      // Only the native/token distinction affects the payout allowance.
+      const token = symbol === "ETH" ? ZeroAddress : pool;
+      const cap = feeCeilingWei("withdraw", 10_000n, false, {
+        tier,
+        token,
+        mode,
+      });
+      expect(cap).toBeGreaterThanOrEqual(BigInt(quotedGas) * 13_000n);
+    }
+  }
 });
 
 it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {

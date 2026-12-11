@@ -84,14 +84,14 @@ Requests are exact-in: the taker names how many shares she sells, and the maker 
 
 ## Gas
 
-The relayer's executor pays each settlement's gas: about 8.8 million gas for two proofs through `RfqAdapter.settle`. `gas` prices it into every quote:
+The relayer's executor pays the gas for both proofs through `RfqAdapter.settle`. One USDC to WETH settlement on a local Ethereum fork at block 26,610,259 used 10,035,827 gas. When enabled, `gas` includes this cost in each quote. The Ethereum wallet checks the disclosed network fee against its own prices before offering the trade for review. Custom settings can exceed the wallet’s limit even when a maker has sufficient inventory.
 
 | Key | Default | Why |
 | --- | --- | --- |
 | `enabled` | false | Off unless set. |
 | `ethUsdFeed` or `ethBinance` | one required | Chainlink ETH/USD (`ethUsdDecimals`, 8) or a Binance symbol such as `ETHUSDT`. |
-| `settleGas` | 10100000 | One settlement, with 15% over the measured gas. |
-| `multiplierBps` | 15000 | 1.5x over the live gas price. |
+| `settleGas` | 11200000 | Two transfer budgets for one settlement. |
+| `multiplierBps` | 11000 | A 10% markup on the live gas price. |
 | `maxGasPriceWei` | 50000000000 | Above it quotes are refused (`gas_above_cap`); an unreadable gas price is priced at it. |
 | `maxShareBps` | 100 | A quote whose gas is more than 1% of what it pays is refused. |
 

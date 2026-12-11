@@ -292,6 +292,7 @@ export function useRfqRoute({
         requests.push({ desk, receive: precommitment });
       }
       if (serial.current !== generation) return;
+      let feeRejected = false;
       const replies = await Promise.allSettled(
         requests.map(async ({ desk, receive }) => {
           const market = sealMarketClient(
@@ -318,11 +319,16 @@ export function useRfqRoute({
             wallet.sdk.options.helpers,
             Math.floor(Date.now() / 1000),
           );
-          await checkMainnetRfqFee(
-            config,
-            pair.buyPosition,
-            quote.costs?.networkShares,
-          );
+          try {
+            await checkMainnetRfqFee(
+              config,
+              pair.buyPosition,
+              quote.costs?.networkShares,
+            );
+          } catch (error) {
+            feeRejected = true;
+            throw error;
+          }
           const buyShares = BigInt(quote.buyShares);
           const costInAssets = (shares: string) => {
             if (typeof shares !== "string" || !/^\d{1,39}$/.test(shares))
@@ -354,7 +360,11 @@ export function useRfqRoute({
       const answers = replies.flatMap((r) =>
         r.status === "fulfilled" && offerLive(r.value.offer) ? [r.value] : [],
       );
-      if (!answers.length) return publish({ phase: "none", why: "unanswered" });
+      if (!answers.length)
+        return publish({
+          phase: "none",
+          why: feeRejected ? "networkFee" : "unanswered",
+        });
       answers.sort((a, b) =>
         a.offer.buyAssets > b.offer.buyAssets
           ? -1
