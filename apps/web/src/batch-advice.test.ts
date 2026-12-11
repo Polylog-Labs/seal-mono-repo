@@ -177,7 +177,7 @@ describe("the review's recommendation", () => {
 });
 
 describe("a waiting slot's queue in Activity", () => {
-  it("shows its coverage, who waits, the gas that starts it, its ETA and time left", () => {
+  it("shows the other proofs, its coverage, the gas that starts it, its ETA and time left", () => {
     const state = queue({
       queued: 5,
       coverageBps: 6200,
@@ -197,8 +197,8 @@ describe("a waiting slot's queue in Activity", () => {
         gwei: gweiText,
       }),
     ).toEqual({
+      others: 4,
       coveredPercent: 62,
-      waiting: 5,
       triggerGwei: "8.4",
       etaSeconds: 3000,
       leftSeconds: 3000,
@@ -212,8 +212,8 @@ describe("a waiting slot's queue in Activity", () => {
         gwei: gweiText,
       }),
     ).toEqual({
+      others: 4,
       coveredPercent: 62,
-      waiting: 5,
       triggerGwei: "8.4",
       etaSeconds: 1500,
       leftSeconds: 0,
@@ -226,13 +226,63 @@ describe("a waiting slot's queue in Activity", () => {
         gwei: gweiText,
       })?.coveredPercent,
     ).toBe(100);
+    // Without the relayer's queue it still says when it times out.
     expect(
       batchQueueView({
         state: { enabled: false },
-        deadline: NOW,
+        deadline: NOW + 60,
         now: NOW,
         gwei: gweiText,
       }),
-    ).toBeUndefined();
+    ).toEqual({ leftSeconds: 60 });
+  });
+
+  it("counts a batch at most the relayer's slots, and a batch under way by its own size", () => {
+    expect(
+      batchQueueView({
+        state: queue({ queued: 40 }),
+        deadline: NOW,
+        now: NOW,
+        gwei: gweiText,
+      })?.others,
+    ).toBe(15);
+    expect(
+      batchQueueView({
+        state: queue({ queued: 1 }),
+        deadline: NOW,
+        now: NOW,
+        gwei: gweiText,
+      })?.others,
+    ).toBe(0);
+    const flying = queue({ queued: 3 });
+    if (!flying.enabled) throw new Error("live");
+    const under = {
+      ...flying,
+      inFlight: {
+        stage: "aggregating" as const,
+        slots: 6,
+        startedAt: NOW - 30,
+        etaSeconds: 120,
+      },
+    };
+    expect(
+      batchQueueView({
+        state: under,
+        stage: "under-way",
+        deadline: NOW + 600,
+        now: NOW,
+        gwei: gweiText,
+      }),
+    ).toEqual({ others: 5, etaSeconds: 120, leftSeconds: 600 });
+    // No batch in flight to read yet: only its timeout.
+    expect(
+      batchQueueView({
+        state: flying,
+        stage: "under-way",
+        deadline: NOW + 600,
+        now: NOW,
+        gwei: gweiText,
+      }),
+    ).toEqual({ leftSeconds: 600 });
   });
 });

@@ -358,6 +358,7 @@ import {
   sendNowReview,
   sentNowResult,
   slotWindows,
+  isPendingBatchWait,
   type BatchQuoteView,
   type BatchSlotLabel,
   type ChoiceReview,
@@ -3017,7 +3018,9 @@ export function PositionApp({
         let split = (holdsMore && !marketOrder) || resplit;
         // The relayer sends the split when it serves transfers, on this quote, its fee from the
         // note split; otherwise the funding wallet sends it.
-        let splitRelay: { feeShares: bigint; relay: PositionActionRelay } | undefined;
+        let splitRelay:
+          | { feeShares: bigint; relay: PositionActionRelay }
+          | undefined;
         /** Why the split can't happen: the order then holds the whole note. */
         let hold: HoldReason | undefined;
         if (split) {
@@ -3212,24 +3215,24 @@ export function PositionApp({
           return placed.id;
         };
         const choice: ReviewChoice | undefined = preparation.ways && {
-            legend: en("How to place it"),
-            options: preparation.ways.map((option) => ({
-              id: option.id,
-              label: option.label,
-              detail: option.detail,
-              review: {
-                terms: terms(option.terms, option.network, option.relayFee),
-                proofNote: option.proofNote,
-                noteTip: !marketOrder && !option.note,
-                note: option.note
-                  ? `${say(option.note)} ${orderNote}`
-                  : orderNote,
-              },
-            })),
-            onChange: (id) => {
-              way.hold = id === "hold";
+          legend: en("How to place it"),
+          options: preparation.ways.map((option) => ({
+            id: option.id,
+            label: option.label,
+            detail: option.detail,
+            review: {
+              terms: terms(option.terms, option.network, option.relayFee),
+              proofNote: option.proofNote,
+              noteTip: !marketOrder && !option.note,
+              note: option.note
+                ? `${say(option.note)} ${orderNote}`
+                : orderNote,
             },
-          };
+          })),
+          onChange: (id) => {
+            way.hold = id === "hold";
+          },
+        };
         /** What this review read from the notes: the balance, and the notes the order spends. */
         const orderNotesRead = () => notesSignature(readOrderFunds());
         const reviewedNotes = notesSignature(funds);
@@ -5150,7 +5153,10 @@ export function PositionApp({
       : undefined;
   /** The relayer's transfer quote per position, asked at most every 25 s for the Swap ticket. */
   const swapFeeQuotes = useRef(
-    new Map<string, { at: number; relay: Promise<PositionActionRelay | undefined> }>(),
+    new Map<
+      string,
+      { at: number; relay: Promise<PositionActionRelay | undefined> }
+    >(),
   );
   /**
    * What the relayer takes for a swap of `assets` of `id`, as its review will price it: a split's
@@ -5632,13 +5638,12 @@ export function PositionApp({
       if (wallet && session) void showBalances(wallet, session).catch(() => {});
     },
   });
-  // The relayer's queue, read every 30 s while a slot waits for its batch, for its card.
+  // The relayer's queue, read every 30 s while a slot is pending, for its card: its batch's
+  // size, and while it waits, the queue's coverage.
   const batchQueue = useRelayBatch(
     config,
     BATCH_QUEUE_MS,
-    batchWaits.some((row) =>
-      ["waiting", "queued", "checking"].includes(row.wait),
-    ),
+    batchWaits.some((row) => isPendingBatchWait(row.wait)),
   );
   useEffect(() => {
     // Labels of records the wallet no longer keeps are dropped.
@@ -6171,7 +6176,8 @@ export function PositionApp({
       // A claim of a payment newer than every committed root commits the pool's current root
       // inline: its quote prices that in. The latest goes first, so the claims after it find
       // their payments under the root it committed.
-      const claimsCommit = collect && claims.some((n) => wallet.claimCommitsRoot(n));
+      const claimsCommit =
+        collect && claims.some((n) => wallet.claimCommitsRoot(n));
       const quoteNow = (operation: "transfer" | "consolidate") =>
         relayed && feeAt && onePosition
           ? spendRelay(
@@ -6298,7 +6304,11 @@ export function PositionApp({
         operation: "transfer" | "consolidate",
         newRoot = false,
       ) => {
-        const relay = await spendRelay(operation, feeAt ?? feePosition, newRoot);
+        const relay = await spendRelay(
+          operation,
+          feeAt ?? feePosition,
+          newRoot,
+        );
         const limit = reviewed[operation];
         const fee = relay?.fee?.shares;
         const rose = (now: bigint | undefined, then: bigint | undefined) =>
@@ -6366,7 +6376,9 @@ export function PositionApp({
           let queued: Awaited<ReturnType<typeof queueBatch>> | undefined;
           if (collect)
             // The latest payment goes first: the root its claim commits holds the others.
-            for (const payment of [...claims].sort((a, b) => b.index - a.index)) {
+            for (const payment of [...claims].sort(
+              (a, b) => b.index - a.index,
+            )) {
               const at = positionOf(payment.note.asset);
               const fresh = wallet.claimCommitsRoot(payment);
               const picked = collectSettlement?.chosen()?.relay;
@@ -8271,8 +8283,8 @@ export function PositionApp({
             label: review.rfq
               ? t("Accept quote")
               : review.title === "Review limit order"
-                  ? t("Place limit order")
-                  : t("Submit swap"),
+                ? t("Place limit order")
+                : t("Submit swap"),
             // No argument: the review's recipient name never comes from a click event.
             submit: () => confirmReview(),
             // The quote under review ran out.
@@ -9463,7 +9475,13 @@ export function PositionApp({
           <AmlPage
             config={config}
             session={access.session ?? undefined}
-            account={access.session ? "open" : access.accounts.length ? "locked" : "none"}
+            account={
+              access.session
+                ? "open"
+                : access.accounts.length
+                  ? "locked"
+                  : "none"
+            }
             busy={accountBusy}
             onUnlock={unlock}
             onOpenAccount={() => setAccountPanel("open")}

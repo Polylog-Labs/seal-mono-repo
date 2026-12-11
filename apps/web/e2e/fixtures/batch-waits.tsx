@@ -30,6 +30,7 @@ import {
   savingPercent,
   sendNowReview,
   sentNowResult,
+  isPendingBatchWait,
   type BatchSlotLabel,
   type SettlementOffer,
 } from "../../src/batch-settlement";
@@ -178,7 +179,7 @@ function Fixture() {
   const queue = useRelayBatch(
     config,
     1_000,
-    rows.some((row) => ["waiting", "queued", "checking"].includes(row.wait)),
+    rows.some((row) => isPendingBatchWait(row.wait)),
   );
 
   const withdraw = async () => {

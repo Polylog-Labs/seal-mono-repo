@@ -31,11 +31,14 @@ function batchState({
   coverageBps = 0,
   baseGwei = 10,
   probability = 0.2,
+  inFlightSlots,
 }: {
   queued?: number;
   coverageBps?: number;
   baseGwei?: number;
   probability?: number;
+  /** A batch under way of this many slots. */
+  inFlightSlots?: number;
 } = {}) {
   const now = Math.floor(Date.now() / 1000);
   return {
@@ -56,7 +59,14 @@ function batchState({
       toFill: { "4": 0, "8": 3, "16": 11 },
       nextDeadline: queued ? now + 2700 : null,
     },
-    inFlight: null,
+    inFlight: inFlightSlots
+      ? {
+          stage: "aggregating",
+          slots: inFlightSlots,
+          startedAt: now - 30,
+          etaSeconds: 120,
+        }
+      : null,
     gas: {
       priceWei: String((baseGwei * 1.125 + 1) * GWEI),
       baseFeeWei: String(baseGwei * GWEI),
@@ -298,16 +308,24 @@ test("a batched withdrawal waits in Activity, across a reload, until its batch s
     "42",
   );
   await expect(wait(page)).toContainText("42% covered");
-  await expect(wait(page)).toContainText("3 waiting");
+  // Its batch would take the 3 queued: itself and 2 others.
+  await expect(wait(page)).toContainText("2 other proofs in its batch");
   await expect(wait(page)).toContainText("starts at 8.4 gwei or less");
   await expect(wait(page)).toContainText("likely in about 40 min");
-  await expect(wait(page)).toContainText(/\d+ min left/);
+  await expect(wait(page)).toContainText(
+    /times out at \d{1,2}:\d{2} [AP]M, in \d+ min/,
+  );
 
   // Followed again after a reload: the wait is the account's.
   await page.reload();
   await expect(wait(page)).toContainText("Waiting for a batch");
   relay.slots.set(slot, { state: "aggregating" });
+  relay.queue = batchState({ inFlightSlots: 5 });
   await expect(wait(page)).toContainText("Batch being proved");
+  // Under way: the batch's own size, and its timeout, with no coverage bar.
+  await expect(wait(page)).toContainText("4 other proofs in its batch");
+  await expect(wait(page)).toContainText(/times out at \d{1,2}:\d{2} [AP]M/);
+  await expect(wait(page).getByRole("meter")).toHaveCount(0);
   await expect(wait(page)).toContainText(
     "The relayer is proving the batch this action is in. It settles in a few minutes.",
   );

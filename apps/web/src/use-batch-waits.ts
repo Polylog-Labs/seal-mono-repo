@@ -21,6 +21,8 @@ export interface BatchWaitRow {
   label?: BatchSlotLabel;
   wait: BatchWait;
   view: BatchWaitView;
+  /** Its deadline as the wait says it ("3:12 PM"): it times out then if no batch settled it. */
+  until: string;
 }
 
 /** What `useBatchWaits` follows with: the account's wallet (`SealAccountWallet`) and relayer. */
@@ -194,15 +196,17 @@ export function batchWaitRows(
             : record.released
               ? "released"
               : "waiting"));
+    const deadline = until(Number(record.deadline));
     const view = batchWaitView(wait, {
       reason: status?.reason,
-      until: until(Number(record.deadline)),
+      until: deadline,
     });
     return {
       id: record.id,
       record,
       label: labels[record.id],
       wait,
+      until: deadline,
       view: {
         ...view,
         // Proved again only while the record still holds its action: not once it has ended.

@@ -224,21 +224,25 @@ describe("a waiting slot's queue", () => {
       />,
     );
 
-  it("shows how much of the batch is covered, who waits, its trigger gas and its ETA", () => {
+  it("shows the other proofs in its batch, its coverage, trigger gas, ETA and timeout", () => {
     const html = shown();
     expect(html).toContain('role="meter"');
     expect(html).toContain('aria-valuenow="62"');
     expect(html).toContain("width:62%");
     const said = text(html);
     expect(said).toContain("62% covered");
-    expect(said).toContain("5 waiting");
+    expect(said).toContain("4 other proofs in its batch");
     expect(said).toContain("starts at 8.4 gwei or less");
     expect(said).toContain("likely in about 25 min");
-    expect(said).toMatch(/\d+ h left/);
+    expect(said).toMatch(/times out at 3:12 PM, in \d+ h/);
     expect(said).toContain("Send now");
   });
 
-  it("shows no queue once its batch is under way", () => {
-    expect(shown("aggregating")).not.toContain('role="meter"');
+  it("shows its batch's size and its timeout once the batch is under way", () => {
+    const html = shown("aggregating");
+    expect(html).not.toContain('role="meter"');
+    // No batch in flight in this queue: the size isn't known, the timeout is.
+    expect(text(html)).not.toContain("other proof");
+    expect(text(html)).toMatch(/times out at 3:12 PM/);
   });
 });

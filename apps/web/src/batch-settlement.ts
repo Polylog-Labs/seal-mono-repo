@@ -290,6 +290,21 @@ export function batchActionTitle(operation: InFlightRecord["operation"]) {
  */
 export type BatchWait = BatchSlotState | "waiting" | "unknown" | "checking";
 
+/** A wait still in the queue, before its batch is under way. */
+export const QUEUED_BATCH_WAITS: readonly BatchWait[] = [
+  "waiting",
+  "queued",
+  "checking",
+];
+/** A wait in a batch under way: proved, then settled on chain. */
+export const UNDER_WAY_BATCH_WAITS: readonly BatchWait[] = [
+  "aggregating",
+  "settling",
+];
+/** Whether a wait is still pending: queued, or in a batch under way. */
+export const isPendingBatchWait = (wait: BatchWait) =>
+  QUEUED_BATCH_WAITS.includes(wait) || UNDER_WAY_BATCH_WAITS.includes(wait);
+
 export interface BatchWaitView {
   label: string;
   tone: "pending" | "done" | "ended";

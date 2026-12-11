@@ -166,11 +166,12 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     // A SEAL address: `SEAL_` and its letters-only checksummed encoding.
     expect(bobAddress).toMatch(/^SEAL_[A-Za-z]+$/);
     await send(alice.page, "ETH", "0.25", bobAddress);
+    // A payment to a SEAL address is reclaimable by default, sent now unless batched.
     await confirmAndFinish(
       alice.page,
-      "Review transfer",
-      "Confirm transfer",
-      /Transfer sent/,
+      /^Review (direct|reclaimable) payment$/,
+      /^Confirm (transfer|payment)$/,
+      /Payment sent|Transfer sent/,
     );
     const link = await dock(alice.page)
       .locator(".transaction-complete")

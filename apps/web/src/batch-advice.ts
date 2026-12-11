@@ -115,24 +115,34 @@ export function batchAdvice({
 }
 
 /**
- * What a waiting slot's card in Activity says of its queue (`GET /relay/batch`): how much of the
- * batch the queued fees cover, how many wait, the start price that covers them, when such a slot
- * likely settles (the forecast for its tier and wait), and how long it has left. Pure.
+ * What a pending slot's card in Activity says of its batch (`GET /relay/batch`): how many other
+ * proofs share its batch, how long it has before it times out, and, while it still waits, how much
+ * of the batch the queued fees cover, the start price that covers them and when such a slot likely
+ * settles (the forecast for its tier and wait). Pure.
  */
 export interface BatchQueueView {
-  /** The queued fees over the batch's cost, 0–100 (more than covered shows as 100). */
-  coveredPercent: number;
-  waiting: number;
-  /** "12" (gwei): the batch starts once the start price is at or below it. */
+  /**
+   * Other proofs in its batch: the rest of the queue a batch would take now (at most `slots`)
+   * while it waits, the rest of the batch in flight once its batch is under way. Absent when the
+   * relayer's queue can't say (not read yet, or no batch in flight).
+   */
+  others?: number;
+  /** The queued fees over the batch's cost, 0–100 (more than covered shows as 100); while queued. */
+  coveredPercent?: number;
+  /** "12" (gwei): the batch starts once the start price is at or below it; while queued. */
   triggerGwei?: string;
   /** Seconds until it likely settles: a batch in flight's own ETA, else the forecast's. */
   etaSeconds?: number;
-  /** Seconds before its deadline; 0 once passed. */
+  /** Seconds before its deadline, when it times out; 0 once passed. */
   leftSeconds: number;
 }
 
+/** A pending slot's stage: still in the queue, or in a batch under way. */
+export type BatchQueueStage = "queued" | "under-way";
+
 export function batchQueueView({
   state,
+  stage = "queued",
   deadline,
   tier,
   window,
@@ -140,14 +150,28 @@ export function batchQueueView({
   gwei,
 }: {
   state?: RelayBatchState;
+  stage?: BatchQueueStage;
   /** Unix seconds. */
   deadline: number;
   tier?: BatchTier;
   window?: BatchWindow;
   now: number;
   gwei: (wei: bigint) => string;
-}): BatchQueueView | undefined {
-  if (!state?.enabled) return undefined;
+}): BatchQueueView {
+  const leftSeconds = Math.max(0, deadline - now);
+  if (!state?.enabled) return { leftSeconds };
+  if (stage === "under-way") {
+    const flight = state.inFlight;
+    return flight
+      ? {
+          others: Math.max(0, flight.slots - 1),
+          ...(flight.etaSeconds != null
+            ? { etaSeconds: flight.etaSeconds }
+            : {}),
+          leftSeconds,
+        }
+      : { leftSeconds };
+  }
   const { queue } = state;
   const forecast = state.forecast.find(
     (entry) =>
@@ -155,14 +179,15 @@ export function batchQueueView({
       (window === undefined || entry.window === window),
   );
   return {
+    // This slot is one of the queued: a batch takes at most `slots` of them.
+    others: Math.max(0, Math.min(queue.queued, state.slots) - 1),
     coveredPercent: Math.min(100, Math.floor(queue.coverageBps / 100)),
-    waiting: queue.queued,
     ...(queue.triggerGasPriceWei !== null
       ? { triggerGwei: gwei(queue.triggerGasPriceWei) }
       : {}),
     ...(forecast?.etaSeconds != null
       ? { etaSeconds: forecast.etaSeconds }
       : {}),
-    leftSeconds: Math.max(0, deadline - now),
+    leftSeconds,
   };
 }

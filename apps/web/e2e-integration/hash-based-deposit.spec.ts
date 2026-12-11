@@ -449,16 +449,18 @@ test("Shield shows balances in the asset list and below the selected asset", asy
   const entry = (symbol: string) =>
     list.getByRole("option", { name: new RegExp(`^${symbol}\\b`) });
   await expect(entry("USDC")).toContainText("123 USDC");
-  await expect(entry("WETH")).toContainText("0 WETH");
+  // A deposit picker lists an amount only for a token the wallet holds.
+  await expect(entry("WETH").locator(".token-select-balance")).toHaveCount(0);
   await expect(entry("ETH")).toContainText("2 ETH");
   await entry("ETH").click();
   await expect(selected).toHaveText("Wallet: 2 ETH");
   await expect(amount.getByRole("button", { name: "MAX" })).toHaveCount(0);
   await page.getByRole("tab", { name: "Withdraw" }).click();
   await asset.click();
-  await expect(entry("USDC")).toContainText("0 USDC");
+  // The shielded side reads as money, like the wallet's.
+  await expect(entry("USDC")).toContainText(/Available ?(?:\$0\.00|0 USDC)/);
   await entry("USDC").click();
-  await expect(selected).toContainText("Shielded: 0 USDC");
+  await expect(selected).toContainText(/Shielded: (?:\$0\.00|0 USDC)/);
 });
 
 test("the top-bar Deposit opens and highlights Shield from other pages", async ({
@@ -557,7 +559,8 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   await expect(entry).toHaveAttribute("aria-expanded", "false");
   await entry.click();
   const details = page.getByRole("region", { name: "Deposit", exact: true });
-  await expect(details.getByText("When", { exact: true })).toBeVisible();
+  // The detail opens on its status and time, then the amount.
+  await expect(details.locator("time")).toBeVisible();
   await expect(details.locator("dd").last()).toContainText("100 USDC");
   await expect(entry.locator(".activity-chevron svg")).toHaveCSS(
     "transform",
