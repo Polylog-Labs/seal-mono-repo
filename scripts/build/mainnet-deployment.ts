@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getAddress, getCreateAddress, keccak256, ZeroAddress } from "ethers";
+import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { connect, isLoopback } from "../lib/deploy-chain.ts";
 
 type DeploymentRpc = {
@@ -83,18 +84,13 @@ export async function verifyMainnetDeployment(
       );
     runtime.set(address, contract.codeHash);
   }
-  for (const key of [
-    "pool",
-    "hasher",
-    "transactVerifier",
-    "consolidateVerifier",
-    "aggregateVerifier",
-    "batchSettlement",
-  ])
-    assert.ok(
-      runtime.has(getAddress(wallet.sealPool[key])),
-      "Missing pinned contract " + key,
-    );
+  const contracts = new Map<string, { name: string }>();
+  for (const contract of receipts.contracts) {
+    const address = getAddress(contract.address);
+    assert.ok(!contracts.has(address), "Duplicate deployed contract address");
+    contracts.set(address, { name: contract.name });
+  }
+  verifyDeploymentRoles(wallet.sealPool, contracts);
   const endpoint = new URL(wallet.rpcUrl);
   assert.ok(
     (rehearsal
