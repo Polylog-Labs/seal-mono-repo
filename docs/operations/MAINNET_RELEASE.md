@@ -70,7 +70,7 @@ The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Eth
 | `seal-intent-service` | Native relayer host, locked release build per [setup](../../intent-service-rs/SETUP.md) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal` | Native CLI installed alongside relayer when present, per [launcher](../../intent-service-rs/run.sh) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
-| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Installed key and verifier linkage missing evidence |
+| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Fork verifier rebuilt from this key. Public L1 installation pending |
 
 ### Open formal-verification assumptions
 
@@ -103,3 +103,5 @@ python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-v
 ```
 
 The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.
+
+The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.json) records a rehearsal from Ethereum block 26,609,377. All 13 regenerated Solidity sources matched the reviewed checkout. At fork block 26,609,493 the 13 reconstructed runtime images matched both the installed code and the named deployment receipts. Repeat this comparison on the frozen release candidate and record its public L1 block before opening deposits.
