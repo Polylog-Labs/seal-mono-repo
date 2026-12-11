@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getAddress, getCreateAddress, keccak256, ZeroAddress } from "ethers";
-import { connect } from "../lib/deploy-chain.ts";
+import { connect, isLoopback } from "../lib/deploy-chain.ts";
 
 type DeploymentRpc = {
   send(method: string, args: unknown[]): Promise<unknown>;
@@ -21,6 +21,7 @@ type DeploymentRpc = {
 export async function verifyMainnetDeployment(
   directory: string,
   provider: (url: string) => DeploymentRpc = connect,
+  rehearsal = false,
 ) {
   const read = async (file: string) =>
     JSON.parse(await readFile(join(directory, file), "utf8"));
@@ -30,8 +31,11 @@ export async function verifyMainnetDeployment(
     read("deployment-receipts.json"),
   ]);
   assert.ok(
-    wallet.local === false && !wallet.preview && !wallet.fork,
-    "Expected a live Ethereum deployment",
+    !wallet.preview &&
+      (rehearsal
+        ? wallet.local === true && wallet.fork?.chainId === 1
+        : wallet.local === false && !wallet.fork),
+    "Deployment record does not match the selected live or rehearsal target",
   );
   const pool = getAddress(wallet.pool);
   assert.notEqual(pool, ZeroAddress);
@@ -93,7 +97,12 @@ export async function verifyMainnetDeployment(
     );
   const endpoint = new URL(wallet.rpcUrl);
   assert.ok(
-    endpoint.protocol === "https:" && !endpoint.username && !endpoint.password,
+    (rehearsal
+      ? isLoopback(endpoint.href) &&
+        ["http:", "https:"].includes(endpoint.protocol)
+      : endpoint.protocol === "https:") &&
+      !endpoint.username &&
+      !endpoint.password,
     "A public HTTPS Ethereum RPC is required",
   );
   const rpc = provider(endpoint.href);
@@ -103,6 +112,23 @@ export async function verifyMainnetDeployment(
       1n,
       "RPC is on the wrong chain",
     );
+    if (rehearsal) {
+      const client = String(await rpc.send("web3_clientVersion", []));
+      assert.match(client, /anvil/i);
+      const info = (await rpc.send("anvil_nodeInfo", [])) as {
+        forkConfig?: { forkBlockNumber?: number };
+      };
+      assert.equal(
+        Number(info.forkConfig?.forkBlockNumber),
+        wallet.fork.blockNumber,
+      );
+      const forkBlock = await rpc.getBlock(wallet.fork.blockNumber);
+      assert.equal(
+        forkBlock?.hash?.toLowerCase(),
+        wallet.fork.blockHash.toLowerCase(),
+        "Fork anchor mismatch",
+      );
+    }
     const creations = new Map<string, string>();
     for (const tx of receipts.transactions) {
       assert.match(tx.hash, /^0x[0-9a-f]{64}$/i);

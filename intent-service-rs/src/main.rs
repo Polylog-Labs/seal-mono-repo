@@ -71,6 +71,14 @@ async fn run() -> anyhow::Result<()> {
         }
     }
     match command.as_str() {
+        "deployment-directory" => {
+            let path = env::var("SEAL_DEPLOYMENT_RUN")?;
+            anyhow::ensure!(
+                std::path::Path::new(&path).is_absolute() && !path.chars().any(char::is_control),
+                "Invalid deployment directory"
+            );
+            println!("{path}");
+        }
         "init" => runtime::standalone::initialize(&env::current_dir()?)?,
         "setup" => {
             let mut execute = false;

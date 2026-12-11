@@ -132,6 +132,30 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     // One client for the whole service: the engine, admission, solver and treasury share its
     // rate limit, with signing and submission ahead of background reads.
     let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
+    if config.chain_id == 1 {
+        let run = Run::selected(&env::current_dir()?)?;
+        run.require_rehearsal_rpc(rpc.url())?;
+        if run.rehearsal() {
+            let info = rpc.request("anvil_nodeInfo", json!([])).await?;
+            let anchor = run.deployment["fork"]["blockNumber"]
+                .as_u64()
+                .context("Missing rehearsal block")?;
+            ensure!(
+                info["forkConfig"]["forkBlockNumber"].as_u64() == Some(anchor),
+                "Rehearsal is on another fork"
+            );
+            let block = rpc
+                .request(
+                    "eth_getBlockByNumber",
+                    json!([format!("{anchor:#x}"), false]),
+                )
+                .await?;
+            ensure!(
+                block["hash"].is_string() && block["hash"] == run.deployment["fork"]["blockHash"],
+                "Rehearsal fork hash mismatch"
+            );
+        }
+    }
     let head = rpc.head(&config).await.context(StartupFailure(
         "Cannot read the blockchain head. Check RPC availability, chain ID and head freshness.",
     ))?;
@@ -817,6 +841,28 @@ impl Run {
     }
 
     /// A live deployment of the hash-based pool whose contracts each carry a runtime pin.
+    fn rehearsal(&self) -> bool {
+        self.deployment["local"] == true
+            && self.deployment["chainId"] == 1
+            && self.deployment["fork"]["chainId"] == 1
+    }
+
+    fn require_rehearsal_rpc(&self, url: &str) -> Result<()> {
+        if self.rehearsal() {
+            let parsed = reqwest::Url::parse(url)?;
+            ensure!(
+                matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                    && matches!(parsed.scheme(), "http" | "https"),
+                "Rehearsal requires the loopback fork RPC"
+            );
+            ensure!(
+                self.deployment["rpcUrl"].as_str() == Some(url),
+                "The rehearsal RPC must match its catalog"
+            );
+        }
+        Ok(())
+    }
+
     fn verify(&self) -> Result<()> {
         let (deployment, pins) = (&self.deployment, &self.pins);
         let seal = seal_pool(deployment)?;
@@ -825,7 +871,7 @@ impl Run {
                 && pins["version"] == 1
                 && matches!(deployment["chainId"].as_u64(), Some(1 | 11155111))
                 && seal["chainId"] == deployment["chainId"]
-                && deployment["local"] == false,
+                && (deployment["local"] == false || self.rehearsal()),
             "Select a verified Ethereum or Sepolia deployment"
         );
         ensure!(
@@ -1649,6 +1695,7 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         .as_deref()
         .or_else(|| deployment["rpcUrl"].as_str())
         .context("Missing deployment RPC")?;
+    run.require_rehearsal_rpc(rpc_url)?;
     Rpc::at(rpc_url.into())?;
     ensure!(
         seal_pool(deployment)?["positions"]

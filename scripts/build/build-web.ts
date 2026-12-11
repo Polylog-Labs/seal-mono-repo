@@ -9,7 +9,7 @@ import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
-  options: { target: { type: "string" } },
+  options: { target: { type: "string" }, rehearsal: { type: "string" } },
 });
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
@@ -30,8 +30,23 @@ if (process.env.VERCEL_ENV === "production" && target === "preview") {
 assert.ok(
   !process.env.VITE_CONFIG_URL || process.env.VITE_CONFIG_URL === configUrl,
 );
+assert.ok(
+  !process.env.SEAL_WALLET_REHEARSAL_RUN,
+  "Use --rehearsal to select a local run",
+);
+if (values.rehearsal) {
+  assert.ok(
+    target === "mainnet" && !process.env.VERCEL_ENV,
+    "A fork rehearsal must be an explicit local mainnet build",
+  );
+  process.env.SEAL_WALLET_REHEARSAL_RUN = resolve(values.rehearsal);
+}
 if (target === "mainnet")
-  await verifyMainnetDeployment(resolve(root, "config/ethereum"));
+  await verifyMainnetDeployment(
+    process.env.SEAL_WALLET_REHEARSAL_RUN ?? resolve(root, "config/ethereum"),
+    undefined,
+    Boolean(values.rehearsal),
+  );
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {

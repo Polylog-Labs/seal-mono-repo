@@ -13,7 +13,12 @@ shift
 root=$(pwd)
 case "$env_file" in /*) ;; *) env_file="$root/$env_file" ;; esac
 binary="$root/intent-service-rs/target/release/seal-intent-service"
-run_dir=${SEAL_TESTNET_RUN:-"$root/config/sepolia"}
+run_dir=${SEAL_DEPLOYMENT_RUN:-${SEAL_TESTNET_RUN:-}}
+saved_run=0
+if [ -z "$run_dir" ]; then
+    run_dir="$root/config/sepolia"
+    if [ -f "$env_file" ] && grep -q '^SEAL_DEPLOYMENT_RUN=' "$env_file"; then saved_run=1; fi
+fi
 # Reported by /relay/health, so a status page shows which release is running.
 SEAL_COMMIT=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
 export SEAL_COMMIT
@@ -32,6 +37,9 @@ test -f "$env_file" || {
 owner=$(stat -c %U "$env_file" 2>/dev/null || stat -f %Su "$env_file")
 
 if [ "$(id -u)" -ne 0 ] || [ "$owner" = root ]; then
+    if [ "$saved_run" = 1 ]; then
+        run_dir=$("$binary" --env "$env_file" deployment-directory)
+    fi
 	if [ "${1:-}" = reset ]; then
 		SEAL_TESTNET_RUN=$run_dir exec "$binary" --env "$env_file" "$@"
 	fi
@@ -45,8 +53,20 @@ fi
 copy=/usr/local/lib/seal-intent-service
 install -d -m 0755 "$copy" "$copy/run"
 install -m 0755 "$binary" "$copy/seal-intent-service"
-for name in testnet-config.json relayer-pins.json summary.json; do
-	if [ -f "$run_dir/$name" ]; then
+if [ "$saved_run" = 1 ]; then
+    run_dir=$(cd "$copy" && runuser -u "$owner" -- "$copy/seal-intent-service" --env "$env_file" deployment-directory)
+fi
+for name in mainnet-config.json testnet-config.json relayer-pins.json summary.json; do
+    if [ "$saved_run" = 1 ] && [ "$run_dir" != "$root/config/ethereum" ]; then
+        # A user-selected source must be readable by that same account.
+        if runuser -u "$owner" -- test -f "$run_dir/$name"; then
+            runuser -u "$owner" -- cat -- "$run_dir/$name" > "$copy/run/$name.tmp"
+            chmod 0644 "$copy/run/$name.tmp"
+            mv "$copy/run/$name.tmp" "$copy/run/$name"
+        else
+            rm -f "$copy/run/$name"
+        fi
+    elif [ -f "$run_dir/$name" ]; then
 		install -m 0644 "$run_dir/$name" "$copy/run/$name"
 	else
 		rm -f "$copy/run/$name"
@@ -94,7 +114,7 @@ fi
 home=$(getent passwd "$owner" | cut -d: -f6)
 cd "$copy"
 as_owner() {
-	runuser -u "$owner" -- env HOME="$home" SEAL_TESTNET_RUN="$copy/run" SEAL_COMMIT="$SEAL_COMMIT" \
+	runuser -u "$owner" -- env HOME="$home" SEAL_DEPLOYMENT_RUN="$copy/run" SEAL_TESTNET_RUN="$copy/run" SEAL_COMMIT="$SEAL_COMMIT" \
 		SEAL_MEASURED_GAS="$measured" ${cli:+SEAL_CLI="$cli"} ${stark:+SEAL_STARK_BIN="$stark"} \
 		${root_key:+SEAL_BATCH_ROOT_KEY="$root_key"} \
 		SEAL_MIRROR="$SEAL_MIRROR" SEAL_SITE_RELEASE="$copy/run/site-release.json" \

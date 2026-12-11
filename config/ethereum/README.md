@@ -5,3 +5,5 @@ The release owner reviews and commits the chain-1 run here. The wallet and relay
 Run `just build-mainnet` to verify the named Ethereum contracts at latest and build the wallet. A fresh relayer starts in simulation mode with `SEAL_DEPLOYMENT_RUN="$PWD/config/ethereum" make init`. It records the selected directory in its private environment for subsequent starts. Review the signing policy separately.
 
 The first Ethereum deployment still needs its receipts, manager Safe, launch positions, public RPC, relayer endpoint and matching runtime pins.
+
+For a local rehearsal, finalize the chain-ID-1 Anvil run with its loopback relayer URL. Run `just build-web --target mainnet --rehearsal /absolute/run`. This verifies the fork identity, source block, receipts and current code, then bundles the local wallet. The public mainnet build requires a live deployment record. The fresh relayer accepts the rehearsal catalog only on its exact loopback endpoint and checks the fork block before starting.

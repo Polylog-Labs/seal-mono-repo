@@ -51,6 +51,7 @@ export function frontendPolicy(
   configurations,
   {
     development = false,
+    rehearsal = false,
     walletConnect = false,
     customRpc = false,
     relayer = undefined as string | undefined,
@@ -91,7 +92,8 @@ export function frontendPolicy(
           !["http:", "https:"].includes(url.protocol) ||
           url.username ||
           url.password ||
-          (!development && (config.local || url.protocol !== "https:"))
+          (!development && (config.local || url.protocol !== "https:") &&
+            !(rehearsal && config.local && config.fork?.chainId === 1 && ["127.0.0.1","localhost","[::1]"].includes(url.hostname)))
         )
           throw new Error(
             "Hosted CSP requires reviewed HTTPS deployment endpoints",
@@ -210,7 +212,8 @@ export function frontendPolicyPlugin({
       );
       policy = frontendPolicy([config, preview, basePreview], {
         development,
-        customRpc: true,
+        rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
+        customRpc: development || (!process.env.SEAL_WALLET_REHEARSAL_RUN && path !== "/mainnet-config.json"),
         walletConnect: false,
         relayer: env.VITE_SEAL_RELAYER,
       });

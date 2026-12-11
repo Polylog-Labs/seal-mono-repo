@@ -131,9 +131,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
   const testnetConfig =
     configName === "mainnet-config.json"
-      ? fileURLToPath(
-          new URL("../../config/ethereum/mainnet-config.json", import.meta.url),
-        )
+      ? join(process.env.SEAL_WALLET_REHEARSAL_RUN || fileURLToPath(new URL("../../config/ethereum", import.meta.url)), configName)
       : configName === "testnet-config.json"
         ? join(
             process.env.SEAL_TESTNET_RUN ||
