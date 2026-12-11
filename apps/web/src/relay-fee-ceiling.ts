@@ -18,6 +18,10 @@ type Operation =
 const gasOf = (id: string) =>
   BigInt(measured.measurements.find((row) => row.id === id)!.gas);
 const commit = gasOf("commit-root");
+// The permit, two adapter transfers and the pool deposit share this budget
+// (domain/deposit.rs DEPOSIT_GAS). A wallet-paid deposit skips the adapter.
+const sponsoredDepositGas = 800_000n;
+const maxMarkupBps = 3_000n;
 const claimShare =
   (gasOf("consolidate-8") + BigInt(measured.claimBatch) - 1n) /
   BigInt(measured.claimBatch);
@@ -57,19 +61,20 @@ export function feeCeilingWei(
   newRoot = false,
   slot?: Slot,
 ) {
-  if (slot)
-    return roundUp(batchGas(operation, slot, newRoot) * gasPrice * 130n, 100n);
+  const withMarkup = (gas: bigint) =>
+    roundUp(gas * gasPrice * (10_000n + maxMarkupBps), 10_000n);
+  if (slot) return withMarkup(batchGas(operation, slot, newRoot));
   const gas =
     operation === "rfq"
       ? 2n * BigInt(budgets.gas.transfer)
-      : operation === "convert"
-        ? 6_000_000n
-        : BigInt(budgets.gas[operation]);
+      : operation === "deposit"
+        ? sponsoredDepositGas
+        : operation === "convert"
+          ? 6_000_000n
+          : BigInt(budgets.gas[operation]);
   const notes =
     operation === "transfer" || operation === "consolidate" ? claimShare : 0n;
-  return (
-    ((gas + notes + (newRoot ? commit : 0n)) * gasPrice * 130n + 99n) / 100n
-  );
+  return withMarkup(gas + notes + (newRoot ? commit : 0n));
 }
 
 /** Convert a bounded execution cost into the fee token's smallest units. All oracle arithmetic
@@ -85,31 +90,55 @@ export function feeTokenCeiling(
   return (wei * native * 10n ** BigInt(decimals) + divisor - 1n) / divisor;
 }
 
+type Fees =
+  | bigint
+  | { expected: bigint; maximum: bigint }
+  | readonly { tier?: BatchTier; fee: string }[];
+type Charge = { amount: bigint; tier?: BatchTier; signing?: boolean };
+
+function chargesFor(operation: Operation, fee: Fees): Charge[] {
+  if (
+    operation === "deposit" &&
+    (typeof fee === "bigint" || !("expected" in fee))
+  )
+    throw new Error("Missing deposit fee amounts.");
+  if (typeof fee === "bigint") {
+    if (fee < 0n) throw new Error("Invalid fee amount.");
+    return fee > 0n ? [{ amount: fee }] : [];
+  }
+  if ("expected" in fee) {
+    if (
+      operation !== "deposit" ||
+      fee.expected <= 0n ||
+      fee.maximum < fee.expected
+    )
+      throw new Error("Invalid deposit fee amounts.");
+    return [{ amount: fee.expected }, { amount: fee.maximum, signing: true }];
+  }
+  const highest = new Map<BatchTier, bigint>();
+  for (const quote of fee) {
+    if (!isBatchTier(quote.tier))
+      throw new Error("Unsupported batch fee tier.");
+    const amount = BigInt(quote.fee);
+    if (amount < 0n) throw new Error("Invalid fee amount.");
+    if (amount > (highest.get(quote.tier) ?? 0n))
+      highest.set(quote.tier, amount);
+  }
+  return Array.from(highest, ([tier, amount]) => ({ tier, amount }));
+}
+
 /** Check direct charges and each batch tier against the wallet's prices at the same block.
  * Withdrawals, conversions and deposits pay in underlying units. Private fee notes and RFQs pay in shares. */
 export async function checkMainnetFee(
   config: Config,
   operation: Operation,
   id: string,
-  fee: bigint | readonly { tier?: BatchTier; fee: string }[],
+  fee: Fees,
   newRoot = false,
 ) {
   if ((config.fork?.chainId ?? config.chainId) !== 1) return;
-  const charges = new Map<BatchTier | undefined, bigint>();
-  if (typeof fee === "bigint") {
-    if (fee < 0n) throw new Error("Invalid fee amount.");
-    if (fee > 0n) charges.set(undefined, fee);
-  } else {
-    for (const quote of fee) {
-      if (!isBatchTier(quote.tier))
-        throw new Error("Unsupported batch fee tier.");
-      const amount = BigInt(quote.fee);
-      if (amount < 0n) throw new Error("Invalid fee amount.");
-      if (amount > (charges.get(quote.tier) ?? 0n))
-        charges.set(quote.tier, amount);
-    }
-  }
-  if (!charges.size) return;
+  const charges = chargesFor(operation, fee);
+  if (!charges.length) return;
   const pool = config.sealPool;
   const position = pool?.positions.find((p) => BigInt(p.id) === BigInt(id));
   if (!pool || !position) throw new Error("Invalid fee position.");
@@ -118,10 +147,7 @@ export async function checkMainnetFee(
   if (block.baseFeePerGas == null || fees.maxPriorityFeePerGas == null)
     throw new Error("The wallet could not verify the Ethereum gas price.");
   const nextBase = roundUp(block.baseFeePerGas * 9n, 8n);
-  // A batch prices its start another eighth above the next base fee.
-  const gasPrice =
-    (typeof fee === "bigint" ? nextBase : roundUp(nextBase * 9n, 8n)) +
-    fees.maxPriorityFeePerGas;
+  const tip = fees.maxPriorityFeePerGas;
   const at = { blockTag: block.number };
   let prices: { native: bigint; token: bigint } | undefined;
   if (
@@ -172,10 +198,17 @@ export async function checkMainnetFee(
         )
       : undefined;
   await Promise.all(
-    Array.from(charges, async ([tier, amount]) => {
+    charges.map(async ({ tier, amount, signing }) => {
+      // A deposit's signed maximum allows twice the next base fee. Its expected
+      // charge uses the ordinary price. Neither doubles the tip.
+      const base = signing
+        ? 2n * nextBase
+        : tier
+          ? roundUp(nextBase * 9n, 8n)
+          : nextBase;
       const wei = feeCeilingWei(
         operation,
-        gasPrice,
+        base + tip,
         newRoot,
         tier === undefined
           ? undefined

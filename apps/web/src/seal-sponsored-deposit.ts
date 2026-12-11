@@ -187,7 +187,10 @@ export async function reviewSealSponsoredDeposit(
   // never more than this; `expectedFee` is that fee if gas holds.
   const fee = BigInt(quote.maxFee);
   const expectedFee = BigInt(networkCost.feeTokenAmount);
-  await checkMainnetFee(config,"deposit",position.id,fee);
+  await checkMainnetFee(config, "deposit", position.id, {
+    expected: expectedFee,
+    maximum: fee,
+  });
   const { credited } = sponsoredDepositAmounts(amount, fee);
   if (fee * 10n > amount)
     throw new Error(

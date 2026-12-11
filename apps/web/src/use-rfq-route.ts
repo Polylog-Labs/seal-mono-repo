@@ -318,7 +318,11 @@ export function useRfqRoute({
             wallet.sdk.options.helpers,
             Math.floor(Date.now() / 1000),
           );
-          await checkMainnetRfqFee(config, pair.buyPosition, quote.costs?.networkShares);
+          await checkMainnetRfqFee(
+            config,
+            pair.buyPosition,
+            quote.costs?.networkShares,
+          );
           const buyShares = BigInt(quote.buyShares);
           const costInAssets = (shares: string) => {
             if (typeof shares !== "string" || !/^\d{1,39}$/.test(shares))
@@ -338,9 +342,10 @@ export function useRfqRoute({
             buyShares,
             buyAssets,
             feeShares: 0n,
-            costs: network !== undefined && spread !== undefined
-              ? { network, spread }
-              : undefined,
+            costs:
+              network !== undefined && spread !== undefined
+                ? { network, spread }
+                : undefined,
             validUntil: Number(quote.validUntil),
           };
           return { quote, desk, offer };

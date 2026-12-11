@@ -83,14 +83,45 @@ it("converts Aave fee notes at the pinned block and checks payout fees in underl
       feeCeilingWei("transfer", 10n) * 3n + 2n,
     ),
   ).rejects.toThrow(/exceeds/);
-  for (const operation of ["withdraw", "convert", "deposit"] as const) {
+  for (const operation of ["withdraw", "convert"] as const) {
     const cap = feeCeilingWei(operation, 10n);
     await checkMainnetFee(aave, operation, aaveId, cap);
     await expect(
       checkMainnetFee(aave, operation, aaveId, cap + 1n),
     ).rejects.toThrow(/exceeds/);
   }
+  const expected = feeCeilingWei("deposit", 10n);
+  await checkMainnetFee(aave, "deposit", aaveId, {
+    expected,
+    maximum: expected,
+  });
   expect(call).toHaveBeenCalledTimes(2);
+});
+
+it("checks the sponsored deposit quote and the signed cap independently with one gas read", async () => {
+  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  // At a base fee of 8 the next block costs at most 9. The service budgets
+  // 800,000 gas and can sign at 18 plus the same one-wei tip.
+  const expected = (800_000n * 10n * 13n) / 10n;
+  const maximum = (800_000n * 19n * 13n) / 10n;
+  await checkMainnetFee(config, "deposit", id, { expected, maximum });
+  expect(gas).toHaveBeenCalledTimes(1);
+  await expect(checkMainnetFee(config, "deposit", id, maximum)).rejects.toThrow(
+    /Missing deposit/,
+  );
+  await expect(
+    checkMainnetFee(config, "deposit", id, {
+      expected: expected + 1n,
+      maximum,
+    }),
+  ).rejects.toThrow(/exceeds/);
+  await expect(
+    checkMainnetFee(config, "deposit", id, {
+      expected,
+      maximum: maximum + 1n,
+    }),
+  ).rejects.toThrow(/exceeds/);
 });
 
 it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
