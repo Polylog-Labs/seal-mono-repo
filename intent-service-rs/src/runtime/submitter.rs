@@ -33,6 +33,22 @@ pub fn route(config: &Config, bytes: usize) -> Route {
 /// the transaction hash, or the provider's error.
 pub async fn send(config: &Config, rpc: &Rpc, raw: &str) -> Result<Value> {
     let bytes = hex::decode(raw.trim_start_matches("0x"))?;
+    // Chain-ID-1 Anvil rehearsals sign replayable bytes. Keep them on the local fork.
+    if config.chain_id == 1 {
+        let endpoint = reqwest::Url::parse(rpc.url())?;
+        if matches!(
+            endpoint.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        ) {
+            let client = rpc.request("web3_clientVersion", json!([])).await?;
+            let client = client
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Missing RPC client version"))?;
+            if client.to_ascii_lowercase().contains("anvil") {
+                return rpc.request("eth_sendRawTransaction", json!([raw])).await;
+            }
+        }
+    }
     match route(config, bytes.len()) {
         Route::Mempool => rpc.request("eth_sendRawTransaction", json!([raw])).await,
         Route::Private => {
@@ -162,14 +178,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_builder_ack_with_the_wrong_id_is_refused() {
+        let app = Router::new().route("/", post(|| async {
+            Json(json!({"jsonrpc":"2.0","id":0,"result":{"bundleHash":format!("0x{}", "01".repeat(32))}}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = support::config();
+        config.submitter.builders = vec![format!("http://{}", listener.local_addr().unwrap())];
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        assert!(bundle(&config, "0x02aa", 100).await.is_err());
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn a_bundle_reaches_a_local_builder() {
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
         let kept = seen.clone();
         let app = Router::new().route(
             "/",
-            post(move |Json(body): Json<Value>| {
+            post(move |headers: axum::http::HeaderMap, bytes: axum::body::Bytes| {
                 let kept = kept.clone();
                 async move {
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    let auth = headers["x-flashbots-signature"].to_str().unwrap();
+                    let (address, signature) = auth.split_once(':').unwrap();
+                    let signature: alloy::primitives::Signature = signature.parse().unwrap();
+                    let digest = format!("{:#x}", keccak256(&bytes));
+                    assert_eq!(signature.recover_address_from_msg(digest.as_bytes()).unwrap(), address.parse::<alloy::primitives::Address>().unwrap());
                     kept.lock().unwrap().push(body.clone());
                     Json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"bundleHash":format!("0x{}", "01".repeat(32))}}))
                 }

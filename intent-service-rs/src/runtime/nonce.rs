@@ -352,6 +352,10 @@ pub async fn plan(
         ensure!(now() / 86400 == timestamp / 86400, "Budget day changed");
         if !cancel {
             quote.authenticate(config, &worker.quote_key)?;
+            ensure!(
+                quote.has_direct_window(priced.timestamp)?,
+                "Quote too close to expiry"
+            );
         }
         Ok(())
     }

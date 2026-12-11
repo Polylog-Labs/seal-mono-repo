@@ -282,10 +282,7 @@ impl Batch {
     }
 }
 
-/// Where signed transactions go. The public mempool by default. A transaction larger than
-/// `bundleAboveBytes` (Geth and Reth keep at most 128 KiB in their pools) goes as a bundle
-/// (`eth_sendBundle`) to each of `builders`, when any are configured; with none it goes to the
-/// mempool like the rest. One proof per transaction keeps every relayed transaction under it today.
+/// Configure the private Ethereum endpoint, size threshold and authenticated bundle builders.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Submitter {

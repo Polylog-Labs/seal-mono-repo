@@ -416,7 +416,7 @@ async fn client_identity_trusts_forwarded_addresses_only_from_trusted_proxies() 
 }
 
 #[tokio::test]
-async fn relayed_quotes_last_one_to_six_hundred_seconds_and_never_forever() {
+async fn relayed_quotes_require_an_inclusion_window_and_never_last_forever() {
     let c = config();
     let (rpc, _, server) = mock().await;
     let priced = Quote::issue(&c, &rpc, &[7; 32], "transfer", position())
@@ -427,7 +427,7 @@ async fn relayed_quotes_last_one_to_six_hundred_seconds_and_never_forever() {
     let before = rpc::now();
     assert!(q.deadline.parse::<u64>().unwrap() >= before + 599);
     // Zero once meant a quote that never expires; it, and anything past ten minutes, is refused.
-    for seconds in [0, 601, 1800, 31_536_000] {
+    for seconds in [0, 12, 23, 601, 1800, 31_536_000] {
         assert!(
             priced.lasting(&fee_key(), seconds, &[7; 32]).is_err(),
             "{seconds}"

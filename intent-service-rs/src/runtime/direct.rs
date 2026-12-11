@@ -1029,7 +1029,10 @@ impl Engine {
                 .ok_or(AdmissionError::Invalid)?
                 .parse()
                 .map_err(|_| AdmissionError::Invalid)?;
-            ensure!(deadline > now(), AdmissionError::Invalid);
+            ensure!(
+                quote::has_inclusion_window(deadline, now()),
+                AdmissionError::Invalid
+            );
             let operation = Record::operation_of(&request);
             log(
                 "intent received",
