@@ -15,9 +15,10 @@ set_option linter.unusedSectionVars false
 
 variable {D : Type} [DecidableEq D]
 
-/-- The nullifier invariant: accepted nullifiers are distinct and all marked. -/
+/-- The nullifier invariant: accepted nullifiers are distinct and exactly the marked ones. -/
 def NfInv (s : State D) : Prop :=
-  (s.accepted.flatMap Accepted.nfs).Nodup ∧ ∀ n ∈ s.accepted.flatMap Accepted.nfs, s.nullifierSpent n = true
+  (s.accepted.flatMap Accepted.nfs).Nodup ∧
+  ∀ n, s.nullifierSpent n = true ↔ n ∈ s.accepted.flatMap Accepted.nfs
 
 theorem NfInv.of_book {s s' : State D} (b : Book s s') (h : NfInv s) : NfInv s' := by
   unfold NfInv; rw [b.accepted, b.spent]; exact h
@@ -31,13 +32,9 @@ theorem NfInv.accept {s s' : State D} {p : Accepted D} (h : NfInv s) (hnd : p.nf
   · simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil]
     refine List.nodup_append.2 ⟨h.1, hnd, ?_⟩
     intro a ha b hb hab; subst hab
-    have := h.2 a ha; rw [hun a hb] at this; cases this
-  · intro n hn
-    simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-      List.mem_append] at hn
-    rcases hn with hn | hn
-    · exact mark_mono (h.2 n hn)
-    · exact mark_mem _ hn
+    have := (h.2 a).mpr ha; rw [hun a hb] at this; cases this
+  · intro n
+    simp [mark, h.2]
 
 /-- What a direct `transact` does to the fields the goals read. -/
 theorem txStep_spec {dep : Deployment D} {env : Env} {s s' : State D} {st : TxStmt D}
@@ -187,7 +184,7 @@ theorem spent_monotone {dep : Deployment D} {env : Env} {s s' : State D} {c : Ca
     (h : Step dep env s c s') {n : D} (hn : s.nullifierSpent n = true) :
     s'.nullifierSpent n = true := (step_spec h).2.2 n hn
 
-/-- **Goal 2 (nullifiers).** No nullifier is accepted twice, and every accepted one is marked. -/
+/-- **Goal 2 (nullifiers).** No nullifier is accepted twice, and only accepted nullifiers are marked. -/
 theorem nfInv_reachable {dep : Deployment D} {t : Nat} {s : State D} (h : Reachable dep t s) :
     NfInv s := by
   induction h with
