@@ -199,6 +199,33 @@ async function queueEmpty() {
     .toBe(0);
 }
 
+/**
+ * What a test that stopped early left in the relayer's queue, ended: each of `page`'s payments
+ * still waiting is sent now, so the relayer skips its slot. The tests after it send Group slots
+ * that no one else's may join, so each starts on an empty queue. A test that ran to its end left
+ * it empty already (`queueEmpty`): nothing is done. A cleanup that fails is noted on the test,
+ * whose own error is the one reported.
+ */
+async function leaveQueueEmpty(page: Page) {
+  try {
+    const report = await batchQueue();
+    if (report.queue.queued + (report.inFlight?.slots ?? 0) === 0) return;
+    await page.context().unroute(`${relayer}/relay/status/**`);
+    // The relayer prices again once a block is past any the fork's clock jump made.
+    for (let i = 0; i < 12; i++) await rpc.send("evm_mine", []);
+    await nav(page, "Activity");
+    const sendNow = waiting(page).getByRole("button", { name: /^Send now/ });
+    for (let left = await sendNow.count(); left > 0; left--)
+      await sendWaitingNow(page, sendNow.first());
+    await queueEmpty();
+  } catch (error) {
+    test.info().annotations.push({
+      type: "cleanup",
+      description: `The relayer's queue was left with slots: ${String(error)}`,
+    });
+  }
+}
+
 /** Problems a page saw, but the slot status this test makes the relayer refuse on purpose. */
 const unexpected = (problems: string[]) =>
   problems.filter((problem) => !/ GET \/relay\/status\//.test(problem));
@@ -318,6 +345,7 @@ test("of two batched payments, the one that settled shows settled and the other'
     expect(bob.problems, "Bob's browser").toEqual([]);
     expect(carol.problems, "Carol's browser").toEqual([]);
   } finally {
+    await leaveQueueEmpty(alice.page);
     for (const who of [alice, bob, carol]) await who.context.close();
   }
 });
@@ -430,6 +458,7 @@ test("of several batched payments, those that settled show settled and the rest 
     expect(unexpected(alice.problems), "Alice's browser").toEqual([]);
     expect(bob.problems, "Bob's browser").toEqual([]);
   } finally {
+    await leaveQueueEmpty(alice.page);
     for (const who of [alice, bob]) await who.context.close();
   }
 });
@@ -574,6 +603,7 @@ test("with all of a person's ETH in one note held by a waiting batched payment, 
     await queueEmpty();
     expect(unexpected(alice.problems)).toEqual([]);
   } finally {
+    await leaveQueueEmpty(alice.page);
     await alice.context.close();
     await bob.context.close();
   }
@@ -669,6 +699,7 @@ test("while two batched payments wait, a third larger than what is free now is r
     await queueEmpty();
     expect(unexpected(alice.problems)).toEqual([]);
   } finally {
+    await leaveQueueEmpty(alice.page);
     await alice.context.close();
     await bob.context.close();
   }
