@@ -473,7 +473,6 @@ impl Direct {
                             balance_at = now();
                         }
                         let mut next = engine.journal.data.clone();
-                        next.records.retain(|_, r| r.signed.is_some() || r.completed_at.is_none_or(|t| t >= now().saturating_sub(86400)));
                         next.budgets.retain(|day, _| day.parse::<u64>().is_ok_and(|d| d >= (now()/86400).saturating_sub(7)));
                         if (next.records.len() != engine.journal.data.records.len() || next.budgets.len() != engine.journal.data.budgets.len()) && engine.journal.commit(next).is_err() {
                             log("recovery storage unavailable", json!({}));
@@ -1013,15 +1012,7 @@ impl Engine {
             self.advance_saved(&id, true).await;
         } else {
             ensure!(
-                self.journal.data.records.len() < 10000
-                    && self
-                        .journal
-                        .data
-                        .records
-                        .values()
-                        .filter(|r| r.completed_at.is_none())
-                        .count()
-                        < 1000,
+                self.journal.data.has_admission_capacity(),
                 AdmissionError::Capacity
             );
             let deadline: u64 = request["quote"]["deadline"]
@@ -1226,6 +1217,24 @@ impl Engine {
             })
             .map(|(id, record)| (id.clone(), record.clone()))
             .collect();
+        // Keep validated replacements for the lifespan of the quote. Count only
+        // supersessions of the same input; unrelated spends remain independent.
+        if !conflicts.is_empty() {
+            let recent = now().saturating_sub(300);
+            let repeated = self
+                .journal
+                .data
+                .records
+                .values()
+                .filter(|r| {
+                    r.reason.as_deref() == Some("superseded")
+                        && r.completed_at.is_some_and(|at| at >= recent)
+                        && r.nullifiers.iter().any(|n| nullifiers.contains(n))
+                })
+                .take(4)
+                .count();
+            ensure!(repeated < 4, AdmissionError::Conflict);
+        }
         // This request has passed authorization and on-chain simulation. It can
         // replace unsigned work, but cannot revoke bytes already signed for the
         // network. Keep quote-ID/ciphertext conflicts separate from this case.
@@ -1275,7 +1284,6 @@ impl Engine {
                 .into(),
             );
             old.completed_at = Some(now());
-            old.nullifiers.clear();
             old.request = None;
             old.remote = false;
         }
