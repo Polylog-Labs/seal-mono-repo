@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { getAddress } from "ethers";
 import { isLoopback } from "../../lib/deploy-chain.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
@@ -15,11 +16,12 @@ const { values } = parseArgs({
     run: { type: "string" },
     wallet: { type: "string" },
     evidence: { type: "string" },
+    executor: { type: "string" },
   },
 });
 assert.ok(
-  values.run && values.wallet && values.evidence,
-  "Supply --run <deployment directory> --wallet <loopback wallet origin> --evidence <output file>",
+  values.run && values.wallet && values.evidence && values.executor,
+  "Supply --run <deployment directory> --wallet <loopback wallet origin> --executor <initialized address> --evidence <output file>",
 );
 const run = resolve(values.run);
 const config = JSON.parse(
@@ -65,6 +67,7 @@ await writeFile(
       deploymentTransactions: receipts.transactions.length,
     },
     entrySha256,
+    expectedExecutor: getAddress(values.executor),
     url: new URL(values.wallet).origin,
     config,
     rpcUrl: config.rpcUrl,

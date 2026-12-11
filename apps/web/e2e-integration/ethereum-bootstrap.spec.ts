@@ -55,6 +55,7 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     positions.map((p) => BigInt(p.id).toString()).sort();
   expect(ids(info.positions)).toEqual(ids(config.sealPool.positions));
   const executor = getAddress(info.relayer);
+  expect(executor).toBe(source.expectedExecutor);
 
   async function receipt(event: string, after: number, sender: string) {
     const logs = await rpc.getLogs({

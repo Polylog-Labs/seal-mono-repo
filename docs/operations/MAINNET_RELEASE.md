@@ -96,13 +96,13 @@ The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes
 
 #### Exercise the hosted build with a fresh fork relayer
 
-Use the finalized loopback run from the deployment procedure above. If its head trails wall time, advance the local Anvil timestamp and mine a block so the relayer’s normal freshness check passes. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records.
+Use the finalized loopback run from the deployment procedure above. If its head trails wall time, advance the local Anvil timestamp and mine a block so the relayer’s normal freshness check passes. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records. Point the catalog’s relayer URL at the [documented reverse proxy](SIMPLE_RELAYER.md), and bind the relayer to a separate loopback port. The proxy supplies the socket peer address in `X-Real-IP`.
 
 Build the wallet with `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --rehearsal "$run"` and serve `apps/web/dist` with Vite preview on loopback. With Chromium installed, the following command writes the verified receipts to the selected output file.
 
 ```sh
 node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
-  --run "$run" --wallet "$wallet_origin" --evidence "$output_file"
+  --run "$run" --wallet "$wallet_origin" --executor "$executor_address" --evidence "$output_file"
 ```
 
-The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
+The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
