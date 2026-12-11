@@ -41,6 +41,10 @@ jobs:
           [ -n "$SEAL_PROBE_RELAYER" ] || unset SEAL_PROBE_RELAYER
           manifest=releases/site/release-manifest.json
           set --
+          if [ "$CHAIN_ID" = 1 ] && [ ! -s "$manifest" ]; then
+            echo "The Ethereum release probe requires its approved release manifest." >&2
+            exit 2
+          fi
           if [ -f "$manifest" ]; then
             set -- --manifest "$manifest"
           fi

@@ -20,7 +20,7 @@ Import the file into the configured Safe. Compare the chain, pool address and ea
 
 ## Candidate manifest
 
-The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Ethereum Sepolia chain 11155111, and finalized block 12,316,554. The chain-1 deployment record and its approvals are pending. The complete snapshot includes the actual and expected runtime hashes. [Staging evidence](evidence/SEPOLIA_RUNTIME_AUDIT.md)
+The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Ethereum Sepolia chain 11155111, and finalized block 12,316,554. The chain-1 deployment record and its approvals are pending. The complete snapshot includes the actual and expected runtime hashes. [Staging evidence](https://github.com/Polylog-Labs/seal-mono-repo/blob/b456a6e/docs/operations/evidence/SEPOLIA_RUNTIME_AUDIT.md)
 
 | Contract | Sepolia address | Runtime evidence |
 | --- | --- | --- |
