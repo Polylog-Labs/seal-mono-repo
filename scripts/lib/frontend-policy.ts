@@ -15,7 +15,7 @@ export const WORKER_SCRIPTS = ["/unlock-worker.js"];
  * Directories served with PROOF_WORKER_CSP, every file in them: the hash-based prover's module
  * worker, its two WASM builds and the WASM-threads pool's workers (`/prover/**`).
  */
-export const WORKER_DIRECTORIES = ["/prover/"];
+export const WORKER_DIRECTORIES = ["/prover/", "/assets/workers/"];
 
 /** Whether a request path is served with PROOF_WORKER_CSP. */
 export function isWorkerPath(path: string | undefined): boolean {
@@ -85,6 +85,7 @@ export function frontendPolicy(
         config.archiveUrl,
         ...(config.archiveReplicas ?? []),
         config.relayerUrl,
+        ...(config.relayers ?? []),
       ].filter(Boolean)) {
         const url = new URL(endpoint);
         if (
@@ -208,12 +209,16 @@ export function frontendPolicyPlugin({
           "utf8",
         ),
       );
-      policy = frontendPolicy([config, preview, basePreview], {
-        development,
-        customRpc: true,
-        walletConnect: false,
-        relayer: env.VITE_SEAL_RELAYER,
-      });
+      // The Gas Station also reads the public Base fee oracle.
+      policy = frontendPolicy(
+        [config, preview, basePreview, { rpcUrl: "https://mainnet.base.org" }],
+        {
+          development,
+          customRpc: development,
+          walletConnect: false,
+          relayer: env.VITE_SEAL_RELAYER,
+        },
+      );
     },
     transformIndexHtml() {
       return [
