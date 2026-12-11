@@ -18,6 +18,7 @@ import {
   type BackupLogStore,
 } from "./account-backup-relayer";
 import {
+  deriveBackupKeys,
   BackupTooLargeError,
   MAX_BACKUP_FILE,
   assertBackupFits,
@@ -366,8 +367,14 @@ export function startAutoBackup(
     busy.folder = true;
     setStatus(session, { folder: { state: "saving", name } });
     try {
-      const { text, digest } = await exportAccountFile(session);
-      await writeFolderBackup(record.handle, session.address, text);
+      const { text, digest, exportedAt } = await exportAccountFile(session);
+      await writeFolderBackup(
+        record.handle,
+        session.address,
+        record.writer,
+        exportedAt,
+        text,
+      );
       if (!live()) return;
       failures.folder = 0;
       recordBackup(session, Date.now(), "folder", digest);
@@ -420,7 +427,8 @@ export function startAutoBackup(
     try {
       if (!live() || (await readAccountStorage(recoveryKey(session))) !== "1")
         return;
-      const keys = await backupKeys(session);
+      const secret = session.vault.keys.backupSecret;
+      const keys = secret && (await deriveBackupKeys(secret));
       if (keys && live()) {
         const relayers = await backupRelayers(config);
         const result = await fetchAllBackups(keys, relayers);

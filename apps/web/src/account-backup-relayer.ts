@@ -200,14 +200,17 @@ function slotReader(
   recover = false,
 ) {
   const unavailable = new Set<string>();
+  const offline = new Set<string>();
   const readFrom = async (url: string, index: number): Promise<SlotRead> => {
-    if (unavailable.has(url)) return { state: "unreachable" };
+    if (offline.has(url)) return { state: "unreachable" };
     let read = await readSlot(url, keys, index, request);
     if (recover && read.state === "unreachable") {
       await new Promise((resolve) => setTimeout(resolve, 250));
       read = await readSlot(url, keys, index, request);
     }
-    if (recover && read.state === "unreachable") unavailable.add(url);
+    if (recover && read.state === "unreachable") offline.add(url);
+    if (recover && (read.state === "invalid" || read.state === "unreachable"))
+      unavailable.add(url);
     return read;
   };
   const reads = new Map<number, Promise<SlotRead[]>>();
@@ -465,14 +468,26 @@ export async function uploadBackup(
   let log = await store.read();
   log ??= newBackupLog((await findEnds(reader())).at(-1) ?? 0);
   const history = log.own;
+  const nextIndex = log.pending?.index ?? log.next;
   const verified = await Promise.all(
     relayers.map(async (relayer) => {
       const latest = [...history]
         .reverse()
         .find((copy) => copy.relayers.includes(relayer));
-      return latest
-        ? (await readSlot(relayer, keys, latest.index, request, true)).state
-        : undefined;
+      if (!latest) return undefined;
+      const last = await readSlot(relayer, keys, latest.index, request, true);
+      if (last.state !== "stored" || nextIndex - latest.index <= GAP)
+        return last.state;
+      // A returning archive can still hold its old copy after missing an entire run.
+      // Join a discoverable anchor unless the preceding slot connects the new run.
+      const preceding = await readSlot(
+        relayer,
+        keys,
+        nextIndex - 1,
+        request,
+        true,
+      );
+      return present(preceding) ? "stored" : preceding.state;
     }),
   );
   const needsAnchor = (i: number) =>

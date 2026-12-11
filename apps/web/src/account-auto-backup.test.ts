@@ -46,7 +46,12 @@ vi.mock("./account-backup-relayer", async (original) => ({
 }));
 vi.mock("./account-folder-backup", () => ({
   folderBackupSupported: () => true,
-  backupFolder: vi.fn(async () => ({ handle: {}, name: "SEAL", chosenAt: 1 })),
+  backupFolder: vi.fn(async () => ({
+    handle: {},
+    name: "SEAL",
+    chosenAt: 1,
+    writer: "desktop",
+  })),
   folderPermission: vi.fn(async () => "granted"),
   writeFolderBackup: vi.fn(async () => {}),
 }));
@@ -117,7 +122,10 @@ it("keeps the folder current after each change, and the relayer copy on its own 
   await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(1));
   expect(uploadBackup).not.toHaveBeenCalled();
   expect(navigator.storage.persist).toHaveBeenCalled();
-  const [, id, text] = vi.mocked(writeFolderBackup).mock.calls[0];
+  const [, id, writer, exportedAt, text] =
+    vi.mocked(writeFolderBackup).mock.calls[0];
+  expect(writer).toBe("desktop");
+  expect(exportedAt).toBeGreaterThan(0);
   expect(id).toBe(session.address);
   // What lands in the folder is the account file, encrypted under the words' vault key.
   expect(parseSealedAccountFile(text).stack).toBe("hash-based");
@@ -136,7 +144,7 @@ it("keeps the folder current after each change, and the relayer copy on its own 
     expect(backupState(session, "relayer").kind).toBe("current"),
   );
 
-  // A change rewrites the folder copy; the relayer copy waits for its time.
+  // A change writes a folder generation; the relayer copy waits for its time.
   const address = paymentAddress({
     ...(await deriveRootKeys(createRootPhrase())),
   });
