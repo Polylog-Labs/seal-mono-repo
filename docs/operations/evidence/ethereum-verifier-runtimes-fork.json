@@ -1,0 +1,227 @@
+{
+  "environment": "ethereum-fork",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26609377,
+    "blockHash": "0xcc9c1a64f13a6214a7ef14f28f14e78c4b6e10bd6a876e0777e4170ad7be5a50"
+  },
+  "chainId": 1,
+  "block": 26609493,
+  "blockHash": "0x63977358f4cd8067d2e85905643a07125dbc2d9c25e515a80dee8f5ee0cc51d7",
+  "sourceCommit": "4580e1aed500739811b5af76cfb073e37451f3d6",
+  "deploymentCommit": "9c8a19970d9ed6ec44606e40a1210facc6231648",
+  "rootKeySha256": "d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236",
+  "generatorSha256": "db35385aa75eb0ddfd2d21ce7592db041c1a910d22d08d84ab430ba9168d6d0d",
+  "generatedSources": {
+    "ConsolidateConstraintsP100T.sol": "13c482d94c4bd9beb38cda9c9c5522eac85883f3a3fe707dbc03a08e2ac2b446",
+    "ConsolidateVerifierP100T.sol": "9fded795bcd218a17aa908ab8cdfada4f9aac926cb536f8f950ea051948c3809",
+    "Poseidon1KB16.sol": "bdb6d7b830d66d32cf49baa165f54963e7a09cd90d6b4157c3be433e0507815d",
+    "RootVerifierTransact16P100.sol": "890b5e9a3eed26c4104a14fec67d0def499c04391ca238633378d5e654aa82a3",
+    "TransactConstraintsP100T.sol": "89bf314965e0fea5aad035320f3148ec3672cb4b675f743ccf0e2cb17cb42a05",
+    "TransactVerifierP100T.sol": "70c3f9f26206d2b5cd952fd3af3e4624bc68d34f6733f9bdbabda312bb03c01b",
+    "generated/ConsolidateP100TConstants.sol": "bb47c7ba130eb1ff1b203970ec39e063fa90e9183a0e51b5db7947ff71dad698",
+    "generated/ConsolidateP100TData.sol": "d8ed148933fb94283c7454fa473c45355a68c8aff8a3953636730545eab3e8f9",
+    "generated/Poseidon1Zeros.sol": "a0adb09ee039cb59f1c4cd798d73c5547784ccbd0498bab7327af3ef1623273e",
+    "generated/RootTransact16P100Constants.sol": "366c576664b95a5520138fc76ce7608f5262f68230c493652e2379620bb43ef1",
+    "generated/RootTransact16P100Data.sol": "720493b81cb7212464fb6eead69b755dc357ca0aa2f0318e89732886ffbd535b",
+    "generated/TransactP100TConstants.sol": "4af17e1f24733e11bc51304a8a5f53eabdc6fc234cc9a72dd668e5144c969243",
+    "generated/TransactP100TData.sol": "eb6c49f52507dbb4081735bda23907812dafef5a5f7a448dc9a1f285da84eea4"
+  },
+  "runtimes": [
+    {
+      "name": "SealPool",
+      "address": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 2700,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x035b6ee79205382325706731aea082b982253824af611f279aac9e1fcc2b445e",
+      "chainKeccak256": "0x035b6ee79205382325706731aea082b982253824af611f279aac9e1fcc2b445e",
+      "receiptKeccak256": "0x035b6ee79205382325706731aea082b982253824af611f279aac9e1fcc2b445e",
+      "runtimeBytes": 18994,
+      "matched": true
+    },
+    {
+      "name": "Poseidon1KB16",
+      "address": "0xdbc0340d495d7c95FCd5a3a8B2D9174e4cC84451",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": false,
+        "optimizer_runs": 833,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+      "chainKeccak256": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+      "receiptKeccak256": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+      "runtimeBytes": 16822,
+      "matched": true
+    },
+    {
+      "name": "BatchSettlement",
+      "address": "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 2700,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xc63481f0fca8b9e9cf0ba3a7a962c40793a402b0fc30bdd45eaa63573c711c3e",
+      "chainKeccak256": "0xc63481f0fca8b9e9cf0ba3a7a962c40793a402b0fc30bdd45eaa63573c711c3e",
+      "receiptKeccak256": "0xc63481f0fca8b9e9cf0ba3a7a962c40793a402b0fc30bdd45eaa63573c711c3e",
+      "runtimeBytes": 3633,
+      "matched": true
+    },
+    {
+      "name": "RootVerifierTransact16P100",
+      "address": "0x3c43E6FF1dD6e8530A33C16Fc3e018460FD7A237",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 2700,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x35a42684076d579a043de15739524be2a384dfe2e00606347b31b0a8128baf8e",
+      "chainKeccak256": "0x35a42684076d579a043de15739524be2a384dfe2e00606347b31b0a8128baf8e",
+      "receiptKeccak256": "0x35a42684076d579a043de15739524be2a384dfe2e00606347b31b0a8128baf8e",
+      "runtimeBytes": 19705,
+      "matched": true
+    },
+    {
+      "name": "TransactP100TData",
+      "address": "0x165DC1D56AA53EDB29C93B00F522040556F057b1",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+      "chainKeccak256": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+      "receiptKeccak256": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+      "runtimeBytes": 22257,
+      "matched": true
+    },
+    {
+      "name": "TransactConstraintsP100T",
+      "address": "0x16E366FCbF3EBdfed9a5704ba30162344E0C92Ff",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xa01f9c0f0d35e551159c3d15c1e972cc094c95801cdb1e886f36ec08a9ecf214",
+      "chainKeccak256": "0xa01f9c0f0d35e551159c3d15c1e972cc094c95801cdb1e886f36ec08a9ecf214",
+      "receiptKeccak256": "0xa01f9c0f0d35e551159c3d15c1e972cc094c95801cdb1e886f36ec08a9ecf214",
+      "runtimeBytes": 22364,
+      "matched": true
+    },
+    {
+      "name": "TransactVerifierP100T",
+      "address": "0xAaC76623e63cFd02C1176a7aAaff222d7D4c83A4",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xf4aa76c45cf282a0da8e61e78e990ce477e76e1c909a8c55138f6eb4f8de769d",
+      "chainKeccak256": "0xf4aa76c45cf282a0da8e61e78e990ce477e76e1c909a8c55138f6eb4f8de769d",
+      "receiptKeccak256": "0xf4aa76c45cf282a0da8e61e78e990ce477e76e1c909a8c55138f6eb4f8de769d",
+      "runtimeBytes": 18115,
+      "matched": true
+    },
+    {
+      "name": "ConsolidateP100TData",
+      "address": "0x4dFF602Dc75b6aAcf88b3e181563E12537b2676b",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+      "chainKeccak256": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+      "receiptKeccak256": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+      "runtimeBytes": 20653,
+      "matched": true
+    },
+    {
+      "name": "ConsolidateConstraintsP100T",
+      "address": "0xec7cD3C4C0ef0a7372A38011Be1381d8E8908D97",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x13842c5a2f1dec00cd6e2dc59c274a3cc853bcb666d1f3b6420ca43a61a7e5d9",
+      "chainKeccak256": "0x13842c5a2f1dec00cd6e2dc59c274a3cc853bcb666d1f3b6420ca43a61a7e5d9",
+      "receiptKeccak256": "0x13842c5a2f1dec00cd6e2dc59c274a3cc853bcb666d1f3b6420ca43a61a7e5d9",
+      "runtimeBytes": 21365,
+      "matched": true
+    },
+    {
+      "name": "ConsolidateVerifierP100T",
+      "address": "0x01cB0d1d8B37FeD0Eb1bABDe729284C53954DdDb",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": true,
+        "optimizer_runs": 500,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xec57763fd3ef71908c725d983d16f8af7beaafc0512c20e19f5596a33772443d",
+      "chainKeccak256": "0xec57763fd3ef71908c725d983d16f8af7beaafc0512c20e19f5596a33772443d",
+      "receiptKeccak256": "0xec57763fd3ef71908c725d983d16f8af7beaafc0512c20e19f5596a33772443d",
+      "runtimeBytes": 18427,
+      "matched": true
+    },
+    {
+      "name": "RootTransact16P100Data0",
+      "address": "0x61b1179E34c9Dce200259FeBa1Df02551B304112",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": false,
+        "optimizer_runs": 200,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+      "chainKeccak256": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+      "receiptKeccak256": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+      "runtimeBytes": 24576,
+      "matched": true
+    },
+    {
+      "name": "RootTransact16P100Data1",
+      "address": "0x1b315c9Eb55b4EC15b4B1BF71Db2726905541857",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": false,
+        "optimizer_runs": 200,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+      "chainKeccak256": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+      "receiptKeccak256": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+      "runtimeBytes": 24576,
+      "matched": true
+    },
+    {
+      "name": "RootTransact16P100Data2",
+      "address": "0x3Df7cCAcf1D35791ed70F73221FcE6791374f7E4",
+      "compiler": {
+        "solc": "0.8.36+commit.8a079791",
+        "via_ir": false,
+        "optimizer_runs": 200,
+        "evm_version": "cancun"
+      },
+      "compiledKeccak256": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+      "chainKeccak256": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+      "receiptKeccak256": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+      "runtimeBytes": 8307,
+      "matched": true
+    }
+  ]
+}

@@ -206,9 +206,13 @@ fn request(shares: u64) -> QuoteRequest {
 }
 
 impl Setup {
+    async fn request_quote(&self, request: QuoteRequest) -> Result<Quote, Refusal> {
+        self.desk.quote(self.desk.quote_request(request)?).await
+    }
+
     /// A quote, its terms handed to the wallet, and the taker's leg named `name` for it.
     async fn quote(&self, name: &str) -> (Quote, Terms, Leg) {
-        let quote = self.desk.quote(request(1_000)).await.unwrap();
+        let quote = self.request_quote(request(1_000)).await.unwrap();
         let terms = quote.terms().unwrap();
         self.desk.wallet.terms.lock().unwrap().push(terms);
         let taker = leg(&venue(), &terms, name, terms.maker_note, None);
@@ -461,16 +465,16 @@ async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
     setup.accept("alice", &quote, &taker).await.unwrap();
     setup.ended(quote.trade_hash).await;
     setup.desk.tick().await;
-    let paused = setup.desk.quote(request(1_000)).await.unwrap_err();
+    let paused = setup.request_quote(request(1_000)).await.unwrap_err();
     assert_eq!((paused.status, paused.code), (503, "maker_paused"));
     // After the pause the window's limit still holds, until the fill leaves the window.
     setup.clock.store(START + 601, Ordering::SeqCst);
     setup.desk.tick().await;
-    let limited = setup.desk.quote(request(1_000)).await.unwrap_err();
+    let limited = setup.request_quote(request(1_000)).await.unwrap_err();
     assert_eq!(limited.code, "window_limit");
     setup.clock.store(START + 3_601, Ordering::SeqCst);
     setup.desk.tick().await;
-    setup.desk.quote(request(1_000)).await.unwrap();
+    setup.request_quote(request(1_000)).await.unwrap();
 }
 
 #[tokio::test]
@@ -479,22 +483,22 @@ async fn quotes_outside_the_pairs_and_bounds_are_refused() {
     let mut other = request(1_000);
     std::mem::swap(&mut other.sell_position, &mut other.buy_position);
     assert_eq!(
-        setup.desk.quote(other).await.unwrap_err().code,
+        setup.request_quote(other).await.unwrap_err().code,
         "pair_not_quoted"
     );
     assert_eq!(
-        setup.desk.quote(request(99)).await.unwrap_err().code,
+        setup.request_quote(request(99)).await.unwrap_err().code,
         "size_out_of_range"
     );
     // More than any two notes cover.
     assert_eq!(
-        setup.desk.quote(request(2_100)).await.unwrap_err().code,
+        setup.request_quote(request(2_100)).await.unwrap_err().code,
         "insufficient_inventory"
     );
     let mut bad = request(1_000);
     bad.taker_precommitment = B256::repeat_byte(0xff);
     assert_eq!(
-        setup.desk.quote(bad).await.unwrap_err().code,
+        setup.request_quote(bad).await.unwrap_err().code,
         "invalid_precommitment"
     );
 }
@@ -502,7 +506,7 @@ async fn quotes_outside_the_pairs_and_bounds_are_refused() {
 #[tokio::test]
 async fn a_paper_maker_records_the_fill_and_settles_nothing() {
     let setup = setup(true, |_| {}).await;
-    let quote = setup.desk.quote(request(1_000)).await.unwrap();
+    let quote = setup.request_quote(request(1_000)).await.unwrap();
     let terms = quote.terms().unwrap();
     let taker = leg(&venue(), &terms, "taker", terms.maker_note, None);
     let trade = setup.accept("alice", &quote, &taker).await.unwrap();

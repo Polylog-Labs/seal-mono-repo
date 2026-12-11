@@ -198,6 +198,11 @@ test-prover-wasm: setup-contracts
     scripts/hash-based/test-wasm.sh
     scripts/hash-based/wasm-package.sh
 
+[doc('Verify the wallet’s pinned prover and submit fresh transfer and consolidation proofs to the compiled EVM verifiers.')]
+[group('prover')]
+test-release-prover: setup-contracts
+    scripts/hash-based/test-wasm.sh --release
+
 # BROWSERS="chromium" narrows it.
 [doc('Prove in Chromium, Firefox and WebKit (Playwright) with the browser prover and settle on Anvil.')]
 [group('prover')]

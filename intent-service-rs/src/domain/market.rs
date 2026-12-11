@@ -265,18 +265,18 @@ pub async fn valued<T>(
         let usdc = config
             .quote_usdc()
             .ok_or_else(|| anyhow::anyhow!("USDC valuation required"))?;
-        let native = rpc.price(&config.native_usd, head).await?;
+        let native = rpc.valuation(&config.native_usd, head).await?;
         let token = if asset.native_wrapped || token.is_zero() {
             native
         } else {
-            rpc.price(&asset.usd, head).await?
+            rpc.valuation(&asset.usd, head).await?
         };
-        let usdc = rpc.price(&usdc.usd, head).await?;
+        let usdc = rpc.valuation(&usdc.usd, head).await?;
         return issue(Some(Conversion {
-            native_usd: native,
-            token_usd: token,
-            usdc_usd: usdc,
-            updated: head.timestamp,
+            native_usd: native.value,
+            token_usd: token.value,
+            usdc_usd: usdc.value,
+            updated: native.updated.min(token.updated).min(usdc.updated),
             source: "onchain-feeds".into(),
         }))
         .await;

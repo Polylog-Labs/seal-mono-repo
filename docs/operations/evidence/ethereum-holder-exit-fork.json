@@ -1,0 +1,55 @@
+{
+  "environment": "Local chain-1 Anvil fork",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26609260,
+    "blockHash": "0x216588ac2e6e5796bc55f6b844edb55540f0c0a895cb4630263db0f278761553"
+  },
+  "release": {
+    "sourceCommit": "9c8a19970d9ed6ec44606e40a1210facc6231648",
+    "planSha256": "af2ad99aa9379070a36192d1772218cb2b906977e66f6b402243918e26c98e6f",
+    "deploymentTransactions": 18
+  },
+  "walletEntrySha256": "6c4ceaa07a91fb806a83a7cd6c7dbf16fd337feb37f205b5c622218b477ff944",
+  "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+  "holder": "0x1D97f2a1D52305EEC0bB1FbC2552aE47714025Db",
+  "relayer": {
+    "before": {
+      "error": "ECONNREFUSED"
+    },
+    "after": {
+      "error": "ECONNREFUSED"
+    },
+    "successfulResponses": 0
+  },
+  "deposit": {
+    "hash": "0x181aaa142c52086957566e3a4b6541e9eeb2e5359e4a181990fd3635a96789a5",
+    "block": 26609539,
+    "blockHash": "0x9aa3ddf36c16fe39a432c5ffa5dc97f76e4c24d45252fe5afd99199197990b7a"
+  },
+  "withdrawal": {
+    "hash": "0x8e5a637244aed02b29b4b8bad949c7b4baa4595381178a0941c8d3150c78a223",
+    "block": 26609542,
+    "blockHash": "0xab8976e134905fcb7d3637455c23904a0fabf6d199760b393f00f03d4ed55ebd",
+    "from": "0x1D97f2a1D52305EEC0bB1FbC2552aE47714025Db",
+    "to": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "gasUsed": "5505422",
+    "gasCostWei": "5505422038537954",
+    "payoutWei": "100000000000000000",
+    "relayerFeeWei": "0",
+    "balanceBeforeWei": "19749827831998794824",
+    "balanceAfterWei": "19844322409960256870",
+    "nullifiers": [
+      {
+        "nullifier": "0x57d6486a60f3f6300999d3991b5d95d14e807aba6685fc3e68e7689a067ebf7d",
+        "before": false,
+        "after": true
+      },
+      {
+        "nullifier": "0x1e5533855ac146080201103f4f4b080c280269891813eb8869ef7dea26bbade3",
+        "before": false,
+        "after": true
+      }
+    ]
+  }
+}

@@ -48,20 +48,28 @@ pub fn configure_heap() {
 /// `--scratch DIR|off` of the batch commands: where the prover's large arrays go
 /// (default [`Scratch::default_base`]).
 pub fn for_batch(a: &Args) -> Result<Option<Scratch>> {
-    let base = match a.get("--scratch") {
+    let scratch = match a.get("--scratch") {
         Some("off") => return Ok(None),
-        Some(dir) => PathBuf::from(dir),
-        None => Scratch::default_base(),
+        Some(dir) => Scratch::open(&PathBuf::from(dir), NEED_BYTES)?,
+        // The default is a convenience, not a requirement: a batch fits in memory too (lazy
+        // root, vendor/PATCHES.md "Prover memory"), so a disk too full or in memory for scratch
+        // leaves the large arrays on the heap instead of refusing the batch.
+        None => match Scratch::open(&Scratch::default_base(), NEED_BYTES) {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                eprintln!("scratch: off ({error:#}); large arrays stay in memory");
+                return Ok(None);
+            }
+        },
     };
-    let scratch = Scratch::open(&base, NEED_BYTES)?;
     eprintln!("scratch: {}", scratch.dir.display());
     Ok(Some(scratch))
 }
 
 /// Free space a batch needs in the scratch directory: the most the files held at once in a
-/// 16-slot `aggregate` (19.85 GB, during the root proof, docs/hash-based/SPEC.md §B.5), with a
+/// 16-slot `aggregate` with the lazy root (3.8 GiB, docs/hash-based/SPEC.md §B.5), with a
 /// margin. The root proof dominates and has one shape for every slot count.
-pub const NEED_BYTES: u64 = 22_000_000_000;
+pub const NEED_BYTES: u64 = 6_000_000_000;
 
 /// One line on stderr: what the scratch files held.
 pub fn report() {

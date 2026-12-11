@@ -383,7 +383,8 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
             "0x{}",
             hex::encode(<rpc::decimalsCall as SolCall>::SELECTOR)
         ));
-        let answer = if p[0]["to"].as_str().unwrap().ends_with("0700") {
+        let first_feed = p[0]["to"].as_str().unwrap().ends_with("0700");
+        let answer = if first_feed {
             3000_00000000u64
         } else {
             50_000000
@@ -391,8 +392,10 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
         let updated = state.timestamp
             - if state.stale.load(Ordering::SeqCst) {
                 1000
-            } else {
+            } else if first_feed {
                 0
+            } else {
+                120
             };
         let words = if is_decimals {
             vec![8u64]

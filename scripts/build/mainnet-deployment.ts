@@ -2,14 +2,32 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getAddress, getCreateAddress, keccak256, ZeroAddress } from "ethers";
+import {
+  Contract,
+  type ContractRunner,
+  getAddress,
+  getCreateAddress,
+  keccak256,
+  ZeroAddress,
+} from "ethers";
+import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
+import poolAbi from "../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
+import intentAbi from "../../seal-pool/packages/sdk/src/abi/IntentAdapter.json" with { type: "json" };
+import {
+  ethereumLaunchPositions,
+  ethereumWeth,
+} from "../lib/ethereum-listings.ts";
+import type { SealPosition } from "../lib/seal-deployment.ts";
+import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { connect, isLoopback } from "../lib/deploy-chain.ts";
 
-type DeploymentRpc = {
+type DeploymentRpc = ContractRunner & {
   send(method: string, args: unknown[]): Promise<unknown>;
-  getCode(address: string, at: string): Promise<string>;
-  getBlock(at: number): Promise<{ hash: string | null } | null>;
+  getCode(address: string, at: number): Promise<string>;
+  getBlock(
+    at: number | "latest",
+  ): Promise<{ number: number; hash: string | null } | null>;
   getTransactionReceipt(hash: string): Promise<{
     status: number | null;
     blockHash: string;
@@ -18,6 +36,25 @@ type DeploymentRpc = {
   } | null>;
   destroy(): void;
 };
+
+function checkLaunchPositions(rows: SealPosition[], expected: SealPosition[]) {
+  assert.ok(
+    Array.isArray(rows) && rows.length === expected.length,
+    "Ethereum launch position count mismatch",
+  );
+  const positions = new Map(rows.map((row) => [row.id.toLowerCase(), row]));
+  for (const position of expected) {
+    const row = positions.get(position.id.toLowerCase());
+    assert.ok(
+      row &&
+        getAddress(row.token) === getAddress(position.token) &&
+        row.mode === position.mode &&
+        row.symbol === position.symbol &&
+        row.decimals === position.decimals,
+      `Ethereum launch position mismatch for ${position.symbol} ${position.mode}`,
+    );
+  }
+}
 
 export async function verifyMainnetDeployment(
   directory: string,
@@ -91,6 +128,41 @@ export async function verifyMainnetDeployment(
     contracts.set(address, { name: contract.name });
   }
   verifyDeploymentRoles(wallet.sealPool, contracts);
+  const release = receipts.release;
+  assert.equal(release?.chainId, 1, "Ethereum launch receipt record required");
+  const manager = getAddress(ethereum.authorities.poolManager);
+  const aave = getAddress(ethereum.aavePool);
+  const weth = getAddress(ethereumWeth);
+  assert.equal(
+    getAddress(release.poolManager),
+    manager,
+    "Release pool manager mismatch",
+  );
+  assert.equal(
+    getAddress(wallet.sealPool.poolManager),
+    manager,
+    "Wallet pool manager mismatch",
+  );
+  assert.equal(getAddress(wallet.aavePool), aave, "Wallet Aave pool mismatch");
+  assert.equal(
+    getAddress(wallet.sealPool.aavePool),
+    aave,
+    "Deployment Aave pool mismatch",
+  );
+  assert.equal(
+    getAddress(wallet.sealPool.weth),
+    weth,
+    "Deployment WETH mismatch",
+  );
+  const positions = ethereumLaunchPositions();
+  assert.equal(
+    release.positions,
+    positions.length,
+    "Release position count mismatch",
+  );
+  checkLaunchPositions(wallet.sealPool.positions, positions);
+  checkLaunchPositions(release.launchPositions, positions);
+  assert.equal(release.intentFillFeeBps, 0, "Unreviewed launch intent fee");
   const endpoint = new URL(wallet.rpcUrl);
   assert.ok(
     (rehearsal
@@ -149,13 +221,51 @@ export async function verifyMainnetDeployment(
         "Missing verified contract creation receipt",
       );
     }
+    // Check the state the wallet will use. All reads share a recent block and require no archive history.
+    const head = await rpc.getBlock("latest");
+    assert.ok(head?.hash, "Missing launch verification block");
     for (const [address, expected] of runtime) {
-      const code = await rpc.getCode(address, "latest");
+      const code = await rpc.getCode(address, head.number);
       assert.ok(
         code !== "0x" && keccak256(code) === expected,
         "Ethereum runtime mismatch at " + address,
       );
     }
+    const at = { blockTag: head.number };
+    await verifyEthereumVerifierWiring(
+      rpc,
+      head.number,
+      pool,
+      receipts.contracts,
+    );
+    const deployedPool = new Contract(pool, poolAbi, rpc);
+    assert.equal(
+      await deployedPool.POOL_MANAGER(at),
+      manager,
+      "Deployed pool manager mismatch",
+    );
+    assert.equal(
+      await deployedPool.aavePool(at),
+      aave,
+      "Deployed Aave pool mismatch",
+    );
+    assert.equal(await deployedPool.weth(at), weth, "Deployed WETH mismatch");
+    for (const position of positions)
+      assert.ok(
+        await deployedPool.registered(position.id, at),
+        `Unregistered Ethereum position: ${position.symbol} ${position.mode}`,
+      );
+    const adapter = new Contract(wallet.sealPool.intentAdapter, intentAbi, rpc);
+    assert.equal(
+      await adapter.feeBps(at),
+      BigInt(release.intentFillFeeBps),
+      "Deployed intent fill fee mismatch",
+    );
+    assert.equal(
+      (await rpc.getBlock(head.number))?.hash,
+      head.hash,
+      "Launch verification block changed",
+    );
     const checkpoint = wallet.rpcPolicy.checkpoint;
     const block = await rpc.getBlock(checkpoint.number);
     assert.equal(

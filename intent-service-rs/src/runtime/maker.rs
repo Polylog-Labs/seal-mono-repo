@@ -889,6 +889,12 @@ pub(crate) struct Desk<W, C, S> {
     verifier: Verifier,
 }
 
+pub(crate) struct CheckedQuoteRequest {
+    pair: Pair,
+    sell_shares: U256,
+    taker_precommitment: B256,
+}
+
 impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
     pub(crate) fn new(
         config: MakerConfig,
@@ -962,8 +968,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         }
     }
 
-    /// `POST /relay/rfq/quote`.
-    pub(crate) async fn quote(&self, request: QuoteRequest) -> Result<Quote, Refusal> {
+    pub(crate) fn quote_request(
+        &self,
+        request: QuoteRequest,
+    ) -> Result<CheckedQuoteRequest, Refusal> {
         let config = &self.config;
         let pair = Pair {
             sell_position: U256::from_be_bytes(request.sell_position.0),
@@ -994,6 +1002,21 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 "takerPrecommitment is not a canonical digest.",
             ));
         }
+        Ok(CheckedQuoteRequest {
+            pair,
+            sell_shares,
+            taker_precommitment: request.taker_precommitment,
+        })
+    }
+
+    /// `POST /relay/rfq/quote`. The HTTP handler checked the local terms before spending work.
+    pub(crate) async fn quote(&self, request: CheckedQuoteRequest) -> Result<Quote, Refusal> {
+        let config = &self.config;
+        let CheckedQuoteRequest {
+            pair,
+            sell_shares,
+            taker_precommitment,
+        } = request;
         {
             let mut state = self.lock();
             let time = self.time();
@@ -1078,7 +1101,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 sell_shares: sell_shares.to(),
                 buy_shares: buy_shares.to(),
                 maker_precommitment,
-                taker_precommitment: request.taker_precommitment,
+                taker_precommitment,
                 nonce: random_word(),
                 deadline,
                 valid_until,
@@ -1114,7 +1137,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 pair,
                 sell_shares,
                 buy_shares,
-                taker_precommitment: request.taker_precommitment,
+                taker_precommitment,
                 network_shares,
                 notes,
                 valid_until,

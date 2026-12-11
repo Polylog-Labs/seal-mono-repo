@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use alloy::primitives::B256;
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
@@ -14,7 +14,7 @@ use axum::{
 use serde_json::json;
 
 use super::{
-    api::{Api, fail},
+    api::{Api, Client, fail},
     rpc::now,
 };
 use crate::{
@@ -40,6 +40,7 @@ fn unavailable() -> Response {
 /// provisional for an hour. Writes carry admission work.
 pub async fn put(
     State(api): State<Arc<Api>>,
+    Extension(client): Extension<Client>,
     Path(hash): Path<String>,
     headers: HeaderMap,
     body: Bytes,
@@ -47,9 +48,9 @@ pub async fn put(
     let Some(hash) = memo_hash(&hash) else {
         return fail(StatusCode::BAD_REQUEST, "Invalid memo hash");
     };
-    if !api.admit_once(&headers, &format!("/memos/{hash}"), &body) {
+    let Some(work) = api.admitted(&headers, &format!("/memos/{hash}"), &body) else {
         return api.work_required();
-    }
+    };
     if body.len() != MEMO_BYTES || check_memo(&body, hash).is_err() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -57,6 +58,9 @@ pub async fn put(
                 "message":"A memo is 1,502 bytes, format 0x02, and hashes (keccak256) to its memoHash."})),
         )
             .into_response();
+    }
+    if let Some(response) = api.admit_write(&client, work, None) {
+        return response;
     }
     let Some(store) = &api.delivery else {
         return unavailable();

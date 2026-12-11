@@ -729,6 +729,14 @@ expires, on `/relay/quote`, `/relay/submit`,
 market, `/relay/intents`, `/relay/intents/cancel`, `/relay/deposit-addresses` and the RFQ writes
 (`/relay/rfq/quote`, `/relay/rfq/accept`). A replayed stamp gets the same 428
 challenge as a missing or invalid one. A client told to wait (429) keeps its stamp.
+The relayer checks the body and local terms before spending work. A malformed
+request leaves the stamp unspent and starts no cooldown. Each client address or
+exported Tor circuit has a separate bucket for validated writes. It holds 60
+writes and refills at one per second across the write routes. A backup attempt
+reserves one write before its database transaction. The database commits the
+stamp with the copy. Tor users on a service without exported circuits share
+its existing 3,000-request minute budget.
+
 A client waits 2 seconds between two quotes and 15 seconds between two writes of
 another kind, such as two submissions;
 sooner, it is told 429 `Intent service cooldown` with `Retry-After`. Tor clients,

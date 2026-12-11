@@ -155,6 +155,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
         appRoot,
         env,
         testnetConfig,
+        previewServer: Boolean(isPreview),
         development: command === "serve" && !isPreview,
       }),
       {
