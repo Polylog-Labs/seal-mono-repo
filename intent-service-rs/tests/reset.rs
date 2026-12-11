@@ -23,29 +23,41 @@ struct Instance {
 
 impl Instance {
     fn create() -> Self {
+        Self::on_chain(11155111)
+    }
+
+    fn on_chain(chain_id: u64) -> Self {
         let root = env::temp_dir().join(format!("seal-reset-cli-{}", rand::random::<u64>()));
         let run = root.join("deployment");
         fs::create_dir_all(&run).unwrap();
-        // A Sepolia run of the hash-based pool with one idle USDC position
-        // (`id = uint160(token) | mode << 160`).
-        let usdc = "0x0000000000000000000000000000000000000aaa";
-        fs::write(
-            run.join("testnet-config.json"),
-            json!({
-                "version":1,"chainId":11155111,"local":false,
-                "rpcUrl":"http://127.0.0.1:1",
-                "sealPool":{"chainId":11155111,"pool":POOL,"deploymentBlock":7,
-                    "weth":"0x0000000000000000000000000000000000000eee",
-                    "positions":[{"id":format!("0x{:0>64}", &usdc[2..]),"token":usdc,"symbol":"USDC","decimals":6,"mode":"idle"}]}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let hash = format!("0x{}", "ab".repeat(32));
+        let (catalog, usdc) = match chain_id {
+            1 => (
+                "mainnet-config.json",
+                "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            ),
+            11155111 => (
+                "testnet-config.json",
+                "0x0000000000000000000000000000000000000aaa",
+            ),
+            _ => panic!("Unsupported fixture chain {chain_id}"),
+        };
+        let hashes = json!({POOL:format!("0x{}", "ab".repeat(32))});
+        let mut deployment = json!({
+            "version":1,"chainId":chain_id,"local":false,
+            "rpcUrl":"http://127.0.0.1:1",
+            "sealPool":{"chainId":chain_id,"pool":POOL,"deploymentBlock":7,
+                "weth":"0x0000000000000000000000000000000000000eee",
+                "positions":[{"id":format!("0x{:0>64}", &usdc[2..]),"token":usdc,"symbol":"USDC","decimals":6,"mode":"idle"}]}
+        });
+        if chain_id == 1 {
+            deployment["pool"] = json!(POOL);
+            deployment["codeHashes"] = hashes.clone();
+            deployment["sealPool"]["codeHashes"] = hashes.clone();
+        }
+        fs::write(run.join(catalog), deployment.to_string()).unwrap();
         fs::write(
             run.join("relayer-pins.json"),
-            json!({"version":1,"chainId":11155111,"pool":POOL,"codeHashes":{POOL:hash}})
-                .to_string(),
+            json!({"version":1,"chainId":chain_id,"pool":POOL,"codeHashes":hashes}).to_string(),
         )
         .unwrap();
         let port = TcpListener::bind("127.0.0.1:0")
@@ -68,7 +80,8 @@ impl Instance {
         command
             .args(args)
             .current_dir(&self.root)
-            .env("SEAL_TESTNET_RUN", &self.run)
+            .env("SEAL_DEPLOYMENT_RUN", &self.run)
+            .env_remove("SEAL_TESTNET_RUN")
             .env("HOME", &self.root)
             .env("SEAL_BIND", &self.bind)
             .stdin(Stdio::null());
@@ -748,13 +761,29 @@ fn reset_refuses_then_replaces_the_keys_of_an_environment_without_seeds() {
 }
 
 #[test]
-fn mainnet_needs_its_own_flag() {
+fn a_sepolia_deployment_cannot_reset_a_mainnet_configuration() {
     let instance = Instance::create();
     instance.edit_config(|config| {
         config["chainId"] = json!(1);
         config["subsidizeTestnetGas"] = json!(false);
     });
-    let before = fs::read(instance.root.join(".env")).unwrap();
+    let before = snapshot(&instance.root);
+    let refused = instance.reset(&["--execute", "--pool", POOL, "--mainnet"]);
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused).contains("Selected deployment must use the configured chain"),
+        "{}",
+        text(&refused)
+    );
+    assert_eq!(snapshot(&instance.root), before);
+}
+
+#[test]
+fn mainnet_needs_its_own_flag() {
+    let instance = Instance::on_chain(1);
+    let before = snapshot(&instance.root);
+    let executor = instance.config()["executor"].clone();
+    let original = instance.values();
     let refused = instance.reset(&["--execute", "--pool", POOL]);
     assert!(!refused.status.success());
     assert!(
@@ -762,10 +791,16 @@ fn mainnet_needs_its_own_flag() {
         "{}",
         text(&refused)
     );
-    assert_eq!(fs::read(instance.root.join(".env")).unwrap(), before);
+    assert_eq!(snapshot(&instance.root), before);
     let done = instance.reset(&["--execute", "--pool", POOL, "--mainnet"]);
     assert!(done.status.success(), "{}", text(&done));
-    assert_ne!(fs::read(instance.root.join(".env")).unwrap(), before);
+    let after = instance.values();
+    assert_eq!(instance.config()["chainId"], 1);
+    assert_eq!(instance.config()["executor"], executor);
+    for key in ["SEAL_SUBMISSION_SEED", "SEAL_FEE_SPEND_KEY"] {
+        assert_ne!(original[key], after[key], "{key}");
+    }
+    assert!(instance.backup().is_some());
 }
 
 #[test]
