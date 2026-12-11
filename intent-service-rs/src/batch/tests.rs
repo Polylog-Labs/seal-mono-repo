@@ -1798,6 +1798,21 @@ async fn postgres_keeps_slots_and_their_locks_across_a_restart() {
     );
 }
 
+#[test]
+fn the_recipient_probe_does_not_require_idle_tokens_for_an_aave_redemption() {
+    let c = config();
+    let mut slot = slot_record(&c, 0);
+    slot.quote = relay_wire_quote(&c, "withdraw");
+    slot.side.recipient = Address::repeat_byte(0xaf);
+    for (aave, amount) in [(true, U256::ZERO), (false, U256::from(1))] {
+        slot.aave = aave;
+        let data = super::host::payout_probe(&slot);
+        let transfer = super::host::transferCall::abi_decode(&data).unwrap();
+        assert_eq!(transfer.to, slot.side.recipient);
+        assert_eq!(transfer.amount, amount);
+    }
+}
+
 #[tokio::test]
 async fn a_slot_whose_payout_the_token_refuses_never_joins_a_batch() {
     let mut r = run(16, 2 * GWEI).await;

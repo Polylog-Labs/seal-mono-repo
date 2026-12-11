@@ -112,6 +112,18 @@ pub struct Live {
     pub direct: Arc<Direct>,
 }
 
+/// Probe transfer restrictions before aggregation. Aave holds the underlying until
+/// SealPool redeems the shares in the settlement itself. Even one unit can exceed
+/// the pool's idle balance. The full settlement is simulated with the real amount.
+pub(super) fn payout_probe(slot: &Slot) -> Bytes {
+    transferCall {
+        to: slot.side.recipient,
+        amount: if slot.aave { U256::ZERO } else { U256::from(1) },
+    }
+    .abi_encode()
+    .into()
+}
+
 impl Live {
     async fn head(&self) -> Result<Head> {
         self.rpc.head(&self.config).await
@@ -216,13 +228,7 @@ impl Host for Live {
             return Ok(true);
         }
         let head = self.head().await?;
-        // From the pool, one unit: a blacklist or a pause refuses any amount.
-        let data = transferCall {
-            to: slot.side.recipient,
-            amount: U256::from(1),
-        }
-        .abi_encode();
-        let tx = json!({"from":self.config.pool,"to":position.token,"data":Bytes::from(data)});
+        let tx = json!({"from":self.config.pool,"to":position.token,"data":payout_probe(slot)});
         match self.rpc.request("eth_call", json!([tx, head.at()])).await {
             Ok(answer) => {
                 let bytes = crate::crypto::decode(answer.as_str().unwrap_or("0x"))?;
