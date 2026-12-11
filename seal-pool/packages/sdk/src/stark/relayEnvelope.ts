@@ -129,13 +129,22 @@ export interface RelayQuote {
   deadline: string;
   /** `batch` for a slot of the relayer's batch; absent (or `direct`) for one transaction. */
   route?: RelayRoute;
-  /** A batch quote's fee tier, as asked (`BATCH_TIERS`); absent on the direct route. */
+  /** A batch quote's fee tier (`BATCH_TIERS`); absent on the direct route. */
   tier?: BatchTier;
   sizeClass: RelaySizeClass;
   transport: "private-queue";
   submissionKey: string;
   networkCost: Record<string, unknown>;
   signature: string;
+}
+
+/**
+ * One slot of the batch route's quote answer (`relayClient().batchQuotes`): a quote of its tier
+ * (`quote.tier`) whose deadline is `window` seconds after the relayer issued it.
+ */
+export interface RelayBatchQuote {
+  window: BatchWindow;
+  quote: RelayQuote;
 }
 
 export interface RelayTransactAction {

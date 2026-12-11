@@ -14,11 +14,12 @@ import type { ReviewChoice } from "./components/FundsReview";
  * until enough of them pay for a batch together, for a lower fee than its own transaction. The
  * review offers it beside the direct route (`SettlementOffer`) only where the deployment names
  * its batch settlement contract (`sealPool.batchSettlement`) and the relayer lists the action
- * under `batch` in `/relay/info` (`batchRelay` in seal-wallet.ts). A slot picks how long it may
+ * under `batch` in `/relay/info` (`batchRoute` in seal-wallet.ts). A slot picks how long it may
  * wait (`BATCH_WINDOWS`: 1, 4 or 12 hours) and its fee tier (`BATCH_TIERS`: its share of a batch
- * of 4, 8 or 16), each tier's fee from its own quote. Once queued, the action waits
- * (`useBatchWaits`) until the relayer settles it, or drops it unsettled, never charging it; "Send
- * now" proves it again on the direct route. Pure, apart from the types it names.
+ * of 4, 8 or 16), each tier's fee from its own quote, all from one relayer answer
+ * (`batchRelays`). Once queued, the action waits (`useBatchWaits`) until the relayer settles it,
+ * or drops it unsettled, never charging it; "Send now" proves it again on the direct route. Pure,
+ * apart from the types it names.
  */
 
 /**
@@ -103,8 +104,9 @@ export function savingPercent(direct: bigint, batch: bigint) {
 
 /**
  * The review's choice of when an action settles (`SettlementPicker`): its own transaction now,
- * or a batch slot of a tier and wait, each fee from its own quote (`quote`, made when the slot is
- * picked or shown). `onChange` is told the slot picked, or undefined for its own transaction.
+ * or a batch slot of a tier and wait, each fee from its own quote (`quote`, read when the slot is
+ * shown from the relayer's one answer for every slot). `onChange` is told the slot picked, or
+ * undefined for its own transaction.
  */
 export interface SettlementOffer {
   direct: { fee: string; review: ChoiceReview };

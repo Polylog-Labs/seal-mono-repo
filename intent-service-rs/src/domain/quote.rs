@@ -765,34 +765,55 @@ impl Quote {
         );
         Ok(())
     }
-    /// Sets the quote's deadline `seconds` from now: 1 to `MAX_RELAYED_SECONDS`. Every action of
-    /// the submission binds it as its `expiry`.
-    pub fn set_timeout(&mut self, seconds: u64, secret: &[u8]) -> Result<()> {
+    /// The direct quote of this price lasting `seconds` from now: 1 to `MAX_RELAYED_SECONDS`. Every
+    /// action of the submission binds its deadline as its `expiry`. A quote of its own
+    /// (`issued`).
+    pub fn lasting(
+        &self,
+        fee_key: &super::stark::FeeKey,
+        seconds: u64,
+        secret: &[u8],
+    ) -> Result<Self> {
         ensure!(
             self.route == Route::Direct && (1..=MAX_RELAYED_SECONDS).contains(&seconds),
             "A relayed quote lasts 1 to 600 seconds"
         );
-        self.deadline = (now() + seconds).to_string();
-        self.signature = sign(secret, &self.signing_bytes()?)?;
-        Ok(())
+        self.issued(fee_key, now() + seconds, secret)
     }
-    /// Sets a batch quote's deadline `seconds` from now: one of `BATCH_WINDOWS`, within
-    /// `batch.quoteSeconds`.
-    pub fn set_batch_timeout(
-        &mut self,
+    /// The batch slot of this price whose deadline is `seconds` from now: one of `BATCH_WINDOWS`,
+    /// within `batch.quoteSeconds`. A quote of its own (`issued`).
+    pub fn for_window(
+        &self,
         config: &Config,
+        fee_key: &super::stark::FeeKey,
         seconds: u64,
         secret: &[u8],
-    ) -> Result<()> {
+    ) -> Result<Self> {
         ensure!(
             self.route == Route::Batch
                 && super::relay::BATCH_WINDOWS.contains(&seconds)
                 && seconds <= config.batch.quote_seconds,
             "A batch quote lasts one of its windows, within batch.quoteSeconds"
         );
-        self.deadline = (now() + seconds).to_string();
-        self.signature = sign(secret, &self.signing_bytes()?)?;
-        Ok(())
+        self.issued(fee_key, now() + seconds, secret)
+    }
+    /// A quote of this price (`Terms::price` made it, or another quote of it) ending at
+    /// `deadline`: a fresh id and, paid with a fee note, a fresh precommitment of `fee_key`, so it
+    /// serves its own submission, signed. All a request does with a price it did not make.
+    pub fn issued(
+        &self,
+        fee_key: &super::stark::FeeKey,
+        deadline: u64,
+        secret: &[u8],
+    ) -> Result<Self> {
+        let mut quote = self.clone();
+        quote.id = hex::encode(crypto::random_key());
+        if let Some(note) = &mut quote.fee_note {
+            note.pre = fee_key.pre(&quote.id);
+        }
+        quote.deadline = deadline.to_string();
+        quote.signature = sign(secret, &quote.signing_bytes()?)?;
+        Ok(quote)
     }
     #[cfg(test)]
     pub async fn issue(
@@ -833,7 +854,9 @@ impl Quote {
     /// (`batch::pricing`): `ceil(cost(tier) / tier)`, its own payout and the fee note's claim
     /// share, with the batch margin (`batch.marginBps`) in place of the markup and no profit
     /// floor, converted to the fee unit as a direct fee is. Its deadline is the first of
-    /// `BATCH_WINDOWS` away; `set_batch_timeout` picks another. `tier` is ignored off it.
+    /// `BATCH_WINDOWS` away; `for_window` makes one for another. `tier` is ignored off it. Test
+    /// pricing reads its own head; the service prices from `fee_grid`.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn issue_priced(
         config: &Config,
@@ -847,6 +870,42 @@ impl Quote {
         route: Route,
         tier: u8,
     ) -> Result<Self> {
+        let head = rpc.head(config).await?;
+        let fee_price = fee_price(config, rpc, &head).await;
+        let price = Terms::at(config, operation, fee_position, route, &head, fee_price)?
+            .price(config, rpc, conversion.as_ref(), new_root, tier)
+            .await?;
+        let seconds = if route == Route::Batch {
+            super::relay::BATCH_WINDOWS[0].min(config.batch.quote_seconds)
+        } else {
+            quote_seconds(config, operation)
+        };
+        price.issued(fee_key, now() + seconds, secret)
+    }
+}
+
+/// What a price is made from: the operation and fee position it names, the route, and the head
+/// and gas price it is priced at, which every price of one snapshot (`fee_grid`) shares.
+pub struct Terms<'a> {
+    operation: &'static str,
+    position: &'a crate::config::PoolPosition,
+    asset: &'a crate::config::Asset,
+    route: Route,
+    head: &'a Head,
+    fee_price: FeePrice,
+}
+
+impl<'a> Terms<'a> {
+    /// The terms of `operation` with its fee in `fee_position` on `route`, priced at `head` and
+    /// `fee_price` (`fee_price`), once they are ones this relayer quotes.
+    pub fn at(
+        config: &'a Config,
+        operation: &str,
+        fee_position: alloy::primitives::B256,
+        route: Route,
+        head: &'a Head,
+        fee_price: FeePrice,
+    ) -> Result<Self> {
         let operation = super::relay::operation(operation).map_err(anyhow::Error::from)?;
         if route == Route::Batch
             && (config.batch_settlement.is_none()
@@ -854,10 +913,6 @@ impl Quote {
         {
             anyhow::bail!(super::relay::WireError::UnsupportedOperation);
         }
-        ensure!(
-            super::relay::BATCH_TIERS.contains(&tier),
-            "Unsupported batch tier"
-        );
         let position = config
             .positions
             .iter()
@@ -875,13 +930,42 @@ impl Quote {
                 "Unsupported conversion destination"
             );
         }
-        let head = rpc.head(config).await?;
+        Ok(Self {
+            operation,
+            position,
+            asset,
+            route,
+            head,
+            fee_price,
+        })
+    }
+
+    /// The price of a slot of `tier` (on the batch route; ignored off it) under these terms, as a
+    /// quote with no id, fee note precommitment, deadline or signature yet: `Quote::issued` gives
+    /// it those. Its fee is valued at `conversion` (`market::valued`).
+    pub async fn price(
+        &self,
+        config: &Config,
+        rpc: &Rpc,
+        conversion: Option<&Conversion>,
+        new_root: bool,
+        tier: u8,
+    ) -> Result<Quote> {
+        ensure!(
+            super::relay::BATCH_TIERS.contains(&tier),
+            "Unsupported batch tier"
+        );
+        let Self {
+            operation,
+            position,
+            asset,
+            route,
+            head,
+            fee_price,
+        } = *self;
+        let fee_position = position.id;
         let batch = route == Route::Batch;
         let variant = Some(position.mode.as_str()).filter(|_| !batch);
-        // Priced at the gas price the action is expected to pay, one block ahead: the signing
-        // cap is twice the next base fee plus the same tip, and this discloses its headroom. On
-        // Sepolia in test-subsidy mode, at Ethereum mainnet's price (`fee_price`).
-        let fee_price = fee_price(config, rpc, &head).await;
         let gas_price = fee_price.gas;
         let price = if batch {
             // A batch slot is priced at the price a batch must pay for itself at to start: one
@@ -893,7 +977,7 @@ impl Quote {
         let price_headroom_bps = fee_price.headroom_bps()?;
         let (gas, gas_source, cost, markup, floor) = if batch {
             let (gas, cost) = crate::batch::pricing::slot_cost(
-                config, rpc, &head, price, operation, position, tier,
+                config, rpc, head, price, operation, position, tier,
             )
             .await?;
             (
@@ -907,7 +991,7 @@ impl Quote {
             let (gas, gas_source) = config
                 .quoted_gas_variant(operation, variant)
                 .ok_or_else(|| anyhow::anyhow!("Unsupported operation"))?;
-            let cost = network_cost(config, rpc, &head, price, operation, 1, gas).await?;
+            let cost = network_cost(config, rpc, head, price, operation, 1, gas).await?;
             (
                 gas,
                 gas_source,
@@ -919,11 +1003,9 @@ impl Quote {
         let total = cost.total()?;
         let (service, needed) = marked_up(total, markup, floor)?;
         let converted = conversion
-            .as_ref()
             .map(|c| market::convert(needed, c, asset.decimals))
             .transpose()?;
         let estimated_usdc = conversion
-            .as_ref()
             .map(|c| market::convert(total, c, asset.decimals).map(|(u, _)| u.to_string()))
             .transpose()?;
         let amount =
@@ -936,8 +1018,8 @@ impl Quote {
             } else if asset.native_wrapped || position.token.is_zero() {
                 needed
             } else {
-                let native = rpc.price(&config.native_usd, &head).await?;
-                let token = rpc.price(&asset.usd, &head).await?;
+                let native = rpc.price(&config.native_usd, head).await?;
+                let token = rpc.price(&asset.usd, head).await?;
                 let usd = muldiv(needed, native, U256::from(10).pow(U256::from(18)), true)?;
                 muldiv(
                     usd,
@@ -955,7 +1037,7 @@ impl Quote {
             0
         };
         let (root_execution, root_l1, root_operator) = rpc
-            .costs_at(config, &head, price, root_gas, ROOT_COMMIT_BYTES)
+            .costs_at(config, head, price, root_gas, ROOT_COMMIT_BYTES)
             .await?;
         let (_, root_needed) = marked_up(
             add(add(root_execution, root_l1)?, root_operator)?,
@@ -967,17 +1049,17 @@ impl Quote {
         } else {
             amount
         };
-        let fee = fee_units(config, rpc, &head, position, operation, amount).await?;
+        let fee = fee_units(config, rpc, head, position, operation, amount).await?;
         ensure!(
             !fee.is_zero() && fee < (U256::from(1) << 128),
             "Invalid fee size"
         );
-        let id = hex::encode(crypto::random_key());
-        let fee_note = (!token_fee(operation)).then(|| super::relay::FeeNote {
-            pre: fee_key.pre(&id),
+        // `issued` names the fee note's precommitment, with the id it is derived from.
+        let fee_note = (!token_fee(operation)).then_some(super::relay::FeeNote {
+            pre: alloy::primitives::B256::ZERO,
         });
-        let mut q = Self {
-            id,
+        Ok(Quote {
+            id: String::new(),
             operation: operation.into(),
             chain_id: config.chain_id.to_string(),
             pool: config.pool,
@@ -988,13 +1070,7 @@ impl Quote {
             new_root,
             route,
             tier: batch.then_some(tier),
-            deadline: (now()
-                + if batch {
-                    super::relay::BATCH_WINDOWS[0].min(config.batch.quote_seconds)
-                } else {
-                    quote_seconds(config, operation)
-                })
-            .to_string(),
+            deadline: String::new(),
             size_class: super::relay::class_of(operation, route),
             transport: "private-queue".into(),
             submission_key: config.submission_key.clone(),
@@ -1002,14 +1078,14 @@ impl Quote {
                 usdc_amount: converted.map(|(u, _)| u.to_string()),
                 estimated_usdc,
                 fee_token_amount: converted.map(|(_, t)| t.to_string()),
-                price_source: conversion.as_ref().map(|c| c.source.clone()),
-                price_updated_at: conversion.as_ref().map(|c| c.updated),
+                price_source: conversion.map(|c| c.source.clone()),
+                price_updated_at: conversion.map(|c| c.updated),
                 execution_wei: cost.execution.to_string(),
                 l1_data_wei: cost.l1.to_string(),
                 operator_wei: cost.operator.to_string(),
                 total_wei: total.to_string(),
                 block_number: head.number,
-                block_hash: head.hash,
+                block_hash: head.hash.clone(),
                 pricing: if batch {
                     BATCH_PRICING
                 } else {
@@ -1033,9 +1109,7 @@ impl Quote {
                 gas_price_source: Some(fee_price.source.name().into()),
             },
             signature: String::new(),
-        };
-        q.signature = sign(secret, &q.signing_bytes()?)?;
-        Ok(q)
+        })
     }
 }
 #[cfg(test)]

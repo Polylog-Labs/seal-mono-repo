@@ -2,7 +2,6 @@ use super::super::{
     config::Config,
     crypto,
     domain::{
-        market,
         quote::{self, DEFAULT_INTENT_SECONDS},
         relay::{self, WireError},
         stark::FeeKey,
@@ -276,6 +275,8 @@ pub struct Api {
     pub quote_certificate: Option<String>,
     /// The batch route, where this deployment settles batches (`crate::batch`).
     pub batch: Option<Arc<crate::batch::Route>>,
+    /// The fees quotes are issued from, kept hot by `fee_grid::run` in the service.
+    pub fee_grid: Arc<crate::domain::fee_grid::FeeGrid>,
 }
 impl Api {
     pub fn new(
@@ -315,6 +316,7 @@ impl Api {
             rfq: Default::default(),
             quote_certificate: None,
             batch: None,
+            fee_grid: Default::default(),
         }
     }
     /// `/relay/info`'s `quoteSigner`: the address that signs quotes and acceptance receipts,
@@ -1072,7 +1074,22 @@ async fn quote(
             return refuse(error);
         }
     }
-    if let Err(response) = admission(&api, &client, &headers, path.as_str(), "quote", &body).await {
+    // A batch quote answers every slot at once, from the same hot prices, with its own cooldown
+    // apart from the direct quote a review asks beside it (as an RFQ quote has); each still needs
+    // its own work.
+    let batch_route = serde_json::from_slice::<Value>(&body)
+        .is_ok_and(|value| value.get("route").and_then(Value::as_str) == Some("batch"));
+    if let Err(response) = admission_of(
+        &api,
+        &client,
+        &headers,
+        path.as_str(),
+        "quote",
+        batch_route.then_some(b"batch".as_slice()),
+        &body,
+    )
+    .await
+    {
         return response;
     }
     let Ok(input) = wire::parse::<relay::QuoteRequest>(&body, 1024) else {
@@ -1084,22 +1101,12 @@ async fn quote(
     {
         return refuse(WireError::UnsupportedOperation);
     }
-    if batch
-        && input.timeout_seconds.is_some_and(|seconds| {
-            !relay::BATCH_WINDOWS.contains(&seconds) || seconds > api.config.batch.quote_seconds
-        })
-    {
+    if batch && input.timeout_seconds.is_some() {
         return fail(
             StatusCode::BAD_REQUEST,
-            "A batch quote lasts one of the windows /relay/info lists",
+            "A batch quote answers every window /relay/info lists: ask without timeoutSeconds",
         );
     }
-    let tier = match (batch, input.tier) {
-        (true, None) => relay::DEFAULT_BATCH_TIER,
-        (true, Some(tier)) if relay::BATCH_TIERS.contains(&tier) => tier,
-        (false, None) => relay::DEFAULT_BATCH_TIER,
-        _ => return fail(StatusCode::BAD_REQUEST, "Invalid batch tier"),
-    };
     if !batch
         && input
             .timeout_seconds
@@ -1113,53 +1120,73 @@ async fn quote(
     let Some(fee_key) = &api.fee_key else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "Quote unavailable");
     };
-    match market::issue_request(
-        &api.config,
-        &api.rpc,
-        &api.quote_key,
-        fee_key,
-        &input.operation,
-        input.fee_position,
-        input.new_root,
-        input.route,
-        tier,
-    )
-    .await
-    {
-        Ok(mut q) => {
-            let timed = if batch {
-                // A batch quote lasts its first window unless the client asks for another.
-                match input.timeout_seconds {
-                    Some(seconds) => q.set_batch_timeout(&api.config, seconds, &api.quote_key),
-                    None => Ok(()),
-                }
-            } else {
-                q.set_timeout(
-                    input.timeout_seconds.unwrap_or(DEFAULT_INTENT_SECONDS),
-                    &api.quote_key,
-                )
-            };
-            if timed.is_err() {
-                return fail(StatusCode::BAD_REQUEST, "Invalid intent timeout");
+    if batch {
+        // Every tier at every window in one answer, from one head and one gas price: the review
+        // shows them all at once, and the client submits the one picked.
+        return match api
+            .fee_grid
+            .batch(
+                &api.config,
+                &api.rpc,
+                &api.quote_key,
+                fee_key,
+                &input.operation,
+                input.fee_position,
+                input.new_root,
+            )
+            .await
+        {
+            Ok(quotes) => {
+                let fees = quotes
+                    .iter()
+                    .filter(|slot| slot.window == relay::BATCH_WINDOWS[0])
+                    .map(|slot| json!({"tier":slot.quote.tier,"fee":slot.quote.fee}))
+                    .collect::<Vec<_>>();
+                direct::log(
+                    "batch quotes issued",
+                    json!({"operation":input.operation,"feePosition":input.fee_position,"newRoot":input.new_root,"quotes":quotes.len(),"tiers":fees}),
+                );
+                Json(relay::BatchQuotes { quotes }).into_response()
             }
+            Err(error) => quote_refused(&error, &input),
+        };
+    }
+    match api
+        .fee_grid
+        .direct(
+            &api.config,
+            &api.rpc,
+            &api.quote_key,
+            fee_key,
+            &input.operation,
+            input.fee_position,
+            input.new_root,
+            input.timeout_seconds.unwrap_or(DEFAULT_INTENT_SECONDS),
+        )
+        .await
+    {
+        Ok(q) => {
             direct::log(
                 "quote issued",
                 json!({"operation":q.operation,"route":q.route,"feePosition":q.fee_position,"fee":q.fee,"usdc":q.network_cost.usdc_amount.as_ref().and_then(|s|s.parse::<U256>().ok()).and_then(|v|utils::format_units(v,6).ok()),"markupBps":q.network_cost.service_markup_bps}),
             );
             Json(q).into_response()
         }
-        Err(error) => {
-            if let Some(error) = error.downcast_ref::<WireError>() {
-                return refuse(*error);
-            }
-            let (reason, message) = quote_failure(&error);
-            direct::log(
-                "quote unavailable",
-                json!({"operation":input.operation,"feePosition":input.fee_position,"reason":reason}),
-            );
-            fail(StatusCode::UNPROCESSABLE_ENTITY, &message)
-        }
+        Err(error) => quote_refused(&error, &input),
     }
+}
+/// The answer to a quote request that could not be priced: a wire refusal as such, anything else
+/// as its client-facing reason (`quote_failure`).
+fn quote_refused(error: &anyhow::Error, input: &relay::QuoteRequest) -> Response {
+    if let Some(error) = error.downcast_ref::<WireError>() {
+        return refuse(*error);
+    }
+    let (reason, message) = quote_failure(error);
+    direct::log(
+        "quote unavailable",
+        json!({"operation":input.operation,"route":input.route,"feePosition":input.fee_position,"reason":reason}),
+    );
+    fail(StatusCode::UNPROCESSABLE_ENTITY, &message)
 }
 /// `GET /relay/batch`: the batch queue as the engine last reported it (`batch::queue`), or that
 /// the route is off. Public, from memory, cached for half a block.

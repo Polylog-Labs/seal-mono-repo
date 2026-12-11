@@ -136,32 +136,39 @@ async function relayer(page: Page) {
     }
     if (path === "/relay/quote") {
       const body = request.postDataJSON();
-      const batch = body.route === "batch";
-      const id = `${batch ? "b" : "d"}${state.quotes.length + 1}`.padEnd(
-        64,
-        "0",
-      );
-      state.quotes.push({
-        id,
-        route: batch ? "batch" : "direct",
-        ...(batch
-          ? { tier: body.tier, timeoutSeconds: body.timeoutSeconds }
-          : {}),
-      });
-      return route.fulfill({
-        json: {
+      const quote = (tier?: 4 | 8 | 16, window?: number) => {
+        const id = `${tier ? "b" : "d"}${state.quotes.length + 1}`.padEnd(
+          64,
+          "0",
+        );
+        state.quotes.push({
+          id,
+          route: tier ? "batch" : "direct",
+          ...(tier ? { tier, timeoutSeconds: window } : {}),
+        });
+        return {
           ...withdrawQuote.body,
           ...common,
           id,
           feePosition: body.feePosition,
-          fee: (batch ? TIER_FEE[body.tier] : DIRECT_FEE).toString(),
-          deadline: String(
-            Math.floor(Date.now() / 1000) + (batch ? body.timeoutSeconds : 600),
-          ),
-          ...(batch
-            ? { route: "batch", tier: body.tier, sizeClass: 196608 }
-            : {}),
-        },
+          fee: (tier ? TIER_FEE[tier] : DIRECT_FEE).toString(),
+          deadline: String(Math.floor(Date.now() / 1000) + (window ?? 600)),
+          ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+        };
+      };
+      // The batch route answers every tier at every wait at once.
+      return route.fulfill({
+        json:
+          body.route === "batch"
+            ? {
+                quotes: ([4, 8, 16] as const).flatMap((tier) =>
+                  [3600, 14400, 43200].map((window) => ({
+                    window,
+                    quote: quote(tier, window),
+                  })),
+                ),
+              }
+            : quote(),
       });
     }
     if (path === "/relay/submit") {
@@ -424,7 +431,7 @@ test("the review recommends a batch the queue will likely fill, at the tier and 
     /Likely included within about 40 min \(by \d{1,2}:\d{2} [AP]M at the latest\)\. Save about 85%\./,
   );
 
-  // A longer wait is quoted again, tier by tier.
+  // A longer wait shows each tier's fee from the same answer.
   await windows(page).getByText("4 h").click();
   await expect(tiers(page).locator('[data-tier="16"]')).toContainText(
     "0.04 USDC · saves 90%",

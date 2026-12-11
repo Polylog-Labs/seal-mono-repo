@@ -161,19 +161,35 @@ pub struct QuoteRequest {
     pub operation: String,
     /// The position the fee is paid in, as a `bytes32` (`uint160(token) | mode << 160`).
     pub fee_position: B256,
+    /// How long a direct quote lasts. Refused on the batch route, whose answer has every window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
     /// The action's notes are newer than every committed root: it proves against the pool's
     /// current root, which its transaction commits inline, and the fee prices that commit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new_root: bool,
-    /// `direct` when absent. `batch` is quoted only for `BATCH_OPERATIONS`.
+    /// `direct` when absent. `batch` is quoted only for `BATCH_OPERATIONS`, and answers
+    /// `BatchQuotes`: every tier at every wait window.
     #[serde(default, skip_serializing_if = "Route::is_direct")]
     pub route: Route,
-    /// The batch route's fee tier (`BATCH_TIERS`), `DEFAULT_BATCH_TIER` when absent; refused on
-    /// the direct route.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tier: Option<u8>,
+}
+
+/// One slot of the batch route's answer to `POST /relay/quote`: a quote of its tier
+/// (`Quote::tier`) whose deadline is `window` seconds (one of `BATCH_WINDOWS`) after it was
+/// issued.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BatchQuote {
+    pub window: u64,
+    pub quote: Quote,
+}
+
+/// The batch route's answer to `POST /relay/quote`: a quote for each of `BATCH_TIERS` at each
+/// wait window the relayer offers, tier by tier, windows ascending, each its own quote.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BatchQuotes {
+    pub quotes: Vec<BatchQuote>,
 }
 
 /// The fee note a quote asks for: output 2 of the paying transact proof (SPEC §2.1), a note of

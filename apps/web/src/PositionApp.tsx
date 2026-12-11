@@ -336,6 +336,7 @@ import {
 import {
   batchFollower,
   batchRelay,
+  batchRelays,
   batchRoute,
   createSealAccount,
   fundsRelay,
@@ -369,6 +370,8 @@ import { useRelayBatch } from "./relay-batch";
 
 /** How often Activity reads the relayer's queue again while a slot waits for its batch. */
 const BATCH_QUEUE_MS = 30_000;
+/** How long "Send to several" shows the fees of one batch answer before asking again. */
+const GROUP_QUOTES_MS = 30_000;
 import { BatchWaits } from "./components/BatchWaits";
 import {
   depositSponsorshipUnavailable,
@@ -5215,9 +5218,9 @@ export function PositionApp({
       : relay;
   /**
    * The relayer's batch route for a relayed spend, where the deployment and its relayer offer it,
-   * with its default slot quoted now (`batchRelay`: the relayer's default tier, the shortest
-   * wait). `newRoot`: the spend names the pool's current root, so the slot may wait an hour at
-   * most. Undefined otherwise, or if it fails.
+   * with every slot quoted now in one request (`batchRelays`), its default slot picked: the
+   * relayer's default tier, the shortest wait. `newRoot`: the spend names the pool's current root,
+   * so the slot may wait an hour at most. Undefined otherwise, or if it fails.
    */
   const batchGate = async (
     operation: "transfer" | "withdraw",
@@ -5234,41 +5237,46 @@ export function PositionApp({
       const route = await batchRoute(config, operation);
       const windows = route && slotWindows(route.windows, newRoot);
       if (!route || !windows?.length) return undefined;
-      const quoted = await batchRelay(
+      const slots = await batchRelays(
         config,
         operation,
         position,
         wallet.chainTime,
-        { newRoot, tier: route.defaultTier, window: windows[0], route },
+        { newRoot, route },
       );
-      return quoted && { ...quoted, route, operation, position, newRoot };
+      const quoted = slots?.slot(route.defaultTier, windows[0]);
+      return (
+        slots &&
+        quoted && { ...quoted, slots, route, operation, position, newRoot }
+      );
     } catch {
       return undefined;
     }
   };
   type BatchGate = NonNullable<Awaited<ReturnType<typeof batchGate>>>;
   /**
-   * `gate` for a spend of `shares` of its position: quoted again with the inline commit priced
-   * in, and its wait an hour at most, when the spend names the pool's current root
-   * (`commitsRoot`), as its direct quote is (`newRootRelay`).
+   * `gate` for a spend of `shares` of its position: every slot quoted again with the inline
+   * commit priced in, its default's wait an hour at most, when the spend names the pool's current
+   * root (`commitsRoot`), as its direct quote is (`newRootRelay`).
    */
   const gateFor = async (gate: BatchGate | undefined, shares: bigint) => {
     if (!gate || gate.newRoot || !wallet?.commitsRoot(gate.position, shares))
       return gate;
-    const relay = await gate.relay.requote?.(true).catch(() => undefined);
-    return (
-      relay && {
-        ...gate,
-        relay,
-        window: FRESH_ROOT_BATCH_WINDOW,
-        newRoot: true,
-      }
-    );
+    const slots = await batchRelays(
+      config,
+      gate.operation,
+      gate.position,
+      wallet.chainTime,
+      { newRoot: true, route: gate.route },
+    ).catch(() => undefined);
+    const quoted = slots?.slot(gate.tier, FRESH_ROOT_BATCH_WINDOW);
+    return slots && quoted && { ...gate, ...quoted, slots, newRoot: true };
   };
   /**
    * The review's "When it settles" (`SettlementOffer`) for a relayed spend, from its batch route
-   * (`gate`): each slot quoted as it is shown, `slot` saying what it changes in the review, its
-   * fee set against the direct one's `units`. Undefined when the default slot saves nothing.
+   * (`gate`): each slot from the gate's one batch answer, `slot` saying what it changes in the
+   * review, its fee set against the direct one's `units`. Undefined when the default slot saves
+   * nothing.
    * `chosen` is the slot picked, with its relay and what `slot` made of it, when one is.
    */
   const batchOffer = async <T,>({
@@ -5321,14 +5329,9 @@ export function PositionApp({
       until: batchUntil,
       quote: quoteBook(async (tier, window) => {
         if (tier === gate.tier && window === gate.window) return first;
-        const quoted = await batchRelay(
-          config,
-          gate.operation,
-          gate.position,
-          wallet.chainTime,
-          { newRoot: gate.newRoot, tier, window, route: gate.route },
-        );
-        if (!quoted) throw new Error("The relayer no longer batches this.");
+        const quoted = gate.slots.slot(tier, window);
+        if (!quoted)
+          throw new Error("The relayer doesn’t offer this batch tier or wait.");
         return view(quoted.relay, tier, window);
       }),
       onChange: (shown) => {
@@ -5376,6 +5379,13 @@ export function PositionApp({
   };
   /** The batch route for payments, where it is offered: what "Send to several" sends on. */
   const [groupRoute, setGroupRoute] = useState<BatchRoute>();
+  /**
+   * "Send to several"'s batch answers (`batchRelays`) by position and root, each read for
+   * `GROUP_QUOTES_MS`: one answer prices every tier and wait the panel shows. A send quotes again.
+   */
+  const groupQuotes = useRef(
+    new Map<string, { at: number; slots: ReturnType<typeof batchRelays> }>(),
+  );
   useEffect(() => {
     if (!session || !relaySpends || !batchRouteOffered(config)) {
       setGroupRoute(undefined);
@@ -5459,19 +5469,32 @@ export function PositionApp({
             ?.shares ?? 0n,
         ),
       quote: async (tier, window, fresh) => {
-        const quoted = await batchRelay(
-          config,
-          "transfer",
-          pos,
-          wallet.chainTime,
-          {
-            newRoot: fresh,
-            tier,
-            window: fresh ? FRESH_ROOT_BATCH_WINDOW : window,
-            route: groupRoute,
-          },
+        const key = `${pos}:${fresh}`;
+        let held = groupQuotes.current.get(key);
+        if (!held || Date.now() - held.at > GROUP_QUOTES_MS) {
+          const asked = {
+            at: Date.now(),
+            slots: batchRelays(config, "transfer", pos, wallet.chainTime, {
+              newRoot: fresh,
+              route: groupRoute,
+            }),
+          };
+          // A failed answer is asked again next time.
+          asked.slots.catch(() => {
+            if (groupQuotes.current.get(key) === asked)
+              groupQuotes.current.delete(key);
+          });
+          groupQuotes.current.set(key, asked);
+          held = asked;
+        }
+        const slots = await held.slots;
+        if (!slots) throw new Error("The relayer no longer batches this.");
+        const quoted = slots.slot(
+          tier,
+          fresh ? FRESH_ROOT_BATCH_WINDOW : window,
         );
-        if (!quoted) throw new Error("The relayer no longer batches this.");
+        if (!quoted)
+          throw new Error("The relayer doesn’t offer this batch tier or wait.");
         return feeOf(quoted.relay.fee?.shares ?? 0n);
       },
       send: async (row, slot, tier, window) => {

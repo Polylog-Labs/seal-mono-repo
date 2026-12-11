@@ -105,7 +105,7 @@ async function pickGroupBatch(page: Page) {
     name: "Cheaper if you can wait",
   });
   const group = tiers.locator('[data-tier="4"]');
-  // Each tier's fee comes from its own quote; Group saves a little over sending now.
+  // Every tier's fee comes from one batch answer; Group saves a little over sending now.
   await expect(group).toContainText(/saves \d+%/, { timeout: 60_000 });
   await expect(tiers.locator('[data-tier="16"]')).toContainText("Cheapest");
   await group.getByRole("radio").check();

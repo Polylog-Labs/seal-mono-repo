@@ -16,6 +16,7 @@ deployment's `sealPool` section. Its wire contract is
 | ------------------- | ------ |
 | Relayed actions     | `withdraw`, `transfer` and `consolidate` (`/relay/quote`, `/relay/submit`, `/relay/status/{id}`). A submission is one sealed frame of 96 KiB (one transact) or 192 KiB (a consolidation and the transact that pays its fee). The service checks each STARK proof natively, binds its context (`relayer`, `fee`, `expiry`, `actionHash = 0`) and scope to the quote, simulates it and sends it. Every direct transaction carries one proof: no `multicall`. A consolidation's transact goes first, the consolidation once that is mined. Transfers and withdrawals may also take the [batch route](#batch-route). |
 | Fee notes           | A `transfer` or `consolidate` pays the relayer in output 2: the service checks `cmOut[2] = noteCommitment(feePosition, fee, pre)` against the quote's fee note, itself, never by `eth_call`. `pre` is a fresh precommitment of `SEAL_FEE_SPEND_KEY` (8 KoalaBear elements) for each quote. Each fee note the pool records is kept in the fee ledger beside the journal; `seal-intent-service export-fees PATH` writes them for `seal --raw-keys payment import --role fee`. A `withdraw` pays its fee publicly, out of `publicOut`. |
+| Fees                | Kept hot (`src/domain/fee_grid.rs`): at every new block a background task reads the head, its next base fee and tip, and the gas price fees are quoted at (Ethereum mainnet's on a Sepolia test-subsidy relayer), and makes again every price asked in the last 10 minutes (an operation, fee position, `newRoot`, route and tier). A quote request reads no gas price; for a price already made it calls nothing and only issues its own quote of it: a fresh id and fee note, its deadline, its signature. A price is at most one block old, as `networkCost.blockNumber` says; when the background read fails, a request reads a snapshot older than 30 s again itself. |
 | Submitter           | Signed transactions go to the public mempool through `SEAL_RPC_URL`. A transaction over `submitter.bundleAboveBytes` (default 131,072, the 128 KiB Geth and Reth pools keep) goes as a bundle (`eth_sendBundle`) to each URL in `submitter.builders`, for `bundleBlocks` blocks; with no builders it goes to the mempool too. One proof per transaction keeps every relayed transaction under the limit today, so no builder is configured by default. |
 | Roots               | A proof names the newest committed root when it holds its notes, else the pool's current root, which its transaction commits inline; that quote is asked with `newRoot` and its one fee prices the commit's gas. No keeper, no timer; the only root transactions of the relayer's own commit a batch slot's `newRoot` root. A root neither committed nor current is refused as `simulation_failed` / `UnknownRoot`, and the client proves again. |
 | Memo store          | Keeps each action's 1,502-byte memo by its `memoHash` (`GET`/`PUT /memos/{memoHash}`, `GET /memos/feed`), served to anyone. A memo the service carried in a submission is kept once its transaction is mined; an uploaded one once a mined event binds its hash, provisionally before that. |
@@ -243,9 +244,13 @@ pending batch transaction never holds up a direct send. The executor keeps it fu
 six times a batch's worst-case cost whenever it holds less than one (at most once a minute).
 
 - **Quote.** `POST /relay/quote` with `"route":"batch"` for `transfer` or `withdraw` (any other
-  operation is `unsupported_operation`), and optionally `"tier"`: 4, 8 or 16, the batch size the
-  slot pays its share of (default 8; any other value, or a tier on the direct route, is 400
-  `Invalid batch tier`). The fee is the slot's share of a batch of its tier,
+  operation is `unsupported_operation`) answers every slot at once:
+  `{"quotes":[{"window":3600,"quote":{…}},…]}`, a quote for each tier (4, 8 and 16, the batch
+  size the slot pays its share of) at each wait window `/relay/info` lists (3600, 14400 and
+  43200: 1 h, 4 h and 12 h, within `batch.quoteSeconds`), tier by tier, windows ascending. Each
+  is a quote of its own, with its own id and fee note, so each serves one submission; the
+  client submits the one picked. The request names no `tier` or `timeoutSeconds`: one that does
+  is 400. The fee is the slot's share of a batch of its tier,
   `ceil(cost(tier) / tier)`, so tier 16 is the cheapest and tier 4 the most likely to settle
   soon, plus its own payout's gas (200,000 for an ERC-20 withdrawal, 300,000
   more out of Aave) and its fee note's claim share, with `batch.marginBps` on top and no profit
@@ -254,10 +259,10 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   the four-transaction route: the measured `batch` row (`config/measured-gas.json`) less
   `279,208` per row, with the 15% measured-gas allowance (without a measurement `15,960,000`),
   plus `279,208 · n` and one `commitRoot` allowance. `newRoot` adds the root commit as on the
-  direct route. The quote carries `"route":"batch"`, its `"tier"` (signed with the rest) and
+  direct route. Each quote carries `"route":"batch"`, its `"tier"` (signed with the rest) and
   `"sizeClass":196608`, `networkCost.pricing` is `batch-share-plus-margin`, and its deadline is
-  the first wait window away. `timeoutSeconds` picks another: 3600, 14400 or 43200 (1 h, 4 h,
-  12 h), within `batch.quoteSeconds`; anything else is 400. A Sepolia relayer in `test-subsidy`
+  its window away. The request costs admission work as any quote does; its cooldown is kept
+  apart from the direct quote's, so a review asks both at once. A Sepolia relayer in `test-subsidy`
   prices batch slots, as it does direct sends, at Ethereum mainnet's gas
   (`transport::reference_gas`), and judges a batch's cover at that price too, so a queue there
   behaves as one on mainnet would; it signs at Sepolia's own fee caps.

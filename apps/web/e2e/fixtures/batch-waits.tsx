@@ -15,7 +15,7 @@ import { BatchWaits } from "../../src/components/BatchWaits";
 import { AccountNotification } from "../../src/components/AccountNotification";
 import {
   batchFollower,
-  batchRelay,
+  batchRelays,
   batchRoute,
   fundsRelay,
 } from "../../src/seal-wallet";
@@ -46,7 +46,7 @@ import "../../src/position-app.css";
 
 /**
  * A withdrawal of 25 USDC reviewed with the batch route beside its own transaction, queued in a
- * batch and followed in Activity, through the app's own quotes (`fundsRelay`, `batchRelay`),
+ * batch and followed in Activity, through the app's own quotes (`fundsRelay`, `batchRelays`),
  * review (`ActionReview`, `SettlementPicker`, the queue it reads at `GET /relay/batch`), follower (`useBatchWaits`, `batchFollower`) and
  * list (`BatchWaits`). The relayer is whatever the test routes `https://intent.sealpool.app` to.
  * The wallet is a stand-in that keeps its in-flight records in localStorage, as an account keeps
@@ -194,6 +194,9 @@ function Fixture() {
     ];
     let relay = direct;
     const slots = new Map<string, PositionActionRelay>();
+    // Every slot from one relayer answer, as the app's review reads them.
+    const answer =
+      route && batchRelays(config, "withdraw", usdc.id, now(), { route });
     const settlement: SettlementOffer | undefined = route && {
       direct: { fee: usd(directFee), review: { terms: directTerms } },
       tiers: route.tiers,
@@ -202,11 +205,7 @@ function Fixture() {
       relayer: config,
       until,
       quote: quoteBook(async (tier: BatchTier, window: BatchWindow) => {
-        const slot = await batchRelay(config, "withdraw", usdc.id, now(), {
-          tier,
-          window,
-          route,
-        });
+        const slot = (await answer)?.slot(tier, window);
         if (!slot) throw new Error("No batch route");
         const fee = slot.relay.publicFee ?? 0n;
         slots.set(`${tier}:${window}`, slot.relay);

@@ -531,7 +531,6 @@ fn fixtures() -> BTreeMap<String, Value> {
             timeout_seconds: Some(TIMEOUT),
             new_root: quote.new_root,
             route: quote.route,
-            tier: quote.tier,
         };
         out.insert(
             format!("quote-{name}"),

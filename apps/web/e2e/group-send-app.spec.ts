@@ -44,7 +44,8 @@ const to = (seed: number) =>
   });
 
 async function relayer(page: Page) {
-  const quotes: { tier?: number; timeoutSeconds?: number }[] = [];
+  /** Each batch quote request: one answer holds every tier and wait. */
+  const quotes: { newRoot: boolean }[] = [];
   const common = {
     chainId: String(mock.chainId),
     pool: mock.pool,
@@ -71,21 +72,31 @@ async function relayer(page: Page) {
       return route.fulfill({ json: { enabled: false, reason: "off" } });
     if (path !== "/relay/quote") return route.fulfill({ status: 404 });
     const body = route.request().postDataJSON();
-    const batch = body.route === "batch";
-    if (batch)
-      quotes.push({ tier: body.tier, timeoutSeconds: body.timeoutSeconds });
+    let ids = 0;
+    const quote = (tier?: 4 | 8 | 16, window?: number) => ({
+      ...transferQuote.body,
+      ...common,
+      id: `${quotes.length}${(++ids).toString(16).padStart(2, "0")}`.padStart(
+        64,
+        "0",
+      ),
+      feePosition: body.feePosition,
+      newRoot: Boolean(body.newRoot),
+      fee: tier ? TIER_FEE[tier] : "400000",
+      deadline: String(now() + (window ?? 120)),
+      ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+    });
+    if (body.route !== "batch") return route.fulfill({ json: quote() });
+    // The batch route answers every tier at every wait at once.
+    quotes.push({ newRoot: Boolean(body.newRoot) });
     return route.fulfill({
       json: {
-        ...transferQuote.body,
-        ...common,
-        id: `${quotes.length}`.padStart(64, "0"),
-        feePosition: body.feePosition,
-        newRoot: Boolean(body.newRoot),
-        fee: batch ? TIER_FEE[body.tier] : "400000",
-        deadline: String(now() + (batch ? body.timeoutSeconds : 120)),
-        ...(batch
-          ? { route: "batch", tier: body.tier, sizeClass: 196608 }
-          : {}),
+        quotes: ([4, 8, 16] as const).flatMap((tier) =>
+          [3600, 14400, 43200].map((window) => ({
+            window,
+            quote: quote(tier, window),
+          })),
+        ),
       },
     });
   });
@@ -162,7 +173,8 @@ test("the Transfers card sends to several in one batch, each payment with its ow
   await expect(
     review.getByRole("button", { name: "Send 1 in a batch" }),
   ).toBeEnabled();
-  expect(quotes.every((q) => q.timeoutSeconds === 3600)).toBe(true);
+  // Every tier's fee from one batch answer.
+  expect(quotes).toEqual([{ newRoot: false }]);
   await review.getByRole("button", { name: "Edit payments" }).click();
   await expect(group).toBeVisible();
   await card.getByRole("button", { name: "Send to one recipient" }).click();

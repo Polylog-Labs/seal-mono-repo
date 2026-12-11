@@ -54,9 +54,12 @@ import {
   type TransactionReceipt,
 } from "ethers";
 import {
+  DEFAULT_BATCH_TIER,
+  DEFAULT_BATCH_WINDOW,
   MEMO_BYTES,
   PositionWallet,
   SEAL_POOL,
+  batchQuote,
   decodePoolLog,
   memoryHistoryStore,
   nodeProve,
@@ -522,10 +525,13 @@ try {
   const batchSigner = getAddress((batchInfo as any).signer);
   assert.notEqual(batchSigner, executor);
   // A batch quote discloses its price, its claim share and its slot's share of a batch of its
-  // tier (8 unless asked).
-  const probeQuote = (await client.quote("transfer", ETH, {
-    route: "batch",
-  })) as any;
+  // tier: one answer holds every tier at every wait.
+  const probeQuote = batchQuote(
+    await client.batchQuotes("transfer", ETH),
+    DEFAULT_BATCH_TIER,
+    DEFAULT_BATCH_WINDOW,
+  ) as any;
+  assert.ok(probeQuote, "the default slot is quoted");
   const probe = probeQuote.networkCost;
   const tier = BigInt(probeQuote.tier);
   const price = BigInt(probe.gasPriceWei);
@@ -575,10 +581,12 @@ try {
     position: string,
     { newRoot = false }: { newRoot?: boolean } = {},
   ): Promise<PositionActionRelay> => {
-    const quote = await client.quote(operation, position, {
-      newRoot,
-      route: "batch",
-    });
+    const quote = batchQuote(
+      await client.batchQuotes(operation, position, { newRoot }),
+      DEFAULT_BATCH_TIER,
+      DEFAULT_BATCH_WINDOW,
+    );
+    assert.ok(quote, "the default slot is quoted");
     // A fee note is the fee's shares, one more for rounding; a public fee is the fee itself.
     assert.ok(
       BigInt(quote.fee) - testFee <= (quote.feeNote ? 1n : 0n) &&

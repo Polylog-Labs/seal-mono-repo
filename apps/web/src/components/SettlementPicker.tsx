@@ -29,9 +29,10 @@ export interface SettlementShown {
  * "When it settles", on the review of a batchable action (`SettlementOffer`): Send now, its own
  * transaction, or Batched, a slot in the relayer's queue. Batched picks how long it may wait
  * (1 h, 4 h or 12 h; only 1 h over the pool's current root) and its fee tier under "Cheaper if
- * you can wait" (Standard, Saver, Group), each tier's fee from its own quote at that wait. The
- * relayer's queue is read every 12 s while the review is open, and the way it recommends
- * (`batchAdvice`) is said, and picked until the person picks one themselves.
+ * you can wait" (Standard, Saver, Group), each tier's fee from its own quote at that wait, all
+ * in the relayer's one batch answer. The relayer's queue is read every 12 s while the review is
+ * open, and the way it recommends (`batchAdvice`) is said, and picked until the person picks one
+ * themselves.
  */
 export function SettlementPicker({
   offer,
@@ -67,20 +68,20 @@ export function SettlementPicker({
     setQuotes({});
   }, [offer, windows]);
 
-  // Each tier quoted at the wait picked, one after another (the relayer spaces quotes out).
+  // Each tier at the wait picked, all at once: the relayer quotes every slot in one answer.
   useEffect(() => {
     let alive = true;
-    void (async () => {
-      for (const at of tiers) {
-        if (!alive) return;
-        const quoted: Quoted = await offer
-          .quote(at, window)
-          .then((view) => ({ view }))
-          .catch(() => ({ failed: true as const }));
-        if (!alive) return;
-        setQuotes((all) => ({ ...all, [key(at, window)]: quoted }));
-      }
-    })();
+    for (const at of tiers)
+      void offer
+        .quote(at, window)
+        .then(
+          (view): Quoted => ({ view }),
+          (): Quoted => ({ failed: true }),
+        )
+        .then((quoted) => {
+          if (alive)
+            setQuotes((all) => ({ ...all, [key(at, window)]: quoted }));
+        });
     return () => {
       alive = false;
     };

@@ -278,6 +278,12 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
         json!({"executor":config.executor,"chainId":config.chain_id,"policy":config.mode,"bind":bind.to_string(),"runtime":"rust","subsidizeTestnetGas":config.subsidize_testnet_gas}),
     );
     let api = Arc::new(api);
+    // Fees priced once a block, so a quote request only signs (`domain::fee_grid`).
+    tokio::spawn(crate::domain::fee_grid::run(
+        api.fee_grid.clone(),
+        api.config.clone(),
+        api.rpc.clone(),
+    ));
     super::book::verify(&api).await?;
     let book = tokio::spawn(super::book::run(api.clone()));
     let archive = tokio::spawn(super::archive::run(api.clone()));

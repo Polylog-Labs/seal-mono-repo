@@ -2,12 +2,9 @@
 
 use super::super::{
     config::{Config, uint},
-    transport::rpc::{Rpc, now},
+    transport::rpc::{Head, Rpc, now},
 };
-use super::{
-    quote::{Quote, muldiv},
-    stark::FeeKey,
-};
+use super::quote::muldiv;
 use alloy::primitives::{B256, U256};
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, redirect::Policy};
@@ -230,21 +227,16 @@ fn reference_revenue(
     )?;
     muldiv(usd, U256::from(10).pow(U256::from(18)), *native, false)
 }
-/// Issues a quote for a client request (`Quote::issue_priced`): an operation of the wire
-/// contract, with its fee in `fee_position`. Profitable relayers value the fee with the chain's
-/// feeds and show it in USDC; Sepolia test subsidies with public reference prices.
-#[allow(clippy::too_many_arguments)]
-pub async fn issue_request(
+/// `issue` with the conversion a fee in `fee_position` is valued at: profitable relayers value
+/// it with the chain's feeds at `head` and show it in USDC; Sepolia test subsidies with public
+/// reference prices; other test modes charge their configured test fee.
+pub async fn valued<T>(
     config: &Config,
     rpc: &Rpc,
-    key: &[u8],
-    fee_key: &FeeKey,
-    operation: &str,
+    head: &Head,
     fee_position: B256,
-    new_root: bool,
-    route: super::relay::Route,
-    tier: u8,
-) -> Result<Quote> {
+    issue: impl AsyncFnOnce(Option<Conversion>) -> Result<T>,
+) -> Result<T> {
     let token = config
         .positions
         .iter()
@@ -264,67 +256,32 @@ pub async fn issue_request(
         let conversion = testnet_conversion(symbol)
             .await
             .context("reference prices unavailable")?;
-        return Quote::issue_priced(
-            config,
-            rpc,
-            key,
-            fee_key,
-            operation,
-            fee_position,
-            Some(conversion),
-            new_root,
-            route,
-            tier,
-        )
-        .await
-        .context("network cost unavailable");
+        return issue(Some(conversion))
+            .await
+            .context("network cost unavailable");
     }
     if config.mode == "profitable" {
         // Live networks keep their validated on-chain feeds. USDC is explicit in the asset configuration.
         let usdc = config
             .quote_usdc()
             .ok_or_else(|| anyhow::anyhow!("USDC valuation required"))?;
-        let head = rpc.head(config).await?;
-        let native = rpc.price(&config.native_usd, &head).await?;
+        let native = rpc.price(&config.native_usd, head).await?;
         let token = if asset.native_wrapped || token.is_zero() {
             native
         } else {
-            rpc.price(&asset.usd, &head).await?
+            rpc.price(&asset.usd, head).await?
         };
-        let usdc = rpc.price(&usdc.usd, &head).await?;
-        return Quote::issue_priced(
-            config,
-            rpc,
-            key,
-            fee_key,
-            operation,
-            fee_position,
-            Some(Conversion {
-                native_usd: native,
-                token_usd: token,
-                usdc_usd: usdc,
-                updated: head.timestamp,
-                source: "onchain-feeds".into(),
-            }),
-            new_root,
-            route,
-            tier,
-        )
+        let usdc = rpc.price(&usdc.usd, head).await?;
+        return issue(Some(Conversion {
+            native_usd: native,
+            token_usd: token,
+            usdc_usd: usdc,
+            updated: head.timestamp,
+            source: "onchain-feeds".into(),
+        }))
         .await;
     }
-    Quote::issue_priced(
-        config,
-        rpc,
-        key,
-        fee_key,
-        operation,
-        fee_position,
-        None,
-        new_root,
-        route,
-        tier,
-    )
-    .await
+    issue(None).await
 }
 pub fn convert(wei: U256, conversion: &Conversion, decimals: u8) -> Result<(U256, U256)> {
     ensure!(

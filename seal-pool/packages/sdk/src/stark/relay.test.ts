@@ -6,6 +6,7 @@ import {
   FINAL_BATCH_SLOT_STATES,
   RETRY_AFTER_LIMIT_SECONDS,
   RelayerError,
+  batchQuote,
   isFinalBatchSlot,
   readRelayBatchInfo,
   relayBatches,
@@ -350,140 +351,115 @@ describe("a relay client on the batch route", () => {
       pool: POOL,
       fetch: request,
     });
-  const batchQuote = (route?: "batch", tier: number | null = 8) => ({
+  const slotQuote = (route?: "batch", tier: number | null = 8) => ({
     ...quoteOf(false),
     deadline: "1800003000",
     sizeClass: 196608,
     ...(route ? { route } : {}),
     ...(route && tier !== null ? { tier } : {}),
   });
+  /** The relayer's batch answer: every tier at every wait, each its own quote. */
+  const grid = (newRoot = false) => ({
+    quotes: [4, 8, 16].flatMap((tier, t) =>
+      [3600, 14400, 43200].map((window, w) => ({
+        window,
+        quote: {
+          ...slotQuote("batch", tier),
+          id: `${t}${w}`.padEnd(64, "0"),
+          fee: String(1000 * (16 / tier) + (newRoot ? 1 : 0)),
+          deadline: String(1_800_000_000 + window),
+          newRoot,
+        },
+      })),
+    ),
+  });
 
-  it("asks with route batch, the default tier and wait, and requotes on the same route", async () => {
+  it("asks once for every slot, naming no tier or wait, and requotes the same tier on the same route", async () => {
     const { request, calls } = scripted([
-      () => ok(batchQuote("batch")),
-      () => ok({ ...batchQuote("batch"), newRoot: true }),
+      () => ok(grid()),
+      () => ok(grid(true)),
     ]);
     const relayer = client(request);
-    const relay = relayer.relay(
-      await relayer.quote("transfer", FEE_POSITION, { route: "batch" }),
-    );
-    expect(relay).toMatchObject({
-      route: "batch",
-      tier: 8,
-      timeoutSeconds: 3600,
-      quoteId: "ab".repeat(32),
-      deadline: 1_800_003_000n,
-    });
-    const body = JSON.parse(String(calls[0].init?.body));
-    expect(body).toEqual({
+    const quotes = await relayer.batchQuotes("transfer", FEE_POSITION);
+    expect(quotes).toHaveLength(9);
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
       operation: "transfer",
       feePosition: FEE_POSITION,
       route: "batch",
-      tier: 8,
-      timeoutSeconds: 3600,
     });
-    await relay.requote!(true);
-    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+    const quote = batchQuote(quotes, 16, 43200)!;
+    expect(quote).toMatchObject({ tier: 16, fee: "1000" });
+    expect(batchQuote(quotes, 4, 3600)).toMatchObject({ tier: 4, fee: "4000" });
+    const relay = relayer.relay(quote, { timeoutSeconds: 43200 });
+    expect(relay).toMatchObject({
       route: "batch",
-      tier: 8,
-      timeoutSeconds: 3600,
-      newRoot: true,
-    });
-  });
-
-  it("asks for the tier and wait chosen, keeps them on a requote, and waits an hour at most over the current root", async () => {
-    const { request, calls } = scripted([
-      () => ok(batchQuote("batch", 16)),
-      () => ok({ ...batchQuote("batch", 16), newRoot: true }),
-    ]);
-    const relayer = client(request);
-    const relay = relayer.relay(
-      await relayer.quote("transfer", FEE_POSITION, {
-        route: "batch",
-        tier: 16,
-        timeoutSeconds: 43200,
-      }),
-      { timeoutSeconds: 43200 },
-    );
-    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
       tier: 16,
       timeoutSeconds: 43200,
+      quoteId: quote.id,
+      deadline: 1_800_043_200n,
     });
-    expect(relay).toMatchObject({ tier: 16, timeoutSeconds: 43200 });
+    // Over the current root, the same tier for an hour at most.
     const again = await relay.requote!(true);
-    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      operation: "transfer",
+      feePosition: FEE_POSITION,
       route: "batch",
+      newRoot: true,
+    });
+    expect(again).toMatchObject({
       tier: 16,
       timeoutSeconds: 3600,
       newRoot: true,
+      deadline: 1_800_003_600n,
+      fee: { shares: 1001n },
     });
-    expect(again.timeoutSeconds).toBe(3600);
+    expect(calls).toHaveLength(2);
   });
 
-  it("refuses a batch quote for another tier, and a tier or wait it doesn't offer", async () => {
-    for (const answer of [batchQuote("batch", 4), batchQuote("batch", null)]) {
+  it("refuses an answer with a slot for another action, a tier or wait it doesn't offer, or one slot twice", async () => {
+    const good = grid().quotes;
+    const answers = [
+      {},
+      { quotes: [] },
+      slotQuote("batch"),
+      { quotes: [...good, good[0]] },
+      { quotes: [{ ...good[0], window: 600 }] },
+      { quotes: [{ ...good[0], quote: slotQuote("batch", 2) }] },
+      { quotes: [{ ...good[0], quote: slotQuote("batch", null) }] },
+      { quotes: [{ ...good[0], quote: slotQuote() }] },
+      {
+        quotes: [{ ...good[0], quote: { ...good[0].quote, sizeClass: 98304 } }],
+      },
+      { quotes: [{ ...good[0], quote: { ...good[0].quote, newRoot: true } }] },
+    ];
+    for (const answer of answers) {
       const { request } = scripted([() => ok(answer)]);
       await expect(
-        client(request).quote("transfer", FEE_POSITION, {
-          route: "batch",
-          tier: 8,
-        }),
-      ).rejects.toThrow("The relayer quoted another action");
+        client(request).batchQuotes("transfer", FEE_POSITION),
+      ).rejects.toThrow(/The relayer quoted (another action|no batch slot)/);
     }
-    const { request: direct } = scripted([
-      () => ok({ ...quoteOf(false), tier: 8 }),
-    ]);
-    await expect(
-      client(direct).quote("transfer", FEE_POSITION),
-    ).rejects.toThrow("The relayer quoted another action");
     const { request, calls } = scripted([]);
     await expect(
-      client(request).quote("transfer", FEE_POSITION, {
-        route: "batch",
-        tier: 2 as never,
-      }),
-    ).rejects.toThrow("Ask for a batch tier of 4, 8 or 16");
-    await expect(
-      client(request).quote("transfer", FEE_POSITION, {
-        route: "batch",
-        timeoutSeconds: 600 as never,
-      }),
-    ).rejects.toThrow("a wait of 1, 4 or 12 hours");
-    await expect(
-      client(request).quote("transfer", FEE_POSITION, { tier: 8 }),
-    ).rejects.toThrow("Only a batch quote has a tier and a wait");
+      client(request).batchQuotes("consolidate", FEE_POSITION),
+    ).rejects.toThrow("The relayer does not batch consolidate");
     expect(calls).toHaveLength(0);
   });
 
-  it("never sends a route for a direct quote", async () => {
+  it("never sends a route for a direct quote, and refuses a batch quote there", async () => {
     const { request, calls } = scripted([() => ok(quoteOf(false))]);
     const relay = client(request).relay(
       await client(request).quote("transfer", FEE_POSITION),
     );
     expect(relay.route).toBe("direct");
-    expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty("route");
-  });
-
-  it("refuses a quote on another route or size class, and unbatched operations", async () => {
-    const answers = [
-      batchQuote(),
-      { ...batchQuote("batch"), sizeClass: 98304 },
-    ];
-    for (const answer of answers) {
-      const { request } = scripted([() => ok(answer)]);
+    const body = JSON.parse(String(calls[0].init?.body));
+    expect(body).not.toHaveProperty("route");
+    expect(body).not.toHaveProperty("tier");
+    for (const answer of [slotQuote("batch"), { ...quoteOf(false), tier: 8 }]) {
+      const { request: direct } = scripted([() => ok(answer)]);
       await expect(
-        client(request).quote("transfer", FEE_POSITION, { route: "batch" }),
+        client(direct).quote("transfer", FEE_POSITION),
       ).rejects.toThrow("The relayer quoted another action");
     }
-    const { request: direct } = scripted([() => ok(batchQuote("batch"))]);
-    await expect(
-      client(direct).quote("transfer", FEE_POSITION),
-    ).rejects.toThrow("The relayer quoted another action");
-    const { request, calls } = scripted([]);
-    await expect(
-      client(request).quote("consolidate", FEE_POSITION, { route: "batch" }),
-    ).rejects.toThrow("The relayer does not batch consolidate");
-    expect(calls).toHaveLength(0);
   });
 
   it("reads the batch capability from /relay/info", async () => {

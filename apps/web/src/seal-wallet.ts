@@ -14,6 +14,7 @@
 import {
   PoolHistory,
   PositionWallet,
+  batchQuote,
   relayBatches,
   relayClient,
   type MemoStore,
@@ -273,10 +274,80 @@ const batchClient = (config: Config) =>
     pool: config.sealPool!.pool,
   });
 
+/** A batch slot quoted for an action: its relay, fee tier and wait. */
+export interface BatchSlotRelay {
+  relay: PositionActionRelay;
+  tier: BatchTier;
+  window: BatchWindow;
+}
+
 /**
- * The relayer's batch quote for an action at fee `tier`, waiting at most `window` seconds, beside
- * its direct one (`fundsRelay`): only where the relayer batches it (`batchRoute`), else undefined.
- * The quote must be the relayer's, for that tier, ending within the wait asked.
+ * The relayer's batch slots for an action, beside its direct quote (`fundsRelay`), from one
+ * request: a quote for every fee tier at every wait the relayer offers (`batchQuotes`), each
+ * checked to be the relayer's, for its tier, ending within its wait. `slot` is the one of a tier
+ * and wait, or undefined where the relayer (or `batchRoute`) offers none. Only where the relayer
+ * batches the action (`batchRoute`), else undefined.
+ */
+export async function batchRelays(
+  config: Config,
+  operation: "transfer" | "withdraw",
+  position: string,
+  chainTime: bigint,
+  {
+    newRoot = false,
+    route: known,
+  }: {
+    newRoot?: boolean;
+    /** The route as `batchRoute` read it just now, so it isn't read again. */
+    route?: BatchRoute;
+  } = {},
+): Promise<
+  | {
+      route: BatchRoute;
+      slot(tier: BatchTier, window: BatchWindow): BatchSlotRelay | undefined;
+    }
+  | undefined
+> {
+  const route = known ?? (await batchRoute(config, operation));
+  if (!route) return undefined;
+  const client = batchClient(config);
+  const [info, quotes] = await Promise.all([
+    client.info(),
+    client.batchQuotes(operation, position, { newRoot }),
+  ]);
+  for (const { window, quote } of quotes)
+    if (
+      quote.route !== "batch" ||
+      quote.transport !== "private-queue" ||
+      quote.submissionKey !== info.submissionKey ||
+      quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
+      BigInt(quote.fee) < 0n ||
+      BigInt(quote.deadline) <= chainTime ||
+      BigInt(quote.deadline) > chainTime + BigInt(window) + 360n
+    )
+      throw new Error("The relayer returned an invalid or expired fee quote.");
+  const made = new Map<string, BatchSlotRelay>();
+  return {
+    route,
+    slot(tier, window) {
+      if (!route.tiers.includes(tier) || !route.windows.includes(window))
+        return undefined;
+      const key = `${tier}:${window}`;
+      let slot = made.get(key);
+      const quote = slot ? undefined : batchQuote(quotes, tier, window);
+      if (quote) {
+        slot = { relay: reviewedRelay(client, quote, window), tier, window };
+        made.set(key, slot);
+      }
+      return slot;
+    },
+  };
+}
+
+/**
+ * The relayer's batch slot for an action at fee `tier`, waiting at most `window` seconds
+ * (`batchRelays`): only where the relayer batches it, else undefined. Throws where the relayer
+ * doesn't offer that tier or wait.
  */
 export async function batchRelay(
   config: Config,
@@ -287,7 +358,7 @@ export async function batchRelay(
     newRoot = false,
     tier,
     window,
-    route: known,
+    route,
   }: {
     newRoot?: boolean;
     tier?: BatchTier;
@@ -295,40 +366,19 @@ export async function batchRelay(
     /** The route as `batchRoute` read it just now, so it isn't read again. */
     route?: BatchRoute;
   } = {},
-): Promise<
-  | { relay: PositionActionRelay; tier: BatchTier; window: BatchWindow }
-  | undefined
-> {
-  const route = known ?? (await batchRoute(config, operation));
-  if (!route) return undefined;
-  const slotTier = tier ?? route.defaultTier;
-  const wait = window ?? route.windows[0];
-  if (!route.tiers.includes(slotTier) || !route.windows.includes(wait))
-    throw new Error("The relayer doesn’t offer this batch tier or wait.");
-  const client = batchClient(config);
-  const info = await client.info();
-  const quote = await client.quote(operation, position, {
+): Promise<BatchSlotRelay | undefined> {
+  const slots = await batchRelays(config, operation, position, chainTime, {
     newRoot,
-    route: "batch",
-    tier: slotTier,
-    timeoutSeconds: wait,
+    route,
   });
-  if (
-    quote.route !== "batch" ||
-    quote.tier !== slotTier ||
-    quote.transport !== "private-queue" ||
-    quote.submissionKey !== info.submissionKey ||
-    quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
-    BigInt(quote.fee) < 0n ||
-    BigInt(quote.deadline) <= chainTime ||
-    BigInt(quote.deadline) > chainTime + BigInt(wait) + 360n
-  )
-    throw new Error("The relayer returned an invalid or expired fee quote.");
-  return {
-    relay: reviewedRelay(client, quote, wait),
-    tier: slotTier,
-    window: wait,
-  };
+  if (!slots) return undefined;
+  const slot = slots.slot(
+    tier ?? slots.route.defaultTier,
+    window ?? slots.route.windows[0],
+  );
+  if (!slot)
+    throw new Error("The relayer doesn’t offer this batch tier or wait.");
+  return slot;
 }
 
 /** The deployment's relayer, for following its batch slots (`SealAccountWallet.followBatch`). */

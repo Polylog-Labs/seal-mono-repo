@@ -104,35 +104,46 @@ async function relayer(page: Page, { queued = 0 } = {}) {
       });
     if (path === "/relay/quote") {
       const body = request.postDataJSON();
-      const batch = body.route === "batch";
-      const id = `${batch ? "b" : "d"}${state.quotes.length + 1}`.padEnd(
-        64,
-        "0",
-      );
-      state.quotes.push({
-        id,
-        route: batch ? "batch" : "direct",
-        ...(batch
-          ? {
-              tier: body.tier,
-              timeoutSeconds: body.timeoutSeconds,
-              newRoot: Boolean(body.newRoot),
-            }
-          : {}),
-      });
-      return route.fulfill({
-        json: {
+      const quote = (tier?: 4 | 8 | 16, window?: number) => {
+        const id = `${tier ? "b" : "d"}${state.quotes.length + 1}`.padEnd(
+          64,
+          "0",
+        );
+        state.quotes.push({
+          id,
+          route: tier ? "batch" : "direct",
+          ...(tier
+            ? {
+                tier,
+                timeoutSeconds: window,
+                newRoot: Boolean(body.newRoot),
+              }
+            : {}),
+        });
+        return {
           ...transferQuote.body,
           ...common,
           id,
           feePosition: body.feePosition,
           newRoot: Boolean(body.newRoot),
-          fee: (batch ? TIER_FEE[body.tier] : DIRECT_FEE).toString(),
-          deadline: String(nowS() + (batch ? body.timeoutSeconds : 600)),
-          ...(batch
-            ? { route: "batch", tier: body.tier, sizeClass: 196608 }
-            : {}),
-        },
+          fee: (tier ? TIER_FEE[tier] : DIRECT_FEE).toString(),
+          deadline: String(nowS() + (window ?? 600)),
+          ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+        };
+      };
+      // The batch route answers every tier at every wait at once.
+      return route.fulfill({
+        json:
+          body.route === "batch"
+            ? {
+                quotes: ([4, 8, 16] as const).flatMap((tier) =>
+                  [3600, 14400, 43200].map((window) => ({
+                    window,
+                    quote: quote(tier, window),
+                  })),
+                ),
+              }
+            : quote(),
       });
     }
     if (path === "/relay/submit") {

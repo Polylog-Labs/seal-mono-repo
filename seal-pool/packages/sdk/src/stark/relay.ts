@@ -23,7 +23,8 @@
  * relayer's queue (`RelayStatus.state`: `queued`, `aggregating`, `settling`, then `settled`, or
  * `skipped`, `released` or `expired`) until the batch's fees cover its cost, for at most the
  * quote's deadline. Its quote names a fee tier (`BATCH_TIERS`: the slot pays its share of a batch
- * of that many slots) and how long it may wait (`BATCH_WINDOWS`, bound as its deadline). The
+ * of that many slots) and how long it may wait (`BATCH_WINDOWS`, bound as its deadline); one
+ * request answers a quote for every tier at every wait (`batchQuotes`). The
  * relayer's queue, its gas against its 30-day median and its forecasts are public
  * (`GET /relay/batch`, `RelayBatchState`). Sending it on the direct route instead spends the same notes, so the pool
  * runs only one of the two, and a slot whose notes were spent is skipped and never charged.
@@ -33,7 +34,6 @@ import { MEMO_BYTES, memoHash as hashOf } from "./memo.js";
 import {
   BATCH_TIERS,
   BATCH_WINDOWS,
-  DEFAULT_BATCH_TIER,
   DEFAULT_BATCH_WINDOW,
   FRESH_ROOT_BATCH_WINDOW,
   isBatchTier,
@@ -43,6 +43,7 @@ import {
   relayEnqueue,
   relayPaysPublicFee,
   relaySizeClass,
+  type RelayBatchQuote,
   type RelayItem,
   type RelayOperation,
   type RelayQuote,
@@ -636,10 +637,42 @@ export function retryingFetch(
   };
 }
 
+/** The quote of `tier` waiting `window` among a batch answer's slots (`batchQuotes`), if any. */
+export const batchQuote = (
+  quotes: readonly RelayBatchQuote[],
+  tier: BatchTier,
+  window: BatchWindow,
+): RelayQuote | undefined =>
+  quotes.find((slot) => slot.quote.tier === tier && slot.window === window)
+    ?.quote;
+
+/** Throws unless `quote` is the relayer's for `operation` on `route` as it was asked. */
+function checkQuote(
+  quote: RelayQuote,
+  operation: RelayOperation,
+  feePosition: string,
+  newRoot: boolean,
+  route: RelayRoute,
+  chain: { chainId: bigint; pool: string },
+) {
+  if (
+    BigInt(quote.chainId) !== chain.chainId ||
+    quote.pool.toLowerCase() !== chain.pool.toLowerCase() ||
+    quote.operation !== operation ||
+    BigInt(quote.feePosition) !== BigInt(feePosition) ||
+    quote.sizeClass !== relaySizeClass(operation, route) ||
+    Boolean(quote.feeNote) === relayPaysPublicFee(operation) ||
+    quote.newRoot !== newRoot ||
+    (quote.route ?? "direct") !== route ||
+    (route === "batch" ? !isBatchTier(quote.tier) : quote.tier !== undefined)
+  )
+    throw new Error("The relayer quoted another action");
+}
+
 /**
  * A relayer over HTTP. `quote` asks for one action's fee, with the inline commit of the pool's
- * current root priced in for `newRoot`; `relay` turns a quote into the `PositionActionRelay` the
- * wallet proves for.
+ * current root priced in for `newRoot`, and `batchQuotes` for every batch slot of one at once;
+ * `relay` turns a quote into the `PositionActionRelay` the wallet proves for.
  *
  * A request the relayer refuses with 429 is sent again after its `Retry-After`, waiting at most
  * `retryAfterLimitSeconds` (`RETRY_AFTER_LIMIT_SECONDS`) for it in all; `signal` stops a wait.
@@ -701,61 +734,67 @@ export function relayClient(options: {
       );
     },
     /**
-     * One action's fee. With `newRoot` it prices the inline commit of the pool's current root,
-     * for an action whose notes no committed root holds. With `route: "batch"`, a slot of the
-     * relayer's batch (a payment, claim, refund or withdrawal) at fee `tier` (8 by default), that
-     * may wait `timeoutSeconds` (one of `BATCH_WINDOWS`, 1 h by default) for its batch: its
-     * deadline. On the direct route the deadline is the client's `timeoutSeconds`.
+     * One action's fee on the direct route, lasting the client's `timeoutSeconds`. With `newRoot`
+     * it prices the inline commit of the pool's current root, for an action whose notes no
+     * committed root holds.
      */
     async quote(
       operation: RelayOperation,
       feePosition: string,
-      {
-        newRoot = false,
-        route = "direct",
-        tier,
-        timeoutSeconds,
-      }: {
-        newRoot?: boolean;
-        route?: RelayRoute;
-        tier?: BatchTier;
-        timeoutSeconds?: BatchWindow;
-      } = {},
+      { newRoot = false }: { newRoot?: boolean } = {},
     ): Promise<RelayQuote> {
       if (!RELAY_OPERATIONS.includes(operation))
         throw new Error(`The relayer does not submit ${operation}`);
-      const batch = route === "batch";
-      if (batch && !RELAY_BATCH_OPERATIONS.includes(operation))
-        throw new Error(`The relayer does not batch ${operation}`);
-      if (!batch && (tier !== undefined || timeoutSeconds !== undefined))
-        throw new Error("Only a batch quote has a tier and a wait");
-      const slotTier = tier ?? DEFAULT_BATCH_TIER;
-      const slotWait = timeoutSeconds ?? DEFAULT_BATCH_WINDOW;
-      if (batch && (!isBatchTier(slotTier) || !isBatchWindow(slotWait)))
-        throw new Error(
-          "Ask for a batch tier of 4, 8 or 16 and a wait of 1, 4 or 12 hours",
-        );
       const quote = await post<RelayQuote>("relay/quote", {
         operation,
         feePosition,
-        ...(batch
-          ? { route, tier: slotTier, timeoutSeconds: slotWait }
-          : { timeoutSeconds: options.timeoutSeconds ?? 600 }),
+        timeoutSeconds: options.timeoutSeconds ?? 600,
         ...(newRoot ? { newRoot } : {}),
       });
-      if (
-        BigInt(quote.chainId) !== options.chainId ||
-        quote.pool.toLowerCase() !== options.pool.toLowerCase() ||
-        quote.operation !== operation ||
-        BigInt(quote.feePosition) !== BigInt(feePosition) ||
-        quote.sizeClass !== relaySizeClass(operation, route) ||
-        Boolean(quote.feeNote) === relayPaysPublicFee(operation) ||
-        quote.newRoot !== newRoot ||
-        (quote.route ?? "direct") !== route ||
-        quote.tier !== (batch ? slotTier : undefined)
-      )
-        throw new Error("The relayer quoted another action");
+      checkQuote(quote, operation, feePosition, newRoot, "direct", options);
       return quote;
+    },
+    /**
+     * The batch route's slots for an action (a payment, claim, refund or withdrawal), from one
+     * request: a quote for every fee tier at every wait the relayer offers
+     * (`RelayBatchInfo.windows`), each its own quote, whose deadline is its wait away
+     * (`batchQuote` finds one). With `newRoot` each prices the inline commit, as `quote` does.
+     */
+    async batchQuotes(
+      operation: RelayOperation,
+      feePosition: string,
+      { newRoot = false }: { newRoot?: boolean } = {},
+    ): Promise<RelayBatchQuote[]> {
+      if (!RELAY_BATCH_OPERATIONS.includes(operation))
+        throw new Error(`The relayer does not batch ${operation}`);
+      const { quotes } = await post<{ quotes?: unknown }>("relay/quote", {
+        operation,
+        feePosition,
+        route: "batch",
+        ...(newRoot ? { newRoot } : {}),
+      });
+      if (!Array.isArray(quotes) || quotes.length === 0)
+        throw new Error("The relayer quoted no batch slot");
+      const seen = new Set<string>();
+      for (const slot of quotes as RelayBatchQuote[]) {
+        const key = `${slot?.quote?.tier}:${slot?.window}`;
+        if (
+          !isBatchWindow(slot?.window) ||
+          !isBatchTier(slot?.quote?.tier) ||
+          seen.has(key)
+        )
+          throw new Error("The relayer quoted another action");
+        seen.add(key);
+        checkQuote(
+          slot.quote,
+          operation,
+          feePosition,
+          newRoot,
+          "batch",
+          options,
+        );
+      }
+      return quotes as RelayBatchQuote[];
     },
     /**
      * The relay a wallet proves for under `quote`: its fee, which prices the inline commit when
@@ -813,15 +852,16 @@ export function relayClient(options: {
             newRoot && wait > FRESH_ROOT_BATCH_WINDOW
               ? FRESH_ROOT_BATCH_WINDOW
               : wait;
-          return client.relay(
-            await client.quote(operation, quote.feePosition, {
+          const slot = batchQuote(
+            await client.batchQuotes(operation, quote.feePosition, {
               newRoot,
-              route,
-              tier: quote.tier,
-              timeoutSeconds: again,
             }),
-            { timeoutSeconds: again },
+            quote.tier!,
+            again,
           );
+          if (!slot)
+            throw new Error("The relayer no longer offers this batch slot");
+          return client.relay(slot, { timeoutSeconds: again });
         },
         next: async (next, position, { newRoot = false } = {}) =>
           client.relay(await client.quote(next, position, { newRoot })),

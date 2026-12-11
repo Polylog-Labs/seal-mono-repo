@@ -274,7 +274,7 @@ async fn tier_sixteen_quotes_the_lowest_fee_and_tier_four_the_highest() {
 async fn a_batch_quote_lasts_one_of_its_windows() {
     let c = config();
     let (rpc, _chain, _server) = support::mock_for(&c).await;
-    let mut q = Quote::issue_priced(
+    let q = Quote::issue_priced(
         &c,
         &rpc,
         &support::QUOTE_KEY,
@@ -289,13 +289,127 @@ async fn a_batch_quote_lasts_one_of_its_windows() {
     .await
     .unwrap();
     for window in relay::BATCH_WINDOWS {
-        q.set_batch_timeout(&c, window, &support::QUOTE_KEY)
+        let slot = q
+            .for_window(&c, &support::fee_key(), window, &support::QUOTE_KEY)
             .unwrap();
-        q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+        slot.authenticate(&c, &support::QUOTE_KEY).unwrap();
+        // Its own quote: a fresh id and fee note, the same fee and tier.
+        assert_ne!(slot.id, q.id);
+        assert_ne!(slot.fee_note, q.fee_note);
+        assert_eq!(
+            slot.fee_note.as_ref().unwrap().pre,
+            support::fee_key().pre(&slot.id)
+        );
+        assert_eq!((&slot.fee, slot.tier), (&q.fee, q.tier));
+        let deadline = slot.deadline.parse::<u64>().unwrap();
+        assert!(
+            (crate::transport::rpc::now() + window - 5..=crate::transport::rpc::now() + window)
+                .contains(&deadline)
+        );
     }
     for odd in [1, 600, 7200, 86_400] {
-        assert!(q.set_batch_timeout(&c, odd, &support::QUOTE_KEY).is_err());
+        assert!(
+            q.for_window(&c, &support::fee_key(), odd, &support::QUOTE_KEY)
+                .is_err()
+        );
     }
+    let mut direct = q.clone();
+    direct.route = Route::Direct;
+    assert!(
+        direct
+            .for_window(&c, &support::fee_key(), 3600, &support::QUOTE_KEY)
+            .is_err()
+    );
+}
+
+/// One batch request answers every tier at every window this relayer offers, tier by tier: the
+/// fee of a tier is the same at each window and the one a single quote of it has, each slot has
+/// its own id and fee note, and its deadline is its window away.
+#[tokio::test]
+async fn a_batch_request_quotes_every_tier_at_every_window() {
+    let c = config();
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let grid = crate::domain::fee_grid::FeeGrid::default();
+    let quotes = grid
+        .batch(
+            &c,
+            &rpc,
+            &support::QUOTE_KEY,
+            &support::fee_key(),
+            "transfer",
+            support::position(),
+            false,
+        )
+        .await
+        .unwrap();
+    let windows = crate::batch::windows(&c);
+    assert_eq!(quotes.len(), relay::BATCH_TIERS.len() * windows.len());
+    let mut ids = std::collections::BTreeSet::new();
+    for (i, slot) in quotes.iter().enumerate() {
+        let tier = relay::BATCH_TIERS[i / windows.len()];
+        assert_eq!(slot.window, windows[i % windows.len()]);
+        assert_eq!(slot.quote.tier, Some(tier));
+        assert_eq!(slot.quote.route, Route::Batch);
+        slot.quote.authenticate(&c, &support::QUOTE_KEY).unwrap();
+        assert!(ids.insert(slot.quote.id.clone()));
+        assert_eq!(
+            slot.quote.fee_note.as_ref().unwrap().pre,
+            support::fee_key().pre(&slot.quote.id)
+        );
+        let deadline = slot.quote.deadline.parse::<u64>().unwrap();
+        assert!(
+            (crate::transport::rpc::now() + slot.window - 5
+                ..=crate::transport::rpc::now() + slot.window)
+                .contains(&deadline)
+        );
+        let single = Quote::issue_priced(
+            &c,
+            &rpc,
+            &support::QUOTE_KEY,
+            &support::fee_key(),
+            "transfer",
+            support::position(),
+            None,
+            false,
+            Route::Batch,
+            tier,
+        )
+        .await
+        .unwrap();
+        assert_eq!(slot.quote.fee, single.fee, "tier {tier}");
+        assert_eq!(
+            slot.quote.network_cost.execution_wei, single.network_cost.execution_wei,
+            "tier {tier}"
+        );
+    }
+    // The test relayer charges a fixed fee; the network cost it discloses is the tier's: tier 16
+    // the cheapest, tier 4 the dearest.
+    let cost = |tier: u8| {
+        quotes
+            .iter()
+            .find(|slot| slot.quote.tier == Some(tier))
+            .unwrap()
+            .quote
+            .network_cost
+            .execution_wei
+            .parse::<U256>()
+            .unwrap()
+    };
+    assert!(cost(16) < cost(8) && cost(8) < cost(4));
+    // Off the batch operations, nothing is quoted.
+    assert!(
+        grid.batch(
+            &c,
+            &rpc,
+            &support::QUOTE_KEY,
+            &support::fee_key(),
+            "consolidate",
+            support::position(),
+            false,
+        )
+        .await
+        .is_err()
+    );
 }
 
 #[tokio::test]

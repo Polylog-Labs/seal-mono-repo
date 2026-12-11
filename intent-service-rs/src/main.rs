@@ -219,18 +219,18 @@ async fn run() -> anyhow::Result<()> {
                 }
                 let input: Input = transport::wire::parse(&body, 1024)?;
                 serde_json::to_value(
-                    domain::market::issue_request(
-                        &config,
-                        &rpc,
-                        &quote_key,
-                        &domain::stark::FeeKey::load()?,
-                        &input.operation,
-                        input.fee_position,
-                        input.new_root,
-                        domain::relay::Route::Direct,
-                        crate::domain::relay::DEFAULT_BATCH_TIER,
-                    )
-                    .await?,
+                    domain::fee_grid::FeeGrid::default()
+                        .direct(
+                            &config,
+                            &rpc,
+                            &quote_key,
+                            &domain::stark::FeeKey::load()?,
+                            &input.operation,
+                            input.fee_position,
+                            input.new_root,
+                            domain::quote::quote_seconds(&config, &input.operation),
+                        )
+                        .await?,
                 )?
             } else if command == "direct-evaluate" {
                 let input: runtime::worker::DirectInput =
