@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   frontendPolicy,
+  frontendPolicyPlugin,
   PROOF_WORKER_CSP,
   WORKER_SCRIPTS,
   WORKER_DIRECTORIES,
@@ -224,4 +227,57 @@ test("the pinned STARK prover the app serves under /prover/ matches its manifest
       ),
     ),
   );
+});
+
+test("preview serves the build's document and worker policies without a source catalog", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "seal-preview-policy-"));
+  try {
+    const built = frontendPolicy([{ rpcUrl: "https://reviewed.example" }]);
+    const plugin = frontendPolicyPlugin({
+      appRoot: dir,
+      development: false,
+      previewServer: true,
+      env: {},
+      testnetConfig: undefined,
+    });
+    await plugin.configResolved();
+    const records = new Map<string, string>();
+    const server = {
+      config: { root: dir, build: { outDir: "." } },
+      middlewares: {
+        use(handler) {
+          for (const url of ["/", "/prover/main.js", "/unlock-worker.js"])
+            handler(
+              { url },
+              {
+                setHeader(name, value) {
+                  if (name === "Content-Security-Policy")
+                    records.set(url, value);
+                },
+              },
+              () => {},
+            );
+        },
+      },
+    };
+    await assert.rejects(plugin.configurePreviewServer(server), {
+      code: "ENOENT",
+    });
+    const file = join(dir, "security-headers.json");
+    await writeFile(file, JSON.stringify({ document: built.header }));
+    await assert.rejects(
+      plugin.configurePreviewServer(server),
+      /document and worker/,
+    );
+    await writeFile(
+      file,
+      JSON.stringify({ document: built.header, proofWorker: built.worker }),
+    );
+    await plugin.configurePreviewServer(server);
+    assert.equal(records.get("/"), built.header);
+    assert.equal(records.get("/prover/main.js"), built.worker);
+    assert.equal(records.get("/unlock-worker.js"), built.worker);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
