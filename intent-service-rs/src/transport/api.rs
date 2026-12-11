@@ -47,6 +47,8 @@ const ONION_REQUESTS_PER_MINUTE: u32 = 3_000;
 /// Requests per minute one client address, or one Tor circuit, may make to the private API,
 /// besides its status polls.
 const CLIENT_REQUESTS_PER_MINUTE: u32 = 180;
+/// One client can burst up to a minute of valid writes, then earns one new write per second.
+const CLIENT_WRITES_PER_MINUTE: u32 = 60;
 /// Status polls (`GET /relay/status/{id}`) per minute one client may make, apart from its other
 /// requests: a wallet polls each action every 2 seconds, and a client may follow a few at once.
 const STATUS_POLLS_PER_MINUTE: u32 = 150;
@@ -293,7 +295,6 @@ pub struct Api {
     pub backup: Option<super::backup::Backups>,
     /// The pool's finalized logs, which apps may start their history from.
     pub history: super::history::History,
-    cooldowns: Mutex<LruCache<(Vec<u8>, String), u64>>,
     pub health: super::health::Health,
     pub checks: super::checks::Checks,
     /// The maker this relayer hosts, once it runs: it answers `/relay/rfq/*`.
@@ -339,7 +340,6 @@ impl Api {
             direct: None,
             delivery: None,
             backup: None,
-            cooldowns: Mutex::new(LruCache::new(CLIENT_HISTORY)),
             health: Default::default(),
             checks: Default::default(),
             rfq: Default::default(),
@@ -439,10 +439,66 @@ impl Api {
         }
         spent
     }
-    /// Checks and spends the work of one write. A replayed stamp is refused like an invalid one.
-    pub(crate) fn admit_once(&self, headers: &HeaderMap, path: &str, body: &[u8]) -> bool {
-        self.admitted(headers, path, body)
-            .is_some_and(|work| self.spend(work))
+    /// Commit local admission after cheap validation and before proof verification, RPC or storage.
+    pub(crate) fn admit_write(
+        &self,
+        client: &Client,
+        work: Work,
+        scope: Option<(&str, Option<&[u8]>)>,
+    ) -> Option<Response> {
+        self.charge_write(client, scope, || self.spend(work))
+    }
+
+    /// The backup database commits the stamp and copy together. Reserve capacity for that
+    /// attempt before starting its transaction, including when the database later refuses it.
+    pub(crate) fn admit_backup_attempt(&self, client: &Client) -> Option<Response> {
+        self.charge_write(client, None, || true)
+    }
+
+    fn charge_write(
+        &self,
+        client: &Client,
+        scope: Option<(&str, Option<&[u8]>)>,
+        spend: impl FnOnce() -> bool,
+    ) -> Option<Response> {
+        let at = Instant::now();
+        let mut clients = self.clients.lock().expect("rate mutex");
+        let budget = clients.entry(&client.identity, at);
+        let key = scope.filter(|_| !client.onion).map(|(kind, subject)| {
+            (
+                cooldown_identity(&client.identity, subject),
+                kind.to_owned(),
+            )
+        });
+        let time = now();
+        if let Some(key) = &key
+            && let Err(seconds) = cooling(&budget.cooldowns, key, time)
+        {
+            return Some(cooldown(seconds));
+        }
+        let rate = if client.onion {
+            ONION_REQUESTS_PER_MINUTE
+        } else {
+            CLIENT_WRITES_PER_MINUTE
+        };
+        let mut bucket = budget.writes.unwrap_or_else(|| Bucket::full(rate, at));
+        if let Err(seconds) = bucket.take(rate, at) {
+            return Some(retry_response(
+                seconds,
+                "Write limit reached. Retry shortly.",
+            ));
+        }
+        if !spend() {
+            return Some(self.work_required());
+        }
+        budget.writes = Some(bucket);
+        if let Some(key) = key {
+            budget
+                .cooldowns
+                .retain(|(_, kind), last| time.saturating_sub(*last) < cooldown_seconds(kind));
+            budget.cooldowns.insert(key, time);
+        }
+        None
     }
 }
 pub(crate) fn fail(status: StatusCode, message: &str) -> Response {
@@ -624,56 +680,34 @@ impl Bucket {
 struct ClientBudgets {
     general: Bucket,
     status: Bucket,
-    /// When this client was last seen: its key in `RateLimit::seen`.
-    seen: u64,
+    writes: Option<Bucket>,
+    cooldowns: BTreeMap<(Vec<u8>, String), u64>,
 }
 
-/// Per-client request budgets, for at most `capacity` clients. A new client past it evicts the one
-/// seen least recently, instead of being refused.
+/// Request, write and cooldown state share the same per-client eviction boundary.
 struct RateLimit {
-    capacity: usize,
-    clients: HashMap<Vec<u8>, ClientBudgets>,
-    /// Clients by when they were last seen, oldest first.
-    seen: BTreeMap<u64, Vec<u8>>,
-    next: u64,
+    clients: LruCache<Vec<u8>, ClientBudgets>,
 }
 
 impl RateLimit {
     fn new(capacity: usize) -> Self {
         Self {
-            capacity,
-            clients: HashMap::new(),
-            seen: BTreeMap::new(),
-            next: 0,
+            clients: LruCache::new(NonZeroUsize::new(capacity).expect("positive client capacity")),
         }
     }
-    /// Counts one request of `identity` against `budget`. The seconds until it may retry when it is
-    /// over it.
+
+    fn entry(&mut self, identity: &[u8], at: Instant) -> &mut ClientBudgets {
+        self.clients
+            .get_or_insert_mut_ref(identity, || ClientBudgets {
+                general: Bucket::full(Budget::General.per_minute(), at),
+                status: Bucket::full(Budget::Status.per_minute(), at),
+                writes: None,
+                cooldowns: BTreeMap::new(),
+            })
+    }
+
     fn take(&mut self, identity: &[u8], budget: Budget, at: Instant) -> Result<(), u64> {
-        let seen = self.next;
-        self.next += 1;
-        if let Some(client) = self.clients.get_mut(identity) {
-            self.seen.remove(&client.seen);
-            client.seen = seen;
-            self.seen.insert(seen, identity.to_vec());
-        } else {
-            while self.clients.len() >= self.capacity {
-                let Some((_, oldest)) = self.seen.pop_first() else {
-                    break;
-                };
-                self.clients.remove(&oldest);
-            }
-            self.clients.insert(
-                identity.to_vec(),
-                ClientBudgets {
-                    general: Bucket::full(Budget::General.per_minute(), at),
-                    status: Bucket::full(Budget::Status.per_minute(), at),
-                    seen,
-                },
-            );
-            self.seen.insert(seen, identity.to_vec());
-        }
-        let client = self.clients.get_mut(identity).expect("client just seen");
+        let client = self.entry(identity, at);
         let bucket = match budget {
             Budget::General => &mut client.general,
             Budget::Status => &mut client.status,
@@ -1022,17 +1056,6 @@ fn cooldown(seconds: i32) -> Response {
         "Intent service cooldown. Keep this proof and retry after the indicated delay.",
     )
 }
-pub(crate) async fn admission(
-    api: &Api,
-    client: &Client,
-    headers: &HeaderMap,
-    path: &str,
-    kind: &str,
-    body: &[u8],
-) -> Result<(), Response> {
-    admission_of(api, client, headers, path, kind, None, body).await
-}
-
 /// How long one client waits between two admitted writes of one kind.
 const COOLDOWN_SECONDS: u64 = 15;
 /// A quote changes nothing and already costs its work, and the app asks two back to back (a
@@ -1069,7 +1092,7 @@ fn cooldown_identity(identity: &[u8], subject: Option<&[u8]>) -> Vec<u8> {
 /// cooldown (`cooldown_seconds`). Records
 /// nothing.
 fn cooling(
-    cooldowns: &mut LruCache<(Vec<u8>, String), u64>,
+    cooldowns: &BTreeMap<(Vec<u8>, String), u64>,
     key: &(Vec<u8>, String),
     time: u64,
 ) -> Result<(), i32> {
@@ -1083,44 +1106,6 @@ fn cooling(
     Ok(())
 }
 
-/// `admission`, with the cooldown kept per client and `subject` when one is given. An RFQ pair
-/// is submitted under its pair quote: a maker that submits pairs for several takers, and a
-/// taker whose fallback submits her own pair beside the maker's, each wait only on a repeat of
-/// the same quote, never on another pair's submission. Every write still needs its own work.
-pub(crate) async fn admission_of(
-    api: &Api,
-    client: &Client,
-    headers: &HeaderMap,
-    path: &str,
-    kind: &str,
-    subject: Option<&[u8]>,
-    body: &[u8],
-) -> Result<(), Response> {
-    let Some(work) = api.admitted(headers, path, body) else {
-        return Err(api.work_required());
-    };
-    let identity = cooldown_identity(&client.identity, subject);
-    // Tor clients without circuits share one identity, so a per-client cooldown would make each
-    // wait for all the others. Their writes are bounded by single-use work and the onion budget.
-    if client.onion {
-        return if api.spend(work) {
-            Ok(())
-        } else {
-            Err(api.work_required())
-        };
-    }
-    // Work is spent only once the request is admitted, so a client told to wait can retry with it.
-    let mut cooldowns = api.cooldowns.lock().expect("cooldown mutex");
-    let key = (identity, kind.to_owned());
-    if let Err(seconds) = cooling(&mut cooldowns, &key, now()) {
-        return Err(cooldown(seconds));
-    }
-    if !api.spend(work) {
-        return Err(api.work_required());
-    }
-    cooldowns.put(key, now());
-    Ok(())
-}
 async fn quote(
     State(api): State<Arc<Api>>,
     Extension(client): Extension<Client>,
@@ -1168,17 +1153,22 @@ async fn quote(
             "Intent timeout must be between 24 and 600 seconds",
         );
     }
-    if let Err(response) = admission_of(
-        &api,
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
+    if let Err(error) = quote::Terms::market(
+        &api.config,
+        &input.operation,
+        input.fee_position,
+        input.route,
+    ) {
+        return quote_refused(&error, &input);
+    }
+    if let Some(response) = api.admit_write(
         &client,
-        &headers,
-        path.as_str(),
-        "quote",
-        batch.then_some(b"batch".as_slice()),
-        &body,
-    )
-    .await
-    {
+        work,
+        Some(("quote", batch.then_some(b"batch".as_slice()))),
+    ) {
         return response;
     }
     let Some(fee_key) = &api.fee_key else {
@@ -1272,10 +1262,9 @@ async fn submit(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(response) = admission(&api, &client, &headers, path.as_str(), "submit", &body).await
-    {
-        return response;
-    }
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
     let Ok(input) = wire::parse::<admission::Enqueue>(&body, wire::MAX_BODY) else {
         // Distinguish an unsupported envelope version from a malformed body.
         let version = serde_json::from_slice::<Value>(&body)
@@ -1298,6 +1287,9 @@ async fn submit(
         .is_err()
     {
         return admission::AdmissionError::Invalid.into_response();
+    }
+    if let Some(response) = api.admit_write(&client, work, Some(("submit", None))) {
+        return response;
     }
     let value: Value = serde_json::from_slice(&body).expect("validated JSON");
     let response = if input.quote.route == relay::Route::Batch {
@@ -1700,8 +1692,16 @@ mod tests {
             let mut headers = HeaderMap::new();
             let work = crate::tests::support::solve_work(&challenge, "/relay/quote", body);
             headers.insert("x-seal-work", work.parse().unwrap());
-            assert!(counted.admit_once(&headers, "/relay/quote", body));
-            assert!(!counted.admit_once(&headers, "/relay/quote", body));
+            assert!(
+                counted
+                    .admitted(&headers, "/relay/quote", body)
+                    .is_some_and(|work| counted.spend(work))
+            );
+            assert!(
+                !counted
+                    .admitted(&headers, "/relay/quote", body)
+                    .is_some_and(|work| counted.spend(work))
+            );
         }
         assert_eq!(counted.load.lock().unwrap().rate(now()), 2);
     }
@@ -1817,10 +1817,9 @@ mod tests {
         assert!(limit.take(b"a", Budget::General, at).is_ok());
         assert!(limit.take(b"d", Budget::General, at).is_ok());
         assert_eq!(limit.clients.len(), 3);
-        assert_eq!(limit.seen.len(), 3);
-        assert!(!limit.clients.contains_key(b"b".as_slice()));
+        assert!(!limit.clients.contains(b"b".as_slice()));
         for client in [b"a", b"c", b"d"] {
-            assert!(limit.clients.contains_key(client.as_slice()));
+            assert!(limit.clients.contains(client.as_slice()));
         }
         // Many new clients are each admitted, and the map stays bounded.
         for client in 0u32..1_000 {
@@ -1831,7 +1830,6 @@ mod tests {
             );
         }
         assert_eq!(limit.clients.len(), 3);
-        assert_eq!(limit.seen.len(), 3);
     }
 
     #[test]
@@ -2060,7 +2058,7 @@ mod tests {
     /// clients keep their own cooldowns.
     #[test]
     fn rfq_pairs_cool_down_per_client_and_quote() {
-        let mut cooldowns = LruCache::new(CLIENT_HISTORY);
+        let mut cooldowns = BTreeMap::new();
         let client = vec![1u8; 32];
         let key = |subject: Option<&[u8]>, kind: &str| {
             let identity = cooldown_identity(&client, subject);
@@ -2069,24 +2067,21 @@ mod tests {
         };
         let time = 1_000_000;
         let first = key(Some(b"quote-a"), "rfq-submit");
-        assert_eq!(cooling(&mut cooldowns, &first, time), Ok(()));
-        cooldowns.put(first.clone(), time);
+        assert_eq!(cooling(&cooldowns, &first, time), Ok(()));
+        cooldowns.insert(first.clone(), time);
         // Another quote from the same client is admitted at once.
         let second = key(Some(b"quote-b"), "rfq-submit");
         assert_ne!(first.0, second.0);
-        assert_eq!(cooling(&mut cooldowns, &second, time + 1), Ok(()));
+        assert_eq!(cooling(&cooldowns, &second, time + 1), Ok(()));
         // The same quote again waits out its cooldown, and is admitted after it.
-        assert_eq!(cooling(&mut cooldowns, &first, time + 4), Err(11));
-        assert_eq!(cooling(&mut cooldowns, &first, time + 15), Ok(()));
+        assert_eq!(cooling(&cooldowns, &first, time + 4), Err(11));
+        assert_eq!(cooling(&cooldowns, &first, time + 15), Ok(()));
         // Without a subject the client's own identity is kept, as for every other write.
         assert_eq!(key(None, "submit").0, client);
-        cooldowns.put(key(None, "submit"), time + 15);
+        cooldowns.insert(key(None, "submit"), time + 15);
+        assert_eq!(cooling(&cooldowns, &key(None, "quote"), time + 16), Ok(()));
         assert_eq!(
-            cooling(&mut cooldowns, &key(None, "quote"), time + 16),
-            Ok(())
-        );
-        assert_eq!(
-            cooling(&mut cooldowns, &key(None, "submit"), time + 16),
+            cooling(&cooldowns, &key(None, "submit"), time + 16),
             Err(14)
         );
         // A subject is bound to its client.
@@ -2097,16 +2092,16 @@ mod tests {
     /// most, while a write still waits fifteen.
     #[test]
     fn a_quote_cools_down_briefly_and_a_write_fully() {
-        let mut cooldowns = LruCache::new(CLIENT_HISTORY);
+        let mut cooldowns = BTreeMap::new();
         let quote = (vec![3u8; 32], "quote".to_owned());
         let submit = (vec![3u8; 32], "submit".to_owned());
         let time = 2_000_000;
-        cooldowns.put(quote.clone(), time);
-        cooldowns.put(submit.clone(), time);
-        assert_eq!(cooling(&mut cooldowns, &quote, time + 1), Err(1));
-        assert_eq!(cooling(&mut cooldowns, &quote, time + 2), Ok(()));
-        assert_eq!(cooling(&mut cooldowns, &submit, time + 2), Err(13));
-        assert_eq!(cooling(&mut cooldowns, &submit, time + 15), Ok(()));
+        cooldowns.insert(quote.clone(), time);
+        cooldowns.insert(submit.clone(), time);
+        assert_eq!(cooling(&cooldowns, &quote, time + 1), Err(1));
+        assert_eq!(cooling(&cooldowns, &quote, time + 2), Ok(()));
+        assert_eq!(cooling(&cooldowns, &submit, time + 2), Err(13));
+        assert_eq!(cooling(&cooldowns, &submit, time + 15), Ok(()));
     }
 
     /// A circuit's refused requests never draw on the budget every Tor client shares: one circuit

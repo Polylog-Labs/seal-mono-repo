@@ -11,7 +11,7 @@
 //! `unsupported_format`.
 
 use super::{
-    api::{Api, Client, admission_of, refuse},
+    api::{Api, Client, refuse},
     wire,
 };
 use crate::{
@@ -117,17 +117,14 @@ pub(crate) async fn quote(
     };
     // A quote holds the maker's notes, so it costs work; its cooldown is a quote's, apart from
     // the relayer's own quotes.
-    if let Err(response) = admission_of(
-        &api,
-        &client,
-        &headers,
-        path.as_str(),
-        "quote",
-        Some(b"rfq"),
-        &body,
-    )
-    .await
-    {
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
+    let request = match desk.quote_request(request) {
+        Ok(request) => request,
+        Err(refusal) => return refused(refusal),
+    };
+    if let Some(response) = api.admit_write(&client, work, Some(("quote", Some(b"rfq")))) {
         return response;
     }
     match desk.quote(request).await {
@@ -164,17 +161,33 @@ pub(crate) async fn accept(
         );
     };
     // Admitted under its quote: one client may accept several quotes, each once.
-    if let Err(response) = admission_of(
-        &api,
-        &client,
-        &headers,
-        path.as_str(),
-        "rfq-accept",
-        Some(accept.quote_id.as_bytes()),
-        &body,
-    )
-    .await
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
+    if accept.quote_id.len() != 64
+        || !accept
+            .quote_id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     {
+        return error(
+            StatusCode::NOT_FOUND,
+            "unknown_quote",
+            "No such quote: it expired or was never issued.",
+        );
+    }
+    if accept.leg.proof.is_empty() || accept.leg.values().is_err() || accept.leg.fee().is_err() {
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_leg",
+            "Invalid taker leg.",
+        );
+    }
+    if let Some(response) = api.admit_write(
+        &client,
+        work,
+        Some(("rfq-accept", Some(accept.quote_id.as_bytes()))),
+    ) {
         return response;
     }
     match desk.accept(client.identity.clone(), accept).await {

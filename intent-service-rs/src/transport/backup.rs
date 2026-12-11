@@ -94,6 +94,13 @@ impl CopyQuota {
         }
         true
     }
+    fn release(&mut self, client: &Client, time: u64) {
+        self.refund(&client.identity, time);
+        for (key, _) in &client.prefixes {
+            self.refund(key, time);
+        }
+    }
+
     /// Gives back a copy that was not stored anew: a retry, or one the store refused.
     fn refund(&mut self, identity: &[u8], time: u64) {
         if self.day == time / 86_400
@@ -238,16 +245,16 @@ async fn write(
             "This client stored as many backups today as it may",
         );
     }
+    if let Some(response) = api.admit_backup_attempt(&client) {
+        quota().release(&client, time);
+        return response;
+    }
     let result = backups
         .store
         .put(&write, Some((&stamp, expiry)), time)
         .await;
     if !matches!(result, Ok(Put::Stored)) {
-        let mut quota = quota();
-        quota.refund(&client.identity, time);
-        for (key, _) in &client.prefixes {
-            quota.refund(key, time);
-        }
+        quota().release(&client, time);
     }
     if result.is_ok() {
         // The store spent the work; it counts as load like any other admitted write.
