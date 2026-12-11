@@ -43,6 +43,10 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
   const pool = getAddress(config.sealPool.pool);
   const health = await request.get(environment.relayerUrl + "/relay/health");
   expect(health.ok()).toBe(true);
+  const status = await health.json();
+  expect(status.ok).toBe(true);
+  expect(Number(status.chainId)).toBe(1);
+  expect(getAddress(status.pool)).toBe(pool);
   const infoResponse = await request.get(
     environment.relayerUrl + "/relay/info",
   );
@@ -187,6 +191,8 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
             chainId: Number(info.chainId),
             pool: getAddress(info.pool),
             mode: info.mode,
+            serviceCommit: status.commit,
+            serviceVersion: status.version,
             executor,
             transport: info.transport,
             infoSha256: createHash("sha256")
