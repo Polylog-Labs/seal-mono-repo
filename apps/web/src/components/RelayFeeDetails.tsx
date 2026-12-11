@@ -14,7 +14,12 @@ export function RelayFeeDetails({ quote }: { quote?: RelayQuote }) {
           {t(
             "Quoted execution fee: {amount} USDC equivalent, paid in your selected asset.",
             {
-              amount: formatTokenAmount(BigInt(cost.usdcAmount), 6, "up"),
+              amount: formatTokenAmount(
+                BigInt(cost.usdcAmount),
+                6,
+                "USDC",
+                "up",
+              ),
             },
           )}
         </p>

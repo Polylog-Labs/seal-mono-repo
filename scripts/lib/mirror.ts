@@ -41,7 +41,7 @@ export function workerPaths(
     )
     .flatMap((rule) => {
       if (/^\/[a-z0-9.-]+$/.test(rule.source)) return [rule.source];
-      const directory = /^\/([a-z0-9-]+\/)\(\.\*\)$/.exec(rule.source)?.[1];
+      const directory = /^\/((?:[a-z0-9-]+\/)+)\(\.\*\)$/.exec(rule.source)?.[1];
       if (!directory)
         throw new Error(`Unsupported header rule: ${rule.source}`);
       const paths = files

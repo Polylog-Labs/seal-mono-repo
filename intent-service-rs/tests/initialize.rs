@@ -562,3 +562,53 @@ fn setup_completes_cli_keys_and_preserves_identity_when_preflight_fails() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn fresh_ethereum_uses_the_selected_wallet_pins_and_preserves_its_chain() {
+    let root = env::temp_dir().join(format!("seal-ethereum-init-{}", rand::random::<u64>()));
+    let directory = root.join("ethereum");
+    let pool = "0x0000000000000000000000000000000000000100";
+    let usdc = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+    let (mut wallet, mut pins) =
+        seal_run(&directory, pool, vec![position(usdc, "USDC", 6, "idle")]);
+    wallet["pool"] = json!(pool);
+    wallet["chainId"] = json!(1);
+    wallet["sealPool"]["chainId"] = json!(1);
+    pins["chainId"] = json!(1);
+    wallet["codeHashes"] = pins["codeHashes"].clone();
+    wallet["sealPool"]["codeHashes"] = pins["codeHashes"].clone();
+    let catalog = directory.join("mainnet-config.json");
+    fs::write(&catalog, wallet.to_string()).unwrap();
+    fs::write(directory.join("relayer-pins.json"), pins.to_string()).unwrap();
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_seal-intent-service"))
+            .arg("init")
+            .current_dir(&root)
+            .env("SEAL_DEPLOYMENT_RUN", &directory)
+            .env_remove("SEAL_TESTNET_RUN")
+            .env_remove("SEAL_DATABASE_URL")
+            .output()
+            .unwrap()
+    };
+    assert!(!invoke().status.success(), "ambiguous catalogs must fail");
+    fs::remove_file(directory.join("testnet-config.json")).unwrap();
+    let result = invoke();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let saved: BTreeMap<_, _> = dotenvy::from_path_iter(root.join(".env"))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let config: Value =
+        serde_json::from_slice(&fs::read(&saved["SEAL_RELAYER_CONFIG"]).unwrap()).unwrap();
+    assert_eq!(config["chainId"], 1);
+    assert_eq!(config["pool"], pool);
+    assert_eq!(config["mode"], "simulate");
+    assert_eq!(config["positions"], wallet["sealPool"]["positions"]);
+    assert_eq!(config["assets"][usdc]["usd"][0]["decimals"], 8);
+    assert_eq!(saved["SEAL_DEPLOYMENT_RUN"], directory.to_str().unwrap());
+    fs::remove_dir_all(root).unwrap();
+}

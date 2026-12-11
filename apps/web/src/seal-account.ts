@@ -31,6 +31,7 @@ import { t } from "../../shared/i18n/core";
 import { inFlightCopy, type InFlightHold } from "./position-funds";
 import { FundsTooLowError } from "./seal-errors";
 import { formatSwapAmount } from "./swap-amount";
+import type { AmountRounding } from "./token-amount";
 import { convertToAssets, vaultTotals } from "./vault-math";
 
 /** A commitment or position id as the SDK takes it: 32 bytes of lowercase hex. */
@@ -693,8 +694,9 @@ export class SealAccountWallet {
     const totals = await vaultTotals(this, p.id);
     const assets = (shares: bigint) =>
       shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
-    const named = (units: bigint) =>
-      `${formatSwapAmount(units, p.decimals)} ${p.symbol}`;
+    // What it can spend, down; what it needs, up.
+    const named = (units: bigint, rounding: AmountRounding = "down") =>
+      `${formatSwapAmount(units, p.decimals, p.symbol, rounding)} ${p.symbol}`;
     const free = assets(
       this.collectable
         .filter((n) => n.note.asset === BigInt(p.id))
@@ -720,7 +722,7 @@ export class SealAccountWallet {
             named,
           }).join(" ")
         : t("This needs {wanted}; you can spend up to {free} now.", {
-            wanted: named(assets(wanted)),
+            wanted: named(assets(wanted), "up"),
             free: named(free),
           }),
     );

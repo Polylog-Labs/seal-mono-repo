@@ -250,7 +250,8 @@ export async function startLocalIntentService(
     });
     const env = {
       ...database.env,
-      HOME: process.env.HOME,
+      // The local executor stores its nonce lock under its home. Isolate it with this fork.
+      HOME: options.directory,
       SEAL_RELAYER_CONFIG: configPath,
       SEAL_RPC_URL: config.rpcUrl,
       SEAL_DATABASE_URL: database.admin,

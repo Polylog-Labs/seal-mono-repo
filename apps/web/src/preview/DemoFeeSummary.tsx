@@ -130,7 +130,7 @@ export function DemoFeeSummary({
               ? loading
                 ? t("Loading gas price…")
                 : t("Gas price unavailable")
-              : `${cost !== undefined ? `≈ ${money(cost)}` : `${formatTokenNumber(eth, "up")} ETH`}${proving?.method === "relayer" ? ` · ${t("service pays")}` : ""}`}
+              : `${cost !== undefined ? `≈ ${money(cost)}` : `${formatTokenNumber(eth, "ETH", "up")} ETH`}${proving?.method === "relayer" ? ` · ${t("service pays")}` : ""}`}
           </SwapDetail>
         </dl>
       ) : (

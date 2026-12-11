@@ -12,13 +12,13 @@ import sepoliaRpc from "./server/sepolia-rpc.ts";
 import type { Connect, Plugin } from "vite";
 import { createHash } from "node:crypto";
 import { cpSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 const marketMiddleware =
   (enabled: boolean, testnetConfig?: string): Connect.NextHandleFunction =>
   (request, response, next) => {
     if (
       testnetConfig &&
-      request.url?.split("?")[0] === "/testnet-config.json"
+      request.url?.split("?")[0] === "/" + basename(testnetConfig)
     ) {
       response.setHeader("Content-Type", "application/json");
       response.setHeader("Cache-Control", "no-store");
@@ -130,13 +130,15 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const screening = depositScreeningEnabled(env);
   const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
   const testnetConfig =
-    configName === "testnet-config.json"
-      ? join(
-          process.env.SEAL_TESTNET_RUN ||
-            fileURLToPath(new URL("../../config/sepolia", import.meta.url)),
-          configName,
-        )
-      : undefined;
+    configName === "mainnet-config.json"
+      ? join(process.env.SEAL_WALLET_REHEARSAL_RUN || fileURLToPath(new URL("../../config/ethereum", import.meta.url)), configName)
+      : configName === "testnet-config.json"
+        ? join(
+            process.env.SEAL_TESTNET_RUN ||
+              fileURLToPath(new URL("../../config/sepolia", import.meta.url)),
+            configName,
+          )
+        : undefined;
 
   return {
     define: {
@@ -165,6 +167,14 @@ export default defineConfig(({ command, mode, isPreview }) => {
         },
       },
     ],
+    worker: {
+      rollupOptions: {
+        output: {
+          entryFileNames: "assets/workers/[name]-[hash].js",
+          chunkFileNames: "assets/workers/[name]-[hash].js",
+        },
+      },
+    },
     build: {
       copyPublicDir: false,
       manifest: true,

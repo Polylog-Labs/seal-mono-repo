@@ -43,7 +43,12 @@ export function TransferReceipt({
       <div className="transfer-receipt-amount">
         <TokenBadge symbol={receipt.token} />
         <strong>
-          {formatTokenAmount(receipt.amount, ASSETS[receipt.token].decimals)}{" "}
+          {formatTokenAmount(
+            receipt.amount,
+            ASSETS[receipt.token].decimals,
+            receipt.token,
+            "nearest",
+          )}{" "}
           {receipt.token}
         </strong>
       </div>

@@ -1069,6 +1069,7 @@ export function PositionApp({
         newRoot?: boolean;
         /** Its immediate option, in English: "Claim now". */
         now?: string;
+        payWithWallet?: () => Promise<unknown>;
         execute: (relay: PositionActionRelay) => Promise<unknown>;
       };
     }
@@ -1372,7 +1373,7 @@ export function PositionApp({
       return;
     }
     const value = BigInt(file.shares);
-    const shares = en`${formatSwapAmount(value, shareDecimalsOf(position))} ${position.symbol} shares`;
+    const shares = en`${formatSwapAmount(value, shareDecimalsOf(position), `${position.symbol} shares`, "nearest")} ${position.symbol} shares`;
     void (
       // From public totals: the node never sees the link's amount.
       previewRedeem(
@@ -1382,7 +1383,7 @@ export function PositionApp({
       )
         .then((assets) =>
           update({
-            amount: `${formatSwapAmount(assets, position.decimals)} ${position.symbol}`,
+            amount: `${formatSwapAmount(assets, position.decimals, position.symbol, "nearest")} ${position.symbol}`,
           }),
         )
         .catch(() => update({ amount: shares }))
@@ -2110,14 +2111,15 @@ export function PositionApp({
   const shareDecimals =
     balances[source]?.shareDecimals ?? shareDecimalsOf(selected);
   const reviewNetwork = networkName(config);
-  /** A review's amount, as every amount shows: down, unless it is paid (`token-amount.ts`). */
+  /** A review's amount, as every amount shows (`token-amount.ts`), rounded `rounding`. */
   const reviewedAmount = (
     value: bigint,
     decimals: number,
-    rounding?: AmountRounding,
-  ) => formatTokenAmount(value, decimals, rounding);
+    symbol: string,
+    rounding: AmountRounding,
+  ) => formatTokenAmount(value, decimals, symbol, rounding);
   /** Shares of the selected position as its token, at this account's rate. */
-  const selectedShares = (shares: bigint, rounding?: AmountRounding) =>
+  const selectedShares = (shares: bigint, rounding: AmountRounding) =>
     positionSharesText(
       selected,
       shares,
@@ -2232,7 +2234,12 @@ export function PositionApp({
     symbol = selected.symbol,
   ) => {
     try {
-      return reviewAmount(parseUnits(amount, decimals), decimals, symbol).text;
+      return reviewAmount(
+        parseUnits(amount, decimals),
+        decimals,
+        symbol,
+        "nearest",
+      ).text;
     } catch {
       return "";
     }
@@ -2324,6 +2331,7 @@ export function PositionApp({
             parseUnits(minimum || "0", target.decimals),
             target.decimals,
             target.symbol,
+            "down",
           ).text;
         } catch {
           return floor;
@@ -2361,7 +2369,10 @@ export function PositionApp({
               : enteredAmount()
             : (() => {
                 try {
-                  return selectedShares(parseUnits(amount, shareDecimals));
+                  return selectedShares(
+                    parseUnits(amount, shareDecimals),
+                    "nearest",
+                  );
                 } catch {
                   return "";
                 }
@@ -2423,7 +2434,7 @@ export function PositionApp({
       ? enteredAmount()
       : (() => {
           try {
-            return selectedShares(parseUnits(amount, shareDecimals));
+            return selectedShares(parseUnits(amount, shareDecimals), "nearest");
           } catch {
             return "";
           }
@@ -2615,8 +2626,12 @@ export function PositionApp({
     if (operation === "deposit") {
       if (!connection) throw new Error("Connect a funding wallet.");
       const assets = parseUnits(amount, selected.decimals);
-      const depositAmount = (value: bigint) =>
-        `${reviewedAmount(value, selected.decimals)} ${selected.symbol}`;
+      // The deposit to the nearest, its fee up, what it credits at least down.
+      const depositAmount = (
+        value: bigint,
+        rounding: AmountRounding = "nearest",
+      ) =>
+        `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`;
       const sponsored =
         depositMethod === "relayer"
           ? await reviewSealSponsoredDeposit(
@@ -2662,12 +2677,12 @@ export function PositionApp({
               label: en("Intent service fee"),
               value:
                 sponsored.expectedFee === sponsored.fee
-                  ? en`Up to ${depositAmount(sponsored.fee)}`
-                  : en`About ${depositAmount(sponsored.expectedFee)} · up to ${depositAmount(sponsored.fee)} if gas rises`,
+                  ? en`Up to ${depositAmount(sponsored.fee, "up")}`
+                  : en`About ${depositAmount(sponsored.expectedFee, "up")} · up to ${depositAmount(sponsored.fee, "up")} if gas rises`,
             },
             {
               label: en("You receive"),
-              value: en`At least ${depositAmount(sponsored.credited)}`,
+              value: en`At least ${depositAmount(sponsored.credited, "down")}`,
               emphasis: true,
             },
             {
@@ -2870,11 +2885,13 @@ export function PositionApp({
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
         const floor = reviewAmount(
           parseUnits(minimum || "0", target.decimals),
           target.decimals,
           target.symbol,
+          "down",
         );
         setReview({
           ...reviewFields(
@@ -2949,11 +2966,12 @@ export function PositionApp({
           },
           buy: { symbol: into.symbol, decimals: into.decimals },
         });
-        const received = `${formatSwapAmount(tradeReceive.net, into.decimals)} ${into.symbol}`;
+        const received = `${formatSwapAmount(tradeReceive.net, into.decimals, into.symbol, "nearest")} ${into.symbol}`;
         const selling = reviewAmount(
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
         /** What this review read from the notes: the balance, and the notes the trade spends. */
         const tradeNotes = () =>
@@ -3202,8 +3220,14 @@ export function PositionApp({
           parseUnits(amount, selected.decimals),
           selected.decimals,
           selected.symbol,
+          "nearest",
         );
-        const floor = reviewAmount(requested, target.decimals, target.symbol);
+        const floor = reviewAmount(
+          requested,
+          target.decimals,
+          target.symbol,
+          "down",
+        );
         /** The order's own proof, then its publication. */
         /** The intent confirming asks of the wallet, with the chain's clock at `now`. */
         const intentRequest = (
@@ -3510,8 +3534,8 @@ export function PositionApp({
         const minShares = (expected * 995n) / 1000n;
         if (minAssets <= 0n || minShares <= 0n)
           throw new Error("Enter a larger conversion amount.");
-        const assetText = (value: bigint) =>
-          `${reviewedAmount(value, selected.decimals)} ${selected.symbol}`;
+        const assetText = (value: bigint, rounding: AmountRounding) =>
+          `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`;
         const conversionLinks = exitWarnings({
           logs: wallet.view?.logs ?? [],
           position: source,
@@ -3524,7 +3548,9 @@ export function PositionApp({
                 ? en("Review · Earn with Aave")
                 : en("Review · Stop earning")
               : en("Review conversion"),
-            assetYieldConversion ? assetText(assets) : selectedShares(shares),
+            assetYieldConversion
+              ? assetText(assets, "nearest")
+              : selectedShares(shares, "nearest"),
             en("Conversion terms"),
             assetYieldConversion
               ? en("Generate conversion proof")
@@ -3555,9 +3581,10 @@ export function PositionApp({
                   ? en("Expected after fees")
                   : en("Minimum receive")
                 : en("Minimum underlying"),
-              value: assetText(
-                relay && assetYieldConversion ? assets - relayFee : minAssets,
-              ),
+              value:
+                relay && assetYieldConversion
+                  ? assetText(assets - relayFee, "nearest")
+                  : assetText(minAssets, "down"),
               emphasis: assetYieldConversion,
             },
             ...(assetYieldConversion
@@ -3569,6 +3596,8 @@ export function PositionApp({
                       minShares,
                       balances[destination]?.shareDecimals ??
                         shareDecimalsOf(target),
+                      `${target.symbol} shares`,
+                      "down",
                     ),
                     title: formatUnits(
                       minShares,
@@ -3581,7 +3610,7 @@ export function PositionApp({
             relay
               ? {
                   label: en("Relay fee"),
-                  value: `${reviewedAmount(relayFee, selected.decimals, "up")} ${selected.symbol}`,
+                  value: `${reviewedAmount(relayFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`,
                 }
               : { label: en("Network gas"), value: en("Paid in ETH") },
           ],
@@ -3663,8 +3692,8 @@ export function PositionApp({
           throw new Error(
             `After fees, you can send at most ${
               requestedTransfer
-                ? `${reviewedAmount(await previewRedeem(wallet, source, sendPlan.max), selected.decimals)} ${selected.symbol}`
-                : selectedShares(sendPlan.max)
+                ? `${reviewedAmount(await previewRedeem(wallet, source, sendPlan.max), selected.decimals, selected.symbol, "down")} ${selected.symbol}`
+                : selectedShares(sendPlan.max, "down")
             }.`,
           );
         const relayTerm = relay
@@ -3672,7 +3701,7 @@ export function PositionApp({
               label: en("Relay fee"),
               value:
                 operation === "withdraw"
-                  ? `${reviewedAmount(relay.publicFee ?? 0n, selected.decimals, "up")} ${selected.symbol}`
+                  ? `${reviewedAmount(relay.publicFee ?? 0n, selected.decimals, selected.symbol, "up")} ${selected.symbol}`
                   : selectedShares(feeShares, "up"),
             }
           : {
@@ -3702,6 +3731,7 @@ export function PositionApp({
             assets - fee,
             selected.decimals,
             selected.symbol,
+            "nearest",
           );
           const withdrawTerms = (
             paid = fee,
@@ -3710,7 +3740,7 @@ export function PositionApp({
           ) => [
             {
               label: en("Minimum receive"),
-              value: `${reviewedAmount(minAssets - paid, selected.decimals)} ${selected.symbol}`,
+              value: `${reviewedAmount(minAssets - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
               emphasis: true,
             },
             feeTerm,
@@ -3731,11 +3761,12 @@ export function PositionApp({
             },
             slot: async (slotRelay, window) => {
               const slotFee = slotRelay.publicFee ?? 0n;
-              const feeText = `${reviewedAmount(slotFee, selected.decimals, "up")} ${selected.symbol}`;
+              const feeText = `${reviewedAmount(slotFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`;
               const arrives = reviewAmount(
                 assets - slotFee,
                 selected.decimals,
                 selected.symbol,
+                "nearest",
               );
               return {
                 fee: feeText,
@@ -3812,7 +3843,7 @@ export function PositionApp({
           });
         } else if (sendAs === "link") {
           const assets: bigint = await previewRedeem(wallet, source, shares);
-          const display = `${reviewedAmount(assets, selected.decimals)} ${selected.symbol}`;
+          const display = `${reviewedAmount(assets, selected.decimals, selected.symbol, "nearest")} ${selected.symbol}`;
           const cap = linkCapError(
             selected.symbol as TokenSymbol,
             formatUnits(assets, selected.decimals),
@@ -3920,9 +3951,9 @@ export function PositionApp({
           // In the asset when the amount was entered in it, else in position shares.
           const shown = async (value: bigint) =>
             requestedTransfer ? previewRedeem(wallet, source, value) : value;
-          const unit = (value: bigint, rounding?: AmountRounding) =>
+          const unit = (value: bigint, rounding: AmountRounding) =>
             requestedTransfer
-              ? `${reviewedAmount(value, selected.decimals, rounding)} ${selected.symbol}`
+              ? `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`
               : selectedShares(value, rounding);
           type Plan = Exclude<NonNullable<typeof sendPlan>, { max: bigint }>;
           const receiveOf = async (route: Plan) =>
@@ -3933,10 +3964,15 @@ export function PositionApp({
           /** The hero amount of a plan: what arrives. */
           const heroOf = (route: Plan, arrives: bigint) =>
             route.whole
-              ? unit(arrives)
+              ? unit(arrives, "nearest")
               : requestedTransfer
-                ? reviewAmount(arrives, selected.decimals, selected.symbol).text
-                : selectedShares(route.shares);
+                ? reviewAmount(
+                    arrives,
+                    selected.decimals,
+                    selected.symbol,
+                    "nearest",
+                  ).text
+                : selectedShares(route.shares, "nearest");
           const termsAt = async (
             route: Plan = plan,
             fee = feeShares,
@@ -3954,7 +3990,12 @@ export function PositionApp({
               ? [
                   {
                     label: en("Position shares sent"),
-                    value: reviewedAmount(route.carried, shareDecimals),
+                    value: reviewedAmount(
+                      route.carried,
+                      shareDecimals,
+                      `${selected.symbol} shares`,
+                      "nearest",
+                    ),
                     title: formatUnits(route.carried, shareDecimals),
                   },
                 ]
@@ -4797,6 +4838,7 @@ export function PositionApp({
       position,
       value,
       shareRateOf(position, balances[position.id]),
+      "nearest",
     );
   };
   const symbolOf = (asset: bigint) =>
@@ -5034,6 +5076,7 @@ export function PositionApp({
                 position,
                 note.note.value,
                 shareRateOf(position, balances[position.id]),
+                "nearest",
               ),
               timestamp: Date.now(),
               txHash: hash ?? "",
@@ -5534,8 +5577,8 @@ export function PositionApp({
       change: assets(whole > spends ? whole - spends : 0n),
       free: assets(sum(free) - whole),
       until: batchUntil(deadline),
-      text: (units) =>
-        `${formatSwapAmount(units, position.decimals)} ${position.symbol}`,
+      text: (units, rounding) =>
+        `${formatSwapAmount(units, position.decimals, position.symbol, rounding)} ${position.symbol}`,
     });
   };
   /** A batch slot's deadline (Unix seconds) as its wait says it: "3:12 PM". */
@@ -5613,10 +5656,10 @@ export function PositionApp({
     const decimals = from.decimals;
     const feeOf = async (shares: bigint) => ({
       shares,
-      text: `${reviewedAmount(await previewRedeem(wallet, pos, shares), decimals, "up")} ${symbol}`,
+      text: `${reviewedAmount(await previewRedeem(wallet, pos, shares), decimals, symbol, "up")} ${symbol}`,
     });
     const shown = (amount: string) =>
-      `${reviewedAmount(parseUnits(amount, decimals), decimals)} ${symbol}`;
+      `${reviewedAmount(parseUnits(amount, decimals), decimals, symbol, "nearest")} ${symbol}`;
     const entryOf = (row: { to: string; amount: string }) => ({
       kind: "send" as const,
       token: symbol,
@@ -5762,7 +5805,7 @@ export function PositionApp({
       !batchable ||
       !shown.relayed ||
       !shown.execute ||
-      !batchRouteOffered(config)
+      (!batchRouteOffered(config) && !batchable.payWithWallet)
     )
       return shown;
     const [direct, gate] = await Promise.all([
@@ -5772,7 +5815,21 @@ export function PositionApp({
       batchGate("transfer", batchable.position, batchable.newRoot),
     ]);
     const directFee = direct?.fee?.shares;
-    if (directFee === undefined) return shown;
+    if (!direct || directFee === undefined) {
+      if (!batchable.payWithWallet) return shown;
+      spendNeedsGas(false);
+      return {
+        ...shown,
+        submissionMethod: "wallet",
+        relayed: false,
+        terms: [spendTerm(false)],
+        batchable: undefined,
+        execute: batchable.payWithWallet,
+      };
+    }
+    // The direct reclaim also uses the quote obtained during review.
+    if (batchable.payWithWallet)
+      shown = { ...shown, execute: () => batchable.execute(direct) };
     const position = positions.find((p) => p.id === batchable.position);
     const feeText = (shares: bigint) =>
       (position &&
@@ -5802,7 +5859,7 @@ export function PositionApp({
       },
     });
     if (!batched) return shown;
-    const direct_ = shown.execute;
+    const direct_ = shown.execute!;
     return {
       ...shown,
       settlement: batched.offer,
@@ -5926,7 +5983,7 @@ export function PositionApp({
         const relay = await fundsRelay(config, operation, at, wallet.chainTime);
         const fee =
           operation === "withdraw"
-            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, "up")} ${held.symbol}`
+            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, held.symbol, "up")} ${held.symbol}`
             : positionSharesText(
                 held,
                 relay.fee?.shares ?? 0n,
@@ -6065,6 +6122,7 @@ export function PositionApp({
         batchable: {
           now: en("Take back now"),
           position: position.id,
+          payWithWallet: async () => wallet.reclaim(await signer(), commitment),
           execute: async (relay) => {
             const sent = await wallet.reclaim(undefined, commitment, relay);
             return sent.batch
@@ -6157,7 +6215,7 @@ export function PositionApp({
       return {
         ...reviewFields(
           en("Move to main balance"),
-          `${formatSwapAmount(balance.assets, position.decimals)} ${position.symbol}`,
+          `${formatSwapAmount(balance.assets, position.decimals, position.symbol, "nearest")} ${position.symbol}`,
           en("Move terms"),
           en("Move to main balance"),
         ),
@@ -6642,6 +6700,7 @@ export function PositionApp({
                         held,
                         payment.note.value,
                         shareRateOf(held, balances[held.id]),
+                        "nearest",
                       ),
                     },
                   });
@@ -7077,6 +7136,8 @@ export function PositionApp({
                     {formatTokenAmount(
                       balance?.assets ?? 0n,
                       position.decimals,
+                      position.symbol,
+                      "down",
                     )}
                     {balance?.shares ? (
                       <small
@@ -7090,6 +7151,8 @@ export function PositionApp({
                           amount: formatTokenAmount(
                             balance.shares,
                             balance.shareDecimals,
+                            `${position.symbol} shares`,
+                            "down",
                           ),
                         })}
                       </small>
@@ -7694,11 +7757,15 @@ export function PositionApp({
     positions.find((p) => p.id.toLowerCase() === address.toLowerCase()) ??
     positions.find((p) => p.underlying.toLowerCase() === address.toLowerCase());
   /** Shares as their asset, at this account's rate; idle shares are a fixed 10^6 a unit. */
-  const shareAmount = (p: PoolPosition, shares: bigint) =>
-    positionSharesText(p, shares, shareRateOf(p, balances[p.id]));
+  const shareAmount = (
+    p: PoolPosition,
+    shares: bigint,
+    rounding: AmountRounding,
+  ) => positionSharesText(p, shares, shareRateOf(p, balances[p.id]), rounding);
+  /** A payment's or link's amount, to the nearest. */
   const noteShares = (asset: bigint, shares: bigint) => {
     const p = positions.find((item) => BigInt(item.id) === asset);
-    return p && shareAmount(p, shares);
+    return p && shareAmount(p, shares, "nearest");
   };
   /** Wallet-sent actions with no transaction hash that still hold notes: the person may release them. */
   const walletWaits =
@@ -7748,13 +7815,16 @@ export function PositionApp({
       : undefined;
   const ownKeys = ownRecords && ownIndex(ownRecords);
   const detailFormat: DetailFormat = {
-    shares: (id, shares) => {
+    shares: (id, shares, rounding) => {
       const p = positionAt(id);
-      return p && shareAmount(p, shares);
+      return p && shareAmount(p, shares, rounding);
     },
-    assets: (id, units) => {
+    assets: (id, units, rounding) => {
       const p = positionAt(id);
-      return p && `${formatSwapAmount(units, p.decimals)} ${p.symbol}`;
+      return (
+        p &&
+        `${formatSwapAmount(units, p.decimals, p.symbol, rounding)} ${p.symbol}`
+      );
     },
     token: (id) => {
       const p = positionAt(id);
@@ -7887,7 +7957,7 @@ export function PositionApp({
         date: item.timestamp,
         amount: hidden
           ? "••••"
-          : item.detail && say(capAmountText(item.detail)),
+          : item.detail && say(capAmountText(item.detail, "nearest")),
         asset: item.token as string | undefined,
         status: t("Complete"),
         settled: true,

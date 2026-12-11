@@ -19,105 +19,11 @@
       }
     ]
   },
-  "release": {
-    "manifest": {
-      "format": "seal-release-manifest",
-      "version": 1,
-      "commit": "0123456789abcdef0123456789abcdef01234567",
-      "uncommittedSources": false,
-      "toolchain": {
-        "node": "24.11.1",
-        "rust": "1.94.1",
-        "nodeUsed": "24.11.1"
-      },
-      "site": {
-        "cid": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
-        "count": 3,
-        "bytes": 4242,
-        "sha256sums": "abababababababababababababababababababababababababababababababab",
-        "files": {
-          "index.html": "0101010101010101010101010101010101010101010101010101010101010101",
-          "assets/app-é.js": "0202020202020202020202020202020202020202020202020202020202020202",
-          "Z.txt": "0303030303030303030303030303030303030303030303030303030303030303"
-        }
-      },
-      "deployments": [
-        {
-          "path": "deployments.json",
-          "sha256": "0404040404040404040404040404040404040404040404040404040404040404",
-          "deployments": [
-            {
-              "deploymentId": "sepolia-1",
-              "chainId": 11155111,
-              "pool": "0x0000000000000000000000000000000000000100",
-              "proofManifestSha256": null,
-              "proofProfiles": [
-                {
-                  "id": "small1",
-                  "manifestSha256": "0505050505050505050505050505050505050505050505050505050505050505"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "proofManifests": [
-        {
-          "path": "proofs/proof-manifest.json",
-          "sha256": "0606060606060606060606060606060606060606060606060606060606060606"
-        }
-      ],
-      "binaries": [
-        {
-          "name": "seal",
-          "target": "x86_64-unknown-linux-gnu",
-          "sha256": "0707070707070707070707070707070707070707070707070707070707070707",
-          "bytes": 99
-        }
-      ]
-    },
-    "digest": "bdff8c305def7f34e77df8ffc9579f44e01f3c8353b1007da811f34190f47642",
-    "signatures": [
-      {
-        "signer": "alice",
-        "scheme": "eip191",
-        "signature": "0x4962e5d9125357f7025e6d38c7e8d45927918f7b25dfb6b468654c6e00397787588f02ecdeb8a1f33dbecb47b8ea306c9e78ba522c50d662f1f4084a7b771b091c"
-      },
-      {
-        "signer": "bob",
-        "scheme": "ed25519",
-        "signature": "a40168bb7b9d0959fbda809a3313b1d36f610b2711b3d68fd26d3a7ac21366a6957e20d9edc2ee3b5cb7858dc1f1abf2aeab721896d857acc887aeda629c0e0e"
-      }
-    ]
-  },
-  "signatures": {
-    "alice": {
-      "signer": "alice",
-      "scheme": "eip191",
-      "signature": "0x4962e5d9125357f7025e6d38c7e8d45927918f7b25dfb6b468654c6e00397787588f02ecdeb8a1f33dbecb47b8ea306c9e78ba522c50d662f1f4084a7b771b091c"
-    },
-    "bob": {
-      "signer": "bob",
-      "scheme": "ed25519",
-      "signature": "a40168bb7b9d0959fbda809a3313b1d36f610b2711b3d68fd26d3a7ac21366a6957e20d9edc2ee3b5cb7858dc1f1abf2aeab721896d857acc887aeda629c0e0e"
-    },
-    "carol": {
-      "signer": "carol",
-      "scheme": "ed25519",
-      "signature": "p6//2PfaUVBSc1I1HD1VflJPm1A7VM35kCkGlU8bS/OP+OjiR11GrsNkVYKgw7t51WRaADqjAJ4SG5e00XDODA=="
-    },
-    "mallory": {
-      "signer": "mallory",
-      "scheme": "ed25519",
-      "signature": "bc0a361344c94e4abb617249cd607d2b5c2c28f6622eb76885b5d523d6a484a6641f53fb269e660871b4abedcfc439c714840fba011d0b942ab1da9fa5cf5a0f"
-    }
-  },
-  "message": "seal-release-manifest-v1:bdff8c305def7f34e77df8ffc9579f44e01f3c8353b1007da811f34190f47642",
   "policyCases": [
     {
       "name": "independent Ethereum and Ed25519 keys",
-      "threshold": 3,
       "accepted": true,
+      "threshold": 3,
       "signers": [
         {
           "id": "alice",
@@ -138,8 +44,8 @@
     },
     {
       "name": "an Ethereum address with another ID and case",
-      "threshold": 2,
       "accepted": false,
+      "threshold": 2,
       "signers": [
         {
           "id": "alice",
@@ -155,8 +61,8 @@
     },
     {
       "name": "an Ed25519 key with another ID and hex encoding",
-      "threshold": 2,
       "accepted": false,
+      "threshold": 2,
       "signers": [
         {
           "id": "bob",
@@ -172,8 +78,8 @@
     },
     {
       "name": "an Ed25519 key in PEM and raw hex",
-      "threshold": 2,
       "accepted": false,
+      "threshold": 2,
       "signers": [
         {
           "id": "carol",
@@ -187,5 +93,267 @@
         }
       ]
     }
-  ]
+  ],
+  "release": {
+    "manifest": {
+      "format": "seal-release-manifest",
+      "version": 2,
+      "commit": null,
+      "uncommittedSources": false,
+      "toolchain": {
+        "node": "22.23.5",
+        "rust": "1.94.1",
+        "nodeUsed": "22.23.5"
+      },
+      "site": {
+        "cid": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+        "count": 10,
+        "bytes": 5327989,
+        "sha256sums": "3ffb2cbaa1d6f0d1ae21bef6bf3ece5f6b704a67f6dd8c50e260cbede50f82f3",
+        "files": {
+          "app-é.js": "872981fae168516bd2bc4b299dd15fe46bd21a4d4145694332376df30ba60cfe",
+          "index.html": "fe26c59e91ac8de694b2531dc3bdc1b7faf471d3d7e4e00870af60f5f22897cb",
+          "prover/36acf10b1309665d/manifest.json": "09da16e23e4f6bae9a13bb79d367e26494fd1800545dd6ba9682b5f70da65a5e",
+          "prover/36acf10b1309665d/pkg-threads/seal_wasm.js": "954014625e1800fcb637bc2ce0efbcfc0bdf238972a3cd812cc3010a38a99bc7",
+          "prover/36acf10b1309665d/pkg-threads/seal_wasm_bg.wasm": "2d6fb2d163ae1c859c20ec4de78384b35bdac8fb32a6264faeeb56d31c48b6cb",
+          "prover/36acf10b1309665d/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
+          "prover/36acf10b1309665d/pkg/seal_wasm.js": "58ff11b192881e48ee8cfa2ddd1c941d558a683557042c6e1cf17d548feb7dcf",
+          "prover/36acf10b1309665d/pkg/seal_wasm_bg.wasm": "ecf35b872aca1b435b236c13ecfea676d161f599f9d5d3a92bc676b4700cc92f",
+          "prover/36acf10b1309665d/stark-prover.js": "db3a163f3de2656a5695e704efa71bd28d5c05df81ea588108113bf005f43019",
+          "testnet-config.json": "b196f4d42e8293ced282b0fc27bdc367f11d01dc0689a69cc40dff2153e4b3e4"
+        }
+      },
+      "deployments": [
+        {
+          "path": "testnet-config.json",
+          "sha256": "b196f4d42e8293ced282b0fc27bdc367f11d01dc0689a69cc40dff2153e4b3e4",
+          "deployments": [
+            {
+              "deploymentId": "sepolia-0x0b81b27c1f6be9e38e3c26a1704733a8605525d3",
+              "chainId": 11155111,
+              "pool": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
+              "contracts": [
+                {
+                  "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
+                  "codeHash": "0xf9dab45b896d443eef5b3bf69cdbbf9780d62ee5d774f164aea0346dffd5347b",
+                  "name": "SealPool"
+                },
+                {
+                  "address": "0x10129773CEC8871Bec6180433F67c7bAD803E3c3",
+                  "codeHash": "0xc6ed88e5950349d0351450fb260ecb68ed5c4cb25af723234ec7a4094e9628e4",
+                  "name": "SepoliaAToken USDT"
+                },
+                {
+                  "address": "0x145435Bf78A2544179Dc891AAf33187c7805bdE2",
+                  "codeHash": "0xe7f17e17a8b7600fa8a9e57d85812b0f9dc796f233ad4c04dd241b070a3bf5fc",
+                  "name": "ConsolidateConstraintsP100T"
+                },
+                {
+                  "address": "0x1B0Ef476b5aCD5ec4635228A7d7967961a0e3F33",
+                  "codeHash": "0xe4934a46c9c72a1714272fdb129fbd6fa63a0d293067309a420eeec94252389b"
+                },
+                {
+                  "address": "0x291BC6a971535DfacA16FFf261C3a086A4F7A661",
+                  "codeHash": "0xedead1e2ed7d4aa77ae0d71d72d633ee22be7a21b3c7fd5ffa1bc1fe766a5685",
+                  "name": "SepoliaAToken WBTC"
+                },
+                {
+                  "address": "0x3852DaD5e08a355dF96c6ebD67a3Ce005203540C",
+                  "codeHash": "0xe4934a46c9c72a1714272fdb129fbd6fa63a0d293067309a420eeec94252389b"
+                },
+                {
+                  "address": "0x387e42e4AFf4e008Fa7D6233c320b42BbE017F48",
+                  "codeHash": "0x01388b45cbde6c4e125f13053f373d09a02c6c2269d00556ef025777e67eda0c",
+                  "name": "SepoliaAToken DAI"
+                },
+                {
+                  "address": "0x390BE24Ca4DC115E805eB6b399a3a73Ec7557041",
+                  "codeHash": "0xb64509374436f2e00afc339775614491a2e7b5b39e8dca815b81407d78a5c5df",
+                  "name": "TransactVerifierP100T"
+                },
+                {
+                  "address": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+                  "codeHash": "0xe7f98ee73dfe6d5c96cbf8936920f496b1b82f24326d6a415b4144a2252271de"
+                },
+                {
+                  "address": "0x3e349b5A0995fC94C6f770c84cAdB5cAe21e237a",
+                  "codeHash": "0xf77a17e69abd450c9986874f59f87579e0173107c23a9be522756c81f97f5df8"
+                },
+                {
+                  "address": "0x50267c9e8eF735C582884A0cBb3fB36dECfdd614",
+                  "codeHash": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+                  "name": "RootTransact16P100Data1"
+                },
+                {
+                  "address": "0x5b3d19183AEA7d6E5843f15c69FA817EEC54EF61",
+                  "codeHash": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+                  "name": "Poseidon1KB16"
+                },
+                {
+                  "address": "0x6CB08b1073CabEBFfE12304979f18526a064e846",
+                  "codeHash": "0xb4b4ecf7957d6ce90516e038384c83a2fdca1facb29e109197f9c70ffdd3fefb",
+                  "name": "RfqAdapter"
+                },
+                {
+                  "address": "0x777C37566E7DfaBCe01a4D69ce50eb5565d82635",
+                  "codeHash": "0x9a0cd0fda901f8100fa6449f62dd04fb59aae1c1f45ec738a482b3618b2b5fad",
+                  "name": "SepoliaAToken USDC"
+                },
+                {
+                  "address": "0x8545fb30d6994286Dd2bBD67A6597bf28deE9E8F",
+                  "codeHash": "0x26eac03dca491c076a451447b53353b5ee7adf2676c1dda2c197fc5c58e91088",
+                  "name": "SealRouteSolver"
+                },
+                {
+                  "address": "0x94f783B3f52f0061f80261EA22e10F72e6Ed427A",
+                  "codeHash": "0x8246e41ab5b816a933363b457b207d11165d069a5a7d7cd1785d5f82d75b1721",
+                  "name": "IntentAdapter"
+                },
+                {
+                  "address": "0x995CaeC70e76c700094ce454965D2C4E0499b8af",
+                  "codeHash": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+                  "name": "RootTransact16P100Data0"
+                },
+                {
+                  "address": "0x9A9241028Eb952769e9C7e1c1875e9859437f9C8",
+                  "codeHash": "0xb063a9665b494da8d7491e6870bdd6bb7ac1d87b66ec2947e68b5c14d0548d18",
+                  "name": "SealDepositAddressFactory"
+                },
+                {
+                  "address": "0x9CbdE22Cc995E8Af0A93f90073807bdC03BB2acE",
+                  "codeHash": "0x21bda6e9e87b561cead740ed6ddfe28e319c7bd632c926322f0b47c377652c92",
+                  "name": "SealDepositAddress"
+                },
+                {
+                  "address": "0x9Fb97Cbbb8EF040e31B318B7Cf3d056C682C8Fe3",
+                  "codeHash": "0xdb9ea92d0b7521b85ec6998858cf5a493ed175937254f81556d831f5a3a207db",
+                  "name": "CallAdapter"
+                },
+                {
+                  "address": "0x9a5BE72C56c69FcbbD2d6a6aDcAf5F107B419a87",
+                  "codeHash": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+                  "name": "RootTransact16P100Data2"
+                },
+                {
+                  "address": "0xA10eBA9A7E2eB4Bd454617FEeE9857888891Fb18",
+                  "codeHash": "0x478c61c3cb839d3c0b3d76fdf4427bcba605d95ed0e5e9fe22ab15f833d9ea7f",
+                  "name": "SepoliaAaveV3"
+                },
+                {
+                  "address": "0xB73042B36D5892e2d92120c6340D5AEC51c437E7",
+                  "codeHash": "0x0fec61596bd8ea271452826b360f90cd1ee1c428265348d6e7be2a91d4fe941f",
+                  "name": "ConsolidateVerifierP100T"
+                },
+                {
+                  "address": "0xC1439366fDaC3bd062310dC2D189ae5D62EAd9E8",
+                  "codeHash": "0x1179722b8c1ad9e8d2e39c06d62293a91c610ac68aba346c147ba47e36642895",
+                  "name": "TransactConstraintsP100T"
+                },
+                {
+                  "address": "0xCcB7D6873307f22f877D55051D8702185d7aD9Dd",
+                  "codeHash": "0x15e2c66264d724381eeac41ce73d71056df8dd70b5a1a8e6aa08062dfcf1a28a",
+                  "name": "BatchSettlement"
+                },
+                {
+                  "address": "0xD244Eb6160694cCc7589AD875502B7991863287a",
+                  "codeHash": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+                  "name": "ConsolidateP100TData"
+                },
+                {
+                  "address": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3",
+                  "codeHash": "0xe4068c0e5f3f2d9980793dd4314d2222dca27d03fd999cb5dca580fd90ceea0e"
+                },
+                {
+                  "address": "0xF0094943c23db4f8c9ab236bc3b061CfFe3C3ADD",
+                  "codeHash": "0x2fdbdef68de25b8923060778e8229b806b103158d4c5ecee0a14f842ff59d655",
+                  "name": "RootVerifierTransact16P100"
+                },
+                {
+                  "address": "0xF88f5b2e38c21D0D5163254e75D17eD250E6D28A",
+                  "codeHash": "0x5df1b9f294bb4a4bfa7b5d0e50608a5e772e0f04108a7fa3648aa2f008c73a69",
+                  "name": "ConvertAdapter"
+                },
+                {
+                  "address": "0xa99e3C98128687fEf85b0Cc4636a8C75B20F770B",
+                  "codeHash": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+                  "name": "TransactP100TData"
+                },
+                {
+                  "address": "0xb7a68DA0A884E7cA82237EA370f529313e1b9B48",
+                  "codeHash": "0xe4934a46c9c72a1714272fdb129fbd6fa63a0d293067309a420eeec94252389b"
+                },
+                {
+                  "address": "0xbAb3De14F82FB115981C906cB86362Aa9e46B172",
+                  "codeHash": "0x4eec791b0f56a9d355d7923eccee9502a524395b25214bc2f043ed0aa2dcd1b9"
+                },
+                {
+                  "address": "0xdEaBFF0ad37F3d55458A6521fC5acF9EB6198276",
+                  "codeHash": "0x69e8b840484cb088e81e2877dc7a417875b58cca8f6035aedc11ac50e29d1aa2",
+                  "name": "DepositAdapter"
+                },
+                {
+                  "address": "0xe78f4BA52b8E9787914628FA658204fd4325dE50",
+                  "codeHash": "0x8469d69d15eb677c3d5d9401df1e8ab59b7bfc82f5eadee9ab9b25449e469d44",
+                  "name": "RfqCalldata"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "prover": {
+        "path": "prover/36acf10b1309665d/manifest.json",
+        "sha256": "09da16e23e4f6bae9a13bb79d367e26494fd1800545dd6ba9682b5f70da65a5e",
+        "files": {
+          "prover/36acf10b1309665d/pkg-threads/seal_wasm.js": "954014625e1800fcb637bc2ce0efbcfc0bdf238972a3cd812cc3010a38a99bc7",
+          "prover/36acf10b1309665d/pkg-threads/seal_wasm_bg.wasm": "2d6fb2d163ae1c859c20ec4de78384b35bdac8fb32a6264faeeb56d31c48b6cb",
+          "prover/36acf10b1309665d/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
+          "prover/36acf10b1309665d/pkg/seal_wasm.js": "58ff11b192881e48ee8cfa2ddd1c941d558a683557042c6e1cf17d548feb7dcf",
+          "prover/36acf10b1309665d/pkg/seal_wasm_bg.wasm": "ecf35b872aca1b435b236c13ecfea676d161f599f9d5d3a92bc676b4700cc92f",
+          "prover/36acf10b1309665d/stark-prover.js": "db3a163f3de2656a5695e704efa71bd28d5c05df81ea588108113bf005f43019"
+        },
+        "batchRootKey": {
+          "path": "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key",
+          "sha256": "d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236"
+        }
+      },
+      "binaries": []
+    },
+    "digest": "ee7e45250ef5405c6a34cacabc20ce89f023a8a028e7d0ba756833272d2227df",
+    "signatures": [
+      {
+        "signer": "alice",
+        "scheme": "eip191",
+        "signature": "0xcbaed93b5d56d0a0990288e74bfec34a836553749ea0be6682575a383a792b670c06d905098ec4035e280e958031356e9c5caabcb9b949101915f470509afd7b1c"
+      },
+      {
+        "signer": "bob",
+        "scheme": "ed25519",
+        "signature": "b7823c2210d9909a8a6fcd75f601876e3460acdbc3dae3b3eb3a69ac630371d55e7e1d3a8390ee6f9d9ee1811889a502a1636d7ad2225f0d294c5ae53f23200b"
+      }
+    ]
+  },
+  "signatures": {
+    "alice": {
+      "signer": "alice",
+      "scheme": "eip191",
+      "signature": "0xcbaed93b5d56d0a0990288e74bfec34a836553749ea0be6682575a383a792b670c06d905098ec4035e280e958031356e9c5caabcb9b949101915f470509afd7b1c"
+    },
+    "bob": {
+      "signer": "bob",
+      "scheme": "ed25519",
+      "signature": "b7823c2210d9909a8a6fcd75f601876e3460acdbc3dae3b3eb3a69ac630371d55e7e1d3a8390ee6f9d9ee1811889a502a1636d7ad2225f0d294c5ae53f23200b"
+    },
+    "carol": {
+      "signer": "carol",
+      "scheme": "ed25519",
+      "signature": "laHLLaxEAJw9+OL5TG+ncwOxx3FRcCYkSPqijCGheJKlrV0SJwZH+xUY9gH3G++dG+KdCCL9jchWcGzCXT5XAQ=="
+    },
+    "mallory": {
+      "signer": "mallory",
+      "scheme": "ed25519",
+      "signature": "1d96860562cc94799e3101eacb3543ac3cd9479e13737f91868b55f7602698e2561132fe177916edccdbc2ef1530e09cc498b93ae5ba69de8dba8e2605c7ce04"
+    }
+  },
+  "message": "seal-release-manifest-v2:ee7e45250ef5405c6a34cacabc20ce89f023a8a028e7d0ba756833272d2227df"
 }

@@ -192,15 +192,7 @@ impl Engine {
         })();
         let (nullifiers, request, deadline) = recovered.map_err(|_| AdmissionError::Invalid)?;
         ensure!(
-            self.journal.data.records.len() < 10000
-                && self
-                    .journal
-                    .data
-                    .records
-                    .values()
-                    .filter(|r| r.completed_at.is_none())
-                    .count()
-                    < 1000,
+            self.journal.data.has_admission_capacity(),
             AdmissionError::Capacity
         );
         let operation = Record::operation_of(&request);

@@ -134,7 +134,11 @@ async fn from_block(api: &Api) -> Option<u64> {
     let head = match api.rpc.last_head() {
         Some((number, _)) => number,
         None => crate::transport::rpc::number(
-            &api.rpc.request("eth_blockNumber", json!([])).await.ok()?,
+            &api.rpc
+                .background()
+                .request("eth_blockNumber", json!([]))
+                .await
+                .ok()?,
         )
         .ok()?,
     };
@@ -196,7 +200,7 @@ pub async fn register(
             );
         }
     };
-    match derivation(&api.config, &api.rpc, scope.factory).await {
+    match derivation(&api.config, &api.rpc.background(), scope.factory).await {
         Some(true) => {}
         Some(false) => {
             return error(

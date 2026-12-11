@@ -134,20 +134,11 @@ export function useBatchWaits({
       following.current.set(id, controller);
       const set = (wait: BatchWait, reason?: string) =>
         setStatuses((all) => ({ ...all, [id]: { wait, reason } }));
-      // The relayer says `unknown` of a slot it hasn't admitted yet, as while this device still
-      // submits it: it no longer lists one only after it said a slot state of it, or once this
-      // device saved its label (when the relayer queued it).
-      let listed = false;
-      void wallet
-        .followBatch(id, relayer(), {
-          signal: controller.signal,
-          onStatus: (status) => {
-            if (status.state === "unknown" && !listed && !saved.current[id])
-              return;
-            if (status.state !== "unknown") listed = true;
-            set(status.state as BatchWait, status.reason);
-          },
-        })
+      void followBatchSlot(wallet, id, relayer(), {
+        signal: controller.signal,
+        queued: () => saved.current[id] !== undefined,
+        onStatus: (status) => set(status.state as BatchWait, status.reason),
+      })
         .then((status) => {
           if (controller.signal.aborted) return;
           set(status.state as BatchWait, status.reason);
@@ -178,6 +169,80 @@ export function useBatchWaits({
   }, [wallet, relayer, key, tick, statuses]);
 
   return batchWaitRows(shown, labels, statuses, until);
+}
+
+/** How long a follow that read `unknown` too early waits before it follows again. */
+export const REFOLLOW_MS = 5_000;
+
+/** Why a follow that read `unknown` too early stopped (`followBatchSlot`). */
+const EARLY = new Error("Followed again: the relayer had not listed it yet");
+
+/** Resolves after `ms`, or rejects with the signal's reason once it aborts. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * Follows a batch slot (`wallet.followBatch`) until the relayer says it is final, reporting each
+ * state its wait shows to `onStatus`. The relayer says `unknown` of a slot it hasn't admitted
+ * yet, as while this device still submits it: it no longer lists one only after it said a slot
+ * state of it, or once this device saved its label (`queued`, when the relayer queued it).
+ * An `unknown` read before either is not shown, and the slot is followed again after
+ * `refollowMs`: a follow reports a state only when it changes, so it would never read that
+ * `unknown` again once the label is saved, nor say "Not found" of a slot the relayer forgot.
+ */
+export async function followBatchSlot(
+  wallet: Pick<BatchWaitWallet, "followBatch">,
+  id: string,
+  relay: { followBatch(...args: never[]): Promise<RelayStatus> },
+  {
+    signal,
+    queued,
+    onStatus,
+    refollowMs = REFOLLOW_MS,
+  }: {
+    signal: AbortSignal;
+    queued: () => boolean;
+    onStatus: (status: RelayStatus) => void;
+    refollowMs?: number;
+  },
+): Promise<RelayStatus> {
+  let listed = false;
+  for (;;) {
+    signal.throwIfAborted();
+    const early = new AbortController();
+    const stop = () => early.abort(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await wallet.followBatch(id, relay, {
+        signal: early.signal,
+        onStatus: (status) => {
+          if (status.state === "unknown" && !listed && !queued()) {
+            early.abort(EARLY);
+            return;
+          }
+          if (status.state !== "unknown") listed = true;
+          onStatus(status);
+        },
+      });
+    } catch (error) {
+      if (signal.aborted || early.signal.reason !== EARLY) throw error;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+    await pause(refollowMs, signal);
+  }
 }
 
 const open = (record: InFlightRecord) =>

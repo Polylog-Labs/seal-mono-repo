@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, LockKeyhole, RefreshCw, Users } from "lucide-react";
 import type { BigNumberish } from "ethers";
-import { formatTokenAmount, type AmountRounding } from "../token-amount";
+import {
+  amountPlaces,
+  formatTokenAmount,
+  type AmountRounding,
+} from "../token-amount";
 import type { PoolPosition } from "../types";
 import { Modal } from "./Modal";
 import type { ActionReviewDetails } from "./FundsReview";
@@ -105,8 +109,9 @@ export function QuoteValidityLabel({
 const amount = (
   value: BigNumberish,
   decimals: number,
-  rounding?: AmountRounding,
-) => formatTokenAmount(BigInt(value), decimals, rounding);
+  symbol: string,
+  rounding: AmountRounding,
+) => formatTokenAmount(BigInt(value), decimals, symbol, rounding);
 
 /** "USDC → WETH", with Aave positions marked. */
 function pairText(
@@ -132,17 +137,22 @@ export function listingSize(
     position.decimals +
     (position.id?.length === 66 && position.mode === "idle" ? 0 : 6);
   const smallest =
-    10n ** BigInt(shareDecimals - Math.min(6, position.decimals));
+    10n **
+    BigInt(
+      shareDecimals -
+        Math.min(amountPlaces(position.symbol), position.decimals),
+    );
+  // The bounds of what the maker takes: never shown wider than they are.
   const min =
     listing.minShares >= smallest
-      ? amount(listing.minShares, shareDecimals, "up")
+      ? amount(listing.minShares, shareDecimals, position.symbol, "up")
       : undefined;
   // Anything above a trillion tokens is no limit at all.
   if (listing.maxShares >= 10n ** BigInt(shareDecimals + 12))
     return min
       ? t("From {min} {symbol}", { min, symbol: position.symbol })
       : t("Any size");
-  const max = `${amount(listing.maxShares, shareDecimals)} ${position.symbol}`;
+  const max = `${amount(listing.maxShares, shareDecimals, position.symbol, "down")} ${position.symbol}`;
   return min ? `${min} – ${max}` : t("Up to {max}", { max });
 }
 
@@ -410,21 +420,36 @@ function SlippageLine({
       : reference
         ? reference.source === "market"
           ? t("Measured against the market quote on Swap: {amount} {symbol}.", {
-              amount: routeAmount(reference.amount, buy.decimals),
+              amount: routeAmount(
+                reference.amount,
+                buy.decimals,
+                buy.symbol,
+                "nearest",
+              ),
               symbol: buy.symbol,
             })
           : slippage.market
             ? t(
                 "Measured against the best maker quote when you asked: {amount} {symbol}. The market had no quote for this size.",
                 {
-                  amount: routeAmount(reference.amount, buy.decimals),
+                  amount: routeAmount(
+                    reference.amount,
+                    buy.decimals,
+                    buy.symbol,
+                    "nearest",
+                  ),
                   symbol: buy.symbol,
                 },
               )
             : t(
                 "Measured against the best maker quote when you asked: {amount} {symbol}. This network has no market quote.",
                 {
-                  amount: routeAmount(reference.amount, buy.decimals),
+                  amount: routeAmount(
+                    reference.amount,
+                    buy.decimals,
+                    buy.symbol,
+                    "nearest",
+                  ),
                   symbol: buy.symbol,
                 },
               )
@@ -531,7 +556,7 @@ export function DarkPoolQuotes({
     const into =
       positions.find((p) => p.id.toLowerCase() === position.toLowerCase()) ??
       buy;
-    return `${routeAmount(value, into.decimals)} ${into.symbol}`;
+    return `${routeAmount(value, into.decimals, into.symbol, "nearest")} ${into.symbol}`;
   };
   const swapButton = view.useSwap && (
     <button
@@ -651,7 +676,12 @@ export function DarkPoolQuotes({
                   (p) => p.id.toLowerCase() === offer.buyPosition.toLowerCase(),
                 ) ?? buy;
               // What lands after every fee: the relayer's comes off only when paid from it.
-              const received = routeAmount(quoteNet(offer), into.decimals);
+              const received = routeAmount(
+                quoteNet(offer),
+                into.decimals,
+                into.symbol,
+                "nearest",
+              );
               const usable = offerLive(offer) || offer === taken;
               // Below max slippage: shown, never taken.
               const below = Boolean(check && offer.buyAssets < check.floor);
@@ -699,11 +729,21 @@ export function DarkPoolQuotes({
                           <>
                             {" · "}
                             {t("Network cost")}{" "}
-                            {amount(offer.costs.network, into.decimals, "up")}{" "}
+                            {amount(
+                              offer.costs.network,
+                              into.decimals,
+                              into.symbol,
+                              "up",
+                            )}{" "}
                             {into.symbol}
                             {" · "}
                             {t("Spread")}{" "}
-                            {amount(offer.costs.spread, into.decimals, "up")}{" "}
+                            {amount(
+                              offer.costs.spread,
+                              into.decimals,
+                              into.symbol,
+                              "up",
+                            )}{" "}
                             {into.symbol}
                           </>
                         )}
@@ -863,7 +903,12 @@ export function darkPoolReview<T extends ActionReviewDetails>(
 ): T {
   const { offer } = view;
 
-  const received = reviewAmount(view.receive.net, view.decimals, view.symbol);
+  const received = reviewAmount(
+    view.receive.net,
+    view.decimals,
+    view.symbol,
+    "nearest",
+  );
   return {
     ...base,
     summaryTitle: en("Trade terms"),

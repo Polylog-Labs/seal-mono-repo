@@ -44,7 +44,7 @@ on every new address (URL, CID, onion address) users are sent to.
 [`scripts/ops/probe.ts`](../../scripts/ops/probe.ts) checks, from outside the hosts it watches:
 
 - each site answers 200 with HTML and the hosted security headers, and, with `--manifest`, serves
-  the `index.html` the [release manifest](../../scripts/release/README.md) names;
+  the exact bytes of every file listed in the [release manifest](../../scripts/release/README.md);
 - the relayer's `/relay/health`: live, on the expected chain, signing, a chain head younger than
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
@@ -59,7 +59,7 @@ alerts on a non-zero exit can run it:
 ```
 
 The GitHub `External probe` workflow runs on demand from the Actions tab. Repository variables
-set its targets and limits, and it checks the release manifest when that file is in the checkout.
+set its targets and limits. A chain-1 probe requires the release manifest in the checkout. The staging probe checks it when available.
 
 Before mainnet activation, the on-call operator configures a recurring probe on a host independent
 of GitHub, the wallet and the relayer. Use the five-minute cadence above and record the active

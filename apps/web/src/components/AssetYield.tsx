@@ -41,7 +41,9 @@ export function AssetYieldDialog({
   convert: (earn: boolean) => void;
 }) {
   const balance = (amount: bigint) =>
-    hidden ? "••••" : `${formatSwapAmount(amount, decimals)} ${symbol}`;
+    hidden
+      ? "••••"
+      : `${formatSwapAmount(amount, decimals, symbol, "down")} ${symbol}`;
   const total = idle + earning;
   const netApy = blendedAssetApy(total, earning, aaveApy);
   return (
@@ -160,7 +162,7 @@ export function AssetYieldEntry({
   disabled?: boolean;
   needsWallet?: boolean;
 }) {
-  const available = formatSwapAmount(balance, decimals);
+  const available = formatSwapAmount(balance, decimals, symbol, "down");
   let value = 0n;
   try {
     value = parseUnits(amount, decimals);

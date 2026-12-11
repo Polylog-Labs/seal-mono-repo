@@ -38,7 +38,7 @@ GitHub runs TypeScript lint, typecheck and unit tests on pushes to `main` and pu
 
 Vercel never builds on push: each site's `vercel.json` sets `"git": { "deploymentEnabled": false }`. Keep it that way.
 
-- Install the pre-push hook once per clone with `just hooks`. It needs Node.js 24, the version the Vercel projects use (`nvm install 24`), and the Vercel CLI with TypeScript 7 support, installed on Node.js 24 and logged in to the team (`npm i -g vercel@68.0.0`).
+- After fetching `origin/main`, install its pre-push hook with `just hooks`. The command copies the hook into Git’s private directory. Repeat after an approved hook change. It needs Node.js 24, the version the Vercel projects use (`nvm install 24`), and the Vercel CLI with TypeScript 7 support, installed on Node.js 24 and logged in to the team (`npm i -g vercel@68.0.0`).
 - On a push to `main`, the hook builds each site whose files changed from the pushed commit, in a clean worktree (`.git/seal-deploy/tree`), and deploys it with `vercel deploy --prebuilt --prod` before the push goes out. Every selected site must build before the first is promoted; a failed build stops the push.
 - `SEAL_SKIP_DEPLOY=1 git push` pushes without deploying; use it only when no site can change. `SEAL_DEPLOY_DRY=1 git push` builds without deploying or pushing.
 - Merging on GitHub updates `main` without running the local hook. For an approved production deployment after a GitHub merge, use the checkout that last deployed so the hook can read `.git/seal-deploy/<project>.sha`. Set `deployed_commit` to the previously deployed commit as a fallback for sites without a local record. Fetch `main`, then run:

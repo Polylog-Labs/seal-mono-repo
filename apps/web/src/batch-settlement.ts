@@ -5,6 +5,7 @@ import type {
   InFlightRecord,
 } from "@seal-pool/sdk/stark";
 import { en } from "../../shared/i18n/core";
+import type { AmountRounding } from "./token-amount";
 import type { Activity, Config, TokenSymbol } from "./types";
 import type { ReviewChoice } from "./components/FundsReview";
 
@@ -453,7 +454,7 @@ export type HoldingSpend = "payment" | "link" | "withdrawal";
  * (`orderPreparation`'s `held`): a slot spends whole notes, so it holds their total (`whole`)
  * until its batch settles or times out, by `until`, and its change (`whole` less the amount and
  * the fee) comes back then. `free` is what stays spendable meanwhile. Token units, formatted by
- * `text`.
+ * `text`: what it holds and returns to the nearest, what stays spendable down.
  */
 export function slotHold({
   spend,
@@ -468,17 +469,20 @@ export function slotHold({
   change: bigint;
   free: bigint;
   until: string;
-  text: (units: bigint) => string;
+  text: (units: bigint, rounding: AmountRounding) => string;
 }): { terms: { label: string; value: string }[]; note: string } {
-  const held = text(whole);
-  const back = text(change);
+  const held = text(whole, "nearest");
+  const back = text(change, "nearest");
   return {
     terms: [
       {
         label: en("Held until it settles"),
         value: en`${held} · ${back} returns after`,
       },
-      { label: en("Still spendable"), value: text(free > 0n ? free : 0n) },
+      {
+        label: en("Still spendable"),
+        value: text(free > 0n ? free : 0n, "down"),
+      },
     ],
     note:
       spend === "payment"

@@ -173,7 +173,7 @@ pub async fn submit(
     if !api.admit_once(&headers, path.as_str(), &body) {
         return api.work_required();
     }
-    admit(&api, &api.rpc, &body, None).await
+    admit(&api, &api.rpc.background(), &body, None).await
 }
 
 /// The answer of `POST /relay/intents` for an intent that is open.
@@ -425,10 +425,10 @@ pub async fn cancel(
     let Ok(spends) = nullifiers(&saved.intent) else {
         return AdmissionError::Unavailable.into_response();
     };
-    let Ok(head) = api.rpc.head(&api.config).await else {
+    let Ok(head) = api.rpc.background().head(&api.config).await else {
         return AdmissionError::RpcUnavailable.into_response();
     };
-    match outcome(&api, &api.rpc, adapter, &head, id, &spends).await {
+    match outcome(&api, &api.rpc.background(), adapter, &head, id, &spends).await {
         Ok(Some(outcome)) => {
             if book::close(&api.db, id, &outcome).await.is_err() {
                 return AdmissionError::Unavailable.into_response();
@@ -549,7 +549,7 @@ pub async fn quote(
     if shares.is_zero() {
         return fail(StatusCode::BAD_REQUEST, "Invalid quote request");
     }
-    let Ok(head) = api.rpc.head(&api.config).await else {
+    let Ok(head) = api.rpc.background().head(&api.config).await else {
         return AdmissionError::RpcUnavailable.into_response();
     };
     match swap_quote(&api, adapter, &head, &request, shares).await {
@@ -603,6 +603,7 @@ async fn swap_quote(
     };
     let rpc_failed = |_| AdmissionError::RpcUnavailable.into_response();
     let config = &api.config;
+    let rpc = api.rpc.background();
     let (sell, buy) = (
         U256::from_be_bytes(request.sell_position.0),
         U256::from_be_bytes(request.buy_position.0),
@@ -611,7 +612,7 @@ async fn swap_quote(
         return Err(fail(StatusCode::BAD_REQUEST, "Invalid quote request"));
     };
     let redeem = SealPool::previewRedeemCall { id: sell, shares };
-    let sell_amount = match api.rpc.call(config.pool, redeem, head).await {
+    let sell_amount = match rpc.call(config.pool, redeem, head).await {
         Ok(amount) if !amount.is_zero() => amount,
         Ok(_) => return Err(unavailable("nothing_redeemed")),
         Err(error) if error.is::<SimulationRevert>() => {
@@ -619,12 +620,11 @@ async fn swap_quote(
         }
         Err(error) => return Err(rpc_failed(error)),
     };
-    let weth = api
-        .rpc
+    let weth = rpc
         .call(config.pool, SealPool::wethCall {}, head)
         .await
         .map_err(rpc_failed)?;
-    let Some(mut routes) = Routes::new(config, api.rpc.clone(), weth) else {
+    let Some(mut routes) = Routes::new(config, rpc.clone(), weth) else {
         return Err(AdmissionError::Unavailable.into_response());
     };
     let routes = routes.for_pair(sell_token, buy_token);
@@ -632,7 +632,7 @@ async fn swap_quote(
     // price (`quote::fee_price`), converted at the public reference prices its other fees use.
     // Without those prices the fill goes unpriced, as before.
     let (pricing, price) = if config.quotes_mainnet_gas() {
-        let price = fees::fee_price(config, &api.rpc, head)
+        let price = fees::fee_price(config, &rpc, head)
             .await
             .price()
             .map_err(|_| unavailable("network_cost_unavailable"))?;
@@ -677,8 +677,7 @@ async fn swap_quote(
         None if !PRICED_CHAINS.contains(&config.chain_id) => U256::ZERO,
         None => return Err(unavailable("reference_prices_unavailable")),
     };
-    let fee_bps = api
-        .rpc
+    let fee_bps = rpc
         .call(adapter, feeBpsCall {}, head)
         .await
         .map_err(rpc_failed)?;

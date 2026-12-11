@@ -71,7 +71,7 @@ for (const [name, viewport] of viewports) {
     await expect(balance).toHaveText("Balance: 1,993.94 · Idle");
     await expect(from.getByRole("button")).toHaveText([
       "Idle 1,993.94",
-      "Aave 897.336728",
+      "Aave 897.336",
     ]);
     await expect(
       from.getByRole("button", { name: "Idle 1,993.94" }),
@@ -80,7 +80,7 @@ for (const [name, viewport] of viewports) {
 
     // Aave picked by hand: its balance, and Max sells exactly it.
     await from.getByRole("button", { name: /^Aave/ }).click();
-    await expect(balance).toHaveText("Balance: 897.336728 · Aave");
+    await expect(balance).toHaveText("Balance: 897.336 · Aave");
     await page.getByRole("button", { name: "MAX", exact: true }).click();
     await expect(amount).toHaveValue("897.336728");
     await expect(page.locator(".funds-shortfall")).toHaveCount(0);
@@ -117,11 +117,11 @@ for (const [name, viewport] of viewports) {
     );
     await note.getByRole("button", { name: "Sell 897.33 from Aave" }).click();
     await expect(amount).toHaveValue("897.336728");
-    await expect(balance).toHaveText("Balance: 897.336728 · Aave");
+    await expect(balance).toHaveText("Balance: 897.336 · Aave");
 
     // Limit shares the card: the same names and the same way out.
     await page.getByRole("button", { name: "Limit", exact: true }).click();
-    await expect(balance).toHaveText("Balance: 897.336728 · Aave");
+    await expect(balance).toHaveText("Balance: 897.336 · Aave");
     await amount.fill("1200");
     await expect(note.getByRole("button")).toHaveText([
       "Sell from Idle",
@@ -136,7 +136,7 @@ for (const [name, viewport] of viewports) {
     await page
       .getByRole("button", { name: "Private quotes", exact: true })
       .click();
-    await expect(balance).toHaveText("Balance: 897.336728 · Aave");
+    await expect(balance).toHaveText("Balance: 897.336 · Aave");
     await expect(note.getByRole("button")).toHaveText([
       "Sell from Idle",
       "Sell 897.33 from Aave",
@@ -295,10 +295,10 @@ test("a sync keeps the position shown, unless it is drained", async ({
   await expect(balance).toHaveText("Balance: 500 · Idle");
   await expect(
     page.getByRole("group", { name: "Sell from" }).getByRole("button"),
-  ).toHaveText(["Idle 500", "Aave 897.336728"]);
+  ).toHaveText(["Idle 500", "Aave 897.336"]);
   // Idle drained: the sale moves to the position that holds the token.
   await sync(0n, 897_336728n);
-  await expect(balance).toHaveText("Balance: 897.336728 · Aave");
+  await expect(balance).toHaveText("Balance: 897.336 · Aave");
   await expect(page.getByRole("group", { name: "Sell from" })).toHaveCount(0);
 });
 
