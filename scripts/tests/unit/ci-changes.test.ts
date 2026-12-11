@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -150,6 +151,7 @@ test("a failed site build blocks every promotion and a successful batch deploys 
   const env = {
     PATH: bin + ":/usr/bin:/bin",
     HOME: fixture,
+    VITE_SEAL_RELAYER: "fixture-override",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Fixture",
     GIT_COMMITTER_NAME: "Fixture",
@@ -184,17 +186,30 @@ test("a failed site build blocks every promotion and a successful batch deploys 
   git("commit", "--quiet", "-m", "base");
   const base = git("rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/main", base);
+  const installed = join(repo, ".git/seal-hooks/pre-push");
+  mkdirSync(join(repo, ".git/seal-hooks"));
+  writeFileSync(
+    installed,
+    readFileSync(join(repo, "scripts/git-hooks/pre-push")),
+    { mode: 0o700 },
+  );
+  git("switch", "-qc", "candidate");
   writeFileSync(join(repo, "config/npm/package.json"), "{}");
   git("add", ".");
   git("commit", "--quiet", "-m", "touch every site");
-  const target = git("rev-parse", "HEAD");
+  const candidate = git("rev-parse", "HEAD");
   writeTool(
     "node",
     `if [ "$1" = -p ]; then echo 24; else exec "${process.execPath}" "$@"; fi`,
   );
   writeTool(
     "npm",
-    'test "$1" = --prefix && test "$2" = config/npm && mkdir -p "$2/node_modules"',
+    `test "$1" = --prefix
+test "$2" = config/npm
+test "$3" = ci
+test -z "$(printenv VITE_SEAL_RELAYER)"
+test ! -e "$2/node_modules"
+mkdir "$2/node_modules"`,
   );
   writeTool(
     "vercel",
@@ -209,6 +224,8 @@ case "$1" in
   build)
     test "$VERCEL_INSTALL_COMPLETED" = 1
     test "$VERCEL_ENV" = production
+    test -z "$(printenv VITE_SEAL_RELAYER)"
+    test ! -e .vercel/.env.production.local
     if [ -f "$HOME/fail-second" ] && [ "$(grep -c '^build ' "$CALLS")" = 2 ]; then exit 1; fi
     mkdir -p .vercel/output
     echo "$VERCEL_PROJECT_ID" > .vercel/output/config.json ;;
@@ -218,17 +235,17 @@ case "$1" in
   *) exit 1 ;;
 esac`,
   );
-  const invoke = (fail: boolean, dry = false) => {
+  const invoke = (target: string, fail = false, dry = false, from = base) => {
     writeFileSync(calls, "");
     if (fail) writeFileSync(join(fixture, "fail-second"), "");
     else rmSync(join(fixture, "fail-second"), { force: true });
-    execFileSync("sh", [join(scripts, "git-hooks/pre-push")], {
+    execFileSync(installed, [], {
       cwd: repo,
       env: {
         ...env,
         SEAL_DEPLOY_DRY: dry ? "1" : "0",
       },
-      input: `refs/heads/main ${target} refs/heads/main ${base}\n`,
+      input: `refs/heads/main ${target} refs/heads/main ${from}\n`,
       stdio: ["pipe", "pipe", "pipe"],
     });
   };
@@ -237,13 +254,55 @@ esac`,
       .trim()
       .split("\n")
       .map((line) => line.split(" ")[0]);
-  assert.throws(() => invoke(true));
+  const requiresMain =
+    /a site build requires a commit on the first-parent history/;
+  // A candidate cannot start installation or a dry build on the release machine.
+  for (const dry of [true, false]) {
+    assert.throws(() => invoke(candidate, false, dry), requiresMain);
+    assert.equal(readFileSync(calls, "utf8"), "");
+    assert.equal(existsSync(join(repo, ".git/seal-deploy/tree")), false);
+  }
+  // Preserve a merge's second parent as a distinct snapshot from the reviewed merge result.
+  git("switch", "-qc", "release", base);
+  git("merge", "--no-ff", "--quiet", "candidate", "-m", "approve site changes");
+  const target = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", target);
+  assert.throws(() => invoke(candidate), requiresMain);
+  assert.equal(existsSync(join(repo, ".git/seal-deploy/tree")), false);
+  git("switch", "-qc", "backend-only", target);
+  mkdirSync(join(repo, "intent-service-rs"));
+  writeFileSync(
+    join(repo, "intent-service-rs/backend.rs"),
+    "// backend-only change\n",
+  );
+  git("add", ".");
+  git("commit", "-qm", "change only the relayer");
+  const backend = git("rev-parse", "HEAD");
+  invoke(backend, false, false, target);
+  assert.equal(readFileSync(calls, "utf8"), "");
+  assert.equal(existsSync(join(repo, ".git/seal-deploy/tree")), false);
+  // Neither the checkout nor an unmerged planner is a source of release instructions.
+  git("switch", "-q", "candidate");
+  writeFileSync(
+    join(repo, "scripts/ci/affected.ts"),
+    "// candidate planner fixture\n",
+  );
+  writeFileSync(
+    join(repo, "scripts/git-hooks/pre-push"),
+    "# unused checkout hook\n",
+  );
+  git("commit", "-qam", "change release tooling in the candidate");
+  assert.throws(() => invoke(git("rev-parse", "HEAD")), requiresMain);
+  assert.equal(readFileSync(calls, "utf8"), "");
+  assert.throws(() => invoke(target, true));
   assert.deepEqual(actions(), ["pull", "build", "pull", "build"]);
   const builds = ["pull", "build", "pull", "build", "pull", "build"];
-  assert.throws(() => invoke(false, true));
+  assert.throws(() => invoke(target, false, true));
   assert.deepEqual(actions(), builds);
-  invoke(false);
+  invoke(target);
   assert.deepEqual(actions(), [...builds, "deploy", "deploy", "deploy"]);
-  invoke(false);
+  invoke(target);
   assert.equal(readFileSync(calls, "utf8"), "");
+  invoke(base);
+  assert.deepEqual(actions(), [...builds, "deploy", "deploy", "deploy"]);
 });
