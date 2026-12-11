@@ -11,6 +11,7 @@ import {
   backupLogKey,
   backupRelayers,
   backupTargets,
+  fetchAllBackups,
   uploadBackup,
   validBackupLog,
   type BackupLog,
@@ -28,7 +29,7 @@ import {
   writeFolderBackup,
 } from "./account-folder-backup";
 import { readAccountStorage, writeAccountStorage } from "./account-storage";
-import { exportAccountFile } from "./private-account";
+import { exportAccountFile, mergeRecoveredBackups } from "./private-account";
 import { onVaultSaved } from "./storage";
 import type { AccountVault, Config, Session } from "./types";
 
@@ -209,6 +210,11 @@ const errorMessage = (error: unknown) =>
   error instanceof BackupTooLargeError
     ? error.message
     : en("Couldn’t reach the relayer. It will try again shortly.");
+
+const recoveryKey = (session: Session) =>
+  `seal:pending-backup-restore:${session.storageKey}`;
+export const markBackupRestorePending = (session: Session) =>
+  writeAccountStorage(recoveryKey(session), "1");
 
 export function startAutoBackup(
   config: Config,
@@ -408,6 +414,43 @@ export function startAutoBackup(
     }
   }
 
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  let recoveryFailures = 0;
+  async function retryRestore() {
+    try {
+      if (!live() || (await readAccountStorage(recoveryKey(session))) !== "1")
+        return;
+      const keys = await backupKeys(session);
+      if (keys && live()) {
+        const relayers = await backupRelayers(config);
+        const result = await fetchAllBackups(keys, relayers);
+        if (!live()) return;
+        if (result.copies.length) {
+          await mergeRecoveredBackups(
+            config,
+            session,
+            result.copies.map((copy) => copy.text),
+            () => {
+              if (!live()) throw new Error("Account closed.");
+            },
+          );
+        }
+        if (relayers.length && !result.unavailable.length && live()) {
+          await writeAccountStorage(recoveryKey(session), "0");
+          return;
+        }
+      }
+    } catch {
+      // Keep the durable marker until the relayers answer and the merge is saved.
+    }
+    if (live())
+      recoveryTimer = setTimeout(
+        () => void retryRestore(),
+        RETRY[Math.min(recoveryFailures++, RETRY.length - 1)],
+      );
+  }
+  void retryRestore();
+
   engines.set(session, { kick });
   const stopSaves = onVaultSaved((saved) => {
     if (saved.session !== session) return;
@@ -438,6 +481,7 @@ export function startAutoBackup(
   schedule("folder", 0);
   return () => {
     stopped = true;
+    clearTimeout(recoveryTimer);
     clearTimeout(timers.relayer);
     clearTimeout(timers.folder);
     clearInterval(tick);

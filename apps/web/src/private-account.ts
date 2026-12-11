@@ -894,6 +894,27 @@ async function restoreAccount(
   }
 }
 
+/** Merge relayer documents into the still-unlocked account using its existing access method. */
+export async function mergeRecoveredBackups(
+  config: Config,
+  session: Session,
+  files: string[],
+  guard: () => void,
+) {
+  const restored = await restoreAccount(
+    config,
+    await recoveryPhrase(session),
+    null,
+    {
+      current: session,
+      files,
+      beforeMerge: guard,
+    },
+  );
+  restored.vaultKey.fill(0);
+  return restored.skippedCopies;
+}
+
 /** The vault key the words derive, if they open this device's copy of account `id`. */
 export async function unlockWithWords(id: string, phrase: string) {
   const { root, keys } = await vaultKeysFromPhrase(phrase);

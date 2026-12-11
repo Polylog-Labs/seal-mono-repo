@@ -1,3 +1,4 @@
+import { markBackupRestorePending } from "../../account-auto-backup";
 import { useState } from "react";
 import { Check, KeyRound } from "lucide-react";
 import {
@@ -51,6 +52,7 @@ interface Found {
   id: string;
   backups: { text: string; storedAt: number }[];
   backupNote?: string;
+  retry: boolean;
 }
 
 /**
@@ -143,20 +145,25 @@ export function RestoreAccountFlow({
                 setWorking(en("Looking for your encrypted backup…"));
                 let backups: Found["backups"] = [];
                 let backupNote: string | undefined;
+                let retry = false;
                 try {
                   const relayers = await backupRelayers(config);
                   const keys = await deriveBackupKeys(root.backupSecret);
-                  backups = await fetchAllBackups(keys, relayers);
-                  if (!backups.length)
+                  const result = await fetchAllBackups(keys, relayers);
+                  backups = result.copies;
+                  retry = result.unavailable.length > 0;
+                  if (!retry && !backups.length)
                     backupNote = en(
-                      "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.",
+                      "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.",
                     );
                 } catch {
-                  backupNote = en(
-                    "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.",
-                  );
+                  retry = true;
                 }
-                setFound({ phrase, id, backups, backupNote });
+                if (retry)
+                  backupNote = en(
+                    "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
+                  );
+                setFound({ phrase, id, backups, backupNote, retry });
                 setTyped("");
                 setStep(1);
               },
@@ -247,6 +254,7 @@ export function RestoreAccountFlow({
                   name: nextAccountName(await listAccountRecords()),
                 },
               );
+              if (found.retry) await markBackupRestorePending(result.session);
               found.phrase = "";
               const newest = Math.max(
                 0,
