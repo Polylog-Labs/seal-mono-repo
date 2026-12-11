@@ -38,15 +38,15 @@ GitHub runs TypeScript lint, typecheck and unit tests on pushes to `main` and pu
 
 Vercel never builds on push: each site's `vercel.json` sets `"git": { "deploymentEnabled": false }`. Keep it that way.
 
-- After fetching `origin/main`, install its pre-push hook with `just hooks`. The command copies the hook into Git’s private directory. Repeat after an approved hook change. It needs Node.js 24, the version the Vercel projects use (`nvm install 24`), and the Vercel CLI with TypeScript 7 support, installed on Node.js 24 and logged in to the team (`npm i -g vercel@68.0.0`).
-- On a push to `main`, the hook builds each site whose files changed from the pushed commit, in a clean worktree (`.git/seal-deploy/tree`), and deploys it with `vercel deploy --prebuilt --prod` before the push goes out. Every selected site must build before the first is promoted; a failed build stops the push.
+- After fetching `origin/main`, run `just hooks` from a clean checkout of that commit. The command copies the hook into Git’s private directory. Repeat after an approved hook change. It needs Node.js 24, the version the Vercel projects use (`nvm install 24`), and the Vercel CLI with TypeScript 7 support, installed on Node.js 24 and logged in to the team (`npm i -g vercel@68.0.0`).
+- The installed hook reads the site planner from fetched `origin/main`. A site build, including a dry run, must target a commit on its first-parent history. This supports both a reviewed merge and a rollback to an earlier release. Merge site changes first. The hook builds every affected site in a clean worktree (`.git/seal-deploy/tree`) before promoting the outputs with `vercel deploy --prebuilt --prod`.
 - `SEAL_SKIP_DEPLOY=1 git push` pushes without deploying; use it only when no site can change. `SEAL_DEPLOY_DRY=1 git push` builds without deploying or pushing.
 - Merging on GitHub updates `main` without running the local hook. For an approved production deployment after a GitHub merge, use the checkout that last deployed so the hook can read `.git/seal-deploy/<project>.sha`. Set `deployed_commit` to the previously deployed commit as a fallback for sites without a local record. Fetch `main`, then run:
 
   ```sh
   new_commit=$(git rev-parse origin/main)
   printf 'refs/heads/main %s refs/heads/main %s\n' "$new_commit" "${deployed_commit:?set the previously deployed commit}" |
-    sh scripts/git-hooks/pre-push origin "$(git remote get-url origin)"
+    "$(git rev-parse --path-format=absolute --git-common-dir)/seal-hooks/pre-push" origin "$(git remote get-url origin)"
   ```
 
 ## Licenses
