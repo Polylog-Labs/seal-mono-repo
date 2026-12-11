@@ -107,3 +107,18 @@ python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-v
 The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.
 
 The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.json) records a rehearsal from Ethereum block 26,609,377. All 13 regenerated Solidity sources matched the reviewed checkout. At fork block 26,609,493 the 13 reconstructed runtime images matched both the installed code and the named deployment receipts. Repeat this comparison on the frozen release candidate and record its public L1 block before opening deposits.
+
+#### Exercise the hosted build with a fresh fork relayer
+
+Choose a recent Ethereum block with enough time left on the ETH/USD and USDC/USD rounds for the rehearsal. A cold prover build can outlast an oracle round. Build the binaries first if necessary, then use the finalized loopback run from the deployment procedure above. If its head trails wall time, advance the local Anvil timestamp and mine a block so the relayer’s normal freshness check passes. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records. Point the catalog’s relayer URL at the [documented reverse proxy](SIMPLE_RELAYER.md), and bind the relayer to a separate loopback port. The proxy supplies the socket peer address in `X-Real-IP`.
+
+Build the wallet with `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --rehearsal "$run"` and serve `apps/web/dist` with Vite preview on loopback. With Chromium installed, the following command writes the verified receipts to the selected output file.
+
+```sh
+node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
+  --run "$run" --wallet "$wallet_origin" --executor "$executor_address" --evidence "$output_file"
+```
+
+The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
+
+The [wallet and relayer fork receipts](evidence/ethereum-wallet-relayer-fork.json) record a clean operator initialization from 18 deployment transactions at source `9c8a199`, on a fork of finalized Ethereum block 26,609,377. The profitable relayer advertised the same seven positions as the hosted wallet. Chromium deposited 1 ETH, transferred 0.25 ETH to a second holder, withdrew 0.1 ETH gross and supplied 0.2 ETH to Aave. The second holder received 0.093017095437881514 ETH after the relayer fee. The report includes the wallet entry hash, relayer identity, receipts and the pool’s aWETH balances around the deposit.
