@@ -24,6 +24,8 @@ function displayBalance(value: string | undefined, symbol: TokenSymbol) {
         ASSETS[symbol].decimals,
       ),
       ASSETS[symbol].decimals,
+      symbol,
+      "down",
     );
   } catch {
     return value;

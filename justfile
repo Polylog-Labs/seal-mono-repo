@@ -57,4 +57,11 @@ affected base="HEAD":
 # Install the repository's pre-push hook.
 [group('workflow')]
 hooks:
-    git config core.hooksPath scripts/git-hooks
+    #!/bin/sh
+    set -eu
+    hooks="$(cd "$(git rev-parse --git-common-dir)" && pwd)/seal-hooks"
+    mkdir -p "$hooks"
+    git show origin/main:scripts/git-hooks/pre-push > "$hooks/pre-push.new"
+    chmod 755 "$hooks/pre-push.new"
+    mv "$hooks/pre-push.new" "$hooks/pre-push"
+    git config core.hooksPath "$hooks"

@@ -27,6 +27,11 @@ done
 
 say() { printf 'deploy: %s\n' "$*" >&2; }
 
+if [ "$(git hash-object "$0")" != "$(git rev-parse origin/main:scripts/git-hooks/pre-push)" ]; then
+  say "the installed release hook differs from origin/main. Fetch main and install it with just hooks."
+  exit 1
+fi
+
 org=team_OIPukApvp0i8USDaTukv0d37
 # Vercel project, project ID, build root, site name understood by the component planner.
 sites='seal-ui prj_GMH0aEacwnYfKjjoRQEBiDmI5nDw apps/web web
@@ -93,15 +98,9 @@ say "building $(printf '%s' "$pending" | cut -d' ' -f1 | tr '\n' ' ')at $(git re
 lock_path=config/npm/package-lock.json
 git cat-file -e "$target:$lock_path" 2>/dev/null || lock_path=package-lock.json
 workspace=$(dirname "$lock_path")
-lock="$lock_path $(git rev-parse "$target:$lock_path") node$node_major"
-cached=$(cat "$state/lockfile" 2>/dev/null || true)
 if [ -e "$tree/.git" ]; then
   git -C "$tree" checkout -q --detach --force "$target"
-  if [ "$cached" = "$lock" ]; then
-    git -C "$tree" clean -qffdx -e node_modules
-  else
-    git -C "$tree" clean -qffdx
-  fi
+  git -C "$tree" clean -qffdx
 else
   rm -rf "$tree"
   git worktree add -q --detach "$tree" "$target"
@@ -112,32 +111,19 @@ command -v vercel >/dev/null 2>&1 || {
   say "the Vercel CLI is missing: npm i -g vercel (on Node.js $node_major). Or push with SEAL_SKIP_DEPLOY=1."
   exit 1
 }
-if [ ! -d "$workspace/node_modules" ] || [ "$cached" != "$lock" ]; then
-  say "npm ci (lockfile or Node.js changed)"
-  npm --prefix "$workspace" ci --no-audit --no-fund >"$state/install.log" 2>&1 || {
-    tail -30 "$state/install.log" >&2
-    exit 1
-  }
-  echo "$lock" >"$state/lockfile"
-else
-  # npm ci runs it too: workspace links and proof workers, both git-ignored.
-  npm --prefix "$workspace" run --silent postinstall >"$state/install.log" 2>&1 || {
-    tail -30 "$state/install.log" >&2
-    exit 1
-  }
-fi
+# Build inputs come from the selected tree and a fresh install of its lockfile.
+clean_env() {
+  env -i PATH="$PATH" HOME="$HOME" CI=1 "$@"
+}
+clean_env npm --prefix "$workspace" ci --no-audit --no-fund >"$state/install.log" 2>&1 || {
+  tail -30 "$state/install.log" >&2
+  exit 1
+}
 
 # How complete each language is. A report only: languages never stop a push.
 if [ -f scripts/i18n/report.ts ]; then
   node --experimental-strip-types scripts/i18n/report.ts --summary 2>/dev/null | sed 's/^/deploy: languages: /' >&2 || true
 fi
-
-# The Vercel CLI redacts secret values. Let the build treat those entries as unset.
-scrub_env() {
-  env_file=.vercel/.env.production.local
-  grep -v '\[SENSITIVE\]' "$env_file" >"$env_file.tmp" || true
-  mv "$env_file.tmp" "$env_file"
-}
 
 printf '%s' "$pending" | while read -r name id root; do
   log="$state/$name.log"
@@ -148,8 +134,8 @@ printf '%s' "$pending" | while read -r name id root; do
   export VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id"
   {
     vercel pull --yes --environment=production &&
-      scrub_env &&
-      VERCEL_INSTALL_COMPLETED=1 VERCEL_ENV=production vercel build --prod --yes --local-config "$state/$name.vercel.json"
+      rm -f .vercel/.env.production.local &&
+      clean_env VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id" VERCEL_INSTALL_COMPLETED=1 VERCEL_ENV=production vercel build --prod --yes --local-config "$state/$name.vercel.json"
   } >"$log" 2>&1 || {
     tail -40 "$log" >&2
     say "$name: build failed; nothing was deployed or pushed"

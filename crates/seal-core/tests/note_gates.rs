@@ -328,10 +328,15 @@ fn transact_root_lane0_export() {
     let gate = layout.per.root;
     let public = layout.pv.root;
     let row = layout.inputs[0].root;
-    let expected = selector(gate)
-        * ((Expr::ONE - local(D)) * (local(COL_OUTPUT) - var(BaseEntry::Public, public)));
     let mut expressions = constraints::transact_constraints(&air);
-    expressions.push(expected);
+    let count = expressions.len();
+    for lane in 0..DIGEST {
+        expressions.push(
+            selector(gate)
+                * ((Expr::ONE - local(D))
+                    * (local(COL_OUTPUT + lane) - var(BaseEntry::Public, public + lane))),
+        );
+    }
     let program = Program::compile(&expressions);
     let ids: Vec<_> = program
         .groups
@@ -339,14 +344,37 @@ fn transact_root_lane0_export() {
         .flat_map(|group| group.bodies.iter().map(|body| (&group.gate, body)))
         .collect();
     assert_eq!(ids.len(), expressions.len());
-    let (reference, emitted) = ids.split_last().unwrap();
-    let mut matches = emitted
+    let (emitted, expected) = ids.split_at(count);
+    let indices: Vec<_> = expected
+        .iter()
+        .map(|gate| {
+            let mut matches = emitted.iter().enumerate().filter(|(_, id)| *id == gate);
+            let (index, _) = matches.next().expect("missing emitted public-root lane");
+            assert!(
+                matches.next().is_none(),
+                "ambiguous emitted public-root lane"
+            );
+            index
+        })
+        .collect();
+    let index = indices[0];
+    let second_row = layout.inputs[1].root;
+    let lanes = indices
         .iter()
         .enumerate()
-        .filter(|(_, id)| *id == reference);
-    let (index, _) = matches.next().expect("missing emitted public-root lane 0");
-    assert!(matches.next().is_none(), "ambiguous public-root lane 0");
-
+        .map(|(lane, index)| {
+            format!(
+                "  | {} => {}",
+                if lane + 1 == DIGEST {
+                    "_".into()
+                } else {
+                    lane.to_string()
+                },
+                root_expr_lean(&expressions[*index])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let columns = air.periodic_columns();
     let period = &columns[gate];
     assert_eq!(period.len(), layout.rows);
@@ -370,6 +398,7 @@ namespace SealStark.TransactRootLane0
 
 abbrev F := KoalaBear.Field
 abbrev rootRow : Nat := {row}
+abbrev secondRootRow : Nat := {second_row}
 abbrev selectorColumn : Nat := {gate}
 abbrev dummyColumn : Nat := {D}
 abbrev digestColumn : Nat := {COL_OUTPUT}
@@ -381,6 +410,10 @@ def selectorRows : Array Nat := #[
 
 def emitted (periodic traceRow pv : Nat → F) : F :=
   {expr}
+
+def emittedLane (lane : Fin {DIGEST}) (periodic traceRow pv : Nat → F) : F :=
+  match lane.val with
+{lanes}
 
 end SealStark.TransactRootLane0
 "#

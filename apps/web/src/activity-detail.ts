@@ -8,6 +8,7 @@ import {
   type Swap,
 } from "./activity-swaps";
 import type { PoolEvent } from "./shield-guidance";
+import type { AmountRounding } from "./token-amount";
 import type { Activity } from "./types";
 
 /**
@@ -251,8 +252,8 @@ export type DetailTone = "done" | "pending" | "ended";
 export interface DetailRow {
   label: string;
   value: string;
-  /** An amount: hidden while balances are. */
-  amount?: boolean;
+  /** An amount, shown rounded this way (`capAmountText`): hidden while balances are. */
+  amount?: AmountRounding;
   /** The token it is in, for its logo. */
   token?: string;
   /**
@@ -273,9 +274,17 @@ export interface ActivityDetail {
 }
 export interface DetailFormat {
   /** Shares of a position (by id or token address) as its asset: "25 USDC". */
-  shares(position: string, shares: bigint): string | undefined;
+  shares(
+    position: string,
+    shares: bigint,
+    rounding: AmountRounding,
+  ): string | undefined;
   /** Token units of a position's asset: "25 USDC". */
-  assets(position: string, assets: bigint): string | undefined;
+  assets(
+    position: string,
+    assets: bigint,
+    rounding: AmountRounding,
+  ): string | undefined;
   /** A position's token (by id or token address): its symbol, for a logo, and its decimals. */
   token?(position: string): { symbol: string; decimals: number } | undefined;
   /** Shares of a position as units of its token, at this account's rate. */
@@ -598,7 +607,7 @@ function swapDetail(
       : {
           label,
           value: value.text,
-          amount: true,
+          amount: "nearest",
           token: value.symbol,
           place: "lead",
         };
@@ -610,7 +619,7 @@ function swapDetail(
         {
           label: en("Receive at least"),
           value: swap.minimum ?? "",
-          amount: true,
+          amount: "down",
           token: swap.bought.symbol,
           place: "lead",
         },
@@ -691,7 +700,7 @@ function sendDetail(facts: Facts, { format }: DetailContext): Draft {
   const amount: DetailRow = {
     label: en("Sent"),
     value: activity?.detail ?? payment?.amount ?? "",
-    amount: true,
+    amount: "nearest",
     token: activity?.token,
     place: "lead",
   };
@@ -811,7 +820,7 @@ function reclaimDetail(facts: Facts): Draft {
       {
         label: en("Reclaimed"),
         value: activity?.detail ?? "",
-        amount: true,
+        amount: "nearest",
         token: activity?.token,
         place: "lead",
       },
@@ -833,7 +842,7 @@ function receiveDetail(facts: Facts, { format }: DetailContext): Draft {
   const amount = (label: string): DetailRow => ({
     label,
     value: activity?.detail ?? "",
-    amount: true,
+    amount: "nearest",
     token: activity?.token,
     place: "lead",
   });
@@ -898,8 +907,10 @@ function withdrawDetail(facts: Facts, { format }: DetailContext): Draft {
         label: en("Withdrawn"),
         value:
           activity?.detail ??
-          (exit ? (format.assets(exit.asset, exit.assets) ?? "") : ""),
-        amount: true,
+          (exit
+            ? (format.assets(exit.asset, exit.assets, "nearest") ?? "")
+            : ""),
+        amount: "nearest",
         token: activity?.token ?? (exit && format.token?.(exit.asset)?.symbol),
         place: "lead",
       },
@@ -916,8 +927,8 @@ function withdrawDetail(facts: Facts, { format }: DetailContext): Draft {
         ? [
             {
               label: en("Fee"),
-              value: format.assets(exit.asset, exit.fee) ?? "",
-              amount: true,
+              value: format.assets(exit.asset, exit.fee, "up") ?? "",
+              amount: "up" as const,
             },
           ]
         : []),
@@ -943,8 +954,10 @@ function depositDetail(facts: Facts, { format }: DetailContext): Draft {
         label: en("Deposited"),
         value:
           activity?.detail ??
-          (deposit ? (format.assets(deposit.asset, deposit.assets) ?? "") : ""),
-        amount: true,
+          (deposit
+            ? (format.assets(deposit.asset, deposit.assets, "nearest") ?? "")
+            : ""),
+        amount: "nearest",
         token:
           activity?.token ?? (deposit && format.token?.(deposit.asset)?.symbol),
         place: "lead",
@@ -976,7 +989,7 @@ function conversionDetail(facts: Facts, { format }: DetailContext): Draft {
       {
         label: en("Moved"),
         value: activity?.detail ?? "",
-        amount: true,
+        amount: "nearest",
         token: activity?.token,
         place: "lead",
       },

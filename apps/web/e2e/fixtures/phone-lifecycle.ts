@@ -88,7 +88,6 @@ export async function createAndCheckAfterLeaving(
   const file = (await (await downloaded).path())!;
   await expect(create).not.toContainText("locked");
   await leaveAndReturn(page);
-  await create.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(
     create.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();

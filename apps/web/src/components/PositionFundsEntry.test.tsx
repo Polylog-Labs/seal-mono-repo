@@ -101,14 +101,14 @@ describe("a send the panel's position can't cover", () => {
 
   it("held only in Aave, on Idle: names Aave, with a switch", () => {
     const html = send(idle, funds(0, 45115.937338));
-    expect(html).toContain("Your Aave position has 45,115.937338 USDC.");
+    expect(html).toContain("Your Aave position has 45,115.937 USDC.");
     expect(html).toContain("Switch to Aave");
     expect(html).not.toContain(exceeds);
   });
 
   it("held only in Idle, on Aave: names Idle", () => {
     const html = send(aave, funds(45115.937338, 0));
-    expect(html).toContain("Your Idle position has 45,115.937338 USDC.");
+    expect(html).toContain("Your Idle position has 45,115.937 USDC.");
     expect(html).toContain("Switch to Idle");
     expect(html).not.toContain(exceeds);
   });
@@ -126,7 +126,8 @@ describe("a send the panel's position can't cover", () => {
     const html = send(aave, funds(0, 45115.937338));
     expect(html).not.toContain("funds-shortfall");
     expect(html).not.toContain(exceeds);
-    expect(html).toContain("45,115.937338");
+    // The available balance, down to a stablecoin's three places.
+    expect(html).toContain("45,115.937<");
   });
 
   it("more than the asset holds: exceeds the balance", () => {

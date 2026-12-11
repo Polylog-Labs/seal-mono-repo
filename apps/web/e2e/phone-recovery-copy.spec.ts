@@ -47,7 +47,6 @@ async function toCheckStep(page: Page) {
     .getByRole("button", { name: "Save recovery file", exact: true })
     .tap({ timeout: 60_000 });
   const file = (await (await downloaded).path())!;
-  await create.getByRole("button", { name: "Continue", exact: true }).tap();
   await expect(
     create.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();

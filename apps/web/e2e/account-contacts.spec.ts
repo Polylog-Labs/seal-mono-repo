@@ -18,7 +18,7 @@ test("transfer confirmation saves contacts in the encrypted account and restores
     page.getByRole("heading", { name: "Transfer complete" }),
   ).toBeVisible();
   await expect(page.getByLabel("Completed transfer")).toContainText(
-    "123.456789 USDC",
+    "123.457 USDC",
   );
   await expect(page.getByLabel("Completed transfer")).toContainText(
     /SEAL [0-9a-f]{4}…[0-9a-f]{4}/,
