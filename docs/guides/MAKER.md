@@ -84,7 +84,7 @@ Requests are exact-in: the taker names how many shares she sells, and the maker 
 
 ## Gas
 
-The relayer's executor pays the gas for both proofs through `RfqAdapter.settle`. One USDC to WETH settlement on a local Ethereum fork at block 26,610,259 used 10,035,827 gas. When enabled, `gas` includes this cost in each quote. The Ethereum wallet checks the disclosed network fee against its own prices before offering the trade for review. Custom settings can exceed the wallet’s limit even when a maker has sufficient inventory.
+The relayer's executor pays the gas for both proofs through `RfqAdapter.settle`. One [USDC to WETH settlement](../operations/evidence/ethereum-rfq-builder-fork.json) on a local Ethereum fork at block 26,610,259 used 10,035,827 gas. When enabled, `gas` includes this cost in each quote. The Ethereum wallet checks the disclosed network fee against its own prices before offering the trade for review. Custom settings can exceed the wallet’s limit even when a maker has sufficient inventory.
 
 | Key | Default | Why |
 | --- | --- | --- |
