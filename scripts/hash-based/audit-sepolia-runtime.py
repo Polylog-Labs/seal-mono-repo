@@ -299,5 +299,20 @@ def snapshot(block_tag):
                 runtimes=entries, configuration=configuration, creation_pins=creation_preflight())
 
 
+def audit_passed(report):
+    runtimes = report["runtimes"]
+    configuration = report["configuration"]
+    creations = report["creation_pins"]
+    return bool(runtimes and configuration and creations) and (
+        all(item["pin_status"] == "matched"
+            and item["candidate_status"] in ("matched", "external dependency")
+            for item in runtimes)
+        and any(item["candidate_status"] == "matched" for item in runtimes)
+        and all(item["status"] == "matched" for item in configuration + creations)
+    )
+
+
 if __name__ == "__main__":
-    print(json.dumps(snapshot(sys.argv[1] if len(sys.argv) == 2 else "finalized"), indent=2))
+    report = snapshot(sys.argv[1] if len(sys.argv) == 2 else "finalized")
+    print(json.dumps(report, indent=2))
+    sys.exit(0 if audit_passed(report) else 1)

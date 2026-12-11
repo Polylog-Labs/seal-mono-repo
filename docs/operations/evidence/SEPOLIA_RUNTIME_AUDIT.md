@@ -15,3 +15,5 @@ python3 scripts/hash-based/audit-sepolia-runtime.py 0xbbef8a
 ```
 
 The audit pins a block number, checks its hash again after all reads, substitutes the recorded immutables in compiler output, and computes the runtime Keccak-256 for comparison. The read-only Sepolia audit and the local constructor calls use separate endpoints.
+
+The command returns a nonzero exit status for a missing or mismatched candidate runtime, creation pin or configuration read. It still prints the comparisons for diagnosis.
