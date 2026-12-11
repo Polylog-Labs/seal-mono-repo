@@ -50,7 +50,8 @@ const POOL = new Contract(
   seal.pool,
   [
     "function totalShares(uint256) view returns (uint256)",
-    "function nullifierCount() view returns (uint256)",
+    "function nullifierSpent(bytes32) view returns (bool)",
+    "event Transact(bytes32 indexed nf0,bytes32 indexed nf1,bytes32 cm0,bytes32 cm1,bytes32 cm2,uint256 firstIndex,bytes32 memoHash,bytes32 hint)",
     "function commitRoot() returns (bytes32)",
   ],
   rpc,
@@ -411,7 +412,7 @@ test("a matured reclaim spends wallet gas when a connected relayer cannot quote"
           .getByText("Paid in ETH by your wallet", { exact: true }),
       ).toBeVisible({ timeout: 60000 });
       expect(quoteAttempts).toBeGreaterThan(0);
-      const nullifiers = await POOL.nullifierCount();
+      const beforeRefund = await rpc.getBlockNumber();
       const gasWallet = await rpc.getBalance(alice.wallet.address);
       await confirmAndFinish(
         alice.page,
@@ -420,7 +421,22 @@ test("a matured reclaim spends wallet gas when a connected relayer cannot quote"
         /Payment taken back|Back in your balance/,
       );
       await closeReceipt(alice.page);
-      expect(await POOL.nullifierCount()).toBeGreaterThan(nullifiers);
+      const spends = await POOL.queryFilter(
+        POOL.filters.Transact(),
+        beforeRefund + 1,
+      );
+      const receipts = await Promise.all(
+        spends.map((event) => event.getTransactionReceipt()),
+      );
+      const paid = receipts.find(
+        (receipt) => receipt.from === alice.wallet.address,
+      );
+      expect(paid?.status).toBe(1);
+      const spend = spends.find(
+        (event) => event.transactionHash === paid!.hash,
+      )!;
+      expect(await POOL.nullifierSpent(spend.topics[1])).toBe(true);
+      expect(await POOL.nullifierSpent(spend.topics[2])).toBe(true);
       expect(await rpc.getBalance(alice.wallet.address)).toBeLessThan(
         gasWallet,
       );
