@@ -29,6 +29,7 @@ import {
   connect,
   dependencyProblems,
   detectTarget,
+  isLoopback,
 } from "../lib/deploy-chain.ts";
 import { DeploymentJournal } from "../lib/deploy-journal.ts";
 import { ethereumListingBatch } from "../lib/ethereum-listings.ts";
@@ -188,10 +189,13 @@ try {
       );
     }
     const site = JSON.parse(await readFile(values.site, "utf8"));
-    for (const url of [site.rpcUrl, site.relayerUrl]) {
+    const walletRpc = target.kind === "fork" ? endpoint : site.rpcUrl;
+    for (const url of [walletRpc, site.relayerUrl]) {
       const parsed = new URL(url);
       assert.ok(
-        parsed.protocol === "https:" &&
+        (target.kind === "fork"
+          ? isLoopback(url) && ["http:", "https:"].includes(parsed.protocol)
+          : parsed.protocol === "https:") &&
           !parsed.search &&
           !parsed.username &&
           !parsed.password,
@@ -220,12 +224,20 @@ try {
     assert.equal(feeBps, 0, "Review any changed launch intent fee");
     const wallet = {
       version: 1,
-      local: false,
-      ...(target.kind === "fork" ? { fork: true } : {}),
+      local: target.kind === "fork",
+      ...(target.kind === "fork"
+        ? {
+            fork: {
+              chainId: 1,
+              blockNumber: target.forkBlock,
+              blockHash: target.forkBlockHash,
+            },
+          }
+        : {}),
       chainId: 1,
       chainName: "Ethereum",
       deploymentId: "ethereum-" + config.pool.toLowerCase(),
-      rpcUrl: site.rpcUrl,
+      rpcUrl: walletRpc,
       relayerUrl: site.relayerUrl,
       relayerTransport: "private-queue",
       relayerDiscoverKey: true,
