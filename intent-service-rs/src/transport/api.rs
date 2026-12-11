@@ -1000,7 +1000,7 @@ pub(crate) fn quote_failure(error: &anyhow::Error) -> (&'static str, String) {
             "unsupported_fee_asset",
             "This relayer does not accept this fee asset. Choose another fee asset or submit a self-paid transaction where supported.",
         ),
-        Some("reference prices unavailable") => (
+        Some("reference prices unavailable" | "Stale asset valuation") => (
             "reference_prices_unavailable",
             "Fresh prices for this fee asset are unavailable. Try another fee asset or retry shortly.",
         ),
