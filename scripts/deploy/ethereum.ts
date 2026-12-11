@@ -2,12 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  readFile,
-  readdir,
-  rename,
-  writeFile,
-} from "node:fs/promises";
+import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -29,7 +24,11 @@ import {
   detectTarget,
   isLoopback,
 } from "../lib/deploy-chain.ts";
-import { DeploymentJournal, lockDeploymentRun } from "../lib/deploy-journal.ts";
+import {
+  DeploymentJournal,
+  checkSavedDeployment,
+  lockDeploymentRun,
+} from "../lib/deploy-journal.ts";
 import { ethereumListingBatch } from "../lib/ethereum-listings.ts";
 import {
   deploySealPool,
@@ -298,12 +297,7 @@ try {
       tx: TransactionRequest,
     ) {
       const old = journal.find(name);
-      if (old) {
-        assert.ok(old.raw);
-        const previous = Transaction.from(old.raw);
-        assert.equal(previous.data, tx.data);
-        assert.equal(previous.to, tx.to ?? null);
-      }
+      if (old) checkSavedDeployment(old, tx, deployer, 1n, ceiling);
       const receipt = await journal.submit(
         name,
         kind,

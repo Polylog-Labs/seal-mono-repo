@@ -3,8 +3,19 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import type { Provider, TransactionResponse } from "ethers";
-import { DeploymentJournal, JOURNAL_FILE, lockDeploymentRun } from "../../lib/deploy-journal.ts";
+import {
+  Wallet,
+  keccak256,
+  type Provider,
+  type TransactionResponse,
+} from "ethers";
+import {
+  DeploymentJournal,
+  JOURNAL_FILE,
+  lockDeploymentRun,
+  checkSavedDeployment,
+  type JournalStep,
+} from "../../lib/deploy-journal.ts";
 
 const identity = {
   chainId: 11155111,
@@ -35,6 +46,50 @@ function chain() {
   };
   return { provider, send, mined, sent: () => nonce };
 }
+
+test("a resumed signature must match the recorded step and the current gas ceiling", async () => {
+  const signer = Wallet.createRandom();
+  const tx = {
+    type: 2,
+    nonce: 0,
+    chainId: 1n,
+    gasLimit: 100000n,
+    maxFeePerGas: 10n,
+    maxPriorityFeePerGas: 1n,
+    data: "0x6000",
+  };
+  const raw = await signer.signTransaction(tx);
+  const step: JournalStep = {
+    step: "test",
+    kind: "deploy",
+    status: "signed",
+    sentAt: "",
+    hash: keccak256(raw),
+    raw,
+    nonce: 0,
+  };
+  checkSavedDeployment(step, tx, signer.address, 1n, 10n);
+  assert.throws(
+    () => checkSavedDeployment(step, tx, signer.address, 1n, 9n),
+    /per-gas ceiling/,
+  );
+  assert.throws(
+    () =>
+      checkSavedDeployment({ ...step, nonce: 1 }, tx, signer.address, 1n, 10n),
+    /nonce mismatch/,
+  );
+  assert.throws(
+    () => checkSavedDeployment(step, tx, signer.address, 2n, 10n),
+    /chain mismatch/,
+  );
+  checkSavedDeployment(
+    { ...step, status: "confirmed" },
+    tx,
+    signer.address,
+    1n,
+    9n,
+  );
+});
 
 test("a held deployment directory excludes another writer and can be reopened", async () => {
   const directory = await mkdtemp(resolve(tmpdir(), "seal-deploy-lock-"));

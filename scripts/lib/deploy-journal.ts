@@ -22,7 +22,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import type { Provider, TransactionReceipt, TransactionResponse } from "ethers";
+import {
+  Transaction,
+  getAddress,
+  type Provider,
+  type TransactionReceipt,
+  type TransactionRequest,
+  type TransactionResponse,
+} from "ethers";
 
 export const JOURNAL_FILE = "deployment-journal.json";
 export const JOURNAL_KIND = "seal-deployment-journal-v1";
@@ -73,8 +80,35 @@ const now = () => new Date().toISOString();
 
 async function writeAtomic(path: string, value: unknown) {
   const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", {
+    mode: 0o600,
+  });
   await rename(temporary, path);
+}
+
+/** Reconcile a saved signature with the operation and current operator limits before reuse. */
+export function checkSavedDeployment(
+  step: JournalStep,
+  tx: TransactionRequest,
+  deployer: string,
+  chainId: bigint,
+  maxFee: bigint,
+) {
+  assert.ok(step.raw, "Deployment step is missing its signed bytes");
+  const signed = Transaction.from(step.raw);
+  assert.equal(signed.hash, step.hash, "Signed deployment hash mismatch");
+  assert.equal(signed.from, getAddress(deployer), "Deployment signer mismatch");
+  assert.equal(signed.chainId, chainId, "Deployment chain mismatch");
+  assert.equal(signed.nonce, step.nonce, "Deployment nonce mismatch");
+  assert.equal(signed.type, 2, "Expected a signed fee-market deployment");
+  assert.equal(signed.data, tx.data);
+  assert.equal(signed.to, tx.to ?? null);
+  assert.equal(signed.value, BigInt(tx.value ?? 0));
+  if (step.status !== "confirmed")
+    assert.ok(
+      signed.maxFeePerGas !== null && signed.maxFeePerGas <= maxFee,
+      "Saved transaction exceeds the per-gas ceiling",
+    );
 }
 
 /** Hold the kernel lock on the directory itself. Closing the handle or exiting releases it. */
@@ -83,14 +117,30 @@ export async function lockDeploymentRun(directory: string) {
   const handle = await open(directory, "r");
   try {
     // fd 3 shares the parent's open file description. Never unlink or replace a lock file.
-    const lock = spawnSync("python3", ["-I", "-c", [
-      "import fcntl, sys",
-      "try: fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)",
-      "except BlockingIOError: sys.exit(75)",
-    ].join("\n")], { stdio: ["ignore", "ignore", "pipe", handle.fd], encoding: "utf8" });
+    const lock = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        [
+          "import fcntl, sys",
+          "try: fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+          "except BlockingIOError: sys.exit(75)",
+        ].join("\n"),
+      ],
+      { stdio: ["ignore", "ignore", "pipe", handle.fd], encoding: "utf8" },
+    );
     if (lock.error) throw lock.error;
-    assert.notEqual(lock.status, 75, "Another process holds the deployment journal");
-    assert.equal(lock.status, 0, "Cannot lock the deployment directory: " + lock.stderr);
+    assert.notEqual(
+      lock.status,
+      75,
+      "Another process holds the deployment journal",
+    );
+    assert.equal(
+      lock.status,
+      0,
+      "Cannot lock the deployment directory: " + lock.stderr,
+    );
     return handle;
   } catch (error) {
     await handle.close();
