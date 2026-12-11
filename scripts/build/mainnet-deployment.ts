@@ -18,12 +18,13 @@ import {
   ethereumWeth,
 } from "../lib/ethereum-listings.ts";
 import type { SealPosition } from "../lib/seal-deployment.ts";
+import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { connect, isLoopback } from "../lib/deploy-chain.ts";
 
 type DeploymentRpc = ContractRunner & {
   send(method: string, args: unknown[]): Promise<unknown>;
-  getCode(address: string, at: string): Promise<string>;
+  getCode(address: string, at: number): Promise<string>;
   getBlock(
     at: number | "latest",
   ): Promise<{ number: number; hash: string | null } | null>;
@@ -220,17 +221,23 @@ export async function verifyMainnetDeployment(
         "Missing verified contract creation receipt",
       );
     }
+    // Check the state the wallet will use. All reads share a recent block and require no archive history.
+    const head = await rpc.getBlock("latest");
+    assert.ok(head?.hash, "Missing launch verification block");
     for (const [address, expected] of runtime) {
-      const code = await rpc.getCode(address, "latest");
+      const code = await rpc.getCode(address, head.number);
       assert.ok(
         code !== "0x" && keccak256(code) === expected,
         "Ethereum runtime mismatch at " + address,
       );
     }
-    // Check the state the wallet will use. All reads share a recent block and require no archive history.
-    const head = await rpc.getBlock("latest");
-    assert.ok(head?.hash, "Missing launch verification block");
     const at = { blockTag: head.number };
+    await verifyEthereumVerifierWiring(
+      rpc,
+      head.number,
+      pool,
+      receipts.contracts,
+    );
     const deployedPool = new Contract(pool, poolAbi, rpc);
     assert.equal(
       await deployedPool.POOL_MANAGER(at),
