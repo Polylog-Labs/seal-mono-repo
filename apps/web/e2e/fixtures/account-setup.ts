@@ -118,7 +118,6 @@ export async function createAccount(
     await closePasskeyOffer(page, options.passkeyOffer);
     return { password, file };
   }
-  await create.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(
     create.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();
