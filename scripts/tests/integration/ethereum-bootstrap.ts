@@ -49,6 +49,31 @@ assert.deepEqual(
 );
 const entry = await fetch(new URL("/", values.wallet), { redirect: "error" });
 assert.ok(entry.ok, "Wallet entry page unavailable");
+const headers = await fetch(new URL("/security-headers.json", values.wallet), {
+  redirect: "error",
+});
+assert.ok(headers.ok, "Missing security policies for the wallet build");
+const policies = await headers.json();
+assert.ok(
+  policies.document && policies.proofWorker,
+  "Incomplete wallet security policies",
+);
+assert.equal(
+  entry.headers.get("content-security-policy"),
+  policies.document,
+  "Served wallet CSP differs from its build",
+);
+const worker = await fetch(new URL("/unlock-worker.js", values.wallet), {
+  method: "HEAD",
+  redirect: "error",
+});
+assert.ok(worker.ok, "Wallet unlock worker unavailable");
+assert.equal(
+  worker.headers.get("content-security-policy"),
+  policies.proofWorker,
+  "Served worker CSP differs from its build",
+);
+
 const entrySha256 = createHash("sha256")
   .update(Buffer.from(await entry.arrayBuffer()))
   .digest("hex");
