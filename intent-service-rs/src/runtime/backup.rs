@@ -3,14 +3,13 @@
 //! `SEAL_BACKUP_PEERS` lists other relayers (comma-separated HTTPS origins). There is no index to
 //! follow: a slot is named only by its owner's recovery words, and nothing lists them. When a
 //! client asks this relayer for a slot it lacks, it asks its peers for that slot alone
-//! (`?local`, so they don't ask theirs), and keeps a copy only if it verifies as a write would:
+//! (`?local`, so they don't ask theirs), and returns a copy only if it verifies as a write would:
 //! signed by the key the slot is named after (`storage::backup::Slot::from_json`). A peer can
 //! therefore withhold copies, never plant or alter one. An erased slot is passed on, not kept:
 //! only its owner can check the token.
 
 use super::standalone::StartupFailure;
-use crate::storage::backup::{self, Slot, Store, Write};
-use crate::transport::rpc::now;
+use crate::storage::backup::{self, Slot};
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, Url, redirect::Policy};
 use std::{env, sync::OnceLock, time::Duration};
@@ -78,8 +77,8 @@ async fn fetch(client: &Client, url: &str, max: usize) -> Result<serde_json::Val
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-/// Slot `id` from the first peer whose copy verifies, kept here; or an erase claim, passed on.
-pub async fn read_through(store: &Store, peers: &[String], id: &str) -> Option<Slot> {
+/// Slot `id` from the first peer whose copy verifies, without storing it; or an erase claim, passed on.
+pub async fn read_through(peers: &[String], id: &str) -> Option<Slot> {
     let client = client()?;
     let mut asks = JoinSet::new();
     for peer in peers {
@@ -101,20 +100,9 @@ pub async fn read_through(store: &Store, peers: &[String], id: &str) -> Option<S
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     while let Ok(Some(answer)) = tokio::time::timeout_at(deadline, asks.join_next()).await {
         match answer.ok().flatten() {
-            Some(Slot::Stored {
-                data,
-                signature,
-                erase,
-            }) => {
+            Some(slot @ Slot::Stored { .. }) => {
                 asks.abort_all();
-                let write = Write::new(backup::id_bytes(id)?, data, signature, erase).ok()?;
-                // Kept like any write, within this relayer's quota; a full store still answers.
-                let _ = store.put(&write, None, now()).await;
-                return Some(Slot::Stored {
-                    data: write.data,
-                    signature: write.signature,
-                    erase: write.erase,
-                });
+                return Some(slot);
             }
             Some(slot @ Slot::Erased { .. }) => erased = erased.or(Some(slot)),
             None => {}
@@ -126,11 +114,12 @@ pub async fn read_through(store: &Store, peers: &[String], id: &str) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::backup::Store;
     use crate::storage::backup::{BUCKET, tests::SlotKey};
 
     #[tokio::test]
     #[ignore = "Starts two disposable loopback PostgreSQL servers; set SEAL_TEST_PG_BIN"]
-    async fn a_missing_slot_is_read_through_from_peers_and_kept_only_if_it_verifies() {
+    async fn verified_peer_slots_are_served_without_using_local_storage() {
         use crate::tests::{postgres::Database, support};
         use crate::transport::{
             api::{self, Api},
@@ -229,11 +218,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(slot["state"], "stored");
         crate::storage::backup::tests::assert_no_time_or_order(&slot);
-        assert!(matches!(
-            local.get(&id).await.unwrap(),
-            Some(Slot::Stored { .. })
-        ));
-        assert_eq!(get(format!("/backup/{id}?local")).await.0, 200);
+        assert!(local.get(&id).await.unwrap().is_none());
         // An erased slot is passed on with its token, not kept: only the owner can check it.
         let gone = hex::encode(erased.id);
         let (status, slot) = get(format!("/backup/{gone}")).await;

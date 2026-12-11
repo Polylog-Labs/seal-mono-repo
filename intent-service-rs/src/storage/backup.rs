@@ -34,11 +34,6 @@ fn hash32(value: &str) -> Result<[u8; 32]> {
     ensure!(valid_id(value), "Invalid 32-byte hex value");
     Ok(hex::decode(value)?.try_into().expect("32 bytes"))
 }
-/// A slot ID's bytes.
-pub fn id_bytes(id: &str) -> Option<[u8; 32]> {
-    hash32(id).ok()
-}
-
 /// What a write signs: the slot, the erase commitment and the data.
 pub fn message(id: &[u8; 32], erase: &[u8; 32], data: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
