@@ -14,7 +14,7 @@
 //! `{"error": code, "message": text}`; a simulated revert adds `reason`, the contract error.
 
 use super::{
-    api::{Api, Client, admission, refuse},
+    api::{Api, Client, refuse},
     deposit_addresses::error,
     rpc::now,
     wire,
@@ -131,9 +131,9 @@ pub async fn quote(
     if has_unsupported_fields(&body) {
         return refuse(WireError::UnsupportedFormat);
     }
-    if let Err(response) = admission(&api, &client, &headers, path.as_str(), "quote", &body).await {
-        return response;
-    }
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
     let Ok(input) = wire::parse::<QuoteRequest>(&body, MAX_QUOTE_BODY) else {
         return refused(Refusal::Invalid);
     };
@@ -147,6 +147,9 @@ pub async fn quote(
     };
     if let Err(screen) = config.screen_deposit(input.owner) {
         return screened(screen);
+    }
+    if let Some(response) = api.admit_write(&client, work, Some(("quote", None))) {
+        return response;
     }
     let Ok(head) = api.rpc.background().head(config).await else {
         return unavailable();
@@ -219,10 +222,9 @@ pub async fn submit(
     if has_unsupported_fields(&body) {
         return refuse(WireError::UnsupportedFormat);
     }
-    if let Err(response) = admission(&api, &client, &headers, path.as_str(), "deposit", &body).await
-    {
-        return response;
-    }
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
     let Ok(submission) = wire::parse::<Submission>(&body, MAX_BODY) else {
         return refused(Refusal::Invalid);
     };
@@ -242,6 +244,9 @@ pub async fn submit(
         Ok(checked) => checked,
         Err(refusal) => return refused(refusal),
     };
+    if let Some(response) = api.admit_write(&client, work, Some(("deposit", None))) {
+        return response;
+    }
     let id = deposit::digest(config.chain_id, scope.adapter, &request);
     // An exact retry is answered with the job it already is.
     match store::get(&api.db, scope, id).await {

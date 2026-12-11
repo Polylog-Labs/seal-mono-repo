@@ -94,6 +94,13 @@ impl CopyQuota {
         }
         true
     }
+    fn release(&mut self, client: &Client, time: u64) {
+        self.refund(&client.identity, time);
+        for (key, _) in &client.prefixes {
+            self.refund(key, time);
+        }
+    }
+
     /// Gives back a copy that was not stored anew: a retry, or one the store refused.
     fn refund(&mut self, identity: &[u8], time: u64) {
         if self.day == time / 86_400
@@ -238,16 +245,16 @@ async fn write(
             "This client stored as many backups today as it may",
         );
     }
+    if let Some(response) = api.admit_backup_attempt(&client) {
+        quota().release(&client, time);
+        return response;
+    }
     let result = backups
         .store
         .put(&write, Some((&stamp, expiry)), time)
         .await;
     if !matches!(result, Ok(Put::Stored)) {
-        let mut quota = quota();
-        quota.refund(&client.identity, time);
-        for (key, _) in &client.prefixes {
-            quota.refund(key, time);
-        }
+        quota().release(&client, time);
     }
     if result.is_ok() {
         // The store spent the work; it counts as load like any other admitted write.
@@ -306,6 +313,33 @@ async fn erase(State(api): State<Arc<Api>>, Path(id): Path<String>, body: Bytes)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_backup_clients_get_capacity_after_quota_history_turns_over() {
+        let mut quota = CopyQuota {
+            day: 0,
+            stored: lru::LruCache::new(NonZeroUsize::new(8).unwrap()),
+        };
+        for i in 0..80 {
+            let client = Client {
+                identity: vec![i, 0],
+                prefixes: vec![(vec![i, 1], 16), (vec![i, 2], 64)],
+                onion: false,
+            };
+            assert!(quota.reserve(&client, 100));
+            assert!(quota.stored.len() <= 8);
+        }
+        let fresh = Client {
+            identity: vec![80, 0],
+            prefixes: vec![(vec![80, 1], 16), (vec![80, 2], 64)],
+            onion: false,
+        };
+        assert!(quota.reserve(&fresh, 100));
+        quota.release(&fresh, 100);
+        for key in [&fresh.identity, &fresh.prefixes[0].0, &fresh.prefixes[1].0] {
+            assert_eq!(quota.stored.peek(key), Some(&0));
+        }
+    }
 
     #[test]
     fn a_client_stores_a_bounded_number_of_new_copies_a_day() {

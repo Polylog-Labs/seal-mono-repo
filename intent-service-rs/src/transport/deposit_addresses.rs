@@ -10,7 +10,7 @@
 //! `{"error": code, "message": text}`.
 
 use super::{
-    api::{Api, Client, admission, refuse},
+    api::{Api, Client, refuse},
     rpc::{Rpc, SimulationRevert, now},
     wire,
 };
@@ -168,18 +168,9 @@ pub async fn register(
     if has_unsupported_terms(&body) {
         return refuse(WireError::UnsupportedFormat);
     }
-    if let Err(response) = admission(
-        &api,
-        &client,
-        &headers,
-        path.as_str(),
-        "deposit-address",
-        &body,
-    )
-    .await
-    {
-        return response;
-    }
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
     let Ok(Registration { terms }) = wire::parse::<Registration>(&body, MAX_BODY) else {
         return error(
             StatusCode::BAD_REQUEST,
@@ -200,6 +191,9 @@ pub async fn register(
             );
         }
     };
+    if let Some(response) = api.admit_write(&client, work, Some(("deposit-address", None))) {
+        return response;
+    }
     match derivation(&api.config, &api.rpc.background(), scope.factory).await {
         Some(true) => {}
         Some(false) => {

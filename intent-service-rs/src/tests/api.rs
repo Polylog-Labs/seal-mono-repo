@@ -316,7 +316,7 @@ pub(super) async fn json_body(response: axum::response::Response) -> Value {
 }
 
 #[tokio::test]
-async fn admission_work_admits_one_book_write_and_a_replay_is_refused_like_invalid_work() {
+async fn book_admission_preserves_invalid_work_and_spends_a_valid_write_once() {
     let (rpc, _, server) = mock().await;
     let mut c = config();
     c.intent_adapter = Some(
@@ -365,18 +365,25 @@ async fn admission_work_admits_one_book_write_and_a_replay_is_refused_like_inval
         .oneshot(post("/relay/intents", body, Some(&work)))
         .await
         .unwrap();
-    assert_eq!(replay.status(), StatusCode::PRECONDITION_REQUIRED);
-    let fresh = json_body(replay).await;
-    assert!(fresh["admission"]["token"].is_string());
-    // New work is admitted again.
-    let again = solve_work(&fresh, "/relay/intents", body.as_bytes());
-    assert_ne!(again, work);
+    assert_eq!(replay.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let path = "/relay/intents/cancel";
+    let cancel = json!({"id":format!("0x{}", "01".repeat(32))}).to_string();
+    let work = solve_work(&challenge, path, cancel.as_bytes());
+    // This request passes local checks and reaches the fixture's offline book database.
     assert_eq!(
-        app.oneshot(post("/relay/intents", body, Some(&again)))
+        app.clone()
+            .oneshot(post(path, &cancel, Some(&work)))
             .await
             .unwrap()
             .status(),
-        StatusCode::UNPROCESSABLE_ENTITY
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        app.oneshot(post(path, &cancel, Some(&work)))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::PRECONDITION_REQUIRED
     );
     server.abort();
 }
@@ -708,6 +715,7 @@ async fn quotes_and_acceptance_receipts_are_signed_by_the_certified_quote_signer
 async fn direct_mode_spends_admission_work_once_and_keeps_the_per_client_cooldown() {
     let (direct, c, rpc, _, tasks, root) =
         crate::runtime::direct::tests::service_fixture(config()).await;
+    let valid = transfer_payload(&c, &rpc).await.to_string();
     let mut api = api::Api::new(c, rpc, offline_pool(), [7; 32], [8; 32]);
     api.direct = Some(direct);
     let app = api::router(Arc::new(api));
@@ -725,18 +733,32 @@ async fn direct_mode_spends_admission_work_once_and_keeps_the_per_client_cooldow
         .await
         .unwrap();
     assert_eq!(admitted.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    // The replay is refused like invalid work, not merely delayed by the cooldown.
+    // A structurally invalid request leaves both its work and the client's cooldown untouched.
+    assert_eq!(
+        app.clone()
+            .oneshot(post("/relay/submit", "{}", Some(&work)))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let valid_work = solve_work(&challenge, "/relay/submit", valid.as_bytes());
+    let accepted = app
+        .clone()
+        .oneshot(post("/relay/submit", &valid, Some(&valid_work)))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
     let replay = app
         .clone()
-        .oneshot(post("/relay/submit", "{}", Some(&work)))
+        .oneshot(post("/relay/submit", &valid, Some(&valid_work)))
         .await
         .unwrap();
     assert_eq!(replay.status(), StatusCode::PRECONDITION_REQUIRED);
-    // Fresh work from the same client still waits out the cooldown, and keeps its work.
-    let fresh = solve_work(&json_body(replay).await, "/relay/submit", b"{}");
+    let fresh = solve_work(&json_body(replay).await, "/relay/submit", valid.as_bytes());
     let waiting = app
         .clone()
-        .oneshot(post("/relay/submit", "{}", Some(&fresh)))
+        .oneshot(post("/relay/submit", &valid, Some(&fresh)))
         .await
         .unwrap();
     assert_eq!(waiting.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -752,6 +774,7 @@ async fn direct_mode_onion_writes_need_fresh_work_but_no_shared_cooldown() {
     let (direct, mut c, rpc, _, tasks, root) =
         crate::runtime::direct::tests::service_fixture(config()).await;
     c.trusted_proxies = vec!["127.0.0.1".parse().unwrap()];
+    let valid = transfer_payload(&c, &rpc).await.to_string();
     let mut api = api::Api::new(c, rpc, offline_pool(), [7; 32], [8; 32]);
     api.direct = Some(direct);
     let onion = api::onion_router(Arc::new(api));
@@ -766,14 +789,14 @@ async fn direct_mode_onion_writes_need_fresh_work_but_no_shared_cooldown() {
         if let Some(work) = work {
             request = request.header("x-seal-work", work);
         }
-        request.body(Body::from("{}")).unwrap()
+        request.body(Body::from(valid.clone())).unwrap()
     };
     let challenge = json_body(onion.clone().oneshot(from_tor(None)).await.unwrap()).await;
     // Two Tor users one after the other: neither waits for the other's cooldown.
     for _ in 0..2 {
-        let work = solve_work(&challenge, "/relay/submit", b"{}");
+        let work = solve_work(&challenge, "/relay/submit", valid.as_bytes());
         let admitted = onion.clone().oneshot(from_tor(Some(&work))).await.unwrap();
-        assert_eq!(admitted.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(admitted.status(), StatusCode::ACCEPTED);
         // Each stamp still admits one write.
         let replay = onion.clone().oneshot(from_tor(Some(&work))).await.unwrap();
         assert_eq!(replay.status(), StatusCode::PRECONDITION_REQUIRED);
