@@ -435,7 +435,7 @@ export function ShieldPage({
       : action === "withdraw" && hideBalance
         ? "••••"
         : action === "deposit" && walletEth && asset === "WETH"
-          ? `${formatTokenNumber(amount)} ETH`
+          ? `${formatTokenNumber(amount, "ETH", "down")} ETH`
           : // Stablecoins as money, "$25.00"; any other token in its units.
             formatAssetUnits(amount, asset);
   const pickerBalances = Object.fromEntries(

@@ -103,11 +103,15 @@ export function paymentTerms({
   relayFee?: bigint;
   claimFee?: bigint | null;
   /** Shown down; what is paid (the fees and the total) is asked for "up". */
-  format: (value: bigint, rounding?: AmountRounding) => string;
+  format: (value: bigint, rounding: AmountRounding) => string;
 }): Term[] {
   const fees = (relayFee ?? 0n) + (claimFee ?? 0n);
   return [
-    { label: en("They receive"), value: format(receive), emphasis: true },
+    {
+      label: en("They receive"),
+      value: format(receive, "nearest"),
+      emphasis: true,
+    },
     relayFee === undefined
       ? { label: en("Network gas"), value: en("Paid in ETH") }
       : { label: en("Relay fee"), value: format(relayFee, "up") },

@@ -76,7 +76,7 @@ for (const [name, viewport] of [
     await expect(legs.nth(0)).toHaveText(/Sell\s*100 USDT/);
     await expect(legs.nth(1)).toContainText("Receive at least");
     const minimum = legs.nth(1).locator("strong");
-    await expect(minimum).toHaveText("99.19161 DAI");
+    await expect(minimum).toHaveText("99.191 DAI");
     // The exact amount stays a hover away.
     await expect(minimum).toHaveAttribute("title", "99.191610596423536572 DAI");
     await fits(page);
@@ -94,12 +94,12 @@ for (const [name, viewport] of [
     // then in bold the least you receive. No protocol fee row while it is 0, and gas is said once:
     // the solver sends the swap's only transaction, its fill, so its gas is the Solver gas row.
     expect(await lines(terms)).toEqual([
-      "Market quote 99.69306 DAI",
+      "Market quote 99.693 DAI",
       "Solver gas −0.003 DAI",
       "Relayer fee None",
-      "Expected 99.69006 DAI",
-      "You receive at least 99.19161 DAI",
-      "Auction 99.69006 → 99.19161 DAI over 60 s",
+      "Expected 99.69 DAI",
+      "You receive at least 99.191 DAI",
+      "Auction 99.69 → 99.191 DAI over 60 s",
       "Fill Whole order, any solver",
       `Expires ${new Date(Date.now() + 300_000).getDate() === new Date().getDate() ? "Today" : "Tomorrow"}, ${today}`,
     ]);
@@ -110,7 +110,7 @@ for (const [name, viewport] of [
       "0.003 DAI, charged in DAI. The swap’s one transaction is the solver’s fill, and the solver pays its gas: the auction opens below the quote by it.",
     );
     await expect(terms.locator(".swap-detail-primary")).toHaveText(
-      "You receive at least99.19161 DAI",
+      "You receive at least99.191 DAI",
     );
     // What the auction is: a tooltip, not a paragraph.
     await expect(
@@ -132,7 +132,7 @@ for (const [name, viewport] of [
     ).toBeVisible();
     await expect(
       review(page).locator(".review-trade-leg strong").nth(1),
-    ).toHaveText("99.19161 DAI");
+    ).toHaveText("99.191 DAI");
     await fits(page);
     expect(await valueLines(terms)).toEqual(Array(8).fill(1));
     await shot(page, `placing-${name}`);
@@ -144,8 +144,8 @@ for (const [name, viewport] of [
     await page.setViewportSize(viewport);
     await page.goto(fixture("?big=1"));
     const legs = review(page).locator(".review-trade-leg strong");
-    await expect(legs.nth(0)).toHaveText("1,234,567.891234 USDT");
-    await expect(legs.nth(1)).toHaveText("1,231,098.765432 DAI");
+    await expect(legs.nth(0)).toHaveText("1,234,567.891 USDT");
+    await expect(legs.nth(1)).toHaveText("1,231,098.765 DAI");
     await expect(legs.nth(1)).toHaveClass(/is-long/);
     await fits(page);
     // The amount and its symbol keep together on one line.
@@ -175,9 +175,9 @@ for (const [name, viewport] of [
     const rows = await lines(terms);
     // A fill at the limit credits exactly its amount: nothing comes off it.
     expect(rows.slice(0, 3)).toEqual([
-      "At your limit 99.19161 DAI",
+      "At your limit 99.192 DAI",
       "Relayer fee None",
-      "You receive exactly 99.19161 DAI",
+      "You receive exactly 99.192 DAI",
     ]);
     // No protocol fee row: the solver pays it out of what it makes, never out of this.
     expect(rows.map((row) => row.split(" ")[0])).toEqual([
@@ -202,11 +202,11 @@ for (const [name, viewport] of [
       name: "Transaction review",
     });
     expect((await lines(terms)).slice(0, 5)).toEqual([
-      "Market quote 99.69306 DAI",
+      "Market quote 99.693 DAI",
       "Solver gas −0.003 DAI",
       "Relayer fee 0.278 USDT · on top of your sale",
-      "Expected 99.69006 DAI",
-      "You receive at least 99.19161 DAI",
+      "Expected 99.69 DAI",
+      "You receive at least 99.191 DAI",
     ]);
     await expect(
       terms.locator(".swap-detail", { hasText: "Relayer fee" }).locator("dd"),

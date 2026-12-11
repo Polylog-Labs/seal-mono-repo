@@ -65,8 +65,8 @@ export function ActivityDetailView({
     row.amount
       ? hidden
         ? "••••"
-        : // Amounts recorded as text keep at most six decimals too.
-          capAmountText(row.value)
+        : // Amounts recorded as text show as every amount does.
+          capAmountText(row.value, row.amount)
       : say(row.value, "order");
   const lead = detail.rows.filter((row) => row.place === "lead");
   const meta = detail.rows.filter((row) => row.place === "meta");

@@ -187,6 +187,8 @@ export function PositionFundsEntry({
     (ethOption && payWithEth) ||
     (deposit && BigInt(position.underlying) === 0n);
   const decimals = deposit || assetAmount ? position.decimals : shareDecimals;
+  const unit =
+    deposit || assetAmount ? position.symbol : `${position.symbol} shares`;
   const [funding, setFunding] = useState<{
     key: string;
     balance?: bigint;
@@ -285,7 +287,7 @@ export function PositionFundsEntry({
       ? shortfallCopy(shortfall, {
           symbol: position.symbol,
           verb: "Send",
-          amount: (units) => formatSwapAmount(units, decimals),
+          amount: (units) => formatSwapAmount(units, decimals, unit, "down"),
           now: Date.now(),
           cancel: false,
           sendNow: Boolean(onSendNow),
@@ -298,7 +300,7 @@ export function PositionFundsEntry({
               verb: action === "send" ? "Send" : "Withdraw",
               symbol: position.symbol,
               named: (units) =>
-                `${formatSwapAmount(units, position.decimals)} ${position.symbol}`,
+                `${formatSwapAmount(units, position.decimals, position.symbol, "down")} ${position.symbol}`,
             }),
             remedies: inFlightRemedies(funds.inFlight, {
               sendNow: Boolean(onSendNow),
@@ -440,7 +442,7 @@ export function PositionFundsEntry({
             balance={
               available === undefined
                 ? undefined
-                : formatSwapAmount(available, decimals)
+                : formatSwapAmount(available, decimals, unit, "down")
             }
             maximum={
               available !== undefined && available > 0n
@@ -591,7 +593,12 @@ export function PositionFundsEntry({
                 onClick={() => setAmount(formatUnits(roundDeposit, decimals))}
               >
                 {t("Deposit {amount} {symbol}", {
-                  amount: formatSwapAmount(roundDeposit, decimals),
+                  amount: formatSwapAmount(
+                    roundDeposit,
+                    decimals,
+                    unit,
+                    "nearest",
+                  ),
                   symbol: position.symbol,
                 })}
               </button>

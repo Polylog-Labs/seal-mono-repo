@@ -23,7 +23,12 @@ export function WalletTokenBalance({
             available={state?.status === "ready"}
           >
             {state?.status === "ready"
-              ? formatTokenAmount(state.balance, token.decimals)
+              ? formatTokenAmount(
+                  state.balance,
+                  token.decimals,
+                  token.symbol,
+                  "down",
+                )
               : ""}{" "}
             {token.symbol}
           </FinancialValue>

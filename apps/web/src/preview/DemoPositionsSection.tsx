@@ -129,7 +129,7 @@ export function DemoPositionsSection({
         ? {
             title: t("Review conversion"),
             symbol: flow.source.symbol as TokenSymbol,
-            amount: `${formatTokenNumber(Number(formatUnits(flow.amount, flow.source.decimals)))} ${flow.source.symbol}`,
+            amount: `${formatTokenNumber(Number(formatUnits(flow.amount, flow.source.decimals)), flow.source.symbol, "nearest")} ${flow.source.symbol}`,
             details: [
               { label: t("From"), value: positionLabel(flow.source) },
               {

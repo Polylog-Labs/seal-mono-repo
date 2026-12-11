@@ -106,7 +106,7 @@ export function formatAssetUnits(value: number, symbol: TokenSymbol) {
       // Through the shortest decimal form, so $1.13 stays $1.13.
       Math.trunc(Number((value * 100).toPrecision(15))) / 100,
     );
-  return `${formatTokenNumber(value)} ${symbol}`;
+  return `${formatTokenNumber(value, symbol, "down")} ${symbol}`;
 }
 /** Tokens shown as money: the dollar stablecoins and EURC. */
 const isMoney = (symbol: string) => isUsdStable(symbol) || symbol === "EURC";
@@ -139,7 +139,7 @@ export function stableCentsAmount(
   decimals: number,
   symbol: string,
 ): string {
-  const text = formatTokenAmount(units, decimals);
+  const text = formatTokenAmount(units, decimals, symbol, "down");
   if (!isMoney(symbol)) return text;
   const [whole, fraction] = text.replace("< ", "").split(".");
   return toCents(whole, fraction);

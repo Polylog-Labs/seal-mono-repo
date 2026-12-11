@@ -11,7 +11,7 @@ import {
 import type { PoolPosition } from "@seal-pool/sdk/stark";
 import type { TokenSymbol } from "../assets";
 import { copyText } from "../clipboard";
-import { capAmountText } from "../token-amount";
+import { capAmount, type AmountRounding } from "../token-amount";
 import { TokenBadge } from "./TokenBadge";
 import { TransactionChip } from "./ActivityDetail";
 import { tokenIcons } from "../../../shared/token-icons";
@@ -73,13 +73,14 @@ function Address({ address }: { address: string }) {
 }
 
 /**
- * An amount at most six decimals, as the app shows every amount, the exact one in its title (the
- * PDF prints it in full); `*` marks an earning position's pool shares, explained below the table.
+ * An amount as the app shows every amount (`capAmount`): a balance rounded down, an entry's to the
+ * nearest. The exact one is in its title (the PDF prints it in full); `*` marks an earning
+ * position's pool shares, explained below the table.
  */
-function Amount({ value, asset }: { value: StatementReportAmount; asset?: boolean }) {
+function Amount({ value, asset, rounding }: { value: StatementReportAmount; asset?: boolean; rounding: AmountRounding }) {
   return (
     <span className="statement-amount" title={`${value.amount} ${value.asset}`}>
-      {capAmountText(value.amount)}
+      {capAmount(value.amount, value.shares ? `${value.asset} shares` : value.asset, rounding)}
       {value.shares && <sup>*</sup>}
       {asset && <span className="statement-asset"> {value.asset}</span>}
     </span>
@@ -90,7 +91,7 @@ function Amount({ value, asset }: { value: StatementReportAmount; asset?: boolea
 function Side({ side, label, amounts }: { side: "out" | "in"; label: string; amounts: StatementReportAmount[] }) {
   return (
     <td className="num" data-side={side} data-label={label}>
-      {amounts.length ? amounts.map((a, j) => <Amount key={j} value={a} asset />) : <span className="statement-none">–</span>}
+      {amounts.length ? amounts.map((a, j) => <Amount key={j} value={a} asset rounding="nearest" />) : <span className="statement-none">–</span>}
     </td>
   );
 }
@@ -164,7 +165,7 @@ export function StatementView({
                     <strong>{p?.symbol ?? b.asset}</strong>
                     {p && <small>{p.mode === "aave" ? t("Earning yield") : t("Idle")}</small>}
                   </span>
-                  <Amount value={b} />
+                  <Amount value={b} rounding="down" />
                 </li>
               );
             })}

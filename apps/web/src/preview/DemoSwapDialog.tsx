@@ -5,6 +5,7 @@ import type { SwapDraft } from "../components/SwapPage";
 import { networkName } from "../network";
 import type { Config } from "../types";
 import { formatSwapAmount, maxPoolSwapAmount } from "../swap-amount";
+import type { AmountRounding } from "../token-amount";
 import { useEffect, useRef, useState } from "react";
 import { decodeSwapPath, swapMinimumReceived } from "../quote";
 import type { SandboxSwapQuote } from "./swap-quote-types";
@@ -39,8 +40,12 @@ import { FinancialValue } from "../components/FinancialValue";
 import { DemoFeeSummary } from "./DemoFeeSummary";
 import { TransactionSuccess } from "../components/TransactionSuccess";
 
-const demoLabel = (value: bigint, symbol: DemoTokenSymbol) =>
-  `${formatSwapAmount(value, ASSETS[symbol].decimals)} ${symbol}`;
+const demoLabel = (
+  value: bigint,
+  symbol: DemoTokenSymbol,
+  rounding: AmountRounding,
+) =>
+  `${formatSwapAmount(value, ASSETS[symbol].decimals, symbol, rounding)} ${symbol}`;
 
 export function DemoSwapDialog({
   active = true,
@@ -279,7 +284,7 @@ export function DemoSwapDialog({
             description={t("Added to your private demo balance.")}
             title={t("Demo swap complete")}
             amountLabel={t("Received")}
-            amount={demoLabel(quote!.received, to)}
+            amount={demoLabel(quote!.received, to, "nearest")}
             proof={proving.proof}
             close={close}
           />
@@ -329,10 +334,15 @@ export function DemoSwapDialog({
                       )
                   : undefined
               }
-              balance={demoLabel(account.balances[source], source)}
+              balance={demoLabel(account.balances[source], source, "down")}
               output={
                 quote
-                  ? formatSwapAmount(quote.received, ASSETS[to].decimals)
+                  ? formatSwapAmount(
+                      quote.received,
+                      ASSETS[to].decimals,
+                      to,
+                      "nearest",
+                    )
                   : undefined
               }
               outputLoading={quoting && !quote}
@@ -352,7 +362,7 @@ export function DemoSwapDialog({
                     )
                   : undefined
               }
-              totalDebit={quote ? demoLabel(fees.debit, source) : "—"}
+              totalDebit={quote ? demoLabel(fees.debit, source, "up") : "—"}
               outputNote={
                 <FinancialValue loading={rateText(to) === "Loading…"}>
                   {t("Receive asset yield: {rate}", {
@@ -413,16 +423,16 @@ export function DemoSwapDialog({
                   })}
                 >
                   {input
-                    ? demoLabel(fees.fee, source)
+                    ? demoLabel(fees.fee, source, "up")
                     : t("{percent}% of swap amount", {
                         percent: fees.bps / 100,
                       })}
                 </SwapDetail>
                 <SwapDetail label={t("Total private balance debited")} emphasis>
-                  {input ? demoLabel(fees.debit, source) : "—"}
+                  {input ? demoLabel(fees.debit, source, "up") : "—"}
                 </SwapDetail>
                 <SwapDetail label={t("Expected received")} emphasis>
-                  {quote ? demoLabel(quote.received, to) : "—"}
+                  {quote ? demoLabel(quote.received, to, "nearest") : "—"}
                 </SwapDetail>
                 <SwapDetail label={t("DEX fee · Included in quote")}>
                   {market
@@ -439,7 +449,7 @@ export function DemoSwapDialog({
                   loading={quoting && !market}
                   slippageBps={slippage}
                   emphasizeMinimum
-                  format={(value) => demoLabel(value, to)}
+                  format={(value) => demoLabel(value, to, "down")}
                 />
               </dl>
             </section>
