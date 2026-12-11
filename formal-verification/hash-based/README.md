@@ -108,8 +108,8 @@ The model assumes the following about the world outside the pool:
 
 | Goal | Statement | Status |
 |---|---|---|
-| 1 Authorization | `Goal_authorization` | stated |
-| 1 Refund delay | `Goal_refundDelay` | stated |
+| 1 Authorization | `Goal_authorization` | **proved** (`authorization`) |
+| 1 Refund delay | `Goal_refundDelay` | **proved** (`refundDelay`) |
 | 1 Refund per payment | `Goal_refundPerPayment` | **proved** (`refundPerPayment`, Q10) |
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
 | 2 Single spending: leaves | `Goal_singleSpending` | stated |
@@ -128,8 +128,15 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   creator's note at its Merkle index. Under collision resistance on the compared blocks,
   exclusion of the empty leaf, and injective share encoding within range, the position
   and share count agree and the witness key authorizes the ordinary spend, claim or refund.
-  Applying this theorem to an accepted proof requires witness extraction and a snapshot
-  corresponding to the public root.
+  `History.reachable` supplies the corresponding snapshot for each accepted proof,
+  including consolidation and settlements that skip rows. It uses extraction to
+  show that the commitment list matches the creator openings and that every opening
+  is in range. The timestamp of a recorded root is at least the insertion time of
+  every note in its prefix.
+* `History.opening` uses the observed blocks, the hash premises and extraction to
+  bind each enabled input to its indexed note in the final log. Both the spending
+  key and the refund delay follow from this opening. A later duplicate commitment
+  cannot borrow the earlier payment's timestamp.
 * `SpendBinding.sameLeafNullifier` proves that two enabled relation inputs spending the same
   leaf at successive append-only snapshots produce the same nullifier in one scope. A pending
   claim and refund may use different keys. The proof uses the observed hash blocks and
@@ -172,6 +179,11 @@ Two deposits of 100 shares have identical pending commitments. The recipient spe
 first leaf into ordinary notes of 60 and 40 shares. Only index 0 is consumed. Its pending
 nullifier is marked, while the second payment and the ordinary 40-share change note have
 unmarked nullifiers.
+
+`Example.refundAtDeadline` refunds the first of two identical commitments against
+a root committed before the second deposit. The first refund occurs exactly at the
+delay boundary. The newer payment is still too young to refund and its nullifier
+remains unmarked.
 
 `Example.deferredExit` uses the same term hash to demonstrate a withdrawal of
 100 ETH units from a sender distinct from the depositor and the recipient. The
@@ -549,10 +561,6 @@ execution against the modeled root commitment, nullifier updates, and payout.
 
 ## TODO
 
-* Prove `Goal_authorization` and `Goal_refundDelay`. From `Extracted`, each spend opens a leaf
-  under a committed root. `member_binding` and `CollisionFreeOn` then identify the leaf, its
-  `pre` and its key. The refund delay also needs root times to be no later than the insertion
-  times of leaves under the root.
 * Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
   `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
 * Prove that the frontier of `_insert` computes `rootOf`.
