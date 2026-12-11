@@ -118,7 +118,7 @@ The model assumes the following about the world outside the pool:
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
-| 5 Exit: no operator | `Goal_exitLive` | stated |
+| 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
 
 Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
 
@@ -148,6 +148,17 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   exactly that caller's credits, even if several payments had to be deferred.
   `claimReady` constructs this step for any nonzero credit whose caller accepts ETH and
   proves that every other caller retains their balance.
+* `DirectExit.execute` constructs `commitRoot` and a fee-free `transact` from any
+  sender. The contract-level goal assumes sufficient shares, balance, tree capacity
+  and fresh nullifiers. For a note in the protocol's share range, `DirectExit.valid`
+  proves that this same transaction has a witness satisfying `RTransact`. The path
+  is computed from the current leaves.
+* `directWithdrawal` combines these results with `exitUnspent` and `backingIdle`.
+  Given the live note and its opening, the observed hash and extraction premises,
+  sufficient outstanding shares, capacity and a distinct fresh dummy, it derives
+  balance coverage and freshness of the real nullifier. The final state is reachable,
+  the shares are burned, the nullifier is marked, and exactly one payment is added.
+  A failed ETH push adds the payment to that recipient's credit.
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
 
 **Non-vacuity.** `Example.run` holds for any hash whose `out` is injective and never gives zero.
@@ -161,6 +172,11 @@ Two deposits of 100 shares have identical pending commitments. The recipient spe
 first leaf into ordinary notes of 60 and 40 shares. Only index 0 is consumed. Its pending
 nullifier is marked, while the second payment and the ordinary 40-share change note have
 unmarked nullifiers.
+
+`Example.deferredExit` uses the same term hash to demonstrate a withdrawal of
+100 ETH units from a sender distinct from the depositor and the recipient. The
+recipient first rejects ETH and then successfully claims the entire credit.
+The example has a valid transaction witness and no remaining premises.
 
 ## Circuit integrity and witness hiding
 
@@ -539,6 +555,4 @@ execution against the modeled root commitment, nullifier updates, and payout.
   times of leaves under the root.
 * Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
   `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
-* Prove `Goal_exitLive` (construct the `commitRoot` and `transact` steps,
-  as `Example.run` does).
 * Prove that the frontier of `_insert` computes `rootOf`.

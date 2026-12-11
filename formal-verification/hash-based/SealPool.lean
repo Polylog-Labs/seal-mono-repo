@@ -8,9 +8,11 @@ import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame
 import SealPool.IdleBacking
+import SealPool.DirectExit
 import SealPool.Proved
 import SealPool.LiveNullifiers
 import SealPool.Example
+import SealPool.ExitExample
 import SealPool.LiveExample
 import SealPool.Soundness
 import SealPool.ShareCarries
