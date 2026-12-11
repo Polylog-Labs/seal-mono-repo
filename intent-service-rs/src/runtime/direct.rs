@@ -37,6 +37,7 @@ mod batch;
 mod deferred;
 #[cfg(test)]
 mod gap_tests;
+mod rfq;
 
 pub fn log(event: &str, fields: Value) {
     println!(
@@ -222,6 +223,7 @@ impl Load {
             // The batch route's transaction has its own signer and nonce: it never makes the
             // executor busy.
             busy: data.nonce_repair.is_some()
+                || data.rfq_bundle.is_some()
                 || data.records.values().any(|record| {
                     record
                         .signed
@@ -240,7 +242,7 @@ impl Load {
 /// Where a confirmed relayed transfer's envelopes go: the service's transfer archive, once set.
 type Transfers = Arc<std::sync::OnceLock<crate::storage::delivery::Store>>;
 
-/// An executor transaction that carries no quote: a top-up of the solver's key. It is signed by the same serialized engine as every other executor transaction.
+/// An executor transaction outside the direct intent queue, including RFQ settlements and top-ups.
 pub struct Sponsored {
     pub to: primitives::Address,
     pub value: primitives::U256,
@@ -832,25 +834,39 @@ impl Engine {
             ..Default::default()
         };
         let signature = signer.sign_hash_sync(&tx.signature_hash())?;
-        let raw = tx.into_signed(signature).encoded_2718();
-        let hash = primitives::keccak256(&raw);
+        let signed = tx.into_signed(signature);
+        let bytes = signed.encoded_2718();
+        let deadline = rfq::bundle_deadline(config, target, &signed.tx().input, bytes.len())?;
+        if let Some(end) = deadline {
+            ensure!(
+                quote::has_inclusion_window(end, priced.timestamp.max(now())),
+                nonce::Delay("inclusion_window")
+            );
+        }
+        let hash = primitives::keccak256(&bytes);
+        let raw = format!("0x{}", hex::encode(bytes));
         rpc.canonical(&priced).await?;
         let mut next = self.journal.data.clone();
         next.next_nonce = latest + 1;
+        next.rfq_bundle = deadline.map(|_| journal::RfqBundle {
+            raw: raw.clone(),
+            attempted_block: Some(priced.number),
+        });
         next.budgets
             .insert(day.to_string(), quote::add(daily, cost)?.to_string());
         self.journal
             .commit(next)
             .context(AdmissionError::StorageUnavailable)?;
-        let _ = super::submitter::send(
-            config,
-            &self.worker.rpc,
-            &format!("0x{}", hex::encode(&raw)),
-        )
-        .await;
-        self.sponsored = Some((latest, now()));
+        let accepted = super::submitter::send_until(config, rpc, &raw, deadline)
+            .await
+            .is_ok();
+        self.sponsored = deadline.is_none().then(|| (latest, now()));
         log(
-            "sponsored transaction sent",
+            if accepted {
+                "sponsored transaction sent"
+            } else {
+                "sponsored submission unavailable"
+            },
             json!({"target":target,"valueWei":call.value.to_string(),"transactionHash":hash,"nonce":latest,"gas":gas}),
         );
         Ok(hash)
@@ -886,6 +902,9 @@ impl Engine {
     /// intents, and returns the deferred intents to evaluate again, soonest deadline first. With
     /// nothing signed or deferred it makes no RPC call.
     async fn on_block(&mut self, view: &std::sync::Mutex<View>) -> VecDeque<String> {
+        if let Err(error) = self.recover_rfq().await {
+            log("RFQ bundle delayed", json!({"reason":gap_delay(&error).0}));
+        }
         let expired: Vec<_> = self
             .journal
             .data
@@ -911,6 +930,9 @@ impl Engine {
     }
 
     async fn recover_gap(&mut self) -> Result<()> {
+        if self.recover_rfq().await? {
+            return Ok(());
+        }
         // A sponsored call that holds the last nonce is in the mempool, not missing. One that is
         // dropped is repaired once this window passes.
         if self.sponsored.is_some_and(|(nonce, at)| {

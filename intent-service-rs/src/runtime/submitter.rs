@@ -32,7 +32,27 @@ pub fn route(config: &Config, bytes: usize) -> Route {
 /// Sends signed transaction `raw` (`0x` hex) by its route. Answers like `eth_sendRawTransaction`:
 /// the transaction hash, or the provider's error.
 pub async fn send(config: &Config, rpc: &Rpc, raw: &str) -> Result<Value> {
+    send_until(config, rpc, raw, None).await
+}
+
+/// An RFQ bundle can only be sent through a builder and only for its signed lifetime.
+pub(super) async fn send_until(
+    config: &Config,
+    rpc: &Rpc,
+    raw: &str,
+    deadline: Option<u64>,
+) -> Result<Value> {
     let bytes = hex::decode(raw.trim_start_matches("0x"))?;
+    if let Some(deadline) = deadline {
+        ensure!(
+            route(config, bytes.len()) == Route::Bundle
+                && crate::domain::quote::has_inclusion_window(
+                    deadline,
+                    crate::transport::rpc::now()
+                ),
+            "RFQ bundle no longer eligible"
+        );
+    }
     // Chain-ID-1 Anvil rehearsals sign replayable bytes. Keep them on the local fork.
     if config.chain_id == 1 {
         let endpoint = reqwest::Url::parse(rpc.url())?;
@@ -75,25 +95,34 @@ pub async fn send(config: &Config, rpc: &Rpc, raw: &str) -> Result<Value> {
         Route::Bundle => {
             let block =
                 crate::transport::rpc::number(&rpc.request("eth_blockNumber", json!([])).await?)?;
-            bundle(config, raw, block).await?;
+            bundle(config, raw, block, deadline).await?;
             Ok(json!(format!("{:#x}", keccak256(&bytes))))
         }
     }
 }
 
 /// The `eth_sendBundle` requests for `raw`: one per target block after `block`.
-pub fn bundle_requests(config: &Config, raw: &str, block: u64) -> Vec<Value> {
-    (1..=config.submitter.bundle_blocks)
+fn bundle_requests(config: &Config, raw: &str, block: u64, deadline: Option<u64>) -> Vec<Value> {
+    let mut count = config.submitter.bundle_blocks;
+    if let Some(end) = deadline {
+        count = count.min(
+            end.saturating_sub(crate::transport::rpc::now()) / crate::batch::engine::BLOCK_SECONDS,
+        );
+    }
+    (1..=count)
         .map(|ahead| {
-            json!({"jsonrpc":"2.0","id":ahead,"method":"eth_sendBundle",
-                "params":[{"txs":[raw],"blockNumber":format!("{:#x}", block + ahead)}]})
+            let mut params = json!({"txs":[raw],"blockNumber":format!("{:#x}", block + ahead)});
+            if let Some(end) = deadline {
+                params["maxTimestamp"] = json!(end);
+            }
+            json!({"jsonrpc":"2.0","id":ahead,"method":"eth_sendBundle","params":[params]})
         })
         .collect()
 }
 
 /// Builder admission is distinct from inclusion. The existing executor journal retains the
 /// transaction and reconciles its receipt or cancels the nonce when the quote expires.
-async fn bundle(config: &Config, raw: &str, block: u64) -> Result<()> {
+async fn bundle(config: &Config, raw: &str, block: u64, deadline: Option<u64>) -> Result<()> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
         .redirect(reqwest::redirect::Policy::none())
@@ -102,7 +131,7 @@ async fn bundle(config: &Config, raw: &str, block: u64) -> Result<()> {
     if config.chain_id == 1 && urls.is_empty() {
         urls.push("https://relay.flashbots.net".into());
     }
-    let requests = bundle_requests(config, raw, block);
+    let requests = bundle_requests(config, raw, block, deadline);
     let mut sends = Vec::new();
     static IDENTITY: OnceLock<Secp256k1Signer> = OnceLock::new();
     let identity = IDENTITY.get_or_init(Secp256k1Signer::random);
@@ -174,7 +203,7 @@ mod tests {
         config.submitter.builders.clear();
         assert_eq!(route(&config, 100_000), Route::Private);
         assert_eq!(route(&config, 131_073), Route::Bundle);
-        let requests = bundle_requests(&config, "0x02", 9);
+        let requests = bundle_requests(&config, "0x02", 9, None);
         assert_eq!(requests.len(), 3);
         assert_eq!(requests[0]["method"], "eth_sendBundle");
         assert_eq!(requests[0]["params"][0]["blockNumber"], "0xa");
@@ -270,7 +299,7 @@ mod tests {
         let mut config = support::config();
         config.submitter.builders = vec![format!("http://{}", listener.local_addr().unwrap())];
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
-        assert!(bundle(&config, "0x02aa", 100).await.is_err());
+        assert!(bundle(&config, "0x02aa", 100, None).await.is_err());
         server.abort();
     }
 
@@ -300,7 +329,7 @@ mod tests {
         let mut config = support::config();
         config.submitter.builders = vec![url];
         config.submitter.bundle_blocks = 2;
-        bundle(&config, "0x02aa", 100).await.unwrap();
+        bundle(&config, "0x02aa", 100, None).await.unwrap();
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert!(

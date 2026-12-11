@@ -61,6 +61,16 @@ impl Record {
                 .is_some_and(|f| matches!(f["state"].as_str(), Some("waiting" | "broadcast")))
     }
 }
+/// A sponsored RFQ waiting for inclusion, already charged against the executor budget.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RfqBundle {
+    /// The signed settlement includes the nonce and both legs' deadline.
+    pub raw: String,
+    /// A restart can safely repeat the same bytes. No journal write for every new block.
+    #[serde(skip)]
+    pub attempted_block: Option<u64>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Data {
@@ -69,6 +79,8 @@ pub struct Data {
     pub next_nonce: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce_repair: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rfq_bundle: Option<RfqBundle>,
     pub budgets: BTreeMap<String, String>,
     pub records: BTreeMap<String, Record>,
     pub fee_notes: BTreeMap<String, String>,
@@ -239,6 +251,7 @@ impl Journal {
                 identity,
                 next_nonce: 0,
                 nonce_repair: None,
+                rfq_bundle: None,
                 budgets: BTreeMap::new(),
                 records: BTreeMap::new(),
                 fee_notes: BTreeMap::new(),
@@ -289,6 +302,7 @@ impl Journal {
     /// Archive the exact encrypted bytes before atomically changing deployment.
     /// Wallet nonce and spending reservations must never be reset.
     pub fn change_deployment(&mut self, mut next: Data, identity: String) -> Result<()> {
+        ensure!(next.rfq_bundle.is_none(), "Unresolved RFQ bundle");
         ensure!(
             next.records.values().all(|r| !r.needs_recovery()),
             "Unresolved journal records"
