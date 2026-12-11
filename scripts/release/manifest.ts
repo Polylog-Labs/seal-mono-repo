@@ -10,9 +10,9 @@
  *   node --experimental-strip-types scripts/release/manifest.ts attach --manifest FILE --signer ID --scheme S --signature SIG
  *
  * A manifest covers the site's files (SHA-256 each, the SHA256SUMS digest and the IPFS CID), the
- * deployment catalogs the app loads (each file's SHA-256 and the proof manifests it pins), every
- * proof manifest in the site, and the CLI and relayer binaries. Signatures are detached from it:
- * each signs `seal-release-manifest-v1:<digest>`, where the digest is the SHA-256 of the
+ * deployment catalogs the app loads (each file's SHA-256 and the contract runtimes it selects), every
+ * pinned browser prover file, and the CLI and relayer binaries. Signatures are detached from it:
+ * each signs `seal-release-manifest-v2:<digest>`, where the digest is the SHA-256 of the
  * manifest's canonical JSON, and a release is accepted when k of the n signers in a policy file
  * signed it. Schemes are pluggable (`SCHEMES`); see scripts/release/README.md.
  *
@@ -33,22 +33,22 @@ import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress, verifyMessage } from "ethers";
 import { canonicalJson, sha256Hex } from "../lib/deploy-plan.ts";
+import { starkProverVersion } from "../build/stark-prover-version.ts";
 import { checksums, isDeploymentConfig } from "../lib/mirror.ts";
 
 export const FORMAT = "seal-release-manifest";
-export const SIGNING_DOMAIN = "seal-release-manifest-v1";
+export const SIGNING_DOMAIN = "seal-release-manifest-v2";
 const repository = resolve(import.meta.dirname, "../..");
 
 export type Deployment = {
   deploymentId: string | null;
   chainId: number;
   pool: string;
-  proofManifestSha256: string | null;
-  proofProfiles: { id: string; manifestSha256: string }[];
+  contracts: { address: string; codeHash: string; name?: string }[];
 };
 export type ReleaseManifest = {
   format: typeof FORMAT;
-  version: 1;
+  version: 2;
   commit: string | null;
   uncommittedSources: boolean;
   /** The pinned toolchain (config/node-version, the Makefile's Rust), and the Node that built the manifest. */
@@ -63,7 +63,12 @@ export type ReleaseManifest = {
   };
   /** Deployment catalogs and configurations in the site: what the app connects to. */
   deployments: { path: string; sha256: string; deployments: Deployment[] }[];
-  proofManifests: { path: string; sha256: string }[];
+  prover: {
+    batchRootKey: { path: string; sha256: string };
+    path: string;
+    sha256: string;
+    files: Record<string, string>;
+  } | null;
   binaries: {
     name: string;
     target: string | null;
@@ -142,78 +147,169 @@ export async function hashSite(site: string) {
   };
 }
 
-const proofPath = (bundlePath: unknown) =>
-  typeof bundlePath === "string" && bundlePath.startsWith("/")
-    ? `${bundlePath.slice(1).replace(/\/?$/, "/")}proof-manifest.json`
-    : null;
-
-/** The deployments a catalog or single configuration names, and the proof manifests they pin. */
-export function catalogDeployments(value: any): Deployment[] {
+/** Join the wallet inventory, relayer dependencies and creation records by address. */
+export async function catalogDeployments(value: any): Promise<Deployment[]> {
   const configs =
     value.kind === "seal-deployments" ? value.deployments : [value];
-  return configs.map((config: any) => ({
-    deploymentId: config.deploymentId ?? null,
-    chainId: config.chainId,
-    pool: config.pool,
-    proofManifestSha256: config.proofManifestSha256 ?? null,
-    proofProfiles: (config.proofProfiles ?? []).map((profile: any) => ({
-      id: profile.id,
-      manifestSha256: profile.manifestSha256,
-    })),
-  }));
+  return Promise.all(
+    configs.map(async (config: any) => {
+      const result: Deployment = {
+        deploymentId: config.deploymentId ?? null,
+        chainId: config.chainId,
+        pool: config.pool,
+        contracts: [],
+      };
+      if (config.preview === true) {
+        assert.equal(
+          getAddress(config.pool),
+          "0x" + "0".repeat(40),
+          "A preview must have a zero pool",
+        );
+        return result;
+      }
+      const network =
+        config.chainId === 1
+          ? "ethereum"
+          : config.chainId === 11155111
+            ? "sepolia"
+            : null;
+      assert.ok(
+        network && config.local === false,
+        "Select a public release deployment",
+      );
+      const dir = join(repository, "config", network);
+      const read = async (file: string) =>
+        JSON.parse(await readFile(join(dir, file), "utf8"));
+      const [pins, receipts] = await Promise.all([
+        read("relayer-pins.json"),
+        read("deployment-receipts.json"),
+      ]);
+      for (const record of [config.sealPool, pins, receipts]) {
+        assert.equal(
+          record.chainId,
+          config.chainId,
+          "Release deployment chain mismatch",
+        );
+        assert.equal(
+          getAddress(record.pool),
+          getAddress(config.pool),
+          "Release deployment pool mismatch",
+        );
+      }
+      const contracts = new Map<string, Deployment["contracts"][number]>();
+      const add = (address: string, hash: unknown, name?: string) => {
+        const key = getAddress(address);
+        assert.ok(
+          typeof hash === "string" &&
+            /^0x[0-9a-f]{64}$/.test(hash) &&
+            !/^0x0+$/.test(hash),
+          "Invalid runtime hash",
+        );
+        const known = contracts.get(key);
+        if (known)
+          assert.equal(
+            known.codeHash,
+            hash,
+            "Conflicting release runtime hashes",
+          );
+        contracts.set(key, {
+          address: key,
+          codeHash: hash,
+          ...(name ? { name } : known?.name ? { name: known.name } : {}),
+        });
+      };
+      for (const contract of receipts.contracts)
+        add(contract.address, contract.codeHash, contract.name);
+      for (const [address, hash] of Object.entries(pins.codeHashes))
+        add(address, hash);
+      for (const inventory of [config.codeHashes, config.sealPool.codeHashes])
+        for (const [address, hash] of Object.entries(inventory))
+          assert.equal(
+            contracts.get(getAddress(address))?.codeHash,
+            hash,
+            "Wallet runtime differs from release records",
+          );
+      for (const field of [
+        "pool",
+        "hasher",
+        "transactVerifier",
+        "consolidateVerifier",
+        "aggregateVerifier",
+        "batchSettlement",
+      ])
+        assert.ok(
+          contracts.has(getAddress(config.sealPool[field])),
+          "Missing runtime for " + field,
+        );
+      result.contracts = Array.from(contracts.values()).sort((a, b) =>
+        a.address < b.address ? -1 : 1,
+      );
+      return result;
+    }),
+  );
 }
 
-/** Every pinned proof manifest must be the file the site serves at its bundle path. */
-export function proofPinProblems(
-  path: string,
-  value: any,
+/** Verify the shipped browser runtime and both WASM editions against the release source pins. */
+export async function releaseProver(
   files: Record<string, string>,
-): string[] {
-  const problems: string[] = [];
-  const configs =
-    value.kind === "seal-deployments" ? value.deployments : [value];
-  for (const config of configs) {
-    const pins = [
-      [config.proofBundlePath, config.proofManifestSha256, "account"],
-      ...(config.proofProfiles ?? []).map((profile: any) => [
-        profile.bundlePath,
-        profile.manifestSha256,
-        profile.id,
-      ]),
-    ];
-    for (const [bundlePath, pinned, label] of pins) {
-      const file = proofPath(bundlePath);
-      if (!file || !pinned) continue;
-      if (files[file] !== pinned)
-        problems.push(
-          `${path}: ${config.deploymentId ?? config.chainId} ${label} pins proof manifest ${pinned}, the site serves ${files[file] ?? "nothing"} at ${file}`,
-        );
-    }
+  required: boolean,
+): Promise<ReleaseManifest["prover"]> {
+  const prefix = "prover/" + starkProverVersion() + "/";
+  const path = prefix + "manifest.json";
+  if (
+    !required &&
+    !Object.keys(files).some((name) => name.startsWith("prover/"))
+  )
+    return null;
+  const bytes = await readFile(
+    join(repository, "releases/prover/seal-wasm/manifest.json"),
+  );
+  const digest = sha256Hex(bytes);
+  assert.equal(
+    files[path],
+    digest,
+    "Missing or changed pinned browser prover manifest",
+  );
+  const pins = JSON.parse(bytes.toString());
+  const runtime: Record<string, string> = {};
+  for (const [file, pin] of Object.entries(pins.files) as [
+    string,
+    { sha256: string },
+  ][]) {
+    const served = prefix + file;
+    assert.equal(
+      files[served],
+      pin.sha256,
+      "Missing or changed prover file " + file,
+    );
+    runtime[served] = pin.sha256;
   }
-  return problems;
+  const worker = prefix + "stark-prover.js";
+  assert.ok(files[worker], "Missing browser prover worker");
+  runtime[worker] = files[worker];
+  const key =
+    "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key";
+  const batchRootKey = {
+    path: key,
+    sha256: sha256Hex(await readFile(join(repository, key))),
+  };
+  return { path, sha256: digest, files: runtime, batchRootKey };
 }
 
 async function deploymentFiles(site: string, files: Record<string, string>) {
   const deployments: ReleaseManifest["deployments"] = [];
-  const problems: string[] = [];
   for (const path of Object.keys(files).filter(
     (name) => name.endsWith(".json") && !name.includes("/"),
   )) {
-    let value: unknown;
-    try {
-      value = JSON.parse(await readFile(join(site, path), "utf8"));
-    } catch {
-      continue;
-    }
-    if (!isDeploymentConfig(value)) continue;
-    deployments.push({
-      path,
-      sha256: files[path],
-      deployments: catalogDeployments(value),
-    });
-    problems.push(...proofPinProblems(path, value, files));
+    const value = JSON.parse(await readFile(join(site, path), "utf8"));
+    if (isDeploymentConfig(value))
+      deployments.push({
+        path,
+        sha256: files[path],
+        deployments: await catalogDeployments(value),
+      });
   }
-  return { deployments, problems };
+  return deployments;
 }
 
 export async function hashBinary(binary: BinaryInput) {
@@ -263,8 +359,9 @@ function git(...args: string[]) {
 
 export async function pinnedToolchain(root = repository) {
   const node =
-    (await readFile(join(root, "config/node-version"), "utf8").catch(() => "")).trim() ||
-    null;
+    (
+      await readFile(join(root, "config/node-version"), "utf8").catch(() => "")
+    ).trim() || null;
   const make = await readFile(join(root, "Makefile"), "utf8").catch(() => "");
   const rust =
     make.match(/^RELAYER_RUST_VERSION\s*:?=\s*(\S+)\s*$/m)?.[1] ?? null;
@@ -293,11 +390,13 @@ export async function createManifest(options: {
     layout.release.sha256sums !== hashed.sums.digest
   )
     problems.push("release.json's sha256sums does not match the site's files");
-  const { deployments, problems: pins } = await deploymentFiles(
-    layout.site,
+  const deployments = await deploymentFiles(layout.site, hashed.files);
+  const prover = await releaseProver(
     hashed.files,
+    deployments.some((entry) =>
+      entry.deployments.some((deployment) => deployment.contracts.length > 0),
+    ),
   );
-  problems.push(...pins);
   assert.equal(
     problems.length,
     0,
@@ -331,12 +430,6 @@ export async function createManifest(options: {
       ) ?? "x"
     ).length > 0;
   if (uncommittedSources) warnings.push("Built from uncommitted sources");
-  const proofManifests = Object.entries(hashed.files)
-    .filter(
-      ([path]) =>
-        path === "proof-manifest.json" || path.endsWith("/proof-manifest.json"),
-    )
-    .map(([path, sha256]) => ({ path, sha256 }));
   const binaries = await Promise.all((options.binaries ?? []).map(hashBinary));
   const names = binaries.map(
     (binary) => `${binary.name}:${binary.target ?? ""}`,
@@ -349,7 +442,7 @@ export async function createManifest(options: {
   return {
     manifest: {
       format: FORMAT,
-      version: 1,
+      version: 2,
       commit,
       uncommittedSources,
       toolchain,
@@ -361,7 +454,7 @@ export async function createManifest(options: {
         files: hashed.files,
       },
       deployments,
-      proofManifests,
+      prover,
       binaries,
     },
     warnings,
@@ -505,7 +598,7 @@ export async function verifyRelease(
   const problems: string[] = [];
   const notes: string[] = [];
   const { manifest } = signed;
-  if (manifest?.format !== FORMAT || manifest.version !== 1)
+  if (manifest?.format !== FORMAT || manifest.version !== 2)
     return {
       problems: ["Not a SEAL release manifest"],
       notes,
@@ -616,7 +709,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await save(out, envelope(manifest));
       for (const warning of warnings) console.warn(`Warning: ${warning}`);
       console.log(
-        `Release manifest ${out}: ${manifest.site.count} site files, ${manifest.deployments.length} deployment files, ${manifest.proofManifests.length} proof manifests, ${manifest.binaries.length} binaries`,
+        `Release manifest ${out}: ${manifest.site.count} site files, ${manifest.deployments.length} deployment files, ${manifest.prover ? 1 : 0} browser prover releases, ${manifest.binaries.length} binaries`,
       );
       console.log(
         `Digest to sign: ${signingMessage(manifestDigest(manifest))}`,

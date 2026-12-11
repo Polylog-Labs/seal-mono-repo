@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Wallet } from "ethers";
+import { starkProverVersion } from "../../build/stark-prover-version.ts";
 import { checksums } from "../../lib/mirror.ts";
 import {
   checkPolicy,
@@ -37,7 +38,12 @@ test("shared policy cases check distinct signing keys", async () => {
 });
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const PROOF = '{"version":1,"circuits":{}}\n';
+const releaseCatalog = new URL(
+  "../../../config/sepolia/testnet-config.json",
+  import.meta.url,
+);
+const runtime = new URL("../../../releases/prover/seal-wasm/", import.meta.url);
+const prefix = "prover/" + starkProverVersion() + "/";
 const TOOLCHAIN = { node: "22.23.5", rust: "1.94.1", nodeUsed: "22.23.5" };
 const noCid = () => null;
 
@@ -47,32 +53,16 @@ async function write(root: string, files: Record<string, string>) {
     await writeFile(join(root, path), text);
   }
 }
-const config = (pin = sha(PROOF)) =>
-  JSON.stringify({
-    version: 1,
-    deploymentId: "ethereum",
-    chainId: 1,
-    pool: "0x0000000000000000000000000000000000000001",
-    proofManifestSha256: pin,
-    proofBundlePath: "/proof-bundles/account/",
-    proofProfiles: [
-      {
-        id: "small2",
-        manifestSha256: pin,
-        bundlePath: "/proof-bundles/account/",
-      },
-    ],
-  });
-
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "seal-release-"));
   const site = join(root, "dist");
   await write(site, {
     "index.html": "<!doctype html><html></html>",
     "assets/app.js": "console.log(1)",
-    "production-config.json": config(),
-    "proof-bundles/account/proof-manifest.json": PROOF,
+    "production-config.json": await readFile(releaseCatalog, "utf8"),
+    [prefix + "stark-prover.js"]: "// browser worker fixture",
   });
+  await cp(runtime, join(site, prefix), { recursive: true });
   await write(root, { "bin/seal": "binary bytes" });
   return { root, site, binary: join(root, "bin/seal") };
 }
@@ -89,30 +79,23 @@ test("a manifest names every site file, the catalog, its proof manifests and the
       toolchain: TOOLCHAIN,
     });
     assert.deepEqual(warnings, []);
-    assert.equal(manifest.site.count, 4);
+    assert.equal(manifest.site.count, 10);
     assert.equal(
       manifest.site.files["index.html"],
       sha("<!doctype html><html></html>"),
     );
     assert.equal(manifest.site.cid, "bafytest");
-    assert.deepEqual(manifest.deployments, [
-      {
-        path: "production-config.json",
-        sha256: sha(config()),
-        deployments: [
-          {
-            deploymentId: "ethereum",
-            chainId: 1,
-            pool: "0x0000000000000000000000000000000000000001",
-            proofManifestSha256: sha(PROOF),
-            proofProfiles: [{ id: "small2", manifestSha256: sha(PROOF) }],
-          },
-        ],
-      },
-    ]);
-    assert.deepEqual(manifest.proofManifests, [
-      { path: "proof-bundles/account/proof-manifest.json", sha256: sha(PROOF) },
-    ]);
+    const catalog = await readFile(releaseCatalog, "utf8");
+    const [entry] = manifest.deployments;
+    assert.equal(entry.sha256, sha(catalog));
+    assert.equal(entry.deployments[0].pool, JSON.parse(catalog).pool);
+    assert.ok(
+      entry.deployments[0].contracts.find(
+        (c) => c.name === "RootTransact16P100Data0",
+      ),
+    );
+    assert.equal(manifest.prover?.path, prefix + "manifest.json");
+    assert.equal(Object.keys(manifest.prover!.files).length, 6);
     assert.deepEqual(manifest.binaries, [
       {
         name: "seal",
@@ -170,13 +153,10 @@ test("a manifest names every site file, the catalog, its proof manifests and the
   }
 });
 
-test("a catalog that pins a proof manifest the site does not serve is refused", async () => {
+test("a changed browser proving runtime is refused", async () => {
   const { root, site } = await fixture();
   try {
-    await writeFile(
-      join(site, "production-config.json"),
-      config("ab".repeat(32)),
-    );
+    await writeFile(join(site, prefix + "pkg/seal_wasm_bg.wasm"), "changed");
     await assert.rejects(
       createManifest({
         site,
@@ -185,7 +165,7 @@ test("a catalog that pins a proof manifest the site does not serve is refused", 
         commit: null,
         uncommittedSources: false,
       }),
-      /pins proof manifest abab/,
+      /changed prover file/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

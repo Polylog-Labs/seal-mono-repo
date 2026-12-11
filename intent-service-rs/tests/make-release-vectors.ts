@@ -2,15 +2,14 @@
 // The keys are public test keys, never release signers.
 //   node --experimental-strip-types intent-service-rs/tests/make-release-vectors.ts
 import { createPrivateKey, createPublicKey } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { Wallet } from "ethers";
 import {
-  FORMAT,
+  createManifest,
   checkSignatures,
   manifestDigest,
   signEd25519,
   signingMessage,
-  type ReleaseManifest,
   type SignedRelease,
   type SignerPolicy,
 } from "../../scripts/release/manifest.ts";
@@ -37,50 +36,37 @@ const bob = ed25519(0x22);
 const carol = ed25519(0x33);
 const mallory = ed25519(0x44);
 const cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
-const manifest: ReleaseManifest = {
-  format: FORMAT,
-  version: 1,
-  commit: "0123456789abcdef0123456789abcdef01234567",
-  uncommittedSources: false,
-  toolchain: { node: "24.11.1", rust: "1.94.1", nodeUsed: "24.11.1" },
-  site: {
-    cid,
-    count: 3,
-    bytes: 4242,
-    sha256sums: "ab".repeat(32),
-    files: {
-      "index.html": "01".repeat(32),
-      "assets/app-é.js": "02".repeat(32),
-      "Z.txt": "03".repeat(32),
-    },
-  },
-  deployments: [
-    {
-      path: "deployments.json",
-      sha256: "04".repeat(32),
-      deployments: [
-        {
-          deploymentId: "sepolia-1",
-          chainId: 11155111,
-          pool: "0x0000000000000000000000000000000000000100",
-          proofManifestSha256: null,
-          proofProfiles: [{ id: "small1", manifestSha256: "05".repeat(32) }],
-        },
-      ],
-    },
-  ],
-  proofManifests: [
-    { path: "proofs/proof-manifest.json", sha256: "06".repeat(32) },
-  ],
-  binaries: [
-    {
-      name: "seal",
-      target: "x86_64-unknown-linux-gnu",
-      sha256: "07".repeat(32),
-      bytes: 99,
-    },
-  ],
-};
+// Use the browser build and the release catalog. The signing keys and CID are test fixtures.
+const { tmpdir } = await import("node:os");
+const { join } = await import("node:path");
+await import("../../scripts/build/build-proof-workers.ts");
+const site = await mkdtemp(join(tmpdir(), "seal-release-vector-"));
+const manifest = await (async () => {
+  try {
+    await cp(
+      new URL("../../apps/web/public/prover/", import.meta.url),
+      join(site, "prover"),
+      { recursive: true },
+    );
+    await cp(
+      new URL("../../config/sepolia/testnet-config.json", import.meta.url),
+      join(site, "testnet-config.json"),
+    );
+    await writeFile(join(site, "index.html"), "<!doctype html>");
+    await writeFile(join(site, "app-é.js"), "// UTF-8 signature fixture\n");
+    return (
+      await createManifest({
+        site,
+        cid,
+        commit: null,
+        uncommittedSources: false,
+        toolchain: { node: "22.23.5", rust: "1.94.1", nodeUsed: "22.23.5" },
+      })
+    ).manifest;
+  } finally {
+    await rm(site, { recursive: true, force: true });
+  }
+})();
 const digest = manifestDigest(manifest);
 const message = signingMessage(digest);
 const policy: SignerPolicy = {
@@ -133,7 +119,35 @@ const release: SignedRelease = {
 };
 const check = checkSignatures(release, policy);
 if (!check.met) throw new Error("The fixture release does not verify");
+const policyCases = [
+  {
+    name: "independent Ethereum and Ed25519 keys",
+    accepted: true,
+    threshold: 3,
+    signers: policy.signers,
+  },
+  ...[
+    [
+      "an Ethereum address with another ID and case",
+      alice.address.toLowerCase(),
+    ],
+    [
+      "an Ed25519 key with another ID and hex encoding",
+      "0x" + raw(bob).toUpperCase(),
+    ],
+    ["an Ed25519 key in PEM and raw hex", raw(carol)],
+  ].map(([name, key], i) => ({
+    name,
+    accepted: false,
+    threshold: 2,
+    signers: [policy.signers[i], { ...policy.signers[i], id: "alias", key }],
+  })),
+];
 await writeFile(
   new URL("./release-vectors.json", import.meta.url),
-  JSON.stringify({ policy, release, signatures, message }, null, 2) + "\n",
+  JSON.stringify(
+    { policy, policyCases, release, signatures, message },
+    null,
+    2,
+  ) + "\n",
 );
