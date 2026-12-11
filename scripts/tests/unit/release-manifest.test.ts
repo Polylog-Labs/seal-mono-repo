@@ -8,6 +8,7 @@ import { Wallet } from "ethers";
 import { starkProverVersion } from "../../build/stark-prover-version.ts";
 import { checksums } from "../../lib/mirror.ts";
 import {
+  catalogDeployments,
   checkPolicy,
   checkSignatures,
   createManifest,
@@ -151,6 +152,15 @@ test("a manifest names every site file, the catalog, its proof manifests and the
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a pinned contract in the wrong verifier role is refused", async () => {
+  const catalog = JSON.parse(await readFile(releaseCatalog, "utf8"));
+  catalog.sealPool.transactVerifier = catalog.sealPool.consolidateVerifier;
+  await assert.rejects(
+    catalogDeployments(catalog),
+    /Wrong deployed contract for transactVerifier/,
+  );
 });
 
 test("a changed browser proving runtime is refused", async () => {

@@ -229,18 +229,42 @@ export async function catalogDeployments(value: any): Promise<Deployment[]> {
             hash,
             "Wallet runtime differs from release records",
           );
-      for (const field of [
-        "pool",
-        "hasher",
-        "transactVerifier",
-        "consolidateVerifier",
-        "aggregateVerifier",
-        "batchSettlement",
-      ])
-        assert.ok(
-          contracts.has(getAddress(config.sealPool[field])),
-          "Missing runtime for " + field,
+      const roles = {
+        pool: "SealPool",
+        hasher: "Poseidon1KB16",
+        transactVerifier: "TransactVerifierP100T",
+        transactStage: "TransactConstraintsP100T",
+        consolidateVerifier: "ConsolidateVerifierP100T",
+        consolidateStage: "ConsolidateConstraintsP100T",
+        aggregateVerifier: "RootVerifierTransact16P100",
+        rootVerifier: "BatchSettlement",
+        batchSettlement: "BatchSettlement",
+        intentAdapter: "IntentAdapter",
+        rfqAdapter: "RfqAdapter",
+        depositAdapter: "DepositAdapter",
+        convertAdapter: "ConvertAdapter",
+        callAdapter: "CallAdapter",
+        routeSolver: "SealRouteSolver",
+        depositAddressFactory: "SealDepositAddressFactory",
+        depositAddressImplementation: "SealDepositAddress",
+      };
+      for (const [field, name] of Object.entries(roles))
+        assert.equal(
+          contracts.get(getAddress(config.sealPool[field]))?.name,
+          name,
+          "Wrong deployed contract for " + field,
         );
+      const names = new Set(
+        Array.from(contracts.values(), (entry) => entry.name),
+      );
+      for (const name of [
+        "TransactP100TData",
+        "ConsolidateP100TData",
+        "RootTransact16P100Data0",
+        "RootTransact16P100Data1",
+        "RootTransact16P100Data2",
+      ])
+        assert.ok(names.has(name), "Missing verifier data contract " + name);
       result.contracts = Array.from(contracts.values()).sort((a, b) =>
         a.address < b.address ? -1 : 1,
       );
