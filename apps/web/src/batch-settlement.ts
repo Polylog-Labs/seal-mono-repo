@@ -194,9 +194,9 @@ export const sentNowResult = (): [string, string, string] => [
 export const batchSettledNotice = (title: string, amount: string) =>
   en`${title} settled with its batch: ${amount}.`;
 
-/** Said on the receipt of a batched payment that comes with its link or file. */
+/** Said on the receipt of a batched payment that comes with its link or file: good news. */
 export const BATCH_LINK_NOTICE = en(
-  "The payment settles with its batch: the link works once it has.",
+  "Added to a batch. The link works once the batch settles; follow it in Activity.",
 );
 
 /** What this device keeps of an action it queued, by in-flight record id (`vault.batchSlots`). */

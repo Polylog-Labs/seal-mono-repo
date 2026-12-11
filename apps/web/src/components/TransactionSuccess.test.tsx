@@ -29,3 +29,30 @@ it("offers the payment's file when no link can carry it", () => {
   expect(html).toContain("Open a transfer");
   expect(html).not.toContain("Copy link");
 });
+
+it("shows good news as a calm note, and only a warning as an alert", () => {
+  const html = renderToStaticMarkup(
+    <TransactionSuccess
+      amountLabel="Queued"
+      amount="101 USDC"
+      description="It settles when the relayer has enough actions for a batch."
+      paymentLink="https://app.sealpool.app/#payment=x"
+      note="Added to a batch. The link works once the batch settles; follow it in Activity."
+      close={() => {}}
+    />,
+  );
+  expect(html).toContain("transaction-completion-note");
+  expect(html).toContain("Added to a batch.");
+  expect(html).not.toContain('role="alert"');
+  expect(html).not.toContain("form-error");
+  const warned = renderToStaticMarkup(
+    <TransactionSuccess
+      amountLabel="Sent"
+      amount="1 USDC"
+      description="Sent."
+      notice="Send the link yourself: the payment may not arrive by itself."
+      close={() => {}}
+    />,
+  );
+  expect(warned).toContain('role="alert"');
+});

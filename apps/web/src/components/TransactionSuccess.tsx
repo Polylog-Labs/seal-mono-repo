@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { ArrowRight, Check, Download, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Clock, Download, ShieldCheck } from "lucide-react";
 import type { ProofTiming } from "./ProofStatus";
 import { CopyButton } from "./CopyButton";
 import { downloadText } from "../files";
@@ -18,6 +18,7 @@ export function TransactionSuccess({
   paymentLink,
   paymentFile,
   notice,
+  note,
   autoCloseMs = 5000,
 }: {
   title?: string;
@@ -32,7 +33,10 @@ export function TransactionSuccess({
   paymentLink?: string;
   /** A payment no link can carry: its file, to save and send them instead. */
   paymentFile?: { name: string; text: string };
+  /** A warning: something the person must act on. */
   notice?: string;
+  /** Good news to add, shown calmly: "Added to a batch…". */
+  note?: string;
   /** Closes by itself after this long; hovering or focusing the panel pauses it. 0 keeps it open. */
   autoCloseMs?: number;
 }) {
@@ -95,13 +99,19 @@ export function TransactionSuccess({
             className="button secondary"
             onClick={() => downloadText(paymentFile.name, paymentFile.text)}
           >
-            <Download size={16} aria-hidden="true" /> {t("Download payment file")}
+            <Download size={16} aria-hidden="true" />{" "}
+            {t("Download payment file")}
           </button>
         </div>
       )}
       {notice && (
         <p className="form-error" role="alert">
           {say(notice)}
+        </p>
+      )}
+      {note && (
+        <p className="transaction-completion-note">
+          <Clock size={16} aria-hidden="true" /> {say(note)}
         </p>
       )}
       {proof?.status === "complete" && (

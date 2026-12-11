@@ -1130,6 +1130,8 @@ export function PositionApp({
     paymentLink?: string;
     paymentFile?: PaymentFileDownload;
     notice?: string;
+    /** Good news to add, not a warning: a batched payment's link works once it settles. */
+    note?: string;
     autoCloseMs?: number;
     /** A market swap's intent: the panel follows it, step by step, instead of a receipt. */
     swap?: string;
@@ -4320,8 +4322,9 @@ export function PositionApp({
             : queued
               ? batchQueuedResult(batchUntil(Number(queued.deadline)))
               : copy;
-        // A batched payment's link or file works once it settles.
-        if (queued && (shared || sharedFile)) notice ??= BATCH_LINK_NOTICE;
+        // A batched payment's link or file works once it settles: news, not a warning.
+        const note =
+          queued && (shared || sharedFile) ? BATCH_LINK_NOTICE : undefined;
         if (operation === "deposit") setCelebratedAt(Date.now());
         setCompleted({
           title: outcome[0],
@@ -4337,6 +4340,7 @@ export function PositionApp({
           paymentFile: sharedFile,
           // A payment that may not arrive by itself says so first.
           notice: undelivered ?? notice,
+          note,
           // A batched action's receipt stays: it says where to follow it.
           autoCloseMs:
             shared || sharedFile || undelivered || notice || queued
@@ -8414,6 +8418,7 @@ export function PositionApp({
       amount={say(visibleReceipt.amount)}
       description={say(visibleReceipt.description)}
       notice={visibleReceipt.notice && say(visibleReceipt.notice)}
+      note={visibleReceipt.note && say(visibleReceipt.note)}
       close={closeTransaction}
     />
   ) : feedbackError && !preparingFailed ? (
