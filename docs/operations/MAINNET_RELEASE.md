@@ -1,8 +1,22 @@
 # Ethereum mainnet deployment
 
-This checkout supports a local mainnet fork through `just dev-fork`. The hosted production build requires a reviewed deployment. A fork deployment uses its own chain ID, contract addresses and verifier configuration.
+This checkout supports a local mainnet fork through `just dev-fork`. The hosted production build requires a reviewed deployment. The development wallet fork uses its own chain ID, contract addresses and verifier configuration.
 
 For rehearsal, run the [fork wallet tests](../../scripts/tests/integration/stark-sdk-fork.ts) and [relayer settlement tests](../../scripts/tests/integration/relayer-seal-fork.ts) against the deployment being evaluated. Record its chain ID, pool, verifier and adapter addresses, runtime hashes, deployment block, and settlement receipts before publishing a network configuration.
+
+## Opening deposits
+
+Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
+
+After the release owner approves activation, prepare the unsigned Safe Transaction Builder file using the reviewed configuration containing the `sealPool` record. Set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's public endpoint.
+
+```sh
+node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
+```
+
+Import the file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile. ETH uses the zero address. WETH has its own idle position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+
+`just test-seal-fork` rehearses the deployment and Safe activation on a local chain-1 fork. The rehearsal at Ethereum block 26,607,324 exercised seven listings with simulated owner approvals. Replay it with `just test-seal-fork --block 26607324` using an RPC with state at that block. The test writes its results to `.local/seal-pool-fork/deployment.json`. [Fork listing receipt and deposit transactions](evidence/ethereum-pool-activation-fork.json).
 
 ## Candidate manifest
 

@@ -7,12 +7,14 @@ import {
   type TransactionReceipt,
   type TransactionRequest,
   ZeroAddress,
+  getAddress,
   getCreateAddress,
   keccak256,
   toBeHex,
 } from "ethers";
 import { assertLocalRpc } from "./local-funding.ts";
-import { readAtOrAfter } from "./deploy-chain.ts";
+import { readAtOrAfter, safeProblems } from "./deploy-chain.ts";
+import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import { readSealArtifact } from "./seal-artifacts.ts";
 
 /** EIP-170: the largest runtime a contract may have. */
@@ -86,8 +88,22 @@ export function sealListings(
   ];
 }
 
+export function sealPositions(
+  listings: readonly SealListing[],
+): SealPosition[] {
+  return listings.flatMap(({ symbol, address, decimals, modes }) =>
+    modes.map((mode) => ({
+      id: sealPositionId(address, mode),
+      token: address,
+      symbol,
+      decimals,
+      mode,
+    })),
+  );
+}
+
 type DeploymentOptions = {
-  listings: readonly SealListing[];
+  poolManager: string;
   aavePool?: string;
   weth?: string;
 };
@@ -98,16 +114,42 @@ type Submit = (
   transaction: TransactionRequest,
 ) => Promise<TransactionReceipt>;
 
-/** Deploy the stack to a disposable Anvil chain. */
+/** Verify the release profile's immutable manager before deployment or listing. */
+export async function verifyEthereumPoolManager(
+  rpc: JsonRpcProvider,
+  manager: string,
+  block: number,
+) {
+  assert.equal(
+    getAddress(manager),
+    getAddress(ethereum.authorities.poolManager),
+    "Pool manager differs from the Ethereum profile",
+  );
+  const problems = await safeProblems(
+    rpc,
+    manager,
+    ethereum.deployment.safe,
+    block,
+  );
+  assert.deepEqual(
+    problems,
+    [],
+    "Pool manager Safe failed verification: " + problems.join(", "),
+  );
+}
+
+/** Deploy and activate test positions on a disposable Anvil chain. */
 export async function deployLocalSealPool(
   rpc: JsonRpcProvider,
   root: string,
-  options: DeploymentOptions,
+  options: Omit<DeploymentOptions, "poolManager"> & {
+    listings: readonly SealListing[];
+  },
 ) {
   assertLocalRpc(rpc._getConnection().url);
   assert.match(await rpc.send("web3_clientVersion", []), /anvil/i);
   const signer = await rpc.getSigner(0);
-  return deploySealPool(rpc, signer, root, options, async (name, _, tx) => {
+  const submit: Submit = async (name, _, tx) => {
     const receipt = await (await signer.sendTransaction(tx)).wait();
     assert.equal(receipt?.status, 1, `${name} failed`);
     assert.ok(
@@ -115,7 +157,24 @@ export async function deployLocalSealPool(
       `${name} exceeds the Anvil gas cap`,
     );
     return receipt!;
-  });
+  };
+  const { listings, ...contracts } = options;
+  const deployed = await deploySealPool(
+    rpc,
+    signer,
+    root,
+    {
+      ...contracts,
+      poolManager: await signer.getAddress(),
+    },
+    submit,
+  );
+  deployed.config.positions = await registerTestPositions(
+    deployed.pool,
+    listings,
+    submit,
+  );
+  return deployed;
 }
 
 /** Share the constructor order, ABI encoding, and receipt checks across deployment targets. */
@@ -126,8 +185,11 @@ export async function deploySealPool(
   options: DeploymentOptions,
   submit: Submit,
 ) {
-  const chainId = Number((await rpc.getNetwork()).chainId);
-  const manager = await signer.getAddress();
+  const chainId = Number(BigInt(await rpc.send("eth_chainId", [])));
+  const manager = getAddress(options.poolManager);
+  assert.notEqual(manager, ZeroAddress, "A nonzero pool manager is required");
+  if (chainId === 1)
+    await verifyEthereumPoolManager(rpc, manager, await rpc.getBlockNumber());
   let deploymentBlock = 0;
   const journal: SealJournalEntry[] = [];
 
@@ -270,6 +332,8 @@ export async function deploySealPool(
     manager,
   ]);
   const poolAddress = await at(pool);
+  const poolManager = await pool.POOL_MANAGER();
+  assert.equal(poolManager, manager, "Deployed pool has the wrong manager");
   const intentAdapter = await deploy("IntentAdapter", [poolAddress]);
   const rfqAdapter = await deploy("RfqAdapter", [poolAddress]);
   const depositAdapter = await deploy("DepositAdapter", [poolAddress]);
@@ -286,39 +350,6 @@ export async function deploySealPool(
     await depositAddressFactory.implementation(),
     "SealDepositAddressFactory",
   );
-
-  // The pool manager lists every position (add-only).
-  const positions: SealPosition[] = [];
-  const registrations: { id: string; gas: string }[] = [];
-  for (const listing of options.listings)
-    for (const mode of listing.modes) {
-      const id = sealPositionId(listing.address, mode);
-      const receipt = await submit(
-        `Register ${listing.symbol} ${mode}`,
-        "call",
-        await pool.registerPosition.populateTransaction(
-          listing.address,
-          MODE[mode],
-        ),
-      );
-      assert.equal(
-        receipt.status,
-        1,
-        `Registration failed for ${listing.symbol} ${mode}`,
-      );
-      assert.equal(
-        await pool.registered(id, { blockTag: receipt.blockNumber }),
-        true,
-      );
-      positions.push({
-        id,
-        token: listing.address,
-        symbol: listing.symbol,
-        decimals: listing.decimals,
-        mode,
-      });
-      registrations.push({ id, gas: receipt.gasUsed.toString() });
-    }
 
   const contracts = {
     pool: poolAddress,
@@ -349,16 +380,48 @@ export async function deploySealPool(
       deploymentBlock,
       // seal-cli's name for it (`--config`).
       fromBlock: deploymentBlock,
-      poolManager: manager,
+      poolManager,
       aavePool,
       weth,
       ...contracts,
-      positions,
+      positions: [] as SealPosition[],
       codeHashes: Object.fromEntries(
         journal.map(({ address, codeHash }) => [address, codeHash]),
       ),
     },
     journal,
-    registrations,
   };
+}
+
+/** Local fixtures and Sepolia register their test positions directly. */
+export async function registerTestPositions(
+  pool: Contract,
+  listings: readonly SealListing[],
+  submit: Submit,
+) {
+  const provider = pool.runner?.provider;
+  assert.ok(provider, "A connected pool is required");
+  assert.notEqual(
+    (await provider.getNetwork()).chainId,
+    1n,
+    "Use the Safe listing batch on Ethereum",
+  );
+  const positions = sealPositions(listings);
+  for (const { id, token, mode, symbol } of positions) {
+    const receipt = await submit(
+      `Register ${symbol} ${mode}`,
+      "call",
+      await pool.registerPosition.populateTransaction(token, MODE[mode]),
+    );
+    assert.equal(
+      receipt.status,
+      1,
+      `Registration failed for ${symbol} ${mode}`,
+    );
+    assert.equal(
+      await pool.registered(id, { blockTag: receipt.blockNumber }),
+      true,
+    );
+  }
+  return positions;
 }
