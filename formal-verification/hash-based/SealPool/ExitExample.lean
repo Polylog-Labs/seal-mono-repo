@@ -47,9 +47,8 @@ private theorem runExit (hinj : ∀ a b : Block D, H.out a = H.out b → a = b)
     directWithdrawal (n := ethNote H) (blind := H.zero) deposited
       (by intro p hp; change p ∈ [] at hp; cases hp)
       ⟨fun x y _ _ _ eq => hinj x y eq, fun pre asset shares _ _ => hz (cmBlock H pre asset shares), hsh⟩
-      rfl (by change 0 ∉ ([] : List Nat); simp) rfl rfl (fun x y _ _ _ eq => hinj x y eq)
+      rfl (by change 0 ∉ ([] : List Nat); simp) rfl (fun x y _ _ _ eq => hinj x y eq)
       (by show modeOf 0 = 0; decide) (by show (100 : Nat) ≠ 0; decide)
-      (by show 100 < SHARE_BOUND; decide) (by show (100 : Nat) ≤ 100; decide)
       (by show 1 + 3 ≤ MAX_LEAVES; decide) rfl distinct blocked (by decide) (to := 3) (by decide)
   have missed := failed.mpr ⟨rfl, rfl⟩
   subst deferred

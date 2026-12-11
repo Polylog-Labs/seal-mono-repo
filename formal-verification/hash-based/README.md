@@ -1,9 +1,15 @@
 # A Lean model of `SealPool`
 
-`just formally-verify` checks the model with Lean 4.36 and no Mathlib, in
-about 5 s from clean. The build treats every warning as an error, `declaration uses 'sorry'`
-included, so whatever is stated as a `theorem` is proved. The scheduled share-conservation theorem uses
-`propext`, `Classical.choice` and `Quot.sound`, as reported by `#print axioms`.
+`just formally-verify` checks this model with Lean 4.36 and no Mathlib. Warnings,
+including `declaration uses 'sorry'`, fail the build. All eleven statements in
+`SealPool/Goals.lean` have proofs under their stated premises. The correspondence
+between this model and deployed code, verifier extraction and the cryptographic
+assumptions are separate obligations.
+
+After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
+to print the axiom dependencies of the eleven proofs, the combined exit and claim
+results, four concrete examples and the frontier proofs. The only dependencies reported are Lean's
+`propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
 * anyone may submit any proof, and `consolidate` has no submitter gate (#36);
@@ -36,6 +42,7 @@ The model includes the following pool rules.
 |---|---|
 | §0.2 `out`, `compress` | `Block`, `Hash`, `compress` (`Hash.lean`) |
 | §0.3 tree, zero subtrees | `zeroAt`, `nodeAt`, `rootOf`, `TreeBlock` (`Hash.lean`) |
+| §0.3 incremental frontier | `Frontier.fold_root`, `Frontier.insertLeaves_agree` (`Frontier.lean`) |
 | §0.3 membership | `climb`, `MemberPath`; `member_pathOf` (completeness), `member_binding` (`Merkle.lean`) |
 | §0.4 `commitRoot`, known roots | `commit`, `useRoot`, `Step.commitRoot`, `currentRoot`, `initState` |
 | §1.1 tags | `Block` constructors, `Block.tagged`, `CollisionFreeOn` |
@@ -92,8 +99,10 @@ The model assumes the following about the world outside the pool:
 
 ### Abstractions
 
-* The eth2 frontier of `SealPool._insert` is replaced by `rootOf` over all leaves. The proof that
-  the two agree is a TODO.
+* The pool state uses `rootOf` over all leaves. [Frontier.lean](SealPool/Frontier.lean)
+  proves the equivalence of the incremental frontier algorithm and this full tree. The
+  proof treats compression as a function. It does not verify EVM storage layout, the
+  generated Poseidon code or the assembly that calls the path hasher.
 * Lanes are not encoded:
   * a digest or key is one `D`, and a scope is one `Nat`;
   * the canonicity checks (`< p`), the limb split of `ctx`, scope and asset, and the
@@ -104,16 +113,34 @@ The model assumes the following about the world outside the pool:
   relayer and token into one payment, which has the same total.
 * Gas and the root proof of a batch are not modelled.
 
+### Conditions for a direct exit
+
+`directWithdrawal` constructs the model's steps for a positive ordinary note in
+an idle position. A holder needs the note opening and key, the leaf index and enough
+tree data to build a path, a distinct fresh dummy nullifier, room for three outputs
+and a nonzero recipient. The call sequence assumes a root the pool can commit and
+use. A real exit also requires an honest prover for the deployed keys, a verifier
+that accepts the resulting proof, a gas-paying account, inclusion before expiry
+and an asset that transfers the exact amount. The note must stay live through
+execution. A recipient that rejects ETH must later be able to call `claim` and
+receive ETH.
+
+The Aave theorem bounds the redemption against the recorded aToken balance.
+Withdrawal still depends on reserve liquidity and availability. In `SealPool.sol`,
+a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
+skips such a row, as it does when the redemption cannot cover its fee. An inexact
+receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
 ## Goals (over reachable states)
 
 | Goal | Statement | Status |
 |---|---|---|
-| 1 Authorization | `Goal_authorization` | stated |
-| 1 Refund delay | `Goal_refundDelay` | stated |
+| 1 Authorization | `Goal_authorization` | **proved** (`authorization`) |
+| 1 Refund delay | `Goal_refundDelay` | **proved** (`refundDelay`) |
 | 1 Refund per payment | `Goal_refundPerPayment` | **proved** (`refundPerPayment`, Q10) |
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
-| 2 Single spending: leaves | `Goal_singleSpending` | stated |
-| 3 Conservation | `Goal_conservation` | stated |
+| 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
+| 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
@@ -124,12 +151,32 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
 
 **Other proved results:**
 * Merkle completeness and binding (`member_pathOf`, `member_binding`).
+* `Frontier.fold_root` computes the same count and root by successive insertions
+  from the empty frontier for every list of at most 2^32 − 1 commitments. No
+  collision-resistance assumption is needed. `Frontier.insertLeaves_agree` also
+  proves agreement on failure at capacity for a sequence of outputs.
+  `Frontier.reachable_root` derives the bound from `Reachable`, including batches
+  with skipped rows, and equates the replayed root to the state's `currentRoot`. The
+  [Foundry comparison](../../seal-pool/packages/contracts/test/seal/SealPoolFrontier.t.sol)
+  checks the real pool's occupied branches, current root and committed roots against
+  a bottom-up rebuild after each of 33 deposits, including repeated commitments.
+  Synthetic frontier states exercise a 31-level carry, the final insertion and
+  rollback of the first two outputs and both nullifiers when a third output
+  exceeds capacity. These tests use the real Poseidon contracts and the pool
+  test suite's mock proof verifier.
 * `SpendBinding.authorizedOpening` binds an enabled input of the spend relation to the
   creator's note at its Merkle index. Under collision resistance on the compared blocks,
   exclusion of the empty leaf, and injective share encoding within range, the position
   and share count agree and the witness key authorizes the ordinary spend, claim or refund.
-  Applying this theorem to an accepted proof requires witness extraction and a snapshot
-  corresponding to the public root.
+  `History.reachable` supplies the corresponding snapshot for each accepted proof,
+  including consolidation and settlements that skip rows. It uses extraction to
+  show that the commitment list matches the creator openings and that every opening
+  is in range. The timestamp of a recorded root is at least the insertion time of
+  every note in its prefix.
+* `History.opening` uses the observed blocks, the hash premises and extraction to
+  bind each enabled input to its indexed note in the final log. Both the spending
+  key and the refund delay follow from this opening. A later duplicate commitment
+  cannot borrow the earlier payment's timestamp.
 * `SpendBinding.sameLeafNullifier` proves that two enabled relation inputs spending the same
   leaf at successive append-only snapshots produce the same nullifier in one scope. A pending
   claim and refund may use different keys. The proof uses the observed hash blocks and
@@ -142,6 +189,14 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   excludes both a pending claim or refund at another index and any dummy input.
 * Listing is add-only (`registered_monotone`), and spent nullifiers stay spent
   (`spent_monotone`).
+* `SingleSpending.lean` preserves input order and multiplicity when filtering
+  the public nullifier log down to enabled inputs. Two spends of the same index
+  have comparable root snapshots and the same nullifier, contradicting
+  `nullifiersOnce`.
+* `Conservation.lean` matches each enabled input to the position and shares of
+  its indexed note. Disabled inputs contribute zero. Removing each consumed index
+  exactly once from the sum of all notes leaves the outstanding supply of that
+  position. This also proves an individual live note fits in the supply.
 * `IdleBacking.lean` proves that each idle balance still covers outstanding shares and all
   ETH credits at every step. A redemption reserves enough for both the recipient and the
   fee. A failed ETH push converts the amount to a credit. A successful `claim` removes
@@ -153,10 +208,11 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   and fresh nullifiers. For a note in the protocol's share range, `DirectExit.valid`
   proves that this same transaction has a witness satisfying `RTransact`. The path
   is computed from the current leaves.
-* `directWithdrawal` combines these results with `exitUnspent` and `backingIdle`.
-  Given the live note and its opening, the observed hash and extraction premises,
-  sufficient outstanding shares, capacity and a distinct fresh dummy, it derives
-  balance coverage and freshness of the real nullifier. The final state is reachable,
+* `directWithdrawal` combines these results with `History.reachable`, `conservation`,
+  `exitUnspent` and `backingIdle`. Given the live, positive idle note and its opening,
+  the hash and extraction premises, capacity and a distinct fresh dummy, it derives
+  the committed leaf, share range, sufficient supply, balance coverage and freshness
+  of the real nullifier. The final state is reachable,
   the shares are burned, the nullifier is marked, and exactly one payment is added.
   A failed ETH push adds the payment to that recipient's credit.
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
@@ -165,13 +221,19 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
 `Example.nonvacuous` instantiates it with no hypotheses left. The run is: list token 5 as idle,
 deposit 100, `commitRoot`, a private transfer of 60 with a dummy input, then a withdraw of the 60
 to address 3 against the uncommitted root. It is reachable, `Extracted` and `HashPremises`
-hold, and the only payment is 60 of token 5 to address 3.
+hold, and the only payment is 60 of token 5 to address 3. The consumed indices are
+exactly `[0, 1]` with no repeats and 40 live shares remain in position 5.
 
 `Example.oneClaimed` instantiates both live-note results with no remaining assumptions.
 Two deposits of 100 shares have identical pending commitments. The recipient spends the
 first leaf into ordinary notes of 60 and 40 shares. Only index 0 is consumed. Its pending
 nullifier is marked, while the second payment and the ordinary 40-share change note have
 unmarked nullifiers.
+
+`Example.refundAtDeadline` refunds the first of two identical commitments against
+a root committed before the second deposit. The first refund occurs exactly at the
+delay boundary. The newer payment is still too young to refund and its nullifier
+remains unmarked.
 
 `Example.deferredExit` uses the same term hash to demonstrate a withdrawal of
 100 ETH units from a sender distinct from the depositor and the recipient. The
@@ -546,13 +608,3 @@ deployed tree. The pool model assumes extraction in `Premises.lean`.
 
 The [direct-withdrawal rehearsal](evidence/DIRECT_WITHDRAW.md) records one fork
 execution against the modeled root commitment, nullifier updates, and payout.
-
-## TODO
-
-* Prove `Goal_authorization` and `Goal_refundDelay`. From `Extracted`, each spend opens a leaf
-  under a committed root. `member_binding` and `CollisionFreeOn` then identify the leaf, its
-  `pre` and its key. The refund delay also needs root times to be no later than the insertion
-  times of leaves under the root.
-* Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
-  `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
-* Prove that the frontier of `_insert` computes `rootOf`.
