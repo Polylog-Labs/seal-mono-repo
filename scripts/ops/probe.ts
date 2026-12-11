@@ -41,6 +41,7 @@ export type ProbeOptions = {
   maxNonceLagBlocks: number;
   /** index.html's SHA-256, from a release manifest. */
   indexSha256?: string;
+  files?: Record<string, string>;
   timeoutMs: number;
 };
 type Fetch = typeof fetch;
@@ -118,7 +119,7 @@ async function get(fetchImpl: Fetch, url: string, timeoutMs: number) {
 export async function checkSite(
   fetchImpl: Fetch,
   url: string,
-  options: Pick<ProbeOptions, "indexSha256" | "timeoutMs">,
+  options: Pick<ProbeOptions, "indexSha256" | "files" | "timeoutMs">,
 ): Promise<Check[]> {
   const name = `site ${url}`;
   let page;
@@ -169,6 +170,30 @@ export async function checkSite(
       ok: false,
       detail: `${checks[0].detail}; no HTML document`,
     };
+  for (const [path, expected] of Object.entries(options.files ?? {})) {
+    if (path === "index.html") continue;
+    try {
+      const asset = await get(
+        fetchImpl,
+        new URL(path, url.endsWith("/") ? url : url + "/").href,
+        options.timeoutMs,
+      );
+      const ok = asset.response.ok && sha256(asset.body) === expected;
+      checks.push({
+        name: `${name} ${path}`,
+        ok,
+        detail: ok
+          ? "matches release"
+          : "HTTP response or SHA-256 differs from release",
+      });
+    } catch (error) {
+      checks.push({
+        name: `${name} ${path}`,
+        ok: false,
+        detail: (error as Error).message,
+      });
+    }
+  }
   return checks;
 }
 
@@ -323,6 +348,22 @@ export function manifestIndexSha256(document: any): string {
   return hash;
 }
 
+function releaseFiles(document: any): Record<string, string> {
+  manifestIndexSha256(document);
+  const files = (document.manifest ?? document).site.files;
+  for (const [path, hash] of Object.entries(files)) {
+    if (
+      path.split("/").some((part) => !part || part === "." || part === "..") ||
+      /[\\:%?#]/.test(path) ||
+      typeof hash !== "string" ||
+      !/^[a-f0-9]{64}$/.test(hash)
+    ) {
+      throw new Error("Invalid release file name or digest");
+    }
+  }
+  return files;
+}
+
 function number(value: string | undefined, fallback: number, flag: string) {
   if (value === undefined) return fallback;
   const parsed = Number(value);
@@ -362,6 +403,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     for (const url of [...apps, ...(relayer === "none" ? [] : [relayer])])
       if (!/^https?:\/\//.test(url))
         throw new Error(`Not an http(s) URL: ${url}`);
+    const files = values.manifest
+      ? releaseFiles(
+          JSON.parse(await readFile(resolve(values.manifest), "utf8")),
+        )
+      : undefined;
     options = {
       apps,
       relayer: relayer === "none" ? null : relayer,
@@ -394,11 +440,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         DEFAULTS.timeoutMs,
         "--timeout-ms",
       ),
-      indexSha256: values.manifest
-        ? manifestIndexSha256(
-            JSON.parse(await readFile(resolve(values.manifest), "utf8")),
-          )
-        : undefined,
+      files,
+      indexSha256: files?.["index.html"],
     };
   } catch (error) {
     console.error((error as Error).message);

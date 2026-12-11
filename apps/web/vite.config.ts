@@ -165,6 +165,14 @@ export default defineConfig(({ command, mode, isPreview }) => {
         },
       },
     ],
+    worker: {
+      rollupOptions: {
+        output: {
+          entryFileNames: "assets/workers/[name]-[hash].js",
+          chunkFileNames: "assets/workers/[name]-[hash].js",
+        },
+      },
+    },
     build: {
       copyPublicDir: false,
       manifest: true,
