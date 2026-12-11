@@ -162,7 +162,7 @@ try {
     const pool = new Contract(
       candidate.config.pool,
       [
-        "function registered(bytes32) view returns(bool)",
+        "function registered(uint256) view returns(bool)",
         "function POOL_MANAGER() view returns(address)",
       ],
       rpc,
