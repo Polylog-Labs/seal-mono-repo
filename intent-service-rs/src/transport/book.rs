@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     admission::AdmissionError,
-    api::{Api, Client, admission, fail, refuse},
+    api::{Api, Client, Work, fail, refuse},
     rpc::{Head, Rpc, SimulationRevert, now},
     wire,
 };
@@ -157,6 +157,7 @@ fn listed_worth(worth: Option<u64>, floor: u64) -> u64 {
 /// the current block, and that does not spend a note an open intent spends.
 pub async fn submit(
     State(api): State<Arc<Api>>,
+    Extension(client): Extension<Client>,
     path: MatchedPath,
     headers: HeaderMap,
     body: Bytes,
@@ -170,10 +171,16 @@ pub async fn submit(
     {
         return refuse(WireError::UnsupportedFormat);
     }
-    if !api.admit_once(&headers, path.as_str(), &body) {
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
         return api.work_required();
-    }
-    admit(&api, &api.rpc.background(), &body, None).await
+    };
+    admit(
+        &api,
+        &api.rpc.background(),
+        &body,
+        Publisher::Client(&client, work),
+    )
+    .await
 }
 
 /// The answer of `POST /relay/intents` for an intent that is open.
@@ -185,9 +192,14 @@ fn listed(checked: &Checked) -> Response {
     Json(listed_body(checked.id, checked.expires_at)).into_response()
 }
 
+pub(crate) enum Publisher<'a> {
+    Client(&'a Client, Work),
+    Peer(B256),
+}
+
 /// The same terms, proof, deployment and storage checks for local and peer publication.
 /// A peer worker uses background RPC priority and has its own bounded intake.
-pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], advertised: Option<B256>) -> Response {
+pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], publisher: Publisher<'_>) -> Response {
     let Some(adapter) = api.config.intent_adapter else {
         return AdmissionError::Unavailable.into_response();
     };
@@ -198,8 +210,14 @@ pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], advertised: Option<
     let Ok(checked) = intent.check(config.chain_id, config.pool, adapter, now()) else {
         return AdmissionError::Invalid.into_response();
     };
-    if advertised.is_some_and(|id| id != checked.id) {
-        return AdmissionError::Invalid.into_response();
+    match publisher {
+        Publisher::Client(client, work) => {
+            if let Some(response) = api.admit_write(client, work, None) {
+                return response;
+            }
+        }
+        Publisher::Peer(id) if id != checked.id => return AdmissionError::Invalid.into_response(),
+        Publisher::Peer(_) => {}
     }
     // A repeat of an intent that is already listed costs the hub one indexed read and no RPC.
     if let Ok(Some(saved)) = book::lookup(&api.db, checked.id).await
@@ -397,6 +415,7 @@ struct WireCancel {
 /// signed cancellation is refused as `unsupported_format`.
 pub async fn cancel(
     State(api): State<Arc<Api>>,
+    Extension(client): Extension<Client>,
     path: MatchedPath,
     headers: HeaderMap,
     body: Bytes,
@@ -411,8 +430,11 @@ pub async fn cancel(
         return refuse(WireError::Invalid);
     };
     // It costs the hub two chain reads, and a log query when a note was spent.
-    if !api.admit_once(&headers, path.as_str(), &body) {
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
         return api.work_required();
+    };
+    if let Some(response) = api.admit_write(&client, work, None) {
+        return response;
     }
     let saved = match book::lookup(&api.db, id).await {
         Ok(Some(saved)) => saved,
@@ -525,9 +547,9 @@ pub async fn quote(
     let (Some(adapter), true) = (api.config.intent_adapter, api.config.solver.is_some()) else {
         return AdmissionError::Unavailable.into_response();
     };
-    if let Err(response) = admission(&api, &client, &headers, path.as_str(), "quote", &body).await {
-        return response;
-    }
+    let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
+        return api.work_required();
+    };
     let Ok(request) = wire::parse::<SwapQuoteRequest>(&body, 1024) else {
         return fail(StatusCode::BAD_REQUEST, "Invalid quote request");
     };
@@ -548,6 +570,9 @@ pub async fn quote(
     };
     if shares.is_zero() {
         return fail(StatusCode::BAD_REQUEST, "Invalid quote request");
+    }
+    if let Some(response) = api.admit_write(&client, work, Some(("quote", None))) {
+        return response;
     }
     let Ok(head) = api.rpc.background().head(&api.config).await else {
         return AdmissionError::RpcUnavailable.into_response();

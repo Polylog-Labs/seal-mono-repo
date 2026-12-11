@@ -1,0 +1,273 @@
+{
+  "environment": "Local chain-1 Anvil fork",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26609377,
+    "blockHash": "0xcc9c1a64f13a6214a7ef14f28f14e78c4b6e10bd6a876e0777e4170ad7be5a50"
+  },
+  "release": {
+    "sourceCommit": "9c8a19970d9ed6ec44606e40a1210facc6231648",
+    "planSha256": "af2ad99aa9379070a36192d1772218cb2b906977e66f6b402243918e26c98e6f",
+    "deploymentTransactions": 18
+  },
+  "walletEntrySha256": "5f623cf9d7f3cccaa8510de10d5e6d9708c41024f39d6fa08535bb0c3e701404",
+  "walletConfig": {
+    "version": 1,
+    "local": true,
+    "fork": {
+      "chainId": 1,
+      "blockNumber": 26609377,
+      "blockHash": "0xcc9c1a64f13a6214a7ef14f28f14e78c4b6e10bd6a876e0777e4170ad7be5a50"
+    },
+    "chainId": 1,
+    "chainName": "Ethereum",
+    "deploymentId": "ethereum-0xf337011ed92ddf4653f9e919a522520cf5d0d101",
+    "rpcUrl": "http://127.0.0.1:48595",
+    "relayerUrl": "http://127.0.0.1:60167",
+    "relayerTransport": "private-queue",
+    "relayerDiscoverKey": true,
+    "rpcPolicy": {
+      "checkpoint": {
+        "number": 26609390,
+        "hash": "0xffe7cc2989505861f641ec169b734639d2953274401ddf566ec915e2ce681d52"
+      },
+      "maxHeadAgeSeconds": 300,
+      "maxHeadLagBlocks": 8,
+      "requestTimeoutMs": 8000
+    },
+    "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+    "recoveryMode": "local",
+    "recoveryIndex": "public",
+    "sealPool": {
+      "chainId": 1,
+      "deploymentBlock": 26609390,
+      "fromBlock": 26609390,
+      "poolManager": "0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9",
+      "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+      "weth": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+      "hasher": "0xdbc0340d495d7c95FCd5a3a8B2D9174e4cC84451",
+      "transactVerifier": "0xAaC76623e63cFd02C1176a7aAaff222d7D4c83A4",
+      "transactStage": "0x16E366FCbF3EBdfed9a5704ba30162344E0C92Ff",
+      "consolidateVerifier": "0x01cB0d1d8B37FeD0Eb1bABDe729284C53954DdDb",
+      "consolidateStage": "0xec7cD3C4C0ef0a7372A38011Be1381d8E8908D97",
+      "rootVerifier": "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B",
+      "batchSettlement": "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B",
+      "aggregateVerifier": "0x3c43E6FF1dD6e8530A33C16Fc3e018460FD7A237",
+      "callAdapter": "0x02C56D8ee36Bd9011CA206182f2218ede899c1Eb",
+      "intentAdapter": "0x52693783C3ACd3DBbf4810e6B02bF666A869651D",
+      "rfqAdapter": "0x1964f5A7d583130075098Fb2BcD0a6f8597d8db5",
+      "depositAdapter": "0xA71fb3d9ef395F85d0a3D5BC6E3F8819A64915CF",
+      "convertAdapter": "0x1C40F108d88aA06a65329D6f8a03C7dE7340A02b",
+      "routeSolver": "0x154ec9BCabfe6ce20D6d0696eb350B4ae09Ce510",
+      "depositAddressFactory": "0x2EE9B584004c6Dbc5669C9b3316C99D4f99A0c77",
+      "depositAddressImplementation": "0xFbb167029641B293a5d758203Ba658bEE1325448",
+      "positions": [
+        {
+          "id": "0x0000000000000000000000010000000000000000000000000000000000000000",
+          "token": "0x0000000000000000000000000000000000000000",
+          "symbol": "ETH",
+          "decimals": 18,
+          "mode": "aave"
+        },
+        {
+          "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "token": "0x0000000000000000000000000000000000000000",
+          "symbol": "ETH",
+          "decimals": 18,
+          "mode": "idle"
+        },
+        {
+          "id": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+          "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+          "symbol": "USDC",
+          "decimals": 6,
+          "mode": "aave"
+        },
+        {
+          "id": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+          "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+          "symbol": "USDT",
+          "decimals": 6,
+          "mode": "aave"
+        },
+        {
+          "id": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+          "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+          "symbol": "WETH",
+          "decimals": 18,
+          "mode": "idle"
+        },
+        {
+          "id": "0x0000000000000000000000002260fac5e5542a773aa44fbcfedf7c193bc2c599",
+          "token": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+          "symbol": "WBTC",
+          "decimals": 8,
+          "mode": "idle"
+        },
+        {
+          "id": "0x0000000000000000000000007f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+          "token": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+          "symbol": "wstETH",
+          "decimals": 18,
+          "mode": "idle"
+        }
+      ],
+      "codeHashes": {
+        "0xdbc0340d495d7c95FCd5a3a8B2D9174e4cC84451": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+        "0x165DC1D56AA53EDB29C93B00F522040556F057b1": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+        "0xAaC76623e63cFd02C1176a7aAaff222d7D4c83A4": "0xf4aa76c45cf282a0da8e61e78e990ce477e76e1c909a8c55138f6eb4f8de769d",
+        "0x16E366FCbF3EBdfed9a5704ba30162344E0C92Ff": "0xa01f9c0f0d35e551159c3d15c1e972cc094c95801cdb1e886f36ec08a9ecf214",
+        "0x4dFF602Dc75b6aAcf88b3e181563E12537b2676b": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+        "0x01cB0d1d8B37FeD0Eb1bABDe729284C53954DdDb": "0xec57763fd3ef71908c725d983d16f8af7beaafc0512c20e19f5596a33772443d",
+        "0xec7cD3C4C0ef0a7372A38011Be1381d8E8908D97": "0x13842c5a2f1dec00cd6e2dc59c274a3cc853bcb666d1f3b6420ca43a61a7e5d9",
+        "0x61b1179E34c9Dce200259FeBa1Df02551B304112": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+        "0x1b315c9Eb55b4EC15b4B1BF71Db2726905541857": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+        "0x3Df7cCAcf1D35791ed70F73221FcE6791374f7E4": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+        "0x3c43E6FF1dD6e8530A33C16Fc3e018460FD7A237": "0x35a42684076d579a043de15739524be2a384dfe2e00606347b31b0a8128baf8e",
+        "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B": "0xc63481f0fca8b9e9cf0ba3a7a962c40793a402b0fc30bdd45eaa63573c711c3e",
+        "0xf337011eD92ddf4653f9E919A522520cF5D0d101": "0x035b6ee79205382325706731aea082b982253824af611f279aac9e1fcc2b445e",
+        "0x52693783C3ACd3DBbf4810e6B02bF666A869651D": "0x39f24ab46f252ae76b95d443bd55510f563aff363cb09ba8cd5a6af2c3a61c8f",
+        "0x1964f5A7d583130075098Fb2BcD0a6f8597d8db5": "0xee17697e9d316ff585e771714937c37048c1a5f55121a10957f062783097d01c",
+        "0xA71fb3d9ef395F85d0a3D5BC6E3F8819A64915CF": "0xf2503db458ddab61b2c7a31e07100fab22101f512f91d08d73e650365eb6fe07",
+        "0x02C56D8ee36Bd9011CA206182f2218ede899c1Eb": "0x6e5dfb75ec9d527d1f86eba9e27961185ec00a9292345135fa4faac658c54705",
+        "0x1C40F108d88aA06a65329D6f8a03C7dE7340A02b": "0x9fa81c6295d675462cd0470543589d7c2ba96d8c1176967d5303e46e63d542d7",
+        "0x154ec9BCabfe6ce20D6d0696eb350B4ae09Ce510": "0x1b7e42afabc438f777182996e6dffd7f72c62c44bf7d06fbd939c9ff9e3c938e",
+        "0x2EE9B584004c6Dbc5669C9b3316C99D4f99A0c77": "0xccf9e2a27b11579e1e2c035638532ad60151a6f316d45ce5a37c1bcce4c7731c",
+        "0xFbb167029641B293a5d758203Ba658bEE1325448": "0x18ee8e85ff11c71790ebbf34cdac0f93d70ea8abc3de71c7653b8249b8402ade"
+      }
+    },
+    "codeHashes": {
+      "0xdbc0340d495d7c95FCd5a3a8B2D9174e4cC84451": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0",
+      "0x165DC1D56AA53EDB29C93B00F522040556F057b1": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73",
+      "0xAaC76623e63cFd02C1176a7aAaff222d7D4c83A4": "0xf4aa76c45cf282a0da8e61e78e990ce477e76e1c909a8c55138f6eb4f8de769d",
+      "0x16E366FCbF3EBdfed9a5704ba30162344E0C92Ff": "0xa01f9c0f0d35e551159c3d15c1e972cc094c95801cdb1e886f36ec08a9ecf214",
+      "0x4dFF602Dc75b6aAcf88b3e181563E12537b2676b": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d",
+      "0x01cB0d1d8B37FeD0Eb1bABDe729284C53954DdDb": "0xec57763fd3ef71908c725d983d16f8af7beaafc0512c20e19f5596a33772443d",
+      "0xec7cD3C4C0ef0a7372A38011Be1381d8E8908D97": "0x13842c5a2f1dec00cd6e2dc59c274a3cc853bcb666d1f3b6420ca43a61a7e5d9",
+      "0x61b1179E34c9Dce200259FeBa1Df02551B304112": "0x3c900e2c951630044249e9c1618a8056d1bbe5945c7e54f152356141530ca93d",
+      "0x1b315c9Eb55b4EC15b4B1BF71Db2726905541857": "0xb44faae84bd94f08eaeb2a29c3a067a89385f903ae75795612e5269df2420469",
+      "0x3Df7cCAcf1D35791ed70F73221FcE6791374f7E4": "0x1563ae20d09ee58f708333771906587894908e29ba439a2f0babab964d0c3a54",
+      "0x3c43E6FF1dD6e8530A33C16Fc3e018460FD7A237": "0x35a42684076d579a043de15739524be2a384dfe2e00606347b31b0a8128baf8e",
+      "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B": "0xc63481f0fca8b9e9cf0ba3a7a962c40793a402b0fc30bdd45eaa63573c711c3e",
+      "0xf337011eD92ddf4653f9E919A522520cF5D0d101": "0x035b6ee79205382325706731aea082b982253824af611f279aac9e1fcc2b445e",
+      "0x52693783C3ACd3DBbf4810e6B02bF666A869651D": "0x39f24ab46f252ae76b95d443bd55510f563aff363cb09ba8cd5a6af2c3a61c8f",
+      "0x1964f5A7d583130075098Fb2BcD0a6f8597d8db5": "0xee17697e9d316ff585e771714937c37048c1a5f55121a10957f062783097d01c",
+      "0xA71fb3d9ef395F85d0a3D5BC6E3F8819A64915CF": "0xf2503db458ddab61b2c7a31e07100fab22101f512f91d08d73e650365eb6fe07",
+      "0x02C56D8ee36Bd9011CA206182f2218ede899c1Eb": "0x6e5dfb75ec9d527d1f86eba9e27961185ec00a9292345135fa4faac658c54705",
+      "0x1C40F108d88aA06a65329D6f8a03C7dE7340A02b": "0x9fa81c6295d675462cd0470543589d7c2ba96d8c1176967d5303e46e63d542d7",
+      "0x154ec9BCabfe6ce20D6d0696eb350B4ae09Ce510": "0x1b7e42afabc438f777182996e6dffd7f72c62c44bf7d06fbd939c9ff9e3c938e",
+      "0x2EE9B584004c6Dbc5669C9b3316C99D4f99A0c77": "0xccf9e2a27b11579e1e2c035638532ad60151a6f316d45ce5a37c1bcce4c7731c",
+      "0xFbb167029641B293a5d758203Ba658bEE1325448": "0x18ee8e85ff11c71790ebbf34cdac0f93d70ea8abc3de71c7653b8249b8402ade"
+    }
+  },
+  "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+  "relayer": {
+    "chainId": 1,
+    "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "mode": "profitable",
+    "serviceCommit": "9c8a199",
+    "serviceVersion": "0.1.0",
+    "executor": "0xB3C09670D87A935bA8625D36D3799c6b90563375",
+    "transport": "private-queue",
+    "infoSha256": "dce320f4d0a2e3e8b8f1d7f99db1f1ef2726c82ce390fbbbc0d2926fad2fdcbd",
+    "positions": [
+      {
+        "id": "0x0000000000000000000000010000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "mode": 1,
+        "symbol": "ETH",
+        "decimals": 18
+      },
+      {
+        "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "mode": 0,
+        "symbol": "ETH",
+        "decimals": 18
+      },
+      {
+        "id": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "token": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "mode": 1,
+        "symbol": "USDC",
+        "decimals": 6
+      },
+      {
+        "id": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+        "token": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        "mode": 1,
+        "symbol": "USDT",
+        "decimals": 6
+      },
+      {
+        "id": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "mode": 0,
+        "symbol": "WETH",
+        "decimals": 18
+      },
+      {
+        "id": "0x0000000000000000000000002260fac5e5542a773aa44fbcfedf7c193bc2c599",
+        "token": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
+        "mode": 0,
+        "symbol": "WBTC",
+        "decimals": 8
+      },
+      {
+        "id": "0x0000000000000000000000007f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+        "token": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+        "mode": 0,
+        "symbol": "wstETH",
+        "decimals": 18
+      }
+    ]
+  },
+  "deposit": {
+    "hash": "0x2509217612058a8b44b66323e3eacdfcc92a028307f1ee07b51574f87c3b90aa",
+    "block": 26609568,
+    "blockHash": "0x33154ea8198f16fc847432ad7127bb0e4cb9fbb15284d83d2d861fed48caed08",
+    "from": "0x43dc0E7a3b671A25A15Ff91867D4D6E8a55f4099",
+    "to": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "gasUsed": "120844",
+    "status": 1,
+    "amountWei": "1000000000000000000"
+  },
+  "aaveDeposit": {
+    "hash": "0x87bbc861551fb84f34ac581f4a7714a0d940c74f7cff92e842a67861d3afb2cb",
+    "block": 26609580,
+    "blockHash": "0x103b73bc648394547846399e069a640ada30550326a846a2425a2341f33fdbc7",
+    "from": "0x43dc0E7a3b671A25A15Ff91867D4D6E8a55f4099",
+    "to": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "gasUsed": "420218",
+    "status": 1,
+    "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
+    "amountWei": "200000000000000000",
+    "aToken": "0x4d5F47FA6A74757f35C14fD3a6Ef8E3C9BC514E8",
+    "reserveBalanceBeforeWei": "200000139322433614",
+    "reserveBalanceAfterWei": "400000139754575157"
+  },
+  "transfer": {
+    "hash": "0x885b4a71e4d973f02a9130254eced4c9f0e9423f1eae72726c461eb10ffb63a8",
+    "block": 26609574,
+    "blockHash": "0xde8c1474de0f76be6e7a64e8a8845478de95d8843925d446939b3c05eb5d667e",
+    "from": "0xB3C09670D87A935bA8625D36D3799c6b90563375",
+    "to": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "gasUsed": "5473532",
+    "status": 1,
+    "receivedWei": "250000000000000000"
+  },
+  "withdrawal": {
+    "hash": "0xd90aeb6f117087472350c9c1028ee3e3d59cb65b5aae91715a257f9dd39edbc7",
+    "block": 26609579,
+    "blockHash": "0x49c8b524cc518dbeca52633ac9b3819d049afb0d7f907e7d6af36fd272bb5e95",
+    "from": "0xB3C09670D87A935bA8625D36D3799c6b90563375",
+    "to": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+    "gasUsed": "5451749",
+    "status": 1,
+    "grossWei": "100000000000000000",
+    "feeWei": "6982904562118486",
+    "receivedWei": "93017095437881514"
+  }
+}

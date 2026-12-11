@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -29,11 +29,15 @@ import {
   checkSavedDeployment,
   lockDeploymentRun,
 } from "../lib/deploy-journal.ts";
-import { ethereumListingBatch } from "../lib/ethereum-listings.ts";
+import { readEthereumCreations } from "../lib/ethereum-creations.ts";
+import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
+import {
+  ethereumLaunchPositions,
+  ethereumListingBatch,
+  ethereumWeth,
+} from "../lib/ethereum-listings.ts";
 import {
   deploySealPool,
-  sealListings,
-  sealPositions,
   verifyEthereumPoolManager,
 } from "../lib/seal-deployment.ts";
 
@@ -55,7 +59,7 @@ assert.ok(
   "Select live broadcast or a local rehearsal",
 );
 const endpoint = process.env.ETHEREUM_MAINNET_RPC || profile.publicRpc;
-const rpc = connect(endpoint);
+
 const directory = resolve(
   values.directory ?? resolve(root, ".local/ethereum-deployment"),
 );
@@ -66,23 +70,15 @@ async function output(name: string, value: unknown) {
   await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   await rename(tmp, join(directory, name));
 }
-const artifactRoot = join(root, "seal-pool/packages/contracts/out");
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const commit = git("rev-parse", "HEAD");
-const plan = createHash("sha256")
+const creationArtifacts = await readEthereumCreations(root);
+const fingerprint = createHash("sha256")
   .update(commit)
-  .update(JSON.stringify(profile));
-const files = (await readdir(artifactRoot, { recursive: true }))
-  .filter((path) => path.endsWith(".json") && !path.startsWith("build-info/"))
-  .sort();
-assert.ok(files.length, "Run just build-contracts");
-for (const file of files) {
-  const artifact = JSON.parse(await readFile(join(artifactRoot, file), "utf8"));
-  if (artifact.bytecode?.object)
-    plan.update(JSON.stringify([file, artifact.bytecode.object]));
-}
-const fingerprint = plan.digest("hex");
+  .update(JSON.stringify(profile))
+  .digest("hex");
+const rpc = connect(endpoint);
 let lock: Awaited<ReturnType<typeof lockDeploymentRun>> | undefined;
 try {
   const target = await detectTarget(rpc, endpoint);
@@ -118,19 +114,7 @@ try {
     "Ethereum dependency mismatch: " + problems.join(", "),
   );
   await verifyEthereumPoolManager(rpc, manager, head);
-  const weth = profile.assets.find((asset) => asset.symbol === "WETH")!.address;
-  const positions = sealPositions(
-    sealListings(
-      profile.assets.map((asset) => ({
-        ...asset,
-        modes: asset.modes.map((mode) => {
-          assert.ok(mode === "idle" || mode === "aave");
-          return mode;
-        }),
-      })),
-      weth,
-    ),
-  );
+  const positions = ethereumLaunchPositions();
   const identity =
     target.kind === "fork" ? "fork-" + target.forkBlockHash : "ethereum";
   const preflight = {
@@ -140,6 +124,7 @@ try {
     chainId: 1,
     poolManager: manager,
     dependencyCount: dependencies.length,
+    creationCount: creationArtifacts.size,
     positions: positions.length,
   };
   console.log(JSON.stringify(preflight));
@@ -154,6 +139,12 @@ try {
     const candidate = await json("deployment-candidate.json");
     assert.equal(candidate.release.target, identity);
     assert.equal(candidate.release.planSha256, fingerprint);
+    await verifyEthereumVerifierWiring(
+      rpc,
+      head,
+      candidate.config.pool,
+      candidate.receipts.contracts,
+    );
     const pool = new Contract(
       candidate.config.pool,
       [
@@ -353,7 +344,12 @@ try {
       rpc,
       signer,
       root,
-      { poolManager: manager, aavePool: profile.aavePool, weth },
+      {
+        poolManager: manager,
+        aavePool: profile.aavePool,
+        weth: ethereumWeth,
+        creationArtifacts,
+      },
       submit,
     );
     const receipts = {
@@ -372,6 +368,12 @@ try {
         }),
       ),
     };
+    await verifyEthereumVerifierWiring(
+      rpc,
+      Math.max(...deployed.journal.map((entry) => entry.block)),
+      deployed.config.pool,
+      deployed.journal,
+    );
     await output("deployment-candidate.json", {
       config: deployed.config,
       receipts,

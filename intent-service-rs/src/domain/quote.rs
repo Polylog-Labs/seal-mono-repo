@@ -924,6 +924,28 @@ impl<'a> Terms<'a> {
         head: &'a Head,
         fee_price: FeePrice,
     ) -> Result<Self> {
+        let (operation, position, asset) = Self::market(config, operation, fee_position, route)?;
+        Ok(Self {
+            operation,
+            position,
+            asset,
+            route,
+            head,
+            fee_price,
+        })
+    }
+
+    /// Validate the operation and positions using deployment configuration alone.
+    pub fn market(
+        config: &'a Config,
+        operation: &str,
+        fee_position: alloy::primitives::B256,
+        route: Route,
+    ) -> Result<(
+        &'static str,
+        &'a crate::config::PoolPosition,
+        &'a crate::config::Asset,
+    )> {
         let operation = super::relay::operation(operation).map_err(anyhow::Error::from)?;
         if route == Route::Batch
             && (config.batch_settlement.is_none()
@@ -948,14 +970,7 @@ impl<'a> Terms<'a> {
                 "Unsupported conversion destination"
             );
         }
-        Ok(Self {
-            operation,
-            position,
-            asset,
-            route,
-            head,
-            fee_price,
-        })
+        Ok((operation, position, asset))
     }
 
     /// The price of a slot of `tier` (on the batch route; ignored off it) under these terms, as a

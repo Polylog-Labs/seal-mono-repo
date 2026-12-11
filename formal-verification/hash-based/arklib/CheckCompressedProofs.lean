@@ -39,10 +39,13 @@ private def digestAt (cd : Array UInt8) (off : Nat) : Digest :=
 
 open KoalaBear CompPoly.Extension ClientFri
 
-private def challenge (obj : Json) (name : String) : Except String Ext5 := do
-  let a ← (← (← obj.getObjVal? name).getArr?).mapM Json.getNat?
+private def challengeValue (name : String) (value : Json) : Except String Ext5 := do
+  let a ← (← value.getArr?).mapM Json.getNat?
   unless a.size = 5 && a.all (· < fieldSize) do throw s!"invalid {name}"
   return Ext.ofFn (P := ext5Params) fun i => (a[i.val]! : KoalaBear.Field)
+
+private def challenge (obj : Json) (name : String) : Except String Ext5 :=
+  obj.getObjVal? name >>= challengeValue name
 
 private def le32 (n : Nat) : Array UInt8 :=
   (Array.range 4).map fun i => (n >>> (8*i)).toUInt8
@@ -78,6 +81,14 @@ private def extension : Replay Ext5 := do
   let coords ← (Array.range 5).mapM fun _ => lane
   return Ext.ofFn (P := ext5Params) fun j => coords[j.val]!
 
+private def sampleQueries (pow : Array UInt8) (bits count logLde : Nat) : Replay (Array Nat) := do
+  if (← get).wordsLeft = 0 then flush
+  let rawPow := pow.foldr (fun b n => 256*n+b.toNat) 0
+  if pow.size != 4 || rawPow ≥ fieldSize then throw "noncanonical grinding witness"
+  observe pow
+  if (← word) % 2^bits != 0 then throw "query grinding check failed"
+  (Array.range count).mapM fun _ => do return (← word) % 2^logLde
+
 private structure Challenges where
   alpha : Ext5
   zeta : Ext5
@@ -106,13 +117,7 @@ private def derive (c : Bool) (cd : Array UInt8) (pv : Array Nat) : Replay Chall
     observe (cd.extract (commits+32*r) (commits+32*(r+1)))
     extension
   observe (cd.extract terminal (terminal+20))
-  flush
-  let pow := cd.extract (terminal+20) (terminal+24)
-  let rawPow := pow.foldr (fun b n => 256*n+b.toNat) 0
-  if rawPow ≥ fieldSize then throw "noncanonical grinding witness"
-  observe pow
-  if (← word) % 2^22 != 0 then throw "query grinding check failed"
-  let indices ← (Array.range 17).mapM fun _ => do return (← word) % 2^(directLeaves c).logLde
+  let indices ← sampleQueries (cd.extract (terminal+20) (terminal+24)) 22 17 (directLeaves c).logLde
   return ⟨alpha,zeta,alphaPcs,betas,indices⟩
 
 private def fieldAt (cd : Array UInt8) (off : Nat) : KoalaBear.Field :=
@@ -231,7 +236,7 @@ private def check (c : Bool) (file : System.FilePath) : IO Unit := do
   IO.println s!"{file.fileName.getD ""}: verified quotient, {3+tr.betas.size} roots, 17 Fiat–Shamir queries and {stream.size} sibling digests"
 
 /-- Replay the circuit K statement encoding on the sixteen-slot Rust release fixture. -/
-private def checkBatch (file : System.FilePath) : IO Unit := do
+private def checkBatch (file : System.FilePath) : IO (Json × Array Nat) := do
   let obj ← IO.ofExcept (Json.parse (← IO.FS.readFile file))
   let get := obj.getObjVal?
   let raw ← IO.ofExcept (get "slotValues" >>= Json.getArr?)
@@ -264,6 +269,57 @@ private def checkBatch (file : System.FilePath) : IO Unit := do
         unless decoded.toNat == ((rows[slot.val]!)[lane.val]!).val do
           throw (IO.userError s!"{file}: packed slot decoder disagrees with the Rust statement")
   IO.println s!"{file.fileName.getD ""}: verified 1216 statement words, packed decoding and 16 root limbs"
+  return (obj, Array.ofFn limbs)
+
+/-- The first runtime data shard contains the three domain separators after its STOP byte.
+Read their offsets and lengths from the same release key used by the generated verifier. -/
+private def rootDomainSeeds : Except String (Array UInt8 × Array UInt8 × Array UInt8) := do
+  let constants := include_str "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol"
+  let source := include_str "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol"
+  let [_, shard] := source.splitOn "contract RootTransact16P100Data0 {" | throw "missing root data shard 0"
+  let literal :: _ := (shard.splitOn "contract RootTransact16P100Data1 {") | throw "missing data shard"
+  let [_, data] := literal.splitOn "bytes memory d = hex\"" | throw "missing root runtime literal"
+  let [hex, _] := data.splitOn "\";" | throw "unterminated root runtime literal"
+  unless hex.startsWith "00" do throw "missing root data STOP byte"
+  let parameter (name : String) : Except String Nat := do
+    let [_, rest] := constants.splitOn ("uint256 constant " ++ name ++ " = ") | throw s!"missing {name}"
+    let some n := (rest.takeWhile (· != ';')).toString.toNat? | throw s!"invalid {name}"
+    return n
+  let seed (name : String) : Except String (Array UInt8) := do
+    let offset ← parameter name
+    let size ← parameter (name ++ "_LEN")
+    unless size > 0 && 2*(1+offset+size) ≤ hex.length do throw s!"invalid range for {name}"
+    decodeHex ("0x" ++ ((hex.drop (2*(1+offset))).take (2*size)).toString)
+  return (← seed "D_SEED_B", ← seed "D_SEED_P", ← seed "D_SEED_F")
+
+private def deriveRoot (cd prep : Array UInt8) (pv : Array Nat) :
+    Replay (Ext5 × Ext5 × Challenges) := do
+  let (seedB, seedP, seedF) ← liftM rootDomainSeeds
+  let layout := Profile.root16.layout
+  let opened := layout.start + 20*layout.terminals
+  let commits := opened + 20*layout.opened
+  observe seedB
+  observe (cd.extract 0 32)
+  for v in pv do observe (le32 (v*2^32 % fieldSize))
+  observe prep
+  let lookupAlpha ← extension
+  let lookupBeta ← extension
+  observe (cd.extract 32 64)
+  observe (cd.extract layout.start opened)
+  let alpha ← extension
+  observe (cd.extract 64 96)
+  let zeta ← extension
+  observe seedP
+  observe (cd.extract opened commits)
+  let alphaPcs ← extension
+  observe seedF
+  let betas ← (Array.range rootLogArities.length).mapM fun r => do
+    observe (cd.extract (commits+32*r) (commits+32*(r+1)))
+    extension
+  let pow := layout.finalAt + 20*layout.finalCount
+  observe (cd.extract layout.finalAt pow)
+  let queries ← sampleQueries (cd.extract pow (pow+4)) rootPowBits rootQueries 24
+  return (lookupAlpha, lookupBeta, ⟨alpha,zeta,alphaPcs,betas,queries⟩)
 
 private def readRootClaim (fri : Bool) (file : System.FilePath) :
     IO (RootSplit.Head fri × List Digest) := do
@@ -278,7 +334,7 @@ private def readRootClaim (fri : Bool) (file : System.FilePath) :
 
 /-- Replay both authenticated 16-slot path segments and their concatenation
 using the current key's immutable preprocessed root. -/
-private def checkRootPaths (dir : System.FilePath) : IO Unit := do
+private def checkRootPaths (dir : System.FilePath) (obj : Json) (limbs : Array Nat) : IO Unit := do
   let (inputs, si) ← readRootClaim false (dir / "root.inputs")
   let (fri, sf) ← readRootClaim true (dir / "root.fri")
   let prefixBytes := (← IO.FS.readBinFile (dir / "root.prefix")).data
@@ -299,8 +355,20 @@ private def checkRootPaths (dir : System.FilePath) : IO Unit := do
     | throw (IO.userError "invalid input query words")
   let some friIndices := RootSplit.indices fri
     | throw (IO.userError "invalid FRI query words")
-  unless Array.ofFn inputIndices == Array.ofFn friIndices do
-    throw (IO.userError "split claims disagree on query words")
+  let (lookupAlpha, lookupBeta, tr) ← IO.ofExcept ((deriveRoot prefixBytes prep limbs).run' ⟨#[],0⟩)
+  for (name,value) in [("lookupAlpha",lookupAlpha),("lookupBeta",lookupBeta),
+      ("alpha",tr.alpha),("zeta",tr.zeta),("alphaPcs",tr.alphaPcs)] do
+    unless value = (← IO.ofExcept (challenge obj name)) do
+      throw (IO.userError s!"16-slot Fiat–Shamir {name} differs")
+  let betas ← IO.ofExcept ((obj.getObjVal? "betas" >>= Json.getArr?) >>= (·.mapM (challengeValue "FRI beta")))
+  unless tr.betas == betas do throw (IO.userError "16-slot FRI challenges differ")
+  let rust ← IO.ofExcept ((obj.getObjVal? "indices" >>= Json.getArr?) >>= (·.mapM Json.getNat?))
+  unless tr.indices == rust do throw (IO.userError "16-slot Fiat–Shamir indices differ from the prover")
+  unless tr.indices == Array.ofFn (fun q => (inputIndices q).val) do
+    throw (IO.userError "16-slot input claim differs from the transcript queries")
+  unless tr.indices == Array.ofFn (fun q => (friIndices q).val) do
+    throw (IO.userError "16-slot FRI claim differs from the transcript queries")
+  IO.println s!"16-slot transcript: verified lookup, quotient, DEEP and {tr.betas.size} FRI challenges, grinding and {tr.indices.size} queries in both claim heads"
   let prepRoot := digestAt prep 0
   let some [] := RootSplit.checkPath keccak prepRoot false inputs si
     | throw (IO.userError "split input path verification failed")
@@ -315,5 +383,5 @@ def main (args : List String) : IO Unit := do
   for (c,name) in [(false,"transact-transfer"),(false,"transact-withdraw"),
       (true,"consolidate-three"),(true,"consolidate-eight")] do
     check c (System.FilePath.mk dir / (name++"-p100t.json"))
-  checkBatch (System.FilePath.mk dir / "batch" / "batch.json")
-  checkRootPaths (System.FilePath.mk dir / "batch" / "paths")
+  let (obj, limbs) ← checkBatch (System.FilePath.mk dir / "batch" / "batch.json")
+  checkRootPaths (System.FilePath.mk dir / "batch" / "paths") obj limbs

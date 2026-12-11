@@ -135,7 +135,7 @@ async fn copy_page(
         // Sharing a semaphore caps proof checks across peers. Network reads hold no permits.
         let _permit = budget.acquire().await?;
         // A refused order cannot block later rows. Reconciliation revisits it once its wait ends.
-        let answer = book::admit(api, &rpc, &body, Some(id)).await;
+        let answer = book::admit(api, &rpc, &body, book::Publisher::Peer(id)).await;
         if refusals.answered(id, answer.status(), now()) {
             refused += 1;
         }

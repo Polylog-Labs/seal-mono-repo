@@ -3149,7 +3149,7 @@ data contracts 29,493 / 29,213 / 9,677 bytes of initcode, each runtime within th
   `OPEN_QUESTIONS.md` Q15).
 * **Prover resources.** Single-batch proving keeps one prepared layer resident, and
   `seal-stark` keeps every array of at least 16 MiB in scratch files. R holds the most:
-  19.85 GB of scratch at its peak, for a process footprint under 1 GB (§B.5). The retained
+  3.8 GiB of scratch at its peak with the lazy root (§B.5). The retained
   `Aggregator` amortizes preparation across batches and keeps every owner resident.
 * **Upstream.** Still to report: the salt-claim gap and the periodic-column layout bug. Still
   to request: a public statement-aware prover builder, a read accessor for
@@ -3528,11 +3528,13 @@ scratch setting.
 * The directory is `/var/tmp/seal-stark-UID/run-PID` on Linux (the system temporary
   directory elsewhere), mode 0700, removed when the command exits. `--scratch DIR` moves it
   and `--scratch off` keeps everything on the heap.
-* The command refuses to start with less than 22 GB free there, and refuses tmpfs, which
-  would hold the files in memory.
+* With less than 6 GB free there, or on tmpfs (which would hold the files in memory), the
+  default directory is skipped and the arrays stay on the heap; a `--scratch DIR` given
+  explicitly is refused instead.
 * R needs the most: its four input commitments keep 14.04 GB of LDE matrices and 4.29 GB of
-  Keccak digests while FRI opens them (§A.9). A 16-slot `aggregate` mapped at most 19.85 GB
-  and wrote 49.04 GB of scratch in total.
+  Keccak digests while FRI opens them (§A.9). Before the lazy root, a 16-slot `aggregate`
+  mapped at most 19.85 GB and wrote 49.04 GB of scratch in total; with it, at 2 threads on a
+  16 GiB M2 Pro, it mapped at most 3.8 GiB and wrote 25.5 GiB, in 189 s.
 
 **Lazy root.** R keeps the coefficients of each LDE of at least 32 MiB and recomputes a block of
 rows with one coset DFT when the Merkle builder or the opening reads it, and its Keccak trees

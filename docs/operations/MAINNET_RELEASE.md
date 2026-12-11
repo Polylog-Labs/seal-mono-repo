@@ -70,7 +70,9 @@ The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Eth
 | `seal-intent-service` | Native relayer host, locked release build per [setup](../../intent-service-rs/SETUP.md) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal` | Native CLI installed alongside relayer when present, per [launcher](../../intent-service-rs/run.sh) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
-| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Installed key and verifier linkage missing evidence |
+| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Fork verifier rebuilt from this key. Public L1 installation pending |
+
+Use `just test-release-prover` on the frozen commit to verify the five shipped prover files and their source manifest. The command uses the pinned single-threaded package to generate fresh transfer and consolidation proofs, checks the transfer’s batch slot with the native relayer admission checker, and verifies both proofs with the compiled Solidity verifiers. The browser rehearsal exercises the threaded package separately.
 
 ### Open formal-verification assumptions
 
@@ -79,17 +81,57 @@ disposition for these open proof obligations.
 
 | Issue | Open obligation on this candidate |
 | --- | --- |
-| #628 | Production AIR evaluation and compiled verifier refinement, including the remaining transcript and FRI execution paths. #626 covers the packed Yul decoder under its stated premises. |
-| #629 | Whole-tree extraction and adaptive Fiat–Shamir reduction with shared refills, grinding and recursive composition. The interactive accounting does not establish a concrete forgery bound for the deployed tree. |
-| #630 | Implementation-to-model refinement for deployed custody routes, and constructive operator-independent exit under explicit verifier, chain, witness and liquidity premises. |
-| #631 | ChaCha12 advantage and joint simulation of salted commitments, adaptive challenges and openings under implemented randomness, including repeated proofs and aggregation. |
+| [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14) | Production AIR evaluation and compiled verifier refinement, including the remaining transcript and FRI execution paths. #626 covers the packed Yul decoder under its stated premises. |
+| [#9](https://github.com/Polylog-Labs/seal-mono-repo/issues/9) | Whole-tree extraction and adaptive Fiat–Shamir reduction with shared refills, grinding and recursive composition. The interactive accounting does not establish a concrete forgery bound for the deployed tree. |
+| [#10](https://github.com/Polylog-Labs/seal-mono-repo/issues/10) | Implementation-to-model refinement for deployed custody routes, and constructive operator-independent exit under explicit verifier, chain, witness and liquidity premises. |
+| [#11](https://github.com/Polylog-Labs/seal-mono-repo/issues/11) | ChaCha12 advantage and joint simulation of salted commitments, adaptive challenges and openings under implemented randomness, including repeated proofs and aggregation. |
+
+Run `just formally-verify-stark-arklib` on the candidate to replay the four direct proof fixtures and the 16-slot settlement fixture. For settlement, the replay derives the statement from all 1,216 public slot values and reconstructs the transcript using the generated key’s domain separators. It checks the Rust prover’s challenges and all 20 query indices against the input and FRI opening claims. The full verifier refinement remains open in [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14).
 
 ### Resumable Ethereum deployment
 
-Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. This reads the Safe and dependency pins and prints the source and artifact SHA-256 identifier. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
+Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. Preflight checks the Keccak-256 hash of each of the 18 selected creation bytecodes against the Ethereum profile before reading the Safe and external dependencies. The SHA-256 plan identifier binds the Git commit and release profile, including those hashes. The driver uses the verified artifacts for deployment. A changed compiler build requires a new rehearsal and reviewed pins. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
 
 For a separately authorized live deployment, the release owner supplies the deployment signer through `SEAL_DEPLOYER_PRIVATE_KEY`, uses `--broadcast` in place of `--fork`, and passes the reviewed `--plan-sha256`. The Safe remains the pool manager. Provide its owners the unsigned `safe-launch.json` from the run directory. A rerun exports only the remaining registrations.
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
+
+#### Rebuild and compare the L1 verifiers
+
+From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.
+
+```sh
+python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-verifier-runtimes.json
+```
+
+The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.
+
+The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.json) records a rehearsal from Ethereum block 26,609,377. All 13 regenerated Solidity sources matched the reviewed checkout. At fork block 26,609,493 the 13 reconstructed runtime images matched both the installed code and the named deployment receipts. Repeat this comparison on the frozen release candidate and record its public L1 block before opening deposits.
+
+#### Exercise the hosted build with a fresh fork relayer
+
+Choose a recent Ethereum block with enough time left on the ETH/USD and USDC/USD rounds for the rehearsal. A cold prover build can outlast an oracle round. Build the binaries first if necessary, then use the finalized loopback run from the deployment procedure above. If its head trails wall time, advance the local Anvil timestamp and mine a block so the relayer’s normal freshness check passes. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records. Point the catalog’s relayer URL at the [documented reverse proxy](SIMPLE_RELAYER.md), and bind the relayer to a separate loopback port. The proxy supplies the socket peer address in `X-Real-IP`.
+
+Build the wallet with `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --rehearsal "$run"` and serve `apps/web/dist` with Vite preview on loopback. With Chromium installed, the following command writes the verified receipts to the selected output file.
+
+```sh
+node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
+  --run "$run" --wallet "$wallet_origin" --executor "$executor_address" --evidence "$output_file"
+```
+
+The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
+
+The [wallet and relayer fork receipts](evidence/ethereum-wallet-relayer-fork.json) record a clean operator initialization from 18 deployment transactions at source `9c8a199`, on a fork of finalized Ethereum block 26,609,377. The profitable relayer advertised the same seven positions as the hosted wallet. Chromium deposited 1 ETH, transferred 0.25 ETH to a second holder, withdrew 0.1 ETH gross and supplied 0.2 ETH to Aave. The second holder received 0.093017095437881514 ETH after the relayer fee. The report includes the wallet entry hash, relayer identity, receipts and the pool’s aWETH balances around the deposit.
+
+#### Rehearse a holder withdrawal during a relayer outage
+
+On a loopback Ethereum fork, leave the wallet and chain RPC online and take the configured rehearsal relayer offline. Run the holder exit against the same hosted catalog.
+
+```sh
+node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
+  --run "$run" --wallet "$wallet" --offline-exit --evidence holder-exit.json
+```
+
+The [holder exit receipts](evidence/ethereum-holder-exit-fork.json) record the holder funding a note and withdrawing 0.1 ETH from the production-built wallet. The configured relayer refused connections before and after the exit. At fork block 26,609,542 the holder signed the transaction, paid its gas and received the full payout with zero relayer fee. Both input nullifiers changed from unspent to spent. The funded Sepolia rehearsal remains tracked in [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
