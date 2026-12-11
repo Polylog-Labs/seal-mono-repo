@@ -29,6 +29,7 @@ export default defineConfig({
     "rpc-settings.spec.ts",
     "responsive-layout.spec.ts",
     "planned-features.spec.ts",
+    "settings-phone.spec.ts",
   ],
   workers: 1,
   timeout: 60000,

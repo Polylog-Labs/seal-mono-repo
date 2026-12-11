@@ -5,6 +5,7 @@ import sepolia from "../../test-support/sepolia-config.json";
 import { validateConfig } from "../config";
 import { PositionFundsEntry, type FundsAction } from "./PositionFundsEntry";
 import { ActionReview, PendingValue } from "./FundsReview";
+import { NOTHING_IN_FLIGHT } from "../position-funds";
 
 const config = validateConfig(sepolia);
 const position = config.walletDeployment!.positions[0];
@@ -71,6 +72,7 @@ describe("a send the panel's position can't cover", () => {
       total: usdc(idleUnits),
       held: 0n,
       orders: [],
+      inFlight: NOTHING_IN_FLIGHT,
     },
     {
       id: aave.id,
@@ -78,6 +80,7 @@ describe("a send the panel's position can't cover", () => {
       total: usdc(aaveUnits),
       held: 0n,
       orders: [],
+      inFlight: NOTHING_IN_FLIGHT,
     },
   ];
   /** A payment request's send of `amount` USDC from `from`, as the app renders it. */

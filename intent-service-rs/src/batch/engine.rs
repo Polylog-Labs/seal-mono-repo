@@ -557,6 +557,11 @@ impl<H: Host> Engine<H> {
             json!({"batch":id,"slots":chosen.len(),"reason":reason,"marginBps":margin,"priceWei":price.price.to_string(),
                 "startPriceWei":price.start.to_string()}),
         );
+        // The batch runs to its end within this tick: say it is in flight before it aggregates,
+        // so `/relay/batch` shows it (its slots, its ETA) while it does.
+        if let Err(error) = self.publish().await {
+            log("batch report waits", json!({"error":error.to_string()}));
+        }
         self.advance(batch).await
     }
 

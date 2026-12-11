@@ -58,12 +58,14 @@ import "./trade/trade.css";
 import { useSwapRefresh } from "../use-swap-refresh";
 import { expiryInMinutes, type OrderExpiry } from "./OrderExpiryField";
 import {
+  NOTHING_IN_FLIGHT,
   fundsName,
   fundsShortfall,
   shortfallCopy,
   spendFrom,
   type FundsRemedy,
   type HoldingOrder,
+  type InFlightHold,
   type PositionFunds,
 } from "../position-funds";
 import { FundsFrom, FundsShortfallNote } from "./FundsFrom";
@@ -115,6 +117,12 @@ interface Props {
   holdingOrders?: Record<string, readonly HoldingOrder[]>;
   /** Opens an open order's cancellation. */
   cancelOrder?: (id: string) => void;
+  /** What each position's actions in flight spend (none of it in `balances`), by position id. */
+  inFlight?: Record<string, InFlightHold>;
+  /** Opens Activity, where a payment waiting for its batch can be sent now. */
+  openActivity?: () => void;
+  /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
+  sendNow?: (id: string) => void;
   /** A review is open beside the ticket: the main button submits it. */
   reviewing?: { label: string; submit: () => void; disabled?: boolean };
   /** Called when the ticket changes while a review is open: the review's terms are stale. */
@@ -166,6 +174,9 @@ export function PositionSwapTicket({
   heldByOrders,
   holdingOrders,
   cancelOrder,
+  inFlight,
+  openActivity,
+  sendNow,
   opened,
   open,
   marketAvailable,
@@ -201,6 +212,7 @@ export function PositionSwapTicket({
       total: free(p) + held,
       held,
       orders: holdingOrders?.[p.id] ?? [],
+      inFlight: inFlight?.[p.id] ?? NOTHING_IN_FLIGHT,
     };
   };
   /** The position picked by hand, kept until the token changes. */
@@ -412,6 +424,8 @@ export function PositionSwapTicket({
       amount: (units) => stableCentsAmount(units, sell.decimals, sell.symbol),
       now: Date.now(),
       cancel: Boolean(cancelOrder),
+      sendNow: Boolean(sendNow),
+      activity: Boolean(openActivity),
     });
   /** Both positions hold some of the token: the ticket offers the other. */
   const splitFunds =
@@ -430,7 +444,11 @@ export function PositionSwapTicket({
   const remedy = (way: FundsRemedy) =>
     way.kind === "cancel"
       ? cancelOrder?.(way.order)
-      : choosePosition(way.position, way.amount);
+      : way.kind === "activity"
+        ? openActivity?.()
+        : way.kind === "sendNow"
+          ? sendNow?.(way.id)
+          : choosePosition(way.position, way.amount);
   // An order that splits its note first runs two private proofs: said quietly, with the nearest
   // amount that runs one, never under the pair's smallest order. A maker's trade isn't split.
   const smallestOrder =

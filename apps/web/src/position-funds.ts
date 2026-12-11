@@ -1,11 +1,14 @@
+import { parseUnits } from "ethers";
 import { en, plural, say, t } from "../../shared/i18n/core";
 
 /**
  * Each token is held in up to two positions, Idle and Aave, and the Overview adds them up. A sale
  * or a withdrawal spends notes of one position: notes of two positions never go into one order or
- * one withdrawal. And an open order holds its notes until it fills, expires or is cancelled. These
- * say what each position can pay now and, when an amount doesn't fit the chosen one, why, with
- * the one-click ways out, before any proof is asked for.
+ * one withdrawal. An open order holds its notes until it fills, expires or is cancelled, and an
+ * action in flight (a payment waiting for its batch, or one the chain hasn't taken yet) spends
+ * whole notes, so their change is back only once it settles. These say what each position can pay
+ * now and, when an amount doesn't fit the chosen one, why, with the one-click ways out, before any
+ * proof is asked for.
  */
 
 export type FundsMode = "idle" | "aave";
@@ -19,17 +22,64 @@ export interface HoldingOrder {
   expiresAt: number;
 }
 
+/** One action in flight over a position's notes, as the form names it. */
+export interface InFlightAction {
+  /** Its in-flight record. */
+  id: string;
+  /** A batch slot waiting for its batch: `Send now` sends it at once, for the normal fee. */
+  batch: boolean;
+  /** What its input notes are worth, in token units. */
+  assets: bigint;
+  /** What it pays, as its review said it ("5 USDC"), where this device saved it. */
+  amount?: string;
+  /** Who it pays, by name or short address. */
+  to?: string;
+  /** When its batch must settle by, as a time of day ("5:58 PM"). */
+  by?: string;
+}
+
+/** What the position's actions in flight spend: notes on their way out, none of it free now. */
+export interface InFlightHold {
+  /** What their input notes are worth, in token units: in no figure of `PositionFunds` else. */
+  assets: bigint;
+  /** What of it comes back to the account as change once they settle, in token units. */
+  change: bigint;
+  actions: readonly InFlightAction[];
+}
+
+export const NOTHING_IN_FLIGHT: InFlightHold = {
+  assets: 0n,
+  change: 0n,
+  actions: [],
+};
+
 export interface PositionFunds {
   id: string;
   mode: FundsMode;
-  /** Everything in the position, in token units, notes held by open orders included. */
+  /** Everything in the position, in token units, notes held by open orders included; never the
+   * notes actions in flight spend (`inFlight`). */
   total: bigint;
   /** What open orders hold of it. */
   held: bigint;
   orders: readonly HoldingOrder[];
+  inFlight: InFlightHold;
 }
 
-/** What a position can pay now: its balance less what open orders hold. */
+/** A typed amount in token units, extra decimals cut; zero when it isn't a number. */
+export function typedUnits(text: string, decimals: number) {
+  const [whole = "", fraction = ""] = text.split(".");
+  try {
+    return parseUnits(
+      `${whole || "0"}.${fraction.slice(0, decimals) || "0"}`,
+      decimals,
+    );
+  } catch {
+    return 0n;
+  }
+}
+
+/** What a position can pay now: its balance less what open orders hold (actions in flight
+ * already left it). */
 export const freeFunds = (funds: PositionFunds) =>
   funds.total > funds.held ? funds.total - funds.held : 0n;
 
@@ -92,6 +142,7 @@ export function positionFunds({
   balances,
   notes,
   orders,
+  inFlight = {},
 }: {
   positions: readonly { id: string; mode: string }[];
   /** Each position's balance, in token units and shares. */
@@ -107,6 +158,8 @@ export function positionFunds({
     notes: readonly bigint[];
     expiresAt: bigint | number;
   }[];
+  /** What each position's actions in flight spend, by position id. */
+  inFlight?: Readonly<Record<string, InFlightHold | undefined>>;
 }): Record<string, PositionFunds> {
   const byLeaf = new Map(notes.map((note) => [note.leaf, note]));
   return Object.fromEntries(
@@ -143,6 +196,7 @@ export function positionFunds({
               expiresAt: order.expiresAt,
             }))
             .sort((a, b) => a.expiresAt - b.expiresAt),
+          inFlight: inFlight[position.id] ?? NOTHING_IN_FLIGHT,
         } satisfies PositionFunds,
       ];
     }),
@@ -157,7 +211,10 @@ export interface Shortfall {
   split?: PositionFunds[];
   /** Open orders that stand in the way, and what they hold. */
   held?: { assets: bigint; orders: HoldingOrder[]; blocks: boolean };
-  /** More than the token holds in all, held notes included. */
+  /** The chosen position's actions in flight: what they spend stands in the way until they
+   * settle (their change comes back) or don't (all of it does). */
+  inFlight?: InFlightHold;
+  /** More than the token holds in all, held notes and notes in flight included. */
   over: boolean;
 }
 
@@ -200,7 +257,8 @@ export function fundsShortfall(
     fits,
     split: withFree.length > 1 ? withFree : undefined,
     held,
-    over: amount > sum((p) => p.total),
+    inFlight: from.inFlight.assets > 0n ? from.inFlight : undefined,
+    over: amount > sum((p) => p.total + p.inFlight.assets),
   };
 }
 
@@ -224,7 +282,156 @@ export type FundsRemedy =
       /** The amount to set, in token units; the typed amount stays when absent. */
       amount?: bigint;
     }
-  | { kind: "cancel"; label: string; order: string };
+  | { kind: "cancel"; label: string; order: string }
+  /** A payment waiting for its batch, sent now on the direct route: its change is free once in. */
+  | { kind: "sendNow"; label: string; id: string }
+  /** Activity, where every payment waiting for its batch can be sent now. */
+  | { kind: "activity"; label: string };
+
+/** At most this many payments waiting for a batch get a Send now of their own in a form. */
+const SEND_NOW_BUTTONS = 3;
+
+/**
+ * What a position's actions in flight hold, said before a proof is asked for, and what is free
+ * now: "Your USDC is held by a payment waiting in a batch (5 USDC to Bob, by 5:58 PM). Its
+ * change, 95 USDC, returns when the batch settles." `named` formats token units with the token.
+ */
+export function inFlightCopy(
+  inFlight: InFlightHold,
+  free: bigint,
+  {
+    verb,
+    symbol,
+    named,
+  }: {
+    verb: "Sell" | "Withdraw" | "Send" | "Spend";
+    symbol: string;
+    named: (units: bigint) => string;
+  },
+): string[] {
+  const { actions } = inFlight;
+  const count = actions.length;
+  const batch = actions.every((a) => a.batch);
+  const all = free <= 0n;
+  const values = { symbol, amount: named(inFlight.assets), count };
+  let held: string;
+  if (count === 1) {
+    const [action] = actions;
+    const paid = action.amount ?? named(action.assets);
+    // What it pays, to whom and by when, where this device saved it.
+    const detail = action.to
+      ? action.by
+        ? t("{amount} to {to}, by {time}", {
+            amount: paid,
+            to: action.to,
+            time: action.by,
+          })
+        : t("{amount} to {to}", { amount: paid, to: action.to })
+      : action.by
+        ? t("{amount}, by {time}", { amount: paid, time: action.by })
+        : action.amount;
+    const named1 = { ...values, detail: detail ?? "" };
+    held = batch
+      ? all
+        ? detail
+          ? t(
+              "Your {symbol} is held by a payment waiting in a batch ({detail}).",
+              named1,
+            )
+          : t("Your {symbol} is held by a payment waiting in a batch.", named1)
+        : detail
+          ? t(
+              "{amount} is held by a payment waiting in a batch ({detail}).",
+              named1,
+            )
+          : t("{amount} is held by a payment waiting in a batch.", named1)
+      : all
+        ? detail
+          ? t(
+              "Your {symbol} is held by an action that hasn’t settled yet ({detail}).",
+              named1,
+            )
+          : t(
+              "Your {symbol} is held by an action that hasn’t settled yet.",
+              named1,
+            )
+        : detail
+          ? t(
+              "{amount} is held by an action that hasn’t settled yet ({detail}).",
+              named1,
+            )
+          : t("{amount} is held by an action that hasn’t settled yet.", named1);
+  } else
+    held = batch
+      ? all
+        ? t(
+            "Your {symbol} is held by {count} payments waiting in a batch.",
+            values,
+          )
+        : t("{amount} is held by {count} payments waiting in a batch.", values)
+      : all
+        ? t(
+            "Your {symbol} is held by {count} actions that haven’t settled yet.",
+            values,
+          )
+        : t(
+            "{amount} is held by {count} actions that haven’t settled yet.",
+            values,
+          );
+  const change = { change: named(inFlight.change) };
+  const back =
+    inFlight.change <= 0n
+      ? []
+      : [
+          count === 1
+            ? batch
+              ? t(
+                  "Its change, {change}, returns when the batch settles.",
+                  change,
+                )
+              : t("Its change, {change}, returns when it settles.", change)
+            : t("Their change, {change}, returns when they settle.", change),
+        ];
+  const upTo = { amount: named(free) };
+  const now = all
+    ? []
+    : [
+        verb === "Sell"
+          ? t("You can sell up to {amount} now.", upTo)
+          : verb === "Send"
+            ? t("You can send up to {amount} now.", upTo)
+            : verb === "Withdraw"
+              ? t("You can withdraw up to {amount} now.", upTo)
+              : t("You can spend up to {amount} now.", upTo),
+      ];
+  return [held, ...back, ...now];
+}
+
+/**
+ * The ways out of what actions in flight hold: Send now for each payment waiting for its batch
+ * (it settles at once, for the normal fee, and its change is free), and Activity past a few.
+ */
+export function inFlightRemedies(
+  inFlight: InFlightHold,
+  { sendNow, activity }: { sendNow: boolean; activity: boolean },
+): FundsRemedy[] {
+  const waiting = inFlight.actions.filter((a) => a.batch);
+  const remedies: FundsRemedy[] = sendNow
+    ? waiting.slice(0, SEND_NOW_BUTTONS).map((a, i) => ({
+        kind: "sendNow",
+        id: a.id,
+        label:
+          waiting.length === 1
+            ? t("Send the waiting payment now")
+            : a.amount
+              ? t("Send the {amount} payment now", { amount: a.amount })
+              : t("Send waiting payment {n} now", { n: i + 1 }),
+      }))
+    : [];
+  if (activity && waiting.length > (sendNow ? SEND_NOW_BUTTONS : 0))
+    remedies.push({ kind: "activity", label: t("Open Activity") });
+  return remedies;
+}
 
 /**
  * What the card says about a shortfall, and its buttons. `verb` is the card's action ("Sell", "Send",
@@ -241,6 +448,8 @@ export function shortfallCopy(
     named = (units) => `${amount(units)} ${symbol}`,
     now,
     cancel = true,
+    sendNow = false,
+    activity = false,
   }: {
     symbol: string;
     verb: "Sell" | "Withdraw" | "Send";
@@ -249,9 +458,13 @@ export function shortfallCopy(
     now: number;
     /** Whether the card can open an order's cancellation. */
     cancel?: boolean;
+    /** Whether the card can send a payment waiting for its batch now. */
+    sendNow?: boolean;
+    /** Whether the card can open Activity, to send a waiting payment now. */
+    activity?: boolean;
   },
 ): { lines: string[]; remedies: FundsRemedy[] } {
-  const { chosen, fits, split, held } = shortfall;
+  const { chosen, fits, split, held, inFlight } = shortfall;
   const lines: string[] = [];
   const remedies: FundsRemedy[] = [];
   const useFrom = (p: PositionFunds) => {
@@ -339,6 +552,12 @@ export function shortfallCopy(
               }),
     );
   }
+  if (inFlight) {
+    lines.push(
+      ...inFlightCopy(inFlight, freeFunds(chosen), { verb, symbol, named }),
+    );
+    remedies.push(...inFlightRemedies(inFlight, { sendNow, activity }));
+  }
   if (fits)
     remedies.push({
       kind: "use",
@@ -354,7 +573,7 @@ export function shortfallCopy(
               }),
       position: fits.id,
     });
-  if (held?.blocks && freeFunds(chosen) > 0n)
+  if ((held?.blocks || inFlight) && freeFunds(chosen) > 0n)
     remedies.push({
       kind: "use",
       label: showSplit

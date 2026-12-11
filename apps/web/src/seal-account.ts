@@ -11,11 +11,14 @@
  * worker and sent by the funding wallet.
  */
 import {
+  InsufficientSharesError,
   REFUND_DELAY,
   isFinalInFlight,
+  reservedByInFlight,
   type InFlightRecord,
   type IntentRequest,
   type IntentTerms,
+  type InFlightFunds,
   type PoolPosition,
   type PoolView,
   type PositionPaymentFile,
@@ -24,6 +27,11 @@ import {
   type PreparedIntent,
 } from "@seal-pool/sdk/stark";
 import { toBeHex, type Provider, type Signer } from "ethers";
+import { t } from "../../shared/i18n/core";
+import { inFlightCopy, type InFlightHold } from "./position-funds";
+import { FundsTooLowError } from "./seal-errors";
+import { formatSwapAmount } from "./swap-amount";
+import { convertToAssets, vaultTotals } from "./vault-math";
 
 /** A commitment or position id as the SDK takes it: 32 bytes of lowercase hex. */
 export const hex32 = (value: bigint | string) =>
@@ -114,9 +122,12 @@ export class SealAccountWallet {
   };
   /**
    * The account's unspent ordinary notes, largest first, as of the last sync: free ones and those
-   * an open intent or an action in flight holds.
+   * an open intent or a live RFQ leg holds. Never those an action in flight spends: they are on
+   * their way out, and `inFlightFunds` counts its change in their place.
    */
   spendable: AccountNote[] = [];
+  /** What each action in flight spends and makes for the account, as of the last sync. */
+  inFlightFunds: InFlightFunds[] = [];
   /** The free ones: what a new action may spend. */
   collectable: AccountNote[] = [];
   /** Payments to this account waiting to be claimed. */
@@ -127,13 +138,13 @@ export class SealAccountWallet {
   directs: DirectPayment[] = [];
   /** The last sync's view of the pool. */
   view?: PoolView;
-  /** Nullifiers of the notes open intents and actions in flight reserve. A note is named by its
+  /** Nullifiers of the notes open intents and live RFQ legs reserve. A note is named by its
    * nullifier: equal-amount deposits to one deposit address share a commitment at several leaves. */
   private reserved = new Set<string>();
   /** Each held note's commitment, by its nullifier. */
   private nullifiers = new Map<string, string>();
 
-  /** Whether an open intent, a live RFQ leg or an action in flight holds this note. */
+  /** Whether an open intent or a live RFQ leg holds this note. */
   private heldBy(nf: string) {
     const now = this.view?.time ?? 0;
     return (
@@ -142,10 +153,6 @@ export class SealAccountWallet {
       ) ||
       this.sdk.state.legs.some(
         (l) => l.deadline >= now && l.nullifiers.includes(nf),
-      ) ||
-      this.sdk.state.inFlight.some(
-        (r) =>
-          !isFinalInFlight(r.state) && r.nullifiers.map(lower).includes(nf),
       )
     );
   }
@@ -267,6 +274,11 @@ export class SealAccountWallet {
       index: n.index,
       source: n.source,
     });
+    // Notes an action in flight spends are on their way out, even where an order names them too.
+    const leaving = reservedByInFlight(
+      this.sdk.state.inFlight,
+      BigInt(view.time),
+    );
     this.reserved = new Set(
       held
         .filter(
@@ -275,11 +287,13 @@ export class SealAccountWallet {
             !n.spent &&
             n.shares > 0n &&
             !spendable.has(n.nf) &&
+            !leaving.has(n.nf) &&
             this.heldBy(n.nf),
         )
         .map((n) => n.nf),
     );
     this.nullifiers = new Map(held.map((n) => [n.nf, n.cm]));
+    this.inFlightFunds = this.sdk.inFlightFunds(view);
     const bySize = (a: (typeof held)[number], b: (typeof held)[number]) =>
       a.shares === b.shares ? a.index - b.index : a.shares > b.shares ? -1 : 1;
     const ownNotes = held
@@ -421,7 +435,7 @@ export class SealAccountWallet {
     };
   }
 
-  /** Notes an open intent or an action in flight holds, by position. */
+  /** Notes an open intent or a live RFQ leg holds, by position. */
   /**
    * Whether spending `shares` of `position` (or the `named` notes, by commitment) commits the
    * pool's current root inline: its relayer quote then prices that in (`newRoot`).
@@ -632,7 +646,9 @@ export class SealAccountWallet {
     return adopted;
   }
   prepareIntent(request: IntentRequest): Promise<PreparedIntent> {
-    return this.sdk.prepareIntent(request);
+    return this.sdk
+      .prepareIntent(request)
+      .catch(async (error: unknown) => Promise.reject(await this.said(error)));
   }
   placeIntent(request: IntentRequest, prepared?: PreparedIntent) {
     return this.after(this.sdk.placeIntent(request, { prepared }));
@@ -645,11 +661,69 @@ export class SealAccountWallet {
     return this.after(this.sdk.cancelIntent(signer, id));
   }
 
-  /** Every action's figures are read again once it is in. */
+  /** Every action's figures are read again once it is in. Its failure as a person reads it. */
   private async after<T>(action: Promise<T>): Promise<T> {
-    const out = await action;
+    const out = await action.catch(async (error: unknown) =>
+      Promise.reject(await this.said(error)),
+    );
     await this.sync().catch(() => undefined);
     return out;
+  }
+
+  /** `error` in the position's token where the SDK counted shares; any other error as it is. */
+  private async said(error: unknown): Promise<unknown> {
+    if (!(error instanceof InsufficientSharesError) || !error.position)
+      return error;
+    return (
+      (await this.fundsTooLow(error.position, error.wanted).catch(
+        () => undefined,
+      )) ?? error
+    );
+  }
+
+  /**
+   * Why `wanted` shares of `position` can't be spent now, in its token: what is free now, and what
+   * actions in flight hold of it until they settle (as the forms say it, `inFlightCopy`).
+   */
+  async fundsTooLow(position: string, wanted: bigint) {
+    const p = this.options.positions.find(
+      (item) => BigInt(item.id) === BigInt(position),
+    );
+    if (!p) return undefined;
+    const totals = await vaultTotals(this, p.id);
+    const assets = (shares: bigint) =>
+      shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
+    const named = (units: bigint) =>
+      `${formatSwapAmount(units, p.decimals)} ${p.symbol}`;
+    const free = assets(
+      this.collectable
+        .filter((n) => n.note.asset === BigInt(p.id))
+        .reduce((sum, n) => sum + n.note.value, 0n),
+    );
+    const flying = this.inFlightFunds.filter(
+      (f) => BigInt(f.position) === BigInt(p.id),
+    );
+    const hold: InFlightHold = {
+      assets: assets(flying.reduce((sum, f) => sum + f.spends, 0n)),
+      change: assets(flying.reduce((sum, f) => sum + f.change, 0n)),
+      actions: flying.map((f) => ({
+        id: f.id,
+        batch: f.batch,
+        assets: assets(f.spends),
+      })),
+    };
+    return new FundsTooLowError(
+      hold.assets > 0n
+        ? inFlightCopy(hold, free, {
+            verb: "Spend",
+            symbol: p.symbol,
+            named,
+          }).join(" ")
+        : t("This needs {wanted}; you can spend up to {free} now.", {
+            wanted: named(assets(wanted)),
+            free: named(free),
+          }),
+    );
   }
 }
 

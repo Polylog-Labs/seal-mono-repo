@@ -7,7 +7,7 @@ import { fundedSealPool } from "./fixtures/funded-pool";
 /** `FIXTURE_PASSWORD` of fixtures/account-access.ts, which runs in the page. */
 const FIXTURE_PASSWORD = "fixture passphrase with seven plain words";
 
-test("an open account syncs by itself every minute while the page is in view", async ({
+test("an open account syncs by itself about every block while the page is in view", async ({
   page,
 }) => {
   await page.clock.install();
@@ -29,7 +29,7 @@ test("an open account syncs by itself every minute while the page is in view", a
       )
         checks++;
   });
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(16_000);
   await expect.poll(() => checks).toBeGreaterThan(0);
 });
 

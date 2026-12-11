@@ -1,4 +1,11 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowRight,
   Camera,
@@ -27,8 +34,16 @@ import { pasteText } from "../../clipboard";
 import { scanAddress } from "../../address-link";
 import { otherAccounts, useSavedAccounts } from "../../saved-accounts";
 import { AccountAvatar } from "../account/AccountAvatar";
-import { freeFunds, spendFrom, type PositionFunds } from "../../position-funds";
-import { FundsFrom } from "../FundsFrom";
+import {
+  freeFunds,
+  fundsShortfall,
+  shortfallCopy,
+  spendFrom,
+  type FundsRemedy,
+  typedUnits,
+  type PositionFunds,
+} from "../../position-funds";
+import { FundsFrom, FundsShortfallNote } from "../FundsFrom";
 import type { UsdPrices } from "../../market-data";
 import {
   TransferAddressBook,
@@ -37,6 +52,7 @@ import {
 
 /** The camera scanner, loaded only when someone opens it (it brings the QR decoder). */
 const AddressScanner = lazy(() => import("../AddressScanner"));
+
 import {
   SealAddressChip,
   addressName,
@@ -134,6 +150,10 @@ export function TransfersPage({
   note,
   funds,
   several,
+  severalAsked,
+  onCancelOrder,
+  onActivity,
+  onSendNow,
   onSend,
 }: {
   tokens: readonly TokenSymbol[];
@@ -191,6 +211,8 @@ export function TransfersPage({
    * Several direct payments in one batch, where the batch route is offered: shown in place of the
    * form, starting from the asset, position, recipient and amount entered; `close` goes back.
    */
+  /** Counts each time a payment's review asks for Send to several: it opens in place of the form. */
+  severalAsked?: number;
   several?: (
     start: {
       symbol: TokenSymbol;
@@ -200,6 +222,12 @@ export function TransfersPage({
     },
     close: () => void,
   ) => ReactNode;
+  /** Opens an open order's cancellation. */
+  onCancelOrder?: (id: string) => void;
+  /** Opens Activity, where a payment waiting for its batch can be sent now. */
+  onActivity?: () => void;
+  /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
+  onSendNow?: (id: string) => void;
   /** `position`: the one the send pays from, when `funds` named it. */
   onSend: (
     symbol: TokenSymbol,
@@ -220,14 +248,36 @@ export function TransfersPage({
   const [tab, setTab] = useState<"send" | "receive">("send");
   /** Sending to several in one batch (`several`), in place of the form. */
   const [group, setGroup] = useState(false);
+  useEffect(() => {
+    if (severalAsked) {
+      setTab("send");
+      setGroup(true);
+    }
+  }, [severalAsked]);
   /**
    * The asset picker lists the assets held, by value, as the swap ticket's does (token-picker.ts),
-   * and names what each can send now: its positions' free funds (orders hold the rest), or the
+   * and names what each can send now: its positions' free funds (orders and actions in flight
+   * hold the rest), or the
    * balance when positions aren't known yet. Only what is held can be sent, so nothing else shows.
    */
   const picker = balancesLoaded
     ? tokenPickerList(tokens, {
-        held: (token) => balances[token] ?? 0,
+        // Held: what actions in flight spend too, so an asset they hold all of stays listed, and
+        // its card says why nothing can be sent now.
+        held: (token) => {
+          const held = funds?.[token];
+          return held
+            ? Number(
+                formatUnits(
+                  held.positions.reduce(
+                    (sum, p) => sum + p.total + p.inFlight.assets,
+                    0n,
+                  ),
+                  held.decimals,
+                ),
+              )
+            : (balances[token] ?? 0);
+        },
         available: (token) => {
           const held = funds?.[token];
           return held
@@ -283,6 +333,37 @@ export function TransfersPage({
     : symbol && balances[symbol];
   const value = Number(amount);
   const tooMuch = available !== undefined && value > available;
+  // More than the position pays now, though the token holds it: why (open orders, or actions in
+  // flight whose change comes back when they settle) and the ways out, before any proof.
+  const shortfall =
+    tooMuch && token && from
+      ? fundsShortfall(
+          token.positions,
+          from.id,
+          typedUnits(amount, token.decimals),
+        )
+      : undefined;
+  const shortfallNote =
+    symbol && shortfall && !shortfall.over
+      ? shortfallCopy(shortfall, {
+          symbol,
+          verb: "Send",
+          amount: (units) => formatAssetUnits(inTokens(units), symbol),
+          named: (units) => formatAssetUnits(inTokens(units), symbol),
+          now: Date.now(),
+          cancel: Boolean(onCancelOrder),
+          sendNow: Boolean(onSendNow),
+          activity: Boolean(onActivity),
+        })
+      : undefined;
+  const remedy = (way: FundsRemedy) => {
+    if (way.kind === "cancel") return onCancelOrder?.(way.order);
+    if (way.kind === "activity") return onActivity?.();
+    if (way.kind === "sendNow") return onSendNow?.(way.id);
+    setPicked(way.position);
+    if (way.amount !== undefined)
+      setAmount(maxInputNumber(inTokens(way.amount), 8));
+  };
   const byLink = sendMode?.value === "link";
   const addressError =
     recipientField.kind === "address" && to && !byLink
@@ -668,14 +749,23 @@ export function TransfersPage({
                     )}
                   {symbol && sendOptions?.(byLink ? "" : to, symbol)}
                   {!locked && submission}
-                  {(tooMuch || limit) && !locked && (
-                    <ul className="shield-warnings" role="status">
-                      {tooMuch && (
-                        <li>{t("More than your private balance.")}</li>
-                      )}
-                      {limit && <li>{say(limit)}</li>}
-                    </ul>
-                  )}
+                  {shortfallNote?.lines.length && !locked ? (
+                    <FundsShortfallNote
+                      lines={shortfallNote.lines}
+                      remedies={shortfallNote.remedies}
+                      onRemedy={remedy}
+                      disabled={disabled}
+                    />
+                  ) : null}
+                  {((tooMuch && !shortfallNote?.lines.length) || limit) &&
+                    !locked && (
+                      <ul className="shield-warnings" role="status">
+                        {tooMuch && !shortfallNote?.lines.length && (
+                          <li>{t("More than your private balance.")}</li>
+                        )}
+                        {limit && <li>{say(limit)}</li>}
+                      </ul>
+                    )}
                   <button
                     type="submit"
                     className="button primary shield-cta"

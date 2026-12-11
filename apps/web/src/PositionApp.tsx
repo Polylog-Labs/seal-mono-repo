@@ -319,6 +319,7 @@ import type { PoolPosition } from "./types";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
+  pickInputs,
   relayOperation as relayOperationOf,
   type BatchSlotQueued,
   type BatchTier,
@@ -358,9 +359,12 @@ import {
   savingPercent,
   sendNowReview,
   sentNowResult,
+  SEVERAL_HINT,
+  slotHold,
   slotWindows,
   isPendingBatchWait,
   type BatchQuoteView,
+  type HoldingSpend,
   type BatchSlotLabel,
   type ChoiceReview,
   type SettlementOffer,
@@ -387,6 +391,7 @@ import { rememberWithdrawDestination } from "./withdraw-destinations";
 import { exitWarnings, WITHDRAWAL_HISTORY_NOTICE } from "./exit-linkage";
 // Share/asset previews from public totals: no user amount ever goes to the node.
 import {
+  convertToAssets,
   poolPreviewRedeem,
   previewDeposit,
   previewRedeem,
@@ -467,7 +472,12 @@ import {
 } from "./order-resume";
 import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
-import { freeFunds, positionFunds, sendFrom } from "./position-funds";
+import {
+  freeFunds,
+  positionFunds,
+  sendFrom,
+  type InFlightHold,
+} from "./position-funds";
 import {
   forgetWallet,
   rememberWallet,
@@ -538,6 +548,12 @@ type Operation = keyof typeof actionCopy;
  * slot count, one kept for the account's own state. The app holds the hash-based pool to it too.
  */
 const ORDER_SLOTS = 32;
+const WITHDRAWAL_PUBLIC = en(
+  "The withdrawal address and amount are public onchain.",
+);
+const LINK_NOTE = en(
+  "Anyone with the link can claim it. You can cancel it until then, and SEAL won’t claim it after it expires. Unclaimed after 7 days, you can also reclaim it.",
+);
 const shareRateOf = (
   p: PoolPosition,
   read: ShareRate | undefined,
@@ -557,17 +573,23 @@ const LIMIT_NEEDS_WALLET = en(
   "Connect a wallet to place a limit order with funds that just arrived, or place it in a few minutes.",
 );
 /** A wallet's spendable shares of `position`, as last synced. */
-const spendableShares = (wallet: PositionWallet, position: string) =>
-  wallet.spendable
+/** What actions in flight spend beyond their change: shown on the Overview as pending. */
+const leavingOf = (hold: InFlightHold | undefined) =>
+  hold && hold.assets > hold.change ? hold.assets - hold.change : 0n;
+/** The shares of a position a new action may spend now: no open order holds them, and no action
+ * in flight spends them. */
+const freeShares = (wallet: PositionWallet, position: string) =>
+  wallet.collectable
     .filter((n) => n.note.asset === BigInt(position))
     .reduce((sum, n) => sum + n.note.value, 0n);
 /** How long a market order's price takes to fall from the quote to the minimum. */
 const MARKET_AUCTION_SECONDS = 60n;
 const MARKET_ORDER_LIFETIME_SECONDS = 300;
-/** A quiet sync this often while the page is in view, so delivered payments and changes made on
- * another device appear without a click. Sync reads the pool's public logs, the same for everyone,
- * so it tells the node nothing about the account. */
-const BACKGROUND_SYNC_MS = 60_000;
+/** A quiet sync this often while the page is in view (about a block), so a payment someone sends
+ * appears in Activity within seconds of landing, and changes made on another device without a
+ * click. Sync reads the pool's public logs, the same for everyone, so it tells the node nothing
+ * about the account. Returning to the tab, or opening Activity, syncs at once. */
+const BACKGROUND_SYNC_MS = 15_000;
 /** An expired order the last sync saw open: synced again each block, for five minutes at most. */
 const LAPSED_SYNC_MS = 12_000;
 const LAPSED_SYNC_FOR_MS = 5 * 60_000;
@@ -1178,6 +1200,16 @@ export function PositionApp({
   const [balances, setBalances] = useState<
     Record<string, { shares: bigint; assets: bigint; shareDecimals: number }>
   >({});
+  /**
+   * Per position, what the account's actions in flight spend (`SealAccountWallet.inFlightFunds`),
+   * in its token's units, as the last sync read them: their input notes (`assets`), none of it
+   * free now, and their `change`, which the Overview counts in its balance; what goes beyond the
+   * change shows there as pending. `balances` holds none of it: its notes are those an action can
+   * spend now or an open order holds.
+   */
+  const [inFlightFunds, setInFlightFunds] = useState<
+    Record<string, InFlightHold>
+  >({});
   /** `balances` holds the open account's figures: as saved, or synced. Until then they show as
    * loading, never as zero. */
   const [balancesKnown, setBalancesKnown] = useState(false);
@@ -1401,27 +1433,52 @@ export function PositionApp({
     // Also refreshes which notes back open intents, before balances are read.
     const intents = client.options.intents ? await client.intents() : [];
     const totals: Record<string, VaultTotals> = {};
+    const flights: Record<string, InFlightHold> = {};
     const entries = await Promise.all(
       positions.map(async (p) => {
         const shares = client.spendable
           .filter((n) => n.note.asset === BigInt(p.id))
           .reduce((sum, n) => sum + n.note.value, 0n);
-        if (shares)
+        const flying = client.inFlightFunds.filter(
+          (f) => BigInt(f.position) === BigInt(p.id),
+        );
+        const spends = flying.reduce((sum, f) => sum + f.spends, 0n);
+        const change = flying.reduce((sum, f) => sum + f.change, 0n);
+        if (shares || spends)
           totals[p.id.toLowerCase()] = await vaultTotals(client, p.id);
+        const assets = (value: bigint) =>
+          value ? poolPreviewRedeem(totals[p.id.toLowerCase()], value) : 0n;
+        if (spends)
+          flights[p.id] = {
+            assets: assets(spends),
+            change: assets(change),
+            actions: flying.map((f) => ({
+              id: f.id,
+              batch: f.batch,
+              assets: assets(f.spends),
+            })),
+          };
         return [
           p.id,
           {
             shares,
-            assets: shares
-              ? poolPreviewRedeem(totals[p.id.toLowerCase()], shares)
-              : 0n,
+            assets: assets(shares),
             shareDecimals: shareDecimalsOf(p),
+            change,
           },
         ] as const;
       }),
     );
     if (mount.current && !owner?.locked) {
-      setBalances(Object.fromEntries(entries));
+      setBalances(
+        Object.fromEntries(
+          entries.map(([id, { shares, assets, shareDecimals }]) => [
+            id,
+            { shares, assets, shareDecimals },
+          ]),
+        ),
+      );
+      setInFlightFunds(flights);
       setBalancesKnown(true);
       if (owner)
         void saveRates(owner, {
@@ -1432,11 +1489,15 @@ export function PositionApp({
               shareDecimals,
             ]),
           ),
-          // Shown on the next unlock before its sync, so the balance never looks gone.
+          // Shown on the next unlock before its sync, so the balance never looks gone: with the
+          // change of actions in flight, as the Overview counts it.
           shares: Object.fromEntries(
             entries
-              .filter(([, { shares }]) => shares)
-              .map(([id, { shares }]) => [id.toLowerCase(), shares]),
+              .filter(([, { shares, change }]) => shares + change)
+              .map(([id, { shares, change }]) => [
+                id.toLowerCase(),
+                shares + change,
+              ]),
           ),
           // The sync has read every log: the next page load's privacy card starts from these.
           notes:
@@ -1467,8 +1528,23 @@ export function PositionApp({
     };
     // Payments to this account arrive with the pool's logs, through the memo store.
     const timer = setInterval(background, BACKGROUND_SYNC_MS);
-    return () => clearInterval(timer);
+    // Back to the tab: what arrived while it was hidden shows at once.
+    const shown = () => {
+      if (document.visibilityState === "visible") void background();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [wallet, session]);
+  // Opening Activity syncs at once, unless a sync just ran.
+  useEffect(() => {
+    if (page !== "activity" || !wallet || !session || session.locked) return;
+    if (working.current || pendingSync.current) return;
+    if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
+    void refresh(wallet, session).catch(() => {});
+  }, [page, wallet, session]);
   /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
   function refreshQuietly() {
     if (refreshing || working.current) return;
@@ -1654,6 +1730,7 @@ export function PositionApp({
     const saved = savedBalances(positions, rates, shareDecimalsOf);
     if (!saved || !mount.current || owner.locked) return;
     setBalances(saved);
+    setInFlightFunds({});
     setBalancesKnown(true);
     setSavedNotes(rates?.notes);
   }
@@ -1683,6 +1760,7 @@ export function PositionApp({
       setCompleted(undefined);
       setReview(undefined);
       setBalances({});
+      setInFlightFunds({});
       setBalancesKnown(false);
       setSavedNotes(undefined);
       setAccountSyncedAt(0);
@@ -1702,6 +1780,7 @@ export function PositionApp({
     }
     syncAttempt.current = next;
     setBalances({});
+    setInFlightFunds({});
     setBalancesKnown(false);
     setSavedNotes(undefined);
     setSyncing(true);
@@ -2332,7 +2411,7 @@ export function PositionApp({
             ? [{ label: en("To"), value: fromWallet(recipient.trim()) }]
             : []),
         ],
-        note: en("The withdrawal address and amount are public onchain."),
+        note: WITHDRAWAL_PUBLIC,
         terms: [
           { label: en("Minimum receive"), value: pendingValue, emphasis: true },
           feeRow,
@@ -2820,15 +2899,20 @@ export function PositionApp({
         });
         return;
       }
-      const available = spendableShares(wallet, source);
+      // What is free now: never notes an open order holds or an action in flight spends.
+      const available = freeShares(wallet, source);
       const shares: bigint = sharesBeside
         ? await sharesBeside()
         : assetYieldConversion && convertAll
           ? available
           : parseUnits(amount, shareDecimals);
       if (shares <= 0n) throw new Error("Enter a positive amount.");
+      // Refused here, before any proof, in the token: what is free now and what waits to settle.
       if (shares > available)
-        throw new Error("The selected amount exceeds your available balance.");
+        throw (
+          (await wallet.fundsTooLow(source, shares).catch(() => undefined)) ??
+          new Error("The selected amount exceeds your available balance.")
+        );
       if (operation === "order" && orderType === "rfq") {
         // The maker's quote is for the round's exact sale, and its fee is paid on top.
         const offer = rfq.selected;
@@ -2874,7 +2958,7 @@ export function PositionApp({
         /** What this review read from the notes: the balance, and the notes the trade spends. */
         const tradeNotes = () =>
           notesSignature({
-            available: spendableShares(wallet, source),
+            available: freeShares(wallet, source),
             plan: orderNotes(
               freeNotes(source),
               sold + offer.feeShares,
@@ -3666,7 +3750,14 @@ export function PositionApp({
                   ),
                 },
                 use: arrives.text,
+                // Its fee comes out of the payout: the notes hold the amount alone.
+                spends: shares,
               };
+            },
+            hold: {
+              spend: "withdrawal",
+              position: source,
+              note: WITHDRAWAL_PUBLIC,
             },
           });
           way.slot = withdrawSettlement?.chosen;
@@ -3684,7 +3775,7 @@ export function PositionApp({
               { label: en("From"), value: liveLabel(selected) },
               { label: en("To"), value: fromWallet(address) },
             ],
-            note: en("The withdrawal address and amount are public onchain."),
+            note: WITHDRAWAL_PUBLIC,
             privacyNotice: WITHDRAWAL_HISTORY_NOTICE,
             // The contract check asks the funding wallet's own node, never the app's RPC.
             recipientCheck: await recipientCheck(
@@ -3753,8 +3844,10 @@ export function PositionApp({
                   ),
                 },
                 use: undefined,
+                spends: shares + slotFee,
               };
             },
+            hold: { spend: "link", position: source, note: LINK_NOTE },
           });
           way.slot = linkSettlement?.chosen;
           setReview({
@@ -3771,9 +3864,7 @@ export function PositionApp({
               { label: en("From"), value: liveLabel(selected) },
               { label: en("To"), value: en("Whoever opens the link first") },
             ],
-            note: en(
-              "Anyone with the link can claim it. You can cancel it until then, and SEAL won’t claim it after it expires. Unclaimed after 7 days, you can also reclaim it.",
-            ),
+            note: LINK_NOTE,
             terms: linkTerms(),
             settlement: linkSettlement?.offer,
             execute: async () => {
@@ -3874,6 +3965,13 @@ export function PositionApp({
             },
             { label: en("Proof"), value: en("Generated on this device") },
           ];
+          const paymentNote = direct
+            ? en(
+                "Final once it confirms: it arrives in their balance with nothing to claim. You can’t take it back, and you won’t see when they spend it.",
+              )
+            : en(
+                "You get a link to send them; they open it to claim. If they don’t claim it within 7 days, you can take it back.",
+              );
           // On a batch slot its lower fee leaves the plan as it is, or a Max payment carries more.
           const paymentSettlement = await batchOffer({
             gate,
@@ -3901,7 +3999,21 @@ export function PositionApp({
                   terms: await termsAt(slotPlan, slotFee, batchTerm(window)),
                 },
                 use: { plan: slotPlan, receive: slotReceive },
+                spends: slotPlan.debit,
               };
+            },
+            hold: {
+              spend: "payment",
+              position: source,
+              note: paymentNote,
+              ...(direct && groupRoute
+                ? {
+                    several: () => {
+                      setReview(undefined);
+                      setSeveralAsked((n) => n + 1);
+                    },
+                  }
+                : {}),
             },
           });
           way.slot = paymentSettlement?.chosen;
@@ -3953,13 +4065,7 @@ export function PositionApp({
                   : en("Reclaimable · they claim it"),
               },
             ],
-            note: direct
-              ? en(
-                  "Final once it confirms: it arrives in their balance with nothing to claim. You can’t take it back, and you won’t see when they spend it.",
-                )
-              : en(
-                  "You get a link to send them; they open it to claim. If they don’t claim it within 7 days, you can take it back.",
-                ),
+            note: paymentNote,
             terms: await termsAt(),
             settlement: paymentSettlement?.offer,
             proofNote:
@@ -5278,12 +5384,16 @@ export function PositionApp({
    * review, its fee set against the direct one's `units`. Undefined when the default slot saves
    * nothing.
    * `chosen` is the slot picked, with its relay and what `slot` made of it, when one is.
+   * `hold`: a spend of this account's own notes, whose slot says what it holds of the balance
+   * until its batch settles (`slotHold`) from the shares each slot `spends`, beside `hold.note`
+   * (the review's own).
    */
   const batchOffer = async <T,>({
     gate,
     direct,
     slot,
     now,
+    hold,
   }: {
     gate: BatchGate | undefined;
     /** The immediate option, in English, named for the action: "Withdraw now". */
@@ -5292,7 +5402,21 @@ export function PositionApp({
     slot: (
       relay: PositionActionRelay,
       window: BatchWindow,
-    ) => Promise<{ fee: string; units: bigint; review: ChoiceReview; use: T }>;
+    ) => Promise<{
+      fee: string;
+      units: bigint;
+      review: ChoiceReview;
+      use: T;
+      /** The shares the slot spends: the amount and, when its inputs pay it, its fee. */
+      spends?: bigint;
+    }>;
+    hold?: {
+      spend: HoldingSpend;
+      position: string;
+      note: string;
+      /** Opens Send to several for the token: a single payment's review offers it. */
+      several?: () => void;
+    };
   }) => {
     if (!gate || !wallet) return undefined;
     const made = new Map<string, { relay: PositionActionRelay; use: T }>();
@@ -5304,13 +5428,42 @@ export function PositionApp({
     ): Promise<BatchQuoteView> => {
       const shown = await slot(relay, window);
       made.set(key(tier, window), { relay, use: shown.use });
+      const holding =
+        hold && shown.spends !== undefined
+          ? await slotHolding(hold, shown.spends, Number(relay.deadline)).catch(
+              () => undefined,
+            )
+          : undefined;
       return {
         tier,
         window,
         fee: shown.fee,
         saving: savingPercent(direct.units, shown.units),
         deadline: Number(relay.deadline),
-        review: shown.review,
+        review: holding
+          ? {
+              ...shown.review,
+              terms: [...(shown.review.terms ?? []), ...holding.terms],
+              note: (
+                <>
+                  {say(hold!.note)} {say(holding.note)}
+                  {hold!.several && (
+                    <>
+                      {" "}
+                      {say(SEVERAL_HINT)}{" "}
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={hold!.several}
+                      >
+                        {t("Send to several")}
+                      </button>
+                    </>
+                  )}
+                </>
+              ),
+            }
+          : shown.review,
       };
     };
     const first = await view(gate.relay, gate.tier, gate.window).catch(
@@ -5343,6 +5496,47 @@ export function PositionApp({
       chosen: () =>
         picked ? made.get(key(picked.tier, picked.window)) : undefined,
     };
+  };
+  /**
+   * What a batch slot spending `spends` shares of `hold.position` holds of the balance until its
+   * batch settles or times out, by `deadline`: the free notes it takes (`pickInputs`, those under
+   * a committed root first, as the proof picks them), their change, and what stays free, in the
+   * token as the swap's review says an order's.
+   */
+  const slotHolding = async (
+    hold: { spend: HoldingSpend; position: string },
+    spends: bigint,
+    deadline: number,
+  ) => {
+    const position = positions.find((p) => p.id === hold.position);
+    if (!wallet || !position) return undefined;
+    const free = wallet.freeNotes(hold.position);
+    const sum = (notes: readonly { shares: bigint }[]) =>
+      notes.reduce((total, n) => total + n.shares, 0n);
+    const committed = free.filter((n) => n.committed);
+    let notes: { shares: bigint }[] | undefined;
+    try {
+      notes =
+        (committed.length < free.length && sum(committed) >= spends
+          ? pickInputs(committed, spends)
+          : undefined) ?? pickInputs(free, spends);
+    } catch {
+      return undefined;
+    }
+    if (!notes?.length) return undefined;
+    const whole = sum(notes);
+    const totals = await vaultTotals(wallet, hold.position);
+    const assets = (shares: bigint) =>
+      shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
+    return slotHold({
+      spend: hold.spend,
+      whole: assets(whole),
+      change: assets(whole > spends ? whole - spends : 0n),
+      free: assets(sum(free) - whole),
+      until: batchUntil(deadline),
+      text: (units) =>
+        `${formatSwapAmount(units, position.decimals)} ${position.symbol}`,
+    });
   };
   /** A batch slot's deadline (Unix seconds) as its wait says it: "3:12 PM". */
   const batchUntil = (deadline: number) =>
@@ -5386,6 +5580,8 @@ export function PositionApp({
   const groupQuotes = useRef(
     new Map<string, { at: number; slots: ReturnType<typeof batchRelays> }>(),
   );
+  /** Counts each "Send to several" a payment's review opens, for the send card to follow. */
+  const [severalAsked, setSeveralAsked] = useState(0);
   useEffect(() => {
     if (!session || !relaySpends || !batchRouteOffered(config)) {
       setGroupRoute(undefined);
@@ -5708,6 +5904,11 @@ export function PositionApp({
    * once, for the normal fee from a quote made now. Its batch slot is then skipped and never
    * charged. Its activity entry is recorded with the direct transaction.
    */
+  /** A form's Send now for a payment waiting for its batch: its own review, as in Activity. */
+  const sendWaitingNow = (id: string) => {
+    const row = batchWaits.find((item) => item.id === id);
+    if (row) sendBatchNow(row);
+  };
   const sendBatchNow = (row: BatchWaitRow) => {
     if (!wallet || !session) return;
     const title = row.label?.title ?? batchActionTitle(row.record.operation);
@@ -6630,6 +6831,26 @@ export function PositionApp({
   );
   const tradable = (id: string) =>
     (balances[id]?.assets ?? 0n) - heldByOrders(id);
+  /** What actions in flight hold, each named as this device saved it: what it pays, to whom, and
+   * by when its batch must settle. */
+  const inFlightHolds = Object.fromEntries(
+    Object.entries(inFlightFunds).map(([id, hold]) => [
+      id,
+      {
+        ...hold,
+        actions: hold.actions.map((action) => {
+          const label = session?.vault.batchSlots?.[action.id];
+          const to = label?.entry?.recipient;
+          return {
+            ...action,
+            amount: label?.amount,
+            to: to && (addressName(to, known) ?? sealAddressLabel(to)),
+            by: label && batchUntil(label.deadline),
+          };
+        }),
+      },
+    ]),
+  );
   /** Each position's balance, what open orders hold of it and which (position-funds.ts). */
   const funds = positionFunds({
     positions,
@@ -6646,6 +6867,7 @@ export function PositionApp({
         notes: row.notes,
         expiresAt: row.terms.expiresAt,
       })),
+    inFlight: inFlightHolds,
   });
   /** Shares of a position in its token: at the public book's rate, else this account's; an idle
    * position has one share per unit. Unknown otherwise, and never shown as a count of
@@ -6895,9 +7117,22 @@ export function PositionApp({
       </div>
     </section>
   );
+  /**
+   * Each position's balance as the Overview counts it: what can be spent or an open order holds,
+   * and the change of actions in flight. What they spend beyond it shows there as pending.
+   */
+  const overviewBalances = Object.fromEntries(
+    Object.entries(balances).map(([id, balance]) => [
+      id,
+      {
+        ...balance,
+        assets: balance.assets + (inFlightFunds[id]?.change ?? 0n),
+      },
+    ]),
+  );
   /** Main balance plus every other address: the account's total. */
   const accountTotals = totalBalances(
-    balances,
+    overviewBalances,
     owners.owners.map((owner) => owner.balances),
   );
   const elsewhere = owners.owners.filter(
@@ -8642,6 +8877,9 @@ export function PositionApp({
           : undefined
       }
       sendFunds={sendFunds}
+      funds={balancesShown ? funds[source] : undefined}
+      onActivity={() => navigate("activity")}
+      onSendNow={sendWaitingNow}
       amount={amount}
       setAmount={setAmount}
       recipient={recipient}
@@ -8844,10 +9082,21 @@ export function PositionApp({
                   <AssetList
                     table
                     assets={config.tokens.map((token) => {
-                      const total = assetBalance(token.symbol, false);
+                      const own = positions.filter(
+                        (p) => p.symbol === token.symbol,
+                      );
+                      const total = own.reduce(
+                        (sum, p) =>
+                          sum + (overviewBalances[p.id]?.assets ?? 0n),
+                        0n,
+                      );
+                      const leaving = own.reduce(
+                        (sum, p) => sum + leavingOf(inFlightFunds[p.id]),
+                        0n,
+                      );
                       const vault = aaveFor(token.symbol);
                       const earning = vault
-                        ? (balances[vault.id]?.assets ?? 0n)
+                        ? (overviewBalances[vault.id]?.assets ?? 0n)
                         : 0n;
                       const idle =
                         vault && idleFor(vault) && total > earning
@@ -8862,6 +9111,9 @@ export function PositionApp({
                         ),
                         idle: Number(formatUnits(idle, token.decimals)),
                         earning: earning > 0n && idle === 0n,
+                        pending: leaving
+                          ? Number(formatUnits(leaving, token.decimals))
+                          : undefined,
                       };
                     })}
                     onEarn={(symbol) => {
@@ -9015,6 +9267,9 @@ export function PositionApp({
                   : undefined
               }
               cancelOrder={setCancelling}
+              inFlight={balancesShown ? inFlightHolds : undefined}
+              openActivity={() => navigate("activity")}
+              sendNow={sendWaitingNow}
               balances={
                 balancesShown
                   ? Object.fromEntries(
@@ -9199,6 +9454,8 @@ export function PositionApp({
             )}
             funds={fundsBySymbol}
             onCancelOrder={setCancelling}
+            onActivity={() => navigate("activity")}
+            onSendNow={sendWaitingNow}
             onWithdraw={(symbol, value, to, position) => {
               const from =
                 positions.find((p) => p.id === position) ??
@@ -9382,6 +9639,10 @@ export function PositionApp({
               )
             }
             funds={fundsBySymbol}
+            onCancelOrder={setCancelling}
+            onActivity={() => navigate("activity")}
+            onSendNow={sendWaitingNow}
+            severalAsked={severalAsked}
             several={
               groupRoute && wallet
                 ? (start, close) => {
