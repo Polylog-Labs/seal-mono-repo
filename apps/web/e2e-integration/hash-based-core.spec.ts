@@ -350,18 +350,24 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await (
       await (POOL.connect(keeper) as Contract).getFunction("commitRoot")()
     ).wait();
-    // Seven days on, the fork's head is a week past the relayer's clock, and it quotes nothing
-    // for a head from the future (a real chain never shows it one). So the relayer is offline to
-    // every page before chain time moves: the reclaim goes from Alice's own wallet, which works
-    // without any relayer, and Bob's app plans no collection of the payment. Each page checks
-    // the relayer every 30 s; its next check finds it down.
-    const info = `${environment.relayerUrl.replace(/\/$/, "")}/relay/info`;
+    // Keep Alice connected to the relayer. Only quote requests fail, so the reclaim
+    // review must switch to her wallet even though the service still advertises itself.
+    const relayUrl = environment.relayerUrl.replace(/\/$/, "");
+    await alice.page.route(relayUrl + "/relay/quote", (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Quote unavailable" }),
+      }),
+    );
     await Promise.all(
-      [alice.page, bob.page, restored].map(async (page) => {
-        await page.route(info, (route) => route.abort("connectionrefused"));
+      [bob.page, restored].map(async (page) => {
+        await page.route(relayUrl + "/relay/info", (route) =>
+          route.abort("connectionrefused"),
+        );
         await page.waitForEvent("requestfailed", {
-          predicate: (request) => request.url() === info,
-          timeout: 60_000,
+          predicate: (request) => request.url() === relayUrl + "/relay/info",
+          timeout: 60000,
         });
       }),
     );
@@ -378,6 +384,11 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
         .getByRole("button", { name: "Reclaim", exact: true })
         .first()
         .click();
+      await expect(
+        alice.page
+          .getByRole("dialog", { name: "Review reclaim" })
+          .getByText("Paid in ETH by your wallet", { exact: true }),
+      ).toBeVisible({ timeout: 60000 });
       await confirmAndFinish(
         alice.page,
         "Review reclaim",
