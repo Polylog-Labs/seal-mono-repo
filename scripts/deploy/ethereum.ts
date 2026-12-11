@@ -29,6 +29,7 @@ import {
   checkSavedDeployment,
   lockDeploymentRun,
 } from "../lib/deploy-journal.ts";
+import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import {
   ethereumLaunchPositions,
   ethereumListingBatch,
@@ -144,6 +145,12 @@ try {
     const candidate = await json("deployment-candidate.json");
     assert.equal(candidate.release.target, identity);
     assert.equal(candidate.release.planSha256, fingerprint);
+    await verifyEthereumVerifierWiring(
+      rpc,
+      head,
+      candidate.config.pool,
+      candidate.receipts.contracts,
+    );
     const pool = new Contract(
       candidate.config.pool,
       [
@@ -362,6 +369,12 @@ try {
         }),
       ),
     };
+    await verifyEthereumVerifierWiring(
+      rpc,
+      Math.max(...deployed.journal.map((entry) => entry.block)),
+      deployed.config.pool,
+      deployed.journal,
+    );
     await output("deployment-candidate.json", {
       config: deployed.config,
       receipts,
