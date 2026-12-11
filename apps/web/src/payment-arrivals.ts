@@ -45,7 +45,7 @@ export function arrivalKeys(
 }
 
 /** A received row of the history names its note: a payment, a move, a claimed link. */
-const RECEIVED_ROW = /^(arrival|move|claim):(\d+)$/;
+const RECEIVED_ROW = /^(arrival|move|claim):(\d+)(?:@\d+)?$/;
 /** Money the owner brought in itself: a move between its addresses, a link it claimed. */
 const COLLECTED_ROW = /^(move|claim):(\d+)$/;
 

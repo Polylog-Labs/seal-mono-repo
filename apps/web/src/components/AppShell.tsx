@@ -388,14 +388,6 @@ export function AppShell({
                   {t("Docs")} <ArrowUpRight size={12} aria-hidden="true" />
                 </a>
                 <a
-                  href="https://docs.sealpool.app/?page=AUDIT"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t("Security review requirements")}{" "}
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
-                <a
                   href={X_URL}
                   target="_blank"
                   rel="noopener noreferrer"

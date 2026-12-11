@@ -32,7 +32,7 @@ import {
   walletDeposit,
   watchProblems,
 } from "./fixtures/app";
-import { config, fundedWallet, rpc } from "./fixtures/environment";
+import { config, environment, fundedWallet, rpc } from "./fixtures/environment";
 
 const seal = config.sealPool as {
   pool: string;
@@ -336,11 +336,12 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
 
     // 8. Reclaim a second payment after seven days. Run after all relayed actions.
     await send(alice.page, "ETH", "0.05", bobAddress);
+    // Reclaimable, the default for a SEAL address: only it can be taken back.
     await confirmAndFinish(
       alice.page,
-      "Review transfer",
+      "Review reclaimable payment",
       "Confirm transfer",
-      /Transfer sent/,
+      /Payment sent|Transfer sent/,
     );
     await closeReceipt(alice.page);
     // A refund names a root committed seven days before. The relayer's keeper commits roots as
@@ -349,6 +350,21 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await (
       await (POOL.connect(keeper) as Contract).getFunction("commitRoot")()
     ).wait();
+    // Seven days on, the fork's head is a week past the relayer's clock, and it quotes nothing
+    // for a head from the future (a real chain never shows it one). So the relayer is offline to
+    // every page before chain time moves: the reclaim goes from Alice's own wallet, which works
+    // without any relayer, and Bob's app plans no collection of the payment. Each page checks
+    // the relayer every 30 s; its next check finds it down.
+    const info = `${environment.relayerUrl.replace(/\/$/, "")}/relay/info`;
+    await Promise.all(
+      [alice.page, bob.page, restored].map(async (page) => {
+        await page.route(info, (route) => route.abort("connectionrefused"));
+        await page.waitForEvent("requestfailed", {
+          predicate: (request) => request.url() === info,
+          timeout: 60_000,
+        });
+      }),
+    );
     const snapshot = await rpc.send("evm_snapshot", []);
     try {
       await rpc.send("evm_increaseTime", [7 * 24 * 3600 + 120]);

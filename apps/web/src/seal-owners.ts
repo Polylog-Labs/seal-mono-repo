@@ -12,7 +12,53 @@ import { arrivalKeys, type ArrivedPayment } from "./payment-arrivals";
 import type { OwnerBalances } from "./address-wallets";
 import type { SealAccountWallet } from "./seal-account";
 import { formatSwapAmount } from "./swap-amount";
-import type { Session } from "./types";
+import type { Activity, Session } from "./types";
+import { saveVault } from "./storage";
+
+/** A payment that arrived by itself, as the account's history keeps it. */
+export interface ArrivedNote {
+  /** `arrivalKeys`'s: its commitment, or `commitment@leaf` for a second equal payment. */
+  key: string;
+  symbol: TokenSymbol;
+  amount: string;
+}
+
+/**
+ * Record, once, each payment that arrived by itself (a direct payment: final on arrival) in the
+ * account's history, so Activity shows it as received, and keeps showing it after it is spent.
+ * A note a move, a claimed link or a collection already names has its own row. Returns whether
+ * anything was added (the account file then needs saving).
+ */
+export function recordArrivals(
+  vault: Pick<Session["vault"], "activity">,
+  arrived: readonly ArrivedNote[],
+  now = Date.now(),
+): boolean {
+  let added = false;
+  for (const n of arrived) {
+    const id = `arrival:${n.key}`;
+    const commitment = n.key.split("@")[0];
+    const named = [
+      id,
+      `move:${commitment}`,
+      `claim:${commitment}`,
+      `collect:${commitment}`,
+    ];
+    if (vault.activity.some((item) => named.includes(item.id))) continue;
+    const entry: Activity = {
+      id,
+      kind: "receive",
+      token: n.symbol,
+      amount: n.amount,
+      timestamp: now,
+      txHash: "",
+      address: 0,
+    };
+    vault.activity.unshift(entry);
+    added = true;
+  }
+  return added;
+}
 
 export interface OwnerView {
   index: number;
@@ -72,22 +118,31 @@ export function useSealOwners({
         index: n.index,
       })),
     );
+    /** Direct payments, every sync's, the first included: the history keeps each once. */
+    const direct: ArrivedNote[] = [];
     for (const [i, n] of notes.entries()) {
       const key = keys[i];
+      const position = positions.find((p) => BigInt(p.id) === n.note.asset);
+      const amount =
+        position &&
+        `${formatSwapAmount(n.note.value, position.decimals + (position.mode === "aave" ? 6 : 0))} ${position.symbol}`;
+      if (position && amount && n.kind !== 2)
+        direct.push({ key, symbol: position.symbol as TokenSymbol, amount });
       if (known.has(key)) continue;
       known.add(key);
       if (first) continue;
-      const position = positions.find((p) => BigInt(p.id) === n.note.asset);
-      if (!position) continue;
+      if (!position || !amount) continue;
       arrived.push({
         commitment: key,
         symbol: position.symbol as TokenSymbol,
-        amount: `${formatSwapAmount(n.note.value, position.decimals + (position.mode === "aave" ? 6 : 0))} ${position.symbol}`,
+        amount,
         refundable: n.kind === 2,
         address: 0,
       });
     }
     if (arrived.length) onPaymentsReceived?.(arrived);
+    if (session && !session.locked && recordArrivals(session.vault, direct))
+      void saveVault(session).catch(() => {});
     setRound((n) => n + 1);
   }, [wallet, syncedAt]);
   const refuse = useCallback(async (..._args: unknown[]): Promise<never> => {

@@ -6443,7 +6443,13 @@ export function PositionApp({
               if (free.length < 2) break;
               if (step) proofControl.current?.control.beginProof();
               if (relayed && free.length === 2) {
-                const relay = await guarded("transfer");
+                // The split's amount is fixed here, so its quote must already price the root
+                // commit: a consolidation step's output is newer than every committed root.
+                const leaves = free.map((n) => n.proof.leaf);
+                const relay = await guarded(
+                  "transfer",
+                  wallet.commitsRoot(feePosition, 0n, leaves),
+                );
                 const fee = relay?.fee?.shares;
                 if (!relay || fee === undefined)
                   throw new Error(
@@ -6458,7 +6464,7 @@ export function PositionApp({
                   undefined,
                   feePosition,
                   total - fee,
-                  free.map((n) => n.proof.leaf),
+                  leaves,
                   relay,
                 );
               } else {

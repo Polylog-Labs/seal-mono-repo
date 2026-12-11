@@ -146,7 +146,7 @@ export interface OwnRecords {
   credits: readonly string[];
 }
 
-const ID_COMMITMENT = /^(move|claim|collect|arrival|link):(\d+)$/;
+const ID_COMMITMENT = /^(move|claim|collect|arrival|link):(\d+)(?:@\d+)?$/;
 /** The note a row's id names: `move:`, `claim:`, `collect:` (a received payment collected on its
  * own) or `arrival:` (received) or `link:` (a sent link's payment), and its commitment. */
 const idNote = (id: string) => {
