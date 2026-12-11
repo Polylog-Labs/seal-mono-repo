@@ -26,6 +26,9 @@ import {
 } from "./fixtures/batch";
 import { config, environment, rpc } from "./fixtures/environment";
 
+// These browser contexts create recovery words. The public evidence consists of chain receipts.
+test.use({ trace: "off", screenshot: "off" });
+
 const poolAbiReader = new Interface(poolAbi);
 
 test("the built Ethereum wallet deposits, pays another holder and withdraws through its initialized relayer", async ({
