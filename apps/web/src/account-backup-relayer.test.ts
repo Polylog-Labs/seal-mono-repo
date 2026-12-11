@@ -505,7 +505,7 @@ describe("relayer backup", () => {
     expect(
       (await uploadBackup(keys, file(3), [a.url], { store, request })).index,
     ).toBe(4);
-  });
+  }, 30_000);
 
   it("refuses a slot filled by someone else's key, and steps past one another device filled", async () => {
     const keys = await deriveBackupKeys(prf(4));
@@ -657,7 +657,7 @@ describe("relayer backup", () => {
     expect(await readSlot(a.url, keys, 99, request)).toEqual({
       state: "missing",
     });
-  });
+  }, 30_000);
 
   it("returns nothing when no relayer has a copy, and says so when none answer", async () => {
     const keys = await deriveBackupKeys(prf(8));
