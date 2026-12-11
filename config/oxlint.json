@@ -1,0 +1,12 @@
+{
+  "ignorePatterns": ["**/*.{js,jsx,mjs,cjs}"],
+  "categories": { "correctness": "off" },
+  "rules": {
+    "no-debugger": "error",
+    "no-duplicate-case": "error",
+    "no-unreachable": "error",
+    "no-unsafe-finally": "error",
+    "valid-typeof": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error"
+  }
+}

@@ -1,0 +1,379 @@
+@import "../shared/action-card.css";
+@import "../web/src/components/token-select.css";
+
+:root {
+  --action-border: var(--line);
+  --action-track: var(--surface);
+  --action-selected: var(--pale);
+  --action-hover: color-mix(in srgb, var(--blue) 12%, var(--panel));
+  --action-surface: var(--panel);
+  --action-text: var(--ink);
+  --action-muted: var(--muted);
+}
+.hero-account {
+  --card-edge-gradient: conic-gradient(
+    from var(--card-edge-angle, 315deg),
+    var(--highlight),
+    var(--edge) 28deg,
+    var(--line) 72deg 135deg,
+    var(--edge) 164deg,
+    var(--highlight) 180deg,
+    var(--edge) 208deg,
+    var(--line) 252deg 315deg,
+    var(--edge) 344deg,
+    var(--highlight)
+  );
+  position: relative;
+  width: 100%;
+  max-width: 490px;
+  justify-self: end;
+  z-index: 2;
+  min-width: 0;
+  align-self: start;
+}
+.hero-account::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 22px;
+  background: var(--card-edge-gradient);
+  filter: blur(12px);
+  opacity: 0.18;
+  pointer-events: none;
+}
+.hero {
+  align-items: start;
+}
+@media (min-width: 701px) {
+  .hero-copy {
+    padding-top: 0;
+  }
+}
+@media (min-width: 801px) {
+  .hero-account {
+    margin-top: var(--hero-card-offset);
+    max-height: calc(
+      100svh - var(--landing-header-height) - var(--hero-top-space) -
+        var(--hero-card-offset) - 8px
+    );
+  }
+  .landing-action-card {
+    max-height: inherit;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
+}
+/* Keep the decorative canvas allocation independent of a growing form. */
+.hero-flow {
+  height: max(1100px, 100vh);
+}
+.landing-action-card {
+  position: relative;
+  padding: 28px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    var(--card-edge-gradient) border-box;
+  box-shadow:
+    inset 0 1px 0 #ffffff08,
+    var(--edge-shadow);
+  text-align: left;
+}
+.landing-action-card .action-tabs {
+  padding: 4px;
+  border-color: var(--line);
+  box-shadow: inset 0 1px 4px #00000008;
+}
+.landing-action-card .action-tabs button,
+.landing-action-card .action-tabs button:hover:not(:disabled) {
+  min-height: 38px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--action-muted);
+  transition:
+    background-color 160ms,
+    box-shadow 160ms,
+    color 160ms;
+}
+.landing-action-card .action-tabs button[aria-selected="true"],
+.landing-action-card
+  .action-tabs
+  button[aria-selected="true"]:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--button-top), var(--button));
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 #ffffff40,
+    0 0 0 1px #6ba6ff40,
+    0 2px 8px #2059e824;
+}
+.landing-action-card .action-card-content {
+  padding-top: 28px;
+}
+.landing-action-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.landing-action-heading h2 {
+  font-size: 25px;
+  letter-spacing: -0.025em;
+  margin: 0 0 6px;
+  color: var(--action-text);
+}
+.landing-action-heading p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  color: var(--action-muted);
+}
+.landing-action-heading img {
+  width: 60px;
+  height: 60px;
+  object-fit: contain;
+}
+.landing-amount-card {
+  padding: 18px;
+  border: 1px solid var(--action-border);
+  border-radius: 12px;
+  background: var(--action-track);
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.landing-amount-card:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.landing-amount-compact:focus-within {
+  box-shadow: none;
+}
+.landing-amount-row input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
+.landing-action-card .swap-token-select {
+  box-shadow: inset 0 1px 0 #ffffff08;
+  font-size: 14px;
+}
+.landing-action-card .swap-token-select:hover {
+  border-color: var(--edge);
+  background: var(--action-hover);
+}
+.landing-amount-label,
+.landing-amount-row,
+.landing-action-destination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.landing-amount-label {
+  font-size: 13px;
+  color: var(--action-muted);
+  margin-bottom: 16px;
+}
+.landing-amount-row input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--action-text);
+}
+.landing-estimate {
+  min-width: 0;
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--action-text);
+}
+.landing-fixed-asset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--action-text);
+  font-size: 16px;
+}
+.landing-fixed-asset .token-badge,
+.landing-fixed-asset img {
+  width: 24px;
+  height: 24px;
+}
+.landing-fixed-asset .token-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.landing-swap-divider {
+  height: 12px;
+  display: flex;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+.landing-swap-divider button {
+  position: absolute;
+  top: -11px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--action-surface);
+  border-radius: 10px;
+  background: var(--action-selected);
+  color: var(--action-muted);
+  cursor: pointer;
+}
+.landing-price-note {
+  margin: 12px 0 16px;
+  color: var(--action-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  min-height: 17px;
+}
+.landing-action-destination + .landing-price-note {
+  margin-top: -8px;
+}
+.landing-recipient {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+.landing-recipient label {
+  color: var(--action-muted);
+  font-size: 13px;
+}
+.landing-recipient textarea {
+  resize: vertical;
+  width: 100%;
+  min-height: 72px;
+  max-height: 160px;
+  padding: 12px;
+  background: var(--action-track);
+  color: var(--action-text);
+  border: 1px solid var(--action-border);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.landing-recipient p {
+  margin: 0;
+  color: var(--action-muted);
+  font-size: 11px;
+}
+.landing-recipient textarea:focus-visible {
+  outline: none;
+  border-color: #6aaaff;
+  box-shadow: inset 0 0 0 1px #6aaaff;
+}
+.landing-swap-divider button:focus-visible {
+  outline: 2px solid #6aaaff;
+  outline-offset: 2px;
+}
+.landing-action-error {
+  color: #c2445b;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+:root[data-theme="dark"] .landing-action-error {
+  color: #ff91a3;
+}
+.landing-amount-row input:focus-visible {
+  box-shadow: 0 2px 0 #6aaaff;
+}
+.landing-amount-row input[data-long="true"] {
+  font-size: clamp(22px, 2.1vw, 30px);
+}
+.landing-action-destination {
+  padding: 22px 2px;
+  font-size: 13px;
+  color: var(--action-muted);
+}
+.landing-action-destination strong {
+  color: var(--action-text);
+  font-weight: 550;
+  text-align: right;
+}
+.landing-action-card .landing-action-cta {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  min-height: 54px;
+  border-radius: 10px;
+}
+.landing-action-note {
+  text-align: center;
+  font-size: 12px;
+  color: var(--action-muted);
+  margin: 14px 0 0;
+}
+@media (max-width: 1000px) {
+  .hero-account {
+    max-width: 450px;
+  }
+  .landing-action-card {
+    padding: 20px;
+  }
+}
+@media (max-width: 700px) {
+  .hero-account {
+    justify-self: center;
+    margin: 28px auto 0;
+    max-width: 450px;
+  }
+  .landing-action-card {
+    padding: 16px;
+  }
+  .landing-action-heading h2 {
+    font-size: 20px;
+  }
+  .landing-amount-card {
+    padding: 16px;
+  }
+}
+
+.landing-amount-card.landing-amount-compact {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.landing-amount-compact .landing-amount-label {
+  min-height: 27px;
+  margin-bottom: 4px;
+  gap: 6px;
+}
+.landing-amount-compact .landing-fixed-asset {
+  font-size: 11px;
+  gap: 4px;
+}
+.landing-amount-compact .landing-fixed-asset .token-badge,
+.landing-amount-compact .landing-fixed-asset img {
+  width: 16px;
+  height: 16px;
+}
+.landing-amount-compact .landing-amount-row input {
+  font-size: 28px;
+  min-height: 44px;
+}
+@media (max-width: 480px) {
+  .landing-action-card .action-tabs button {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+}

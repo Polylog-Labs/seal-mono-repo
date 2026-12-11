@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/intents/cancel",
+    "body": {
+      "id": "0x07983af07e642c0eb4d87f90d98ee069f982132912aa5b690957ca6da734a2b2"
+    }
+  },
+  "status": 409,
+  "body": {
+    "error": "intent_open",
+    "reason": "spend_a_note"
+  }
+}

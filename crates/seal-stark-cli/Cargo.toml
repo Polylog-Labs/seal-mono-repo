@@ -1,0 +1,27 @@
+[package]
+name = "seal-stark-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The `seal-stark` command: notes, deposits, transact and consolidate proofs, recovery, the batch path, the Solidity generators and fixtures"
+
+[[bin]]
+name = "seal-stark"
+path = "src/main.rs"
+
+[dependencies]
+seal-core = { path = "../seal-core" }
+seal-client = { path = "../seal-client" }
+seal-agg = { path = "../seal-agg" }
+anyhow.workspace = true
+p3-field.workspace = true
+rand.workspace = true
+rayon = "1"
+postcard.workspace = true
+serde.workspace = true
+sha3.workspace = true
+# The process allocator (src/scratch.rs): mimalloc, and file-backed mappings for large
+# allocations of the batch prover.
+mimalloc = { version = "=0.1.52", default-features = false, features = ["extended"] }
+libc = "0.2"

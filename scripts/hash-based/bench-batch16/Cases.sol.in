@@ -1,0 +1,38 @@
+    function test_transfers() public { measure(0); }
+    function test_withdraw_shared() public { measure(1); }
+    function test_withdraw_distinct() public { measure(2); }
+    function test_mixed_shared() public { measure(3); }
+    function test_mixed_distinct() public { measure(4); }
+
+    function measure(uint256 mix) internal {
+        uint256[608] memory v;
+        SealPool.BatchSlot[8] memory m;
+        for (uint256 i; i < COUNT; ++i) {
+            bool transfer = mix == 0 || (mix >= 3 && i % 2 == 0);
+            bool shared = mix == 1 || mix == 3;
+            address to = transfer ? address(0) : address(uint160(0xe4b00 + i));
+            address rel = transfer ? address(0) : address(uint160(0xf4b00 + (shared ? 0 : i)));
+            slot(v, m, i, spec(0, transfer ? 0 : E/100, to, rel, transfer ? 0 : E/1000, 0));
+        }
+        bytes memory cd = abi.encodeCall(SealPoolBatchHarness.settle, (WIRE_VALUES, m));
+        uint256 startGas = gasleft();
+        (bool ok, bytes memory ret) = address(h).call(cd);
+        uint256 execution = startGas - gasleft();
+        require(ok);
+        (uint256 settled,, uint256 inserts, bytes32 digest_) =
+            abi.decode(ret, (uint256, uint256, uint256, bytes32));
+        require(settled == COUNT);
+        require(digest_ == keccak256(montgomery(v)));
+        uint256 dataGas;
+        for (uint256 k; k < cd.length; ++k) dataGas += cd[k] == 0 ? 4 : 16;
+        console.log("pool execution, insert execution, slot calldata", execution, inserts, dataGas);
+    }
+
+    function montgomery(uint256[608] memory v) internal pure returns (bytes memory result) {
+        result = new bytes(4 * v.length);
+        for (uint256 i; i < v.length; ++i) {
+            uint256 m = mulmod(v[i], 33554430, 2130706433);
+            for (uint256 j; j < 4; ++j) result[4*i+j] = bytes1(uint8(m >> (8*j)));
+        }
+    }
+}

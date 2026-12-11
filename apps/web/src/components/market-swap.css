@@ -1,0 +1,59 @@
+/* A market swap after Submit: its steps, the fill's transaction, and how it ended. */
+.market-swap-status {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.market-swap-status .review-steps {
+  margin: 0;
+}
+.market-swap-status .seal-progress-track {
+  margin-block: 12px 10px;
+}
+.market-swap-status[data-failed] .proof-swimmer {
+  animation: none;
+}
+/* The countdowns tick in place: digits keep their width so the line doesn't jitter. */
+.market-swap-status .review-step-text small {
+  font-variant-numeric: tabular-nums;
+}
+.market-swap-transaction {
+  margin: 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.market-swap-outcome {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+.market-swap-outcome strong {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.market-swap-outcome p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.market-swap-note {
+  margin: 0 14px;
+}
+.market-swap-status .proof-thread-note {
+  margin: 0 14px 10px;
+}
+.market-swap-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+/* A review's note keeps its line breaks: a swap's says where the funds wait, then, on a line of
+   its own, who the trade looks like it came from. */
+.funds-review .action-fields > .fine-print {
+  white-space: pre-line;
+}

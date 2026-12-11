@@ -1,0 +1,15 @@
+//! seal batch path (docs/SPEC.md §A): client proofs under the salted-ZK D5 Poseidon1 inner
+//! config, and their trusted aggregation into one keccak root proof whose statement is the
+//! ordered public values of the 16 slots.
+
+// Field arithmetic over parallel arrays reads clearer with explicit indices.
+#![allow(clippy::needless_range_loop)]
+
+pub mod batch;
+pub mod cfg;
+pub mod child;
+pub mod evm;
+pub mod layer;
+mod memory;
+pub mod recair;
+pub mod shape;

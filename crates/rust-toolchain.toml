@@ -1,0 +1,8 @@
+[toolchain]
+# Pinned nightly (rustc 1.96.0-nightly d9563937f 2026-03-03). The threaded browser prover needs
+# nightly for `-Z build-std` (scripts/hash-based/wasm.sh); the crates also build on the repository's
+# stable 1.94.1 (docs/hash-based/MIGRATION.md §10.7). The just recipes run cargo from crates/, so
+# this file applies.
+channel = "nightly-2026-03-04"
+components = ["clippy", "rustfmt", "rust-src"] # rust-src: build-std for the threaded WASM build
+targets = ["wasm32-unknown-unknown"] # the browser prover (crates/seal-wasm)

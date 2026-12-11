@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/quote",
+    "body": {
+      "operation": "deposit",
+      "feePosition": "0x0000000000000000000000005ea1000000000000000000000000000000000101"
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "unsupported_format",
+    "message": "This request format is unsupported. Update the app and try again."
+  }
+}

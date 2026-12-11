@@ -1,0 +1,449 @@
+.funds-review {
+  display: grid;
+  gap: 22px;
+}
+.review-amount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 20px 0;
+}
+.review-amount > strong {
+  font-size: 36px;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+.review-amount-caption {
+  flex-basis: 100%;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+}
+.review-amount-caption strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.funds-review .action-fields dl {
+  margin: 0;
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.funds-review .action-fields dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 13px 0;
+  font-size: 13px;
+}
+.funds-review .action-fields dt {
+  color: var(--muted);
+}
+.funds-review .action-fields dd {
+  text-align: right;
+  margin: 0;
+  line-height: 1.6;
+}
+.funds-review
+  .action-fields
+  dl
+  > div:has(.review-payment-address, .review-recipient-name) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.funds-review
+  .action-fields
+  dd:has(.review-payment-address, .review-recipient-name) {
+  min-width: 0;
+  text-align: left;
+}
+.review-payment-address {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.review-recipient-name {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+@media (max-width: 760px) {
+  .review-amount > strong {
+    font-size: 32px;
+  }
+}
+
+.funds-modal .action-fields {
+  display: grid;
+  gap: 16px;
+}
+.funds-modal .transaction-asset-picker,
+.funds-modal .form-label,
+.funds-modal .available-line {
+  margin: 0;
+}
+.funds-modal .action-review > .submission-choice {
+  margin-bottom: 16px;
+}
+.funds-amount-field {
+  display: grid;
+  gap: 8px;
+}
+
+/* A swap, limit order or private quote is submitted from the ticket's own button while the review
+   sits beside the ticket (the swap page's dock, on a wide screen). Where the review takes the
+   ticket's place, in the shell's dock, the review carries that button itself. */
+.swap-page-dock .action-feedback > .review-ticket-submit {
+  display: none;
+}
+/* With nothing else to show (the review closes from its ✕), the row takes no room at all. */
+.swap-page-dock .action-feedback:not(:has(> :not(.review-ticket-submit))) {
+  display: none;
+}
+
+/* A trade: what is sold over what it must bring, then the price. */
+.review-kicker {
+  flex-basis: 100%;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.review-trade {
+  display: grid;
+  justify-items: stretch;
+  gap: 6px;
+  padding: 6px 0 4px;
+}
+.review-trade .review-kicker {
+  margin-bottom: 4px;
+}
+.review-trade-leg {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+.review-trade-leg > span {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* The amount takes what the label leaves, and never runs past the card: long amounts step down
+   a size, move under the label when they still don't fit beside it, and only then wrap. */
+.review-trade-leg {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.review-trade-leg > div {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.review-trade-leg > div > .token-badge {
+  flex: none;
+}
+.review-trade-leg strong {
+  min-width: 0;
+  font-size: 22px;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: break-word;
+}
+.review-trade-leg strong.is-long {
+  font-size: 18px;
+  letter-spacing: -0.2px;
+}
+.review-trade-leg strong.is-longest {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.review-amount > strong {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.funds-review .review-amount > strong.is-long {
+  font-size: 28px;
+  letter-spacing: -0.6px;
+}
+.funds-review .review-amount > strong.is-longest {
+  font-size: 22px;
+  letter-spacing: -0.3px;
+}
+.review-trade-arrow {
+  justify-self: center;
+  margin: -12px 0;
+  position: relative;
+  z-index: 1;
+  box-sizing: content-box;
+  padding: 5px;
+  border: 3px solid var(--surface);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.review-trade .review-amount-caption {
+  margin: 6px 0 0;
+}
+
+/* Deposit: the default, earning destination, with Idle behind Advanced. */
+.deposit-earning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--green, #34d399) 30%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green, #34d399) 7%, var(--surface));
+}
+.deposit-earning > svg {
+  flex: none;
+  color: var(--green, #34d399);
+}
+.deposit-earning > span {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.deposit-earning strong {
+  font-size: 13px;
+}
+.deposit-earning small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.deposit-earning .text-button {
+  flex: none;
+  font-size: 12.5px;
+}
+
+/* "This needs 2 private proofs ⓘ": said quietly under the terms. */
+.review-proof-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* Ways to run one action: split first (the default) or hold the note whole. */
+.review-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.review-choice legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.review-choice-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.review-choice-option:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.review-choice-option input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--blue);
+}
+.review-choice-option span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.review-choice-option strong {
+  font-size: 13.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.review-choice-option small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.review-note-tip {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-left: 6px;
+  color: var(--muted);
+  cursor: help;
+}
+.review-note-tip:hover,
+.review-note-tip:focus-visible {
+  color: var(--text);
+}
+
+/* WETH withdrawals: optionally unwrap to ETH in the receiving wallet. */
+.withdraw-unwrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.withdraw-unwrap input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--blue);
+}
+.withdraw-unwrap span {
+  display: grid;
+  gap: 2px;
+}
+.withdraw-unwrap strong {
+  font-size: 13px;
+}
+.withdraw-unwrap small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.withdraw-unwrap.is-unavailable {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Review terms: even padding, a header level with the rows, and the network
+   as a visible pill so its inset reads as intended. */
+.funds-review .relay-quote {
+  padding: 16px 18px 14px;
+}
+.funds-review .relay-quote-heading {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.funds-review .relay-quote-heading .tag {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.funds-review .relay-quote dl {
+  gap: 10px;
+}
+/* Terms read as short label and value rows: the label keeps its line, the value takes the rest. */
+.funds-review .swap-summary .swap-detail {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+.funds-review .swap-summary .swap-detail dt {
+  white-space: nowrap;
+}
+.funds-review .swap-summary .swap-detail dd[title] {
+  cursor: help;
+}
+/* What lands after every fee, under the trade's arithmetic: in bold, label and value alike. */
+.funds-review .swap-summary .swap-detail-primary dt,
+.funds-review .swap-summary .swap-detail-primary dd {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.recipient-checks {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.recipient-checks .account-warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  border: 1px solid var(--danger-border, #fda29b);
+  background: var(--danger-surface, #fef3f2);
+  color: var(--danger-text, #7a271a);
+}
+.recipient-checks .recipient-caution {
+  border-color: var(--warning-border, #fec84b);
+  background: var(--warning-surface, #fffaeb);
+  color: var(--warning-text, #7a2e0e);
+}
+.recipient-acknowledge {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+
+/* A review shown before all its values are in: each value still read is a placeholder bar in its
+   row, read out as "Updating…", and the confirm button waits, saying for what. */
+.review-pending {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.review-pending-value {
+  width: 76px;
+  height: 14px;
+}
+.review-pending-value.is-wide {
+  width: min(160px, 50vw);
+  height: 0.8em;
+}
+.review-pending-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.review-pending-button {
+  gap: 8px;
+}
+.review-pending-button .spin {
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-pending-button .spin {
+    animation: none;
+  }
+}
+.review-failure {
+  margin: 0;
+  color: var(--danger-text, #b42318);
+}
+/* Preparing stopped: the values it was reading stay empty, still. */
+.funds-review:has(.review-failure) .review-pending-value::after {
+  animation: none;
+}

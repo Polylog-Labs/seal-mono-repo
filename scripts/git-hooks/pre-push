@@ -1,0 +1,181 @@
+#!/bin/sh
+# A push to main builds each SEAL site whose files changed, on this machine, and deploys it with
+# `vercel deploy --prebuilt --prod`. Vercel itself never builds on push (git.deploymentEnabled is
+# false in each site's vercel.json), so pushes cost no Vercel build minutes.
+#
+# The build uses the commit being pushed, checked out in a clean worktree kept in
+# .git/seal-deploy/tree, never this working tree. A failed build or deploy stops the push.
+#
+#   SEAL_SKIP_DEPLOY=1 git push   push without deploying (the sites keep their last deployment)
+#   SEAL_DEPLOY_DRY=1 git push    build, but neither deploy nor push
+#
+# Install once per clone: just hooks
+set -euf
+# Git may export these to hooks; the clean worktree must use its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+
+[ "${SEAL_SKIP_DEPLOY:-}" = 1 ] && exit 0
+zero=0000000000000000000000000000000000000000
+target=""
+base=""
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = refs/heads/main ] && [ "$local_sha" != "$zero" ] || continue
+  target=$local_sha
+  base=$remote_sha
+done
+[ -n "$target" ] || exit 0
+
+say() { printf 'deploy: %s\n' "$*" >&2; }
+
+org=team_OIPukApvp0i8USDaTukv0d37
+# Vercel project, project ID, build root, site name understood by the component planner.
+sites='seal-ui prj_GMH0aEacwnYfKjjoRQEBiDmI5nDw apps/web web
+seal-landing prj_oiKgITo97EMwuM859y1aEk1KocxD apps/landing landing
+seal-docs-ui prj_ishLnWAgRveT0qvMGl4C9U7rTsnt docs docs'
+
+state="$(cd "$(git rev-parse --git-common-dir)" && pwd)/seal-deploy"
+tree="$state/tree"
+mkdir -p "$state"
+if ! mkdir -m 700 "$state/lock" 2>/dev/null; then
+  say "another deploy is running ($state/lock). Wait for it, or remove the lock if none is."
+  exit 1
+fi
+# Keep each prebuilt output with its own project metadata until all builds succeed.
+batch="$state/lock"
+trap 'rm -rf "$batch"' EXIT
+trap 'exit 1' INT TERM
+
+# Vercel builds these sites on Node.js 24, their project setting; `vercel build` insists on it.
+node_major=24
+if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "$node_major" ]; then
+  set +f
+  node_bin=$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v"$node_major".*/bin 2>/dev/null | sort -V | tail -1)
+  set -f
+  [ -n "$node_bin" ] || {
+    say "Node.js $node_major is missing: nvm install $node_major"
+    exit 1
+  }
+  PATH="$node_bin:$PATH"
+fi
+
+# Select from the exact pushed commit, even when a different branch is checked out.
+planner="$state/affected.mts"
+has_planner=0
+if git cat-file -e "$target:scripts/ci/affected.ts" 2>/dev/null; then
+  git show "$target:scripts/ci/affected.ts" > "$planner"
+  has_planner=1
+fi
+# Each site has its own last successful deployment. Older targets without a planner build all sites.
+pending=""
+while read -r name id root site; do
+  from=$(cat "$state/$name.sha" 2>/dev/null || true)
+  git cat-file -e "$from^{commit}" 2>/dev/null || from=$base
+  if [ "$has_planner" = 1 ] && [ "$from" != "$zero" ] && git cat-file -e "$from^{commit}" 2>/dev/null; then
+    decision=$(node --experimental-strip-types "$planner" --base "$from" --head "$target" --site "$site")
+    case "$decision" in
+      skip) continue ;;
+      build) ;;
+      *) say "invalid build decision for $name"; exit 1 ;;
+    esac
+  fi
+  pending="$pending$name $id $root
+"
+done <<EOF
+$sites
+EOF
+if [ -z "$pending" ]; then
+  say "no site changed; nothing to deploy"
+  exit 0
+fi
+
+say "building $(printf '%s' "$pending" | cut -d' ' -f1 | tr '\n' ' ')at $(git rev-parse --short "$target")"
+# Rollbacks build the target commit with the workspace layout recorded in that commit.
+lock_path=config/npm/package-lock.json
+git cat-file -e "$target:$lock_path" 2>/dev/null || lock_path=package-lock.json
+workspace=$(dirname "$lock_path")
+lock="$lock_path $(git rev-parse "$target:$lock_path") node$node_major"
+cached=$(cat "$state/lockfile" 2>/dev/null || true)
+if [ -e "$tree/.git" ]; then
+  git -C "$tree" checkout -q --detach --force "$target"
+  if [ "$cached" = "$lock" ]; then
+    git -C "$tree" clean -qffdx -e node_modules
+  else
+    git -C "$tree" clean -qffdx
+  fi
+else
+  rm -rf "$tree"
+  git worktree add -q --detach "$tree" "$target"
+fi
+cd "$tree"
+trap 'rm -rf "$batch" "$tree/.vercel"' EXIT
+command -v vercel >/dev/null 2>&1 || {
+  say "the Vercel CLI is missing: npm i -g vercel (on Node.js $node_major). Or push with SEAL_SKIP_DEPLOY=1."
+  exit 1
+}
+if [ ! -d "$workspace/node_modules" ] || [ "$cached" != "$lock" ]; then
+  say "npm ci (lockfile or Node.js changed)"
+  npm --prefix "$workspace" ci --no-audit --no-fund >"$state/install.log" 2>&1 || {
+    tail -30 "$state/install.log" >&2
+    exit 1
+  }
+  echo "$lock" >"$state/lockfile"
+else
+  # npm ci runs it too: workspace links and proof workers, both git-ignored.
+  npm --prefix "$workspace" run --silent postinstall >"$state/install.log" 2>&1 || {
+    tail -30 "$state/install.log" >&2
+    exit 1
+  }
+fi
+
+# How complete each language is. A report only: languages never stop a push.
+if [ -f scripts/i18n/report.ts ]; then
+  node --experimental-strip-types scripts/i18n/report.ts --summary 2>/dev/null | sed 's/^/deploy: languages: /' >&2 || true
+fi
+
+# The Vercel CLI redacts secret values. Let the build treat those entries as unset.
+scrub_env() {
+  env_file=.vercel/.env.production.local
+  grep -v '\[SENSITIVE\]' "$env_file" >"$env_file.tmp" || true
+  mv "$env_file.tmp" "$env_file"
+}
+
+printf '%s' "$pending" | while read -r name id root; do
+  log="$state/$name.log"
+  say "$name: building (log: $log)"
+  # Static and function builders share the locked install prepared above.
+  node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));c.installCommand="";fs.writeFileSync(process.argv[2],JSON.stringify(c))' \
+    "$root/vercel.json" "$state/$name.vercel.json" || exit 1
+  export VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id"
+  {
+    vercel pull --yes --environment=production &&
+      scrub_env &&
+      VERCEL_INSTALL_COMPLETED=1 VERCEL_ENV=production vercel build --prod --yes --local-config "$state/$name.vercel.json"
+  } >"$log" 2>&1 || {
+    tail -40 "$log" >&2
+    say "$name: build failed; nothing was deployed or pushed"
+    exit 1
+  }
+  test -f .vercel/output/config.json || { say "$name: missing prebuilt output"; exit 1; }
+  mv .vercel "$batch/$name" || exit 1
+  say "$name: built"
+done || exit 1
+
+if [ "${SEAL_DEPLOY_DRY:-}" = 1 ]; then
+  say "dry run: built only; the push is stopped"
+  exit 1
+fi
+
+# Promote each exact prebuilt output. Persist its SHA only after a successful deployment.
+printf '%s' "$pending" | while read -r name id root; do
+  log="$state/$name.log"
+  export VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id"
+  mv "$batch/$name" .vercel || exit 1
+  vercel deploy --prebuilt --prod --yes >>"$log" 2>&1 || {
+    tail -20 "$log" >&2
+    say "$name: deploy failed; the push is stopped"
+    exit 1
+  }
+  echo "$target" >"$state/$name.sha" || exit 1
+  mv .vercel "$batch/$name" || exit 1
+  say "$name: live ($(grep -Eo 'https://[^ ]+\.vercel\.app' "$log" | tail -1))"
+done || exit 1

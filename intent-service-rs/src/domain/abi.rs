@@ -1,0 +1,32 @@
+//! The hash-based pool's contracts, from the ABIs forge writes (`just export-abis`).
+
+alloy::sol!(
+    #[sol(all_derives)]
+    SealPool,
+    "../seal-pool/packages/sdk/src/abi/SealPool.json"
+);
+alloy::sol!(
+    #[sol(all_derives)]
+    DepositAdapter,
+    "../seal-pool/packages/sdk/src/abi/DepositAdapter.json"
+);
+alloy::sol!(
+    #[sol(all_derives)]
+    ConvertAdapter,
+    "../seal-pool/packages/sdk/src/abi/ConvertAdapter.json"
+);
+alloy::sol!(
+    #[sol(all_derives)]
+    SealDepositAddressFactory,
+    "../seal-pool/packages/sdk/src/abi/SealDepositAddressFactory.json"
+);
+alloy::sol!(
+    #[sol(all_derives)]
+    SealDepositAddress,
+    "../seal-pool/packages/sdk/src/abi/SealDepositAddress.json"
+);
+alloy::sol!(
+    #[sol(all_derives)]
+    RfqAdapter,
+    "../seal-pool/packages/sdk/src/abi/RfqAdapter.json"
+);

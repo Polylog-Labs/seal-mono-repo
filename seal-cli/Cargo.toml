@@ -1,0 +1,56 @@
+[package]
+name = "seal-cli"
+version = "0.1.0"
+edition = "2024"
+# Built with `cargo +1.94.1` (the justfile and the relayer's launcher). The hash-based crates it
+# links build on this stable toolchain too; only their
+# threaded WASM build needs crates/rust-toolchain.toml's nightly, which does not apply here.
+rust-version = "1.94.1"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "seal"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10"
+alloy = { version = "=2.5.0", default-features = false, features = ["std", "consensus", "eips", "sol-types", "signer-local", "serde", "secp256k1"] }
+alloy-network = "=2.6.1"
+alloy-sol-types = { version = "=1.7.3", features = ["more-tuple-impls"] }
+anyhow = "1"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+clap = { version = "4.6", features = ["derive", "env"] }
+fs2 = "0.4"
+hex = "0.4"
+hkdf = "0.12"
+# X-Wing (src/xwing.rs) is pinned exactly: its low-order handling is undecided in the draft.
+ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
+# Plonky3's `parallel`: the native prover runs on every core (docs/hash-based/SPEC.md §7.5).
+p3-maybe-rayon = { version = "=0.9.0-rc.2", features = ["parallel"] }
+p3-field = "=0.9.0-rc.2"
+rand = { version = "0.10.1", default-features = false, features = ["std_rng", "sys_rng"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The hash-based stack (crates/, docs/hash-based/SPEC.md): keys from the words, notes,
+# nullifiers, the rebuild from the logs (seal-core), witnesses, proving and calldata
+# (seal-client), and the native verifier checked before every submission.
+seal-client = { path = "../crates/seal-client" }
+seal-core = { path = "../crates/seal-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The prover is slow unoptimised: tests and debug builds prove at release speed.
+[profile.dev.package."*"]
+opt-level = 3

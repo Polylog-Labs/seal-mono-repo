@@ -1,0 +1,1179 @@
+{
+  "about": "Vectors of the SDK helpers of seal-wasm and seal_core (docs/SPEC.md §1.2-§1.7, §4.13). Written by `seal-stark gen-sdk-vectors` (`make gen`); checked by seal-client's sdk tests, seal-core's tests/hash.rs, the WASM test under Node and clients/memo. Digests are bytes32 hex, field elements canonical u32, shares decimal.",
+  "accounts": [
+    {
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "sk": [
+        782426010,
+        805241494,
+        1124869282,
+        711277852,
+        62530224,
+        221989154,
+        1304532872,
+        1557251768
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    }
+  ],
+  "actionHint": [
+    {
+      "a": "700",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01d519bbb1ba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 1,
+      "opened": {
+        "a": "700",
+        "b": "0",
+        "op": 1
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "700000000000000000000",
+      "b": "300000000000000000000",
+      "chainId": 31337,
+      "hint": "0x01d6a09cffc90035a2effe8ba536c6d6cd1bec5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 2,
+      "opened": {
+        "a": "700000000000000000000",
+        "b": "300000000000000000000",
+        "op": 2
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "1",
+      "b": "300",
+      "chainId": 31337,
+      "hint": "0x01d72bb80c969308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 3,
+      "opened": {
+        "a": "1",
+        "b": "300",
+        "op": 3
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "1329227995784915872903807060280344575",
+      "b": "1267650600228229401496703205376",
+      "chainId": 31337,
+      "hint": "0x01d7c946f2456cf7e86001744a8a6f33bacddc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 3,
+      "opened": {
+        "a": "1329227995784915872903807060280344575",
+        "b": "0",
+        "op": 3
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "5",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01d029bc0dba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 4,
+      "opened": {
+        "a": "5",
+        "b": "0",
+        "op": 4
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "42",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01d129930dba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 5,
+      "opened": {
+        "a": "42",
+        "b": "0",
+        "op": 5
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "0",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01d239b90dba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 6,
+      "opened": {
+        "a": "0",
+        "b": "0",
+        "op": 6
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "9",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01dc29b00dba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 8,
+      "opened": {
+        "a": "9",
+        "b": "0",
+        "op": 8
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "10",
+      "b": "11",
+      "chainId": 31337,
+      "hint": "0x01dd28b306ba9308179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 9,
+      "opened": {
+        "a": "10",
+        "b": "11",
+        "op": 9
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "a": "123456789",
+      "b": "0",
+      "chainId": 31337,
+      "hint": "0x01d879be56778608179ffe8bb57590cc4532dc5171b7c05469c3f7868b3e2e89",
+      "nf0": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "op": 12,
+      "opened": {
+        "a": "123456789",
+        "b": "0",
+        "op": 12
+      },
+      "outputs": [
+        "0x0000000100000002000000030000000400000005000000060000000700000008",
+        "0x7f0000007effffff000000000a0b0c0d1122334455667700000000ff00ff00ff",
+        "0x3a3a3a3a1b1b1b1b4c4c4c4c5d5d5d5d6e6e6e6e0f0f0f0f2121212132323232"
+      ],
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    }
+  ],
+  "noteCommitment": [
+    {
+      "cm": "0x01a8b13926b5c1bc050b7dcc556597241a531d52668ae2f72695dede24ea02d9",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "0"
+    },
+    {
+      "cm": "0x5ca9d0a701d0767d60190ad11cfae25a7cce101f752b57fc624a81c5022b29d3",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1"
+    },
+    {
+      "cm": "0x159c87566ce45e0d6964d72f26b067331dbdfa5e1d51e9f07313e14520e63a41",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x60b328862cfdc49119ca18362bea86774768c2c41f033f283d50bd2307463f18",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "340282366920938463463374607431768211455"
+    },
+    {
+      "cm": "0x36fd52d37d352b5505b0963a69ca70277a25bb29673c269179bf1fea28b6b6f9",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "0"
+    },
+    {
+      "cm": "0x0d444a047473e5fd39007e845f90443954ef155060a26d6363cf921212817c92",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1"
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x723afda9473f3b5e666cf5c955c55ed147c20f68268032f8228536df1c8d8334",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "340282366920938463463374607431768211455"
+    },
+    {
+      "cm": "0x2462dc1218ef052f6592b9eb7d1ec13b3eb0467d26a0a3cb4ee2ccab08d4e7f1",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "0"
+    },
+    {
+      "cm": "0x7e3c353e6df6bb78241a18f77623f16155f5b70740e59a36288ce2087e364101",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1"
+    },
+    {
+      "cm": "0x5e682cb921aeea2c5d1f02af2a93883e03b0c2d874991d976fd2025e22ebedeb",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x7ec78d2f34bfc73b0b6f447e062ece13365bab4a64b235e95aa6b61b76458d66",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716",
+      "shares": "340282366920938463463374607431768211455"
+    },
+    {
+      "cm": "0x5f82de152124d3077de459023446ac8232b2f85844e73f75603f5da27d5367e9",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "0"
+    },
+    {
+      "cm": "0x3ea761d65e733ded7aa71b91376f77f844a0e7c105a33a772497a532450cffee",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1"
+    },
+    {
+      "cm": "0x527a15b85757f8e85dd81ce33d2029da6ef3fffa423bda0f4f7a6e667c4a65e2",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x4220382454372dbf58ec80f255c764e06376dc6e6ca15a271f9156e6478fa8ab",
+      "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "340282366920938463463374607431768211455"
+    },
+    {
+      "cm": "0x78ada5730544367002ee12c1120157403f71657e148cf5a25921b1f71ad92d28",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "0"
+    },
+    {
+      "cm": "0x257a8f8d06efc41c0e3fcfb1602677c53dd5991529d6c07e74197a72275fc20f",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1"
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x7580bda711308b827cbcca433c6ef0c118aae8010e7790a027f9b524662f78a4",
+      "position": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "340282366920938463463374607431768211455"
+    },
+    {
+      "cm": "0x070f3a60728552af007a3682402dacc61489f8641eb74965502b4670781e61ce",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "0"
+    },
+    {
+      "cm": "0x3399954c5cda1be74aa227b94eb9137a7af906f033f4a3b85bb63bb83854d576",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1"
+    },
+    {
+      "cm": "0x097a915618d536c722fb5f88013e199378dda9c42bee48c473a5d17f7c76692b",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "1000000000000000000000"
+    },
+    {
+      "cm": "0x75be01e5003fe22504c6a4516d9357c511bbcb2148529b9d584145bb3fdcc66b",
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "pre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "shares": "340282366920938463463374607431768211455"
+    }
+  ],
+  "noteSecret": [
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "deposit.rho",
+      "nonce": "0x000102030405060708090a0b0c0d0e0f",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        924712485,
+        1005166291,
+        1583520026,
+        31775134,
+        1948038383,
+        11564519,
+        167201779
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1392981957,
+        2076053813,
+        1071975087,
+        912957808,
+        776107527,
+        1600412976,
+        369886972
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 1,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        51537184,
+        610490785,
+        1790698197,
+        1316113143,
+        1959509477,
+        785799083,
+        1572146631
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 2,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        221541070,
+        1996176446,
+        2124413000,
+        668816824,
+        2127955408,
+        1071352488,
+        841723161
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "payment.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1133258183,
+        1285890473,
+        1894101909,
+        1077716145,
+        1247518287,
+        19436156,
+        1407767597
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "credit.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        47527030,
+        1903813306,
+        923612846,
+        483852323,
+        1375644530,
+        343594492,
+        996869103
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "request.rho",
+      "nonce": "0xf0e0d0c0b0a090807060504030201000",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1010112968,
+        724778366,
+        1999763980,
+        1778095529,
+        249223462,
+        1046873636,
+        1272666245
+      ],
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "deposit.rho",
+      "nonce": "0x000102030405060708090a0b0c0d0e0f",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1943045874,
+        736949245,
+        386817143,
+        1364953557,
+        750462383,
+        2121824910,
+        1929899364
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        347367087,
+        203429223,
+        952390845,
+        1797031667,
+        926738148,
+        819604935,
+        1207125501
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 1,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        630882919,
+        2013088847,
+        1167547409,
+        1721421356,
+        1667013444,
+        1206325565,
+        15118456
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 2,
+      "kind": "output.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1782129087,
+        205779931,
+        342608595,
+        104273336,
+        1832270162,
+        1019172127,
+        386028316
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "payment.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1253828198,
+        898376875,
+        1482017454,
+        1464149059,
+        1465260636,
+        518707641,
+        264360761
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "credit.rho",
+      "nonce": "0x123456780abcdef07effffff00000000000000017f0000002468ace013579bdf",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1805650155,
+        1903689610,
+        390741042,
+        1163139474,
+        426126474,
+        406367891,
+        2113648000
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    },
+    {
+      "chainId": 31337,
+      "index": 0,
+      "kind": "request.rho",
+      "nonce": "0xf0e0d0c0b0a090807060504030201000",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "secret": [
+        1550261682,
+        1780720377,
+        321098674,
+        1518795895,
+        608188239,
+        1406121237,
+        131729414
+      ],
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    }
+  ],
+  "nullifier": [
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 0,
+      "nf": "0x40fbd8b23695add44c92707a55ab0aa86e8925411603b04345c275f07ae7a355",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 65539,
+      "nf": "0x4905122d5550765107a6d10d6f71e6705d4d870b4893551a1c74692131aabdda",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 2147483647,
+      "nf": "0x696ec3a6473c4ec76179fcac5b1dcfdd5d7d97cc43ec158e597a22a150fa2347",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 0,
+      "nf": "0x3baa4c2d192cfb7371f988680386d27068d429fd6b968c062edf56d2209ead84",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 65539,
+      "nf": "0x06ae88a7419da3866430f74f486a3a905fff62557b91435d2e8ffce84acdc69a",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 2147483647,
+      "nf": "0x3ddee90b6bf250b7543176f74bcbc52d2bb7e095327a04063b40484807febf03",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 0,
+      "nf": "0x68a35505098f33bc2f9bced17c5249a769085d850076bd6c1c6e61551072b8d4",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 65539,
+      "nf": "0x378f03fd559549c81add9e6a3afe87c6720923c23cc6c6066218b9b51afd8c44",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    },
+    {
+      "cm": "0x2db63e3677ce16711efce02c42e658c91e713f1f0f6e431b62ddcc46288568a0",
+      "index": 2147483647,
+      "nf": "0x4369f2ea36a2971b0f78664d1b5e25fc137dbfa8323a2a202da3e90b756dbe93",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ],
+      "sk": [
+        1876356383,
+        1595879123,
+        85818433,
+        1843699978,
+        1928172020,
+        314420242,
+        951543863,
+        2028329630
+      ]
+    }
+  ],
+  "pendPre": [
+    {
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "recipientPk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "refundPk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "rho": [
+        1133258183,
+        1285890473,
+        1894101909,
+        1077716145,
+        1247518287,
+        19436156,
+        1407767597
+      ]
+    },
+    {
+      "pendPre": "0x666bcf341e419adc4536774925cc2148102501ec44165edd03c3a8cd32dcbc2a",
+      "recipientPk": "0x4b11c6950523f53604e7f6412fc850cc1f935f8901cc5ecb7b423a5761ac95fc",
+      "refundPk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "rho": [
+        1133258183,
+        1285890473,
+        1894101909,
+        1077716145,
+        1247518287,
+        19436156,
+        1407767597
+      ]
+    }
+  ],
+  "pendingNullifier": [
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 0,
+      "nf": "0x1ac4000b4f4e3aeb6eb80a8f438668431afdc572753be69f54f54cbb44efe5d2",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 65539,
+      "nf": "0x276d72855299bd9156ad77854bf477d00b927fed52df34a2366a06ee526b0775",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 2147483647,
+      "nf": "0x3c7ad568186e026024fa57360d1bef366c9c66867d255f1b071ab7a969c55b0b",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 0,
+      "nf": "0x0715b16518fe5fb922840fd467a4fc3119d744265631d629526e20e4539d463f",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 65539,
+      "nf": "0x55acd7f23ca69f464528c6ed1f77102a5875fb074700ffc222801a2f15abdb7b",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 2147483647,
+      "nf": "0x23def090245fbeab0eb60810556b1a6475d3f7b10ea4d9f31d8f2cf87b5fb958",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 0,
+      "nf": "0x4edaa206640a63fb16eb8cbb4c2e673e6d42fad368a7ba4b1fee6c795055c46c",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 65539,
+      "nf": "0x4ab58b326b2c5c240da09a9b5bb3bfd84c0341d50721dbc34fa1ae4f68fc87e7",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ]
+    },
+    {
+      "cm": "0x40739f7a20d1a32c0f60db761c303a55632e61be505d43605c6ac0712403a7fc",
+      "index": 2147483647,
+      "nf": "0x4b52ffc93a34cfa6692ce269202463bb6fbe93d511b11ae277769ecf01cd3737",
+      "pendPre": "0x42bcfd8c1ce6c9be40e393313db22d605752762f1d3e98cd6cc52a20153b981f",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ]
+    }
+  ],
+  "precommitment": [
+    {
+      "blind": [
+        924712485,
+        1005166291,
+        1583520026,
+        31775134,
+        1948038383,
+        11564519,
+        167201779
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x6fbb6fb8543477f92961692e4dcde6ae6e1722ba370806186ac3cc34567e9716"
+    },
+    {
+      "blind": [
+        1392981957,
+        2076053813,
+        1071975087,
+        912957808,
+        776107527,
+        1600412976,
+        369886972
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x40cbc7f95a5d74901d6baf377c3e6ed026ae3a685a5a4e0922b5a5c96b519ac3"
+    },
+    {
+      "blind": [
+        51537184,
+        610490785,
+        1790698197,
+        1316113143,
+        1959509477,
+        785799083,
+        1572146631
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x7d4868111667e6ea772292e3669a86f639b822384eeaa2d70891e4d9566eba9e"
+    },
+    {
+      "blind": [
+        221541070,
+        1996176446,
+        2124413000,
+        668816824,
+        2127955408,
+        1071352488,
+        841723161
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x45b3b61b1c4928823b10879d2cec4e266ed04bc67cce3701256010205a352c46"
+    },
+    {
+      "blind": [
+        47527030,
+        1903813306,
+        923612846,
+        483852323,
+        1375644530,
+        343594492,
+        996869103
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x15da7d687167ce6f6586f01c120ba97572120c527d4c5151389287d61f876130"
+    },
+    {
+      "blind": [
+        1010112968,
+        724778366,
+        1999763980,
+        1778095529,
+        249223462,
+        1046873636,
+        1272666245
+      ],
+      "pk": "0x53757ca4405e8a7773deb44f7571d2ae13f1023a1a7fcfa23b8271e40625df1f",
+      "pre": "0x310f54141981fb5b490ee9bc78bc74194fdea5f81932e8ca5a4831c123688a8f"
+    },
+    {
+      "blind": [
+        1943045874,
+        736949245,
+        386817143,
+        1364953557,
+        750462383,
+        2121824910,
+        1929899364
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x2f8916e554092ffe6c138b863fc71f9d0c9b2a7b0976145430045cfa2724907d"
+    },
+    {
+      "blind": [
+        347367087,
+        203429223,
+        952390845,
+        1797031667,
+        926738148,
+        819604935,
+        1207125501
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x5e623b2a6af96d935c56d19b7e8c23b319f14f164e04c2fa026433b2072594b8"
+    },
+    {
+      "blind": [
+        630882919,
+        2013088847,
+        1167547409,
+        1721421356,
+        1667013444,
+        1206325565,
+        15118456
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x2036261e39c27a8a56b6c7dd0510a7a4489b08c249e15df94eb8339f1cc07d53"
+    },
+    {
+      "blind": [
+        1782129087,
+        205779931,
+        342608595,
+        104273336,
+        1832270162,
+        1019172127,
+        386028316
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x1ad6b7440f124cc8030f265c44593d212cbb881f62e6d47d24ab1304076c403b"
+    },
+    {
+      "blind": [
+        1805650155,
+        1903689610,
+        390741042,
+        1163139474,
+        426126474,
+        406367891,
+        2113648000
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x2bdc24c3435f91ef4f9db2f116b902ce333dca29552afcdc04790c59060cd55f"
+    },
+    {
+      "blind": [
+        1550261682,
+        1780720377,
+        321098674,
+        1518795895,
+        608188239,
+        1406121237,
+        131729414
+      ],
+      "pk": "0x57364cd752bf3ff7116fc18e4dce05da171bf44763fe29135265e752405127eb",
+      "pre": "0x6444f7904ab3dc5d2d0bf4782277562f34eee0cc31e42be93a4ff0d42f88c3ad"
+    }
+  ],
+  "requestPre": [
+    {
+      "chainId": 31337,
+      "nonce": "0xf0e0d0c0b0a090807060504030201000",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "pre": "0x310f54141981fb5b490ee9bc78bc74194fdea5f81932e8ca5a4831c123688a8f",
+      "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    },
+    {
+      "chainId": 31337,
+      "nonce": "0xf0e0d0c0b0a090807060504030201000",
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "pre": "0x6444f7904ab3dc5d2d0bf4782277562f34eee0cc31e42be93a4ff0d42f88c3ad",
+      "words": "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face"
+    }
+  ],
+  "scope": [
+    {
+      "chainId": 1,
+      "pool": "0x2222222222222222222222222222222222222222",
+      "scope": [
+        248020624,
+        1048861873,
+        147888004,
+        244438382,
+        688392510
+      ]
+    },
+    {
+      "chainId": 8453,
+      "pool": "0x2222222222222222222222222222222222222222",
+      "scope": [
+        294512951,
+        634151388,
+        297369347,
+        444919804,
+        518692348
+      ]
+    },
+    {
+      "chainId": 31337,
+      "pool": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "scope": [
+        65721322,
+        143845534,
+        359471275,
+        199908133,
+        501797445
+      ]
+    }
+  ]
+}

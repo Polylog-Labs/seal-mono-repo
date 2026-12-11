@@ -1,0 +1,1016 @@
+//! The CLI against a local Anvil with the hash-based contracts (src/contracts/seal and their test
+//! mocks in test/seal/mocks, built by `just build-contracts` into `seal-pool/packages/contracts/out`,
+//! or SEAL_TEST_FOUNDRY_OUT):
+//! deposit, a pending payment claimed by its receiver and withdrawn, a payment reclaimed after
+//! seven days, a consolidation, and an account rebuilt from its words alone. Every proof is made
+//! natively by the CLI and checked by the contracts' verifiers.
+
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use alloy::{
+    primitives::{Address, B256, TxKind, U256},
+    signers::local::Secp256k1Signer,
+    sol,
+    sol_types::{SolCall, SolValue},
+};
+use anyhow::{Context, Result, ensure};
+use seal_cli::rpc::Rpc;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const CHAIN: u64 = 31337;
+const ETH: &str = "eth";
+const E18: u128 = 1_000_000_000_000_000_000;
+/// The fee account's raw spending key (eight canonical KoalaBear elements).
+const SPEND_KEY: &str = "11,22,33,44,55,66,77,88";
+
+sol! {
+    function registerPosition(address token, uint256 mode);
+    function listReserve(address asset);
+    function mint(address to, uint256 amount);
+    function balanceOf(address owner) returns (uint256);
+    function noteCommitment(uint256 id, uint256 shares, bytes32 pre) returns (bytes32);
+    function deposit(address token, uint256 amount, bytes32 pre, uint256 mode, bytes32 hint);
+    struct Leg {
+        bytes proof;
+        uint256[76] pv;
+        address relayer;
+        uint256 fee;
+        bytes32 memoHash;
+        bytes32 hint;
+    }
+    struct Terms {
+        bytes32 makerNote;
+        bytes32 takerNote;
+        uint256 deadline;
+        bytes32 nonce;
+    }
+    function tradeHash(bytes32 makerNote, bytes32 takerNote, uint256 deadline, bytes32 nonce)
+        returns (bytes32);
+    function settle(Leg maker, Leg taker, Terms terms) returns (bytes32);
+}
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+
+struct Anvil(Child);
+impl Drop for Anvil {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Owner `index`'s 24 recovery words.
+fn words_of(index: u8) -> String {
+    seal_core::keys::phrase_from_entropy(&[index * 17; 32])
+}
+
+fn dev_signer(index: u32) -> Result<Secp256k1Signer> {
+    Ok(Secp256k1Signer::from_bytes(&B256::from(
+        U256::from(index + 1).to_be_bytes::<32>(),
+    ))?)
+}
+
+struct Fixture {
+    _anvil: Anvil,
+    directory: TempDir,
+    rpc: Rpc,
+    deployer: Secp256k1Signer,
+    config: PathBuf,
+    token: Address,
+    pool: Address,
+    rfq: Address,
+}
+
+/// Select the deployment artifact by source path, via-IR and optimizer settings.
+fn artifact(out: &Path, file: &str, contract: &str) -> Result<Value> {
+    fn walk(directory: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(&path, found)?;
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut paths = Vec::new();
+    walk(out, &mut paths)
+        .with_context(|| format!("read {}: run `just build-contracts`", out.display()))?;
+    let directory = format!("{file}.sol");
+    let mut best: Option<(u64, Value)> = None;
+    for path in paths {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_none_or(|d| d != directory.as_str())
+            || name.split('.').next() != Some(contract)
+        {
+            continue;
+        }
+        let value: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let source = value["ast"]["absolutePath"].as_str().unwrap_or_default();
+        if !(source.starts_with("src/contracts/seal/") || source.starts_with("test/seal/")) {
+            continue;
+        }
+        let settings = &value["metadata"]["settings"];
+        let rank = u64::from(settings["viaIR"].as_bool() == Some(true)) * 1_000_000_000
+            + settings["optimizer"]["runs"].as_u64().unwrap_or(0);
+        if best.as_ref().is_none_or(|(r, _)| rank > *r) {
+            best = Some((rank, value));
+        }
+    }
+    best.map(|(_, value)| value).with_context(|| {
+        format!(
+            "missing {file}.sol:{contract} in {}: run `just build-contracts`",
+            out.display()
+        )
+    })
+}
+
+async fn deploy(
+    rpc: &Rpc,
+    signer: &Secp256k1Signer,
+    out: &Path,
+    name: &str,
+    arguments: Vec<u8>,
+) -> Result<Address> {
+    let (file, contract) = name.split_once(':').unwrap_or((name, name));
+    let artifact = artifact(out, file, contract)?;
+    let code = artifact["bytecode"]["object"]
+        .as_str()
+        .context("bytecode")?
+        .trim_start_matches("0x");
+    let mut input = hex::decode(code)?;
+    input.extend(arguments);
+    let tx = rpc
+        .send_data(signer, CHAIN, TxKind::Create, input.into(), U256::ZERO)
+        .await
+        .with_context(|| format!("deploying {name}"))?;
+    let receipt = rpc.receipt(tx).await?;
+    Ok(serde_json::from_value(receipt["contractAddress"].clone())?)
+}
+
+impl Fixture {
+    async fn start() -> Result<Self> {
+        let directory = tempfile::tempdir()?;
+        let log = directory.path().join("anvil.log");
+        let process =
+            Command::new(std::env::var_os("SEAL_TEST_ANVIL").unwrap_or_else(|| "anvil".into()))
+                .args([
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "0",
+                    "--accounts",
+                    "0",
+                    "--code-size-limit",
+                    "24576",
+                    "--gas-limit",
+                    "30000000",
+                    "--color",
+                    "never",
+                ])
+                .stdout(fs::File::create(&log)?)
+                .stderr(Stdio::inherit())
+                .spawn()
+                .context("start Anvil")?;
+        let mut anvil = Anvil(process);
+        let address = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(status) = anvil.0.try_wait()? {
+                    anyhow::bail!("Anvil exited during startup: {status}");
+                }
+                let output = fs::read_to_string(&log)?;
+                if let Some(address) = output
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("Listening on "))
+                    .find_map(|address| address.parse::<SocketAddr>().ok())
+                {
+                    return Ok(address);
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .context("Anvil did not report its listening address")??;
+        let url = format!("http://{address}");
+        let rpc = Rpc::new(&url)?;
+        for index in 0..=3 {
+            let _: Value = rpc
+                .request(
+                    "anvil_setBalance",
+                    json!([dev_signer(index)?.address(), "0x56bc75e2d63100000"]),
+                )
+                .await?;
+        }
+        let out = std::env::var_os("SEAL_TEST_FOUNDRY_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo().join("seal-pool/packages/contracts/out"));
+        let deployer = dev_signer(0)?;
+        let d = |name: &'static str, args: Vec<u8>| {
+            let (rpc, deployer, out) = (&rpc, &deployer, &out);
+            async move { deploy(rpc, deployer, out, name, args).await }
+        };
+        let data = d("TransactP100TData", vec![]).await?;
+        let verifier = d("TransactVerifierP100T", data.abi_encode()).await?;
+        let cdata = d("ConsolidateP100TData", vec![]).await?;
+        let cverifier = d("ConsolidateVerifierP100T", cdata.abi_encode()).await?;
+        let hasher = d("Poseidon1KB16", vec![]).await?;
+        let aave = d("MockAave:MockAavePool", vec![]).await?;
+        let weth = d("MockERC20:MockWETH", vec![]).await?;
+        let token = d("MockERC20:MockERC20", vec![]).await?;
+        for reserve in [token, weth] {
+            rpc.send(&deployer, CHAIN, aave, listReserveCall { asset: reserve })
+                .await?;
+        }
+        // The deployer is the pool manager.
+        let pool = d(
+            "SealPool",
+            (
+                verifier,
+                hasher,
+                aave,
+                weth,
+                Address::ZERO,
+                cverifier,
+                deployer.address(),
+            )
+                .abi_encode_params(),
+        )
+        .await?;
+        let intents = d("IntentAdapter", pool.abi_encode()).await?;
+        let rfq = d("RfqAdapter", pool.abi_encode()).await?;
+        let convert = d("ConvertAdapter", pool.abi_encode()).await?;
+        for (token, mode) in [(Address::ZERO, 0u8), (token, 0), (token, 1)] {
+            rpc.send(
+                &deployer,
+                CHAIN,
+                pool,
+                registerPositionCall {
+                    token,
+                    mode: U256::from(mode),
+                },
+            )
+            .await?;
+        }
+        let config = directory.path().join("deployment.json");
+        fs::write(
+            &config,
+            json!({"chainId": CHAIN, "rpcUrl": url, "sealPool": {"pool": pool, "fromBlock": 0,
+                "intentAdapter": intents, "rfqAdapter": rfq, "convertAdapter": convert},
+                "tokens": [{"address": token, "symbol": "TOKA", "decimals": 18}]})
+            .to_string(),
+        )?;
+        for index in 1..=3u8 {
+            let key = directory.path().join(format!("{index}.key"));
+            fs::write(key, format!("{:#x}", dev_signer(index.into())?.to_bytes()))?;
+            fs::write(
+                directory.path().join(format!("{index}.words")),
+                words_of(index),
+            )?;
+            rpc.send(
+                &deployer,
+                CHAIN,
+                token,
+                mintCall {
+                    to: dev_signer(index.into())?.address(),
+                    amount: U256::from(1_000_000 * E18),
+                },
+            )
+            .await?;
+        }
+        Ok(Self {
+            _anvil: anvil,
+            directory,
+            rpc,
+            deployer,
+            config,
+            token,
+            pool,
+            rfq,
+        })
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.directory.path().join(file)
+    }
+
+    /// `seal --json` for `owner`'s signing key and wallet file `db`, with the words saved there.
+    fn cli(&self, owner: u32, db: &str, args: &[&str]) -> Result<Value> {
+        self.run(owner, db, None, args)
+    }
+
+    fn run(&self, owner: u32, db: &str, words: Option<&Path>, args: &[&str]) -> Result<Value> {
+        self.run_with(owner, db, words, &[], args)
+    }
+
+    /// `seal --json --raw-keys` for the fee account of spending key `SPEND_KEY`.
+    fn fees(&self, args: &[&str]) -> Result<Value> {
+        let mut all = vec!["--raw-keys"];
+        all.extend_from_slice(args);
+        self.run_with(3, "fees", None, &[("SEAL_FEE_SPEND_KEY", SPEND_KEY)], &all)
+    }
+
+    fn run_with(
+        &self,
+        owner: u32,
+        db: &str,
+        words: Option<&Path>,
+        env: &[(&str, &str)],
+        args: &[&str],
+    ) -> Result<Value> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_seal"));
+        command.envs(env.iter().copied());
+        command
+            .arg("--json")
+            .arg("--config")
+            .arg(&self.config)
+            .arg("--key-file")
+            .arg(self.path(&format!("{owner}.key")))
+            .arg("--db")
+            .arg(self.path(&format!("{db}.json")));
+        if let Some(path) = words {
+            command.arg("--words-file").arg(path);
+        }
+        let output = command
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()?;
+        let response: Value = serde_json::from_slice(&output.stdout).with_context(|| {
+            format!(
+                "invalid output for {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })?;
+        assert_eq!(response["schemaVersion"], 1);
+        ensure!(
+            output.status.success() && response["ok"] == true,
+            "{args:?} failed: {}",
+            response["error"]["message"]
+        );
+        Ok(response["data"].clone())
+    }
+
+    fn shares(&self, owner: u32, db: &str, position: &str) -> Result<u128> {
+        let data = self.cli(owner, db, &["balance"])?;
+        let row = data["balances"]
+            .as_array()
+            .context("balances")?
+            .iter()
+            .find(|r| r["position"]["id"] == position)
+            .context("position")?;
+        Ok(row["shares"].as_str().context("shares")?.parse()?)
+    }
+
+    fn deposit(&self, owner: u32, db: &str, position: &str, amount: &str) -> Result<Value> {
+        let review = self.cli(owner, db, &["deposit", position, amount])?;
+        assert_eq!(review["execute"], false);
+        let min = review["review"]["minShares"]
+            .as_str()
+            .context("minShares")?
+            .to_owned();
+        self.cli(
+            owner,
+            db,
+            &[
+                "deposit",
+                position,
+                amount,
+                "--min-shares",
+                &min,
+                "--execute",
+            ],
+        )
+    }
+
+    async fn eth_balance(&self, who: Address) -> Result<U256> {
+        self.rpc
+            .request("eth_getBalance", json!([who, "latest"]))
+            .await
+    }
+
+    async fn token_balance(&self, who: Address) -> Result<U256> {
+        self.rpc
+            .call(self.token, balanceOfCall { owner: who }, "latest")
+            .await
+    }
+}
+
+fn id(position: &str) -> String {
+    position.to_owned()
+}
+
+fn seconds(v: &Value) -> f64 {
+    v["proveSeconds"].as_f64().unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = id(&format!("{:#066x}", 0));
+    let toka = format!("{:#066x}", U256::from_be_slice(f.token.as_slice()));
+    let toka_arg = format!("{:#x}", f.token);
+    let mut times: Vec<(&str, f64)> = Vec::new();
+
+    // An unrelated file must be preserved.
+    fs::write(f.path("old.json"), b"SQLite format 3\0...")?;
+    let refused = f.cli(1, "old", &["balance"]).unwrap_err().to_string();
+    assert!(refused.contains("wallet file"), "{refused}");
+
+    // Alice opens her account from her words; Bob creates one.
+    let alice_words = f.path("1.words");
+    f.run(
+        1,
+        "alice",
+        Some(&alice_words),
+        &["account", "import", "--words"],
+    )?;
+    let bob = f.cli(
+        2,
+        "bob",
+        &[
+            "account",
+            "new",
+            "--words-out",
+            &f.path("bob.words").to_string_lossy(),
+        ],
+    )?;
+    let bob_address = bob["paymentAddress"]
+        .as_str()
+        .context("payment address")?
+        .to_owned();
+    assert!(
+        f.cli(3, "nobody", &["account", "address"])
+            .unwrap_err()
+            .to_string()
+            .contains("no account")
+    );
+
+    let positions = f.cli(1, "alice", &["positions"])?;
+    assert_eq!(positions["positions"].as_array().unwrap().len(), 3);
+
+    // Deposits: ETH and the token's idle position.
+    f.deposit(1, "alice", ETH, &(2 * E18).to_string())?;
+    f.deposit(1, "alice", &toka_arg, &(500 * E18).to_string())?;
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
+    assert_eq!(f.shares(1, "alice", &toka)?, 500 * E18);
+
+    // A pending payment to Bob, claimed by Bob, withdrawn to a fresh address.
+    let pay = f.path("pay.json");
+    let sent = f.cli(
+        1,
+        "alice",
+        &[
+            "payment",
+            "send",
+            ETH,
+            &(E18 / 2).to_string(),
+            &bob_address,
+            "--output",
+            &pay.to_string_lossy(),
+            "--execute",
+        ],
+    )?;
+    times.push(("transact (payment send)", seconds(&sent)));
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18 - E18 / 2);
+    let imported = f.cli(2, "bob", &["payment", "import", &pay.to_string_lossy()])?;
+    assert_eq!(imported["onChain"], true);
+    let cm = imported["commitment"].as_str().unwrap().to_owned();
+    let claimed = f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    times.push(("transact (claim)", seconds(&claimed)));
+    assert_eq!(f.shares(2, "bob", &eth)?, E18 / 2);
+    let fresh = Address::repeat_byte(0xb0);
+    let review = f.cli(
+        2,
+        "bob",
+        &[
+            "withdraw",
+            ETH,
+            &(E18 / 5).to_string(),
+            "--recipient",
+            &fresh.to_string(),
+        ],
+    )?;
+    let min = review["review"]["minAssets"].as_str().unwrap().to_owned();
+    let withdrawn = f.cli(
+        2,
+        "bob",
+        &[
+            "withdraw",
+            ETH,
+            &(E18 / 5).to_string(),
+            "--recipient",
+            &fresh.to_string(),
+            "--min-assets",
+            &min,
+            "--execute",
+        ],
+    )?;
+    times.push(("transact (withdraw)", seconds(&withdrawn)));
+    assert_eq!(f.eth_balance(fresh).await?, U256::from(E18 / 5));
+    assert_eq!(f.shares(2, "bob", &eth)?, E18 / 2 - E18 / 5);
+
+    // A payment Bob never claims: Alice reclaims it after seven days.
+    let pay2 = f.path("pay2.json");
+    let sent = f.cli(
+        1,
+        "alice",
+        &[
+            "payment",
+            "send",
+            ETH,
+            &(E18 / 10).to_string(),
+            &bob_address,
+            "--output",
+            &pay2.to_string_lossy(),
+            "--execute",
+        ],
+    )?;
+    let cm2 = sent["commitment"].as_str().unwrap().to_owned();
+    let early = f
+        .cli(1, "alice", &["payment", "reclaim", &cm2, "--execute"])
+        .unwrap_err();
+    assert!(early.to_string().contains("reclaimed from"), "{early}");
+    let _: Value = f
+        .rpc
+        .request("evm_increaseTime", json!([7 * 24 * 3600 + 60]))
+        .await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let reclaimed = f.cli(1, "alice", &["payment", "reclaim", &cm2, "--execute"])?;
+    times.push(("transact (reclaim)", seconds(&reclaimed)));
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18 - E18 / 2);
+    // Bob's copy of the payment is spent now.
+    f.cli(2, "bob", &["payment", "import", &pay2.to_string_lossy()])?;
+    assert!(
+        f.cli(2, "bob", &["payment", "claim", &cm2, "--execute"])
+            .is_err()
+    );
+
+    // Three more deposits of the token, merged by one consolidation.
+    for _ in 0..3 {
+        f.deposit(1, "alice", &toka_arg, &(100 * E18).to_string())?;
+    }
+    let notes = |db: &str| -> Result<usize> {
+        Ok(f.cli(1, db, &["balance"])?["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["position"] == toka)
+            .count())
+    };
+    assert_eq!(notes("alice")?, 4);
+    let merged = f.cli(1, "alice", &["consolidate", &toka_arg, "--execute"])?;
+    times.push(("consolidate (4 notes, 8 slots)", seconds(&merged)));
+    assert_eq!(notes("alice")?, 1);
+    assert_eq!(f.shares(1, "alice", &toka)?, 800 * E18);
+
+    // The words alone, in a new wallet file, rebuild Alice's account from the logs.
+    let restored = f.run(
+        1,
+        "alice-restored",
+        Some(&alice_words),
+        &["account", "import", "--words"],
+    )?;
+    let balances = &restored["balances"];
+    let shares_of = |p: &str| -> u128 {
+        balances
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["position"]["id"] == p)
+            .and_then(|r| r["shares"].as_str())
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(shares_of(&eth), 2 * E18 - E18 / 2);
+    assert_eq!(shares_of(&toka), 800 * E18);
+    let out = Address::repeat_byte(0xa1);
+    let review = f.cli(
+        1,
+        "alice-restored",
+        &[
+            "withdraw",
+            &toka_arg,
+            &(800 * E18).to_string(),
+            "--recipient",
+            &out.to_string(),
+        ],
+    )?;
+    let min = review["review"]["minAssets"].as_str().unwrap().to_owned();
+    let withdrawn = f.cli(
+        1,
+        "alice-restored",
+        &[
+            "withdraw",
+            &toka_arg,
+            &(800 * E18).to_string(),
+            "--recipient",
+            &out.to_string(),
+            "--min-assets",
+            &min,
+            "--execute",
+        ],
+    )?;
+    times.push(("transact (withdraw, restored)", seconds(&withdrawn)));
+    assert_eq!(f.token_balance(out).await?, U256::from(800 * E18));
+    assert_eq!(f.shares(1, "alice", &toka)?, 0);
+
+    for (what, s) in &times {
+        eprintln!("native proof {what}: {s:.2} s");
+    }
+    let _ = &f.deployer;
+    Ok(())
+}
+
+fn word(v: &Value) -> Result<B256> {
+    let n: U256 = v.as_str().context("a number")?.parse()?;
+    Ok(B256::from(n))
+}
+
+/// The commands a relayer runs: RFQ legs settled in pairs, intents filled by a solver and
+/// cancelled, a conversion, payment links and direct payments, and a raw-key fee account.
+#[tokio::test(flavor = "multi_thread")]
+async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = format!("{:#066x}", 0);
+    let toka = format!("{:#066x}", U256::from_be_slice(f.token.as_slice()));
+    let toka_aave = format!(
+        "{:#066x}",
+        U256::from_be_slice(f.token.as_slice()) | (U256::from(1) << 160)
+    );
+    let toka_arg = format!("{:#x}", f.token);
+    let alice_words = f.path("1.words");
+    let bob_words = f.path("2.words");
+    f.run(
+        1,
+        "alice",
+        Some(&alice_words),
+        &["account", "import", "--words"],
+    )?;
+    f.run(
+        2,
+        "bob",
+        Some(&bob_words),
+        &["account", "import", "--words"],
+    )?;
+    f.deposit(1, "alice", &toka_arg, &(1000 * E18).to_string())?;
+    f.deposit(2, "bob", ETH, &E18.to_string())?;
+
+    // RFQ: Alice (maker) pays 100 TOKA for Bob's 0.1 ETH.
+    let (s_maker, s_taker) = (100 * E18, E18 / 10);
+    let pa = f.cli(1, "alice", &["rfq", "precommitment", "--position", &eth])?;
+    let pb = f.cli(2, "bob", &["rfq", "precommitment", "--position", &toka])?;
+    let (pa, pb) = (word(&pa["precommitment"])?, word(&pb["precommitment"])?);
+    let note = |id: &str, shares: u128, pre: B256| {
+        f.rpc.call(
+            f.pool,
+            noteCommitmentCall {
+                id: id.parse().unwrap(),
+                shares: U256::from(shares),
+                pre,
+            },
+            "latest",
+        )
+    };
+    let taker_note = note(&toka, s_maker, pb).await?; // the maker leg's output 0
+    let maker_note = note(&eth, s_taker, pa).await?; // the taker leg's output 0
+    let deadline = U256::from(4_000_000_000u64);
+    let nonce = B256::repeat_byte(7);
+    let trade = f
+        .rpc
+        .call(
+            f.rfq,
+            tradeHashCall {
+                makerNote: maker_note,
+                takerNote: taker_note,
+                deadline,
+                nonce,
+            },
+            "latest",
+        )
+        .await?;
+    let leg = |owner: u32, db: &str, position: &str, shares: u128, to: B256| {
+        f.cli(
+            owner,
+            db,
+            &[
+                "rfq",
+                "leg",
+                "--position",
+                position,
+                "--shares",
+                &shares.to_string(),
+                "--to-precommitment",
+                &U256::from_be_bytes(to.0).to_string(),
+                "--salt",
+                "0",
+                "--trade-hash",
+                &trade.to_string(),
+                "--adapter",
+                &f.rfq.to_string(),
+                "--deadline",
+                &deadline.to_string(),
+            ],
+        )
+    };
+    let maker = leg(1, "alice", &toka, s_maker, pb)?;
+    let taker = leg(2, "bob", &eth, s_taker, pa)?;
+    assert_eq!(word(&maker["note"])?, taker_note);
+    assert_eq!(word(&taker["note"])?, maker_note);
+    // The legs' notes are reserved until the deadline.
+    let reserved = f.cli(1, "alice", &["balance"])?["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["reserved"] == true)
+        .count();
+    assert_eq!(reserved, 1);
+    let decode = |v: &Value| -> Result<Leg> {
+        let bytes = hex::decode(v["data"].as_str().unwrap().trim_start_matches("0x"))?;
+        Ok(Leg::abi_decode(&bytes)?)
+    };
+    let settle = settleCall {
+        maker: decode(&maker)?,
+        taker: decode(&taker)?,
+        terms: Terms {
+            makerNote: maker_note,
+            takerNote: taker_note,
+            deadline,
+            nonce,
+        },
+    };
+    f.rpc
+        .send(&dev_signer(3)?, CHAIN, f.rfq, settle)
+        .await
+        .context("settling the RFQ pair")?;
+    let got = f.cli(
+        1,
+        "alice",
+        &[
+            "rfq",
+            "receive",
+            "--position",
+            &eth,
+            "--shares",
+            &s_taker.to_string(),
+            "--salt",
+            "0",
+            "--precommitment",
+            &U256::from_be_bytes(pa.0).to_string(),
+        ],
+    )?;
+    assert_eq!(got["onChain"], true);
+    f.cli(
+        2,
+        "bob",
+        &[
+            "rfq",
+            "receive",
+            "--position",
+            &toka,
+            "--shares",
+            &s_maker.to_string(),
+            "--precommitment",
+            &U256::from_be_bytes(pb.0).to_string(),
+        ],
+    )?;
+    assert_eq!(f.shares(1, "alice", &eth)?, s_taker);
+    assert_eq!(f.shares(1, "alice", &toka)?, 1000 * E18 - s_maker);
+    assert_eq!(f.shares(2, "bob", &toka)?, s_maker);
+    assert_eq!(f.shares(2, "bob", &eth)?, E18 - s_taker);
+
+    // An intent: Alice sells 50 TOKA for at least 0.01 ETH; a solver without an account fills it.
+    let created = f.cli(
+        1,
+        "alice",
+        &[
+            "intent",
+            "create",
+            &toka_arg,
+            ETH,
+            &(50 * E18).to_string(),
+            "--start-amount",
+            &(E18 / 50).to_string(),
+            "--floor-amount",
+            &(E18 / 100).to_string(),
+            "--delay",
+            "0",
+            "--duration",
+            "60",
+            "--hold",
+            "3600",
+            "--execute",
+        ],
+    )?;
+    let intent_id = created["id"].as_str().unwrap().to_owned();
+    let file = f.path("intent.json");
+    f.cli(
+        1,
+        "alice",
+        &["intent", "export", &intent_id, &file.to_string_lossy()],
+    )?;
+    let quote = f.cli(3, "solver", &["intent", "quote", &file.to_string_lossy()])?;
+    assert_eq!(quote[0]["valid"], true, "{quote}");
+    let filled = f.cli(
+        3,
+        "solver",
+        &["intent", "fill", &file.to_string_lossy(), "--execute"],
+    )?;
+    assert!(filled["txHash"].is_string());
+    let eth_now = f.shares(1, "alice", &eth)?;
+    assert!(eth_now >= s_taker + E18 / 100, "credit rebuilt: {eth_now}");
+    assert_eq!(
+        f.shares(1, "alice", &toka)?,
+        1000 * E18 - s_maker - 50 * E18
+    );
+    let list = f.cli(1, "alice", &["intent", "list"])?;
+    assert_eq!(list[0]["status"], "filled");
+
+    // A second intent, cancelled by spending its note: it no longer validates.
+    let created = f.cli(
+        1,
+        "alice",
+        &[
+            "intent",
+            "create",
+            &toka_arg,
+            ETH,
+            &(10 * E18).to_string(),
+            "--start-amount",
+            &(E18 / 100).to_string(),
+            "--delay",
+            "0",
+            "--duration",
+            "60",
+            "--hold",
+            "3600",
+            "--execute",
+        ],
+    )?;
+    let id2 = created["id"].as_str().unwrap().to_owned();
+    let file2 = f.path("intent2.json");
+    f.cli(
+        1,
+        "alice",
+        &["intent", "export", &id2, &file2.to_string_lossy()],
+    )?;
+    f.cli(1, "alice", &["intent", "cancel", &id2, "--execute"])?;
+    let quote = f.cli(3, "solver", &["intent", "quote", &file2.to_string_lossy()])?;
+    assert_eq!(quote[0]["valid"], false);
+    assert_eq!(
+        f.shares(1, "alice", &toka)?,
+        1000 * E18 - s_maker - 50 * E18
+    );
+
+    // A conversion into the token's Aave position, rebuilt from its credit.
+    let review = f.cli(
+        1,
+        "alice",
+        &[
+            "convert",
+            &toka_arg,
+            &format!("{toka_arg}:aave"),
+            &(20 * E18).to_string(),
+        ],
+    )?;
+    let min = review["review"]["minShares"].as_str().unwrap().to_owned();
+    f.cli(
+        1,
+        "alice",
+        &[
+            "convert",
+            &toka_arg,
+            &format!("{toka_arg}:aave"),
+            &(20 * E18).to_string(),
+            "--min-shares",
+            &min,
+            "--execute",
+        ],
+    )?;
+    assert!(f.shares(1, "alice", &toka_aave)? >= min.parse::<u128>()?);
+
+    // A payment link, claimed by Bob; a direct payment to Bob's precommitment.
+    let link = f.path("link.json");
+    f.cli(
+        1,
+        "alice",
+        &[
+            "payment",
+            "link",
+            &toka_arg,
+            &(5 * E18).to_string(),
+            "--output",
+            &link.to_string_lossy(),
+            "--execute",
+        ],
+    )?;
+    let imported = f.cli(2, "bob", &["payment", "import", &link.to_string_lossy()])?;
+    let cm = imported["commitment"].as_str().unwrap().to_owned();
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    assert_eq!(f.shares(2, "bob", &toka)?, s_maker + 5 * E18);
+    // Two equal direct payments to Bob's SEAL address: each an ordinary note to Bob's key with a
+    // blind Alice drew for it, so they get unrelated commitments, and both arrive with no claim.
+    let bob_address = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("payment address")?
+        .to_owned();
+    assert!(bob_address.starts_with("SEAL_") && bob_address.len() == 1758);
+    let mut commitments = Vec::new();
+    for name in ["direct.json", "direct-again.json"] {
+        let direct = f.path(name);
+        f.cli(
+            1,
+            "alice",
+            &[
+                "payment",
+                "send",
+                &toka_arg,
+                &(3 * E18).to_string(),
+                &bob_address,
+                "--direct",
+                "--output",
+                &direct.to_string_lossy(),
+                "--execute",
+            ],
+        )?;
+        let file: Value = serde_json::from_slice(&fs::read(&direct)?)?;
+        assert_eq!(file["kind"], "direct");
+        assert_eq!(file["blind"].as_array().map(Vec::len), Some(7));
+        let imported = f.cli(2, "bob", &["payment", "import", &direct.to_string_lossy()])?;
+        commitments.push(imported["commitment"].as_str().unwrap().to_owned());
+    }
+    assert_ne!(commitments[0], commitments[1]);
+    assert_eq!(f.shares(2, "bob", &toka)?, s_maker + 11 * E18);
+
+    // A raw-key fee account: two fee notes paid to its precommitments, imported from a ledger
+    // and withdrawn to one address.
+    let sk: Vec<u32> = SPEND_KEY.split(',').map(|x| x.parse().unwrap()).collect();
+    let sk: [seal_core::F; 8] = std::array::from_fn(|i| seal_core::F::new(sk[i]));
+    let mut rows = Vec::new();
+    for (k, amount) in [(1u32, E18 / 4), (2, E18 / 8)] {
+        let blind = [k, 2, 3, 4, 5, 6, 7];
+        let owner = seal_core::note::Owner {
+            pk: seal_core::note::pk(&sk),
+            blind: blind.map(seal_core::F::new),
+        };
+        let pre = B256::from(seal_core::hash::digest_word(&owner.pre()));
+        let call = depositCall {
+            token: Address::ZERO,
+            amount: U256::from(amount),
+            pre,
+            mode: U256::ZERO,
+            hint: B256::ZERO,
+        };
+        f.rpc
+            .send_data(
+                &f.deployer,
+                CHAIN,
+                TxKind::Call(f.pool),
+                call.abi_encode().into(),
+                U256::from(amount),
+            )
+            .await?;
+        rows.push(json!({"position": eth, "shares": amount.to_string(), "blind": blind}));
+    }
+    let ledger = f.path("ledger.json");
+    fs::write(&ledger, json!({"notes": rows}).to_string())?;
+    let imported = f.fees(&[
+        "payment",
+        "import",
+        "--role",
+        "fee",
+        &ledger.to_string_lossy(),
+    ])?;
+    assert_eq!(imported["unspent"], 2);
+    let to = Address::repeat_byte(0xfe);
+    let claims = f.fees(&[
+        "fees",
+        "claim",
+        "--recipient",
+        &to.to_string(),
+        "--position",
+        &eth,
+    ])?;
+    assert_eq!(claims["claims"].as_array().unwrap().len(), 1, "{claims}");
+    assert_eq!(f.eth_balance(to).await?, U256::from(E18 / 4 + E18 / 8));
+    Ok(())
+}

@@ -1,0 +1,4 @@
+    function verify(bytes calldata proof, uint256[16] calldata statement) external view returns (bool) {
+        _verify(proof, statement, 0);
+        return true;
+    }

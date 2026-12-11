@@ -1,0 +1,62 @@
+[package]
+name = "seal-intent-service"
+description = "Execution of user-authorized intents for SEAL"
+default-run = "seal-intent-service"
+autobins = false
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "seal-intent-service"
+path = "src/main.rs"
+
+[dependencies]
+tempfile = "3"
+alloy = { version = "2.5.0", default-features = false, features = ["std", "consensus", "eips", "sol-types", "signer-local", "serde", "secp256k1"] }
+alloy-sol-types = { version = "=1.7.3", features = ["more-tuple-impls", "json"] }
+anyhow = "1"
+base64 = "0.22"
+dotenvy = "0.15"
+axum = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["full"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+deadpool-postgres = "0.14"
+postgres-openssl = "0.5"
+openssl = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+hex = "0.4"
+rand = "0.8"
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+# Pinned: src/xwing.rs depends on how these versions treat low-order points.
+x-wing = { version = "=0.1.1", features = ["zeroize", "hazmat"] }
+ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
+# The hash-based pool (crates/, docs/hash-based/SPEC.md §5.7): the native verifiers of transact and
+# consolidation proofs, and Poseidon1 with the note functions to check the relayer's fee note.
+# No prover crate: `default-features = false` leaves out seal-client, seal-agg and the KDFs.
+seal-core = { path = "../crates/seal-core", default-features = false, features = ["verifier", "hash"] }
+p3-field = "=0.9.0-rc.2"
+zeroize = "1"
+tower-http = { version = "0.6", features = ["cors", "fs", "limit", "timeout"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

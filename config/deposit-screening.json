@@ -1,0 +1,20 @@
+{
+  "source": {
+    "repository": "dawsbot/eth-labels",
+    "revision": "d9b21aefeded56f7fce7208d6fa173d128526c1b",
+    "sha256": {
+      "accounts": "b7ab1f0669018df78de8bc239c9f9eed756d98ed6d8e590996660084a4eb691e",
+      "tokens": "5c59ccf59861c6f39b536782480ad0c13c77996aac2ebdbe329eec7416b1a340"
+    }
+  },
+  "labels": [
+    "heist",
+    "phish-hack",
+    "scam",
+    "ofac-sanctioned",
+    "ofac-sanctions-lists"
+  ],
+  "labelContains": "exploit",
+  "labelSuffix": "-attack",
+  "accountNameContains": "exploiter"
+}

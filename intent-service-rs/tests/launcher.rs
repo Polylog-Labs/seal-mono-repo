@@ -1,0 +1,93 @@
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+/// `make run` from either Makefile starts the service itself with the saved environment path and
+/// this checkout's run. A saved `INTENT_RUNNER`, which can name files that no longer exist, is not used.
+#[test]
+fn make_run_starts_the_service_with_saved_host_settings() {
+    let root = env::temp_dir().join(format!("seal-launcher-{}", rand::random::<u64>()));
+    let service = root.join("intent-service-rs");
+    let binary = service.join("target/release/seal-intent-service");
+    fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::copy(source.join("../Makefile"), root.join("Makefile")).unwrap();
+    for name in ["Makefile", "run.sh"] {
+        fs::copy(source.join(name), service.join(name)).unwrap();
+    }
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf 'run=%s\\n' \"$SEAL_TESTNET_RUN\"\nprintf '%s\\n' \"$@\"\n",
+    )
+    .unwrap();
+    let runner = root.join("host runner");
+    fs::write(&runner, "#!/bin/sh\necho runner used >&2\nexit 1\n").unwrap();
+    for path in [&binary, &runner] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let private_env = root.join("host private.env");
+    fs::write(&private_env, "").unwrap();
+    fs::write(
+        service.join(".runtime.mk"),
+        format!(
+            "INTENT_ENV_FILE := {}\nINTENT_RUNNER := {}\n",
+            private_env.display(),
+            runner.display()
+        ),
+    )
+    .unwrap();
+    // The launcher names the run from the working directory, with symlinks resolved.
+    let selected = root.canonicalize().unwrap().join("config/sepolia");
+    // The root Makefile builds the service and `seal`, the wallet it proves with.
+    let builds = [
+        (
+            &root,
+            &["-o", "intent-build", "-o", "seal-cli", "-o", "seal-stark"][..],
+        ),
+        (&service, &["-o", "build"][..]),
+    ];
+    for (cwd, skip_builds) in builds {
+        for (subsidy, flag) in [("0", ""), ("1", "--subsidize\n")] {
+            let result = Command::new("make")
+                .arg("--no-print-directory")
+                .args(skip_builds)
+                .arg("run")
+                .arg(format!("SUBSIDIZE={subsidy}"))
+                .current_dir(cwd)
+                .env_remove("INTENT_RUNNER")
+                .env_remove("SEAL_TESTNET_RUN")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let env = private_env.display();
+            let run = selected.display();
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                format!(
+                    "run={run}\n--env\n{env}\nprepare-run\nrun=\n--env\n{env}\npostgres\nrun={run}\n--env\n{env}\nrun\n{flag}"
+                )
+            );
+        }
+    }
+    // `make reset` runs that command alone, with the same environment and run.
+    let result = Command::new("make")
+        .args(["--no-print-directory", "-o", "intent-build", "reset"])
+        .arg("INTENT_RESET_FLAGS=--execute --mainnet")
+        .current_dir(&root)
+        .env_remove("SEAL_TESTNET_RUN")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let (env, run) = (private_env.display(), selected.display());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!("run={run}\n--env\n{env}\nreset\n--execute\n--mainnet\n")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

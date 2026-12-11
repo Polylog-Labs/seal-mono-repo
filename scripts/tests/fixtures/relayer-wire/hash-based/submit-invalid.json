@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/submit",
+    "body": {}
+  },
+  "status": 422,
+  "body": {
+    "error": "invalid_intent"
+  }
+}

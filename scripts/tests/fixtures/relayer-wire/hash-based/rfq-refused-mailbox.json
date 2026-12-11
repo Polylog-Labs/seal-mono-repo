@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/rfq/messages"
+  },
+  "status": 410,
+  "body": {
+    "error": "unsupported_format",
+    "message": "This request format is unsupported. Update the app and try again."
+  }
+}

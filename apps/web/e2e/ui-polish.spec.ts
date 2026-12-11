@@ -1,0 +1,552 @@
+import { navigateMobile } from "./mobile-navigation";
+import { openSandboxDeposit, unlockAccount } from "./fixtures/account-setup";
+import {
+  accountCatalog,
+  emptySealPool,
+  installPool,
+  rpcUrl,
+} from "./fixtures/seal-pool";
+import { fundedSealPool } from "./fixtures/funded-pool";
+import { expect, test, type Page } from "./fixtures/test";
+import deployed from "../test-support/fork-deployment.ts";
+import mock from "../test-support/fork-deployment.ts";
+
+/** `FIXTURE_PASSWORD` of fixtures/account-access.ts, which runs in the page. */
+const FIXTURE_PASSWORD = "fixture passphrase with seven plain words";
+
+/**
+ * Opens "/" on the suite's synthetic Sepolia deployment on any dev server: a plain `vite` has no
+ * account catalog, and "/" then falls back to the preview, which is the sandbox. Its pool has no
+ * code on Sepolia, so an empty pool answers on an intercepted RPC; on a live RPC the account's
+ * sync fails, and its error panel takes the dock.
+ */
+async function serveDeployment(page: Page) {
+  const config = {
+    ...deployed,
+    rpcUrl,
+    rpcFallbacks: undefined,
+    rpcPolicy: undefined,
+  };
+  await page.route(accountCatalog, (route) => route.fulfill({ json: config }));
+  await emptySealPool(page, deployed);
+}
+
+async function serveRates(page: Page, failed = () => false) {
+  await page.route("**/api/market?kind=rates*", async (route) => {
+    if (failed()) return route.fulfill({ status: 503 });
+    const fetchedAt = await page.evaluate(() => Date.now());
+    await route.fulfill({
+      json: {
+        rates: ["USDC", "USDT", "WETH", "WBTC", "wstETH"].map((symbol) => ({
+          symbol,
+          apr: symbol === "wstETH" ? 0 : 0.045,
+          fetchedAt,
+        })),
+      },
+    });
+  });
+}
+
+test("saved rate status ages, expires offline, and recovers when connectivity returns", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  let failed = false;
+  await serveRates(page, () => failed);
+  await page.goto("/sandbox");
+  const status = page.locator(".public-rate-status");
+  await expect(status).toContainText("Updated just now");
+  failed = true;
+  await page.clock.fastForward(130_000);
+  await expect(status).toContainText("Showing saved rates");
+  await expect(status).toContainText("Updated 2 min ago");
+  // The assets table's APY column (asset, balance, APY, yield, actions).
+  const apy = page.getByTestId("asset-USDC").getByRole("cell").nth(2);
+  await expect(apy).toHaveText("4.60% net APY · saved");
+  await context.setOffline(true);
+  await expect(page.locator(".connection-notice")).toContainText(
+    "You’re offline",
+  );
+  await expect(status.getByRole("button")).toBeDisabled();
+  await page.clock.fastForward(61 * 60_000);
+  // The column shows the bare example rate.
+  await expect(apy).toHaveText("3.14%");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$28,915.92");
+  failed = false;
+  await context.setOffline(false);
+  await expect(page.locator(".connection-notice")).toHaveCount(0);
+  await expect(status).toContainText("Updated just now");
+  await expect(apy).toHaveText("4.60%");
+  await expect(page.getByTestId("asset-USDC")).not.toContainText("saved");
+});
+
+test("pane navigation preserves scroll positions and moves keyboard focus to the page title", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveRates(page);
+  await page.goto("/sandbox");
+  await expect(page.getByTestId("private-balance")).toBeVisible();
+  await expect(page.locator(".public-rate-status")).toContainText(
+    "Updated just now",
+  );
+  const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+  await page.evaluate(() => window.scrollTo(0, 450));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  await navigateMobile(page, "Pool");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(
+    page.getByRole("heading", { name: "Pool", exact: true }),
+  ).toBeFocused();
+  await page.evaluate(() => window.scrollTo(0, 250));
+  await nav.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Pool", exact: true }),
+  ).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(250);
+});
+
+for (const width of [320, 390, 760]) {
+  test(`mobile navigation keeps every page reachable at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: width === 390 ? "light" : "dark" });
+    await serveRates(page);
+    await page.goto("/sandbox");
+    const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme",
+      width === 390 ? "light" : "blue",
+    );
+    await expect(nav.getByRole("button")).toHaveText([
+      "Overview",
+      "Swap",
+      /Transfers/,
+      "More",
+    ]);
+    const targets = await nav.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const rect = button.getBoundingClientRect();
+        return {
+          width: rect.width,
+          height: rect.height,
+          left: rect.left,
+          right: rect.right,
+        };
+      }),
+    );
+    for (const target of targets) {
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(target.left).toBeGreaterThanOrEqual(0);
+      expect(target.right).toBeLessThanOrEqual(width);
+    }
+    for (const [name, title] of [
+      ["Swap", "Swap"],
+      ["Transfers", "Shielded transfers"],
+      ["Activity", "Activity"],
+      ["Pool", "Pool"],
+      ["Settings", "Settings"],
+      ["Overview", "Overview"],
+    ]) {
+      await navigateMobile(page, name);
+      await expect(
+        page.getByRole("heading", { name: title, exact: true, level: 1 }),
+      ).toBeFocused();
+      await expect(page.locator(".topbar h1")).toHaveText(title);
+      await expect(page.locator("main h1")).toHaveCount(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.locator(".app-shell")).not.toHaveAttribute("inert", "");
+      if (["Activity", "Pool", "Settings"].includes(name)) {
+        await expect(
+          nav.getByRole("button", { name: "More", exact: true }),
+        ).toHaveAccessibleDescription(`${name} selected`);
+      } else {
+        await expect(
+          nav.getByRole("button", { name, exact: true }),
+        ).toHaveAttribute("aria-current", "page");
+      }
+    }
+    await page.screenshot({
+      path: info.outputPath("mobile-navigation.png"),
+      animations: "disabled",
+    });
+    await navigateMobile(page, "Settings");
+    await nav.getByRole("button", { name: "More", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "More", exact: true });
+    await expect(
+      dialog.getByRole("button", { name: "Settings", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await page.screenshot({
+      path: info.outputPath("mobile-more.png"),
+      animations: "disabled",
+    });
+  });
+}
+
+test("mobile More menu supports dismissal, keyboard focus and desktop resizing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveRates(page);
+  await page.goto("/sandbox");
+  const more = page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .getByRole("button", { name: "More", exact: true });
+  const dialog = page.getByRole("dialog", { name: "More", exact: true });
+  // A docked panel, not a modal: focus starts on it and moves through it in
+  // order, without a trap.
+  await more.click();
+  await expect(dialog).toBeFocused();
+  await expect(dialog).toHaveAttribute("aria-modal", "false");
+  await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Close dialog", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  // Pages are listed alphabetically.
+  await expect(
+    dialog.getByRole("button", { name: "Activity", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await dialog
+    .getByRole("button", { name: "Close dialog", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".app-shell")).not.toHaveAttribute("inert", "");
+  // Every page is in the top bar or its overflow menu.
+  const header = page.locator("header");
+  const shown = await header
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button")
+    .count();
+  expect(shown).toBeGreaterThan(0);
+  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(6);
+  await header.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
+  ).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+});
+
+for (const theme of ["light", "blue"]) {
+  test(`sandbox help opens from Settings and returns focus in ${theme} theme`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await serveRates(page);
+    await page.goto("/sandbox");
+    await expect(page.getByTestId("private-balance")).toBeVisible();
+    await page.evaluate(
+      (theme) => document.documentElement.setAttribute("data-theme", theme),
+      theme,
+    );
+    // The top bar has no help button: the sandbox's guide opens from its Settings.
+    const header = page.locator("header");
+    await expect(
+      header.getByRole("button", { name: "Help", exact: true }),
+    ).toHaveCount(0);
+    await header.getByRole("button", { name: "More", exact: true }).click();
+    const tools = page.locator(".nav-menu-panel");
+    await expect(
+      tools.getByRole("button", { name: "How SEAL works" }),
+    ).toHaveCount(0);
+    await tools.getByRole("button", { name: "Settings", exact: true }).click();
+    const help = page.getByRole("button", { name: "How SEAL works" });
+    await help.click();
+    const dialog = page.getByRole("dialog", { name: "How SEAL works" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "false");
+    await expect(dialog).toContainText("Deposit a supported asset");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(help).toBeFocused();
+    await navigateMobile(page, "Overview");
+    await expect(
+      page
+        .getByRole("navigation", { name: "Mobile navigation" })
+        .getByRole("button", { name: "Transfers", exact: true }),
+    ).toHaveAccessibleDescription("1 incoming transfer");
+    await page.screenshot({
+      path: info.outputPath("overview-mobile.png"),
+      fullPage: true,
+    });
+    await navigateMobile(page, "Pool");
+    await page.screenshot({
+      path: info.outputPath("pool-mobile.png"),
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.screenshot({
+      path: info.outputPath("pool-desktop.png"),
+      fullPage: true,
+    });
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`transfers keeps send, receive and account tools accessible at ${width}px`, async ({
+    page,
+    context,
+  }, info) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await serveRates(page);
+    await serveDeployment(page);
+    await page.goto("/sandbox");
+    await expect(page.locator(".app-shell")).toBeVisible();
+    await page.evaluate(async (config) => {
+      const path = "/e2e/fixtures/account-access.ts";
+      const { accountAccessFixture } = await import(/* @vite-ignore */ path);
+      const account = await accountAccessFixture(config);
+      await account.enroll();
+      account.close();
+    }, deployed);
+    await page.goto("/");
+    await expect(page.locator(".app-shell")).toBeVisible();
+    // An unlock lives only in the page that made it: a new visit asks for the password again.
+    await unlockAccount(page, FIXTURE_PASSWORD);
+    await page.evaluate(() =>
+      document.documentElement.setAttribute("data-theme", "blue"),
+    );
+    const nav = page.getByRole("navigation", {
+      name: width < 760 ? "Mobile navigation" : "Main navigation",
+    });
+    await nav
+      .getByRole("button", {
+        name: width < 760 ? "Transfers" : "Shielded transfers",
+        exact: true,
+      })
+      .click();
+    const sendTab = page.getByRole("tab", { name: "Send", exact: true });
+    const receiveTab = page.getByRole("tab", { name: "Receive", exact: true });
+    await expect(
+      page.getByRole("heading", { name: "Send privately" }),
+    ).toBeInViewport();
+    await expect(
+      page.locator(".transfers-page .shield-card-heading img"),
+    ).toBeVisible();
+    if (width === 1440) {
+      await expect(
+        page.locator(".transfers-page .transfer-art img"),
+      ).toBeVisible();
+    }
+    await expect(
+      page.getByRole("button", { name: /^Review transfer/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Your transfers" }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
+    await page.screenshot({
+      path: info.outputPath("transfers.png"),
+      fullPage: true,
+    });
+
+    await receiveTab.click();
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy my address" }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toMatch(/^SEAL_[A-Za-z]+$/);
+    const open = page.getByRole("button", { name: /^Open a transfer/ });
+    await open.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Receive a transfer");
+    const options = dialog.getByRole("group", { name: "Receive options" });
+    await expect(
+      options.getByRole("button", { name: "Payment file" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await options.getByRole("button", { name: "My address" }).click();
+    await expect(
+      dialog.getByLabel("Your private address", { exact: true }),
+    ).toHaveValue(/^SEAL_[A-Za-z]+$/);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await page
+      .getByRole("button", { name: "Request payment", exact: true })
+      .click();
+    await expect(dialog).toHaveAccessibleName("Request a payment");
+    await expect(
+      dialog.getByLabel("Amount to request", { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await sendTab.click();
+
+    if (width < 760) await navigateMobile(page, "Overview");
+    else
+      await nav.getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.locator(".balance-card")).toBeVisible();
+    await expect(
+      page.getByText("Proof verification", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Verifier status unavailable", { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.locator(".testnet-rate-details")).toHaveCount(0);
+  });
+}
+
+test("footer reaches the viewport bottom on short pages and follows long content", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await serveRates(page);
+  await serveDeployment(page);
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Shielded transfers" })
+    .click();
+  const footer = page.locator("footer");
+  await expect(footer).toBeInViewport();
+  await expect
+    .poll(async () => {
+      const bounds = await footer.boundingBox();
+      return Math.abs(bounds!.y + bounds!.height - 1500);
+    })
+    .toBeLessThan(2);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await footer.scrollIntoViewIfNeeded();
+  const content = await page
+    .getByRole("region", { name: "Your transfers" })
+    .boundingBox();
+  const bottom = await footer.boundingBox();
+  expect(bottom!.y).toBeGreaterThanOrEqual(content!.y + content!.height);
+  const links = await footer.locator(".footer-resources").boundingBox();
+  const nav = await page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .boundingBox();
+  expect(links!.y + links!.height).toBeLessThanOrEqual(nav!.y);
+});
+
+for (const mode of ["idle", "aave"] as const) {
+  test(`the overview's last section shows what is idle and what is in Aave (25 USDC ${mode})`, async ({
+    page,
+  }) => {
+    const usdc = mock.walletDeployment.positions.find(
+      (p) => p.symbol === "USDC" && p.mode === mode,
+    )!;
+    await page.route("**/api/market?kind=prices", (route) =>
+      route.fulfill({
+        json: { quotes: { USDC: { usd: 1, updatedAt: Date.now() } } },
+      }),
+    );
+    await page.route("https://data-api.binance.vision/**", (route) =>
+      route.abort(),
+    );
+    await installPool(page, mock);
+    // 25 USDC of shares in one saved note, in the chosen position: an idle share is a token
+    // unit, an Aave share is worth one at the funded pool's totals.
+    const commitment = await page.evaluate(
+      async ({ config, position, shares }) => {
+        const path = "/e2e/fixtures/funded-account.ts";
+        const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
+        return fundedAccountFixture(config, position, shares);
+      },
+      {
+        config: { ...mock, rpcUrl },
+        position: usdc.id,
+        shares: mode === "idle" ? "25000000" : "25000000000000",
+      },
+    );
+    await fundedSealPool(page, mock, BigInt(commitment));
+    await page.reload();
+    await unlockAccount(page, FIXTURE_PASSWORD);
+    await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+    const [idle, aave] =
+      mode === "idle" ? ["$25.00", "$0.00"] : ["$0.00", "$25.00"];
+    // Closed, the section's line already says where the money is: together, the total balance.
+    const summary = page.getByTestId("idle-aave-summary");
+    await expect(summary).toHaveText(`Idle ${idle} · Aave ${aave}`);
+    await page.getByText("Positions and notes", { exact: true }).click();
+    const table = page.getByRole("region", { name: "Idle and Aave balances" });
+    await expect(table).toBeVisible();
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Asset",
+      "Idle",
+      "In Aave",
+    ]);
+    const cells = table.getByTestId("idle-aave-USDC").getByRole("cell");
+    await expect(cells.nth(mode === "idle" ? 0 : 1)).toHaveText("25$25.00");
+    await expect(cells.nth(mode === "idle" ? 1 : 0)).toHaveText("0—");
+    await expect(table.getByTestId("idle-aave-total")).toHaveText(
+      `Total${idle}${aave}`,
+    );
+    // A hidden balance stays hidden here too.
+    await page.getByRole("button", { name: "Hide balance" }).click();
+    await expect(summary).toHaveText("Idle •••• · Aave ••••");
+    await expect(table.getByTestId("idle-aave-total")).toHaveText(
+      "Total••••••••",
+    );
+    await expect(table).not.toContainText("25");
+  });
+}
+
+test("a tap on the phone's bar closes the open panel, on the same page too", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/sandbox");
+  const bar = page.getByRole("navigation", { name: "Mobile navigation" });
+  const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
+  const more = page.getByRole("dialog", { name: "More", exact: true });
+  for (const name of ["Swap", "Overview"]) {
+    await openSandboxDeposit(page);
+    await expect(deposit).toBeVisible();
+    await bar.getByRole("button", { name, exact: true }).click();
+    await expect(deposit).toHaveCount(0);
+    await expect(
+      page.getByRole("banner").getByRole("heading", { level: 1 }),
+    ).toHaveText(name);
+    await bar.getByRole("button", { name: "More", exact: true }).click();
+    await expect(more).toBeVisible();
+    await bar.getByRole("button", { name, exact: true }).click();
+    await expect(more).toHaveCount(0);
+  }
+  // More opens over nothing, and closes itself.
+  await bar.getByRole("button", { name: "More", exact: true }).click();
+  await expect(more).toBeVisible();
+  await bar.getByRole("button", { name: "More", exact: true }).click();
+  await expect(more).toHaveCount(0);
+});
+
+test("the language menu stays on a phone's screen", async ({ page }) => {
+  await page.goto("/sandbox");
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: /^More/ })
+      .click();
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    const box = (await page
+      .getByRole("menu", { name: "Language", exact: true })
+      .boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  }
+});

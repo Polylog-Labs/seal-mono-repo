@@ -1,0 +1,123 @@
+/* Which position a sale or withdrawal spends: "Idle 1,993.94 | Aave 897.33", the chosen one raised. */
+.funds-from {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+.swap-amount-cards .funds-from {
+  background: var(--surface);
+}
+.funds-from button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.funds-from button span {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.funds-from button:hover:not(:disabled) {
+  color: var(--text);
+}
+.funds-from button[aria-pressed="true"] {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.funds-from button:disabled {
+  cursor: default;
+}
+
+/* The Sell label with the switch beside it, in the label's own height. */
+.swap-amount-cards .swap-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin: -3px 0 3px;
+}
+.swap-amount-cards .swap-card-head .swap-card-label {
+  margin-bottom: 0;
+}
+
+/* Why the amount doesn't fit, and the ways out. */
+.funds-shortfall {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, #d97706 9%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+.funds-shortfall p {
+  margin: 0;
+}
+.funds-remedies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.funds-remedy {
+  min-height: 0;
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--blue-soft);
+  box-shadow: none;
+  color: var(--blue);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.funds-remedy:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.funds-remedy:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Small controls in dense rows keep their look on phones; an invisible margin takes the tap. */
+@media (max-width: 760px) and (pointer: coarse) {
+  :root .funds-from button,
+  :root .funds-remedy {
+    position: relative;
+  }
+  :root .funds-from button::after,
+  :root .funds-remedy::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}

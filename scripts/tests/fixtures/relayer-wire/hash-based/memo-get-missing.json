@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/memos/0x152af9b4139ee7c18b7ac1a45f13dde2e4d16b8feb47bf29b8d3987b213abd54"
+  },
+  "status": 404,
+  "body": {
+    "error": "memo_not_found"
+  }
+}

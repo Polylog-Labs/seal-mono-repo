@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SEAL address QR test</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; background: #fff; color: #102b26; font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+p { margin: 6px 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+label { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
+select, input, button, textarea { font: inherit; width: 100%; padding: 8px; border: 1px solid #8aa39d; border-radius: 6px; background: #fff; color: inherit; }
+button { cursor: pointer; }
+button.main { background: #102b26; color: #fff; }
+button:disabled { opacity: .4; }
+#stage { display: grid; justify-items: center; gap: 8px; min-height: 300px; align-content: start; }
+#stage img { display: block; border-radius: 12px; background: #fff; height: auto; }
+.row { display: flex; gap: 8px; width: 100%; max-width: 420px; }
+#clock { font-variant-numeric: tabular-nums; font-size: 20px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+td, th { border-bottom: 1px solid #d5dfdc; padding: 3px 6px; text-align: left; }
+.scroll { overflow-x: auto; }
+textarea { height: 90px; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+<h1>SEAL address QR test</h1>
+<p>Throwaway random data. No code here is a usable address. Nothing is sent anywhere.</p>
+<div class="fields">
+  <label>Screen showing the code <input id="screen" placeholder="MacBook Air, iPhone 15…"></label>
+  <label>Phone scanning <input id="phone" placeholder="Pixel 8, Android 16…"></label>
+  <label>Scanner <select id="scanner"><option>native camera</option><option>app scanner</option></select></label>
+  <label>Light <select id="light"><option>normal</option><option>dim</option></select></label>
+  <label>Size on screen <select id="size"><option value="240">240 px (dialog)</option><option value="280" selected>280 px (Receive today)</option><option value="340">340 px</option><option value="420">420 px (laptop)</option></select></label>
+  <label>Drawing <select id="draw"><option value="whole">whole pixels</option><option value="640">640 px (Receive today)</option></select></label>
+  <label>Code <select id="code"></select></label>
+</div>
+<div id="stage">
+  <div id="clock">Ready</div>
+  <div class="row">
+    <button id="start" class="main">Show and start</button>
+    <button id="pass" disabled>Scanned</button>
+    <button id="fail" disabled>Failed</button>
+  </div>
+  <img id="image" alt="QR code under test" hidden>
+  <div id="about"></div>
+</div>
+<h2 style="font-size:16px">Results</h2>
+<div class="scroll"><table id="table"></table></div>
+<textarea id="csv" readonly aria-label="Results as CSV"></textarea>
+<div class="row">
+  <button id="copy">Copy results</button>
+  <button id="undo">Remove last</button>
+  <button id="clear">Clear all</button>
+</div>
+</main>
+<script>
+"use strict";
+const CODES = /*CODES*/[];
+const $ = (id) => document.getElementById(id);
+const KEY = "seal-address-qr-test";
+const COLUMNS = ["screen", "phone", "scanner", "light", "size", "dpr", "draw", "code", "modules", "result", "seconds"];
+let results = [];
+try { results = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+let started = 0, ticker = 0;
+
+// "640" is the image AddressQr.tsx shows: 640 px, 4-module margin, same rounding.
+// "whole" gives every module 8 px, so none is wider than its neighbour.
+function draw(code) {
+  const bytes = Uint8Array.from(atob(code.bits), (c) => c.charCodeAt(0));
+  const canvas = document.createElement("canvas");
+  const width = (canvas.width = canvas.height = $("draw").value === "whole" ? (code.modules + 8) * 8 : 640);
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(width, width);
+  const scale = width / (code.modules + 8), margin = 4 * scale;
+  for (let y = 0; y < width; y++)
+    for (let x = 0; x < width; x++) {
+      let dark = false;
+      if (x >= margin && y >= margin && x < width - margin && y < width - margin) {
+        const i = Math.floor((y - margin) / scale) * code.modules + Math.floor((x - margin) / scale);
+        dark = (bytes[i >> 3] & (128 >> (i & 7))) !== 0;
+      }
+      image.data.set(dark ? [16, 43, 38, 255] : [255, 255, 255, 255], (y * width + x) * 4);
+    }
+  context.putImageData(image, 0, 0);
+  return canvas.toDataURL("image/png");
+}
+const current = () => CODES[$("code").selectedIndex];
+function show() {
+  const code = current();
+  $("image").src = draw(code);
+  $("image").width = Number($("size").value);
+  $("image").hidden = false;
+  $("about").textContent = `${code.label}: ${code.modules} modules, ${code.characters} characters`;
+}
+function stop() {
+  clearInterval(ticker);
+  started = 0;
+  $("image").hidden = true;
+  $("about").textContent = "";
+  $("start").disabled = false;
+  $("pass").disabled = $("fail").disabled = true;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(results)); } catch {}
+  const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
+  $("csv").value = [COLUMNS.join(","), ...results.map((row) => COLUMNS.map((name) => quote(row[name])).join(","))].join("\n");
+  const table = $("table");
+  table.replaceChildren();
+  for (const [tag, rows] of [["th", [Object.fromEntries(COLUMNS.map((name) => [name, name]))]], ["td", [...results].reverse()]])
+    for (const row of rows) {
+      const line = table.insertRow();
+      for (const name of COLUMNS) {
+        const cell = document.createElement(tag);
+        cell.textContent = row[name];
+        line.append(cell);
+      }
+    }
+}
+function finish(result) {
+  if (!started) return;
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  const code = current();
+  results.push({
+    screen: $("screen").value.trim(), phone: $("phone").value.trim(), scanner: $("scanner").value, light: $("light").value,
+    size: $("size").value, dpr: devicePixelRatio, draw: $("draw").value, code: code.id, modules: code.modules, result, seconds,
+  });
+  save();
+  stop();
+  $("clock").textContent = `${code.id}: ${result}, ${seconds} s`;
+  // The first three codes are the main run; step through them.
+  if ($("code").selectedIndex < 3) $("code").selectedIndex = ($("code").selectedIndex + 1) % 3;
+}
+for (const code of CODES) $("code").add(new Option(`${code.label} (${code.modules})`, code.id));
+$("start").onclick = () => {
+  if (!$("screen").value.trim() || !$("phone").value.trim()) {
+    $("clock").textContent = "Fill in both devices first";
+    return;
+  }
+  show();
+  $("start").disabled = true;
+  $("pass").disabled = $("fail").disabled = false;
+  started = performance.now();
+  ticker = setInterval(() => ($("clock").textContent = `${((performance.now() - started) / 1000).toFixed(1)} s`), 100);
+};
+$("pass").onclick = () => finish("scanned");
+$("fail").onclick = () => finish("failed");
+for (const id of ["screen", "phone", "scanner", "light", "size", "draw", "code"])
+  $(id).addEventListener("change", () => { if (started) { stop(); $("clock").textContent = "Settings changed: start again"; } });
+$("copy").onclick = () => {
+  $("csv").select();
+  // The page is opened over plain HTTP on phones, where the clipboard API is missing.
+  $("clock").textContent = document.execCommand("copy") ? "Copied" : "Copy the text by hand";
+};
+$("undo").onclick = () => { results.pop(); save(); };
+$("clear").onclick = () => { if (confirm("Delete every result?")) { results = []; save(); } };
+save();
+</script>
+</body>
+</html>

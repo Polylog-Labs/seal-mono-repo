@@ -1,0 +1,65 @@
+[
+  {
+    "symbol": "USDC",
+    "chainId": 1,
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png",
+    "sha256": "6d14601d0b1109046e366592b8c0f256ffb075f69180b65dddd97ae665d49f9e"
+  },
+  {
+    "symbol": "USDT",
+    "chainId": 1,
+    "address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png",
+    "sha256": "1c2ecfc8c08a821a4839f2ae0df1d8796a8df233939b537b4e26514fa4f91196"
+  },
+  {
+    "symbol": "WETH",
+    "chainId": 1,
+    "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2/logo.png",
+    "sha256": "c253d7c5d4203783e31bde1d33e143f6a9ce1defac24ab5e06948847696b80a1"
+  },
+  {
+    "symbol": "DAI",
+    "chainId": 1,
+    "address": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x6B175474E89094C44Da98b954EedeAC495271d0F/logo.png",
+    "sha256": "1891aa6964b441a4a84a63c97550aba96fd06ac9a455cf3943203518e4495354"
+  },
+  {
+    "symbol": "EURC",
+    "chainId": 1,
+    "address": "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c/logo.png",
+    "sha256": "8e00e6b681ac8889923ad4f1868706db50b92e49445fb78694c2c18b0edc7296"
+  },
+  {
+    "symbol": "PYUSD",
+    "chainId": 1,
+    "address": "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x6c3ea9036406852006290770BEdFcAbA0e23A0e8/logo.png",
+    "sha256": "4c7fa20f35d4bbcf84b6938910c1ee9e0d8b959e76f164340324cf02f23e8ee6"
+  },
+  {
+    "symbol": "wstETH",
+    "chainId": 1,
+    "address": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0/logo.png",
+    "sha256": "39dac1611f888eb2059618c595d0d6f96a8e62a9651edc8f609198b3c755d96d"
+  },
+  {
+    "symbol": "XAUT",
+    "chainId": 1,
+    "address": "0x68749665FF8D2d112Fa859AA293F07A622782F38",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x68749665FF8D2d112Fa859AA293F07A622782F38/logo.png",
+    "sha256": "e9adb8df54200a884f5c0404eedf985bbba9e37ff5deb402a3db0f27c8988231"
+  },
+  {
+    "symbol": "WBTC",
+    "chainId": 1,
+    "address": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+    "source": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599/logo.png",
+    "sha256": "488ed9e5d7ca087193df45676173c580b2fb8b9fd40ab90619f910029cc1ae28"
+  }
+]

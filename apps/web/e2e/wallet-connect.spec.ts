@@ -1,0 +1,135 @@
+import { expect, test, type Page } from "./fixtures/test";
+import mock from "../test-support/fork-deployment.ts";
+import { installPool } from "./fixtures/seal-pool";
+
+const ADDRESS = "0x04e700000000000000000000000000000000c8c6";
+
+/**
+ * Browser wallets as extensions inject them: each announces itself over EIP-6963, and
+ * window.ethereum is a wrapper, never the announced object itself (MetaMask's proxy; Brave). The
+ * approval prompt takes `delay` ms.
+ */
+async function wallets(page: Page, names: [string, string][], delay = 600) {
+  await page.addInitScript(
+    ({ names, delay, address }) => {
+      const provider = (name: string) => ({
+        isMetaMask: true,
+        ...(name === "Brave Wallet" ? { isBraveWallet: true } : {}),
+        on() {},
+        removeListener() {},
+        async request({ method }: { method: string }) {
+          const granted = (window as any).__granted ?? {};
+          if (method === "eth_accounts") return granted[name] ? [address] : [];
+          if (method === "eth_requestAccounts") {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            (window as any).__granted = { ...granted, [name]: true };
+            (window as any).__connected = name;
+            return [address];
+          }
+          if (method === "eth_chainId") return "0xaa36a7";
+          if (method === "net_version") return "11155111";
+          throw new Error(`Unsupported ${method}`);
+        },
+      });
+      const announced = names.map(([name, rdns]) => ({
+        info: { uuid: rdns, name, icon: "", rdns },
+        provider: provider(name),
+      }));
+      (window as any).ethereum = { ...announced.at(-1)!.provider };
+      window.addEventListener("eip6963:requestProvider", () => {
+        for (const detail of announced)
+          window.dispatchEvent(
+            new CustomEvent("eip6963:announceProvider", {
+              detail: Object.freeze(detail),
+            }),
+          );
+      });
+      // Anything that opens over the page while connecting, and any reload.
+      (window as any).__opened = [];
+      new MutationObserver(() => {
+        for (const dialog of document.querySelectorAll(
+          '[role="dialog"], .dock-panel:not([hidden]) .modal',
+        ))
+          (window as any).__opened.push(
+            dialog.getAttribute("aria-label") ??
+              dialog.querySelector("h2")?.textContent ??
+              "dialog",
+          );
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+      sessionStorage.setItem(
+        "loads",
+        String(Number(sessionStorage.getItem("loads") ?? 0) + 1),
+      );
+    },
+    { names, delay, address: ADDRESS },
+  );
+}
+
+test("several browser wallets (Brave): Connect asks which one, then connects it", async ({
+  page,
+}) => {
+  await wallets(page, [
+    ["Brave Wallet", "com.brave.wallet"],
+    ["MetaMask", "io.metamask"],
+  ]);
+  await installPool(page, mock);
+  const header = page.getByRole("banner");
+  await header.getByRole("button", { name: "Connect wallet" }).click();
+  const menu = page.getByRole("menu", { name: "Choose a wallet" });
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Brave Wallet",
+    "MetaMask",
+  ]);
+  await menu.getByRole("menuitem", { name: "Brave Wallet" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(
+    header.getByRole("button", { name: /^Brave Wallet · 0x04e7…/i }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__connected)).toBe(
+    "Brave Wallet",
+  );
+  expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
+  expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
+});
+
+test("connecting a wallet keeps the page in place: the pill says Connecting…, no panel opens", async ({
+  page,
+}) => {
+  await wallets(page, [["MetaMask", "io.metamask"]], 1500);
+  await installPool(page, mock);
+  const header = page.getByRole("banner");
+  const sections = page.locator(
+    "main :is(.balance-card, .peace-card, .assets-panel, .activity-panel)",
+  );
+  await expect(sections).toHaveCount(4);
+  await header.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(
+    header.getByRole("button", { name: "Connecting…" }),
+  ).toBeDisabled();
+  await expect(sections).toHaveCount(4);
+  await expect(
+    header.getByRole("button", { name: /^MetaMask · 0x04e7…/i }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
+  expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
+  await expect(sections).toHaveCount(4);
+});
+
+test("the wallet chooser closes with Escape and connects nothing", async ({
+  page,
+}) => {
+  await wallets(page, [
+    ["Brave Wallet", "com.brave.wallet"],
+    ["MetaMask", "io.metamask"],
+  ]);
+  await installPool(page, mock);
+  const trigger = page
+    .getByRole("banner")
+    .getByRole("button", { name: "Connect wallet" });
+  await trigger.click();
+  await expect(page.getByRole("menu", { name: "Choose a wallet" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "Choose a wallet" })).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => (window as any).__connected)).toBeUndefined();
+});

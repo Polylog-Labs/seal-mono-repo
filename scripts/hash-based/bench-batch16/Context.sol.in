@@ -1,0 +1,26 @@
+    function ctxMatches(uint256[N] memory pv, address pool, Ctx memory c) internal view returns (bool) {
+        uint256 h = uint256(keccak256(abi.encode(CTX_TAG, block.chainid, pool, c)));
+        return matchesHash(pv, CTX, CTX_LIMBS, h);
+    }
+
+    function scopeMatches(uint256[N] memory pv, address pool) internal view returns (bool) {
+        return matchesHash(pv, SCOPE, SCOPE_LIMBS,
+            uint256(keccak256(abi.encode(SCOPE_TAG, block.chainid, pool))));
+    }
+
+    function matchesHash(uint256[N] memory pv, uint256 at, uint256 count, uint256 h)
+        private pure returns (bool matches)
+    {
+        assert(at + count <= N);
+        assembly ("memory-safe") {
+            matches := 1
+            let p := add(pv, shl(5, at))
+            for { let end := add(p, shl(5, count)) } lt(p, end) { p := add(p, 32) } {
+                if iszero(eq(mload(p), and(h, 0x3fffffff))) {
+                    matches := 0
+                    break
+                }
+                h := shr(30, h)
+            }
+        }
+    }

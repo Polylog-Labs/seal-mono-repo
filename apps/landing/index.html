@@ -1,0 +1,1854 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f8fafd" />
+    <script>
+      // Apply the saved theme before styles paint; storage is optional.
+      let preference;
+      try {
+        preference = localStorage.getItem("seal:landing-theme");
+      } catch {}
+      const theme =
+        preference === "light" || preference === "dark"
+          ? preference
+          : matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+      document.documentElement.dataset.theme = theme;
+      document.querySelector('meta[name="theme-color"]').content =
+        theme === "dark" ? "#070e1b" : "#f8fafd";
+    </script>
+    <title>SEAL · Keep your onchain financial life private.</title>
+    <meta
+      name="description"
+      content="Earn, send, swap and trade from a private onchain balance. Market swaps and margin positions stay public. Testnet only; mainnet is not live."
+    />
+    <link rel="canonical" href="https://sealpool.app/" />
+    <!--alternates-->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SEAL" />
+    <meta property="og:url" content="https://sealpool.app/" />
+    <meta
+      property="og:title"
+      content="SEAL · Privacy-preserving DEX on Ethereum"
+    />
+    <meta
+      property="og:description"
+      content="Swap, send and earn from a private balance."
+    />
+    <meta
+      property="og:image"
+      content="https://sealpool.app/seal-pool-social.png"
+    />
+    <meta property="og:image:width" content="1800" />
+    <meta property="og:image:height" content="945" />
+    <meta property="og:image:type" content="image/png" />
+    <meta
+      property="og:image:alt"
+      content="SEAL: privacy-preserving DEX on Ethereum. A white illustrated seal in a hood holding a blue dollar coin."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@sealpoolapp" />
+    <meta
+      name="twitter:title"
+      content="SEAL · Privacy-preserving DEX on Ethereum"
+    />
+    <meta
+      name="twitter:description"
+      content="Swap, send and earn from a private balance."
+    />
+    <meta
+      name="twitter:image"
+      content="https://sealpool.app/seal-pool-social.png"
+    />
+    <meta
+      name="twitter:image:alt"
+      content="SEAL: privacy-preserving DEX on Ethereum. A white illustrated seal in a hood holding a blue dollar coin."
+    />
+    <link rel="icon" href="../web/public/seal-icon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="../web/public/seal-icon.png" />
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./polish.css" />
+    <link rel="stylesheet" href="./action-card.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="nav-wrap">
+        <a class="wordmark" translate="no" href="#" aria-label="SEAL home"
+          >seal<span>.</span></a
+        >
+        <nav class="landing-nav" aria-label="Main navigation">
+          <a href="#why-seal" aria-current="location">About</a>
+          <a href="#trading" data-context="menu">Trade</a>
+          <a href="#build">Build</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#principles">Principles</a>
+          <a data-docs-link href="https://docs.sealpool.app/">Docs</a>
+        </nav>
+        <div class="header-actions">
+          <details class="language-select" data-languages>
+            <summary aria-label="Language">
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1m14 20-5-10-5 10m2-4h6"
+                />
+              </svg>
+            </summary>
+            <div class="language-list" translate="no"><!--languages--></div>
+          </details>
+          <button
+            class="theme-toggle"
+            type="button"
+            aria-label="Switch to dark mode"
+            aria-pressed="false"
+            hidden
+          >
+            <svg
+              class="theme-moon"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z" />
+            </svg>
+            <svg
+              class="theme-sun"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
+              />
+            </svg>
+            <span class="theme-label">Dark</span>
+          </button>
+          <a
+            class="button button-small"
+            data-app-link
+            href="https://app.sealpool.app/"
+            >Go to app <span aria-hidden="true">↗</span></a
+          >
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero-section" aria-labelledby="hero-title">
+        <canvas class="hero-flow" aria-hidden="true"></canvas>
+        <div class="hero section-wrap">
+          <div class="hero-copy">
+            <p class="hero-kicker">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <rect x="5" y="10" width="14" height="11" rx="3" />
+                <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+              </svg>
+              Your private onchain account
+            </p>
+            <h1 id="hero-title" data-hero>
+              Keep your onchain<br />financial life<br /><span class="accent"
+                >private.</span
+              >
+            </h1>
+            <p class="hero-description">
+              Earn, send, swap and trade from a private balance.
+            </p>
+            <div class="actions">
+              <a class="button" data-app-link href="https://app.sealpool.app/"
+                >Open app <span aria-hidden="true">↗</span></a
+              >
+              <a class="button button-secondary" href="#how-it-works"
+                >How it works <span aria-hidden="true">↓</span></a
+              >
+            </div>
+            <ul class="hero-principles" aria-label="Account principles">
+              <li>
+                <span aria-hidden="true">01</span> Zero entry &amp; exit fees
+              </li>
+              <li><span aria-hidden="true">02</span> Permissionless</li>
+              <li><span aria-hidden="true">03</span> Self-custodial</li>
+            </ul>
+          </div>
+          <div class="hero-account" data-action-card>
+            <!-- The default card is visible before JavaScript; the interactive form uses the same styles. -->
+            <section
+              data-initial-action-card
+              class="action-card landing-action-card"
+              aria-label="Private account actions"
+            >
+              <div
+                class="action-tabs"
+                role="tablist"
+                aria-label="Account actions"
+                style="grid-template-columns: repeat(5, minmax(0px, 1fr))"
+              >
+                <button
+                  id="landing-initial-panel-deposit"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="landing-initial-panel"
+                  tabindex="0"
+                >
+                  Deposit</button
+                ><button
+                  id="landing-initial-panel-withdraw"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="landing-initial-panel"
+                  tabindex="-1"
+                >
+                  Withdraw</button
+                ><button
+                  id="landing-initial-panel-send"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="landing-initial-panel"
+                  tabindex="-1"
+                >
+                  Send</button
+                ><button
+                  id="landing-initial-panel-swap"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="landing-initial-panel"
+                  tabindex="-1"
+                >
+                  Swap
+                </button>
+              </div>
+              <div
+                class="action-card-height"
+                id="landing-initial-panel"
+                role="tabpanel"
+                aria-labelledby="landing-initial-panel-deposit"
+              >
+                <div class="action-card-content">
+                  <form action="https://app.sealpool.app/">
+                    <div class="landing-action-heading">
+                      <div>
+                        <h2>Deposit</h2>
+                        <p>Add assets to your private savings.</p>
+                      </div>
+                      <img
+                        width="64"
+                        height="64"
+                        alt=""
+                        src="../web/public/illustrations/seal-savings.webp"
+                      />
+                    </div>
+                    <div class="landing-amount-card">
+                      <div class="landing-amount-label">
+                        <label for="landing-amount">Amount</label>
+                      </div>
+                      <div class="landing-amount-row">
+                        <input
+                          id="landing-amount"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          placeholder="0"
+                          value=""
+                        /><button
+                          type="button"
+                          class="swap-token-select"
+                          aria-label="Amount asset"
+                          aria-haspopup="listbox"
+                          aria-expanded="false"
+                        >
+                          <span
+                            aria-hidden="true"
+                            class="token-badge asset-logo usdc small"
+                            ><img
+                              alt=""
+                              width="32"
+                              height="32"
+                              decoding="async"
+                              src="../web/public/tokens/usdc.png" /></span
+                          ><strong>USDC</strong
+                          ><svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="lucide lucide-chevron-down"
+                            aria-hidden="true"
+                          >
+                            <path d="m6 9 6 6 6-6"></path>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="landing-action-destination">
+                      <span>Into</span><strong>Your private savings</strong>
+                    </div>
+                    <button type="submit" class="button landing-action-cta">
+                      Deposit <span aria-hidden="true">→</span>
+                    </button>
+                    <p class="landing-action-note">
+                      Continue in the app to connect and confirm.
+                    </p>
+                  </form>
+                </div>
+              </div>
+            </section>
+          </div>
+          <a class="scroll-cue" href="#why-seal"
+            ><span aria-hidden="true">↓</span> Meet your private account</a
+          >
+        </div>
+      </section>
+      <section id="why-seal" class="section-wrap account-section">
+        <div class="section-intro">
+          <h2>
+            Your wallet shouldn't reveal<br /><span
+              >your financial decisions.</span
+            >
+          </h2>
+          <p>SEAL keeps your balance and payments private.</p>
+        </div>
+        <div class="account-comparison">
+          <article class="account-card public-account">
+            <div class="account-card-heading">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              </span>
+              <div>
+                <p class="eyebrow">PUBLIC WALLET</p>
+                <h3>Alice's public wallet</h3>
+              </div>
+              <span class="visibility-tag">Public</span>
+            </div>
+            <dl>
+              <div>
+                <dt>Balance</dt>
+                <dd>$183,422</dd>
+              </div>
+              <div>
+                <dt>Received</dt>
+                <dd>10,000 USDC</dd>
+              </div>
+              <div>
+                <dt>Sent</dt>
+                <dd>500 USDC</dd>
+              </div>
+              <div>
+                <dt>Trades with a maker</dt>
+                <dd>Public · linked to Alice</dd>
+              </div>
+              <div>
+                <dt>Market swaps &amp; margin</dt>
+                <dd>Public · linked to Alice</dd>
+              </div>
+            </dl>
+          </article>
+          <article class="account-card private-account">
+            <div class="account-card-heading">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="5" y="10" width="14" height="11" rx="3" />
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+                </svg>
+              </span>
+              <div>
+                <p class="eyebrow">SEAL ACCOUNT</p>
+                <h3>Alice's private wallet</h3>
+              </div>
+              <span class="visibility-tag">SEAL</span>
+            </div>
+            <dl>
+              <div>
+                <dt>Balance</dt>
+                <dd>Private</dd>
+              </div>
+              <div>
+                <dt>Received</dt>
+                <dd>Private</dd>
+              </div>
+              <div>
+                <dt>Sent</dt>
+                <dd>Private</dd>
+              </div>
+              <div>
+                <dt>Trades with a maker</dt>
+                <dd>Private</dd>
+              </div>
+              <div>
+                <dt>Market swaps &amp; margin</dt>
+                <dd>Visible · not tied to Alice</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+        <p class="section-footnote">
+          Deposits, withdrawals and transaction metadata remain public. A maker
+          sees the trades it quotes.
+          <a data-docs-link href="https://docs.sealpool.app/privacy/"
+            >What stays private →</a
+          >
+        </p>
+      </section>
+
+      <section
+        id="advantages"
+        class="section-wrap account-section advantages-section"
+        aria-labelledby="advantages-title"
+      >
+        <header class="advantages-header">
+          <div>
+            <p class="eyebrow">PRIVACY WITHOUT COMPROMISE.</p>
+            <h2 id="advantages-title">
+              Privacy without permission.<br />
+              <span>Without taxing your capital.</span>
+            </h2>
+          </div>
+          <p class="advantages-lede">
+            The permissionless private financial account on Ethereum.
+          </p>
+        </header>
+        <div class="advantages-layout">
+          <ul class="advantages-points">
+            <li>
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="5" y="11" width="14" height="9.5" rx="2.5" />
+                  <path d="M8.5 11V7.8a3.6 3.6 0 0 1 6.9-1.5" />
+                  <path d="M12 14.8v2" />
+                </svg>
+              </span>
+              <div>
+                <h3>No permission required.</h3>
+                <p>
+                  No association set providers. No mandatory screening. No
+                  approval committees. No third-party viewing keys. No way for
+                  us to censor you. The protocol verifies your proof, not your
+                  identity.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="currentColor"
+                >
+                  <path d="M12 2 5.6 12.2 12 16V2Z" />
+                  <path d="M12 2v14l6.4-3.8L12 2Z" opacity=".55" />
+                  <path d="M5.6 13.6 12 22v-4.6l-6.4-3.8Z" />
+                  <path d="M12 17.4V22l6.4-8.4-6.4 3.8Z" opacity=".55" />
+                </svg>
+              </span>
+              <div>
+                <h3>Native Ethereum DeFi.</h3>
+                <p>
+                  Earn, send, swap and trade from one private balance. Put your
+                  capital to work without sacrificing your financial privacy.
+                </p>
+              </div>
+            </li>
+            <li id="aml-check">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3 4.8 5.9v5.6c0 4.4 3 8 7.2 9.4 4.2-1.4 7.2-5 7.2-9.4V5.9L12 3Z"
+                  />
+                  <path d="m8.9 12 2.2 2.2 4-4.2" />
+                </svg>
+              </span>
+              <div>
+                <h3>
+                  Proof of funds, on your terms.
+                  <span class="visibility-tag">Optional AML report</span>
+                </h3>
+                <p>
+                  SEAL starts from “innocent until proven guilty.” A signed SEAL
+                  AML report shows where your funds came from: anyone you share
+                  it with can check the deposits onchain and whether the funding
+                  addresses are on the Chainalysis sanctions list. You make it
+                  on your device and choose who sees it.
+                </p>
+                <a
+                  class="text-link"
+                  data-docs-link
+                  href="https://docs.sealpool.app/account-statements/"
+                  >How AML reports work <span aria-hidden="true">→</span></a
+                >
+              </div>
+            </li>
+          </ul>
+          <article
+            class="advantages-fees"
+            aria-labelledby="advantages-fees-title"
+          >
+            <header class="advantages-fees-head">
+              <p class="eyebrow">SEAL PROTOCOL FEES</p>
+              <h3 id="advantages-fees-title">Free to enter. Free to leave.</h3>
+            </header>
+            <dl class="advantages-stats" data-fee-ticker>
+              <div>
+                <dt>Deposit fees<small>Into your private balance</small></dt>
+                <dd>
+                  <span class="visually-hidden">0%</span>
+                  <span class="fee-value" data-fee-value aria-hidden="true"
+                    >0%</span
+                  >
+                </dd>
+              </div>
+              <div>
+                <dt>Withdrawal fees<small>Out to any address</small></dt>
+                <dd>
+                  <span class="visually-hidden">0%</span>
+                  <span class="fee-value" data-fee-value aria-hidden="true"
+                    >0%</span
+                  >
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  Yield commission<small>Your Aave yield stays yours</small>
+                </dt>
+                <dd>
+                  <span class="visually-hidden">0%</span>
+                  <span class="fee-value" data-fee-value aria-hidden="true"
+                    >0%</span
+                  >
+                </dd>
+              </div>
+            </dl>
+            <p class="advantages-note">
+              The 0% figures refer to SEAL protocol fees. Network gas, relayer
+              fees and applicable trading fees still apply. Lending yield is
+              variable.
+              <a data-docs-link href="https://docs.sealpool.app/fees-costs/"
+                >Fees &amp; Costs <span aria-hidden="true">→</span></a
+              >
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section
+        id="possibilities"
+        class="section-wrap account-section capabilities-section"
+      >
+        <div class="section-intro">
+          <p class="eyebrow">EARN. SEND. RECEIVE. PRIVATELY.</p>
+          <h2>Your next move,<br /><span>unseen.</span></h2>
+          <p>
+            Earn, send and receive without putting your balance on public
+            display.
+          </p>
+        </div>
+        <div class="features">
+          <article class="feature">
+            <div class="feature-art">
+              <picture>
+                <img
+                  data-seal-art="ethereum"
+                  src="../web/public/illustrations/seal-ethereum.webp"
+                  width="1254"
+                  height="1254"
+                  alt="SEAL holding a blue Ethereum token"
+                  loading="lazy"
+              /></picture>
+            </div>
+            <span class="feature-number">01 / EARN</span>
+            <h3>Earn yield.<br />Keep your balance private.</h3>
+            <p>Earn variable Aave yield on supported assets.</p>
+            <a data-docs-link href="https://docs.sealpool.app/earn/"
+              >How earning works →</a
+            >
+          </article>
+          <article class="feature">
+            <div class="feature-art">
+              <picture>
+                <img
+                  data-seal-art="transfer"
+                  src="../web/public/illustrations/seal-transfer.webp"
+                  width="1254"
+                  height="1254"
+                  alt="Two seals sharing a token"
+                  loading="lazy"
+              /></picture>
+            </div>
+            <span class="feature-number">02 / SEND</span>
+            <h3>Send funds.<br />Keep the details private.</h3>
+            <p>
+              A direct send goes straight into their private balance, with
+              nothing to claim.
+            </p>
+            <a data-docs-link href="https://docs.sealpool.app/send-receive/"
+              >Send &amp; receive →</a
+            >
+          </article>
+          <article class="feature">
+            <div class="feature-art">
+              <picture>
+                <img
+                  data-seal-art="privacy"
+                  src="../web/public/illustrations/seal-privacy.webp"
+                  width="1254"
+                  height="1254"
+                  alt="SEAL keeping a token private"
+                  loading="lazy"
+              /></picture>
+            </div>
+            <span class="feature-number">03 / RECEIVE</span>
+            <h3>Receive payments.<br />By address or by link.</h3>
+            <p>
+              Share one SEAL address with everyone, or get paid by a link that
+              never shows it.
+            </p>
+            <a
+              data-docs-link
+              href="https://docs.sealpool.app/send-receive/#your-address"
+              >How to receive →</a
+            >
+          </article>
+        </div>
+      </section>
+
+      <section
+        id="trading"
+        class="trading-section"
+        aria-labelledby="trading-title"
+      >
+        <div class="section-wrap">
+          <div class="section-intro">
+            <h2 id="trading-title">Trade <span>privately.</span></h2>
+            <p>
+              Swap assets or open margin positions from your private SEAL
+              balance.
+            </p>
+          </div>
+          <div class="trading-grid">
+            <div class="trading-copy">
+              <div id="swap" class="trading-capability">
+                <span class="trading-number" aria-hidden="true">01</span>
+                <div>
+                  <h3>Swap assets. Stay in SEAL.</h3>
+                  <p>
+                    Place market or limit orders and keep the proceeds in your
+                    private balance.
+                  </p>
+                  <a
+                    class="text-link"
+                    data-docs-link
+                    href="https://docs.sealpool.app/swap/"
+                    >Explore swaps →</a
+                  >
+                </div>
+              </div>
+              <div id="private-quotes" class="trading-capability">
+                <span class="trading-number" aria-hidden="true">02</span>
+                <div>
+                  <h3>Ask makers. The best price wins.</h3>
+                  <p>
+                    Private quotes from makers settle onchain without showing
+                    the assets or amounts.
+                  </p>
+                  <a
+                    class="text-link"
+                    data-docs-link
+                    href="https://docs.sealpool.app/swap/#private-quotes"
+                    >Private quotes →</a
+                  >
+                </div>
+              </div>
+              <div id="margin" class="trading-capability">
+                <span class="trading-number" aria-hidden="true">03</span>
+                <div>
+                  <h3>Go long. Go short.</h3>
+                  <p>
+                    Open margin positions from SEAL and return the proceeds to
+                    your private balance.
+                  </p>
+                </div>
+              </div>
+              <div id="copy-trading" class="trading-capability">
+                <span class="trading-number" aria-hidden="true">04</span>
+                <div>
+                  <h3>Don’t let anyone copy your trades.</h3>
+                  <p>
+                    SEAL orders come from one shared private pool, so there is
+                    no wallet to follow.
+                  </p>
+                  <p class="trading-evidence">
+                    When funds’ large sales leaked, their selling costs rose
+                    40%<a
+                      class="cite"
+                      href="https://doi.org/10.1111/jofi.12840"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Barbon, Di Maggio, Franzoni &amp; Landier, Journal of Finance, 2019"
+                      aria-label="Source: Barbon, Di Maggio, Franzoni and Landier, Journal of Finance, 2019"
+                      ><sup>1</sup></a
+                    >. When hedge funds had to disclose their holdings, their
+                    returns fell<a
+                      class="cite"
+                      href="https://doi.org/10.1016/j.jfineco.2017.06.001"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Shi, Journal of Financial Economics, 2017"
+                      aria-label="Source: Shi, Journal of Financial Economics, 2017"
+                      ><sup>2</sup></a
+                    >.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div class="trading-side">
+              <div
+                class="trade-calculator"
+                data-trade-calculator
+                aria-labelledby="calculator-title"
+              >
+                <div class="trade-calculator-heading">
+                  <h3 id="calculator-title" class="eyebrow">
+                    LEVERAGE CALCULATOR
+                  </h3>
+                  <span class="inline-status">WETH / USDC</span>
+                </div>
+                <div class="leverage-calc-grid">
+                  <form class="trade-form">
+                    <fieldset class="trade-direction">
+                      <legend class="visually-hidden">
+                        Position direction
+                      </legend>
+                      <label
+                        ><input
+                          type="radio"
+                          name="direction"
+                          value="long"
+                          checked
+                        /><span>Long ↗</span></label
+                      >
+                      <label
+                        ><input
+                          type="radio"
+                          name="direction"
+                          value="short"
+                        /><span>Short ↘</span></label
+                      >
+                    </fieldset>
+                    <div class="leverage-calc-prices">
+                      <label
+                        class="trade-field trade-margin-field"
+                        for="trade-margin"
+                        ><span>Margin value</span
+                        ><span class="trade-input"
+                          ><input
+                            id="trade-margin"
+                            name="margin"
+                            type="text"
+                            inputmode="decimal"
+                            value="1000"
+                            required
+                            aria-describedby="trade-error"
+                            autocomplete="off"
+                          /><span>USDC</span></span
+                        ></label
+                      >
+                      <label class="trade-field" for="trade-entry"
+                        ><span>Entry price</span
+                        ><span class="trade-input"
+                          ><input
+                            id="trade-entry"
+                            name="entry"
+                            type="text"
+                            inputmode="decimal"
+                            value="3000"
+                            required
+                            aria-describedby="trade-error"
+                            autocomplete="off"
+                          /><span>USDC</span></span
+                        ></label
+                      >
+                      <label class="trade-field" for="trade-target"
+                        ><span>Expected price</span
+                        ><span class="trade-input"
+                          ><input
+                            id="trade-target"
+                            name="target"
+                            type="text"
+                            inputmode="decimal"
+                            value="3600"
+                            required
+                            aria-describedby="trade-error"
+                            autocomplete="off"
+                          /><span>USDC</span></span
+                        ></label
+                      >
+                    </div>
+                    <div class="trade-leverage">
+                      <div>
+                        <label for="trade-leverage">Leverage</label
+                        ><output for="trade-leverage" data-leverage-value
+                          >2×</output
+                        >
+                      </div>
+                      <input
+                        id="trade-leverage"
+                        name="leverage"
+                        type="range"
+                        min="1"
+                        max="5"
+                        step="0.1"
+                        value="2"
+                      />
+                      <div
+                        class="trade-leverage-ticks"
+                        aria-label="Set leverage"
+                      >
+                        <button type="button" data-leverage="1">1×</button
+                        ><button type="button" data-leverage="2">2×</button
+                        ><button type="button" data-leverage="3">3×</button
+                        ><button type="button" data-leverage="4">4×</button
+                        ><button type="button" data-leverage="5">5×</button>
+                      </div>
+                    </div>
+                    <p
+                      id="trade-error"
+                      class="trade-error"
+                      role="status"
+                      hidden
+                    >
+                      Enter a positive amount and prices to see your estimate.
+                    </p>
+                  </form>
+                  <div class="leverage-calc-results">
+                    <div
+                      class="trade-forecast"
+                      aria-live="polite"
+                      aria-atomic="true"
+                    >
+                      <p class="leverage-calc-forecast-label">
+                        Estimated P&amp;L at your expected price
+                      </p>
+                      <div class="leverage-calc-forecast-value">
+                        <output class="leverage-calc-pnl" data-trade-pnl
+                          >+$400.00</output
+                        ><span class="leverage-calc-return" data-trade-return
+                          >+40.0% on margin</span
+                        >
+                      </div>
+                      <p
+                        class="trade-liquidation-notice"
+                        data-trade-notice
+                        hidden
+                      ></p>
+                    </div>
+                    <dl class="trade-position-summary">
+                      <div>
+                        <dt>Position value at entry</dt>
+                        <dd data-trade-notional>2,000.00 USDC</dd>
+                      </div>
+                      <div>
+                        <dt>Est. liquidation price</dt>
+                        <dd data-trade-liquidation>1,807.23 USDC</dd>
+                      </div>
+                    </dl>
+                    <svg
+                      class="trade-chart"
+                      data-trade-chart
+                      viewBox="0 0 340 190"
+                      role="img"
+                      aria-labelledby="trade-chart-title trade-chart-description"
+                    >
+                      <title id="trade-chart-title">
+                        Profit and loss by WETH price
+                      </title>
+                      <desc id="trade-chart-description">
+                        Change the prices or leverage to explore profit, loss,
+                        and liquidation.
+                      </desc>
+                    </svg>
+                    <div class="trade-chart-legend" aria-hidden="true">
+                      <span class="entry">Entry</span
+                      ><span class="target">Expected</span
+                      ><span class="liquidation">Liquidation</span
+                      ><span>WETH price (USDC) →</span>
+                    </div>
+                  </div>
+                </div>
+                <noscript
+                  ><p class="trade-calculator-note">
+                    Enable JavaScript to adjust this example.
+                  </p></noscript
+                >
+              </div>
+
+              <div class="trading-boundary">
+                <strong>Private funding. Public execution.</strong>
+                <p>
+                  Market swaps and margin positions are public, but they don't
+                  name your SEAL account. Trades with a maker settle privately.
+                </p>
+              </div>
+              <a
+                class="button"
+                data-sandbox-link
+                data-sandbox-view="swap"
+                href="https://app.sealpool.app/sandbox?network=ethereum#swap"
+                >Try trading in the sandbox <span aria-hidden="true">→</span></a
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="build"
+        class="section-wrap account-section build-section"
+        aria-labelledby="build-title"
+      >
+        <div class="section-intro">
+          <p class="eyebrow">OPEN TO EVERYONE.</p>
+          <h2 id="build-title">Run your own <span>private market.</span></h2>
+          <p>
+            A private market: quotes and trades never appear on a public order
+            book.
+          </p>
+        </div>
+        <div class="build-grid">
+          <article class="build-card build-card-maker">
+            <div class="build-card-heading">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" />
+                </svg>
+              </span>
+              <span class="feature-number">01 / MAKER</span>
+            </div>
+            <h3>Run a maker.<br />No permission, no listing fee.</h3>
+            <p>
+              Quote your own inventory to takers; each trade settles as two
+              private payments that hide the assets and amounts.
+            </p>
+            <div class="build-card-foot">
+              <code class="build-command"
+                ><span aria-hidden="true">$</span>seal maker init</code
+              >
+              <a data-docs-link href="https://docs.sealpool.app/maker/"
+                >Run a maker →</a
+              >
+            </div>
+          </article>
+          <article class="build-card">
+            <div class="build-card-heading">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="3.5" y="4" width="17" height="7" rx="2" />
+                  <rect x="3.5" y="13" width="17" height="7" rx="2" />
+                  <path d="M7.5 7.5h.01M7.5 16.5h.01" />
+                </svg>
+              </span>
+              <span class="feature-number">02 / RELAYER</span>
+            </div>
+            <h3>Run a relayer.<br />Set your own fee.</h3>
+            <p>Relay private transactions for a markup over gas.</p>
+            <div class="build-card-foot">
+              <code class="build-command"
+                ><span aria-hidden="true">$</span>make run</code
+              >
+              <a
+                data-docs-link
+                href="https://docs.sealpool.app/protocol/relayer-operations/"
+                >Run a relayer →</a
+              >
+            </div>
+          </article>
+          <article class="build-card">
+            <div class="build-card-heading">
+              <span class="account-symbol" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" />
+                </svg>
+              </span>
+              <span class="feature-number">03 / APPS</span>
+            </div>
+            <h3>Build an app.<br />Take private payments.</h3>
+            <p>
+              Start from SealCheckout, an example contract that takes payment
+              from a private balance.
+            </p>
+            <div class="build-card-foot">
+              <code class="build-command">examples/SealCheckout.sol</code>
+              <a
+                data-docs-link
+                href="https://docs.sealpool.app/protocol/integration/"
+                >Build on SEAL →</a
+              >
+            </div>
+          </article>
+        </div>
+        <p class="section-footnote">
+          Makers you ask see your request's size and pair. Deposits and
+          withdrawals stay public.
+          <a data-docs-link href="https://docs.sealpool.app/protocol/rfq/"
+            >How private quotes work →</a
+          >
+        </p>
+      </section>
+
+      <section id="how-it-works" class="section-wrap account-section">
+        <div class="section-intro">
+          <picture class="flow-art" aria-hidden="true">
+            <img
+              data-seal-art="party"
+              src="../web/public/illustrations/seal-party.webp"
+              width="640"
+              height="640"
+              alt=""
+              loading="lazy"
+            />
+          </picture>
+          <h2>Deposit. Use. <span>Withdraw.</span></h2>
+        </div>
+        <ol class="simple-steps">
+          <li>
+            <span>01</span>
+            <h3>Deposit</h3>
+            <p>Add a supported asset from your wallet; deposits are public.</p>
+          </li>
+          <li>
+            <span>02</span>
+            <h3>Use</h3>
+            <p>Earn, send, swap or trade from your private balance.</p>
+          </li>
+          <li>
+            <span>03</span>
+            <h3>Withdraw</h3>
+            <p>Return funds to a fresh public wallet.</p>
+          </li>
+        </ol>
+        <div class="flow-actions">
+          <a
+            class="button"
+            data-sandbox-link
+            href="https://app.sealpool.app/sandbox?network=ethereum"
+            >Try the sandbox <span aria-hidden="true">→</span></a
+          >
+        </div>
+      </section>
+
+      <section
+        id="support"
+        class="section-wrap support-section"
+        aria-labelledby="support-title"
+      >
+        <div>
+          <h2 id="support-title">Know what's supported.</h2>
+          <a
+            class="text-link"
+            data-docs-link
+            href="https://docs.sealpool.app/networks/"
+            >Supported assets &amp; markets →</a
+          >
+        </div>
+        <ul class="supported-networks" aria-label="Networks">
+          <li>Ethereum</li>
+          <li>Base</li>
+        </ul>
+      </section>
+
+      <section id="recovery" class="section-wrap recovery-section">
+        <div>
+          <h2>Your private balance<br /><span>has its own backup.</span></h2>
+        </div>
+        <div class="recovery-copy">
+          <p>
+            Your account is 24 recovery words. The app has you download them as
+            a recovery file, one printable page. Keep it offline.
+          </p>
+          <p>
+            Restore on any device or any copy of the app with the words, and
+            your encrypted backup comes back with them. No email and no sign-in.
+            A device password locks only that browser's copy.
+          </p>
+          <a
+            class="text-link"
+            data-docs-link
+            href="https://docs.sealpool.app/backup-recovery/"
+            >Backup &amp; recovery →</a
+          >
+        </div>
+      </section>
+
+      <section
+        id="principles"
+        class="principles-section"
+        aria-labelledby="principles-title"
+      >
+        <div class="section-wrap">
+          <div class="principles-header">
+            <div class="section-intro principles-intro">
+              <p class="eyebrow">PRIVACY WITHOUT COMPROMISE.</p>
+              <h2 id="principles-title">SEAL's <span>principles.</span></h2>
+              <p>
+                Ten principles guide how we are building a self-custodial,
+                permissionless financial system on Ethereum. SEAL is designed to
+                be CROPS-aligned (censorship resistant, open, private and
+                secure) and to pass the walk-away test. The contracts have no
+                owner who can freeze or pause them, and anyone can run a
+                relayer. The gaps still open are listed in the docs.
+                <a
+                  class="text-link principles-docs-link"
+                  data-docs-link
+                  href="https://docs.sealpool.app/crops/"
+                  >How SEAL meets CROPS ↗</a
+                >
+                <a
+                  class="text-link principles-docs-link"
+                  data-docs-link
+                  href="https://docs.sealpool.app/principles/"
+                  >Read the principles in full ↗</a
+                >
+              </p>
+            </div>
+            <picture class="principles-art">
+              <img
+                src="../web/public/illustrations/seal-principles.webp"
+                width="1536"
+                height="1024"
+                loading="lazy"
+                decoding="async"
+                alt="Two playful seals holding Ethereum and USDC tokens in a blue pool"
+              />
+            </picture>
+          </div>
+
+          <section
+            class="principle principle-illustrated"
+            aria-labelledby="privacy-right-title"
+          >
+            <div class="principle-heading">
+              <p class="eyebrow">01 / A UNIVERSAL RIGHT</p>
+              <h3 id="privacy-right-title">Freedom requires privacy.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Privacy gives us room to think independently, support causes,
+                and build our futures without constantly looking over our
+                shoulders.
+              </p>
+              <p>
+                We can hold cash or gold without publishing our balances and
+                transaction histories. Why should digital money be any
+                different?
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >Financial privacy is a universal right, not a
+                  privilege.</strong
+                >
+              </p>
+            </div>
+            <picture class="principle-art">
+              <img
+                src="../web/public/illustrations/seal-freedom.webp"
+                width="1536"
+                height="1024"
+                loading="lazy"
+                decoding="async"
+                alt="A smiling seal floating peacefully in a blue pool"
+              />
+            </picture>
+          </section>
+
+          <section class="principle" aria-labelledby="permission-title">
+            <div class="principle-heading">
+              <p class="eyebrow">02 / ENDURING RIGHTS</p>
+              <h3 id="permission-title">Rights must outlast governments.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Governments change. Borders shift. Humans are born free. Our
+                rights should endure wherever we live and whoever holds office.
+                Cryptography offers common mathematical rules that do not change
+                with elections or political ideologies.
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >Rights are inherent to being human. They are not gifts from
+                  governments.</strong
+                >
+              </p>
+            </div>
+          </section>
+
+          <section class="principle" aria-labelledby="innocence-title">
+            <div class="principle-heading">
+              <p class="eyebrow">03 / PRESUMPTION OF INNOCENCE</p>
+              <h3 id="innocence-title">Innocent until proven guilty.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                A financial protocol should verify that transactions follow its
+                rules. People should not have to prove their innocence to an
+                approval committee before they can exercise financial privacy.
+              </p>
+              <p>
+                Individuals can selectively disclose their financial information
+                if they choose. The protocol must not require disclosure as a
+                condition of participation.
+              </p>
+              <p class="principle-statement">
+                <strong>Privacy is a right, not an acquittal.</strong>
+              </p>
+            </div>
+          </section>
+
+          <section class="principle" aria-labelledby="money-state-title">
+            <div class="principle-heading">
+              <p class="eyebrow">04 / FINANCIAL FREEDOM</p>
+              <h3 id="money-state-title">Separate money and the state.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                People should be free to hold and exchange value without
+                political permission. Decentralized networks and zero-knowledge
+                proofs make it possible to verify transactions without placing
+                every financial decision under a central authority.
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >Freedom requires privacy. Privacy requires
+                  cryptography.</strong
+                >
+              </p>
+            </div>
+          </section>
+
+          <section class="principle" aria-labelledby="ownership-title">
+            <div class="principle-heading">
+              <p class="eyebrow">05 / SELF-CUSTODY</p>
+              <h3 id="ownership-title">Your assets. Your control.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Ownership means being able to use what belongs to you.
+                Self-custody, censorship resistance, and permissionless access
+                must be foundational. You should remain in control even if an
+                operator disappears or a company fails.
+              </p>
+              <p class="principle-statement">
+                <strong>Your keys. Your capital. Your choice.</strong>
+              </p>
+            </div>
+          </section>
+
+          <section
+            class="principle principle-illustrated principle-art-right"
+            aria-labelledby="capital-title"
+          >
+            <div class="principle-heading">
+              <p class="eyebrow">06 / HUMAN FLOURISHING</p>
+              <h3 id="capital-title">
+                Capital should serve human flourishing.
+              </h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Money is neutral. People give it purpose: feeding families,
+                funding ideas, building businesses, and supporting communities.
+                Everyone should be free to put their capital to work where they
+                believe it will do the most good.
+              </p>
+              <p>
+                Financial freedom creates room to plan for tomorrow, care for
+                the people you love, and build a life of your own choosing.
+              </p>
+              <p class="principle-statement">
+                <strong>Human flourishing is the ultimate goal.</strong>
+              </p>
+            </div>
+            <picture class="principle-art">
+              <img
+                src="../web/public/illustrations/seal-flourishing.webp"
+                width="1536"
+                height="1024"
+                loading="lazy"
+                decoding="async"
+                alt="A seal in a straw hat watering a seedling in a terracotta pot"
+              />
+            </picture>
+          </section>
+
+          <section class="principle" aria-labelledby="backdoors-title">
+            <div class="principle-heading">
+              <p class="eyebrow">07 / NO SPECIAL ACCESS</p>
+              <h3 id="backdoors-title">
+                No backdoors. No privileged observers.
+              </h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Privacy cannot depend on an operator's goodwill. We reject
+                privileged viewing keys and mechanisms that let others inspect
+                private financial activity without the individual's consent.
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >No mandatory screening. No approval committees. No
+                  backdoors.</strong
+                >
+              </p>
+            </div>
+          </section>
+
+          <section class="principle" aria-labelledby="disclosure-title">
+            <div class="principle-heading">
+              <p class="eyebrow">08 / DISCLOSURE BY CHOICE</p>
+              <h3 id="disclosure-title">
+                Privacy by default. Disclosure by choice.
+              </h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                You decide what to share, with whom, and when. Privacy should
+                reach beyond transaction contents to wallets, metadata, backups,
+                network activity, and recovery.
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >The default should be privacy. Transparency should be a
+                  choice.</strong
+                >
+              </p>
+            </div>
+          </section>
+
+          <section
+            class="principle principle-illustrated"
+            aria-labelledby="enduring-security-title"
+          >
+            <div class="principle-heading">
+              <p class="eyebrow">09 / LONG-TERM RESILIENCE</p>
+              <h3 id="enduring-security-title">Security must endure.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Public blockchain records can last indefinitely. As
+                surveillance, AI, and quantum computing advance, today's
+                protections must evolve.
+              </p>
+              <p>
+                SEAL uses post-quantum proofs on Ethereum. We also formally
+                verify critical parts of the protocol to help protect your
+                assets and privacy for decades to come.
+              </p>
+              <p class="principle-statement">
+                <strong
+                  >Privacy should not expire when technology advances.</strong
+                >
+              </p>
+            </div>
+            <picture class="principle-art">
+              <img
+                src="../web/public/illustrations/seal-security.webp"
+                width="1536"
+                height="1024"
+                loading="lazy"
+                decoding="async"
+                alt="A seal scientist with an Ethereum laptop beside supercomputer servers"
+              />
+            </picture>
+          </section>
+
+          <section class="principle" aria-labelledby="verify-title">
+            <div class="principle-heading">
+              <p class="eyebrow">10 / VERIFIABLE BY DESIGN</p>
+              <h3 id="verify-title">Don't trust. Verify.</h3>
+            </div>
+            <div class="principle-copy">
+              <p>
+                Privacy must be guaranteed by cryptography, not promises. We
+                believe in open-source code, independent scrutiny, and spending
+                as much effort trying to break our systems as we do building
+                them.
+              </p>
+              <p class="principle-statement">
+                <strong>Don't take our word for it. Verify it yourself.</strong>
+              </p>
+              <a
+                class="text-link"
+                data-docs-link
+                href="https://docs.sealpool.app/protocol/proving/"
+                >Explore the proving system ↗</a
+              >
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section
+        id="quotes"
+        class="quotes-section"
+        aria-labelledby="quotes-title"
+      >
+        <div class="section-wrap">
+          <div class="section-intro">
+            <h2 id="quotes-title">On <span>privacy</span></h2>
+          </div>
+          <div class="quotes-grid" data-quotes>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “Your net worth should not be a public API.”
+                </p>
+              </blockquote>
+              <figcaption>Maxime Desalle</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “…what you do with the cash in your pocket and who you buy
+                  from or give money to is your business…”
+                </p>
+              </blockquote>
+              <figcaption>Zooko Wilcox</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “It's about the ability to make a mistake without having it
+                  follow you for the rest of your life.”
+                </p>
+              </blockquote>
+              <figcaption>Edward Snowden</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “Computerization is robbing individuals of the ability to
+                  monitor and control the ways information about them is used.”
+                </p>
+              </blockquote>
+              <figcaption>David Chaum</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “…the right to maintain direct and exclusive control over our
+                  own assets is fundamental to the future of our liberty,
+                  privacy, and autonomy.”
+                </p>
+              </blockquote>
+              <figcaption>Peter Van Valkenburgh</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “Cryptography rearranges power: it configures who can do what,
+                  from what.”
+                </p>
+              </blockquote>
+              <figcaption>Phillip Rogaway</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">“Visibility is a trap.”</p>
+              </blockquote>
+              <figcaption>Michel Foucault</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “Over himself, over his own body and mind, the individual is
+                  sovereign.”
+                </p>
+              </blockquote>
+              <figcaption>John Stuart Mill</figcaption>
+            </figure>
+            <figure class="quote">
+              <blockquote>
+                <p class="quote-text">
+                  “Those who would give up essential Liberty, to purchase a
+                  little temporary Safety, deserve neither Liberty nor Safety.”
+                </p>
+              </blockquote>
+              <figcaption>Benjamin Franklin</figcaption>
+            </figure>
+          </div>
+          <div class="law-excerpts">
+            <h3 id="law-title">In the law</h3>
+            <table class="law-table" aria-labelledby="law-title">
+              <thead>
+                <tr>
+                  <th scope="col">Excerpt</th>
+                  <th scope="col">Author</th>
+                  <th scope="col" data-context="law">From</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="law-excerpt">
+                    “Indeed, the totality of bank records provides a virtual
+                    current biography.”
+                  </td>
+                  <td class="law-author">California Supreme Court</td>
+                  <td class="law-source">
+                    <cite>Burrows v. Superior Court</cite>, 13 Cal. 3d 238
+                    (1974)
+                  </td>
+                </tr>
+                <tr>
+                  <td class="law-excerpt">
+                    “Anonymity is a shield from the tyranny of the majority.”
+                  </td>
+                  <td class="law-author">
+                    Justice John Paul Stevens, for the U.S. Supreme Court
+                  </td>
+                  <td class="law-source">
+                    <cite>McIntyre v. Ohio Elections Commission</cite>, 514 U.S.
+                    334, 357 (1995)
+                  </td>
+                </tr>
+                <tr>
+                  <td class="law-excerpt">
+                    “…the banking transactions of an individual give a fairly
+                    accurate account of his religion, ideology, opinions, and
+                    interests…”
+                  </td>
+                  <td class="law-author">
+                    Justice William O. Douglas, dissenting
+                  </td>
+                  <td class="law-source">
+                    <cite>California Bankers Ass’n v. Shultz</cite>, 416 U.S.
+                    21, 85 (1974)
+                  </td>
+                </tr>
+                <tr>
+                  <td class="law-excerpt">
+                    “But what he seeks to preserve as private, even in an area
+                    accessible to the public, may be constitutionally
+                    protected.”
+                  </td>
+                  <td class="law-author">
+                    Justice Potter Stewart, for the U.S. Supreme Court
+                  </td>
+                  <td class="law-source">
+                    <cite>Katz v. United States</cite>, 389 U.S. 347, 351–52
+                    (1967)
+                  </td>
+                </tr>
+                <tr>
+                  <td class="law-excerpt">
+                    “For why declare that things shall not be done which there
+                    is no power to do?”
+                  </td>
+                  <td class="law-author">Alexander Hamilton</td>
+                  <td class="law-source">
+                    <cite>The Federalist</cite> No. 84 (1788)
+                  </td>
+                </tr>
+                <tr>
+                  <td class="law-excerpt">
+                    “The right of the people to be secure in their persons,
+                    houses, papers, and effects, against unreasonable searches
+                    and seizures, shall not be violated…”
+                  </td>
+                  <td class="law-author">United States Constitution</td>
+                  <td class="law-source">Fourth Amendment (1791)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="section-footnote quotes-note">
+            Quotes from public writing, talks, court opinions and founding
+            texts. Their authors are not affiliated with SEAL.
+          </p>
+        </div>
+      </section>
+
+      <section
+        id="privacy"
+        class="privacy-section"
+        aria-labelledby="privacy-title"
+      >
+        <div class="section-wrap">
+          <div class="privacy-overview">
+            <div class="privacy-intro">
+              <p class="eyebrow">PRIVATE BY DESIGN.</p>
+              <h2 id="privacy-title">Privacy without compromise.</h2>
+              <picture class="privacy-pool-art">
+                <img
+                  data-seal-art="poolLanding"
+                  src="../web/public/illustrations/seal-pool-1.webp"
+                  width="640"
+                  height="640"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Seals relaxing together in a blue pool"
+                />
+              </picture>
+            </div>
+            <div class="security-facts privacy-facts">
+              <div class="privacy-cryptography">
+                <article>
+                  <h3>Post quantum security at Ethereum's execution layer</h3>
+                  <p>
+                    SEAL secures its pool with hash-based SNARKs (STARKs).
+                    STARKs are quantum resistant and require no trusted setup.
+                  </p>
+                </article>
+                <article>
+                  <h3>Secure against “Harvest Now Decrypt Later”</h3>
+                  <p>
+                    SEAL keeps all encrypted messages and account files
+                    offchain. SEAL protects private messages with X-Wing, which
+                    combines ML-KEM-768 and X25519 to resist future quantum
+                    attacks.
+                  </p>
+                </article>
+                <article>
+                  <h3>No conjectured mathematics</h3>
+                  <p>
+                    The soundness analysis for SEAL's STARKs uses formally
+                    proven proximity bounds for Reed–Solomon codes. Lean
+                    machine-checks the theorem used for direct proofs.
+                  </p>
+                  <a
+                    href="https://github.com/Verified-zkEVM/ArkLib/blob/30b8a9bbe53b192bede1b8e1a2940512073ffa4b/ArkLib/Data/CodingTheory/ReedSolomon/MutualCorrelatedAgreement/Johnson/Curves.lean#L113"
+                    >See the Lean proof ↗</a
+                  >
+                </article>
+              </div>
+              <div class="privacy-assurances">
+                <article>
+                  <h3>No permission required</h3>
+                  <p>
+                    No access lists and no proof of innocence: the protocol
+                    checks your proof, not who you are.
+                  </p>
+                </article>
+                <article>
+                  <h3>Disclosure is your choice</h3>
+                  <p>
+                    Your private history is encrypted, and you choose when to
+                    export or share it.
+                  </p>
+                </article>
+              </div>
+            </div>
+          </div>
+
+          <section class="security-section" aria-labelledby="security-title">
+            <div>
+              <p class="eyebrow">SECURITY, IN PLAIN ENGLISH.</p>
+              <h2 id="security-title">Know what you're trusting.</h2>
+            </div>
+            <div class="security-facts">
+              <article>
+                <h3>Local browser proofs</h3>
+                <p>
+                  Zero-knowledge proofs are made in your browser, so no proving
+                  server sees your private data.
+                </p>
+                <a
+                  data-docs-link
+                  href="https://docs.sealpool.app/protocol/proving/"
+                  >Technical proving guide ↗</a
+                >
+              </article>
+              <article>
+                <h3>Your account. Your control.</h3>
+                <p>
+                  You hold the keys and smart contracts hold the assets; Aave
+                  lends, and solvers and makers fill trades.
+                </p>
+                <a
+                  data-docs-link
+                  href="https://docs.sealpool.app/risks-security/"
+                  >Risks &amp; security ↗</a
+                >
+              </article>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="closing-section" aria-labelledby="closing-title">
+        <div class="section-wrap closing-content">
+          <picture
+            ><img
+              data-seal-art="privacy"
+              src="../web/public/illustrations/seal-privacy.webp"
+              width="1254"
+              height="1254"
+              loading="lazy"
+              alt=""
+          /></picture>
+          <p class="eyebrow">SEAL. PRIVACY WITHOUT COMPROMISE.</p>
+          <h2 id="closing-title">
+            Financial freedom<br />should be <span>the default.</span>
+          </h2>
+          <p>
+            Not a privilege. Not an exception. Not something you need permission
+            to exercise.
+          </p>
+          <div class="actions">
+            <a
+              class="button"
+              data-sandbox-link
+              href="https://app.sealpool.app/sandbox?network=ethereum"
+              >Try the sandbox →</a
+            ><a
+              class="button button-secondary"
+              data-app-link
+              href="https://app.sealpool.app/"
+              >Open app ↗</a
+            >
+          </div>
+          <p class="section-footnote">
+            The sandbox uses demo funds and needs no wallet. The app runs on the
+            Sepolia testnet; mainnet is not live yet.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer section-wrap">
+      <div>
+        <a class="wordmark" translate="no" href="#" aria-label="SEAL home"
+          >seal<span>.</span></a
+        >
+        <div class="footer-legal">
+          <a href="/privacy">Privacy policy</a
+          ><a href="/tos">Terms of service</a>
+        </div>
+      </div>
+      <nav aria-label="Footer navigation">
+        <a href="#principles">SEAL's principles</a
+        ><a href="#how-it-works">How it works</a><a href="#build">Build</a
+        ><a data-docs-link href="https://docs.sealpool.app/">Docs</a
+        ><a
+          data-app-link
+          data-app-page="gas"
+          href="https://app.sealpool.app/?page=gas"
+          >Fees</a
+        ><a
+          data-docs-link
+          href="https://docs.sealpool.app/protocol/security-model/"
+          >Security model</a
+        ><a data-docs-link href="https://docs.sealpool.app/legal/"
+          >Legal &amp; risks</a
+        >
+      </nav>
+      <a
+        class="social-link"
+        href="https://x.com/sealpoolapp"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="SEAL on X (@sealpoolapp, opens in a new tab)"
+        >𝕏</a
+      >
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,110 @@
+# Intent Service
+
+The service provides execution of intents authorized by users. An intent includes
+the operation, its authorized execution terms, an accepted fee quote, and the
+proof or signature required for that operation. The executor signs the resulting
+transaction and pays gas; contracts enforce the authorized terms.
+
+Use the [intent service guide](SIMPLE_RELAYER.md): `make init` creates
+an executor and private `.env`; `make run` prints its address and balance and
+starts the HTTPS service. Supply one database URL, or none: `make run` then
+creates a PostgreSQL of its own. It also switches to its own PostgreSQL when the
+configured database lets it connect but refuses its tables, and says so in one
+line; a database that is only unreachable is kept. On Sepolia it creates and
+funds the [solver's key](SIMPLE_RELAYER.md#solver). Only valid declined intents
+are posted to the deferred-intent PostgreSQL tables; execution recovery and earnings remain local. Encrypted transfer delivery uses a separate durable schema.
+
+A relayer, with its Tor and IPFS mirror, runs on a 1 vCPU, 1 GB, 25 GB VPS. See
+[Hardware](SIMPLE_RELAYER.md#hardware) for what each part uses and which ports to open.
+
+## Hosted Sepolia intent service
+
+The selected deployment configuration, or the build-time `VITE_SEAL_RELAYER`
+binding for a testnet run, supplies an HTTPS `relayerUrl`, such as
+`https://intent.sealpool.app`, with `private-queue`. The frontend discovers the
+submission key from that trusted origin and sends encrypted intents; it receives
+no database credentials. The browser-only sandbox does not submit transactions.
+The submission selector checks `/relay/info` and shows Reachable or Offline. Reachable
+means the API is reachable for the selected chain and pool; execution still
+requires a funded executor and a valid quote. The app's
+[Status page](../guides/APP_TOUR.md#status) reads the public `/relay/health` endpoint for
+the executor balance, solver, order book and recent outcomes, and
+`/relay/checks` for the mirrors and any configured sites; see
+[Frontend and health](SIMPLE_RELAYER.md#frontend-and-health).
+
+`make init` once and `make run` start the service on the checkout's committed
+Sepolia run (`config/sepolia`), or on the run `SEAL_TESTNET_RUN`
+selects. Initialization selects `simulate`; review
+the configuration before enabling capped `test-subsidy` signing and funding the
+printed executor with Sepolia ETH. Mock-token fees do not cover real gas costs.
+Back up `.env` and the local encrypted journal before funding. See the
+[single-service guide](SIMPLE_RELAYER.md).
+
+Intent execution and transfer delivery are separate. A deployment using
+`recoveryMode: "local"` with `transferDelivery: "relayer"` tries encrypted
+delivery through the HTTPS service and falls back to sharing a file when that
+service is unavailable. Wallet-paid transfers use the same optional delivery
+path. See [Private transfers](../guides/SEND.md) and [Transfer delivery](../protocol/TRANSFER_DELIVERY.md).
+
+The frontend has no direct PostgreSQL path and never receives database
+credentials. On Sepolia, `make run` follows the selected run: when the run names a
+new pool, it moves the saved configuration to that pool with the same executor,
+keys, policy and limits, archives the old pool's journal, and rebinds the
+adapters, pins and solver. Elsewhere an installed service stays bound to its pool,
+and a new pool needs a new instance.
+
+## Mock testnet
+
+Select a run with a `sealPool` deployment using `SEAL_TESTNET_RUN`. A new instance starts in simulate mode. SQL migration numbers describe installation order, not wire formats.
+
+## What the service relays
+
+The service relays for the hash-based pool, `SealPool`: `withdraw` (a public fee out of `publicOut`), `transfer` (any transact with no public output, paying the relayer a fee note in output 2) and `consolidate` (the transfer-shaped transact that pays its fee note, then the consolidation of up to eight notes). Each transaction carries one proof and targets the configured pool; an arbitrary client target is never accepted. It keeps memos by `memoHash` and serves the pool's finalized history; see [Run a Relayer](SIMPLE_RELAYER.md#the-hash-based-pool). The same service can also act as an order hub, a solver, a private RFQ maker and a sweeper for sponsored deposits and deposit addresses, each enabled by its own configuration ([Run a Relayer](SIMPLE_RELAYER.md#order-hub)). Where the deployment has a batch settlement contract it also settles transfers and withdrawals in batches of up to sixteen ([Batch settlement](#batch-settlement)).
+
+On Ethereum, `prepare-relayer.ts` creates a simulation configuration with candidate fee feeds selected by the underlying token address and decimals. The Ethereum launch listing has five priced underlyings across six positions. WBTC uses WBTC/BTC × BTC/USD. The operator must review the proxies, freshness limits and budgets before enabling signing. [Ethereum fee policy](../../config/relay-oracles.ethereum.json) · [Chainlink proxy API](https://docs.chain.link/data-feeds/api-reference)
+
+A quote charges `(gas × (nextBaseFee + priorityFee) + claimShare) × (1 + serviceMarkupBps / 10000) + minimumProfitWei`, converted to the fee token and rounded up. The Gas Station page shows the same numbers. `gas` is the measured gas of the relayed action from `config/measured-gas.json`, in its two-note form, plus a 15% allowance (`measuredGasAllowanceBps`, 11500) and never above `actionGas`; where nothing was measured it is `actionGas` itself. On Sepolia, whose gas schedule prices state creation higher than mainnet's, a `test-subsidy` relayer charges what the action would cost on Ethereum mainnet: the measurements (else Ethereum's `actionGas` budgets) at mainnet's gas price, read from public mainnet endpoints. It still signs within `actionGas` raised to Sepolia floors. Quotes say which price they used in `networkCost.gasPriceSource` ([details](SIMPLE_RELAYER.md#sepolia-fees-at-the-ethereum-mainnet-gas-price)). A `profitable` Sepolia relayer ignores the measurements and quotes `actionGas` at Sepolia's price. `just measure-gas` measures the relayed actions on an Ethereum fork with real proofs (`scripts/tests/integration/relayer-seal-fork.ts`): 4.42–4.56 million gas for a transact and 4.64 million for a consolidation, 9.11 million for a relayed consolidation with its fee transact, nearly all of it the STARK verifier ([measured receipts](COSTS.md#measured-receipts)). The allowance covers variation in the token, reserve state and tree. The relayer checks its current simulation before signing. A `consolidate` quote is priced at its fee transact and the consolidation together (`consolidate-relayed`). `nextBaseFee` and `priorityFee` come from `eth_feeHistory` over the last ten blocks: the next block's base fee and the median tip those blocks paid, or `eth_maxPriorityFeePerGas` when they report none. The executor signs that same tip, under a fee cap of twice the next base fee plus the tip. `claimShare` is one eighth of the measured eight-note consolidation, with the same allowance, charged to actions paid with a fee note. Each relayer sets its own `serviceMarkupBps` (default 1000, which is 10%), optional `serviceMarkupBpsByOperation` and `minimumProfitWei` (default 0), and `/relay/info` advertises them under `pricing`.
+
+A quote asked with `"newRoot": true` is for an action whose notes are newer than every committed root: it proves against the pool's current root, which its own transaction commits inline, and the quote's one fee also covers `commitRoot`'s measured gas with the same allowance (1,182,777 gas for the measured 1,028,501; 1,500,000 when unmeasured, and never above it) at the same gas price and markup, without a second `minimumProfitWei`. Without `newRoot` the quote prices no commit, and a proof against an uncommitted root is refused. The relayer runs no root keeper and sends no transactions of its own for roots ([roots](SIMPLE_RELAYER.md#the-hash-based-pool)).
+
+A new relayer starts with `actionGas` of 6 million for `transfer` and `withdraw` and 12 million for `consolidate` (9, 9 and 18.5 million on Sepolia). Operators with an existing policy can compare it with `config/measured-gas.json`.
+
+A quote has no separate price lifetime: its deadline is the intent's execution deadline. The relayer is protected by its check at signing. It signs only while the fee still covers the simulated gas at the current price, plus the claim share and its floor; otherwise the action waits. In Sepolia `test-subsidy` mode the executor pays test gas without that check, within its per-transaction, balance and daily caps. The user is protected by the proof's deadline: the action can execute only before it, and only for the fee the user authorized.
+
+Every relayed quote lasts at most **600 seconds**, the default. `POST /relay/quote` accepts an optional `timeoutSeconds` from 1 to 600; the deadline is covered by the quote's EIP-712 signature and bound into the execution action, and `/relay/info` reports `defaultTimeoutSeconds` and `maxTimeoutSeconds`. A quote is priced at the current gas, so a longer one could be spent when gas is dearer. Contracts reject deadline zero, so it must never be sent as an execution deadline. A small execution fee to cover gas applies. Review the current quote before authorizing the intent.
+
+### Batch settlement
+
+A wallet may ask `/relay/quote` with `"route":"batch"` for a transfer or a withdrawal. The relayer queues the slot and settles it with others in one aggregated proof, only once their fees pay for the batch. A slot's fee is its share of a full batch of sixteen, `ceil(cost(16) / 16)`, plus what its own payout adds (200,000 gas for an ERC-20 withdrawal, 300,000 more out of Aave), its fee note's claim share and `batch.marginBps` (default 1000, which is 10%), at the start price: the next block's base fee raised by 12.5%, one block of its fastest rise, plus the tip. `cost(n)` is the four-transaction route's gas: the measured `batch` row of `config/measured-gas.json` less its rows, with the 15% measured-gas allowance (else 15,960,000), plus `279,208 · n` and one `commitRoot` allowance. A batch quote lasts `batch.quoteSeconds` (default 3600). Wire, statuses and settings: [Batch route](../../intent-service-rs/README.md#batch-route).
+
+What the relayer guarantees, and where it does not:
+
+- **No spend for a slot that is not chosen.** Admission sends nothing. A `newRoot` slot's root is committed only when a batch the fees pay for has been chosen with it, at most once per batch; if a note lands first and the root can no longer be committed, the slot is released (`root_changed`) and slots that need a commit wait an hour before another is risked. A commit lost that way, a block's race, is spent without return; it costs about 1,030,000 gas and needs someone else's transaction in the same block.
+- **A batch starts only at a profit.** It starts only when its live slots' fees cover the whole route with the margin at the start price, after a check that every token payout would succeed, and its slots must still have the longest aggregation and four blocks before their deadlines. Slots are taken first admitted first; a short deadline earns no place. Admission requires a deadline at least `aggregateTimeoutSeconds` + 48 s + 300 s away, so a slot is never admitted only to be released at the next block.
+- **Never signed past what the fees pay.** Before each of its four transactions the relayer checks again which slots are still live and pay out, simulates the transaction and signs it with a fee cap at which everything the batch has spent (from the receipts) and may still spend stays within the live fees. A fee raise is sent only within that cap. If gas rises above it the batch waits; spending more is allowed only in the last block the slots' deadlines leave, and only up to the cap at which the live fees still cover what is left. That makes the smallest loss once the batch can no longer be paid for in full, and it happens only if the batch pays on average more than about 24% over the base fee it started at (12.5% start buffer times the 10% margin) or owners spend their notes directly after it started. `settle` is then costed by its own simulated gas, so a client spending its note after `certify` loses its own fee and does not sink the batch.
+- **What can be lost.** What was mined before a batch was abandoned: a batch is abandoned (its slots `released`, `not_covered` or `settlement_failed`) only when the live fees cannot pay even for what is left before the deadlines. Before its first transaction a batch returns its slots to the queue instead. A first transaction stuck below the price for ten minutes, or any transaction whose slots' deadlines have passed, is replaced by a zero-value transfer to the executor (21,000 gas, the one cost no slot pays for) so the executor's nonce is free again.
+- **Settled slots are read from the chain.** A slot settled when its notes were spent into its own outputs (a `SealPool.Transact` with its nullifiers and commitments), whoever sent the transaction: once a batch is certified, anyone may redeem it. The relayer saves `settle`'s receipt before finishing any slot, keeps every settled slot's fee note and memo (a restart records the same again), and marks a slot `skipped` only when its notes were spent otherwise. A transaction counts for a step only when its calldata is that step's, with `confirmations` blocks on it; a nonce taken by another transaction counts only once no receipt shows for two blocks.
+- **Released slots may still settle.** A slot released after its batch was certified can still be settled by anyone with that batch until its notes are spent or its deadline passes. The relayer watches such slots for an hour past their deadlines and reports one that lands as `settled`, with its fee note; a wallet that proves again on the direct route spends the same notes, so only one of the two lands.
+- **Aggregation failures.** A failed `seal-stark aggregate` returns the slots to the queue; `seal-stark batch-check` is run again on each, a slot whose proof no longer checks out is released (`invalid_proof`), and a slot is released (`aggregation_failed`) after two failures of a batch holding it.
+- **Known limits.** There is no per-requester cap: submissions carry no identity, so a cap would only invite new keys. What bounds griefing is that each slot holds its own notes (no two slots share a nullifier) and spending them out from under a batch costs the owner a direct spend, more gas than the share of the batch it denies. A batch's slots can still be denied their settlement by owners spending their notes; the batch then settles the rest, at the smallest loss if their fees no longer cover it.
+- **Where it runs.** Only on Ethereum mainnet and local forks (chain ids 1, 31337, 31338 and 31339), whose 12-second blocks the engine counts on and where no L1 data or operator fee applies, with `batchSettlement` configured and named by the pool as its `rootVerifier`, `seal-stark` and `root16.key` present, and one open batch per executor at a time (a PostgreSQL unique index refuses a second). Sepolia has none.
+
+### Submission failures and account recovery
+
+HTTP 202 acknowledges a durable intent, not a confirmed transaction. Broadcast or deferred-database failures after local journal persistence return the saved state; exact retries reuse the original ciphertext, signed bytes and nonce. Simulation mode finishes as terminal `simulation_complete` rather than reserving notes indefinitely. Status includes `executionState` and an optional `reason` for deferred policy decisions and retry failures. Saved intents that fail simulation during a retry become terminal rejections; temporary RPC or deployment failures remain queued with a safe error code.
+
+Submission errors return JSON `error` codes: `invalid_intent`, `simulation_failed` (with an allowlisted contract-error `reason`), `submission_conflict`, `rpc_unavailable`, `deployment_unavailable`, `recovery_storage_unavailable`, `service_at_capacity`, `admission_unavailable`, or `inputs_reserved` (HTTP 409: another pending action already reserves these notes). HTTP 504 returns `execution_response_timeout`; work may still finish, so reconcile the saved request. Provider text, credentials, transaction data and private openings are never returned.
+
+The UI archives terminal rejected jobs and unlocks their input notes. Refresh checks canonical inclusion and competing spends before releasing expired jobs, even if the service is offline. Lost responses and temporary outages retain the exact saved submission for status/retry; prepared account recovery data does not imply that a note was spent or an output minted.
+
+## Configure deposit screening
+
+The relayer starts with screening off. From the relayer checkout, set the operator override and restart the service with its usual environment. Use `true` to enable it, `false` to disable it, or `default` to restore the release default.
+
+```sh
+./intent-service-rs/target/release/seal-intent-service --env .env set depositScreening=true
+```
+
+The Vercel production frontend enables screening. Self-hosted web deployments can opt in by setting `VITE_DEPOSIT_SCREENING=true` in the build and function environments. A Vercel cron calls `/api/deposit-screening` daily at 03:05 UTC. Self-hosters can schedule a GET to that route daily. The first request after expiration also refreshes it. Browsers fetch the compact list from their own origin and check addresses locally. The relayer fetches independently at startup and daily. Disabling either check removes its dependency on the feed.
+
+Both refreshers resolve the `v1` branch of `dawsbot/eth-labels` and read the account and token exports at that same commit. Each replaces its index only after both files validate. An unchanged revision renews the index. On a failed refresh each component keeps its last verified list, regardless of age. A screened browser waits for a list before deposit review. A relayer with screening enabled and no cached list accepts deposits until its first successful refresh. The running relayer retries after a minute, and the web app retries on subsequent requests after a minute. See [Deposit address screening](../guides/DEPOSIT.md#deposit-address-screening) for exact coverage.

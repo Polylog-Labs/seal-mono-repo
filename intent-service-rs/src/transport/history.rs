@@ -1,0 +1,415 @@
+//! The pool's public event history (`GET /history/logs`), so an app on a new device need not read
+//! it all from an RPC: `Deposit`, `Transact`, `Consolidate`, `RootCommitted`, the batch events and
+//! the rest, raw. With the recovery words they rebuild an account (SPEC §4.14).
+//!
+//! Only finalized logs are kept, so nothing here is ever taken back. Every reader asks for the same
+//! pages from the pool's first block on: a request says nothing about an account. Clients do not
+//! trust this: they check it against the pool's own state and then against their RPC's logs.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, RwLock},
+};
+
+use alloy::primitives::{Address, B256, Bytes};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    api::{Api, fail},
+    rpc::{self, Rpc},
+};
+
+/// Logs in one answer, before the last block's own are completed.
+const MAX_PAGE: usize = 1_000;
+/// Logs kept at most. Past it the history stays complete up to where it stopped.
+const MAX_LOGS: usize = 250_000;
+/// Blocks read before they are published, so a long first read can be served as it grows.
+const STEP: u64 = 10_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolLog {
+    pub block: u64,
+    pub block_hash: B256,
+    pub time: u64,
+    pub transaction_hash: B256,
+    pub transaction_index: u64,
+    pub index: u64,
+    pub topics: Vec<B256>,
+    pub data: Bytes,
+}
+
+#[derive(Default)]
+struct Kept {
+    logs: Vec<PoolLog>,
+    /// The last finalized block the logs reach, and its hash.
+    through: Option<(u64, B256)>,
+    /// The block of the first `Transact` or `Consolidate` that binds each memo hash, in the order
+    /// they were read.
+    memos: Vec<(B256, u64)>,
+    memo_blocks: BTreeMap<B256, u64>,
+}
+
+/// The memo hash a `Transact` or `Consolidate` log binds (SPEC §4.13).
+pub fn memo_hash(log: &PoolLog) -> Option<B256> {
+    use crate::domain::abi::SealPool;
+    use alloy::sol_types::SolEvent;
+    let word = match log.topics.first()? {
+        topic if *topic == SealPool::Transact::SIGNATURE_HASH => 4,
+        topic if *topic == SealPool::Consolidate::SIGNATURE_HASH => 10,
+        _ => return None,
+    };
+    log.data
+        .get(word * 32..word * 32 + 32)
+        .map(B256::from_slice)
+        .filter(|hash| !hash.is_zero())
+}
+
+/// Follows one pool from its deployment block.
+pub struct History {
+    pool: Address,
+    from: Option<u64>,
+    kept: RwLock<Kept>,
+    reading: tokio::sync::Mutex<()>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    from_block: u64,
+    /// Null until the pool's first block is finalized and read.
+    through: Option<u64>,
+    hash: Option<B256>,
+    logs: Vec<PoolLog>,
+    /// The block to ask after next, when more follows.
+    next: Option<u64>,
+}
+
+async fn block(rpc: &Rpc, tag: Value) -> Result<(u64, B256, u64)> {
+    let block = rpc
+        .request("eth_getBlockByNumber", json!([tag, false]))
+        .await?;
+    Ok((
+        rpc::number(&block["number"])?,
+        serde_json::from_value(block["hash"].clone()).context("Invalid block hash")?,
+        rpc::number(&block["timestamp"])?,
+    ))
+}
+
+impl History {
+    pub fn new(pool: Address, from: Option<u64>) -> Self {
+        Self {
+            pool,
+            from,
+            kept: RwLock::default(),
+            reading: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Reads on to the finalized block. Nothing is kept unless it is that block's chain.
+    pub async fn refresh(&self, rpc: &Rpc) -> Result<()> {
+        let Some(first) = self.from else {
+            return Ok(());
+        };
+        let _reading = self.reading.lock().await;
+        let (finalized, ..) = block(rpc, json!("finalized")).await?;
+        loop {
+            let (next, full) = {
+                let kept = self.kept.read().expect("pool history");
+                (
+                    kept.through.map_or(first, |(block, _)| block + 1),
+                    kept.logs.len() >= MAX_LOGS,
+                )
+            };
+            if full || next > finalized {
+                return Ok(());
+            }
+            let to = finalized.min(next.saturating_add(STEP - 1));
+            let logs = self.read(rpc, next, to).await?;
+            let (_, hash, _) = block(rpc, json!(format!("{to:#x}"))).await?;
+            let mut kept = self.kept.write().expect("pool history");
+            for log in &logs {
+                if let Some(memo) = memo_hash(log)
+                    && !kept.memo_blocks.contains_key(&memo)
+                {
+                    kept.memo_blocks.insert(memo, log.block);
+                    kept.memos.push((memo, log.block));
+                }
+            }
+            kept.logs.extend(logs);
+            kept.through = Some((to, hash));
+        }
+    }
+
+    async fn read(&self, rpc: &Rpc, from: u64, to: u64) -> Result<Vec<PoolLog>> {
+        let mut logs = Vec::new();
+        // Times a provider's logs leave out, read once per block.
+        let mut times: BTreeMap<u64, u64> = BTreeMap::new();
+        for log in rpc
+            .logs(&json!({"address": self.pool}), from, to)
+            .await?
+            .iter()
+        {
+            ensure!(log["removed"] != true, "Pool log was removed");
+            let address: Address = serde_json::from_value(log["address"].clone())?;
+            let number = rpc::number(&log["blockNumber"])?;
+            ensure!(
+                address == self.pool && (from..=to).contains(&number),
+                "Unexpected pool log"
+            );
+            let block_hash: B256 = serde_json::from_value(log["blockHash"].clone())?;
+            let time = match (&log["blockTimestamp"], times.get(&number)) {
+                (Value::Null, Some(time)) => *time,
+                (Value::Null, None) => {
+                    let (_, hash, time) = block(rpc, json!(format!("{number:#x}"))).await?;
+                    ensure!(hash == block_hash, "Pool log is not on the chain");
+                    times.insert(number, time);
+                    time
+                }
+                (time, _) => rpc::number(time)?,
+            };
+            logs.push(PoolLog {
+                block: number,
+                block_hash,
+                time,
+                transaction_hash: serde_json::from_value(log["transactionHash"].clone())?,
+                transaction_index: rpc::number(&log["transactionIndex"])?,
+                index: rpc::number(&log["logIndex"])?,
+                topics: serde_json::from_value(log["topics"].clone())?,
+                data: serde_json::from_value(log["data"].clone())?,
+            });
+        }
+        logs.sort_by_key(|log| (log.block, log.index));
+        Ok(logs)
+    }
+
+    /// The block of the finalized event that binds `memo`, if any.
+    pub fn memo_block(&self, memo: &B256) -> Option<u64> {
+        self.kept
+            .read()
+            .expect("pool history")
+            .memo_blocks
+            .get(memo)
+            .copied()
+    }
+    /// The memo hashes bound after the first `from` read, with their blocks, and how many there
+    /// are in all: what the memo store promotes.
+    pub fn memos_from(&self, from: usize) -> (Vec<(B256, u64)>, usize) {
+        let kept = self.kept.read().expect("pool history");
+        (
+            kept.memos.get(from..).unwrap_or_default().to_vec(),
+            kept.memos.len(),
+        )
+    }
+    /// The logs after block `after`: whole blocks, about `limit` of them. `None` when the pool's
+    /// first block isn't known.
+    pub fn page(&self, after: u64, limit: usize) -> Option<Page> {
+        let kept = self.kept.read().expect("pool history");
+        let (through, hash) = kept.through.unzip();
+        let start = kept.logs.partition_point(|log| log.block <= after);
+        let mut end = kept.logs.len().min(start + limit);
+        if let Some(last) = end.checked_sub(1).filter(|last| *last >= start) {
+            let block = kept.logs[last].block;
+            end = kept.logs.partition_point(|log| log.block <= block);
+        }
+        let logs = kept.logs[start..end].to_vec();
+        let next = (end < kept.logs.len())
+            .then(|| logs.last().map(|log| log.block))
+            .flatten();
+        Some(Page {
+            from_block: self.from?,
+            through,
+            hash,
+            logs,
+            next,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Range {
+    #[serde(default)]
+    after: u64,
+    #[serde(default = "default_limit")]
+    limit: usize,
+}
+fn default_limit() -> usize {
+    MAX_PAGE
+}
+
+/// `GET /history/logs?after=&limit=`: the pool's finalized logs after block `after`, in chain order,
+/// with the block they reach (`through`, `hash`) and where the next page starts (`next`).
+pub async fn logs(State(api): State<Arc<Api>>, Query(range): Query<Range>) -> Response {
+    if !(1..=MAX_PAGE).contains(&range.limit) {
+        return fail(StatusCode::BAD_REQUEST, "Invalid pagination");
+    }
+    let Some(page) = api.history.page(range.after, range.limit) else {
+        return fail(StatusCode::SERVICE_UNAVAILABLE, "Pool history unavailable");
+    };
+    let mut answer = json!(page);
+    answer["chainId"] = json!(api.config.chain_id.to_string());
+    answer["pool"] = json!(api.config.pool);
+    Json(answer).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::support;
+
+    fn log(pool: Address, block: u64, index: u64, time: Option<u64>) -> Value {
+        let mut log = json!({
+            "address": pool, "blockNumber": format!("{block:#x}"),
+            "blockHash": format!("0x{}", "aa".repeat(32)), "transactionHash": B256::with_last_byte(index as u8),
+            "transactionIndex": "0x0", "logIndex": format!("{index:#x}"),
+            "topics": [B256::with_last_byte(7)], "data": "0x1234", "removed": false,
+        });
+        if let Some(time) = time {
+            log["blockTimestamp"] = json!(format!("{time:#x}"));
+        }
+        log
+    }
+
+    #[tokio::test]
+    async fn finalized_logs_are_read_once_and_served_in_whole_blocks() {
+        let config = support::config();
+        let (rpc, chain, server) = support::mock().await;
+        chain
+            .block_number
+            .store(50, std::sync::atomic::Ordering::SeqCst);
+        chain.payment_logs.lock().unwrap().extend([
+            log(config.pool, 12, 1, Some(900)),
+            log(config.pool, 12, 2, Some(900)),
+            log(config.pool, 12, 3, None),
+            log(config.pool, 40, 0, Some(1000)),
+            log(config.pool, 60, 0, Some(2000)),
+            log(Address::with_last_byte(1), 12, 0, Some(900)),
+        ]);
+        let history = History::new(config.pool, Some(10));
+        assert_eq!(history.page(0, 10).unwrap().through, None);
+        history.refresh(&rpc).await.unwrap();
+
+        // A page ends with its last block, however many logs that takes.
+        let page = history.page(0, 1).unwrap();
+        assert_eq!((page.from_block, page.through), (10, Some(50)));
+        assert_eq!(
+            page.logs.iter().map(|l| l.index).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(page.logs[2].time, chain.timestamp, "read from the header");
+        assert_eq!(page.next, Some(12));
+        let page = history.page(12, 10).unwrap();
+        assert_eq!(page.logs.iter().map(|l| l.block).collect::<Vec<_>>(), [40]);
+        assert_eq!(page.next, None);
+        assert!(history.page(50, 10).unwrap().logs.is_empty());
+
+        // Newer logs follow once finalized; older ones are never read again.
+        chain
+            .block_number
+            .store(70, std::sync::atomic::Ordering::SeqCst);
+        chain.payment_logs.lock().unwrap().remove(0);
+        history.refresh(&rpc).await.unwrap();
+        let page = history.page(0, 100).unwrap();
+        assert_eq!(page.through, Some(70));
+        assert_eq!(
+            page.logs.iter().map(|l| l.block).collect::<Vec<_>>(),
+            [12, 12, 12, 40, 60]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_log_off_the_chain_is_not_kept_and_no_first_block_means_no_history() {
+        let config = support::config();
+        let (rpc, chain, server) = support::mock().await;
+        chain
+            .block_number
+            .store(50, std::sync::atomic::Ordering::SeqCst);
+        let mut other = log(config.pool, 12, 1, None);
+        other["blockHash"] = json!(format!("0x{}", "cc".repeat(32)));
+        chain.payment_logs.lock().unwrap().push(other);
+        let history = History::new(config.pool, Some(10));
+        assert!(history.refresh(&rpc).await.is_err());
+        assert_eq!(history.page(0, 10).unwrap().through, None);
+        let unknown = History::new(config.pool, None);
+        unknown.refresh(&rpc).await.unwrap();
+        assert!(unknown.page(0, 10).is_none());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_endpoint_answers_pages_and_says_when_it_has_none() {
+        use axum::{
+            body::{self, Body},
+            extract::ConnectInfo,
+            http::Request,
+        };
+        use std::net::SocketAddr;
+        use tower::ServiceExt;
+
+        let (rpc, chain, server) = support::mock().await;
+        chain
+            .block_number
+            .store(50, std::sync::atomic::Ordering::SeqCst);
+        let mut config = support::config();
+        config.deployment_block = Some(10);
+        chain
+            .payment_logs
+            .lock()
+            .unwrap()
+            .push(log(config.pool, 12, 1, Some(900)));
+        let pool =
+            crate::storage::db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require")
+                .unwrap();
+        let api = Arc::new(Api::new(config, rpc.clone(), pool, [7; 32], [8; 32]));
+        let app = super::super::api::router(api.clone());
+        let get = async |path: &str| {
+            let mut request = Request::builder()
+                .uri(path)
+                .header("origin", "https://any.example")
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
+            )
+        };
+        // Nothing is read yet, which is not a failure.
+        let (status, page) = get("/history/logs").await;
+        assert_eq!((status, &page["through"]), (StatusCode::OK, &Value::Null));
+        assert_eq!(page["logs"], json!([]));
+        api.history.refresh(&rpc).await.unwrap();
+        let (status, page) = get("/history/logs?after=9&limit=1000").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page["chainId"], "31337");
+        assert_eq!(page["pool"], json!(api.config.pool));
+        assert_eq!(
+            (&page["fromBlock"], &page["through"]),
+            (&json!(10), &json!(50))
+        );
+        assert_eq!(page["next"], Value::Null);
+        assert_eq!(page["logs"][0]["block"], 12);
+        assert_eq!(page["logs"][0]["time"], 900);
+        assert_eq!(page["logs"][0]["data"], "0x1234");
+        for bad in ["limit=0", "limit=1001", "after=-1", "account=1"] {
+            let (status, _) = get(&format!("/history/logs?{bad}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        server.abort();
+    }
+}

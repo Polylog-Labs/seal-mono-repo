@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Maker trade progress fixture</title>
+    <style>
+      /* The quote list beside the shell's dock, as the Swap page lays them out. */
+      .fixture-page {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        justify-content: flex-end;
+        margin: 28px 20px 24px;
+      }
+      .fixture-quotes {
+        width: min(420px, 40vw);
+      }
+      .fixture-dock {
+        width: min(468px, 46vw);
+      }
+      @media (max-width: 1020px) {
+        .fixture-page {
+          flex-direction: column;
+          margin: 12px;
+        }
+        .fixture-quotes,
+        .fixture-dock {
+          width: auto;
+          align-self: stretch;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./rfq-progress.tsx"></script>
+  </body>
+</html>

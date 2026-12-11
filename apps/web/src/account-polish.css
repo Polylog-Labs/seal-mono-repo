@@ -1,0 +1,311 @@
+/* Shared interaction polish. The existing dashboard and page grids stay intact. */
+:root {
+  --action-border: var(--border);
+  --action-track: var(--input);
+  --action-selected: var(--blue-soft);
+  --action-hover: color-mix(in srgb, var(--blue) 12%, var(--surface));
+  --action-surface: var(--surface);
+  --action-text: var(--text);
+  --action-muted: var(--muted);
+}
+.modal .action-tabs {
+  box-shadow: inset 0 1px 4px #00000008;
+}
+.modal .action-tabs button[aria-selected="true"] {
+  background: linear-gradient(180deg, var(--button-top), var(--button));
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 #ffffff40,
+    0 0 0 1px #6ba6ff40,
+    0 2px 8px #2059e824;
+}
+/* Overview and swap edges follow the pointer; other panel edges stay still. */
+.balance-card,
+.modal,
+.swap-page-ticket {
+  --card-edge-gradient: conic-gradient(
+    from var(--card-edge-angle, 315deg),
+    var(--highlight),
+    var(--edge) 28deg,
+    var(--border) 72deg 135deg,
+    var(--edge) 164deg,
+    var(--highlight) 180deg,
+    var(--edge) 208deg,
+    var(--border) 252deg 315deg,
+    var(--edge) 344deg,
+    var(--highlight)
+  );
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--card-edge-gradient) border-box;
+  box-shadow:
+    inset 0 1px 0 #ffffff08,
+    var(--edge-shadow);
+}
+/* The Swap page's swap in progress, sent and filled, and a transfer from its review to its
+   receipt: a plain edge, no pointer-lit outline. */
+.modal:is(.swap-status-panel, .transfer-panel) {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.balance-card {
+  --surface: #0d192b;
+  --border: #203149;
+  --edge: #355e8f;
+  --highlight: #6bcaff;
+}
+.overview-top > .balance-card {
+  --highlight: color-mix(in srgb, #6bcaff 65%, var(--border));
+}
+.overview-top > .balance-card .balance-flow[data-ready="true"] {
+  opacity: 0.5;
+}
+.swap-amount-card {
+  background: var(--input);
+}
+.button.secondary:hover:not(:disabled) {
+  border-color: var(--edge);
+  box-shadow: inset 0 1px 0
+    color-mix(in srgb, var(--highlight) 12%, transparent);
+}
+.modal.has-action-tabs > .action-tabs {
+  margin: 0 36px 22px 0;
+  flex-shrink: 0;
+}
+.modal.has-action-tabs .modal-header {
+  margin-bottom: 18px;
+}
+.modal.has-action-tabs .modal-illustration,
+.modal.has-action-tabs .modal-symbol {
+  display: none;
+}
+.modal.has-action-tabs .modal-header h2 {
+  font-size: 22px;
+}
+.modal.has-action-tabs .modal-subtitle {
+  line-height: 1.5;
+  max-width: 62ch;
+}
+.transaction-asset-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.transaction-asset-picker > .form-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.transaction-asset-picker .swap-token-select {
+  min-width: 128px;
+}
+.amount-input {
+  min-width: 0;
+}
+.amount-input input {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.button,
+.text-button,
+.icon-button {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.button > svg,
+.text-button > svg,
+.icon-button > svg {
+  flex-shrink: 0;
+}
+.button:focus-visible,
+.text-button:focus-visible,
+.icon-button:focus-visible {
+  outline: 2px solid #6aaaff;
+  outline-offset: 3px;
+}
+.balance-valuation-note {
+  line-height: 1.6;
+}
+
+.live-balance {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.balance-card-bottom strong,
+.asset-values strong,
+.available-line strong {
+  font-variant-numeric: tabular-nums;
+}
+.asset-row-shell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--action-border);
+  gap: 8px;
+}
+.asset-row-shell:last-child {
+  border-bottom: 0;
+}
+.asset-row-shell .asset-row {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+.asset-row-shell .asset-values {
+  min-width: 0;
+  white-space: nowrap;
+}
+.asset-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+}
+.asset-row-actions .icon-button {
+  display: inline-flex;
+  width: 32px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--action-muted);
+}
+.asset-row-actions .icon-button:hover {
+  background: var(--action-hover);
+  color: var(--action-text);
+}
+.asset-yield-label {
+  font-size: 10px;
+  opacity: 0.8;
+  margin-left: 4px;
+}
+.account-sync-notice.account-sync-compact {
+  position: fixed;
+  display: flex;
+  width: min(460px, calc(100vw - 48px));
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--action-border);
+  border-radius: 12px;
+  background: var(--action-track);
+  color: var(--action-muted);
+  box-shadow: none;
+  font-size: 13px;
+}
+.account-sync-compact > details {
+  flex: 1;
+  margin: 0;
+  max-height: none;
+  min-width: 0;
+}
+.account-sync-compact summary {
+  cursor: pointer;
+  line-height: 1.5;
+}
+.account-sync-compact details p {
+  max-width: 80ch;
+}
+.account-sync-compact .sync-connection-details {
+  max-height: 140px;
+  overflow: auto;
+  font-size: 12px;
+}
+.account-sync-compact > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .modal.has-action-tabs > .action-tabs {
+    margin-right: 30px;
+    margin-bottom: 18px;
+  }
+  .modal.has-action-tabs .modal-header h2 {
+    font-size: 20px;
+  }
+  .transaction-asset-picker > .form-label {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .asset-row-actions {
+    gap: 0;
+    padding-right: 0;
+  }
+  .account-sync-notice.account-sync-compact {
+    padding: 12px;
+    gap: 8px;
+  }
+  .account-sync-compact > svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .balance-skeleton {
+    animation: none !important;
+  }
+}
+
+.mobile-nav button > svg {
+  width: 21px;
+  height: 21px;
+}
+.searchable-token-menu .token-options .token-badge {
+  width: 26px;
+  height: 26px;
+  flex-basis: 26px;
+}
+@media (min-width: 1100px) and (min-height: 801px) {
+  .modal.modal-stable.transaction-modal.action-review-modal.has-action-tabs:not(
+      :has(.transaction-in-progress)
+    )
+    > .modal-content {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal.modal-stable.transaction-modal.action-review-modal.has-action-tabs:not(
+      :has(.transaction-in-progress)
+    )
+    .action-review-form {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .modal.action-review-modal.has-action-tabs
+    .action-review-form
+    > .transaction-details:not(.transaction-in-progress) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 8px;
+  }
+  .modal.action-review-modal.has-action-tabs:not(:has(.transaction-in-progress))
+    .action-feedback {
+    flex: none;
+    max-height: 45%;
+    overflow-y: auto;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--action-border);
+  }
+}
+
+.unsupported-browser {
+  position: relative;
+  z-index: 50;
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--danger-surface, #fef3f2);
+  color: var(--danger-text, #7a271a);
+  border-bottom: 1px solid var(--danger-border, #fda29b);
+  font-size: 14px;
+  line-height: 1.45;
+}

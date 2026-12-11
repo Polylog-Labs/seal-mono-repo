@@ -1,0 +1,274 @@
+import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  DEFAULTS,
+  evaluateHealth,
+  evaluateMetrics,
+  manifestIndexSha256,
+  parsePrometheus,
+  probe,
+  type ProbeOptions,
+} from "../../ops/probe.ts";
+
+const INDEX = "<!doctype html><html><head><title>SEAL</title></head></html>";
+const HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy":
+    "frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+};
+const health = (changes: Record<string, unknown> = {}) => ({
+  ok: true,
+  version: "0.1.0",
+  commit: "abc",
+  chainId: 1,
+  signingPaused: false,
+  head: { number: 100, ageSeconds: 6 },
+  executor: {
+    address: "0x4edcf54d9bcf0f74c24745ecd3c9e8508b725a56",
+    balanceEth: "0.500000000000000000",
+    fundingRequired: false,
+  },
+  ...changes,
+});
+const METRICS = `# HELP seal_rpc_requests_total RPC requests.
+# TYPE seal_rpc_requests_total counter
+seal_rpc_requests_total{method="eth_call"} 94
+seal_rpc_errors_total{method="eth_getLogs",kind="rejected"} 3
+seal_chain_head_age_seconds 6
+seal_executor_nonce_lag 0
+seal_executor_nonce_lag_blocks 0
+seal_executor_runway_days{basis="budget"} 4.5
+seal_executor_runway_days{basis="spend"} +Inf
+`;
+const options = (changes: Partial<ProbeOptions> = {}): ProbeOptions => ({
+  apps: ["https://app.example"],
+  relayer: "https://relayer.example",
+  chainId: 1,
+  maxHeadAge: DEFAULTS.maxHeadAge,
+  minExecutorEth: DEFAULTS.minExecutorEth,
+  minRunwayDays: DEFAULTS.minRunwayDays,
+  maxNonceLagBlocks: DEFAULTS.maxNonceLagBlocks,
+  timeoutMs: 1000,
+  ...changes,
+});
+
+/** A fetch that answers from a table of URL to response, and fails for anything else. */
+function site(routes: Record<string, () => Response>) {
+  return (async (input: string | URL) => {
+    const route = routes[String(input)];
+    if (!route) throw new Error("connection refused");
+    return route();
+  }) as typeof fetch;
+}
+const healthy = (changes: Record<string, () => Response> = {}) =>
+  site({
+    "https://app.example": () => new Response(INDEX, { headers: HEADERS }),
+    "https://relayer.example/relay/health": () => Response.json(health()),
+    "https://relayer.example/relay/metrics": () => new Response(METRICS),
+    ...changes,
+  });
+const failed = (checks: { name: string; ok: boolean }[]) =>
+  checks.filter((check) => !check.ok).map((check) => check.name);
+
+test("Prometheus text parses names, labels, values and infinities", () => {
+  const samples = parsePrometheus(METRICS);
+  assert.equal(samples.length, 7);
+  assert.deepEqual(samples[1], {
+    name: "seal_rpc_errors_total",
+    labels: { method: "eth_getLogs", kind: "rejected" },
+    value: 3,
+  });
+  assert.equal(samples.at(-1)!.value, Infinity);
+  assert.deepEqual(parsePrometheus('a{b="x\\"y"} 1 1700000000')[0].labels, {
+    b: 'x"y',
+  });
+});
+
+test("a healthy app and relayer pass every check", async () => {
+  const checks = await probe(options(), healthy());
+  assert.deepEqual(failed(checks), []);
+  assert.ok(checks.some((check) => check.name === "metrics executor runway"));
+});
+
+test("a stale head, a paused or underfunded executor and the wrong chain each fail", () => {
+  const limits = options();
+  for (const [change, name] of [
+    [{ head: { number: 1, ageSeconds: 600 } }, "relayer head"],
+    [{ head: { number: null, ageSeconds: null } }, "relayer head"],
+    [{ signingPaused: true }, "relayer signing"],
+    [{ chainId: 11155111 }, "relayer chain"],
+    [{ ok: false }, "relayer live"],
+    [
+      {
+        executor: {
+          address: "0x1",
+          balanceEth: "0.01",
+          fundingRequired: false,
+        },
+      },
+      "relayer executor balance",
+    ],
+    [
+      { executor: { address: "0x1", balanceEth: "1", fundingRequired: true } },
+      "relayer executor balance",
+    ],
+  ] as const)
+    assert.deepEqual(failed(evaluateHealth(health(change), limits)), [name]);
+});
+
+test("metrics: a stuck nonce, a short runway and foreign metrics fail; missing gauges do not", () => {
+  const limits = options();
+  const stuck = METRICS.replace("nonce_lag 0", "nonce_lag 2").replace(
+    "nonce_lag_blocks 0",
+    "nonce_lag_blocks 5",
+  );
+  assert.deepEqual(failed(evaluateMetrics(parsePrometheus(stuck), limits)), [
+    "metrics nonce lag",
+  ]);
+  const short = METRICS.replace('basis="budget"} 4.5', 'basis="budget"} 0.4');
+  assert.deepEqual(failed(evaluateMetrics(parsePrometheus(short), limits)), [
+    "metrics executor runway",
+  ]);
+  assert.deepEqual(failed(evaluateMetrics(parsePrometheus("up 1\n"), limits)), [
+    "relayer metrics",
+  ]);
+});
+
+test("an unreachable relayer, a missing security header and a changed index.html fail", async () => {
+  const down = await probe(
+    options(),
+    healthy({
+      "https://relayer.example/relay/health": () =>
+        new Response("", { status: 502 }),
+      "https://relayer.example/relay/metrics": () => {
+        throw new Error("timeout");
+      },
+    }),
+  );
+  assert.deepEqual(failed(down), ["relayer health", "relayer metrics"]);
+
+  const { "x-frame-options": _, ...missing } = HEADERS;
+  const bare = await probe(
+    options({ relayer: null }),
+    healthy({
+      "https://app.example": () => new Response(INDEX, { headers: missing }),
+    }),
+  );
+  assert.deepEqual(failed(bare), ["site https://app.example headers"]);
+
+  const released = createHash("sha256").update(INDEX).digest("hex");
+  const manifest = {
+    manifest: { site: { files: { "index.html": released } } },
+  };
+  assert.equal(manifestIndexSha256(manifest), released);
+  assert.throws(() => manifestIndexSha256({ site: {} }), /names no index.html/);
+  const matches = await probe(
+    options({ relayer: null, indexSha256: released }),
+    healthy(),
+  );
+  assert.deepEqual(failed(matches), []);
+  const swapped = await probe(
+    options({ relayer: null, indexSha256: released }),
+    healthy({
+      "https://app.example": () =>
+        new Response(INDEX.replace("SEAL", "S3AL"), { headers: HEADERS }),
+    }),
+  );
+  assert.deepEqual(failed(swapped), ["site https://app.example release"]);
+});
+
+test("the probe CLI reports a relayer outage and mismatched release, then clears each on recovery", async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), "seal-probe-rehearsal-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  let relayerDown = false;
+  let servedHtml = INDEX;
+  const server = createServer((request, response) => {
+    switch (request.url) {
+      case "/":
+        response.writeHead(200, HEADERS).end(servedHtml);
+        break;
+      case "/relay/health":
+        response
+          .writeHead(relayerDown ? 503 : 200, {
+            "content-type": "application/json",
+          })
+          .end(JSON.stringify(health()));
+        break;
+      case "/relay/metrics":
+        response.writeHead(200).end(METRICS);
+        break;
+      default:
+        response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}`;
+  const manifest = join(scratch, "release.json");
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      manifest: {
+        site: {
+          files: {
+            "index.html": createHash("sha256").update(INDEX).digest("hex"),
+          },
+        },
+      },
+    }),
+  );
+  const command = fileURLToPath(new URL("../../ops/probe.ts", import.meta.url));
+  const run = async (failures: string[]) => {
+    let output;
+    try {
+      output = (
+        await promisify(execFile)(process.execPath, [
+          "--experimental-strip-types",
+          command,
+          "--app",
+          url,
+          "--relayer",
+          url,
+          "--chain-id",
+          "1",
+          "--manifest",
+          manifest,
+          "--json",
+        ])
+      ).stdout;
+      assert.equal(failures.length, 0);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !("code" in error) ||
+        !("stdout" in error) ||
+        error.code !== 1
+      )
+        throw error;
+      assert.ok(failures.length);
+      output = String(error.stdout);
+    }
+    assert.deepEqual(failed(JSON.parse(output)), failures);
+  };
+  await run([]);
+  relayerDown = true;
+  await run(["relayer health"]);
+  relayerDown = false;
+  await run([]);
+  servedHtml = INDEX.replace("SEAL", "unreleased build");
+  await run([`site ${url} release`]);
+  servedHtml = INDEX;
+  await run([]);
+});

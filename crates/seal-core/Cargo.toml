@@ -1,0 +1,78 @@
+[package]
+name = "seal-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Statement, AIR, configurations and proving for the seal withdrawal proof"
+
+# The native verifier (`seal_core::verify`, feature `verifier`) needs only these; the hashes
+# (feature `hash`) add only `p3-koala-bear`, already in this tree through `seal-air`.
+[dependencies]
+seal-air = { path = "../seal-air" }
+p3-air.workspace = true
+p3-challenger.workspace = true
+p3-commit.workspace = true
+p3-dft.workspace = true
+p3-field.workspace = true
+p3-fri.workspace = true
+p3-keccak.workspace = true
+p3-merkle-tree.workspace = true
+p3-symmetric.workspace = true
+p3-uni-stark.workspace = true
+p3-util.workspace = true
+rand.workspace = true
+sha3.workspace = true
+# Poseidon1 (feature `hash`).
+p3-koala-bear = { workspace = true, optional = true }
+# Proving, traces, keys and the generators (feature `prover`).
+p3-matrix = { workspace = true, optional = true }
+p3-monty-31 = { workspace = true, optional = true }
+p3-poseidon1 = { workspace = true, optional = true }
+p3-poseidon1-air = { workspace = true, optional = true }
+p3-security = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+postcard = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hkdf = { workspace = true, optional = true }
+pbkdf2 = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+default = ["prover", "verifier"]
+# Witnesses and traces, proving, the Solidity generators, the keys from the recovery words and
+# the rebuild from the logs.
+prover = [
+  "hash",
+  "dep:p3-matrix",
+  "dep:p3-monty-31",
+  "dep:p3-poseidon1",
+  "dep:p3-poseidon1-air",
+  "dep:p3-security",
+  "dep:serde",
+  "dep:postcard",
+  "dep:sha2",
+  "dep:hkdf",
+  "dep:pbkdf2",
+  "dep:unicode-normalization",
+]
+# The native verifier of the direct proofs for a relayer (`seal_core::verify`, docs/SPEC.md
+# §5.7). Alone (`default-features = false, features = ["verifier"]`) it builds none of `prover`.
+verifier = []
+# Poseidon1-16 over KoalaBear and the note functions a relayer recomputes: precommitments,
+# commitments, nullifiers and the scope (`seal_core::{hash, note, pending, statement}`, docs/SPEC.md
+# §0.2, §1.4–§1.7). Alone, or beside `verifier`, it builds none of `prover`.
+hash = ["dep:p3-koala-bear"]
+# Deterministic masks and salts; only for tests and fixtures that must be reproducible.
+test-seeded = []
+
+[[test]]
+name = "verify"
+required-features = ["verifier"]
+
+[[test]]
+name = "hash"
+required-features = ["hash"]

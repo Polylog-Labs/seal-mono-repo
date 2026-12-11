@@ -1,0 +1,369 @@
+// The batch route: a batchable action is proved as a batch slot and queued at the relayer; it is
+// followed to a final state, or sent now on the direct route over the same notes.
+import { describe, expect, it, vi } from "vitest";
+import { JsonRpcProvider, getAddress } from "ethers";
+import { PoolView, type PoolEvent } from "./history.js";
+import type { PositionActionRelay, RelayStatus } from "./relay.js";
+import { BATCH_TAG } from "./relayEnvelope.js";
+import {
+  BATCHABLE_OPERATIONS,
+  PositionWallet,
+  emptyPositionWalletState,
+  isBatchable,
+  type HeldNote,
+} from "./wallet.js";
+import { reservedByInFlight } from "./inFlight.js";
+import { loadNodeProver } from "./testProver.js";
+
+const h = await loadNodeProver();
+
+const WORDS = `${"abandon ".repeat(23)}art`;
+const CHAIN = 11155111n;
+const POOL = "0x00000000000000000000000000000000000000a1";
+const RELAYER = "0x00000000000000000000000000000000000000b2";
+const RECIPIENT = "0x00000000000000000000000000000000000000c3";
+const USDC = {
+  id: "0x0000000000000000000000000000000000000000000000000000000000000011",
+  token: "0x0000000000000000000000000000000000000011",
+  mode: 0,
+  symbol: "USDC",
+  decimals: 6,
+} as const;
+const hex = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+
+/** A pool of `leaves` deposits, all under one committed root. */
+const pool = (leaves: number) =>
+  new PoolView({ number: 7, hash: "0x07", timestamp: 1_000 }, [
+    ...Array.from(
+      { length: leaves },
+      (_, i): PoolEvent => ({
+        event: "Deposit",
+        positionId: USDC.id,
+        cm: hex(0x1000 + i),
+        leaf: i,
+        amount: "1",
+        shares: "1",
+        hint: hex(0),
+        block: 1,
+        index: i,
+        tx: "0x",
+      }),
+    ),
+    {
+      event: "RootCommitted",
+      root: hex(1),
+      leaves,
+      block: 2,
+      index: 0,
+      tx: "0x",
+    },
+  ]);
+
+const note = (index: number, shares: bigint) =>
+  ({
+    index,
+    shares,
+    position: USDC.id,
+    nf: hex(0xf000 + index),
+    cm: hex(0x1000 + index),
+    file: {},
+    spent: false,
+    kind: "note",
+    source: "words",
+  }) as unknown as HeldNote;
+
+/** A prover that answers a slot or a direct proof of the witness it gets. */
+const prover = () =>
+  vi.fn(async (kind: string, witness: { fee?: string }) => ({
+    result: {
+      method: kind === "batch" ? "batch" : "transact",
+      root: hex(1),
+      nf: [hex(0xf000 + 61), hex(0xe000)],
+      cm: [hex(0xa000), hex(0xa100), hex(0xa200)],
+      relayer: RELAYER,
+      recipient: RECIPIENT,
+      fee: witness.fee ?? "0",
+      actionHash: kind === "batch" ? BATCH_TAG : hex(0),
+      memoHash: hex(0),
+      hint: hex(0),
+      expiry: 2000,
+      publicValues: [],
+      proof: "0x01",
+      ...(kind === "batch" ? {} : { calldata: "0x02" }),
+    },
+    ms: 1,
+  }));
+
+function wallet(prove = prover()) {
+  const view = pool(64);
+  const w = new PositionWallet({
+    chainId: CHAIN,
+    pool: POOL,
+    deploymentBlock: 0,
+    positions: [USDC as never],
+    rpc: new JsonRpcProvider("http://127.0.0.1:1"),
+    words: WORDS,
+    helpers: h as never,
+    prove: prove as never,
+    proofsVerifiedByProver: true,
+    state: emptyPositionWalletState(CHAIN, POOL),
+    save: async () => {},
+    pollMilliseconds: 1,
+  });
+  w.sync = async () => view;
+  const internals = w as unknown as {
+    pool: unknown;
+    spendable(): HeldNote[];
+    notes(): HeldNote[];
+    landed(): Promise<PoolView>;
+    state: { inFlight: { released?: true; nullifiers: string[] }[] };
+  };
+  internals.pool = {
+    previewRedeem: async (_: bigint, shares: bigint) => shares,
+    currentRoot: async () => hex(1),
+    nextIndex: async () => 64n,
+  };
+  internals.spendable = () => [note(61, 100n)];
+  internals.notes = () => [note(61, 100n)];
+  internals.landed = async () => view;
+  return { w, internals, prove };
+}
+
+const relayOf = (
+  route: "batch" | "direct",
+  publicFee: bigint,
+  submit = vi.fn(
+    async (): Promise<{ status?: RelayStatus; transactionHash?: string }> =>
+      route === "batch"
+        ? { status: { state: "queued" } }
+        : { transactionHash: "0xd1" },
+  ),
+): PositionActionRelay => ({
+  route,
+  quoteId: route === "batch" ? "ab".repeat(32) : "cd".repeat(32),
+  executor: RELAYER,
+  deadline: 2000n,
+  feePosition: USDC.id,
+  publicFee,
+  submit,
+});
+
+describe("batchable actions", () => {
+  it("are payments, claims, refunds and withdrawals, never orders, swaps or conversions", () => {
+    expect(BATCHABLE_OPERATIONS).toEqual([
+      "withdraw",
+      "transfer",
+      "direct",
+      "claim",
+      "reclaim",
+    ]);
+    for (const op of [
+      "split",
+      "convert",
+      "consolidate",
+      "rfq",
+      "intent",
+    ] as const)
+      expect(isBatchable(op)).toBe(false);
+  });
+
+  it("refuses an unbatchable action on a batch quote before proving", async () => {
+    const { w, prove } = wallet();
+    await expect(
+      w.split(undefined, USDC.id, 50n, relayOf("batch", 0n)),
+    ).rejects.toThrow("A split is never batched");
+    expect(prove).not.toHaveBeenCalled();
+  });
+});
+
+describe("a withdrawal on the batch route", () => {
+  it("proves a batch slot, queues it and returns its in-flight record", async () => {
+    const { w, prove } = wallet();
+    const relay = relayOf("batch", 5n);
+    const out = await w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay);
+    expect(prove).toHaveBeenCalledTimes(1);
+    expect(prove.mock.calls[0][0]).toBe("batch");
+    expect(prove.mock.calls[0][1]).toMatchObject({ fee: "5", publicOut: "40" });
+    expect(prove.mock.calls[0][1]).not.toHaveProperty("actionHash");
+    expect(relay.submit).toHaveBeenCalledWith(
+      "withdraw",
+      expect.objectContaining({ method: "batch", actionHash: BATCH_TAG }),
+      expect.any(String),
+      undefined,
+      undefined,
+    );
+    expect(out.transactionHash).toBeUndefined();
+    expect(out.batch).toEqual({
+      inFlightId: w.inFlight()[0].id,
+      quoteId: "ab".repeat(32),
+      deadline: 2000n,
+      status: { state: "queued" },
+    });
+    const [record] = w.inFlight();
+    expect(record).toMatchObject({
+      route: "batch",
+      state: "submitted",
+      quoteId: "ab".repeat(32),
+      resend: {
+        witness: {
+          publicOut: "40",
+          recipient: getAddress(RECIPIENT),
+          fee: "5",
+        },
+      },
+    });
+  });
+
+  it("is sent now on the direct route over the same notes, with the direct fee", async () => {
+    const { w, prove } = wallet();
+    const queued = await w.withdraw(
+      undefined,
+      USDC.id,
+      40n,
+      RECIPIENT,
+      0n,
+      relayOf("batch", 5n),
+    );
+    const direct = relayOf("direct", 9n);
+    const now = await w.sendNow(queued.batch!.inFlightId, direct);
+    expect(prove).toHaveBeenCalledTimes(2);
+    expect(prove.mock.calls[1][0]).toBe("transact");
+    expect(prove.mock.calls[1][1]).toMatchObject({
+      fee: "9",
+      publicOut: "40",
+      inIndex: [61],
+    });
+    expect(now.transactionHash).toBe("0xd1");
+    expect(now.batch).toBeUndefined();
+    await expect(
+      w.sendNow(queued.batch!.inFlightId, relayOf("batch", 5n)),
+    ).rejects.toThrow("Send now goes on the direct route");
+  });
+
+  it("frees its notes when the relayer drops the slot", async () => {
+    const { w, internals } = wallet();
+    const queued = await w.withdraw(
+      undefined,
+      USDC.id,
+      40n,
+      RECIPIENT,
+      0n,
+      relayOf("batch", 5n),
+    );
+    expect(
+      reservedByInFlight(internals.state.inFlight as never, 1000n).size,
+    ).toBeGreaterThan(0);
+    const followBatch = vi.fn(
+      async (
+        _id: string,
+        options?: { onStatus?: (s: RelayStatus) => void },
+      ) => {
+        options?.onStatus?.({ state: "aggregating" });
+        return { state: "released" } as RelayStatus;
+      },
+    );
+    const seen: string[] = [];
+    const status = await w.followBatch(
+      queued.batch!.inFlightId,
+      { followBatch },
+      {
+        onStatus: (s) => seen.push(s.state),
+      },
+    );
+    expect(status.state).toBe("released");
+    expect(followBatch).toHaveBeenCalledWith(
+      "ab".repeat(32),
+      expect.any(Object),
+    );
+    expect(seen).toEqual(["aggregating"]);
+    expect(w.inFlight()[0].released).toBe(true);
+    expect(
+      reservedByInFlight(internals.state.inFlight as never, 1000n).size,
+    ).toBe(0);
+  });
+});
+
+describe("two batch slots of one wallet", () => {
+  it("are followed at once, and one is sent now while the other is followed", async () => {
+    // Each slot spends its own note: nullifiers and outputs follow the input's leaf.
+    const prove = vi.fn(
+      async (kind: string, witness: { fee?: string; inIndex: number[] }) => {
+        const i = witness.inIndex[0];
+        return {
+          result: {
+            method: kind === "batch" ? "batch" : "transact",
+            root: hex(1),
+            nf: [hex(0xf000 + i), hex(0xe000 + i)],
+            cm: [hex(0xa000 + i), hex(0xa100 + i), hex(0xa200 + i)],
+            relayer: RELAYER,
+            recipient: RECIPIENT,
+            fee: witness.fee ?? "0",
+            actionHash: kind === "batch" ? BATCH_TAG : hex(0),
+            memoHash: hex(0),
+            hint: hex(0),
+            expiry: 2000,
+            publicValues: [],
+            proof: "0x01",
+            ...(kind === "batch" ? {} : { calldata: "0x02" }),
+          },
+          ms: 1,
+        };
+      },
+    );
+    const { w, internals } = wallet(
+      prove as unknown as ReturnType<typeof prover>,
+    );
+    internals.notes = () => [note(61, 100n), note(62, 100n)];
+    const slot = async (index: number, quoteId: string) => {
+      internals.spendable = () => [note(index, 100n)];
+      const out = await w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, {
+        ...relayOf("batch", 5n),
+        quoteId,
+      });
+      return out.batch!.inFlightId;
+    };
+    const a = await slot(61, "a1".repeat(32));
+    const b = await slot(62, "b2".repeat(32));
+    // The relayer answers each slot's final state only when the test says so.
+    const finish = new Map<string, (status: RelayStatus) => void>();
+    const relay = {
+      followBatch: (quoteId: string) =>
+        new Promise<RelayStatus>((resolve) => finish.set(quoteId, resolve)),
+    };
+    const followA = w.followBatch(a, relay);
+    const followB = w.followBatch(b, relay);
+    await vi.waitFor(() => expect(finish.size).toBe(2));
+    // An action runs beside both: slot A sent now on the direct route, over note 61.
+    const now = await w.sendNow(a, relayOf("direct", 9n));
+    expect(now.transactionHash).toBe("0xd1");
+    expect(prove.mock.calls.at(-1)?.[1]).toMatchObject({
+      inIndex: [61],
+      fee: "9",
+    });
+    // Both reach a final state at once: neither waits for, or refuses, the other.
+    finish.get("a1".repeat(32))!({
+      state: "skipped",
+      reason: "NullifierSpent",
+    });
+    finish.get("b2".repeat(32))!({
+      state: "settled",
+      transactionHash: hex(0xbb),
+    });
+    await expect(Promise.all([followA, followB])).resolves.toEqual([
+      { state: "skipped", reason: "NullifierSpent" },
+      { state: "settled", transactionHash: hex(0xbb) },
+    ]);
+    const records = new Map(w.inFlight().map((r) => [r.id, r]));
+    expect(records.get(a)?.released).toBe(true);
+    expect(records.get(b)).toMatchObject({
+      state: "broadcast",
+      transactionHash: hex(0xbb),
+    });
+    expect(records.get(b)?.released).toBeUndefined();
+    // The wallet is free for the next action.
+    internals.spendable = () => [note(63, 100n)];
+    await expect(
+      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relayOf("direct", 9n)),
+    ).resolves.toMatchObject({ transactionHash: "0xd1" });
+  });
+});

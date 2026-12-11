@@ -1,0 +1,2 @@
+# Upstream verifiers (including generated Yul) are checked by the pinned build and proof tests.
+seal-pool/packages/contracts/src/contracts/seal/verifiers/**

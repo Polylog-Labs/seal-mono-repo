@@ -1,0 +1,393 @@
+/* The Swap page's Private quotes tab: its one-line promise, the makers' quotes,
+   their bounds and the maker list in the dock. Theme tokens only, so both
+   themes follow. */
+
+.dark-pool-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.dark-pool-intro > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--green);
+}
+
+/* Max slippage: what a quote is held to, and the price it is measured against. */
+.dark-pool-slippage {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 8px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.dark-pool-slippage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.dark-pool-slippage-head > .text-button,
+.dark-pool-slippage-head > strong {
+  font-variant-numeric: tabular-nums;
+}
+.dark-pool-slippage-head > strong {
+  color: var(--text);
+}
+.dark-pool-slippage > small:not(.form-error) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dark-pool-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.dark-pool-status > svg {
+  flex: none;
+}
+
+/* No quote: why, plainly, and the way to Swap. */
+.dark-pool-notice {
+  display: grid;
+  gap: 10px;
+  margin: 2px 0 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dark-pool-notice > p {
+  margin: 0;
+  color: var(--text);
+}
+.dark-pool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.dark-pool-switch.button {
+  min-height: 34px;
+  padding: 6px 16px;
+  font-size: 13px;
+}
+
+.dark-pool-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 10px 0 12px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dark-pool-empty > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.dark-pool-empty > p {
+  margin: 0;
+}
+.dark-pool-empty a {
+  color: var(--blue);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The quotes: one row each, the picked one outlined. */
+.dark-pool-quotes {
+  min-width: 0;
+  margin: 2px 0 12px;
+  padding: 0;
+  border: 0;
+}
+.dark-pool-quotes > legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dark-pool-quotes > ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dark-pool-quotes li > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.dark-pool-quotes li.is-picked > label {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.dark-pool-quotes li.is-expired > label {
+  opacity: 0.6;
+  cursor: default;
+}
+.dark-pool-quotes li.is-outside > label {
+  opacity: 0.72;
+  cursor: default;
+}
+.dark-pool-limit {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.dark-pool-quotes input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.dark-pool-quote-body {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.dark-pool-quote-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dark-pool-quote-head > strong {
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.dark-pool-best {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 650;
+}
+.dark-pool-quote-body > small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dark-pool-maker {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.dark-pool-expired {
+  margin: 6px 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.swap-route-countdown {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.swap-route-countdown.is-expired {
+  color: var(--text);
+}
+/* A quote being taken holds while its trade settles. */
+.swap-route-countdown.is-accepted {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+}
+[data-theme="blue"] .swap-route-countdown.is-accepted {
+  color: #4ade80;
+}
+
+/* The listed makers and what size each takes, from its signed listing. */
+.dark-pool-makers {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+.dark-pool-makers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.dark-pool-makers-head .text-button {
+  gap: 2px;
+}
+.dark-pool-makers > ul {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.dark-pool-makers li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  color: var(--text);
+}
+.dark-pool-makers li > span:last-child {
+  color: var(--muted);
+}
+
+/* A maker trade that didn't settle, in the dock. */
+.maker-failed {
+  display: grid;
+  gap: 12px;
+}
+
+/* A maker trade's settlement, step by step, clear of the panel's title. */
+.rfq-steps {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.rfq-steps-transaction {
+  margin: 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* The maker list in the side dock. */
+.rfq-makers {
+  display: grid;
+  gap: 14px;
+}
+.rfq-makers > .segmented-control > button {
+  white-space: nowrap;
+}
+.rfq-maker-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rfq-maker-list > li > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.rfq-maker-list > li.is-skipped > label {
+  opacity: 0.62;
+}
+.rfq-maker-list input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.rfq-maker-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.rfq-maker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rfq-maker-head > strong {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.rfq-maker-body > small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.rfq-maker-score {
+  flex: none;
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.rfq-maker-score.has-refusals {
+  color: #a16207;
+}
+[data-theme="blue"] .rfq-maker-score.has-refusals {
+  color: #f2b45a;
+}
+.rfq-makers > .fine-print {
+  margin: 0;
+}
+
+/* Opt-in for one trade: the wallet settles if the relayer stalls. */
+.dark-pool-wallet-fallback {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 12px;
+  min-width: 0;
+}
+.dark-pool-wallet-fallback span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dark-pool-wallet-fallback small {
+  color: var(--muted, inherit);
+}

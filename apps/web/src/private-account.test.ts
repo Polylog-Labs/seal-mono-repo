@@ -1,0 +1,1091 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { createRootPhrase, deriveRootKeys } from "./account-root";
+import {
+  emptyPositionWalletState,
+  type PositionWalletState,
+} from "@seal-pool/sdk/stark";
+import { accountKeyCache, scopeAccountKeyCache } from "./account-key-cache";
+import {
+  adoptDeviceKey,
+  changePassword,
+  checkPassword,
+  deviceKeyFromPassword,
+  openWithDeviceKey,
+  sameKdf,
+  shareDevicePassword,
+  discardNewAccount,
+  exportAccountFile,
+  finishNewAccount,
+  listPrivateAccounts,
+  prepareNewAccount,
+  readAccessRecord,
+  readAccountFile,
+  restorePrivateAccount,
+  unlockPrivateAccount,
+  unlockWithWords,
+  verifyRecoveryFile,
+  checkedDeviceKey,
+  disablePasskeyUnlock,
+  openPrivateAccount,
+  savePasskeyUnlock,
+  type NewAccount,
+} from "./private-account";
+import {
+  PasskeyCancelledError,
+  PasskeyUnsupportedError,
+  createPasskey,
+  newPasskeyPrf,
+  passkeyVaultKey,
+} from "./passkey-unlock";
+import type { DeviceKey } from "./account-session";
+import { fakePasskeys } from "../test-support/fake-passkey";
+import {
+  UnsupportedAccountFormatError,
+  KDF_LIMITS,
+  WrongPasswordError,
+  importVaultKey,
+} from "./account-file";
+import {
+  depositGate,
+  readRecoveryFile,
+  recoveryFileName,
+  recoveryFilePdf,
+  rootKeysOf,
+  vaultKeysFromPhrase,
+} from "./account-root";
+import {
+  initializeAccountStorage,
+  readAccountStorage,
+  writeAccountStorage,
+} from "./account-storage";
+import {
+  backupChoice,
+  backupKeys,
+  forgetBackupSecret,
+} from "./account-backup-keys";
+import { deriveBackupKeys } from "./account-backup-crypto";
+import {
+  backupLogKey,
+  newBackupLog,
+  validBackupLog,
+} from "./account-backup-relayer";
+import {
+  accountLockReleased,
+  decryptVault,
+  saveVault,
+  vaultWords,
+} from "./storage";
+import { accountBundleStorageKey, registryEntries } from "./multichain-account";
+import { sealWalletStorage } from "./wallet-storage";
+import {
+  forgetUnlock,
+  heldDeviceKey,
+  holdDeviceKey,
+  rememberUnlock,
+  resumeUnlock,
+  setAutoLockMinutes,
+  unlockedAccountId,
+} from "./account-session";
+import {
+  backupState,
+  passwordCheckDue,
+  recordBackup,
+  recordPasswordCheck,
+} from "./account-backup-status";
+import { h32, sampleState } from "../test-support/pool-state";
+import type { Config, Session } from "./types";
+
+const POOL = "0x00000000000000000000000000000000000000a1";
+const SEAL = { chainId: 11155111, pool: POOL };
+const ELSEWHERE = {
+  chainId: 1,
+  pool: "0x00000000000000000000000000000000000000c3",
+};
+// `sealPool` names the deployment's hash-based pool (deploymentPool in multichain-account.ts).
+const config = {
+  version: 1,
+  chainId: 11155111,
+  pool: "0x0000000000000000000000000000000000000031",
+  deploymentId: "private-account-test",
+  sealPool: SEAL,
+} as unknown as Config;
+/** Another deployment, of another hash-based pool. */
+const elsewhere = {
+  ...config,
+  chainId: 1,
+  deploymentId: "mainnet",
+  sealPool: ELSEWHERE,
+} as unknown as Config;
+/** A received note: only the account's own copy knows it. */
+const received = (byte: number) => ({
+  position: h32(0x10),
+  shares: String(byte),
+  cm: h32(byte),
+  blind: [1, 2, 3, 4, 5, 6, 7],
+  source: "received" as const,
+});
+const cost = { memoryKiB: KDF_LIMITS.minMemoryKiB, passes: 1 };
+const password = "maple orbit kettle violin harbor canyon";
+const sessions: Session[] = [];
+const track = (session: Session) => {
+  sessions.push(session);
+  return session;
+};
+function storage() {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    key: (i: number) => [...values.keys()][i] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+    clear: () => values.clear(),
+  };
+}
+/** A second device or origin: nothing of this account is saved there. */
+async function freshDevice() {
+  for (const session of sessions.splice(0)) {
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+  }
+  vi.stubGlobal("localStorage", storage());
+  vi.stubGlobal("sessionStorage", storage());
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  await initializeAccountStorage();
+}
+beforeEach(async () => {
+  const held = new Map<string, Promise<unknown>>();
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (
+        name: string,
+        options: LockOptions | LockGrantedCallback<unknown>,
+        callback?: LockGrantedCallback<unknown>,
+      ) => {
+        const action = typeof options === "function" ? options : callback!;
+        if (
+          typeof options === "object" &&
+          options.ifAvailable &&
+          held.has(name)
+        )
+          return Promise.resolve(action(null));
+        const result = (held.get(name) || Promise.resolve()).then(() =>
+          action({ name, mode: "exclusive" }),
+        );
+        held.set(name, result);
+        void result
+          .finally(() => {
+            if (held.get(name) === result) held.delete(name);
+          })
+          .catch(() => {});
+        return result;
+      },
+    },
+  });
+  // Nothing in the account path may touch the network.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      throw new Error("No network access allowed");
+    }),
+  );
+  await freshDevice();
+});
+afterEach(async () => {
+  for (const session of sessions.splice(0)) {
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+  }
+  vi.unstubAllGlobals();
+});
+
+async function create(rootPhrase?: string) {
+  const account: NewAccount = await prepareNewAccount(config, password, {
+    cost,
+    phrase: rootPhrase,
+  });
+  const phrase = account.phrase;
+  const rawKey = account.rawKey.slice();
+  const session = track(await finishNewAccount(account));
+  return { account, phrase, rawKey, session };
+}
+it("starts the backup log of fresh words at slot 0, and leaves brought words to be searched", async () => {
+  const { account, phrase } = await create();
+  const log = await readAccountStorage(backupLogKey(account.id));
+  expect(validBackupLog(JSON.parse(log!))).toBe(true);
+  expect(JSON.parse(log!)).toEqual(newBackupLog());
+  const first = sessions.splice(0)[0];
+  first.releaseLock?.();
+  await accountLockReleased(first.storageKey);
+  await freshDevice();
+  const brought = await create(phrase);
+  expect(await readAccountStorage(backupLogKey(brought.account.id))).toBeNull();
+});
+
+it("creates an account from 24 fresh words; this device keeps only the device-password wrap", async () => {
+  const { session, account, phrase } = await create();
+  expect(phrase.split(" ")).toHaveLength(24);
+  expect(session.vault.access).toEqual({
+    kind: "private",
+    id: account.id,
+    name: "Private account",
+  });
+  expect(await listPrivateAccounts()).toEqual([
+    { id: account.id, name: "Private account" },
+  ]);
+  // The keys are the words' keys; the vault keeps the words' entropy.
+  const { keys } = await vaultKeysFromPhrase(phrase);
+  expect(session.vault.keys.spendKeyHash).toBe(keys.spendKeyHash);
+  expect(session.vault.keys.root).toEqual(keys.root);
+  const record = await readAccessRecord(account.id);
+  expect(record!.password).toMatchObject({
+    format: "seal-account",
+    version: 2,
+  });
+  expect(JSON.stringify(record)).not.toContain(password);
+  expect(JSON.stringify(record)).not.toContain(
+    phrase.split(" ")[0] + " " + phrase.split(" ")[1],
+  );
+  // No deposit before the recovery file is checked.
+  expect(depositGate(session.vault)).toMatch(/recovery file/);
+});
+
+it("the recovery file is a static PDF that holds the words, and checks locally", async () => {
+  // “seed” is a valid BIP39 word. Use a fixed phrase so the PDF label check only tests labels.
+  const { session, phrase } = await create(
+    createRootPhrase((length) => new Uint8Array(length)),
+  );
+  const pdf = recoveryFilePdf(phrase, {
+    id: session.address,
+    name: session.name,
+  });
+  const text = new TextDecoder("latin1").decode(pdf);
+  expect(text.startsWith("%PDF-")).toBe(true);
+  expect(text).not.toMatch(/\/URI|\/JavaScript|\/Launch|\/Image|https?:\/\//);
+  expect(text).toContain(
+    "Anyone with this file or these words controls your funds",
+  );
+  expect(await readRecoveryFile(pdf)).toBe(phrase);
+  expect(recoveryFileName("Rainy / day", Date.UTC(2026, 9, 29))).toBe(
+    "seal-account-Rainy-day-Oct-29-2026.pdf",
+  );
+  expect(recoveryFileName(undefined, Date.UTC(2026, 9, 29))).toBe(
+    "seal-account-Account-Oct-29-2026.pdf",
+  );
+  expect(text).not.toMatch(
+    /recovery[-_ ]?words|seal[-_]recovery|mnemonic|seed/i,
+  );
+  const other = await prepareNewAccount(config, password, { cost });
+  await expect(
+    verifyRecoveryFile(
+      session,
+      recoveryFilePdf(other.phrase, { id: other.id, name: other.name }),
+    ),
+  ).rejects.toThrow("different account");
+  discardNewAccount(other);
+  await expect(
+    verifyRecoveryFile(session, new TextEncoder().encode("holiday notes")),
+  ).rejects.toThrow("24 words");
+  expect(session.vault.recoveryVerifiedAt).toBeUndefined();
+  await verifyRecoveryFile(session, pdf);
+  expect(session.vault.recoveryVerifiedAt).toBeGreaterThan(0);
+  expect(depositGate(session.vault)).toBeUndefined();
+  // Typed words, numbered as on a printout, read back the same.
+  expect(
+    await readRecoveryFile(
+      phrase
+        .split(" ")
+        .map((w, i) => `${i + 1}. ${w}`)
+        .join("\n"),
+    ),
+  ).toBe(phrase);
+  await expect(
+    readRecoveryFile(phrase.split(" ").slice(1).join(" ")),
+  ).rejects.toThrow("24 words");
+});
+
+it("unlocks by device password, and refuses a wrong one", async () => {
+  const { session, account } = await create();
+  session.releaseLock?.();
+  await accountLockReleased(session.storageKey);
+  await expect(
+    unlockPrivateAccount(config, account.id, {
+      password: "nope nope nope nope nope",
+    }),
+  ).rejects.toBeInstanceOf(WrongPasswordError);
+  const opened = await unlockPrivateAccount(config, account.id, { password });
+  track(opened.session);
+  expect(opened.session.vault.keys.spendKeyHash).toBe(
+    account.vault.keys.spendKeyHash,
+  );
+  expect(opened.vaultKey).toHaveLength(32);
+  expect(await checkPassword(account.id, password)).toBe(true);
+  expect(await checkPassword(account.id, `${password}x`)).toBe(false);
+});
+
+it("restores on a fresh device from the words alone, merging every file and backup copy", async () => {
+  const { session, account, phrase } = await create();
+  session.vault.sealWallet!.notes.push(received(0xd1));
+  await saveVault(session);
+  const { text } = await exportAccountFile(session);
+  expect(JSON.parse(text)).toMatchObject({
+    format: "seal-account",
+    stack: "hash-based",
+  });
+  expect(text).not.toContain(phrase.split(" ")[0] + " ");
+  await freshDevice();
+  // The words alone: the account, with nothing else.
+  const bare = await restorePrivateAccount(config, phrase, "fresh device pw", {
+    cost,
+  });
+  track(bare.session);
+  expect(bare.session.address).toBe(account.id);
+  expect(bare.session.vault.keys.spendKeyHash).toBe(
+    account.vault.keys.spendKeyHash,
+  );
+  bare.session.releaseLock?.();
+  await accountLockReleased(bare.session.storageKey);
+  await freshDevice();
+  const restored = await restorePrivateAccount(
+    config,
+    phrase,
+    "fresh device pw",
+    {
+      files: [text],
+      cost,
+    },
+  );
+  track(restored.session);
+  expect(restored.session.vault.sealWallet!.notes).toEqual([received(0xd1)]);
+  // Nothing says how far a copy read the memos: they are read again.
+  expect(restored.session.vault.sealWallet!.memosScanned).toBe(0);
+  expect(await checkPassword(account.id, "fresh device pw")).toBe(true);
+  // A different network opens the same identity, without copying its history.
+  restored.session.releaseLock?.();
+  await accountLockReleased(restored.session.storageKey);
+  const elsewhere = await unlockPrivateAccount(
+    { ...config, deploymentId: "another-pool" },
+    account.id,
+    { password: "fresh device pw" },
+  );
+  track(elsewhere.session);
+  expect(elsewhere.session.storageKey).toContain("another-pool");
+});
+
+it("merges a file into the copy on this device instead of replacing it", async () => {
+  const { session, phrase } = await create();
+  const { text } = await exportAccountFile(session);
+  session.vault.sealWallet!.notes.push(received(0xd2));
+  await saveVault(session);
+  const restored = await restorePrivateAccount(config, phrase, password, {
+    current: session,
+    files: [text],
+    cost,
+  });
+  expect(restored.merged).toBe(true);
+  expect(restored.session).toBe(session);
+  expect(session.vault.sealWallet!.notes).toEqual([received(0xd2)]);
+});
+
+it("merges the account file the user chose with the backup copies", async () => {
+  const { session, phrase } = await create();
+  const copy = async (byte: number) => {
+    session.vault.sealWallet!.notes = [received(byte)];
+    await saveVault(session);
+    return exportAccountFile(session);
+  };
+  const backup = await copy(0xd3);
+  const chosen = await copy(0xd4);
+  await freshDevice();
+  const restored = await restorePrivateAccount(config, phrase, password, {
+    files: [backup.text],
+    chosenFile: chosen.text,
+    cost,
+  });
+  track(restored.session);
+  expect(restored.session.vault.sealWallet!.notes).toEqual([
+    received(0xd3),
+    received(0xd4),
+  ]);
+});
+
+it("refuses an account file made with other words", async () => {
+  const { session } = await create();
+  const { text } = await exportAccountFile(session);
+  const other = await prepareNewAccount(config, password, { cost });
+  for (const copies of [{ files: [text] }, { chosenFile: text }])
+    await expect(
+      restorePrivateAccount(config, other.phrase, password, {
+        ...copies,
+        cost,
+      }),
+    ).rejects.toThrow(/other recovery words/);
+  discardNewAccount(other);
+});
+
+it("changes the device password with the old one, or with the words when it's forgotten", async () => {
+  const { session, account, phrase } = await create();
+  await expect(
+    changePassword(session, { password: "wrong wrong wrong wrong wrong" }, "x"),
+  ).rejects.toBeInstanceOf(WrongPasswordError);
+  await changePassword(session, { password }, "second pw", { cost });
+  expect(await checkPassword(account.id, "second pw")).toBe(true);
+  expect(await checkPassword(account.id, password)).toBe(false);
+  await changePassword(session, { phrase }, "third pw", { cost });
+  expect(await checkPassword(account.id, "third pw")).toBe(true);
+  const other = await prepareNewAccount(config, password, { cost });
+  await expect(
+    changePassword(session, { phrase: other.phrase }, "x"),
+  ).rejects.toThrow("different account");
+  discardNewAccount(other);
+});
+
+it("rejects an unsupported account access record", async () => {
+  const { session, account } = await create();
+  const key = `seal:account-access:${account.id}`;
+  const saved = JSON.parse((await readAccountStorage(key))!);
+  await writeAccountStorage(
+    key,
+    JSON.stringify({
+      ...saved,
+      passkey: {
+        rpId: "app.example",
+        credentialId: "AQID",
+        salt: "x".repeat(43),
+        wrappedKey: { iv: "y".repeat(16), ciphertext: "z".repeat(64) },
+      },
+    }),
+  );
+  await expect(readAccessRecord(account.id)).rejects.toThrow("Unsupported");
+  session.releaseLock?.();
+});
+
+describe("passkey unlock", () => {
+  /** What the app does: a tap makes the passkey, its PRF wraps the key the device key opens. */
+  async function turnOn(session: Session, device: DeviceKey) {
+    const made = await createPasskey({
+      id: session.address,
+      name: session.name,
+    });
+    return savePasskeyUnlock(session, device, made, await newPasskeyPrf(made));
+  }
+  /** What the unlock screen does: the vault key from the saved passkey. */
+  async function passkeyKey(id: string) {
+    const record = await readAccessRecord(id);
+    return record?.passkey ? passkeyVaultKey(id, record.passkey) : null;
+  }
+
+  it("a record from before passkey unlock reads as is, with passkey unlock off", async () => {
+    const { account } = await create();
+    expect((await readAccessRecord(account.id))?.passkey).toBeUndefined();
+    expect(await passkeyKey(account.id)).toBeNull();
+  });
+
+  it("needs the device password, wraps the same vault key, and the password keeps working", async () => {
+    const device = fakePasskeys();
+    const { session, account, rawKey } = await create();
+    await expect(
+      checkedDeviceKey(account.id, "not the password at all"),
+    ).rejects.toBeInstanceOf(WrongPasswordError);
+    await turnOn(session, await checkedDeviceKey(account.id, password));
+    expect(device.created).toBe(1);
+    const saved = JSON.parse(
+      (await readAccountStorage(`seal:account-access:${account.id}`))!,
+    );
+    // Only the wrap, the passkey's id and its salt: no key, no words.
+    expect(Object.keys(saved.passkey).sort()).toEqual([
+      "credentialId",
+      "salt",
+      "version",
+      "wrappedKey",
+    ]);
+    const raw = (await passkeyKey(account.id))!;
+    expect(raw).toEqual(rawKey);
+    expect(await checkPassword(account.id, password)).toBe(true);
+    // It opens the saved copy, as the password does.
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+    const opened = track(
+      await openPrivateAccount(
+        config,
+        (await readAccessRecord(account.id))!,
+        await importVaultKey(raw),
+      ),
+    );
+    expect(opened.address).toBe(account.id);
+  });
+
+  it("offered right after creating: the held device key stands in for the password", async () => {
+    const passkeys = fakePasskeys();
+    const { session, account, rawKey } = await create();
+    await turnOn(session, account.device);
+    expect(await passkeyKey(account.id)).toEqual(rawKey);
+    // Another password's key is refused, and the passkey made for it is dropped.
+    const other = await prepareNewAccount(config, "another device pw", {
+      cost,
+    });
+    await expect(turnOn(session, other.device)).rejects.toThrow(
+      "device password",
+    );
+    expect(passkeys.forgotten).toHaveLength(1);
+    discardNewAccount(other);
+  });
+
+  it("survives a password change and a restore, and goes when turned off", async () => {
+    const passkeys = fakePasskeys();
+    const { session, account, rawKey, phrase } = await create();
+    await turnOn(session, account.device);
+    const first = (await readAccessRecord(account.id))!.passkey!;
+    // The vault key doesn't change with the password: the same wrap still opens it.
+    await changePassword(session, { password }, "second pw", { cost });
+    expect((await readAccessRecord(account.id))!.passkey).toEqual(first);
+    expect(await passkeyKey(account.id)).toEqual(rawKey);
+    await changePassword(session, { phrase }, "third pw", { cost });
+    expect(await passkeyKey(account.id)).toEqual(rawKey);
+    // Restoring the same words here keeps it: they give the same vault key.
+    await restorePrivateAccount(config, phrase, "fourth pw", {
+      current: session,
+      cost,
+    });
+    expect((await readAccessRecord(account.id))!.passkey).toEqual(first);
+    // Set up again: the new passkey replaces the old one, which the platform may drop.
+    await turnOn(session, await checkedDeviceKey(account.id, "fourth pw"));
+    const second = (await readAccessRecord(account.id))!.passkey!;
+    expect(second.credentialId).not.toBe(first.credentialId);
+    expect(passkeys.forgotten).toHaveLength(1);
+    await disablePasskeyUnlock(account.id);
+    expect((await readAccessRecord(account.id))!.passkey).toBeUndefined();
+    expect(await passkeyKey(account.id)).toBeNull();
+    expect(passkeys.forgotten).toHaveLength(2);
+    expect(await checkPassword(account.id, "fourth pw")).toBe(true);
+  });
+
+  it("without PRF nothing is saved, and a cancelled prompt changes nothing", async () => {
+    const { session, account } = await create();
+    fakePasskeys({ prf: false });
+    await expect(turnOn(session, account.device)).rejects.toBeInstanceOf(
+      PasskeyUnsupportedError,
+    );
+    expect((await readAccessRecord(account.id))!.passkey).toBeUndefined();
+    const passkeys = fakePasskeys();
+    passkeys.cancelNext = true;
+    await expect(turnOn(session, account.device)).rejects.toBeInstanceOf(
+      PasskeyCancelledError,
+    );
+    expect((await readAccessRecord(account.id))!.passkey).toBeUndefined();
+  });
+});
+
+it("backup keys derive from the words: on by default, off when turned off here", async () => {
+  const { session, phrase } = await create();
+  expect(await backupChoice(session)).toBe("on");
+  const root = await deriveRootKeys(phrase);
+  const expected = await deriveBackupKeys(root.backupSecret);
+  expect(await (await backupKeys(session))?.slot(7)).toBe(
+    await expected.slot(7),
+  );
+  await forgetBackupSecret(session);
+  expect(await backupChoice(session)).toBe("off");
+  expect(await backupKeys(session)).toBeNull();
+});
+
+it("an unlock holds the account's vault key in memory only, until the page leaves or the auto-lock delay", async () => {
+  const { account, rawKey, session } = await create();
+  vi.stubGlobal("sessionStorage", storage());
+  const page = new EventTarget();
+  vi.stubGlobal("window", page);
+  await rememberUnlock(account.id, rawKey.slice());
+  expect(unlockedAccountId()).toBe(account.id);
+  const key = await resumeUnlock(account.id);
+  expect(key?.extractable).toBe(false);
+  // It is this account's vault key: it opens the saved copy.
+  const saved = await readAccountStorage(session.storageKey);
+  expect((await decryptVault(saved!, key!)).keys.spendKeyHash).toBe(
+    session.vault.keys.spendKeyHash,
+  );
+  // Web Storage keeps only this tab's account address: no key, wrapped or not.
+  const stored = Array.from({ length: sessionStorage.length }, (_, i) =>
+    sessionStorage.getItem(sessionStorage.key(i)!),
+  ).join();
+  expect(stored).toBe(account.id);
+  // Leaving the page drops the key and what it derived.
+  scopeAccountKeyCache(session.vault);
+  await rootKeysOf(session.vault);
+  page.dispatchEvent(new Event("pagehide"));
+  expect(accountKeyCache(session.vault)).toBeUndefined();
+  expect(await resumeUnlock(account.id)).toBeNull();
+  // The auto-lock delay, with no sign of the person.
+  await rememberUnlock(account.id, rawKey.slice());
+  setAutoLockMinutes(5);
+  scopeAccountKeyCache(session.vault);
+  await rootKeysOf(session.vault);
+  const later = Date.now() + 6 * 60_000;
+  vi.spyOn(Date, "now").mockReturnValue(later);
+  expect(await resumeUnlock(account.id)).toBeNull();
+  expect(unlockedAccountId()).toBeNull();
+  expect(accountKeyCache(session.vault)).toBeUndefined();
+  vi.mocked(Date.now).mockRestore();
+  await forgetUnlock();
+});
+
+it("releases fulfilled and pending root derivations when the open vault changes", async () => {
+  const {
+    session: { vault },
+  } = await create();
+  const reopened = { ...vault };
+  try {
+    scopeAccountKeyCache(vault);
+    const former = accountKeyCache(vault)!;
+    const root = rootKeysOf(vault);
+    expect(rootKeysOf(vault)).toBe(root);
+    scopeAccountKeyCache(reopened);
+    expect(former.root).toBeUndefined();
+    const nextRoot = rootKeysOf(reopened);
+    expect(nextRoot).not.toBe(root);
+    await expect(nextRoot).resolves.toEqual(await root);
+    expect(accountKeyCache(vault)).toBeUndefined();
+    expect(accountKeyCache(reopened)?.root).toBe(nextRoot);
+  } finally {
+    scopeAccountKeyCache();
+  }
+});
+
+it("marks the backup outdated after account changes, not after a password change", async () => {
+  const { session, account } = await create();
+  recordBackup(session);
+  expect(backupState(session).kind).toBe("current");
+  // A sync that reads memos and finds nothing: nothing new to back up.
+  session.vault.sealWallet = { ...session.vault.sealWallet!, memosScanned: 9 };
+  await saveVault(session);
+  expect(backupState(session).kind).toBe("current");
+  session.vault.sealWallet!.notes.push(received(0xd5));
+  await saveVault(session);
+  expect(backupState(session).kind).toBe("outdated");
+  recordBackup(session);
+  // A new device password changes no backup: files open with the words.
+  await changePassword(session, { password }, "another device password", {
+    cost,
+  });
+  expect(backupState(session).kind).toBe("current");
+  recordPasswordCheck(account.id, Date.now() - 31 * 86_400_000);
+  expect(passwordCheckDue(account.id)).toBe(true);
+  recordPasswordCheck(account.id);
+  expect(passwordCheckDue(account.id)).toBe(false);
+});
+
+describe("one device password for every account", () => {
+  /** A second account, made while the first is unlocked: it takes the held device key. */
+  async function second(device: Parameters<typeof prepareNewAccount>[1]) {
+    const account = await prepareNewAccount(config, device, { cost });
+    return { account, session: track(await finishNewAccount(account)) };
+  }
+
+  it("wraps new and restored accounts under the device key, so one unlock opens them all", async () => {
+    const first = await create();
+    const added = await second(first.account.device);
+    const [one, two] = await Promise.all([
+      readAccessRecord(first.account.id),
+      readAccessRecord(added.account.id),
+    ]);
+    expect(sameKdf(one!.password.kdf, two!.password.kdf)).toBe(true);
+    // A restore while unlocked takes it too.
+    const words = (await prepareNewAccount(config, "unused", { cost })).phrase;
+    const restored = await restorePrivateAccount(
+      config,
+      words,
+      first.account.device,
+    );
+    track(restored.session);
+    restored.vaultKey.fill(0);
+    const three = await readAccessRecord(restored.session.address);
+    expect(sameKdf(three!.password.kdf, one!.password.kdf)).toBe(true);
+    // The device password opens each of them.
+    for (const id of [
+      first.account.id,
+      added.account.id,
+      restored.session.address,
+    ])
+      expect(await checkPassword(id, password)).toBe(true);
+    // And while locked, a new account is checked against it: a wrong one is refused.
+    await expect(
+      deviceKeyFromPassword("not the password at all"),
+    ).rejects.toBeInstanceOf(WrongPasswordError);
+    const key = await deviceKeyFromPassword(password);
+    expect(sameKdf(key.kdf, one!.password.kdf)).toBe(true);
+  });
+
+  it("switches with the key an unlock held: no password", async () => {
+    const first = await create();
+    const added = await second(first.account.device);
+    for (const session of sessions.splice(0)) {
+      session.releaseLock?.();
+      await accountLockReleased(session.storageKey);
+    }
+    const unlocked = await unlockPrivateAccount(config, first.account.id, {
+      password,
+    });
+    track(unlocked.session);
+    const opened = await openWithDeviceKey(
+      config,
+      added.account.id,
+      unlocked.device,
+    );
+    expect(opened?.session.address).toBe(added.account.id);
+    track(opened!.session);
+    opened!.vaultKey.fill(0);
+    unlocked.vaultKey.fill(0);
+  });
+
+  it("moves an account that kept its own salt or password to the device key", async () => {
+    const first = await create();
+    // Saved before accounts shared one: the same password under its own salt, and another
+    // account with a password of its own.
+    const sameWords = await prepareNewAccount(config, password, { cost });
+    track(await finishNewAccount(sameWords));
+    const own = await prepareNewAccount(config, "a password of its own", {
+      cost,
+    });
+    track(await finishNewAccount(own));
+    const device = first.account.device;
+    expect(await openWithDeviceKey(config, own.id, device)).toBeNull();
+    expect(await shareDevicePassword(password, device)).toBe(1);
+    const moved = await readAccessRecord(sameWords.id);
+    expect(sameKdf(moved!.password.kdf, device.kdf)).toBe(true);
+    // The other one moves the first time its own password opens it.
+    const ownRecord = await readAccessRecord(own.id);
+    expect(sameKdf(ownRecord!.password.kdf, device.kdf)).toBe(false);
+    await adoptDeviceKey(own.id, own.rawKey, device);
+    expect(await checkPassword(own.id, password)).toBe(true);
+    expect(await checkPassword(own.id, "a password of its own")).toBe(false);
+  });
+
+  it("a password change re-wraps every account under the new password", async () => {
+    const first = await create();
+    const added = await second(first.account.device);
+    const next = await changePassword(
+      first.session,
+      { password },
+      "a brand new device password",
+      {
+        cost,
+      },
+    );
+    for (const id of [first.account.id, added.account.id]) {
+      expect(await checkPassword(id, "a brand new device password")).toBe(true);
+      expect(await checkPassword(id, password)).toBe(false);
+      expect(
+        sameKdf((await readAccessRecord(id))!.password.kdf, next.kdf),
+      ).toBe(true);
+    }
+  });
+
+  it("holds the device key with the unlock, and drops both on lock", async () => {
+    const { account, rawKey } = await create();
+    await rememberUnlock(account.id, rawKey);
+    holdDeviceKey(account.device);
+    expect(heldDeviceKey()).toBe(account.device);
+    await forgetUnlock(account.id);
+    expect(heldDeviceKey()).toBeNull();
+  });
+});
+
+it("opens the device copy with the words of its own account only", async () => {
+  const { account, phrase, rawKey } = await create();
+  expect(await unlockWithWords(account.id, phrase)).toEqual(rawKey);
+  const other = await prepareNewAccount(config, password, { cost });
+  await expect(unlockWithWords(account.id, other.phrase)).rejects.toThrow(
+    "different account",
+  );
+  discardNewAccount(other);
+});
+
+it("keeps the words in the vault, and no pool history", async () => {
+  const { session, phrase, rawKey } = await create();
+  expect(vaultWords(session.vault)).toBe(phrase);
+  const saved = await decryptVault(
+    (await readAccountStorage(session.storageKey))!,
+    await importVaultKey(rawKey),
+  );
+  expect(saved.sealWallet).toEqual(
+    emptyPositionWalletState(BigInt(config.chainId), POOL),
+  );
+});
+
+it("rejects account files outside the supported proof stack", async () => {
+  const phrase = `${"abandon ".repeat(23)}art`;
+  const text = JSON.stringify({ format: "seal-account", stack: "unknown" });
+  const { vaultKey } = await deriveRootKeys(phrase);
+  await expect(
+    readAccountFile(text, await importVaultKey(vaultKey)),
+  ).rejects.toBeInstanceOf(UnsupportedAccountFormatError);
+  await expect(
+    restorePrivateAccount(config, phrase, password, { cost, chosenFile: text }),
+  ).rejects.toBeInstanceOf(UnsupportedAccountFormatError);
+  // A backup copy of it is left out, and the restore goes on.
+  const { session, skipped } = await restorePrivateAccount(
+    config,
+    phrase,
+    password,
+    { cost, files: [text] },
+  );
+  track(session);
+  expect(skipped).toBe(1);
+});
+
+describe("an account on two deployments", () => {
+  async function onBoth() {
+    const { session, phrase, rawKey, account } = await create();
+    session.vault.sealWallet!.notes.push(received(0xe1));
+    await saveVault(session);
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+    const other = await unlockPrivateAccount(elsewhere, account.id, {
+      password,
+    });
+    track(other.session);
+    expect(other.session.vault.sealWallet!.pool).toBe(ELSEWHERE.pool);
+    other.session.vault.sealWallet!.notes.push(received(0xe2));
+    await saveVault(other.session);
+    return { here: session, there: other.session, phrase, rawKey, account };
+  }
+
+  it("exports one file that holds both pools' records, from either", async () => {
+    const { there, rawKey } = await onBoth();
+    const { text } = await exportAccountFile(there);
+    const { document } = await readAccountFile(
+      text,
+      await importVaultKey(rawKey),
+    );
+    expect(
+      document.pools.map((p) => [p.chainId, p.state.notes.map((n) => n.cm)]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["11155111", [h32(0xe1)]],
+        ["1", [h32(0xe2)]],
+      ]),
+    );
+    expect(document.name).toBe("Private account");
+  });
+
+  it("restores both: this deployment's at once, the other's when it opens", async () => {
+    const { there, phrase, account } = await onBoth();
+    const { text } = await exportAccountFile(there);
+    await freshDevice();
+    const restored = await restorePrivateAccount(config, phrase, password, {
+      cost,
+      chosenFile: text,
+    });
+    track(restored.session);
+    expect(restored.session.vault.sealWallet!.notes).toEqual([received(0xe1)]);
+    const waiting = await registryEntries(
+      account.id,
+      restored.session.encryptionKey,
+    );
+    expect(waiting.map((p) => p.chainId)).toEqual(["1"]);
+    // An export before the other deployment opens still carries its records.
+    const again = await exportAccountFile(restored.session);
+    const { document } = await readAccountFile(
+      again.text,
+      restored.session.encryptionKey,
+    );
+    expect(document.pools).toHaveLength(2);
+    restored.session.releaseLock?.();
+    await accountLockReleased(restored.session.storageKey);
+    const opened = await unlockPrivateAccount(elsewhere, account.id, {
+      password,
+    });
+    track(opened.session);
+    expect(opened.session.vault.sealWallet!.notes).toEqual([received(0xe2)]);
+    await saveVault(opened.session);
+    expect(
+      await registryEntries(account.id, opened.session.encryptionKey),
+    ).toEqual([]);
+    expect(
+      await readAccountStorage(accountBundleStorageKey(account.id)),
+    ).not.toBeNull();
+  });
+});
+
+it("refuses a relayer backup larger than its fixed size, never a file", async () => {
+  const { session } = await create();
+  session.vault.sealWallet = {
+    ...sampleState({ proofBytes: 300_000 }),
+    chainId: String(config.chainId),
+    pool: POOL,
+  };
+  await saveVault(session);
+  await expect(exportAccountFile(session, { relayer: true })).rejects.toThrow(
+    /backup/i,
+  );
+  const { text } = await exportAccountFile(session);
+  expect(text.length).toBeGreaterThan(1_048_576);
+});
+
+describe("a restore into the open account", () => {
+  it("keeps what only the backup held when the wallet saves its older state after it", async () => {
+    const { session, phrase } = await create();
+    session.vault.sealWallet!.notes.push(received(0xf1));
+    await saveVault(session);
+    const backup = (await exportAccountFile(session)).text;
+    session.vault.sealWallet!.notes = [];
+    await saveVault(session);
+    // A wallet built before the restore; its sync is under way.
+    const storage = await sealWalletStorage(session, SEAL);
+    expect(storage.words).toBe(phrase);
+    const syncing = structuredClone(storage.state);
+    syncing.notes.push(received(0xf2));
+    const restored = await restorePrivateAccount(config, phrase, password, {
+      current: session,
+      files: [backup],
+      cost,
+    });
+    expect(restored.session).toBe(session);
+    expect(session.vault.sealWallet!.notes).toEqual([received(0xf1)]);
+    await storage.save(syncing);
+    const cms = (state?: PositionWalletState) =>
+      state?.notes.map((n) => n.cm).sort();
+    expect(cms(session.vault.sealWallet)).toEqual([h32(0xf1), h32(0xf2)]);
+    // A wallet built after it starts from the merged state, and saves over it.
+    const after = await sealWalletStorage(session, SEAL);
+    expect(cms(after.state)).toEqual([h32(0xf1), h32(0xf2)]);
+    after.state.announced = [];
+    await after.save(after.state);
+    expect(cms(session.vault.sealWallet)).toEqual([h32(0xf1), h32(0xf2)]);
+  });
+
+  it("keeps a wallet's own removal when it saves after another writer", async () => {
+    const { session } = await create();
+    session.vault.sealWallet = {
+      ...sampleState(),
+      chainId: String(config.chainId),
+      pool: POOL,
+    };
+    await saveVault(session);
+    const first = await sealWalletStorage(session, SEAL);
+    const second = await sealWalletStorage(session, SEAL);
+    // The second wallet adds a note; the first, unaware, imports the announced payment.
+    const added = structuredClone(second.state);
+    added.notes.push(received(0xf3));
+    await second.save(added);
+    const imported = structuredClone(first.state);
+    imported.announced = [];
+    await first.save(imported);
+    expect(session.vault.sealWallet!.announced).toEqual([]);
+    expect(session.vault.sealWallet!.notes.map((n) => n.cm)).toContain(
+      h32(0xf3),
+    );
+  });
+});
+
+describe("a pool deployed again at a new address (a fork's restart)", () => {
+  const AGAIN = {
+    chainId: 11155111,
+    pool: "0x00000000000000000000000000000000000000a2",
+  };
+  /** The same deployment (chain and storage context), its pool at another address. */
+  const redeployed = { ...config, sealPool: AGAIN } as unknown as Config;
+  const notesOf = (pools: { pool: string; state: PositionWalletState }[]) =>
+    Object.fromEntries(
+      pools.map((p) => [p.pool, p.state.notes.map((n) => n.cm)]),
+    );
+
+  it("opens the new pool empty and keeps the old pool's state for an export", async () => {
+    const { session, account, rawKey } = await create();
+    session.vault.sealWallet!.notes.push(received(0xd1));
+    await saveVault(session);
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+
+    const opened = await unlockPrivateAccount(redeployed, account.id, {
+      password,
+    });
+    track(opened.session);
+    expect(opened.session.storageKey).toBe(session.storageKey);
+    expect(opened.session.vault.sealWallet).toEqual(
+      emptyPositionWalletState(BigInt(AGAIN.chainId), AGAIN.pool),
+    );
+    const aside = await registryEntries(
+      account.id,
+      opened.session.encryptionKey,
+    );
+    expect(notesOf(aside)).toEqual({ [POOL]: [h32(0xd1)] });
+    expect(aside[0].deployment).toBeUndefined();
+    // The wallet opens on it, and its saves keep the old pool's entry.
+    const wallet = await sealWalletStorage(opened.session, AGAIN);
+    expect(wallet.state.notes).toEqual([]);
+    wallet.state.notes.push(received(0xd2));
+    await wallet.save(wallet.state);
+    expect(
+      notesOf(await registryEntries(account.id, opened.session.encryptionKey)),
+    ).toEqual({ [POOL]: [h32(0xd1)] });
+    const { text } = await exportAccountFile(opened.session);
+    const { document } = await readAccountFile(
+      text,
+      await importVaultKey(rawKey),
+    );
+    expect(notesOf(document.pools)).toEqual({
+      [POOL]: [h32(0xd1)],
+      [AGAIN.pool]: [h32(0xd2)],
+    });
+
+    // Back on the first pool, its state comes back from the registry.
+    opened.session.releaseLock?.();
+    await accountLockReleased(opened.session.storageKey);
+    const back = await unlockPrivateAccount(config, account.id, { password });
+    track(back.session);
+    expect(back.session.vault.sealWallet!.pool).toBe(POOL);
+    expect(back.session.vault.sealWallet!.notes).toEqual([received(0xd1)]);
+    expect(
+      notesOf(await registryEntries(account.id, back.session.encryptionKey)),
+    ).toEqual({ [AGAIN.pool]: [h32(0xd2)] });
+  });
+
+  it("moves another pool's state of the open account aside when its wallet opens", async () => {
+    const { session, account } = await create();
+    session.vault.sealWallet!.notes.push(received(0xd3));
+    await saveVault(session);
+    const wallet = await sealWalletStorage(session, AGAIN);
+    expect(wallet.state).toEqual(
+      emptyPositionWalletState(BigInt(AGAIN.chainId), AGAIN.pool),
+    );
+    expect(session.vault.sealWallet!.pool).toBe(AGAIN.pool);
+    expect(
+      notesOf(await registryEntries(account.id, session.encryptionKey)),
+    ).toEqual({ [POOL]: [h32(0xd3)] });
+    // The vault is saved with the new pool, after the registry holds the old one.
+    const saved = await decryptVault(
+      (await readAccountStorage(session.storageKey))!,
+      session.encryptionKey,
+    );
+    expect(saved.sealWallet!.pool).toBe(AGAIN.pool);
+    // Opening it again changes nothing.
+    const again = await sealWalletStorage(session, AGAIN);
+    expect(again.state.pool).toBe(AGAIN.pool);
+    expect(
+      notesOf(await registryEntries(account.id, session.encryptionKey)),
+    ).toEqual({ [POOL]: [h32(0xd3)] });
+  });
+
+  it("restores a file written before the pool was deployed again", async () => {
+    const { session, phrase, account } = await create();
+    session.vault.sealWallet!.notes.push(received(0xd4));
+    await saveVault(session);
+    const { text } = await exportAccountFile(session);
+    await freshDevice();
+    const restored = await restorePrivateAccount(redeployed, phrase, password, {
+      cost,
+      chosenFile: text,
+    });
+    track(restored.session);
+    expect(restored.session.vault.sealWallet!.pool).toBe(AGAIN.pool);
+    expect(restored.session.vault.sealWallet!.notes).toEqual([]);
+    expect(
+      notesOf(
+        await registryEntries(account.id, restored.session.encryptionKey),
+      ),
+    ).toEqual({ [POOL]: [h32(0xd4)] });
+  });
+});

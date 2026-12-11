@@ -1,0 +1,527 @@
+//! The desk with a fake wallet, chain and executor: quotes, acceptances, the last look, expiry,
+//! the per-client cap and the trade's states.
+
+use super::*;
+use crate::domain::rfq::tests::{canonical, leg, venue};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use tokio::sync::Semaphore;
+
+const SELL: u64 = 0xc1;
+const BUY: u64 = 0xc2;
+const START: u64 = 1_800_000_000;
+
+/// A wallet of six notes of 1,000 shares of the position the maker pays.
+struct FakeWallet {
+    /// Each quote's terms, as the test hands them over: the leg binds them.
+    terms: Mutex<Vec<Terms>>,
+    /// Permits to prove: none blocks proving.
+    proving: Semaphore,
+    fail_leg: AtomicBool,
+    precommitments: AtomicUsize,
+    received: Mutex<Vec<Receipt>>,
+    legs: Mutex<Vec<LegRequest>>,
+}
+
+impl Default for FakeWallet {
+    fn default() -> Self {
+        Self {
+            terms: Mutex::default(),
+            proving: Semaphore::new(64),
+            fail_leg: AtomicBool::new(false),
+            precommitments: AtomicUsize::new(0),
+            received: Mutex::default(),
+            legs: Mutex::default(),
+        }
+    }
+}
+
+impl Wallet for FakeWallet {
+    async fn balances(&self) -> Result<Inventory> {
+        let notes: Vec<Held> = (1..=6u64)
+            .map(|i| Held {
+                position: U256::from(BUY),
+                commitment: U256::from(i),
+                shares: U256::from(1_000),
+                reserved: false,
+            })
+            .collect();
+        Ok(Inventory {
+            balances: BTreeMap::from([(U256::from(BUY), U256::from(6_000))]),
+            notes,
+        })
+    }
+    async fn precommitment(&self, _position: U256) -> Result<B256> {
+        let n = self.precommitments.fetch_add(1, Ordering::SeqCst);
+        Ok(canonical(&format!("maker-pre-{n}")))
+    }
+    async fn leg(&self, request: &LegRequest) -> Result<ProvedLeg> {
+        self.proving.acquire().await?.forget();
+        self.legs.lock().unwrap().push(request.clone());
+        ensure!(!self.fail_leg.load(Ordering::SeqCst), "seal failed");
+        let venue = venue();
+        let terms = *self
+            .terms
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|t| t.trade_hash(&venue) == request.trade_hash)
+            .context("unknown trade")?;
+        Ok(ProvedLeg {
+            leg: leg(&venue, &terms, "maker", terms.taker_note, None),
+            note: terms.taker_note,
+            spent: request.notes.clone(),
+        })
+    }
+    async fn receive(&self, receipt: &Receipt) -> Result<()> {
+        self.received.lock().unwrap().push(receipt.clone());
+        Ok(())
+    }
+}
+
+/// Buy shares per sell share, in basis points.
+struct FakeChain {
+    rate_bps: AtomicU64,
+    spent: AtomicBool,
+}
+
+impl Default for FakeChain {
+    fn default() -> Self {
+        Self {
+            rate_bps: AtomicU64::new(10_000),
+            spent: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Chain for FakeChain {
+    async fn reference(
+        &self,
+        _prices: &Prices,
+        _sell: U256,
+        _buy: U256,
+        shares: U256,
+    ) -> Result<Reference> {
+        let buy = shares * U256::from(self.rate_bps.load(Ordering::SeqCst)) / U256::from(10_000);
+        Ok(Reference {
+            buy_shares: buy,
+            buy_assets: buy,
+        })
+    }
+    async fn gas_market(
+        &self,
+        _prices: &Prices,
+        _gas: &GasPricing,
+        _position: U256,
+    ) -> Result<GasMarket> {
+        Ok(GasMarket::default())
+    }
+    async fn spent(&self, _nullifiers: [B256; 2]) -> Result<bool> {
+        Ok(self.spent.load(Ordering::SeqCst))
+    }
+    async fn root_known(&self, _root: B256) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+#[derive(Default)]
+struct FakeSettler {
+    fail: AtomicBool,
+    sent: Mutex<Vec<(Bytes, B256, u64)>>,
+}
+
+impl Settler for FakeSettler {
+    async fn settle(&self, input: Bytes, trade_hash: B256, deadline: u64) -> Result<B256> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((input, trade_hash, deadline));
+        ensure!(!self.fail.load(Ordering::SeqCst), "reverted");
+        Ok(B256::repeat_byte(0xee))
+    }
+}
+
+type Fake = Desk<FakeWallet, FakeChain, FakeSettler>;
+
+fn config(paper: bool, change: impl FnOnce(&mut Value)) -> MakerConfig {
+    let pair = json!({"sellPosition": format!("{SELL:#x}"), "buyPosition": format!("{BUY:#x}")});
+    let mut config = json!({
+        "paper": paper,
+        "id": "test",
+        "deployment": "/state/deployment.json",
+        "db": "/state/wallet.json",
+        "keyFile": "/state/account.key",
+        "minShares": "100",
+        "maxShares": "5000",
+        "pairs": [pair],
+        "prices": {"source": "fixed", "fixed": [{"sellPosition": format!("{SELL:#x}"),
+            "buyPosition": format!("{BUY:#x}"), "numerator": "1", "denominator": "1"}]},
+        "rails": {"maxQuotedShareBps": 10000},
+        "paperInventory": [{"position": format!("{BUY:#x}"), "shares": "6000"}],
+    });
+    change(&mut config);
+    serde_json::from_value(config).unwrap()
+}
+
+struct Setup {
+    desk: Arc<Fake>,
+    clock: Arc<AtomicU64>,
+}
+
+fn verified(_: &stark::TransactValues, _: &[u8]) -> Result<()> {
+    Ok(())
+}
+
+async fn setup(paper: bool, change: impl FnOnce(&mut Value)) -> Setup {
+    let clock = Arc::new(AtomicU64::new(START));
+    let time = clock.clone();
+    let limits = crate::config::Rfq {
+        calldata: None,
+        adapter: venue().adapter,
+        open_trades_per_client: 1,
+        max_trades: 1000,
+    };
+    let desk = Desk::new(
+        config(paper, change),
+        venue(),
+        &limits,
+        FakeWallet::default(),
+        FakeChain::default(),
+        FakeSettler::default(),
+    )
+    .unwrap()
+    .with_clock(Arc::new(move || time.load(Ordering::SeqCst)))
+    .with_verifier(verified);
+    let desk = Arc::new(desk);
+    desk.tick().await;
+    Setup { desk, clock }
+}
+
+fn request(shares: u64) -> QuoteRequest {
+    QuoteRequest {
+        sell_position: rfq::position_word(U256::from(SELL)),
+        buy_position: rfq::position_word(U256::from(BUY)),
+        sell_shares: shares.to_string(),
+        taker_precommitment: canonical("taker-pre"),
+    }
+}
+
+impl Setup {
+    /// A quote, its terms handed to the wallet, and the taker's leg named `name` for it.
+    async fn quote(&self, name: &str) -> (Quote, Terms, Leg) {
+        let quote = self.desk.quote(request(1_000)).await.unwrap();
+        let terms = quote.terms().unwrap();
+        self.desk.wallet.terms.lock().unwrap().push(terms);
+        let taker = leg(&venue(), &terms, name, terms.maker_note, None);
+        (quote, terms, taker)
+    }
+
+    async fn accept(
+        &self,
+        client: &str,
+        quote: &Quote,
+        taker: &Leg,
+    ) -> std::result::Result<rfq::Trade, Refusal> {
+        self.desk
+            .accept(
+                client.as_bytes().to_vec(),
+                rfq::Accept {
+                    quote_id: quote.quote_id.clone(),
+                    leg: taker.clone(),
+                },
+            )
+            .await
+    }
+
+    /// The trade once it stops proving or settling.
+    async fn ended(&self, trade_hash: B256) -> rfq::Trade {
+        for _ in 0..500 {
+            let trade = self.desk.trade_view(trade_hash).unwrap();
+            if !matches!(trade.state, rfq::State::Proving | rfq::State::Settling) {
+                return trade;
+            }
+            time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the trade did not end");
+    }
+
+    fn idle(&self) -> bool {
+        let state = self.desk.lock();
+        state.clients.is_empty()
+            && state.busy.is_empty()
+            && state.trades.values().all(|r| r.live.is_none())
+    }
+}
+
+#[tokio::test]
+async fn a_quote_is_priced_after_the_spread_and_names_both_notes() {
+    let setup = setup(false, |_| {}).await;
+    let (quote, terms, _) = setup.quote("taker").await;
+    // 1,000 sell shares at par, less 30 basis points.
+    assert_eq!(quote.buy_shares, "997");
+    assert_eq!(quote.deadline, (START + 90).to_string());
+    assert_eq!(quote.valid_until, (START + 20).to_string());
+    assert_eq!(
+        terms.taker_note,
+        stark::note_commitment(canonical("taker-pre"), U256::from(BUY), 997).unwrap()
+    );
+    assert_eq!(
+        terms.maker_note,
+        stark::note_commitment(quote.maker_precommitment, U256::from(SELL), 1_000).unwrap()
+    );
+    assert_eq!(quote.trade_hash, terms.trade_hash(&venue()));
+    // The quote holds one note of the maker's: the smallest that covers it.
+    let state = setup.desk.lock();
+    assert_eq!(state.quotes[&quote.quote_id].notes.len(), 1);
+}
+
+#[tokio::test]
+async fn an_accepted_quote_is_proved_settled_and_its_note_received() {
+    let setup = setup(false, |_| {}).await;
+    let (quote, terms, taker) = setup.quote("taker").await;
+    let accepted = setup.accept("alice", &quote, &taker).await.unwrap();
+    assert_eq!(accepted.state, rfq::State::Proving);
+    assert!(accepted.maker_leg.is_none());
+    let trade = setup.ended(quote.trade_hash).await;
+    assert_eq!(trade.state, rfq::State::Settled, "{:?}", trade.reason);
+    assert_eq!(trade.transaction_hash, Some(B256::repeat_byte(0xee)));
+    let maker_leg = trade.maker_leg.unwrap();
+    // The maker's leg pays the taker's note, and the pair went to the adapter as one call.
+    let sent = setup.desk.settler.sent.lock().unwrap().clone();
+    assert_eq!(
+        sent,
+        vec![(
+            rfq::settle_call(&maker_leg, &taker, &terms).unwrap().into(),
+            quote.trade_hash,
+            START + 90
+        )]
+    );
+    let legs = setup.desk.wallet.legs.lock().unwrap().clone();
+    assert_eq!(legs[0].to_precommitment, canonical("taker-pre"));
+    assert_eq!(legs[0].shares, U256::from(997));
+    assert!(setup.idle());
+    // The next pass records the note the taker paid.
+    setup.desk.tick().await;
+    assert_eq!(
+        *setup.desk.wallet.received.lock().unwrap(),
+        vec![Receipt {
+            position: U256::from(SELL),
+            shares: U256::from(1_000),
+            precommitment: quote.maker_precommitment,
+        }]
+    );
+    // A quote is accepted once.
+    let again = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!(again.code, "unknown_quote");
+}
+
+#[tokio::test]
+async fn the_last_look_refuses_a_price_that_moved_and_frees_everything() {
+    let setup = setup(false, |_| {}).await;
+    let (quote, _, taker) = setup.quote("taker").await;
+    // 997 buy shares at par. A quote priced a little lower stands within the 10 basis point
+    // tolerance; the first does not.
+    setup.desk.chain.rate_bps.store(9_985, Ordering::SeqCst);
+    let (second, _, second_leg) = setup.quote("second").await;
+    assert_eq!(second.buy_shares, "995");
+    setup.desk.chain.rate_bps.store(9_980, Ordering::SeqCst);
+    let refused = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "price_moved"));
+    let trade = setup.desk.trade_view(quote.trade_hash).unwrap();
+    assert_eq!(
+        (trade.state, trade.reason.as_deref()),
+        (rfq::State::Refused, Some("price_moved"))
+    );
+    assert!(setup.idle());
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+    // The price now gives the second quote's 995 buy shares again.
+    setup.accept("alice", &second, &second_leg).await.unwrap();
+    assert_eq!(
+        setup.ended(second.trade_hash).await.state,
+        rfq::State::Settled
+    );
+}
+
+#[tokio::test]
+async fn an_expired_quote_is_refused_and_forgotten() {
+    let setup = setup(false, |_| {}).await;
+    let (quote, _, taker) = setup.quote("taker").await;
+    setup.clock.store(START + 21, Ordering::SeqCst);
+    let refused = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (410, "quote_expired"));
+    let again = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!(again.code, "unknown_quote");
+    assert!(setup.desk.lock().quotes.is_empty());
+}
+
+#[tokio::test]
+async fn a_leg_for_other_terms_is_refused_and_its_quote_dropped() {
+    let setup = setup(false, |_| {}).await;
+    let (quote, terms, _) = setup.quote("taker").await;
+    let wrong = leg(&venue(), &terms, "taker", terms.taker_note, None);
+    let refused = setup.accept("alice", &quote, &wrong).await.unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code, refused.message.as_str()),
+        (422, "invalid_leg", "wrong_note")
+    );
+    assert!(setup.desk.lock().quotes.is_empty());
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn a_proof_the_verifier_refuses_is_refused() {
+    let mut setup = setup(false, |_| {}).await;
+    let desk = Arc::into_inner(setup.desk).unwrap().with_verifier(verify);
+    setup.desk = Arc::new(desk);
+    let (quote, _, taker) = setup.quote("taker").await;
+    let refused = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (422, "invalid_proof"));
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn spent_inputs_are_refused() {
+    let setup = setup(false, |_| {}).await;
+    setup.desk.chain.spent.store(true, Ordering::SeqCst);
+    let (quote, _, taker) = setup.quote("taker").await;
+    let refused = setup.accept("alice", &quote, &taker).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "inputs_spent"));
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn one_client_has_one_trade_in_flight_and_a_leg_backs_one_trade() {
+    let setup = setup(false, |_| {}).await;
+    setup.desk.wallet.proving.forget_permits(64);
+    let (first, _, first_leg) = setup.quote("a").await;
+    let (second, second_terms, _) = setup.quote("b").await;
+    let (third, _, third_leg) = setup.quote("c").await;
+    setup.accept("alice", &first, &first_leg).await.unwrap();
+    let capped = setup.accept("alice", &third, &third_leg).await.unwrap_err();
+    assert_eq!((capped.status, capped.code), (429, "too_many_trades"));
+    // The same notes spent for another quote, by another client, while the first is in flight.
+    let reused = leg(&venue(), &second_terms, "a", second_terms.maker_note, None);
+    let refused = setup.accept("bob", &second, &reused).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "leg_in_use"));
+    setup.accept("bob", &third, &third_leg).await.unwrap();
+    setup.desk.wallet.proving.add_permits(64);
+    assert_eq!(
+        setup.ended(first.trade_hash).await.state,
+        rfq::State::Settled
+    );
+    assert_eq!(
+        setup.ended(third.trade_hash).await.state,
+        rfq::State::Settled
+    );
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn a_failed_settlement_frees_the_client_and_the_notes() {
+    let setup = setup(false, |_| {}).await;
+    setup.desk.settler.fail.store(true, Ordering::SeqCst);
+    let (quote, _, taker) = setup.quote("taker").await;
+    setup.accept("alice", &quote, &taker).await.unwrap();
+    let trade = setup.ended(quote.trade_hash).await;
+    assert_eq!(
+        (trade.state, trade.reason.as_deref()),
+        (rfq::State::Failed, Some("settlement_failed"))
+    );
+    assert!(trade.maker_leg.is_none());
+    assert!(setup.idle());
+    let state = setup.desk.lock();
+    assert!(state.spent.is_empty() && state.receipts.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_proof_fails_the_trade() {
+    let setup = setup(false, |_| {}).await;
+    setup.desk.wallet.fail_leg.store(true, Ordering::SeqCst);
+    let (quote, _, taker) = setup.quote("taker").await;
+    setup.accept("alice", &quote, &taker).await.unwrap();
+    let trade = setup.ended(quote.trade_hash).await;
+    assert_eq!(
+        (trade.state, trade.reason.as_deref()),
+        (rfq::State::Failed, Some("proving_failed"))
+    );
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
+    let setup = setup(false, |config| {
+        config["rails"]["maxWindowNotional"] =
+            json!([{"position": format!("{BUY:#x}"), "shares": "997"}]);
+    })
+    .await;
+    let (quote, _, taker) = setup.quote("taker").await;
+    setup.accept("alice", &quote, &taker).await.unwrap();
+    setup.ended(quote.trade_hash).await;
+    setup.desk.tick().await;
+    let paused = setup.desk.quote(request(1_000)).await.unwrap_err();
+    assert_eq!((paused.status, paused.code), (503, "maker_paused"));
+    // After the pause the window's limit still holds, until the fill leaves the window.
+    setup.clock.store(START + 601, Ordering::SeqCst);
+    setup.desk.tick().await;
+    let limited = setup.desk.quote(request(1_000)).await.unwrap_err();
+    assert_eq!(limited.code, "window_limit");
+    setup.clock.store(START + 3_601, Ordering::SeqCst);
+    setup.desk.tick().await;
+    setup.desk.quote(request(1_000)).await.unwrap();
+}
+
+#[tokio::test]
+async fn quotes_outside_the_pairs_and_bounds_are_refused() {
+    let setup = setup(false, |_| {}).await;
+    let mut other = request(1_000);
+    std::mem::swap(&mut other.sell_position, &mut other.buy_position);
+    assert_eq!(
+        setup.desk.quote(other).await.unwrap_err().code,
+        "pair_not_quoted"
+    );
+    assert_eq!(
+        setup.desk.quote(request(99)).await.unwrap_err().code,
+        "size_out_of_range"
+    );
+    // More than any two notes cover.
+    assert_eq!(
+        setup.desk.quote(request(2_100)).await.unwrap_err().code,
+        "insufficient_inventory"
+    );
+    let mut bad = request(1_000);
+    bad.taker_precommitment = B256::repeat_byte(0xff);
+    assert_eq!(
+        setup.desk.quote(bad).await.unwrap_err().code,
+        "invalid_precommitment"
+    );
+}
+
+#[tokio::test]
+async fn a_paper_maker_records_the_fill_and_settles_nothing() {
+    let setup = setup(true, |_| {}).await;
+    let quote = setup.desk.quote(request(1_000)).await.unwrap();
+    let terms = quote.terms().unwrap();
+    let taker = leg(&venue(), &terms, "taker", terms.maker_note, None);
+    let trade = setup.accept("alice", &quote, &taker).await.unwrap();
+    assert_eq!(
+        (trade.state, trade.reason.as_deref()),
+        (rfq::State::Refused, Some("paper_mode"))
+    );
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+    assert!(setup.desk.wallet.legs.lock().unwrap().is_empty());
+    let status = setup.desk.status();
+    assert_eq!(status["counters"]["paper_fills"], 1, "{status}");
+    assert!(setup.idle());
+}
+
+#[tokio::test]
+async fn the_listing_names_the_pairs_from_the_takers_side() {
+    let setup = setup(false, |_| {}).await;
+    let listing = serde_json::to_value(setup.desk.listing()).unwrap();
+    assert_eq!(
+        listing,
+        json!({"id":"test","pairs":[{"sellPosition":rfq::position_word(U256::from(SELL)),
+            "buyPosition":rfq::position_word(U256::from(BUY))}],"minShares":"100",
+            "maxShares":"5000","quoteSeconds":20,"deadlineSeconds":90})
+    );
+}

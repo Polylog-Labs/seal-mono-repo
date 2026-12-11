@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/relay/rfq/makers"
+  },
+  "status": 503,
+  "body": {
+    "error": "rfq_unavailable",
+    "message": "This relayer hosts no RFQ maker."
+  }
+}

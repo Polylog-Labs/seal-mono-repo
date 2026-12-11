@@ -1,0 +1,48 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/deposits/quote",
+    "body": {
+      "owner": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "position": "0x0000000000000000000000015ea1000000000000000000000000000000000101",
+      "amount": "100000000"
+    }
+  },
+  "status": 200,
+  "body": {
+    "chainId": "31337",
+    "adapter": "0x5ea1000000000000000000000000000000000dad",
+    "executor": "0xd8291e50e2e68fb2c70d77ccdc707d291a89f209",
+    "owner": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+    "position": "0x0000000000000000000000015ea1000000000000000000000000000000000101",
+    "amount": "100000000",
+    "maxFee": "250000",
+    "deadline": "1800000600",
+    "nonce": "0",
+    "networkCost": {
+      "usdcAmount": "27000",
+      "feeTokenAmount": "250000",
+      "priceSource": "chainlink",
+      "priceUpdatedAt": 1799999970,
+      "executionWei": "1600000000000000",
+      "l1DataWei": "0",
+      "operatorWei": "0",
+      "totalWei": "1600000000000000",
+      "blockNumber": 21000500,
+      "blockHash": "0x4eb0b1fd037da94e2c9ec2d47d9d5f4afaa17d43e37ba2f033166684a224366d",
+      "pricing": "profitable",
+      "priceHeadroomBps": 1000,
+      "serviceMarkupBps": 1000,
+      "serviceWei": "160000000000000",
+      "minimumUsdMicros": 0,
+      "minimumProfitWei": "0",
+      "gas": 800000,
+      "gasSource": "config",
+      "gasPriceWei": "2000000000",
+      "nextBaseFeeWei": "1500000000",
+      "priorityFeeWei": "500000000",
+      "gasPriceSource": "local"
+    },
+    "signature": "0x1f2f0cf9cf1f7a65d005e4509fc0449d6a1e3113108bf7e03376e73d49da08ca42c0ebd4b45f2bd0eeecd085ae492d8b7b67ceb0f13d9b28fc138b18a0bf960e1b"
+  }
+}

@@ -1,0 +1,4 @@
+node_modules/
+# The WASM builds, copied in by scripts/wasm-package.sh (just build-prover-package).
+pkg/
+pkg-threads/

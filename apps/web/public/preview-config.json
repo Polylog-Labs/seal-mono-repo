@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "preview": true,
+  "local": false,
+  "deploymentId": "preview-ethereum",
+  "chainId": 1,
+  "chainName": "Ethereum",
+  "rpcUrl": "https://ethereum-rpc.publicnode.com",
+  "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+  "tokens": [
+    {
+      "symbol": "USDC",
+      "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": true
+    },
+    {
+      "symbol": "USDT",
+      "address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": true
+    },
+    {
+      "symbol": "WETH",
+      "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    },
+    {
+      "symbol": "WBTC",
+      "address": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 8,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    },
+    {
+      "symbol": "wstETH",
+      "address": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    },
+    {
+      "symbol": "DAI",
+      "address": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": true
+    },
+    {
+      "symbol": "EURC",
+      "address": "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    },
+    {
+      "symbol": "PYUSD",
+      "address": "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": true
+    },
+    {
+      "symbol": "XAUT",
+      "address": "0x68749665FF8D2d112Fa859AA293F07A622782F38",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    }
+  ],
+  "pool": "0x0000000000000000000000000000000000000000",
+  "feePolicy": "timelocked-v1",
+  "protocolFees": {
+    "stableSwapBps": 0,
+    "otherSwapBps": 0
+  },
+  "marketSwap": {
+    "factory": "0x1F98431c8aD98523631AE4a59f267346ea31F984",
+    "quoter": "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
+    "pools": [
+      {
+        "tokenA": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "tokenB": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "fee": 100,
+        "pool": "0x3416cF6C708Da44DB2624D63ea0AAef7113527C6"
+      },
+      {
+        "tokenA": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 500,
+        "pool": "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640"
+      },
+      {
+        "tokenA": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 500,
+        "pool": "0x11b815efB8f581194ae79006d24E0d814B7697F6"
+      },
+      {
+        "tokenA": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 3000,
+        "pool": "0xCBCdF9626bC03E24f779434178A73a0B4bad62eD"
+      },
+      {
+        "tokenA": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 100,
+        "pool": "0x109830a1AAaD605BbF02a9dFA7B0B92EC2FB7dAa"
+      },
+      {
+        "pool": "0xC2e9F25Be6257c210d7Adf0D4Cd6E3E881ba25f8",
+        "tokenA": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 3000
+      },
+      {
+        "pool": "0x95DBB3C7546F22BCE375900AbFdd64a4E5bD73d6",
+        "tokenA": "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c",
+        "tokenB": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "fee": 500
+      },
+      {
+        "pool": "0x13394005C1012e708fCe1EB974F1130fDc73a5Ce",
+        "tokenA": "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+        "tokenB": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "fee": 100
+      },
+      {
+        "pool": "0xC5C7c21F4e60770CA5991a8832127A40f5236f73",
+        "tokenA": "0x68749665FF8D2d112Fa859AA293F07A622782F38",
+        "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "fee": 3000
+      }
+    ]
+  }
+}

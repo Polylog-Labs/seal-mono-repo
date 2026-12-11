@@ -1,0 +1,83 @@
+.action-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--action-border, #294365);
+  border-radius: 999px;
+  background: var(--action-track, #071526);
+}
+.action-tabs button {
+  appearance: none;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--action-muted, #9db0ca);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.action-tabs button[aria-selected="true"] {
+  background: var(--action-selected, #1b385e);
+  color: var(--action-text, #edf5ff);
+  box-shadow: 0 1px 3px #0002;
+}
+.action-tabs button:hover:not(:disabled) {
+  color: var(--action-text, #edf5ff);
+  background: var(--action-hover, #17304f);
+}
+.action-tabs button:focus-visible {
+  outline: 2px solid #6aaaff;
+  outline-offset: 2px;
+}
+.action-tabs button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.action-card {
+  border: 1px solid var(--action-border, #294365);
+  border-radius: 24px;
+  padding: 24px;
+  background: var(--action-surface, #0d1d35);
+}
+.action-card > [role="tabpanel"] {
+  padding-top: 24px;
+}
+.action-card > .action-card-height {
+  padding-top: 0;
+  overflow: clip;
+}
+.action-card-content {
+  padding-top: 24px;
+  display: flow-root;
+}
+.action-card-height[data-motion-ready="true"] {
+  transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (max-width: 480px) {
+  .action-card {
+    padding: 16px;
+    border-radius: 20px;
+  }
+  .action-tabs {
+    gap: 2px;
+    padding: 4px;
+  }
+  .action-tabs button {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-card-height[data-motion-ready="true"],
+  .action-tabs button {
+    transition: none;
+  }
+}

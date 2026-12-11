@@ -1,0 +1,182 @@
+import { en } from "../../shared/i18n/core";
+import { safeErrorMessage, walletRejection } from "./wallet-errors";
+import { IntentServiceRequestError } from "./relay-queue";
+import { contractErrorText } from "./contract-errors";
+import { WalletForkMismatchError } from "./rpc";
+import { ProofOutOfMemory, ProofWorkerUnavailable } from "./stark-prover";
+
+/** Ethers can wrap RPC outages as CALL_EXCEPTION with empty revert data. */
+function rpcFailureText(error: unknown): string | undefined {
+  const visited = new Set<unknown>();
+  let unavailableState = false;
+  let interrupted = false;
+  let pruned = false;
+  function read(value: unknown, depth = 0) {
+    if (!value || typeof value !== "object" || depth > 6 || visited.has(value))
+      return;
+    visited.add(value);
+    const fields = value as Record<string, unknown>;
+    const message = [fields.message, fields.reason]
+      .filter((text): text is string => typeof text === "string")
+      .join(" ");
+    if (fields.code === 4444 || /pruned history unavailable/i.test(message))
+      pruned = true;
+    if (
+      /BlockOutOfRangeError|historical state.*unavailable|missing trie node/i.test(
+        message,
+      )
+    )
+      unavailableState = true;
+    if (
+      [
+        "TIMEOUT",
+        "NETWORK_ERROR",
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "ETIMEDOUT",
+      ].includes(String(fields.code)) ||
+      [429, 502, 503, 504].includes(Number(fields.status)) ||
+      /timed? out|timeout|rate limit|too many requests|failed to fetch|network request failed/i.test(
+        message,
+      )
+    )
+      interrupted = true;
+    // Never inspect transaction calldata, request bodies, or other private data.
+    for (const key of ["error", "cause", "originalError"])
+      read(fields[key], depth + 1);
+    if (typeof fields.body === "string" && fields.body.length < 262144) {
+      try {
+        read(JSON.parse(fields.body).error, depth + 1);
+      } catch {
+        /* Not JSON. */
+      }
+    }
+  }
+  read(error);
+  if (pruned)
+    return en(
+      "Your RPC no longer keeps the pool’s older history, so your account couldn’t sync. Try again in a moment, or choose an RPC with full history in Settings → RPC connection.",
+    );
+  if (unavailableState)
+    return en(
+      "The RPC could not read the requested block state. Refresh and try again; the local fork may need recovery.",
+    );
+  if (interrupted)
+    return en(
+      "The RPC connection timed out or is temporarily unavailable. Check your connection and refresh. If you submitted a transaction, check its status before retrying.",
+    );
+}
+
+/** The intent service did not answer: say so, instead of blaming the RPC. */
+export const RELAYER_DOWN = en(
+  "The intent service isn’t responding. It may be down or restarting; try again in a few minutes. If you already submitted something, check its status before retrying.",
+);
+export class RelayerDownError extends Error {
+  constructor() {
+    super(RELAYER_DOWN);
+    this.name = "RelayerDownError";
+  }
+}
+/**
+ * An action the relayer would send, while it can't be reached and no wallet is connected to send
+ * it instead: the request panel shows both ways on (RelayerDownNotice.tsx).
+ */
+export const RELAYER_UNREACHABLE = en(
+  "The relayer couldn’t be reached. You can connect a wallet to submit this transaction yourself and pay the network fee in ETH, or wait until the relayer is back online.",
+);
+export class RelayerUnreachableError extends Error {
+  constructor() {
+    super(RELAYER_UNREACHABLE);
+    this.name = "RelayerUnreachableError";
+  }
+}
+/** Network failures, timeouts and gateway errors from the intent service. */
+export function relayerUnreachable(error: unknown) {
+  const { name, status } = (error ?? {}) as { name?: string; status?: number };
+  return (
+    error instanceof TypeError ||
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    status === 502 ||
+    status === 504
+  );
+}
+/** Run a call to the intent service, turning "no answer" into a clear error. */
+export async function viaRelayer<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (relayerUnreachable(error)) throw new RelayerDownError();
+    throw error;
+  }
+}
+
+export function errorText(error: unknown): string {
+  const declined = walletRejection(error);
+  if (declined) return declined;
+  if (error instanceof RelayerDownError) return error.message;
+  if (error instanceof RelayerUnreachableError) return error.message;
+  if (error instanceof IntentServiceRequestError) return error.message;
+  if (error instanceof WalletForkMismatchError) return error.message;
+  if (error instanceof ProofWorkerUnavailable) return error.message;
+  if (error instanceof ProofOutOfMemory) return error.message;
+  const e = (error || {}) as {
+    reason?: string;
+    message?: string;
+    code?: string | number;
+    data?: unknown;
+    error?: { data?: unknown };
+    receipt?: { status?: number };
+  };
+  if (typeof e.code === "string" && e.code.startsWith("SEAL_TX_"))
+    return e.message || en("Checking transaction status…");
+  if (
+    Number(e.code) === 4100 ||
+    Number((e.error as { code?: number })?.code) === 4100
+  )
+    return en(
+      "Your wallet has not authorized this account on the selected network. Reconnect the account in your wallet, then review the transaction again.",
+    );
+  if (e.code === -32002)
+    return en(
+      "A request is already waiting in your wallet. Open your wallet to approve or decline it.",
+    );
+  if (e.code === "INSUFFICIENT_FUNDS")
+    return en(
+      "Your wallet needs more ETH on this network to pay gas. Add ETH and try again.",
+    );
+  if (e.code === "NONCE_EXPIRED" || e.code === "REPLACEMENT_UNDERPRICED")
+    return en(
+      "Your wallet's transaction number is already in use. Check pending transactions in your wallet before trying again.",
+    );
+  if (e.code === "TRANSACTION_REPLACED" || e.reason === "replaced")
+    return en(
+      "This transaction was replaced in your wallet. Check its confirmed status before trying again.",
+    );
+  const rejection = contractErrorText(error);
+  if (rejection && e.receipt?.status !== 0) return rejection;
+  const rpcFailure = e.receipt?.status !== 0 && rpcFailureText(error);
+  if (rpcFailure) return rpcFailure;
+  if (
+    e.code === "CALL_EXCEPTION" ||
+    e.code === "UNPREDICTABLE_GAS_LIMIT" ||
+    /execution reverted/i.test(e.reason || e.message || "")
+  )
+    return e.receipt?.status === 0
+      ? en(
+          "The transaction failed onchain. Its changes were reverted, but network gas was charged. Check its status before retrying.",
+        )
+      : en(
+          "The contract rejected this request. Refresh your account and review the asset's availability before trying again.",
+        );
+  if (["NETWORK_ERROR", "SERVER_ERROR", "TIMEOUT"].includes(String(e.code)))
+    return en(
+      "The network connection was interrupted. Check the transaction status before trying again.",
+    );
+  return safeErrorMessage(
+    e.reason || e.message,
+    en(
+      "Something went wrong. Refresh your account and check transaction status before trying again.",
+    ),
+  );
+}

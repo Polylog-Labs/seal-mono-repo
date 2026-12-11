@@ -1,0 +1,181 @@
+/* Settings → Your experience → Intent expiration. */
+.intent-timeout-setting {
+  flex-wrap: wrap;
+}
+.intent-timeout-setting > div:first-child {
+  flex: 1 1 220px;
+}
+.intent-timeout-setting .intent-timeout-note {
+  margin-top: 4px;
+}
+.intent-timeout-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+}
+/* Same segmented look as the Appearance control above it. */
+.intent-timeout-presets {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  min-width: 0;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.intent-timeout-presets label {
+  position: relative;
+  display: flex;
+}
+.intent-timeout-presets input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.intent-timeout-presets span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.intent-timeout-presets label:hover span {
+  color: var(--text);
+}
+.intent-timeout-presets input:checked + span {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #001b3a10;
+}
+[data-theme="blue"] .intent-timeout-presets input:checked + span {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.intent-timeout-presets input:focus-visible + span {
+  outline: 3px solid #589cff;
+  outline-offset: 2px;
+}
+.intent-timeout-presets input:disabled,
+.intent-timeout-custom input:disabled {
+  cursor: not-allowed;
+}
+.intent-timeout-presets input:disabled + span {
+  opacity: 0.5;
+}
+.intent-timeout-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--input);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: text;
+}
+.intent-timeout-custom.is-active {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+  color: var(--text);
+}
+.intent-timeout-custom.is-invalid {
+  border-color: #c95454;
+  box-shadow: 0 0 0 1px #c95454;
+}
+.intent-timeout-custom:has(input:focus-visible) {
+  outline: 3px solid #589cff;
+  outline-offset: 2px;
+}
+/* The app-wide text-field rule outranks a scoped selector; this field is a
+   bare input inside its own bordered box. */
+.intent-timeout-custom input {
+  width: 64px !important;
+  padding: 0 0 0 6px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.intent-timeout-custom input::placeholder {
+  color: var(--muted);
+  text-align: left;
+}
+.intent-timeout-custom input:focus-visible {
+  outline: none;
+}
+.intent-timeout-custom input::-webkit-outer-spin-button,
+.intent-timeout-custom input::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+/* Two classes, to outrank the muted `.setting-row p` colour. */
+.intent-timeout-control > .intent-timeout-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: #b44848;
+  text-align: right;
+}
+[data-theme="blue"] .intent-timeout-control > .intent-timeout-error {
+  color: #f6a4a4;
+}
+[data-theme="blue"] .intent-timeout-custom.is-invalid {
+  border-color: #e07a7a;
+  box-shadow: 0 0 0 1px #e07a7a;
+}
+@media (max-width: 760px) {
+  .intent-timeout-control {
+    flex: 1 1 100%;
+    justify-content: stretch;
+  }
+  .intent-timeout-presets {
+    flex: 1 1 100%;
+  }
+  .intent-timeout-presets label {
+    flex: 1 1 auto;
+  }
+  .intent-timeout-presets span {
+    padding: 9px 6px;
+  }
+  .intent-timeout-custom {
+    flex: 1 1 100%;
+    height: 42px;
+  }
+  .intent-timeout-custom input {
+    flex: 1;
+    width: auto !important;
+    text-align: left;
+    font-size: 16px;
+  }
+  .intent-timeout-control > .intent-timeout-error {
+    text-align: left;
+  }
+}
+
+/* No autofill tint or platform chrome inside the custom field. */
+.intent-timeout-custom input:-webkit-autofill,
+.intent-timeout-custom input:autofill {
+  -webkit-box-shadow: 0 0 0 40px var(--input) inset !important;
+  -webkit-text-fill-color: var(--text);
+}
+.intent-timeout-custom input:focus {
+  outline: none;
+  box-shadow: none !important;
+}

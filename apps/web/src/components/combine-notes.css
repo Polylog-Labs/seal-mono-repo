@@ -1,0 +1,284 @@
+/* Your notes / collect payments: what notes are, each balance's verdict, one button per balance. */
+.combine-notes {
+  /* Its rows fit its own width: an open dock narrows it on a wide screen. */
+  container-type: inline-size;
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+}
+.combine-notes-head {
+  display: flex;
+  gap: 14px;
+}
+/* A title alone sits level with the icon. */
+.combine-notes-head > div {
+  align-self: center;
+}
+.combine-notes-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.combine-notes-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.combine-notes-head p,
+.combine-notes-guide {
+  margin: 6px 0 0;
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.combine-notes-guide {
+  margin: 0;
+}
+
+/* A combine that stopped partway: what happened, and the one way on. */
+.combine-notes-unfinished {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--blue-soft);
+}
+.combine-notes-unfinished p {
+  flex: 1 1 260px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.combine-notes-unfinished strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.combine-notes-unfinished .button {
+  min-height: 44px;
+  padding: 0 18px;
+}
+
+.combine-notes-form {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) auto;
+  align-items: end;
+  gap: 12px;
+}
+.combine-notes-form > .button {
+  min-height: 52px;
+  padding: 0 22px;
+}
+
+/* One row per balance: its notes, the verdict, and Combine when it helps. */
+.combine-notes-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A row: the button that opens its notes, Combine beside it, and the notes under both. Its
+   highlight (::before) spans the button and Combine alike. */
+.combine-notes-row {
+  display: grid;
+  /* Every row on the same columns, whether or not it has a button. */
+  grid-template-columns: minmax(0, 1fr) 136px;
+  grid-template-areas:
+    "toggle action"
+    "detail detail";
+  align-items: center;
+  column-gap: 14px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.combine-notes-row:last-child {
+  padding-bottom: 0;
+}
+.combine-notes-row::before {
+  content: "";
+  grid-row: 1;
+  grid-column: 1 / -1;
+  align-self: stretch;
+  /* Past the content's edge, which stays in line with the heading. */
+  margin: 0 -8px;
+  border-radius: 12px;
+  transition: background-color 120ms ease;
+}
+.combine-notes-row:hover::before,
+.combine-notes-row[data-open]::before {
+  background: var(--surface-soft);
+}
+.combine-notes-toggle {
+  grid-area: toggle;
+  display: grid;
+  grid-template-columns: 32px minmax(130px, 1fr) minmax(0, 2fr);
+  grid-template-areas: "badge position verdict";
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 4px;
+  min-width: 0;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* A balance's notes: they open under the row, gliding from nothing to their height. */
+.combine-notes-detail {
+  grid-area: detail;
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  cursor: default;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 260ms;
+}
+.combine-notes-row[data-open] .combine-notes-detail {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s;
+}
+.combine-notes-detail > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.combine-notes-detail ol {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  /* Under the balance's name: past the badge and its gap. */
+  padding: 6px 0 10px 46px;
+  list-style: none;
+}
+.combine-notes-detail li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 26px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.combine-notes-note-name {
+  flex: none;
+  width: 56px;
+  color: var(--muted);
+}
+.combine-notes-note-amount {
+  font-weight: 600;
+}
+.combine-notes-note-held {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .combine-notes-row::before,
+  .combine-notes-detail,
+  .combine-notes-row[data-open] .combine-notes-detail {
+    transition: none;
+  }
+}
+.combine-notes-badge {
+  grid-area: badge;
+  display: grid;
+}
+.combine-notes-position,
+.combine-notes-verdict {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.combine-notes-position {
+  grid-area: position;
+}
+.combine-notes-verdict {
+  grid-area: verdict;
+}
+.combine-notes-position strong,
+.combine-notes-verdict strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.combine-notes-position small,
+.combine-notes-verdict small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.combine-notes-fine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.combine-notes-fine svg {
+  color: var(--green);
+}
+.combine-notes-action {
+  grid-area: action;
+  justify-self: end;
+  white-space: nowrap;
+}
+.combine-notes-fee {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .combine-notes {
+    padding: 20px 16px;
+  }
+}
+@container (max-width: 576px) {
+  .combine-notes-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .combine-notes-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .combine-notes-row > .combine-notes-action {
+    margin-top: 10px;
+  }
+  .combine-notes-toggle {
+    grid-template-columns: 32px minmax(0, 1fr);
+    grid-template-areas:
+      "badge position"
+      ". verdict";
+  }
+  .combine-notes-unfinished .button {
+    width: 100%;
+  }
+}
+/* A received payment collected on its own: one line, its steps on request. */
+.auto-collect-status .combine-notes-head {
+  align-items: center;
+}
+.auto-collect-toggle {
+  margin-left: auto;
+  flex: none;
+}

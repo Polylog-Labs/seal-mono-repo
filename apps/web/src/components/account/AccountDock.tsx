@@ -1,0 +1,275 @@
+import { useEffect, useState } from "react";
+import { Modal } from "../Modal";
+import { selectedAccount } from "../../account-access";
+import type { AccountAccess } from "../../use-account-access";
+import type { Config, Session } from "../../types";
+import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
+import { RestoreAccountFlow } from "./RestoreAccountFlow";
+import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
+import { ChangePassword, PasswordCheck } from "./ManageAccess";
+import { AutoBackupFlow } from "./AutoBackupFlow";
+import {
+  PasskeySetup,
+  notePasskeyOffered,
+  passkeyOffered,
+  unlockWithPasskeyLabel,
+  usePasskeySupport,
+} from "./PasskeyUnlock";
+import { readAccessRecord } from "../../private-account";
+import { accountLabel } from "../../saved-accounts";
+import { heldDeviceKey, type DeviceKey } from "../../account-session";
+import { en, say, t } from "../../../../shared/i18n/core";
+import "./account-dock.css";
+
+export type AccountPanel =
+  | "open"
+  | "create"
+  | "restore"
+  | "change-password"
+  | "check-password"
+  | "backup"
+  | "restore-backup"
+  | "recovery-file"
+  | "passkey"
+  | "passkey-offer";
+
+const titles: Record<AccountPanel, [string, string?]> = {
+  open: [en("Your private account")],
+  create: [
+    en("Create your account"),
+    en("Device password, recovery file, check."),
+  ],
+  restore: [
+    en("Restore your account"),
+    en("Your recovery words, on any device or SEAL site."),
+  ],
+  "change-password": [en("Change device password")],
+  "check-password": [en("Do you still know your device password?")],
+  backup: [
+    en("Back up automatically"),
+    en("Encrypted with your recovery words."),
+  ],
+  "restore-backup": [
+    en("Restore your account"),
+    en("Your recovery words find your backup."),
+  ],
+  "recovery-file": [
+    en("Your recovery file"),
+    en("Save it, then drop it back in to check it."),
+  ],
+  // Named for the platform where it is known ("Unlock with Face ID").
+  passkey: [en("Unlock with passkey")],
+  "passkey-offer": [en("Unlock with passkey")],
+};
+
+/**
+ * Every account step lives in the side dock, beside the page, never over it.
+ * The page stays usable; nothing here blocks other actions.
+ */
+export function AccountDock({
+  config,
+  access,
+  panel,
+  setPanel,
+  beforeMerge,
+  onOpened,
+}: {
+  config: Config;
+  access: AccountAccess;
+  panel: AccountPanel | undefined;
+  setPanel: (panel: AccountPanel | undefined) => void;
+  /** Clears in-flight reviews before a restore merges into the open account. */
+  beforeMerge: () => void;
+  onOpened?: (session: Session) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const passkeys = usePasskeySupport();
+  /** A file picked on the unlock screen, carried into the restore steps. */
+  const [restoreFile, setRestoreFile] = useState<File>();
+  // Used once: a restore opened later (from Settings, say) starts empty.
+  useEffect(() => {
+    if (panel !== "restore") setRestoreFile(undefined);
+  }, [panel]);
+  // An account picked in the switcher is for this unlock only.
+  const { prefer } = access;
+  useEffect(() => {
+    if (panel !== "open") prefer(undefined);
+  }, [panel, prefer]);
+  if (!panel) return null;
+  const session = access.session;
+  const close = () => {
+    if (!busy) setPanel(undefined);
+  };
+  /**
+   * The end of creating or restoring an account: where this browser can, passkey unlock is offered
+   * once for it, while the device password typed for it is still held.
+   */
+  const finish = () => {
+    const open = access.session;
+    if (!passkeys || !open?.vault.access || passkeyOffered(open.address))
+      return setPanel(undefined);
+    notePasskeyOffered(open.address);
+    void readAccessRecord(open.address)
+      .then((record) =>
+        setPanel(record && !record.passkey ? "passkey-offer" : undefined),
+      )
+      .catch(() => setPanel(undefined));
+  };
+  const opened = async (
+    next: Session,
+    vaultKey: Uint8Array,
+    device?: DeviceKey,
+  ) => {
+    await access.opened(next, vaultKey, device);
+    onOpened?.(next);
+  };
+  /** The device password's key, while an account is unlocked: new accounts take it, no password. */
+  const device = session?.vault.access ? heldDeviceKey() : null;
+  const needsSession =
+    panel === "change-password" ||
+    panel === "check-password" ||
+    panel === "backup" ||
+    panel === "recovery-file" ||
+    panel === "passkey" ||
+    panel === "passkey-offer";
+  if (needsSession && !session?.vault.access) return null;
+  /** Another account is open in this tab: unlocking one of the others switches to it. */
+  const switching = session?.vault.access ? session.address : undefined;
+  const unlockable = access.accounts.filter(
+    (account) => account.id !== switching,
+  );
+  const openName = accountLabel(access.accounts, switching);
+  const [title, subtitle] =
+    panel === "open" && !unlockable.length
+      ? [
+          t("Your private account"),
+          t("Create one, or restore a file you saved."),
+        ]
+      : panel === "open" && switching
+        ? [
+            t("Switch account"),
+            openName === undefined
+              ? t(
+                  "It still has a password of its own. Enter it once; from then on your device password opens it. The open account stays one click away.",
+                )
+              : t(
+                  "It still has a password of its own. Enter it once; from then on your device password opens it. {account} stays one click away.",
+                  { account: openName },
+                ),
+          ]
+        : panel === "passkey" || panel === "passkey-offer"
+          ? [unlockWithPasskeyLabel(), ""]
+          : panel === "open"
+            ? [
+                t("Unlock your account"),
+                t(
+                  "Your account is saved on this device. Enter your device password to decrypt it.",
+                ),
+              ]
+            : [say(titles[panel][0]), say(titles[panel][1] ?? "")];
+  const saved = selectedAccount(config);
+  const preferred =
+    access.preferred ?? (saved?.kind === "private" ? saved.address : undefined);
+  return (
+    <Modal
+      key={panel}
+      title={title}
+      subtitle={subtitle}
+      close={close}
+      locked={busy}
+      compact
+      stable
+      className="account-dock"
+    >
+      {panel === "open" &&
+        (unlockable.length ? (
+          <UnlockAccount
+            key={preferred}
+            config={config}
+            accounts={unlockable}
+            preferred={preferred}
+            onBusy={setBusy}
+            claim={access.claim}
+            onUnlocked={async (next, key, unlockedWith) => {
+              await opened(next, key, unlockedWith);
+              setPanel(undefined);
+            }}
+            create={() => setPanel("create")}
+            restore={(file) => {
+              setRestoreFile(file);
+              setPanel("restore");
+            }}
+            restoreBackup={() => setPanel("restore-backup")}
+          />
+        ) : (
+          <AccountWelcomeChoices
+            create={() => setPanel("create")}
+            restore={() => setPanel("restore")}
+            restoreBackup={() => setPanel("restore-backup")}
+          />
+        ))}
+      {panel === "create" && (
+        <CreateAccountFlow
+          config={config}
+          device={device}
+          hasAccounts={access.accounts.length > 0}
+          open={session}
+          onBusy={setBusy}
+          onCreated={opened}
+          done={finish}
+        />
+      )}
+      {panel === "recovery-file" && session && (
+        <div className="account-flow">
+          <RecoveryFileSteps
+            session={session}
+            onBusy={setBusy}
+            done={() => setPanel(undefined)}
+            start={session.vault.recoverySavedAt ? 1 : 0}
+          />
+        </div>
+      )}
+      {(panel === "restore" || panel === "restore-backup") && (
+        <RestoreAccountFlow
+          config={config}
+          device={device}
+          current={session}
+          onBusy={setBusy}
+          beforeMerge={beforeMerge}
+          onRestored={opened}
+          initialFile={panel === "restore" ? restoreFile : undefined}
+          done={finish}
+        />
+      )}
+      {panel === "backup" && session && (
+        <AutoBackupFlow
+          session={session}
+          onBusy={setBusy}
+          done={() => setPanel(undefined)}
+        />
+      )}
+      {panel === "change-password" && session && (
+        <ChangePassword
+          session={session}
+          onBusy={setBusy}
+          done={() => setPanel(undefined)}
+        />
+      )}
+      {(panel === "passkey" || panel === "passkey-offer") && session && (
+        <PasskeySetup
+          session={session}
+          offer={panel === "passkey-offer"}
+          onBusy={setBusy}
+          done={() => setPanel(undefined)}
+        />
+      )}
+      {panel === "check-password" && session && (
+        <PasswordCheck
+          session={session}
+          onBusy={setBusy}
+          done={() => setPanel(undefined)}
+        />
+      )}
+    </Modal>
+  );
+}

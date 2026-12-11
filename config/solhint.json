@@ -1,0 +1,26 @@
+{
+  "rules": {
+    "compiler-version": ["error", "=0.8.36"],
+    "quotes": ["error", "double"],
+    "explicit-types": ["error", "explicit"],
+    "function-max-lines": ["error", 50],
+    "func-visibility": ["error", { "ignoreConstructors": true }],
+    "state-visibility": "error",
+    "visibility-modifier-order": "error",
+    "imports-on-top": "error",
+    "no-global-import": "error",
+    "no-unused-import": "error",
+    "duplicated-imports": "error",
+    "const-name-snakecase": "error",
+    "contract-name-capwords": "error",
+    "event-name-capwords": "error",
+    "func-name-mixedcase": "error",
+    "avoid-tx-origin": "error",
+    "avoid-throw": "error",
+    "avoid-suicide": "error",
+    "avoid-sha3": "error",
+    "avoid-call-value": "error",
+    "check-send-result": "error",
+    "no-console": "error"
+  }
+}

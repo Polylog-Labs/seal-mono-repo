@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="SEAL is a private onchain account on Ethereum. Learn what it keeps private, how it works and how to use it, with protocol and operator references."
+    />
+    <title>SEAL documentation</title>
+    <meta property="og:site_name" content="SEAL" />
+    <meta
+      property="og:image"
+      content="https://sealpool.app/seal-pool-social.png"
+    />
+    <meta property="og:image:width" content="1800" />
+    <meta property="og:image:height" content="945" />
+    <meta
+      property="og:image:alt"
+      content="SEAL Pool: a white illustrated seal in a hood holding a blue dollar coin."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@sealpoolapp" />
+    <script>
+      // Apply the saved or system theme before the first paint.
+      try {
+        const saved = localStorage.getItem("seal-docs-theme");
+        document.documentElement.dataset.theme =
+          saved === "light" || saved === "dark"
+            ? saved
+            : matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="SEAL documentation home">
+        <span class="seal-wordmark">seal<span>.</span></span>
+        <span class="brand-section">Docs</span>
+      </a>
+      <nav class="tabs" id="tabs" aria-label="Documentation sections"></nav>
+      <button
+        class="search-button"
+        type="button"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Meta+K Control+K /"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.4 10.4 3.1 3.1" />
+        </svg>
+        <span>Search docs…</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <div class="topbar-actions">
+        <button class="theme-button" type="button" aria-label="Switch theme">
+          <svg class="icon-sun" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" />
+            <path
+              d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9"
+            />
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M13.2 9.7A5.5 5.5 0 0 1 6.3 2.8a5.5 5.5 0 1 0 6.9 6.9Z" />
+          </svg>
+        </button>
+        <a
+          class="app-link"
+          href="https://app.sealpool.app/sandbox?network=ethereum"
+          >Try the sandbox ↗</a
+        >
+        <button
+          class="menu-button"
+          type="button"
+          aria-expanded="false"
+          aria-controls="sidebar"
+          aria-label="Menu"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+        <nav id="navigation"></nav>
+      </aside>
+      <main id="content" class="content" tabindex="-1">
+        <p class="loading">Loading documentation…</p>
+      </main>
+      <aside
+        id="page-outline"
+        class="page-outline"
+        aria-label="On this page"
+      ></aside>
+    </div>
+
+    <footer class="docs-footer">
+      <span class="footer-mark">seal<span>.</span></span>
+      <a href="https://sealpool.app/">SEAL home ↗</a>
+      <a href="https://app.sealpool.app/">Open the app ↗</a>
+      <a href="/principles/">Principles</a>
+      <a href="/protocol/security-model/">Security Model</a>
+      <a href="/legal/">Legal &amp; risk information</a>
+    </footer>
+
+    <dialog class="search-dialog" aria-label="Search the documentation">
+      <div class="search-field">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.4 10.4 3.1 3.1" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Search the documentation"
+          autocomplete="off"
+          spellcheck="false"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="search-results"
+          aria-label="Search the documentation"
+        />
+        <kbd>Esc</kbd>
+      </div>
+      <ul id="search-results" class="search-results" role="listbox"></ul>
+      <p class="search-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> to move</span
+        ><span><kbd>↵</kbd> to open</span>
+      </p>
+    </dialog>
+
+    <script type="module" src="/site.ts"></script>
+  </body>
+</html>

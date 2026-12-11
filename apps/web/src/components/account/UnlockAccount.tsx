@@ -1,0 +1,388 @@
+import { useState } from "react";
+import { FileUp, Fingerprint, KeyRound, Plus } from "lucide-react";
+import {
+  adoptDeviceKey,
+  openPrivateAccount,
+  readAccessRecord,
+  sameKdf,
+  shareDevicePassword,
+  unlockPrivateAccount,
+  type AccountUnlock,
+} from "../../private-account";
+import { heldDeviceKey, type DeviceKey } from "../../account-session";
+import type { SavedAccount } from "../../account-profile";
+import { headerAccount } from "../../saved-accounts";
+import { sealAddressLabel } from "../SealAddressChip";
+import { AccountAvatar } from "./AccountAvatar";
+import { WrongPasswordError, importVaultKey } from "../../account-file";
+import { PasskeyCancelledError, passkeyVaultKey } from "../../passkey-unlock";
+import {
+  unlockWithPasskeyLabel,
+  useSavedPasskey,
+  usePasskeySupport,
+} from "./PasskeyUnlock";
+import { normalizePassword } from "../../account-argon2";
+import { recordPasswordCheck } from "../../account-backup-status";
+import { SecretField } from "./PasswordFields";
+import {
+  heldKeyIsWeaker,
+  noteDevicePassword,
+} from "../../weak-device-password";
+import { accountError } from "./account-actions";
+import { FileButton, Working } from "./AccountFlowParts";
+import type { Config, Session } from "../../types";
+import { dateLocale, en, plural, say, t } from "../../../../shared/i18n/core";
+import { Rich } from "../../../../shared/i18n/Rich";
+
+/** First visit: the ways in. None needs an email or an account with us. */
+export function AccountWelcomeChoices({
+  create,
+  restore,
+}: {
+  create: () => void;
+  restore: () => void;
+  restoreBackup?: () => void;
+}) {
+  return (
+    <div className="account-flow">
+      <p className="account-lede">
+        {t(
+          "A SEAL account is 24 recovery words that you keep. No email, no sign-in, and it keeps working without us.",
+        )}
+      </p>
+      <div className="account-choices">
+        <button
+          type="button"
+          className="account-choice primary"
+          onClick={create}
+        >
+          <Plus size={20} aria-hidden="true" />
+          <span>
+            <strong>{t("Create a new account")}</strong>
+            <small>
+              {t("Choose a device password, then save your recovery file.")}
+            </small>
+          </span>
+        </button>
+        <button type="button" className="account-choice" onClick={restore}>
+          <FileUp size={20} aria-hidden="true" />
+          <span>
+            <strong>{t("Restore with recovery words")}</strong>
+            <small>
+              {t("Drop your recovery file in, or type the 24 words.")}
+            </small>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function UnlockAccount({
+  config,
+  accounts,
+  preferred,
+  onBusy,
+  claim,
+  onUnlocked,
+  create,
+  restore,
+}: {
+  config: Config;
+  accounts: SavedAccount[];
+  preferred?: string;
+  onBusy: (busy: boolean) => void;
+  /** Asks another tab holding the account to release it. */
+  claim: (address: string) => Promise<boolean>;
+  /** `device` is absent after a passkey unlock: other accounts then ask their password. */
+  onUnlocked: (
+    session: Session,
+    vaultKey: Uint8Array,
+    device?: DeviceKey,
+  ) => Promise<void>;
+  create: () => void;
+  /** Opens the restore steps, with the file the person just picked, if any. */
+  restore: (file?: File) => void;
+  restoreBackup?: () => void;
+}) {
+  // The account asked for, else the newest.
+  const [selected, setSelected] = useState(
+    () => headerAccount(accounts, undefined, preferred)?.id,
+  );
+  const [password, setPassword] = useState("");
+  const [working, setWorking] = useState("");
+  const [error, setError] = useState("");
+  /** Only after a wrong password: what was checked, to tell a typo from a mismatched saved entry. */
+  const [mismatch, setMismatch] = useState<{
+    characters: number;
+    createdAt?: number;
+    unusual: boolean;
+  }>();
+  const account = accounts.find((entry) => entry.id === selected);
+  const supported = usePasskeySupport();
+  const saved = useSavedPasskey(account?.id);
+  /** Passkey unlock is on and this browser can do it: it comes first, the password below. */
+  const passkey = Boolean(supported && saved);
+  /** Both answers are in: until then the password field doesn't take the focus. */
+  const known = supported !== undefined && (!account || saved !== undefined);
+  /** The passkey was cancelled or failed: the password field takes the focus. */
+  const [fallback, setFallback] = useState(false);
+  /** Asks another tab holding the account to release it, once, as the password unlock does. */
+  async function claimed<T>(id: string, attempt: () => Promise<T>) {
+    try {
+      return await attempt();
+    } catch (failure) {
+      if (
+        !(
+          failure instanceof Error && failure.message.includes("another tab")
+        ) ||
+        !(await claim(id))
+      )
+        throw failure;
+      return attempt();
+    }
+  }
+  async function unlockWithPasskey() {
+    if (!account || !saved || working) return;
+    setWorking(en("Waiting for your passkey…"));
+    setError("");
+    setMismatch(undefined);
+    onBusy(true);
+    let raw: Uint8Array | undefined;
+    try {
+      // The prompt first, straight from the tap: Safari shows it only then.
+      raw = await passkeyVaultKey(account.id, saved);
+      setWorking(en("Opening your account…"));
+      const record = await readAccessRecord(account.id);
+      if (!record?.passkey)
+        throw new Error(
+          en(
+            "Passkey unlock is off for this account. Enter your device password.",
+          ),
+        );
+      const key = await importVaultKey(raw);
+      const session = await claimed(account.id, () =>
+        openPrivateAccount(config, record, key),
+      );
+      // Zeroed by `onUnlocked` once held, as after a password unlock.
+      const vaultKey = raw;
+      raw = undefined;
+      await onUnlocked(session, vaultKey);
+    } catch (failure) {
+      setFallback(true);
+      setError(
+        failure instanceof PasskeyCancelledError
+          ? en(
+              "Passkey unlock was cancelled. Enter your device password instead.",
+            )
+          : accountError(failure),
+      );
+    } finally {
+      raw?.fill(0);
+      setWorking("");
+      onBusy(false);
+    }
+  }
+  async function unlock(method: AccountUnlock) {
+    if (!account || working) return;
+    setWorking(en("Checking your device password…"));
+    setError("");
+    setMismatch(undefined);
+    onBusy(true);
+    try {
+      // Open here instead of in another tab, as the existing handoff does.
+      const result = await claimed(account.id, () =>
+        unlockPrivateAccount(config, account.id, method),
+      );
+      recordPasswordCheck(account.id);
+      setPassword("");
+      // Switching to an account that kept a password of its own: from now on the device
+      // password opens it. Unless that would put it behind a weaker password: then its key is
+      // the one held, and the weak password's accounts move to it as each one opens.
+      const held = heldDeviceKey();
+      let device = result.device;
+      if (
+        held &&
+        !sameKdf(held.kdf, device.kdf) &&
+        !heldKeyIsWeaker(method.password)
+      ) {
+        await adoptDeviceKey(account.id, result.vaultKey, held).catch(() => {});
+        device = held;
+      }
+      await onUnlocked(result.session, result.vaultKey, device);
+      // A device password chosen before the strength check: offer to change it.
+      if (device === result.device)
+        noteDevicePassword(method.password, device.kdf);
+      // Other accounts this password opens, saved before accounts shared one, share it now.
+      void shareDevicePassword(method.password, device).catch(() => 0);
+    } catch (failure) {
+      setError(accountError(failure));
+      if (failure instanceof WrongPasswordError) {
+        const typed = normalizePassword(method.password);
+        const record = await readAccessRecord(account.id).catch(() => null);
+        setMismatch({
+          characters: [...typed].length,
+          createdAt: record?.createdAt,
+          // Smart quotes and dashes, or letters from another keyboard, that look alike.
+          unusual: /[^\x20-\x7e]/.test(typed),
+        });
+      }
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
+  const characters = mismatch
+    ? plural(mismatch.characters, "# characters", "# characters")
+    : "";
+  const strong = { strong: (text: string) => <strong>{text}</strong> };
+  return (
+    <div className="account-flow">
+      {accounts.length > 1 && (
+        <fieldset className="account-picker">
+          <legend>{t("Account")}</legend>
+          {accounts.map((entry) => (
+            <label key={entry.id}>
+              <input
+                type="radio"
+                name="account"
+                checked={entry.id === selected}
+                disabled={!!working}
+                onChange={() => {
+                  setSelected(entry.id);
+                  setError("");
+                  setMismatch(undefined);
+                  setFallback(false);
+                }}
+              />
+              <AccountAvatar account={entry} size={28} />
+              <span className="account-picker-entry">
+                <strong>{entry.label}</strong>
+                {entry.address && (
+                  <small>{sealAddressLabel(entry.address)}</small>
+                )}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {accounts.length === 1 && account && (
+        <p className="account-picker-one">
+          <AccountAvatar account={account} size={28} />
+          <span className="account-picker-entry">
+            <strong>{account.label}</strong>
+            {account.address && (
+              <small>{sealAddressLabel(account.address)}</small>
+            )}
+          </span>
+        </p>
+      )}
+      {passkey && (
+        <>
+          <button
+            type="button"
+            className="button full-width primary"
+            disabled={!!working}
+            onClick={() => void unlockWithPasskey()}
+          >
+            <Fingerprint size={16} /> {unlockWithPasskeyLabel()}
+          </button>
+          <p className="unlock-or">{t("or enter your device password")}</p>
+        </>
+      )}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void unlock({ password });
+        }}
+      >
+        <SecretField
+          key={fallback ? "fallback" : known ? "known" : "pending"}
+          label={t("Device password")}
+          show={t("Show device password")}
+          hide={t("Hide device password")}
+          value={password}
+          onChange={setPassword}
+          autoComplete="current-password"
+          disabled={!!working}
+          // A phone's keyboard would cover the passkey button: the field waits to be tapped.
+          autoFocus={fallback || (known && !passkey)}
+        />
+        <button
+          className={`button full-width ${passkey ? "secondary" : "primary"}`}
+          disabled={!password || !!working}
+        >
+          <KeyRound size={16} /> {t("Unlock")}
+        </button>
+      </form>
+      {working && <Working label={working} />}
+      {error && (
+        <p className="form-error" role="alert">
+          {say(error)}
+        </p>
+      )}
+      {mismatch && (
+        <details className="unlock-help" open>
+          <summary>{t("Sure it’s the right password?")}</summary>
+          <ul>
+            <li>
+              {mismatch.unusual ? (
+                <Rich
+                  text="You entered <strong>{characters}</strong>, some of them not plain letters, digits or symbols (a curly quote or long dash, say). The check runs on this device only."
+                  values={{ characters }}
+                  tags={strong}
+                />
+              ) : (
+                <Rich
+                  text="You entered <strong>{characters}</strong>. The check runs on this device only."
+                  values={{ characters }}
+                  tags={strong}
+                />
+              )}
+            </li>
+            <li>
+              {mismatch.createdAt ? (
+                <Rich
+                  text="If Safari or a password manager filled it in, it may hold more than one password for this site, from another account or an earlier try. Look in the Passwords app (Settings › Passwords on older iPhones) for <strong>{site}</strong>, and use the one saved on {date}, when this account was created here."
+                  values={{
+                    site: location.hostname,
+                    date: new Date(mismatch.createdAt).toLocaleDateString(
+                      dateLocale(),
+                      { dateStyle: "medium" },
+                    ),
+                  }}
+                  tags={strong}
+                />
+              ) : (
+                <Rich
+                  text="If Safari or a password manager filled it in, it may hold more than one password for this site, from another account or an earlier try. Look in the Passwords app (Settings › Passwords on older iPhones) for <strong>{site}</strong>."
+                  values={{ site: location.hostname }}
+                  tags={strong}
+                />
+              )}
+            </li>
+            <li>
+              {t(
+                "Your recovery file always gets you back in: restoring keeps everything saved on this device and sets a new device password.",
+              )}
+            </li>
+          </ul>
+        </details>
+      )}
+      <p className="unlock-or">{t("or")}</p>
+      <FileButton
+        label={t("Restore from recovery file")}
+        disabled={!!working}
+        onFile={(file) => restore(file)}
+      />
+      <div className="account-links">
+        <button type="button" className="text-button" onClick={() => restore()}>
+          <KeyRound size={15} /> {t("Forgot it? Use your recovery words")}
+        </button>
+        <button type="button" className="text-button" onClick={create}>
+          <Plus size={15} /> {t("Create a new account")}
+        </button>
+      </div>
+    </div>
+  );
+}

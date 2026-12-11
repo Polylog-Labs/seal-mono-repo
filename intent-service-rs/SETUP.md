@@ -1,0 +1,614 @@
+# Set up the Rust intent service on a DigitalOcean VPS
+
+Agent runbook for an existing VPS with correct nginx routes and working TLS.
+Preserve nginx, certificates, and renewal settings. This procedure configures the
+Rust service behind `127.0.0.1:8789`; it does not provision a Droplet or deploy contracts.
+
+## Quick setup after host installation
+
+Use the workflow below, or run `make setup` from the checkout with a
+private `SEAL_DATABASE_URL` and `SEAL_RELAYER_ORIGIN` supplied. Set
+`SEAL_TESTNET_RUN` to a completed, verified deployment of the hash-based pool: its
+`testnet-config.json` has a `sealPool` section (pool, deployment block, WETH and positions, as
+`deployLocalSealPool` records it) and its `relayer-pins.json` pins the pool's runtime. Follow the
+[Sepolia deployment plan](../docs/operations/SEPOLIA_SANDBOX.md).
+`INTENT_ENV_FILE` selects the private environment for both `make setup` and
+`make run`. The default is `/var/lib/seal/intent-service/.env` when that file
+exists, with the checkout's `.env` used otherwise.
+`INTENT_SETUP_FLAGS=--execute` explicitly enables Sepolia signing
+after RPC verification and both database migrations pass.
+
+Select a Sepolia deployment with a `sealPool` section and matching contract pins:
+
+```sh
+SEAL_TESTNET_RUN=/absolute/path/to/hash-based-run make run
+```
+
+No setup command, replacement environment or new executor funding is required.
+`make run` keeps the existing keys, RPC/database settings, execution policy and
+ETH spending caps. It verifies the selected deployment's contract bindings
+and runtime pins before signing. Sepolia test-subsidy mode sponsors gas by default.
+Fee claims (`feeClaimGas`) cover a transfer's envelope. Deferred
+intents retry from the saved journal without resubmission, provided they have
+not expired. The service also scans Neon on startup and every 20
+minutes, recovering encrypted deferred intents for the current chain, pool and
+executor. Recovered requests must pass authorization, simulation and execution
+policy checks again; the existing nonce journal and spending totals remain
+authoritative. Mainnet policy is unchanged.
+
+The executor lock covers recovery and configuration updates. A pool change
+archives the exact encrypted journal, preserves wallet nonce and daily spending,
+and retires unsigned requests for the replaced deployment. Signed transactions
+must have finalized receipts or a finalized consumed nonce before the switch;
+uncertain signed bytes are preserved and startup explains that it must wait.
+An interrupted configuration save is safe to retry with the same `make run`.
+
+`make check-config` performs a read-only local configuration/pin check without
+network requests or transactions. Startup errors distinguish configuration,
+contract verification and recovery failures without printing secrets. A custom
+`INTENT_RUNNER` continues using its configured private environment path.
+
+Setup can complete keys generated with the CLI `keys` command. It preserves an
+existing initialized executor, journal and policy, and refuses pool changes.
+Stop the existing service before setup or a foreground run. A dedicated database
+schema owner is required.
+Neon pooled URLs remain unchanged. If schema migration fails, have the database
+owner provision the dedicated schemas or supply a dedicated owner credential;
+repeating the same restricted URL cannot create missing permissions.
+
+## Scope and required inputs
+
+Use the `seal-intent-service --env PRIVATE_FILE run` workflow. Node/npm and `psql` are not
+runtime dependencies. Deployment artifacts must already have been installed and
+verified as described in [the testnet runbook](../docs/operations/SEPOLIA_SANDBOX.md).
+
+Obtain these inputs before dependent steps:
+
+| Input      | Requirement                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| SSH access | Operator account with sudo on a Debian/Ubuntu host using systemd                            |
+| Revision   | Approved full Git commit SHA, not an unreviewed moving branch                               |
+| Identity   | Fresh initialization or restoration of an existing executor                                 |
+| Deployment | Absolute path to the selected run, containing `testnet-config.json` and `relayer-pins.json` |
+| Database   | Dedicated PostgreSQL database/owner credentials with verified TLS                           |
+| Origins    | Intended HTTPS intent service origin and exact allowed frontend origin                      |
+| Activation | Approved signing policy and transaction/daily limits                                        |
+
+Current `init` accepts only the selected mock Sepolia deployment
+(chain 11155111). Ethereum/Base signing needs separately reviewed deployment,
+price-feed, and policy configuration; do not adapt these initialization commands
+by changing a chain ID.
+
+An Ethereum mainnet configuration may add a `treasury` section so the service
+funds itself; see
+[Self-funding on mainnet](../docs/operations/SIMPLE_RELAYER.md#self-funding-on-mainnet).
+Its reserve key, `SEAL_RESERVE_PRIVATE_KEY`, is written by `keys` and created by
+`make run` when missing; back it up with the other keys. It must differ from the
+executor and filler keys. Fee-note claims also need the `seal` CLI built
+(`cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml`);
+its prover is built in, so no proof files are fetched.
+
+Commands below use account `seal`, home `/var/lib/seal`, and checkout
+`/opt/seal-pool-mono`. For an existing installation, retain its account and paths
+and adjust every command and service setting consistently. Never overwrite an
+existing `.env`, initialize a replacement wallet accidentally, or copy an executor
+to a second active host. Do not print secret files or use shell tracing.
+
+The recommended HTTPS origin is `https://intent.sealpool.app`. Configure DNS, TLS
+and proxy routing before changing an existing endpoint. Use the systemd unit and private state paths consistently. Never start two
+executors with the same keys.
+
+## 1. Inspect and prepare the host
+
+Run as the SSH operator:
+
+```sh
+cat /etc/os-release
+free -h
+df -h /opt /var/lib
+sudo ss -ltnp 'sport = :8789'
+sudo systemctl list-units --all 'seal*'
+sudo nginx -t
+```
+
+Identify any existing process before proceeding; do not kill an unknown listener.
+Check capacity for a release build and growing journal/storage. There is no measured
+minimum Droplet size in this repository; reduce build concurrency if necessary,
+and stop on out-of-memory or disk exhaustion instead of claiming a verified size.
+
+For a fresh installation only:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev ca-certificates curl git python3
+sudo useradd --system --create-home --home-dir /var/lib/seal --shell /usr/sbin/nologin seal
+sudo install -d -o seal -g seal -m 0750 /opt/seal-pool-mono
+sudo install -d -o seal -g seal -m 0700 /var/lib/seal/.config/seal/locks
+```
+
+If `seal` or the checkout already exists, inspect ownership and reuse it rather
+than rerunning creation commands. Leave firewall/SSH and nginx rules intact;
+backend port 8789 must not be exposed publicly.
+
+### HTTP/2 on the relayer's nginx site (one time)
+
+This is the one approved change to an existing nginx site. Over HTTP/1.1 a browser
+opens at most six connections to the relayer, and the archive feed and RFQ
+long-polls hold some of them, so status polls and quotes queue behind them.
+HTTP/2 carries every request of a tab over one connection.
+
+Check the version with `nginx -v`. On nginx older than 1.25.1 (the live host runs
+1.24.0), add `http2` to the TLS `listen` lines of the relayer's `server` block,
+and change nothing else:
+
+```nginx
+listen 443 ssl http2;
+listen [::]:443 ssl http2;
+```
+
+On nginx 1.25.1 or newer, keep the `listen` lines and add `http2 on;` inside the
+same `server` block instead. On older nginx the flag applies to every site on that
+address and port, which is safe for HTTPS sites. Keep every other rule as it is:
+no CORS headers in nginx, no request-body logging, the backend on loopback. Then:
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+curl -sI --http2 https://intent.sealpool.app/healthz | head -1   # HTTP/2 200
+```
+
+A reload keeps open connections; nothing in the service changes.
+
+## 2. Check out and build the approved revision
+
+For a fresh, empty checkout directory:
+
+```sh
+sudo -u seal -H git clone https://github.com/Polylog-Labs/seal-mono-repo.git /opt/seal-pool-mono
+sudo -u seal -H git -C /opt/seal-pool-mono checkout --detach APPROVED_COMMIT_SHA
+sudo -u seal -H git -C /opt/seal-pool-mono rev-parse HEAD
+```
+
+Replace `APPROVED_COMMIT_SHA` with the actual approved SHA. For a private repository,
+use authorized read credentials without embedding them in URLs or logs. For an
+existing checkout, inspect local changes before fetching or changing revisions.
+
+Install rustup as `seal` if absent, following the
+[official Rust installation procedure](https://doc.rust-lang.org/book/ch01-01-installation.html).
+Download and inspect its installer before execution:
+
+```sh
+sudo -u seal -H curl --proto '=https' --tlsv1.2 -fsS https://sh.rustup.rs -o /var/lib/seal/rustup-init.sh
+sudo -u seal -H sed -n '1,240p' /var/lib/seal/rustup-init.sh
+sudo -u seal -H sh /var/lib/seal/rustup-init.sh -y --profile minimal --default-toolchain none
+sudo -u seal -H /var/lib/seal/.cargo/bin/rustup toolchain install 1.94.1 --profile minimal
+sudo -u seal -H /var/lib/seal/.cargo/bin/rustup run 1.94.1 cargo build --release --locked --manifest-path /opt/seal-pool-mono/intent-service-rs/Cargo.toml -j 2
+```
+
+Rust 1.94.1 is the package's declared minimum. If the approved revision changes this requirement, use its reviewed
+version. The root Makefile defaults to moving `stable`; this runbook pins the build
+for reproducibility. Record compiler version and commit in the handoff.
+
+## 3. Initialize once, or restore
+
+### Fresh identity
+
+Securely install the verified selected-run artifacts at their final path, readable
+by `seal`. Verify their chain, pool, adapters and code hashes against the approved
+deployment. The selected run must include all four proof routes, its adapters
+and all runtime pins.
+
+Open a shell as the service account:
+
+```sh
+sudo -u seal -H /bin/bash
+cd /opt/seal-pool-mono
+umask 077
+export SEAL_TESTNET_RUN=/opt/seal/releases/sepolia
+export SEAL_RELAYER_ORIGIN=https://YOUR_RELAYER_DOMAIN
+read -r -s -p 'Database URL: ' SEAL_DATABASE_URL
+printf '\n'
+export SEAL_DATABASE_URL
+./intent-service-rs/target/release/seal-intent-service init
+unset SEAL_DATABASE_URL
+exit
+```
+
+Replace the artifact path and origin before execution. The database URL must
+include a username/password and `sslmode=require` or `sslmode=verify-full`;
+optional `channel_binding=require` is accepted. Other query options are rejected
+by the current client. TLS peer certificates are verified using system trust.
+Use a credential authorized to create the dedicated schemas/tables; do not use a
+shared database superuser. PostgreSQL must support the migration's
+`CREATE OR REPLACE TRIGGER` syntax (PostgreSQL 14+).
+
+Initialization writes a private root `.env` and a new directory under
+`.local/testnet-v1/relayer/`. It refuses an existing `.env`, starts in `simulate`,
+and copies the selected run's RPC and contract pins. Set private `SEAL_RPC_URL`
+before initialization to use a dedicated RPC endpoint. The app uses a separate
+public service binding; verify `/relay/info` reports the selected chain and pool
+before generating `VITE_SEAL_RELAYER`.
+
+### Restore an existing identity
+
+Stop the previous instance and disable automatic startup there before restoring.
+Restore its `.env` and complete `.local/testnet-v1/relayer/` directory together,
+plus any separately configured persistent storage. Preserve keys and journal.
+Do not run `init`. Update absolute configuration/journal paths privately if the
+checkout moved. Restore matching database state and verify the original chain,
+pool, executor and submission key. Never repoint the old identity at a new pool.
+
+### Verify private configuration
+
+Use a private editor for `.env` and the JSON file named by `SEAL_RELAYER_CONFIG`.
+Do not source the environment file in a shell; the binary parses it as dotenv.
+
+Check ownership and mode without printing contents:
+
+```sh
+sudo stat -c '%U %G %a %n' /opt/seal-pool-mono/.env
+sudo -u seal test -r /opt/seal-pool-mono/.env
+sudo -u seal test -w /opt/seal-pool-mono/.local/testnet-v1/relayer
+```
+
+The environment must be owned/readable by `seal` with mode `0600`; private state
+must use `0700` directories and `0600` files. Verify `SEAL_BIND=127.0.0.1:8789`,
+final absolute journal/config paths, RPC, intent service origin and loopback
+`trustedProxies`. The service answers every browser origin, so there is no frontend
+origin list.
+Confirm adapters and action gas settings match the same run. Keep `simulate`
+until signing activation is explicitly within the authorized task.
+
+## 4. Prepare encrypted delivery storage
+
+Review [030_memo_store.sql](migrations/030_memo_store.sql), the memo store, then run:
+
+```sh
+sudo -u seal -H /opt/seal-pool-mono/intent-service-rs/target/release/seal-intent-service --env /opt/seal-pool-mono/.env delivery-migrate
+```
+
+Expected output: `Encrypted transfer schema ready`. This additive migration creates
+`seal_delivery`; it does not rotate credentials. It uses `SEAL_TRANSFER_DATABASE_URL` if configured, otherwise
+`SEAL_DATABASE_URL`. Neither belongs in frontend variables.
+
+The deferred-intent path applies
+[005_deferred.sql](migrations/005_deferred.sql) lazily when needed. Its runtime
+credential must retain permission to execute that idempotent DDL. HTTP startup
+alone does not prove deferred storage permissions. Review them with the database
+operator without submitting a transaction just to trigger its initialization.
+
+## 5. Install the systemd service
+
+Before installing, confirm `seal-relayer.service` does not name an unrelated or
+older deployment. Back up an existing unit outside systemd's unit directories.
+Create `/etc/systemd/system/seal-relayer.service` with:
+
+```ini
+[Unit]
+Description=SEAL ZK Intent Service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=seal
+Group=seal
+WorkingDirectory=/opt/seal-pool-mono
+Environment=HOME=/var/lib/seal
+ExecStart=/opt/seal-pool-mono/intent-service-rs/target/release/seal-intent-service --env /opt/seal-pool-mono/.env run
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/seal /opt/seal-pool-mono/.local/testnet-v1/relayer
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+If restored state or fallback storage lives elsewhere, add its actual directory to
+`ReadWritePaths` and confirm ownership. `ProtectHome=yes` means files under
+`/root`, `/home` or `/run/user` cannot be used by this unit. Do not leave the
+checkout or secrets under those paths with this configuration.
+
+The binary loads secrets itself using `--env`; no systemd `EnvironmentFile` is
+needed. Its executor lock is under `$HOME/.config/seal/locks`. Use the same account
+and home for manual checks. The lock is local to this host/account and cannot
+prevent a duplicate signer on another host or account.
+
+Validate and start:
+
+```sh
+sudo systemd-analyze verify /etc/systemd/system/seal-relayer.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now seal-relayer.service
+sudo systemctl is-active seal-relayer.service
+sudo journalctl -u seal-relayer.service -n 50 --no-pager
+sudo ss -ltnp 'sport = :8789'
+```
+
+Expected: active service, `intent service ready` event, and loopback listener. If startup
+fails, diagnose contract/key/path/TLS errors; do not weaken verification or delete
+state. Repeated failures can hit the start limit; after fixing the cause, use
+`systemctl reset-failed seal-relayer.service` and start again. Consult the official
+[systemd execution settings](https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml)
+and [service settings](https://github.com/systemd/systemd/blob/main/man/systemd.service.xml)
+for working-directory, writable-path, and restart semantics.
+
+## 6. Verify loopback and existing HTTPS proxy
+
+Run these read-only checks as the operator, replacing both example origins:
+
+```sh
+RELAYER_ORIGIN=https://YOUR_RELAYER_DOMAIN
+APP_ORIGIN=https://YOUR_APP_DOMAIN
+curl --fail --max-time 10 http://127.0.0.1:8789/healthz
+curl --fail --max-time 10 http://127.0.0.1:8789/relay/info
+curl --fail --max-time 10 "$RELAYER_ORIGIN/healthz"
+curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/relay/info"
+curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/archive/health"
+curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/archive/backup/info"
+curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/memos/feed?after=0&limit=1"
+curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/history/logs?after=0&limit=1"
+curl --fail --max-time 10 -i -X OPTIONS -H "Origin: $APP_ORIGIN" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type,x-seal-work' "$RELAYER_ORIGIN/relay/submit"
+```
+
+Accept only when:
+
+- `/relay/info` reports `stack: "hash-based"` and the expected chain, pool, executor,
+  submission key, operations (`withdraw`, `transfer`, `consolidate`) and positions.
+- `/archive/health` returns HTTP 200 with `readable: true` and `writable: true`.
+- `/archive/backup/info` returns HTTP 200 with the backup format and bucket size.
+- The service's log shows `public routes reach this relayer` shortly after start;
+  `public proxy check failed` names each route the proxy misses and the fix.
+- Memo feed reads return `entries`, `next`, `hasMore` and `head`; empty entries are valid.
+  `/history/logs` returns HTTP 200 with `fromBlock` the pool's deployment block; its `logs`
+  stay empty until that block is finalized.
+- Responses carry `Access-Control-Allow-Origin: *` and no
+  `Access-Control-Allow-Credentials`, and preflight permits POST and the requested
+  headers.
+- Backend listening remains restricted to loopback.
+
+Health is HTTP liveness, not proof of funding or executable transactions. Loopback
+success with public nginx HTML 404 indicates a proxy mismatch; report it and
+preserve existing config. A Rust JSON 503 on archive health indicates storage
+trouble. Do not add CORS headers in nginx (the service sets them), enable
+request-body logging, or expose the backend to bypass a failed check.
+
+## 7. Activate signing and verify persistence
+
+For the reviewed mock Sepolia run, fund the executor address reported by this
+instance with test ETH. Initialization starts in `simulate`; when authorized,
+privately set configuration `mode` to `test-subsidy`, review its limits, and restart
+via systemd. Initial bounds are 0.1 test ETH per transaction and 0.2 per UTC day.
+Test-token reference prices do not establish real profitability. Check current
+prices, RPC availability, contract verification and balance before declaring
+execution ready. Funding an empty wallet itself does not require a restart.
+
+```sh
+sudo systemctl restart seal-relayer.service
+sudo systemctl is-active seal-relayer.service
+```
+
+Repeat acceptance checks and confirm identity is unchanged. Check `systemctl
+is-enabled seal-relayer.service`. Reboot only when host maintenance is authorized;
+after reboot, verify active status, identity and HTTPS/storage checks again.
+Any transaction-based acceptance test needs its own authorized test scenario and
+funding; the checks above do not submit transactions.
+
+## 8. Backup, upgrades, and recovery
+
+Before upgrades, gracefully stop the service and make an encrypted, access-controlled
+off-host backup of `.env`, complete local state/configuration, and any separately
+configured delivery fallback files. Back up database state through the database
+provider/operator as well. Keep backups outside the repository and record their
+location without exposing credentials. Keys and journal must be restored together.
+Never remove the journal to clear pending transactions: recovery replays exact
+signed bytes. Confirmed status records expire, while earned fee notes remain local.
+
+Record the old SHA and binary, build the approved revision while the service is
+stopped, then restart and repeat acceptance checks. Avoid replacing a binary while
+it is running. Preserve private state and never rerun initialization during an
+upgrade. Before rollback, review database and journal format compatibility; reverting
+Git alone does not reverse schema changes. If SIGTERM exceeds the stop timeout,
+investigate pending work and recovery before starting a replacement process.
+
+### Reset a relayer
+
+`make reset` drops every account and note datum the service stores and replaces the keys
+that data was sealed under. The executor, its nonce and daily spending, the settings, the
+database and the deployment selection stay. If an existing X-Wing environment is missing
+`SEAL_SUBMISSION_SEED`, restore it from backup to keep using the existing data.
+
+On Sepolia, `make run` does this by itself when it finds an earlier release's keys: see
+[Upgrading a Sepolia relayer](#upgrading-a-sepolia-relayer).
+
+Fee notes are the hash-based pool's: each is a note of `SEAL_FEE_SPEND_KEY` (8 KoalaBear
+elements) at a precommitment the quote named, and the fee ledger (`fee-notes.jsonl` beside the
+journal) keeps its opening once the pool records it. `seal-intent-service --env .env export-fees
+PRIVATE_OUTPUT` writes them for `seal --raw-keys payment import --role fee`, which claims them
+with `seal --raw-keys fees claim`; it stops at the first row it cannot check. Claim any fees secured by `SEAL_FEE_VIEWING_SEED` using the release that earned them before updating.
+
+1. While the service runs, see what would be dropped. Nothing is dropped or replaced, and the
+   hosted maker's inventory is shown only while it runs. It creates and holds the executor's
+   lock and the `SEAL_BIND` port while it runs, and starts the service's own PostgreSQL to count
+   the rows, then stops it, if that is not running:
+
+   ```sh
+   make reset
+   ```
+
+2. If unclaimed fee notes matter and this version's keys open them, save them with
+   `seal-intent-service --env .env export-fees PRIVATE_OUTPUT`. Notes from a version before
+   X-Wing encryption are saved with that version, before updating (above). Let every signed
+   transaction become final. Stop the service and everything else that uses its databases,
+   and run no `set` or `postgres` command until the reset is done. A separate `solver`
+   process does not check for an unfinished reset: stop it first, and start it only after
+   it. Every executor lane that shares the database loses its data too, also one that is
+   stopped.
+3. Reset, then start:
+
+   ```sh
+   make reset INTENT_RESET_FLAGS=--execute
+   make run
+   ```
+
+   It asks for the pool address. Without a terminal, add `--pool POOL_ADDRESS`. On Ethereum
+   mainnet, add `--mainnet`. Pass the same `INTENT_ENV_FILE` as `make run`. A Sepolia relayer
+   that an earlier release left needs none of this (below).
+
+The reset refuses, and that run drops and replaces nothing, while:
+
+- the service, its hosted maker or a `seal` command on its wallets runs;
+- a signed transaction is not final (it names each);
+- any other session is connected to one of its databases, idle or not (it names the role and
+  process), or another executor's live requests are in it. A provider that keeps its own
+  sessions in the database makes it impossible to reset;
+- a database URL names a transaction pooler (a host containing `-pooler.`), which would hide
+  other sessions, or two URLs name one database under different roles;
+- the database role does not own the schemas or may not create them;
+- a view, column, foreign key or other object outside the service's schemas depends on them
+  (a publication of a whole schema is not seen: `FOR TABLES IN SCHEMA` loses that schema);
+- a dropped schema or an object in it carries a grant to another role, except in
+  `seal_relayer`, which nothing creates again, and to the roles of the earlier split service
+  (`seal_relay_*`), which nothing uses;
+- the private environment or the configuration is a link or cannot be replaced, or a file to
+  move is a link, belongs to another account or is on another filesystem.
+
+It checks again after the pool address is typed, with the data locked. If it is interrupted,
+nothing starts until another reset finishes it, into the same backup directory: on Sepolia the
+next `make run` does, elsewhere `make reset INTENT_RESET_FLAGS=--execute`.
+
+| Data                                                                                                                                                                                                                                      | What happens                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account backups, transfer envelopes, deferred intents, intent book, lane reservations, RFQ listings, deposit addresses (`seal_backup`, `seal_delivery`, `seal_deferred`, `seal_book`, `seal_lanes`, `seal_rfq`, `seal_deposit_addresses`) | Dropped for good. The next `make run` creates them again. Their storage limits are kept.                                                                                    |
+| Queue, submissions and fee notes of the split service that earlier versions had (`seal_relayer`)                                                                                                                                          | Dropped for good, with its grants. Nothing creates it again: `make run` never uses it, and a database that still has it keeps it until a reset.                             |
+| Journal requests and fee notes, `fee-notes.jsonl`                                                                                                                                                                                         | Cleared from the service. The whole journal file (`journal.bin`) and the ledger are copied to the backup directory first, still encrypted.                                  |
+| Earlier pools' journals, the `fee-account` wallet, the hosted maker's keys, words, wallet and state                                                                                                                                       | Moved to the backup directory.                                                                                                                                              |
+| `SEAL_SUBMISSION_SEED`, `SEAL_FEE_SPEND_KEY`                                                                                                                                                                                              | Replaced, with the submission public key in the saved configuration. The previous environment and configuration are copied to the backup directory first.                   |
+| `SEAL_FEE_VIEWING_SEED`, `SEAL_SUBMISSION_PRIVATE_KEY`, `SEAL_FEE_VIEWING_PRIVATE_KEY`, `SEAL_MAKER_X25519_KEY`, the X25519 keys of versions before X-Wing encryption                                                                     | Removed from the private environment: nothing in this version reads them. Only the backup's copy of the environment keeps them. Every other entry of the environment stays. |
+| Rescue budgets (`seal_rescue`), proof profiles, other schemas and databases                                                                                                                                                               | Kept.                                                                                                                                                                       |
+| A maker of your own (`SEAL_MAKER_CONFIG`)                                                                                                                                                                                                 | Kept: its keys and wallet are not the service's.                                                                                                                            |
+
+The backup directory, `reset-backup-*` beside the journal, is readable only by the service's
+account and is named in the output. It holds the previous private environment: keep it as
+private as `.env`. The copied journal and fee ledger hold every request, and every unclaimed fee
+note, up to the reset; the previous keys beside them open both, so unclaimed fees can be
+recovered by hand, with the version that sealed them. Delete the directory once nothing there is needed: `rm -r` on it removes
+all of these copies. Fee notes already imported
+into the previous fee account, and the hosted maker's inventory, stay recoverable from it by
+hand with `seal`, the previous keys and the maker's 24 words. The hosted maker starts again
+with new keys; send the executor test USDC and test USDT for it. Temporary files that an
+interrupted write of these files left beside them are deleted, since they hold the same secrets.
+
+The fee spending key is replaced with the ledger it opens: the old key's notes stay claimable
+from the backup with the old key, and the new ledger holds only the new key's notes. Apps read
+the new submission key from `/relay/info` and need no build. Account backups exist again once
+apps upload them; older copies remain only on peers that hold them.
+
+#### Upgrading a Sepolia relayer
+
+On Sepolia, stop the service, run `git pull`, and run `make run`. Nothing else is needed: no flag,
+no prompt and no terminal. When the private environment holds keys this version cannot read,
+`make run` resets the relayer once and starts it in the same command. It does so only when every
+key has the exact form of one earlier release:
+
+- a version before X-Wing encryption: `SEAL_SUBMISSION_PRIVATE_KEY` and
+  `SEAL_FEE_VIEWING_PRIVATE_KEY` set, no seeds, and an X25519 `submissionKey` in the saved
+  configuration;
+- the X-Wing version of the earlier pool: `SEAL_FEE_SPEND_KEY` is one decimal BN254 element
+  instead of eight KoalaBear elements, `SEAL_FEE_VIEWING_SEED` and `SEAL_SUBMISSION_SEED` are
+  32-byte hex, and the saved configuration publishes that seed's `submissionKey` and still has
+  `feePrecommitment`.
+
+It also finishes a reset that was interrupted. Both the saved configuration and the selected
+deployment must be on Sepolia (chain 11155111). Anywhere else, or when a key is missing,
+damaged or edited by hand, `make run` changes nothing and `run` stops at the key it cannot read.
+
+The reset is the one above, confirmed with the saved configuration's pool address. It
+prints the report, then one line naming the kept executor and the backup directory:
+
+```text
+This Sepolia relayer's fee key is from the release before the hash-based pool (one BN254 element in SEAL_FEE_SPEND_KEY), which this release cannot read. Resetting its relayer data once, then starting.
+...
+Upgraded this Sepolia relayer: its account and note data were dropped, its submission and fee keys replaced, and executor 0x… kept with its nonce and daily spending. The previous environment, configuration, journal, fee ledger and maker wallet are in …/reset-backup-…, readable only by this account.
+```
+
+It starts and stops the service's own PostgreSQL itself when that is stopped. It refuses, and
+`make run` stops with nothing changed, for the reasons listed above: most often an old process
+that is still running, or a signed transaction that is not final yet. Fix the reason and run
+`make run` again. The relayer then starts on the selected deployment's pool, keeping the
+executor. The hosted maker starts with new keys and an empty wallet, and deposits the executor's
+test USDC and USDT of the new deployment. Every later `make run` starts without a reset.
+
+`030_memo_store.sql` drops the envelope archive tables and cannot be rolled back: once it
+has run, an earlier version cannot use the archive in that database. `make run` applies the
+schemas only after its key, RPC and deployment checks pass; `make setup` and
+`make delivery-migrate` apply them too. A role that may not change the tables does not start
+until the owner applies it, and `/archive/health` reports `writable: false`.
+
+### Intent validity and gas limits
+
+`quoteSeconds` defaults to `180` (at most `600`); a longer saved value is lowered
+to 600 at startup. A quote's deadline is the intent's execution deadline, which
+clients choose with `timeoutSeconds`. There is no separate price lifetime: the
+service signs only while the fee still covers the simulated cost at the current
+price, and the proof's deadline bounds how long an intent can wait. Signed quotes
+retain their authorized deadlines. See [Pricing](README.md#pricing).
+Frontend deployments do not restart the service.
+
+The service caps gas headroom at the operation's `actionGas` budget when the raw
+RPC estimate fits that budget. An estimate above the budget remains deferred with
+`reason: gas_limit`; its log includes `operation`, `gasEstimate` and `gasBudget`.
+Use those values to distinguish an oversized action from a padding-only rejection.
+Queued intents remain saved and may execute before their deadline; subsequent
+actions can invalidate them by spending the same notes or advancing the same
+account nonce. The service simulates again before signing.
+
+On Sepolia, startup applies the minimum gas envelopes listed above, even when
+restarting an existing deployment with the same environment. Larger action
+limits are retained. Quotes price measured gas, not the envelope. The service
+submits using the simulated estimate plus headroom within the ceiling. Mainnet gas and
+profitability policy is unchanged.
+
+### Sepolia gas sponsorship
+
+Sepolia `test-subsidy` mode sponsors gas by default with `make run`. No setup,
+configuration edit or `SUBSIDIZE` flag is needed. Startup and signing logs include
+`subsidizeTestnetGas: true`. `make run SUBSIDIZE=1` remains accepted as an explicit
+request. Saved `INTENT_RUNNER` wrappers and their environment paths are preserved.
+
+Sponsorship applies to all enabled actions and saved intents retried after
+restart. Execution skips reference-price and fee-coverage checks because
+mintable test tokens have no realizable revenue. New quotes still include fees
+in the action asset and use reference pricing as usual.
+
+Contract verification, proof validation, simulation, original deadlines,
+gas-price caps, wallet funding and transaction/daily spending budgets remain
+enforced. Expired intents cannot execute. Already signed transactions retain
+their exact bytes, nonce, gas limit and reserved cost. The service checks receipts
+and simulates before retrying a broadcast. Do not delete the journal to clear
+pending work. Sponsorship is rejected outside Sepolia `test-subsidy` mode.
+
+## Agent completion report
+
+Report deployed SHA/compiler, service account and paths, enabled/active status,
+public executor address, chain/pool and adapter checks, HTTPS/CORS/storage results,
+signing mode and reviewed budgets, restart/reboot verification performed, backup
+location, and unresolved issues. Never include private keys, full database URLs,
+private environment contents, or decrypted intent data.
+
+This runbook was researched against the repository runtime and official Rust/systemd
+references. It has not been rehearsed on a fresh DigitalOcean VPS; report actual
+host verification separately rather than treating these instructions as a completed
+deployment. See [SIMPLE_RELAYER.md](../docs/operations/SIMPLE_RELAYER.md) for protocol
+behavior and [transfer delivery](../docs/protocol/TRANSFER_DELIVERY.md) for retention
+and fallback details.

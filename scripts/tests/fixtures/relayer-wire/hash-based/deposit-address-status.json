@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/relay/deposit-addresses/0xd6330B0B78920735fe79102C708DBec5918FEBE7"
+  },
+  "status": 200,
+  "body": {
+    "address": "0xd6330b0b78920735fe79102c708dbec5918febe7",
+    "state": "swept",
+    "expiresAt": 1802595600,
+    "funded": true,
+    "sweeps": 1,
+    "amount": "100000000",
+    "fee": "2000000",
+    "transactionHash": "0x3939fde88876713b2ad10c0a9c69f5e95e56949bcaef455676ffb39c9c635833",
+    "sweptBy": "relayer"
+  }
+}

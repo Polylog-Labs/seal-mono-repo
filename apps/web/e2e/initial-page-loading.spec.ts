@@ -1,0 +1,224 @@
+import { expect, test, type Page } from "./fixtures/test";
+import config from "../test-support/sepolia-config.json" with { type: "json" };
+import { serveAaveRates } from "./public-rates-fixture";
+import { serveSwapQuotes } from "./swap-quote-fixture";
+
+const pages = [
+  ["overview", "Overview", ".overview-top"],
+  ["swap", "Swap", '[aria-label="Swap assets"]'],
+  ["notes", "Shielded transfers", ".transfers-page"],
+  ["activity", "Activity", ".activity-panel"],
+  ["pool", "Pool", ".pool-overview"],
+  ["settings", "Settings", ".protocol-fees"],
+] as const;
+
+async function prepare(page: Page) {
+  await page.route(/\/(?:local|testnet)-config\.json(?:\?|$)/, (route) =>
+    route.fulfill({ json: config }),
+  );
+  await page.addInitScript(() =>
+    localStorage.setItem("seal:appearance", "blue"),
+  );
+  await page.route("**/api/market?*", (route) =>
+    route.fulfill({ json: { rates: [], prices: {} } }),
+  );
+  await serveAaveRates(page);
+  await serveSwapQuotes(page);
+  // No wallet connection or real chain/service traffic is needed for page layout.
+  for (const rpc of [config.rpcUrl, ...config.rpcFallbacks])
+    await page.route(rpc, () => {});
+  await page.route("**/api/*rpc*", () => {});
+  await page.route(`${config.relayerUrl}/**`, (route) =>
+    route.fulfill({ status: 503, json: { error: "Offline fixture" } }),
+  );
+}
+
+const mobileLabels: Record<string, string> = {
+  "Shielded transfers": "Transfers",
+};
+async function firstFrames(page: Page, label: string) {
+  // Phones: pages outside the bottom bar are under its "More".
+  const mobile = page.getByRole("navigation", { name: "Mobile navigation" });
+  if (
+    (await mobile.isVisible()) &&
+    !(await mobile
+      .getByRole("button", { name: mobileLabels[label] ?? label, exact: true })
+      .count())
+  ) {
+    await mobile.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.locator(".mobile-more-pages")).toBeVisible();
+  }
+  return page.evaluate(
+    async ({ label, mobileLabel }) => {
+      const started = performance.now();
+      const frames: {
+        elapsed: number;
+        loading: string[];
+        title?: string | null;
+      }[] = [];
+      // The top bar's links and settings icon, the pages and tools folded into
+      // its "More" menu, and the phone's bottom bar and its "More" list.
+      const named = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "header .topnav-tabs .nav-item, header .topnav-icon, .nav-menu-page, .nav-menu-row, .mobile-nav button, .mobile-more-pages button",
+        ),
+      ].filter((button) =>
+        [label, mobileLabel].some(
+          (name) =>
+            button.getAttribute("aria-label") === name ||
+            button.textContent?.trim() === name,
+        ),
+      );
+      // Deliberately skip hover: this is the first click, with no preloaded module.
+      (named.find((button) => button.checkVisibility()) ?? named[0])!.click();
+      await new Promise<void>((resolve) => {
+        const sample = () => {
+          const elapsed = performance.now() - started;
+          frames.push({
+            elapsed,
+            title: document.querySelector(".topbar h1")?.textContent,
+            loading: [
+              ...document.querySelectorAll<HTMLElement>(
+                "[data-loading-fallback], .deferred-panel, .wallet-dialog-loading",
+              ),
+            ]
+              .filter(
+                (node) =>
+                  node.checkVisibility({
+                    checkVisibilityCSS: true,
+                    checkOpacity: true,
+                  }) ||
+                  [...node.children].some((child) =>
+                    child.checkVisibility({
+                      checkVisibilityCSS: true,
+                      checkOpacity: true,
+                    }),
+                  ),
+              )
+              .map((node) => node.textContent?.trim() || "loading"),
+          });
+          if (elapsed < 220) requestAnimationFrame(sample);
+          else resolve();
+        };
+        requestAnimationFrame(sample);
+      });
+      return frames;
+    },
+    { label, mobileLabel: mobileLabels[label] ?? label },
+  );
+}
+
+for (const path of ["/", "/sandbox"]) {
+  for (const width of [1440, 390]) {
+    test(`${path}: all pages avoid transient loading cards at ${width}px`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await prepare(page);
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(path);
+      await expect(page.locator(".overview-top")).toBeVisible();
+      for (const [route, label, selector] of pages) {
+        const frames = await firstFrames(page, label);
+        expect(
+          frames
+            .filter((frame) => frame.elapsed < 250)
+            .flatMap((frame) => frame.loading),
+          label,
+        ).toEqual([]);
+        await expect(page.locator(".topbar h1")).toHaveText(label);
+        await expect(page.locator(selector).first()).toBeVisible();
+        await expect(page.locator("[data-loading-fallback]")).toHaveCount(0);
+        await page.screenshot({
+          path: info.outputPath(`${route}-${width}.png`),
+        });
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth + 1,
+          ),
+          label,
+        ).toBe(true);
+      }
+      if (path === "/") {
+        await firstFrames(page, "Overview");
+        // Deposited assets are always listed; the projection opens beside the
+        // page on request and closes again.
+        await expect(
+          page.getByRole("region", { name: "Asset balances" }),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Projected balance", exact: true })
+          .click();
+        const growth = page.getByRole("dialog", { name: "Projected balance" });
+        await expect(growth.locator(".growth-panel")).toBeVisible();
+        await growth.getByRole("button", { name: "Close dialog" }).click();
+        await expect(growth).toHaveCount(0);
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+for (const [route, label, selector] of pages) {
+  test(`sandbox cold reload opens ${label} directly without an interim card`, async ({
+    page,
+  }) => {
+    await prepare(page);
+    await page.goto(`/sandbox?network=ethereum#${route}`);
+    await expect(page.locator(".topbar h1")).toHaveText(label);
+    await expect(page.locator(selector).first()).toBeVisible();
+    await expect(page.locator(".deferred-panel")).toHaveCount(0);
+    await expect(page.locator("[data-loading-fallback]")).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(".topbar h1")).toHaveText(label);
+    await expect(page.locator(selector).first()).toBeVisible();
+  });
+}
+
+test("slow settings load as one view; quick cancellation never paints stale feedback", async ({
+  page,
+}) => {
+  await prepare(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/PreviewSettingsPage.tsx*", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/sandbox");
+  await expect(page.locator(".overview-top")).toBeVisible();
+  try {
+    const frames = await firstFrames(page, "Settings");
+    expect(
+      frames
+        .filter((frame) => frame.elapsed < 250)
+        .flatMap((frame) => frame.loading),
+    ).toEqual([]);
+    await expect(
+      page.locator(
+        '[data-loading-fallback="Loading settings…"] .loading-status',
+      ),
+    ).toBeVisible();
+    // No lower settings cards may arrive above a still-loading first section.
+    await expect(
+      page.locator(".protocol-fees, [aria-label='About the sandbox']"),
+    ).toHaveCount(0);
+    await firstFrames(page, "Overview");
+    release();
+    await expect(page.locator(".overview-top")).toBeVisible();
+    await expect(page.locator("[data-loading-fallback]")).toHaveCount(0);
+    await expect(
+      page.locator(".protocol-fees, [aria-label='About the sandbox']"),
+    ).toHaveCount(0);
+    await firstFrames(page, "Settings");
+    await expect(page.locator(".protocol-fees")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "About the sandbox" }),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+});

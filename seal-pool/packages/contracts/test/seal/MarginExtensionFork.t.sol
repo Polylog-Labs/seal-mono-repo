@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.36;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@oz/token/ERC20/IERC20.sol";
+
+import {IUniswapV3Factory} from "../../src/contracts/margin/IMarginSwap.sol";
+import {MarginFees} from "../../src/contracts/margin/MarginFees.sol";
+import {IMarginAave, IMarginWETH, MarginTypes} from "../../src/contracts/margin/MarginTypes.sol";
+import {SealMarginAccount} from "../../src/contracts/margin/SealMarginAccount.sol";
+import {SealPublicMarginAdapter} from "../../src/contracts/margin/SealPublicMarginAdapter.sol";
+
+interface IForkWETH is IMarginWETH {
+    function deposit() external payable;
+}
+
+contract MarginExtensionForkTest is Test {
+    address private constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address private constant WSTETH = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
+    address private constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+    IMarginAave private constant AAVE = IMarginAave(0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2);
+    IUniswapV3Factory private constant FACTORY =
+        IUniswapV3Factory(0x1F98431c8aD98523631AE4a59f267346ea31F984);
+
+    SealPublicMarginAdapter private adapter;
+    address private controller;
+
+    function setUp() public {
+        string memory rpc = vm.envOr("ETH_RPC_URL", string(""));
+        vm.skip(bytes(rpc).length == 0);
+        uint256 blockNumber = vm.envOr("FORK_BLOCK", uint256(0));
+        if (blockNumber == 0) vm.createSelectFork(rpc);
+        else vm.createSelectFork(rpc, blockNumber);
+
+        controller = makeAddr("marginController");
+        adapter = new SealPublicMarginAdapter(
+            makeAddr("shieldedPool"), AAVE, FACTORY, new MarginFees(address(this)), IMarginWETH(WETH), IERC20(WSTETH)
+        );
+        vm.deal(controller, 2 ether);
+        vm.startPrank(controller);
+        IForkWETH(WETH).deposit{value: 2 ether}();
+        IERC20(WETH).approve(address(adapter), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    function test_margin_open_and_close_with_aave_and_uniswap() public {
+        MarginTypes.Action memory trade = _position(WETH, USDC, 500, MarginTypes.Operation.OPEN);
+        trade.margin = 1 ether;
+        trade.flashAmount = 0.1 ether;
+        trade.maxDebt = 400e6;
+        trade.maxSwapInput = trade.maxDebt;
+        trade.maxFlashFee = 0.001 ether;
+        trade.minHealthFactor = 1.5 ether;
+
+        vm.prank(controller);
+        adapter.execute(trade, "", "");
+        SealMarginAccount account = SealMarginAccount(trade.account);
+        assertGt(account.debtBalance(), 0);
+        assertGt(account.healthFactor(), trade.minHealthFactor);
+        assertEq(IERC20(WETH).allowance(trade.account, address(AAVE)), 0);
+        assertEq(IERC20(USDC).allowance(trade.account, address(AAVE)), 0);
+
+        trade.operation = MarginTypes.Operation.CLOSE;
+        trade.nonce = 1;
+        trade.margin = 0;
+        trade.flashAmount = 0;
+        trade.maxFlashFee = 1e6;
+        trade.maxSwapInput = 0.3 ether;
+        trade.minAssetsOut = 0.9 ether;
+        uint256 before = IERC20(WETH).balanceOf(controller);
+        vm.prank(controller);
+        adapter.execute(trade, "", "");
+        assertEq(account.debtBalance(), 0);
+        assertGe(IERC20(WETH).balanceOf(controller) - before, trade.minAssetsOut);
+        assertEq(IERC20(WETH).balanceOf(address(adapter)), 0);
+    }
+
+    function test_loop_and_unloop_with_lido_and_aave() public {
+        MarginTypes.Action memory loop = _position(WSTETH, WETH, 100, MarginTypes.Operation.LOOP);
+        loop.margin = 1 ether;
+        loop.flashAmount = 0.1 ether;
+        loop.maxDebt = 0.101 ether;
+        loop.minHealthFactor = 1.5 ether;
+        vm.prank(controller);
+        adapter.execute(loop, "", "");
+
+        SealMarginAccount account = SealMarginAccount(loop.account);
+        assertApproxEqAbs(account.debtBalance(), loop.flashAmount, 3);
+        assertGt(account.healthFactor(), loop.minHealthFactor);
+        assertEq(IERC20(WETH).allowance(loop.account, address(AAVE)), 0);
+        address aToken = AAVE.getReserveData(WSTETH).aTokenAddress;
+        assertGt(IERC20(aToken).balanceOf(loop.account), 0);
+
+        loop.operation = MarginTypes.Operation.UNLOOP;
+        loop.nonce = 1;
+        loop.margin = 0;
+        loop.flashAmount = 0;
+        loop.maxSwapInput = 0.2 ether;
+        loop.minAssetsOut = 0.6 ether;
+        vm.prank(controller);
+        adapter.execute(loop, "", "");
+        assertEq(account.debtBalance(), 0);
+        assertEq(IERC20(aToken).balanceOf(loop.account), 0);
+        assertGe(IERC20(WSTETH).balanceOf(controller), loop.minAssetsOut);
+    }
+
+    function test_failed_open_does_not_take_funds_or_create_account() public {
+        MarginTypes.Action memory order = _position(WETH, USDC, 500, MarginTypes.Operation.OPEN);
+        order.margin = 1 ether;
+        order.flashAmount = 0.1 ether;
+        order.maxDebt = 400e6;
+        order.maxSwapInput = 1;
+        order.maxFlashFee = 0.001 ether;
+        uint256 before = IERC20(WETH).balanceOf(controller);
+
+        vm.prank(controller);
+        vm.expectRevert();
+        adapter.execute(order, "", "");
+        assertFalse(adapter.isAccount(order.account));
+        assertEq(order.account.code.length, 0);
+        assertEq(IERC20(WETH).balanceOf(controller), before);
+        assertEq(IERC20(WETH).balanceOf(address(adapter)), 0);
+    }
+
+    function _position(address collateral, address debt, uint24 fee, MarginTypes.Operation operation)
+        private
+        view
+        returns (MarginTypes.Action memory action)
+    {
+        bytes32 salt = keccak256(abi.encode(operation));
+        action.operation = operation;
+        action.account = adapter.accountFor(controller, salt);
+        action.controller = controller;
+        action.collateral = collateral;
+        action.debt = debt;
+        action.salt = salt;
+        action.poolFee = fee;
+        action.deadline = block.timestamp + 5 minutes;
+    }
+}

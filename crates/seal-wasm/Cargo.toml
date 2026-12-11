@@ -1,0 +1,35 @@
+[package]
+name = "seal-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Browser proving: the transact and consolidate provers of seal-core and the batch slot prover of seal-agg for wasm32, with JS bindings"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+seal-core = { path = "../seal-core" }
+seal-client = { path = "../seal-client" }
+# Batch slots: `Transact::prove_client` under `P100_BATCH`. Without its default features: no
+# aggregation threads and no lazy LDEs (native aggregators only).
+seal-agg = { path = "../seal-agg", default-features = false }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+# OS randomness in the browser: crypto.getRandomValues (docs/SPEC.md §0.7).
+getrandom = { version = "0.4", features = ["wasm_js"] }
+p3-field.workspace = true
+rand.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+p3-maybe-rayon = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-rayon = { version = "1.3", optional = true }
+
+[features]
+# Multi-threaded proving in browsers: Plonky3's `parallel` on a wasm-bindgen-rayon pool of Web
+# Workers. Needs +atomics, build-std and a cross-origin isolated page (scripts/wasm.sh,
+# docs/SPEC.md §7.5). Without it the build is single-threaded (no rayon).
+threads = ["dep:p3-maybe-rayon", "p3-maybe-rayon/parallel", "dep:wasm-bindgen-rayon"]

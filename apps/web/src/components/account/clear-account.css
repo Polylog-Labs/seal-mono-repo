@@ -1,0 +1,58 @@
+.clear-account-start {
+  flex: none;
+  color: var(--red, #f87171);
+}
+.clear-account-confirm {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.clear-account-warning {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--red, #f87171) 45%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--red, #f87171) 9%, var(--surface));
+  font-size: 13px;
+  line-height: 1.5;
+}
+.clear-account-warning > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--red, #f87171);
+}
+.clear-account-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.clear-account-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--red, #f87171);
+}
+.clear-account-error {
+  margin: 0;
+  color: var(--red, #f87171);
+  font-size: 12.5px;
+}
+.clear-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.button.danger {
+  border: 1px solid color-mix(in srgb, var(--red, #f87171) 60%, transparent);
+  background: color-mix(in srgb, var(--red, #f87171) 85%, #000);
+  color: #fff;
+}
+.button.danger:disabled {
+  opacity: 0.45;
+}

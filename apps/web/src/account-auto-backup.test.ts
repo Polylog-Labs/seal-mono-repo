@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { finishNewAccount, prepareNewAccount } from "./private-account";
+import { KDF_LIMITS, parseSealedAccountFile } from "./account-file";
+import { forgetBackupSecret, enableAutoBackup } from "./account-backup-keys";
+import { backupCurrent, backupState } from "./account-backup-status";
+import {
+  incomingPayments,
+  kickAutoBackup,
+  relayerInterval,
+  startAutoBackup,
+} from "./account-auto-backup";
+import { backupTargets, uploadBackup } from "./account-backup-relayer";
+import { writeFolderBackup } from "./account-folder-backup";
+import { accountLockReleased, saveVault } from "./storage";
+import { upsertContact } from "./contacts";
+import { paymentAddress } from "./files";
+import { createRootPhrase, deriveRootKeys } from "./account-root";
+import { emptyPositionWalletState } from "@seal-pool/sdk/stark";
+import type { Config, Session } from "./types";
+
+vi.mock("./account-backup-relayer", async (original) => ({
+  ...(await original<typeof import("./account-backup-relayer")>()),
+  backupRelayers: vi.fn(async () => [
+    "https://relay.example",
+    "https://other.example",
+  ]),
+  backupTargets: vi.fn((_config: unknown, relayers: string[]) =>
+    relayers.slice(1),
+  ),
+  uploadBackup: vi.fn(async () => ({
+    index: 0,
+    stored: ["https://other.example"],
+    missed: [],
+    stale: false,
+  })),
+}));
+vi.mock("./account-folder-backup", () => ({
+  folderBackupSupported: () => true,
+  backupFolder: vi.fn(async () => ({ handle: {}, name: "SEAL", chosenAt: 1 })),
+  folderPermission: vi.fn(async () => "granted"),
+  writeFolderBackup: vi.fn(async () => {}),
+}));
+const store = { read: vi.fn(async () => null), write: vi.fn(async () => {}) };
+
+const config = {
+  version: 1,
+  chainId: 11155111,
+  deploymentId: "auto-backup-test",
+} as Config;
+const password = "maple orbit kettle violin harbor canyon";
+let session: Session;
+let stop = () => {};
+beforeEach(async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return values.size;
+    },
+    key: (i: number) => [...values.keys()][i] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  });
+  vi.stubGlobal("navigator", {
+    storage: { persist: vi.fn(async () => true) },
+    locks: {
+      request: (
+        _name: string,
+        _options: unknown,
+        action: (lock: object) => unknown,
+      ) => Promise.resolve(action({})),
+    },
+  });
+  vi.mocked(uploadBackup).mockClear();
+  vi.mocked(writeFolderBackup).mockClear();
+  const account = await prepareNewAccount(config, password, {
+    cost: { memoryKiB: KDF_LIMITS.minMemoryKiB, passes: 1 },
+  });
+  session = await finishNewAccount(account);
+});
+afterEach(async () => {
+  stop();
+  session.releaseLock?.();
+  await accountLockReleased(session.storageKey);
+  vi.unstubAllGlobals();
+});
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const HOURS = 3_600_000;
+
+it("waits 6 to 24 hours between copies, at random", () => {
+  expect(relayerInterval(0)).toBe(6 * HOURS);
+  expect(relayerInterval(1)).toBe(24 * HOURS);
+  expect(relayerInterval(0.5)).toBe(15 * HOURS);
+});
+
+it("keeps the folder current after each change, and the relayer copy on its own schedule", async () => {
+  await forgetBackupSecret(session);
+  stop = startAutoBackup(config, session, {
+    relayer: () => 10 ** 9,
+    soon: () => 5,
+    folder: 5,
+    tick: 10,
+    store,
+  });
+  // The folder is written right away; the relayer waits while backup is off here.
+  await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(1));
+  expect(uploadBackup).not.toHaveBeenCalled();
+  expect(navigator.storage.persist).toHaveBeenCalled();
+  const [, id, text] = vi.mocked(writeFolderBackup).mock.calls[0];
+  expect(id).toBe(session.address);
+  // What lands in the folder is the account file, encrypted under the words' vault key.
+  expect(parseSealedAccountFile(text).stack).toBe("hash-based");
+  expect(backupState(session, "folder").kind).toBe("current");
+  expect(backupCurrent(session)).toBe(true);
+
+  // Turning it on sends the first copy at once, to the relayers that didn't carry actions.
+  await enableAutoBackup(session);
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(1));
+  const [keys, uploaded, relayers] = vi.mocked(uploadBackup).mock.calls[0];
+  expect(await keys.slot(0)).toMatch(/^[0-9a-f]{64}$/);
+  expect(parseSealedAccountFile(uploaded).format).toBe("seal-account");
+  expect(backupTargets).toHaveBeenCalled();
+  expect(relayers).toEqual(["https://other.example"]);
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer").kind).toBe("current"),
+  );
+
+  // A change rewrites the folder copy; the relayer copy waits for its time.
+  const address = paymentAddress({
+    ...(await deriveRootKeys(createRootPhrase())),
+  });
+  session.vault.contacts = upsertContact([], address, config.chainId, "Ada", 1);
+  await saveVault(session);
+  await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(2));
+  await pause(60);
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+  // "Back up now" goes at once.
+  kickAutoBackup(session, "relayer", true);
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(2));
+
+  stop();
+  session.vault.contacts = [];
+  await saveVault(session);
+  kickAutoBackup(session, "relayer", true);
+  await pause(30);
+  expect(uploadBackup).toHaveBeenCalledTimes(2);
+});
+
+it("uploads on schedule whether or not anything changed: a cover copy looks like any other", async () => {
+  stop = startAutoBackup(config, session, {
+    relayer: () => 40,
+    soon: () => 5,
+    folder: 5,
+    tick: 10,
+    store,
+  });
+  // At least three copies: one every 40 ms, so a slow check may see more.
+  await vi.waitFor(
+    () =>
+      expect(vi.mocked(uploadBackup).mock.calls.length).toBeGreaterThanOrEqual(
+        3,
+      ),
+    { timeout: 2_000 },
+  );
+  const files = vi
+    .mocked(uploadBackup)
+    .mock.calls.map(([, text]) => parseSealedAccountFile(text));
+  expect(files.every((f) => f.format === "seal-account")).toBe(true);
+});
+
+it("sends a copy soon after a payment to this account is first seen", async () => {
+  const wallet = emptyPositionWalletState(1n, "0x" + "a1".repeat(20));
+  session.vault.sealWallet = wallet;
+  await saveVault(session);
+  stop = startAutoBackup(config, session, {
+    relayer: () => 10 ** 9,
+    soon: () => 5,
+    folder: 5,
+    tick: 10,
+    store,
+  });
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalled());
+  // A save with nothing new for this account: no copy.
+  await saveVault(session);
+  await pause(40);
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+  wallet.notes.push({
+    position: "0x" + "10".repeat(32),
+    shares: "3",
+    cm: "0x" + "11".repeat(32),
+    blind: [1, 2, 3, 4, 5, 6, 7],
+    source: "received",
+  });
+  expect(incomingPayments(session.vault).size).toBe(1);
+  await saveVault(session);
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(2));
+  // Seen once is enough: the next save of the same payment doesn't send another.
+  await saveVault(session);
+  await pause(40);
+  expect(uploadBackup).toHaveBeenCalledTimes(2);
+});
+
+it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
+  const note = (byte: number, source: string) => ({
+    position: "0x" + "10".repeat(32),
+    shares: "1",
+    cm: "0x" + byte.toString(16).repeat(64),
+    blind: [1, 2, 3, 4, 5, 6, 7],
+    source,
+  });
+  const vault = {
+    sealWallet: {
+      ...emptyPositionWalletState(1n, "0x" + "a1".repeat(20)),
+      notes: [
+        note(1, "received"),
+        note(2, "direct"),
+        note(3, "link"),
+        note(4, "rfq"),
+      ],
+    },
+  } as unknown as Session["vault"];
+  expect([...incomingPayments(vault)].sort()).toEqual([
+    `direct:0x${"2".repeat(64)}`,
+    `link:0x${"3".repeat(64)}`,
+    `received:0x${"1".repeat(64)}`,
+  ]);
+});
+
+it("retries quietly when the relayer can't be reached", async () => {
+  vi.mocked(uploadBackup).mockRejectedValueOnce(
+    new TypeError("Failed to fetch"),
+  );
+  // On by default: backup keys come from the recovery words.
+  stop = startAutoBackup(config, session, {
+    relayer: () => 10 ** 9,
+    folder: 5,
+    store,
+  });
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(1));
+  expect(backupState(session, "relayer").kind).toBe("none");
+  // The folder copy still holds the account, so nothing asks for attention.
+  await vi.waitFor(() => expect(backupCurrent(session)).toBe(true));
+});

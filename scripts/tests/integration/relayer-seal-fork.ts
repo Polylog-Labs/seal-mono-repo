@@ -1,0 +1,1035 @@
+/**
+ * `just test-relayer-fork`: the relayer (intent-service-rs) on the hash-based SealPool, on a local
+ * Anvil fork of Ethereum mainnet, with real proofs from the pinned Node prover
+ * (`releases/prover/seal-wasm/pkg`).
+ *
+ * It starts the stack as `just dev-fork` does (`startForkEnvironment`, which deploys
+ * the pool with `deployLocalSealPool` and starts the relayer against it), then checks:
+ *  1. `/local-config.json` (the configuration the web app is served) and `GET /relay/info` name
+ *     the same chain, pool, positions, executor and submission key.
+ *  2. Alice's deposits, and a root committed over them (measured on its own here; a wallet's
+ *     first spend of newer notes commits it inline).
+ *  3. Alice (24 words, no signer) pays Bob through the relayer with two notes: a transfer that pays
+ *     the relayer's fee note. The relayer stores the memo once the payment is mined; Bob's memo
+ *     scan finds it in the relayer's memo store, and he claims it through the relayer.
+ *     A root is committed over the payment first, so the claim is measured without the commit.
+ *  4. Alice withdraws two notes' worth of ETH to an address through the relayer (public fee).
+ *     Then Bob withdraws his fresh note at once: the wallet asks the quote with `newRoot`, proves
+ *     against the pool's current root and the transaction commits it inline, paying one fee.
+ *  5. Alice merges eight notes through the relayer: the transact that pays its fee note, then the
+ *     consolidation, each its own transaction.
+ *  6. Every relayed transaction is one proof, sent by the executor to the pool; every memo is in
+ *     `GET /memos/{memoHash}` and `GET /memos/feed`.
+ *  7. A second client with Alice's words and no saved state rebuilds her balances from
+ *     `GET /history/logs` alone: its RPC returns no pool log.
+ *  8. Batch slots (route "batch"): the relayer restarts in test-subsidy with an ETH `testFee` that
+ *     three slots pay a batch for and two do not. A slot Alice then sends directly is skipped
+ *     (spent) and never charged. A withdrawal and a claim wait in the queue through blocks; a
+ *     payment makes three, and the relayer aggregates them with `seal-stark aggregate` and settles
+ *     them in BatchSettlement's four transactions. Every slot settles, balances and notes follow,
+ *     and the relayer's ETH and fee notes cover the gas it spent.
+ *
+ * With `--write-gas` (`just measure-gas`) it writes the receipts' gas to config/measured-gas.json.
+ * The batch aggregates on this machine with the release `seal-stark` (`just measure-gas` builds it).
+ * Nothing leaves the machine but the fork's reads of the upstream RPC.
+ *
+ * Upstream RPC: `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's `publicRpc`.
+ */
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import {
+  Contract,
+  Interface,
+  Wallet,
+  ZeroAddress,
+  getAddress,
+  parseEther,
+  type Log,
+  type Provider,
+  type TransactionReceipt,
+} from "ethers";
+import {
+  MEMO_BYTES,
+  PositionWallet,
+  SEAL_POOL,
+  decodePoolLog,
+  memoryHistoryStore,
+  nodeProve,
+  positionId,
+  relayClient,
+  type PositionActionRelay,
+  type PositionWalletState,
+  type RelayOperation,
+  type RelayQuote,
+  type StarkHelpers,
+} from "@seal-pool/sdk/stark";
+import {
+  measuredGasDigest,
+  measuredGasSourceFiles,
+} from "../../lib/measured-gas-sources.ts";
+import {
+  MAINNET,
+  devKey,
+  startForkEnvironment,
+} from "../../lib/position-fork.ts";
+
+const root = process.cwd();
+const directory = resolve(root, ".local/relayer-seal-fork");
+const writeGas = process.argv.includes("--write-gas");
+const exec = promisify(execFile);
+// seal-core's SDK vector accounts (crates/seal-core/testdata/sdk-vectors.json): public test words.
+const ALICE =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+const BOB =
+  "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face";
+
+/** Notes one fee claim merges: one consolidation. */
+const CLAIM_BATCH = 8;
+
+type Prover = StarkHelpers & {
+  proveTransact(witness: string): unknown;
+  proveBatch(witness: string): unknown;
+  proveConsolidate(witness: string): unknown;
+};
+async function loadProver(): Promise<Prover> {
+  const pkg = join(root, "releases/prover/seal-wasm/pkg/");
+  const wasm = await import(pathToFileURL(join(pkg, "seal_wasm.js")).href);
+  wasm.initSync({ module: readFileSync(join(pkg, "seal_wasm_bg.wasm")) });
+  return wasm as Prover;
+}
+
+const say = (text: string) => console.log(`\n== ${text}`);
+const env = await startForkEnvironment(directory, {
+  web: false,
+  maker: "off",
+  // While it measures, the relayer quotes from its `actionGas` budgets.
+  measuredGas: !writeGas,
+  log: (line) => console.log(line),
+});
+// A relayed action the relayer defers is waited for by the wallet: stop the whole run instead.
+const watchdog = setTimeout(() => {
+  console.error(
+    "Timed out after 90 minutes: see the relayer's intent-service.log",
+  );
+  void env.stop().finally(() => process.exit(1));
+}, 90 * 60_000);
+watchdog.unref();
+const { rpc, config } = env;
+const seal = env.sealPool;
+const pool = seal.contracts.pool;
+const deploymentBlock: number = seal.config.deploymentBlock;
+const base = env.service.url;
+const get = async (path: string) => {
+  const response = await fetch(new URL(path, base));
+  assert.equal(response.status, 200, `GET ${path}`);
+  return response.json() as Promise<any>;
+};
+const until = async <T>(
+  what: string,
+  check: () => Promise<T | undefined>,
+  seconds = 180,
+): Promise<T> => {
+  for (let i = 0; i < seconds * 2; i++) {
+    const value = await check();
+    if (value !== undefined) return value;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  throw new Error(`Timed out: ${what}`);
+};
+
+try {
+  say("1. the web app's configuration and the relayer agree");
+  const info = await get("relay/info");
+  assert.equal(info.stack, "hash-based");
+  assert.equal(config.relayerUrl, base);
+  assert.equal(BigInt(info.chainId), BigInt(config.chainId));
+  assert.equal(getAddress(info.pool), getAddress(config.sealPool.pool));
+  assert.equal(info.submissionKey, config.relayerSubmissionKey);
+  assert.deepEqual(
+    info.positions.map((p: { id: string }) => BigInt(p.id)),
+    config.sealPool.positions.map((p: { id: string }) => BigInt(p.id)),
+  );
+  assert.deepEqual([...info.operations].sort(), [
+    "consolidate",
+    "convert",
+    "transfer",
+    "withdraw",
+  ]);
+  assert.equal(info.history.fromBlock, deploymentBlock);
+  const executor = getAddress(info.relayer);
+  console.log(
+    `   pool ${pool}, executor ${executor}, ${info.positions.length} positions`,
+  );
+
+  const ETH = positionId(ZeroAddress, "idle");
+  const prover = await loadProver();
+  const prove = nodeProve(prover);
+  // Alice and Bob share one address here, and the relayer admits one write per client every 15 s:
+  // the client waits out its Retry-After and sends the same request again.
+  const client = relayClient({
+    url: base,
+    chainId: BigInt(config.chainId),
+    pool,
+  });
+  await client.info();
+  const memos = client.memos;
+  const quotes: RelayQuote[] = [];
+  /** A relay for one action, keeping its quote; a consolidation's and a requote's too. */
+  const relay = async (
+    operation: RelayOperation,
+    position: string,
+    { newRoot = false }: { newRoot?: boolean } = {},
+  ): Promise<PositionActionRelay> => {
+    const quote = await client.quote(operation, position, { newRoot });
+    quotes.push(quote);
+    console.log(
+      `   quote ${operation}: fee ${quote.fee}${quote.feeNote ? " (fee note)" : " (public)"}${quote.newRoot ? ", commits the root inline" : ""}`,
+    );
+    return {
+      ...client.relay(quote),
+      requote: (newRoot) => relay(operation, position, { newRoot }),
+      next: (op, at, next) => relay(op, at, next),
+    };
+  };
+  const saved = new Map<string, PositionWalletState>();
+  /** The last proof's time: a batch slot's own. */
+  let lastProofMs = 0;
+  const wallet = (
+    name: string,
+    words: string,
+    options: { provider?: Provider; historyStore?: any } = {},
+  ) =>
+    new PositionWallet({
+      chainId: BigInt(config.chainId),
+      pool,
+      deploymentBlock,
+      positions: seal.config.positions,
+      rpc: options.provider ?? rpc,
+      historyStore: options.historyStore,
+      words,
+      helpers: prover,
+      prove,
+      memos,
+      save: async (state) => void saved.set(name, state),
+      pollMilliseconds: 500,
+      onProof: (kind, proof) => {
+        lastProofMs = proof.ms;
+        console.log(`   ${kind} proof: ${(proof.ms / 1000).toFixed(1)} s`);
+      },
+    });
+  const alice = wallet("alice", ALICE);
+  const bob = wallet("bob", BOB);
+  const shares = async (w: PositionWallet, id: string) =>
+    (await w.balances()).find((b) => b.position.id === id)?.shares ?? 0n;
+  const depositor = new Wallet(devKey(5), rpc);
+
+  say("2. deposits, and a root over them");
+  const deposits: string[] = [];
+  const deposit = async (amount: bigint) => {
+    const out = await alice.deposit(depositor, ETH, amount, 1n);
+    deposits.push(out.transactionHash);
+  };
+  for (let i = 0; i < 4; i++) await deposit(parseEther("10"));
+  for (let i = 0; i < 9; i++) await deposit(parseEther("1"));
+  const poolAs = new Contract(pool, SEAL_POOL, depositor);
+  /** `commitRoot` sent on its own: for the measurement, and to measure a spend without it. */
+  const commitRoot = async () =>
+    (await rpc.getTransactionReceipt(
+      (await (await poolAs.commitRoot()).wait()).hash,
+    ))!;
+  const rootCommit = await commitRoot();
+  console.log(`   commitRoot: ${rootCommit.gasUsed} gas`);
+  /** Whether `receipt` committed a root inline. */
+  const commitsInline = (receipt: TransactionReceipt) =>
+    receipt.logs.some(
+      (log) => SEAL_POOL.parseLog(log)?.name === "RootCommitted",
+    );
+
+  // Each relayed action: its quote, its transactions, their receipts.
+  const relayed = async (
+    quote: RelayQuote,
+  ): Promise<{ status: any; receipts: TransactionReceipt[] }> => {
+    const status = await until(`${quote.operation} ${quote.id}`, async () => {
+      const s = await get(`relay/status/${quote.id}`);
+      if (s.executionState === "failed" || s.state === "failed")
+        throw new Error(`${quote.operation} failed: ${JSON.stringify(s)}`);
+      const done =
+        s.executionState === "confirmed" &&
+        (quote.operation !== "consolidate" ||
+          s.followUp?.state === "confirmed");
+      return done ? s : undefined;
+    });
+    const hashes = [status.transactionHash, status.followUp?.transactionHash]
+      .filter(Boolean)
+      .map(String);
+    const receipts: TransactionReceipt[] = [];
+    for (const hash of hashes)
+      receipts.push(
+        await until(`receipt ${hash}`, async () => {
+          const r = await rpc.getTransactionReceipt(hash);
+          return r ?? undefined;
+        }),
+      );
+    for (const receipt of receipts) {
+      assert.equal(receipt.status, 1);
+      assert.equal(getAddress(receipt.from), executor);
+      assert.equal(getAddress(receipt.to!), getAddress(pool));
+      const tx = (await rpc.getTransaction(receipt.hash))!;
+      // One proof per transaction: no multicall, no unwrap.
+      const call = SEAL_POOL.parseTransaction({ data: tx.data })!;
+      assert.ok(["transact", "consolidate"].includes(call.name), call.name);
+    }
+    return { status, receipts };
+  };
+  const memoHashes = (receipt: TransactionReceipt) =>
+    receipt.logs
+      .map((log) => SEAL_POOL.parseLog(log))
+      .filter((p) => p && ["Transact", "Consolidate"].includes(p.name))
+      .map((p) => String(p!.args.memoHash).toLowerCase());
+
+  say("3. a relayed payment with two notes; Bob finds it by its memo");
+  const noteShares = parseEther("10");
+  const pay = (noteShares * 3n) / 2n;
+  const paid = await alice.transfer(
+    undefined,
+    ETH,
+    pay,
+    bob.paymentAddress(),
+    await relay("transfer", ETH),
+  );
+  assert.equal(paid.consolidations.length, 0);
+  const transfer = await relayed(quotes.at(-1)!);
+  const [paymentMemo] = memoHashes(transfer.receipts[0]);
+  // The relayer keeps the memo of a mined action.
+  await until("the payment's memo", async () =>
+    (await memos.get(paymentMemo)) ? true : undefined,
+  );
+  await bob.sync();
+  // The memo carries the pending note's opening, so the scan adds the note itself.
+  assert.ok(
+    bob.state.notes.some((n) => n.cm === paid.commitment.toLowerCase()),
+    "Bob's memo scan finds the payment",
+  );
+  await bob.importPayment(paid.file);
+  assert.ok(
+    !commitsInline(transfer.receipts[0]),
+    "Alice's notes are committed",
+  );
+  // Commit over the payment, so the claim is measured without the commit.
+  await commitRoot();
+  const claimQuote = await relay("transfer", ETH);
+  await bob.claim(undefined, paid.commitment, claimQuote);
+  const claim = await relayed(quotes.at(-1)!);
+  assert.ok(!commitsInline(claim.receipts[0]));
+  assert.equal(await shares(bob, ETH), pay - BigInt(claimQuote.fee!.shares));
+
+  say(
+    "3b. Bob withdraws his fresh note at once: its transaction commits the root inline",
+  );
+  const bobTo = "0x00000000000000000000000000000000000b0b02";
+  const bobBefore = await rpc.getBalance(bobTo);
+  await bob.withdraw(
+    undefined,
+    ETH,
+    (await shares(bob, ETH)) / 2n,
+    bobTo,
+    1n,
+    await relay("withdraw", ETH),
+  );
+  const freshQuote = quotes.at(-1)!;
+  assert.equal(freshQuote.newRoot, true, "the wallet asked the commit's quote");
+  const bobOut = await relayed(freshQuote);
+  assert.ok(
+    commitsInline(bobOut.receipts[0]),
+    "the withdrawal commits its root",
+  );
+  // One public fee, which priced the commit.
+  const payout = bobOut.receipts[0].logs
+    .map((log) => SEAL_POOL.parseLog(log))
+    .find((p) => p?.name === "Payout")!;
+  assert.equal(payout.args.fee, BigInt(freshQuote.fee));
+  assert.ok((await rpc.getBalance(bobTo)) > bobBefore);
+
+  say("4. a relayed withdrawal of two notes to an address");
+  const recipient = "0x00000000000000000000000000000000000B0b01";
+  const before = await rpc.getBalance(recipient);
+  const out = (noteShares * 6n) / 5n;
+  await alice.withdraw(
+    undefined,
+    ETH,
+    out,
+    recipient,
+    1n,
+    await relay("withdraw", ETH),
+  );
+  const withdraw = await relayed(quotes.at(-1)!);
+  const received = (await rpc.getBalance(recipient)) - before;
+  assert.ok(received > 0n, "the withdrawal arrives");
+  console.log(`   ${received} wei arrived`);
+  assert.ok(
+    !commitsInline(withdraw.receipts[0]),
+    "Alice's notes are committed",
+  );
+
+  say("5. a relayed consolidation of eight notes");
+  const held = (await alice.balances()).find((b) => b.position.id === ETH)!;
+  assert.ok(held.notes > CLAIM_BATCH, `${held.notes} notes`);
+  // Commit over the withdrawal's change, so the merge is measured without the commit.
+  await commitRoot();
+  const merge = await alice.consolidate(
+    undefined,
+    ETH,
+    await relay("consolidate", ETH),
+  );
+  assert.equal(merge.notes, CLAIM_BATCH);
+  const consolidation = await relayed(quotes.at(-1)!);
+  assert.equal(consolidation.receipts.length, 2, "the payment, then the merge");
+  assert.ok(
+    !commitsInline(consolidation.receipts[0]),
+    "the merge's notes are committed",
+  );
+  assert.equal(
+    SEAL_POOL.parseTransaction({
+      data: (await rpc.getTransaction(consolidation.receipts[1].hash))!.data,
+    })!.name,
+    "consolidate",
+  );
+  assert.equal(
+    await shares(alice, ETH),
+    held.shares - BigInt(quotes.at(-1)!.fee),
+  );
+
+  say("6. the memo store holds every relayed action's memo");
+  const actions = [transfer, claim, withdraw, consolidation].flatMap((r) =>
+    r.receipts.flatMap(memoHashes),
+  );
+  // The relayer stores memos off its queue once each transaction is mined.
+  for (const hash of actions) {
+    const memo = await until(`memo ${hash}`, async () => {
+      const response = await fetch(new URL(`memos/${hash}`, base));
+      if (response.status === 404) return undefined;
+      assert.equal(response.status, 200, hash);
+      return response.arrayBuffer();
+    });
+    assert.equal(memo.byteLength, MEMO_BYTES);
+  }
+  // The feed lists only memos a finalized event backs: finality on Anvil trails the head by 64
+  // blocks.
+  await rpc.send("anvil_mine", ["0x50"]);
+  const feed = await until("the memo feed", async () => {
+    const body = await get("memos/feed?after=0&limit=100");
+    const listed = new Set(
+      body.entries.map((e: { memoHash: string }) => e.memoHash.toLowerCase()),
+    );
+    return actions.every((h) => listed.has(h)) ? body : undefined;
+  });
+  console.log(`   ${actions.length} memos, ${feed.entries.length} in the feed`);
+
+  say(
+    "7. a second client rebuilds Alice from her words and the relayer's history",
+  );
+  const expected = (await alice.balances()).map((b) => [
+    b.position.id,
+    b.shares,
+  ]);
+  const head = await rpc.getBlockNumber();
+  const poolLogs = await rpc.getLogs({
+    address: pool,
+    fromBlock: deploymentBlock,
+    toBlock: head,
+  });
+  const history = await until("the relayer's history", async () => {
+    const logs: any[] = [];
+    let after = 0;
+    let page: any;
+    do {
+      page = await get(`history/logs?after=${after}&limit=1000`);
+      logs.push(...page.logs);
+      after = page.next ?? after;
+    } while (page.next && page.logs.length);
+    return logs.length === poolLogs.length ? { page, logs } : undefined;
+  });
+  const snapshot = {
+    chainId: Number(config.chainId),
+    pool: pool.toLowerCase(),
+    from: deploymentBlock,
+    through: history.page.through,
+    hash: history.page.hash,
+    logs: history.logs
+      .map((log) =>
+        decodePoolLog({
+          address: pool,
+          topics: log.topics,
+          data: log.data,
+          blockNumber: log.block,
+          blockHash: log.blockHash,
+          index: log.index,
+          transactionHash: log.transactionHash,
+          transactionIndex: log.transactionIndex,
+          removed: false,
+        } as unknown as Log),
+      )
+      .filter((event) => event !== undefined),
+  };
+  const store = memoryHistoryStore();
+  await store.replace(snapshot);
+  // The second client's RPC: every log it asks for is counted, and none may be the pool's.
+  let poolLogsFromRpc = 0;
+  const provider = new Proxy(rpc, {
+    get(target, key) {
+      if (key === "getLogs")
+        return async (filter: any) => {
+          const logs = await target.getLogs(filter);
+          poolLogsFromRpc += logs.length;
+          return logs;
+        };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const recovered = wallet("alice-recovered", ALICE, {
+    provider,
+    historyStore: store,
+  });
+  await recovered.sync();
+  assert.deepEqual(
+    (await recovered.balances()).map((b) => [b.position.id, b.shares]),
+    expected,
+  );
+  assert.equal(poolLogsFromRpc, 0, "every pool log came from the relayer");
+  console.log(
+    `   ${history.logs.length} logs through block ${history.page.through}; balances match`,
+  );
+
+  say(
+    "8. batch slots: queued until their fees pay for a batch, then settled together",
+  );
+  // The direct flows above are priced as on Ethereum (`profitable`). The batch section restarts
+  // the relayer in `test-subsidy` (still signing) with an ETH `testFee` sized so that the planned
+  // slots, and no fewer, pay for the batch at the fork's price; a one-wei base fee holds that
+  // price at the tip while the slots wait.
+  await rpc.send("anvil_setNextBlockBaseFeePerGas", ["0x1"]);
+  await rpc.send("evm_mine", []);
+  const batchInfo = (await client.info()).batch;
+  assert.ok(batchInfo, "the relayer runs the batch route");
+  assert.deepEqual([...batchInfo.operations].sort(), ["transfer", "withdraw"]);
+  // A batch quote discloses its price, its claim share and its slot's share of a full batch.
+  const probe = (await client.quote("transfer", ETH, { route: "batch" }))
+    .networkCost as any;
+  const price = BigInt(probe.gasPriceWei);
+  const claimWei = BigInt(probe.claimWei);
+  const marginBps = BigInt(probe.serviceMarkupBps);
+  // `cost(n)` (intent-service-rs batch::pricing): the four transactions for n slots and one
+  // root-commit allowance at the price, plus each fee note's claim share, with the margin.
+  const FIXED = 15_960_000n;
+  const PER_SLOT = 279_208n;
+  const commitAllowance = BigInt(probe.gas) * 16n - FIXED - 16n * PER_SLOT;
+  const needed = (slots: bigint, notes: bigint) =>
+    (((FIXED + PER_SLOT * slots + commitAllowance) * price + notes * claimWei) *
+      (10_000n + marginBps)) /
+    10_000n;
+  // The batch: a withdrawal (public fee), a claim and a payment (fee notes). Any two of them
+  // fall short of a batch, all three pay for it: the fee sits between the two, in ratio.
+  const PLANNED = 3;
+  const low = needed(3n, 2n) / 3n;
+  const high = needed(2n, 1n) / 2n;
+  assert.ok(low < high, "a fee exists that three slots pay and two do not");
+  const testFee = BigInt(Math.floor(Math.sqrt(Number(low) * Number(high))));
+  console.log(
+    `   price ${price} wei/gas, claim share ${claimWei} wei: slot fee ${testFee} wei (three slots need ${low} each, two ${high})`,
+  );
+  const runtimePath = join(directory, "service/config.json");
+  const runtime = JSON.parse(await readFile(runtimePath, "utf8"));
+  runtime.mode = "test-subsidy";
+  runtime.assets[ZeroAddress].testFee = testFee.toString();
+  runtime.overrides.maxTransactionWei = parseEther("1").toString();
+  runtime.batch = {
+    ...runtime.batch,
+    threads: 4,
+    aggregateTimeoutSeconds: 1800,
+  };
+  await writeFile(runtimePath, JSON.stringify(runtime, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  await env.service.restart();
+  assert.ok(
+    (await client.info()).batch,
+    "the batch route runs after the restart",
+  );
+
+  /** A batch relay for one action; its requote keeps the route. */
+  const batchRelay = async (
+    operation: RelayOperation,
+    position: string,
+    { newRoot = false }: { newRoot?: boolean } = {},
+  ): Promise<PositionActionRelay> => {
+    const quote = await client.quote(operation, position, {
+      newRoot,
+      route: "batch",
+    });
+    // A fee note is the fee's shares, one more for rounding; a public fee is the fee itself.
+    assert.ok(
+      BigInt(quote.fee) - testFee <= (quote.feeNote ? 1n : 0n) &&
+        BigInt(quote.fee) >= testFee,
+      `batch fee ${quote.fee}`,
+    );
+    quotes.push(quote);
+    return {
+      ...client.relay(quote),
+      requote: (newRoot) => batchRelay(operation, position, { newRoot }),
+      next: (op, at, next) => relay(op, at, next),
+    };
+  };
+  // Fresh notes for the slots, a payment for Bob to claim, and a root over them.
+  for (let i = 0; i < 4; i++) await deposit(parseEther("2"));
+  const toClaim = await alice.transfer(
+    undefined,
+    ETH,
+    parseEther("1.5"),
+    bob.paymentAddress(),
+    await relay("transfer", ETH),
+  );
+  await relayed(quotes.at(-1)!);
+  await bob.sync();
+  await bob.importPayment(toClaim.file);
+  await commitRoot();
+
+  // A slot Alice then sends directly: the direct transaction spends its notes first, so the
+  // relayer skips the queued slot, and never charges it.
+  const dropped = await alice.transfer(
+    undefined,
+    ETH,
+    parseEther("0.5"),
+    bob.paymentAddress(),
+    await batchRelay("transfer", ETH),
+  );
+  assert.ok(dropped.batch && !dropped.transactionHash, "the slot is queued");
+  assert.equal(dropped.batch.status?.state, "queued");
+  await alice.sendNow(dropped.batch.inFlightId, await relay("transfer", ETH));
+  await relayed(quotes.at(-1)!);
+  const skipped = await alice.followBatch(dropped.batch.inFlightId, client, {
+    pollMilliseconds: 1000,
+  });
+  assert.equal(skipped.state, "skipped");
+  assert.equal(skipped.reason, "spent");
+  assert.equal(skipped.transactionHash, undefined);
+  console.log(
+    "   the slot sent directly instead: skipped (spent), never charged",
+  );
+  await commitRoot();
+
+  // The batch. Everything the executor spends or earns from here on is the batch's.
+  const weth = new Contract(
+    MAINNET.weth,
+    ["function balanceOf(address) view returns (uint256)"],
+    rpc,
+  );
+  const executorEth = await rpc.getBalance(executor);
+  const executorWeth: bigint = await weth.balanceOf(executor);
+  const firstBlock = await rpc.getBlockNumber();
+  const aliceBefore = await shares(alice, ETH);
+  const bobBefore2 = await shares(bob, ETH);
+  const batchTo = "0x00000000000000000000000000000000000b0b03";
+  const batchToBefore = await rpc.getBalance(batchTo);
+  interface Slot {
+    name: string;
+    wallet: PositionWallet;
+    proveMs: number;
+    fee: bigint;
+    queuedAt: number;
+    inFlightId: string;
+    quoteId: string;
+    seen: Record<string, number>;
+  }
+  const slots: Slot[] = [];
+  const queue = async (
+    name: string,
+    w: PositionWallet,
+    send: (relay: PositionActionRelay) => Promise<{
+      batch?: {
+        inFlightId: string;
+        quoteId?: string;
+        status?: { state: string };
+      };
+    }>,
+    operation: RelayOperation,
+  ) => {
+    const sent = await send(await batchRelay(operation, ETH));
+    assert.ok(sent.batch?.quoteId, `${name} is queued`);
+    assert.equal(sent.batch.status?.state, "queued");
+    slots.push({
+      name,
+      wallet: w,
+      proveMs: lastProofMs,
+      fee: BigInt(quotes.at(-1)!.fee),
+      queuedAt: Date.now(),
+      inFlightId: sent.batch.inFlightId,
+      quoteId: sent.batch.quoteId,
+      seen: {},
+    });
+    console.log(`   ${name} queued`);
+  };
+  const withdrawn = parseEther("0.7");
+  const batchPay = parseEther("0.8");
+  await queue(
+    "withdraw",
+    alice,
+    (r) => alice.withdraw(undefined, ETH, withdrawn, batchTo, 1n, r),
+    "withdraw",
+  );
+  await queue(
+    "claim",
+    bob,
+    (r) => bob.claim(undefined, toClaim.commitment, r),
+    "transfer",
+  );
+  // Two slots do not pay for a batch: they wait through blocks the engine runs on.
+  const waitFrom = await rpc.getBlockNumber();
+  await until("two more blocks", async () =>
+    (await rpc.getBlockNumber()) >= waitFrom + 2 ? true : undefined,
+  );
+  for (const slot of slots)
+    assert.equal(
+      (await client.status(slot.quoteId)).state,
+      "queued",
+      slot.name,
+    );
+  console.log("   two slots wait: their fees do not pay for a batch");
+  let paidInBatch: Awaited<ReturnType<PositionWallet["transfer"]>> | undefined;
+  await queue(
+    "transfer",
+    alice,
+    async (r) =>
+      (paidInBatch = await alice.transfer(
+        undefined,
+        ETH,
+        batchPay,
+        bob.paymentAddress(),
+        r,
+      )),
+    "transfer",
+  );
+  // The relayer's states of every slot at once; then each wallet takes its settled slots in, one
+  // at a time (a wallet runs one operation at a time).
+  const finals = await Promise.all(
+    slots.map((slot) =>
+      client.followBatch(slot.quoteId, {
+        pollMilliseconds: 1000,
+        onStatus: (status) => {
+          slot.seen[status.state] ??= Date.now();
+          console.log(
+            `   ${slot.name}: ${status.state}${status.reason ? ` (${status.reason})` : ""}`,
+          );
+        },
+      }),
+    ),
+  );
+  for (const slot of slots)
+    assert.equal(
+      (await slot.wallet.followBatch(slot.inFlightId, client)).state,
+      "settled",
+      slot.name,
+    );
+  for (const [i, status] of finals.entries())
+    assert.equal(
+      status.state,
+      "settled",
+      `${slots[i].name}: ${JSON.stringify(status)}`,
+    );
+  const settleHash = finals[0].transactionHash!;
+  assert.ok(
+    finals.every((s) => s.transactionHash === settleHash),
+    "one settlement",
+  );
+
+  // The four transactions: both halves of the root proof's inputs, its certification, and the
+  // settlement, each from the executor to BatchSettlement.
+  const settlement = getAddress(seal.contracts.batchSettlement);
+  const BATCH = new Interface([
+    "function authenticateCompact(bool fri, bytes packet)",
+    "function certify(bytes proof, bytes32 digest)",
+    "function settle(address pool, bytes proof, bytes packed, (address recipient, address relayer, uint256 fee, bytes32 memoHash, bytes32 hint, uint256 expiry)[] slots)",
+    "event BatchSubmitted(bytes32 indexed digest, uint256 settled, uint256 skipped)",
+  ]);
+  const settleReceipt = (await rpc.getTransactionReceipt(settleHash))!;
+  const sent: TransactionReceipt[] = [];
+  for (let n = firstBlock + 1; n <= settleReceipt.blockNumber; n++) {
+    const block = (await rpc.getBlock(n, true))!;
+    for (const tx of block.prefetchedTransactions)
+      if (getAddress(tx.from) === executor)
+        sent.push((await rpc.getTransactionReceipt(tx.hash))!);
+  }
+  const methods = await Promise.all(
+    sent.map(async (r) => {
+      assert.equal(
+        getAddress(r.to!),
+        settlement,
+        "only the batch's transactions",
+      );
+      assert.equal(r.status, 1);
+      const call = BATCH.parseTransaction({
+        data: (await rpc.getTransaction(r.hash))!.data,
+      })!;
+      return call.name === "authenticateCompact"
+        ? `authenticateCompact(${call.args.fri ? "fri" : "inputs"})`
+        : call.name;
+    }),
+  );
+  assert.deepEqual(methods, [
+    "authenticateCompact(inputs)",
+    "authenticateCompact(fri)",
+    "certify",
+    "settle",
+  ]);
+  const submitted = settleReceipt.logs
+    .filter((log) => getAddress(log.address) === getAddress(pool))
+    .map((log) => BATCH.parseLog(log))
+    .find((p) => p?.name === "BatchSubmitted")!;
+  assert.equal(submitted.args.settled, BigInt(PLANNED));
+  assert.equal(submitted.args.skipped, 0n);
+
+  // Balances and notes.
+  const fee = (name: string) => slots.find((slot) => slot.name === name)!.fee;
+  const batchPayout = settleReceipt.logs
+    .map((log) => SEAL_POOL.parseLog(log))
+    .find((p) => p?.name === "Payout")!;
+  assert.equal(getAddress(batchPayout.args.recipient), getAddress(batchTo));
+  assert.equal(getAddress(batchPayout.args.relayer), executor);
+  assert.equal(batchPayout.args.fee, fee("withdraw"));
+  const batchReceived = (await rpc.getBalance(batchTo)) - batchToBefore;
+  assert.equal(
+    batchReceived,
+    batchPayout.args.assets - fee("withdraw"),
+    "the withdrawal arrives, less its fee",
+  );
+  assert.equal(
+    aliceBefore - (await shares(alice, ETH)),
+    withdrawn + batchPay + fee("transfer"),
+  );
+  assert.equal(
+    (await shares(bob, ETH)) - bobBefore2,
+    parseEther("1.5") - fee("claim"),
+  );
+  await until("the batch payment's memo", async () => {
+    await bob.sync();
+    return (await bob.payments()).some(
+      (p) =>
+        p.commitment === paidInBatch!.commitment.toLowerCase() &&
+        p.status === "claimable",
+    )
+      ? true
+      : undefined;
+  });
+  console.log(
+    `   ${batchReceived} wei arrived; Bob's claim and his new payment are his`,
+  );
+
+  // The relayer's result over the batch: its ETH (gas spent, the withdrawal's fee earned) and
+  // the fee notes it now holds, less the claim share each costs to spend.
+  const executorEthChange = (await rpc.getBalance(executor)) - executorEth;
+  const executorWethChange =
+    ((await weth.balanceOf(executor)) as bigint) - executorWeth;
+  const feeNotes = 2n;
+  const relayerResult =
+    executorEthChange +
+    executorWethChange +
+    fee("claim") +
+    fee("transfer") -
+    feeNotes * claimWei;
+  const batchGas = sent.map((r) => Number(r.gasUsed));
+  const batchGasTotal = batchGas.reduce((a, b) => a + b, 0);
+  console.log("\nBatch of 3 slots:");
+  for (const [i, receipt] of sent.entries())
+    console.log(
+      `  ${methods[i].padEnd(28)} ${batchGas[i].toLocaleString().padStart(11)} gas  ${(((await rpc.getTransaction(receipt.hash))!.data.length - 2) / 2).toLocaleString().padStart(8)} bytes`,
+    );
+  console.log(
+    `  ${"total".padEnd(28)} ${batchGasTotal.toLocaleString().padStart(11)} gas, ${Math.ceil(batchGasTotal / PLANNED).toLocaleString()} per slot`,
+  );
+  for (const slot of slots)
+    console.log(
+      `  ${slot.name.padEnd(9)} proved in ${(slot.proveMs / 1000).toFixed(1)} s; queued → aggregating ${(((slot.seen.aggregating ?? NaN) - slot.queuedAt) / 1000).toFixed(0)} s, → settled ${((slot.seen.settled - slot.queuedAt) / 1000).toFixed(0)} s`,
+    );
+  console.log(
+    `  relayer: ETH ${executorEthChange}, WETH ${executorWethChange}, fee notes ${fee("claim")} + ${fee("transfer")} shares less ${feeNotes} claim shares: ${relayerResult} wei`,
+  );
+  assert.ok(relayerResult >= 0n, "the batch pays the relayer for its gas");
+  // Gas of each receipt.
+  const gas = (r: TransactionReceipt) => Number(r.gasUsed);
+  const bytes = async (r: TransactionReceipt) =>
+    ((await rpc.getTransaction(r.hash))!.data.length - 2) / 2;
+  const rows = [
+    {
+      id: "deposit-idle",
+      label: "Deposit ETH into its idle position",
+      method: "SealPool.deposit",
+      action: "deposit",
+      notes: 0,
+      relayed: false,
+      receipt: (await rpc.getTransactionReceipt(deposits.at(-1)!))!,
+    },
+    {
+      id: "commit-root",
+      label: "Commit the root over new notes (inline in a spend's transaction)",
+      method: "SealPool.commitRoot",
+      action: "commitRoot",
+      notes: 0,
+      relayed: true,
+      receipt: rootCommit,
+    },
+    {
+      id: "transfer-1-relayed",
+      label: "Claim a payment through the relayer (one note, fee note)",
+      method: "SealPool.transact",
+      action: "transfer",
+      operation: "transfer",
+      notes: 1,
+      relayed: true,
+      receipt: claim.receipts[0],
+    },
+    {
+      id: "transfer-2-relayed",
+      label: "Pay through the relayer (two notes, fee note)",
+      method: "SealPool.transact",
+      action: "transfer",
+      operation: "transfer",
+      notes: 2,
+      relayed: true,
+      receipt: transfer.receipts[0],
+    },
+    {
+      id: "withdraw-2-relayed",
+      label: "Withdraw through the relayer (two notes, public fee)",
+      method: "SealPool.transact",
+      action: "withdraw",
+      operation: "withdraw",
+      notes: 2,
+      relayed: true,
+      receipt: withdraw.receipts[0],
+    },
+    {
+      id: `consolidate-${CLAIM_BATCH}`,
+      label: `Merge ${CLAIM_BATCH} notes into one`,
+      method: "SealPool.consolidate",
+      action: "consolidate",
+      notes: CLAIM_BATCH,
+      relayed: true,
+      receipt: consolidation.receipts[1],
+    },
+  ];
+  const measurements: any[] = [];
+  for (const { receipt, ...row } of rows)
+    measurements.push({
+      ...row,
+      gas: gas(receipt),
+      calldataBytes: await bytes(receipt),
+    });
+  // A relayed consolidation is its fee payment and the consolidation: what its quote pays for.
+  measurements.push({
+    id: "consolidate-relayed",
+    label:
+      "Merge notes through the relayer: its fee transact, then the consolidation",
+    method: "SealPool.transact + SealPool.consolidate",
+    action: "consolidate",
+    operation: "consolidate",
+    notes: 2,
+    relayed: true,
+    gas: consolidation.receipts.map(gas).reduce((a, b) => a + b, 0),
+    calldataBytes:
+      (await bytes(consolidation.receipts[0])) +
+      (await bytes(consolidation.receipts[1])),
+  });
+  // The batch: its four transactions as one cohort, which no single operation's budget prices.
+  const batchBytes = await Promise.all(sent.map(bytes));
+  measurements.push({
+    id: `batch-${PLANNED}`,
+    label: `Settle ${PLANNED} batch slots through the relayer: the root proof's inputs and FRI, its certification, the settlement`,
+    method:
+      "BatchSettlement.authenticateCompact ×2 + BatchSettlement.certify + BatchSettlement.settle",
+    action: "batch",
+    notes: 0,
+    relayed: true,
+    slots: PLANNED,
+    gas: batchGasTotal,
+    gasPerSlot: Math.ceil(batchGasTotal / PLANNED),
+    calldataBytes: batchBytes.reduce((a, b) => a + b, 0),
+    transactions: methods.map((method, i) => ({
+      method,
+      gas: batchGas[i],
+      calldataBytes: batchBytes[i],
+    })),
+  });
+  console.log("\nGas (receipts):");
+  for (const m of measurements)
+    console.log(
+      `  ${m.id.padEnd(22)} ${m.gas.toLocaleString().padStart(11)}  ${m.calldataBytes.toLocaleString().padStart(8)} bytes`,
+    );
+  // The relayer's budgets cover each operation with a quarter's headroom.
+  const budgets = env.service.runtime.actionGas;
+  for (const m of measurements)
+    if (m.operation)
+      assert.ok(
+        budgets[m.operation] >= Math.ceil(m.gas * 1.25),
+        `${m.id} fits its budget with headroom`,
+      );
+
+  if (writeGas) {
+    const files = await measuredGasSourceFiles(root);
+    const version = async (tool: string) =>
+      (await exec(tool, ["--version"])).stdout.match(
+        /\d+\.\d+\.\d+[^\s]*/,
+      )?.[0];
+    const report = {
+      version: 1,
+      notice:
+        "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool: ETH in its idle position. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
+      measuredAt: new Date().toISOString(),
+      chain: {
+        kind: "anvil",
+        chainId: Number(config.chainId),
+        hardfork: JSON.parse(
+          await readFile(
+            "seal-pool/packages/contracts/deployments/profiles/ethereum.json",
+            "utf8",
+          ),
+        ).deployment.hardfork,
+        fork: {
+          chainId: 1,
+          block: env.stack.forkBlock,
+          hash: env.stack.forkHash,
+        },
+        aavePool: MAINNET.aavePool,
+        pool,
+        positions: seal.config.positions.map((p: any) => ({
+          id: p.id,
+          token: p.token,
+          symbol: p.symbol,
+          decimals: p.decimals,
+          mode: p.mode,
+        })),
+        forge: await version("forge"),
+        anvil: await version("anvil"),
+      },
+      claimBatch: CLAIM_BATCH,
+      sources: {
+        digest: measuredGasDigest(files),
+        files,
+      },
+      measurements,
+    };
+    await writeFile(
+      "config/measured-gas.json",
+      JSON.stringify(report, null, 2) + "\n",
+    );
+    console.log("\nWrote config/measured-gas.json");
+  }
+  console.log("\nThe relayer on the hash-based pool: every flow passed.");
+} finally {
+  await env.stop();
+}
+process.exit(0);

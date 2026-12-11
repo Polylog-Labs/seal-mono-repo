@@ -1,0 +1,60 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/relay/status/{id}"
+  },
+  "status": 200,
+  "body": {
+    "state": "broadcast",
+    "executionState": "confirmed",
+    "progress": {
+      "stage": "confirmed",
+      "revision": 8,
+      "updatedAt": 1800000000,
+      "attempt": 1,
+      "history": [
+        {
+          "stage": "received",
+          "at": 1800000000,
+          "revision": 1
+        },
+        {
+          "stage": "processing",
+          "at": 1800000000,
+          "revision": 2
+        },
+        {
+          "stage": "picked_up",
+          "at": 1800000000,
+          "revision": 3
+        },
+        {
+          "stage": "simulating",
+          "at": 1800000000,
+          "revision": 4
+        },
+        {
+          "stage": "executing",
+          "at": 1800000000,
+          "revision": 5
+        },
+        {
+          "stage": "signed",
+          "at": 1800000000,
+          "revision": 6
+        },
+        {
+          "stage": "broadcast",
+          "at": 1800000000,
+          "revision": 7
+        },
+        {
+          "stage": "confirmed",
+          "at": 1800000000,
+          "revision": 8
+        }
+      ]
+    },
+    "transactionHash": "0x6981dc5f393e97b08f83e019804d7d7365da98ff5fcf0038921e556d5eea5ade"
+  }
+}

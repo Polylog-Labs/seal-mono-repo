@@ -1,0 +1,38 @@
+.request-dialog h2 {
+  padding-right: 32px;
+}
+.request-dialog .modal-subtitle {
+  margin-bottom: 24px;
+}
+.request-dialog-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.request-dialog-form .token-selector,
+.request-dialog-form .request-recipient,
+.request-dialog-form .request-ready,
+.request-dialog-form .request-link-result textarea,
+.request-dialog-form .request-link-result .text-button,
+.request-dialog-form .full-width {
+  margin: 0;
+}
+.request-dialog-form .form-label {
+  margin: 0 0 8px;
+}
+.request-dialog-form .token-selector button {
+  min-height: 48px;
+}
+.request-dialog-form .request-recipient {
+  align-items: flex-start;
+}
+.request-dialog-form .request-recipient > svg {
+  margin-top: 2px;
+}
+.request-dialog-form .request-link-result {
+  display: grid;
+  gap: 16px;
+}
+.request-dialog-form .request-link-result .text-button {
+  justify-self: center;
+}

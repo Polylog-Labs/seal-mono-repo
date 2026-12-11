@@ -1,0 +1,51 @@
+node_modules
+/package-lock.json
+**/target/
+**/.lake/
+.local/
+**/dist/
+**/test-results/
+**/playwright-report/
+apps/web/public/proofs/
+apps/web/public/local-config.json
+apps/web/public/account-state-config.json
+apps/web/public/sepolia-sandbox-config.json
+apps/web/public/proof-manifest.json
+apps/web/public/benchmark-config.json
+apps/web/public/proof-bundles/
+**/.env.local
+.DS_Store
+**/.env
+**/.env.*
+!**/.env.example
+.vercel/
+*.log
+apps/web/test-results-preview/
+apps/web/test-results-security/
+apps/web/test-results-stark-prover/
+apps/web/dist-stark-prover/
+# Foundry invariant failure corpus when commands run from the repository root.
+/cache/
+
+# Current mock testnet outputs must be selected explicitly, never committed.
+apps/web/public/testnet-config.json
+.local/testnet-v1/
+
+**/dist-e2e/
+
+/apps/web/public/local-scenarios-*.json
+
+# Machine-local intent service launcher settings.
+/intent-service-rs/.runtime.mk
+
+# Generated from apps/web/workers by npm install, dev, build, and test.
+/apps/web/public/prover.js
+/apps/web/public/proof-integrity.js
+
+# The hash-based prover, copied from releases/prover/seal-wasm, and its generated worker.
+/apps/web/public/prover/
+
+# Default encrypted CLI wallet and SQLite lock files.
+seal-wallet.sqlite3*
+
+__pycache__/

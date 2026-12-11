@@ -1,0 +1,198 @@
+/**
+ * Folder auto-save (desktop Chrome and Edge): the person picks a folder once
+ * and the app rewrites the account file there after each change, keeping the
+ * copy before it. The file opens with the recovery words. The folder handle stays in this
+ * browser; the file is the same one "Save backup" downloads.
+ */
+const DATABASE = "seal-account-backup-v1";
+const STORE = "folders";
+
+export type FolderPermission = "granted" | "prompt" | "denied";
+interface PermissionDescriptor {
+  mode: "readwrite";
+}
+interface WritableFile {
+  write(data: string): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
+}
+export interface BackupFileHandle {
+  getFile(): Promise<{ text(): Promise<string> }>;
+  createWritable(): Promise<WritableFile>;
+}
+export interface BackupFolderHandle {
+  readonly kind: "directory";
+  readonly name: string;
+  getFileHandle(
+    name: string,
+    options?: { create?: boolean },
+  ): Promise<BackupFileHandle>;
+  queryPermission?(descriptor: PermissionDescriptor): Promise<PermissionState>;
+  requestPermission?(
+    descriptor: PermissionDescriptor,
+  ): Promise<PermissionState>;
+}
+interface FolderRecord {
+  handle: BackupFolderHandle;
+  name: string;
+  chosenAt: number;
+}
+type Picker = (options: {
+  id: string;
+  mode: "readwrite";
+  startIn?: string;
+}) => Promise<BackupFolderHandle>;
+
+const picker = () =>
+  (globalThis as { showDirectoryPicker?: Picker }).showDirectoryPicker;
+
+/** Only browsers with the File System Access API, in a top-level secure page. */
+export function folderBackupSupported() {
+  try {
+    return (
+      typeof picker() === "function" &&
+      globalThis.isSecureContext === true &&
+      window.top === window.self
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const folderFileName = (id: string) =>
+  `seal-account-${id.slice(2, 8).toLowerCase()}.json`;
+export const previousFileName = (id: string) =>
+  `seal-account-${id.slice(2, 8).toLowerCase()}.previous.json`;
+
+function open(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Browser storage is busy."));
+  });
+}
+async function run<T>(
+  mode: IDBTransactionMode,
+  action: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await open();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const request = action(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () =>
+        reject(tx.error ?? new Error("Browser storage failed."));
+    });
+  } finally {
+    db.close();
+  }
+}
+const key = (id: string) => id.toLowerCase();
+
+export async function backupFolder(id: string): Promise<FolderRecord | null> {
+  try {
+    const record = await run<FolderRecord | undefined>("readonly", (store) =>
+      store.get(key(id)),
+    );
+    return record?.handle ? record : null;
+  } catch {
+    return null;
+  }
+}
+export async function rememberBackupFolder(
+  id: string,
+  handle: BackupFolderHandle,
+) {
+  const record: FolderRecord = {
+    handle,
+    name: handle.name,
+    chosenAt: Date.now(),
+  };
+  await run("readwrite", (store) => store.put(record, key(id)));
+  return record;
+}
+export async function forgetBackupFolder(id: string) {
+  await run("readwrite", (store) => store.delete(key(id)));
+}
+
+/** Opens the folder picker. Must run from a click or key press. */
+export async function chooseBackupFolder(id: string) {
+  const show = picker();
+  if (!show) throw new Error("This browser can’t save to a folder.");
+  const handle = await show({
+    id: "seal-backup",
+    mode: "readwrite",
+    startIn: "documents",
+  });
+  return rememberBackupFolder(id, handle);
+}
+
+/**
+ * Whether the app may write there now. After a reload some browsers ask
+ * again; `request` (from a click) shows that prompt.
+ */
+export async function folderPermission(
+  handle: BackupFolderHandle,
+  request = false,
+): Promise<FolderPermission> {
+  const descriptor: PermissionDescriptor = { mode: "readwrite" };
+  try {
+    const state = request
+      ? await handle.requestPermission?.(descriptor)
+      : await handle.queryPermission?.(descriptor);
+    return state === "granted" || state === undefined
+      ? "granted"
+      : state === "prompt"
+        ? "prompt"
+        : "denied";
+  } catch {
+    return request ? "denied" : "prompt";
+  }
+}
+
+async function writeFile(handle: BackupFileHandle, text: string) {
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(text);
+    await writable.close();
+  } catch (error) {
+    await writable.abort?.().catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Rewrites the account file, first moving the current one to `.previous`.
+ * Each write lands whole (the browser swaps the file on close), so a failure
+ * leaves the last good copy in place.
+ */
+export async function writeFolderBackup(
+  handle: BackupFolderHandle,
+  id: string,
+  text: string,
+) {
+  let current: string | undefined;
+  try {
+    current = await (await handle.getFileHandle(folderFileName(id)))
+      .getFile()
+      .then((f) => f.text());
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "NotFoundError"))
+      throw error;
+  }
+  if (current && current !== text)
+    await writeFile(
+      await handle.getFileHandle(previousFileName(id), { create: true }),
+      current,
+    );
+  await writeFile(
+    await handle.getFileHandle(folderFileName(id), { create: true }),
+    text,
+  );
+}

@@ -1,0 +1,94 @@
+.intent-progress {
+  min-width: 0;
+}
+.intent-progress p {
+  margin: 6px 0 12px;
+}
+.intent-progress > ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+.intent-progress > ol > li {
+  position: relative;
+  border-top: 3px solid var(--border);
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.intent-progress > ol > li.is-complete {
+  border-color: var(--green);
+  color: var(--green);
+  transition:
+    border-color 180ms ease,
+    color 180ms ease;
+}
+.intent-progress > ol > li[aria-current] {
+  color: var(--blue);
+}
+.intent-progress > ol > li[aria-current]::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 40%;
+  height: 3px;
+  background: var(--blue);
+  animation: intent-stage-progress 1.6s ease-in-out infinite alternate;
+}
+@keyframes intent-stage-progress {
+  to {
+    transform: translateX(150%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .intent-progress > ol > li[aria-current]::before {
+    animation: none;
+  }
+  .intent-progress > ol > li.is-complete {
+    transition: none;
+  }
+}
+.intent-progress details,
+.intent-progress small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.intent-progress summary {
+  cursor: pointer;
+}
+/* Offered only after a retry or a problem: a quiet disclosure, closed by default. */
+.intent-progress .intent-history {
+  margin-top: 4px;
+}
+.intent-progress .intent-history summary {
+  width: fit-content;
+  list-style-position: inside;
+}
+.intent-progress .intent-history summary:hover {
+  color: var(--text);
+}
+.intent-progress details ul {
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+}
+.intent-progress details li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+}
+.intent-progress time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 400px) {
+  .intent-progress > ol {
+    gap: 5px;
+  }
+}

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import { SealPoolBase } from "./SealPoolBase.sol";
+import { SealPool } from "../../src/contracts/seal/pool/SealPool.sol";
+import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
+
+/// Aave share accounting: yield accrual, rounding, and the inflation-attack guard.
+contract SealPoolSharesTest is SealPoolBase {
+    uint256 internal id;
+
+    function setUp() public override {
+        super.setUp();
+        id = idOf(address(token), 1);
+    }
+
+    /// Raise the reserve's liquidity index and fund the yield (the borrowers' interest).
+    function accrue(uint256 bps) internal {
+        uint256 idx = aave.liquidityIndex(address(token));
+        uint256 next = idx * (10_000 + bps) / 10_000;
+        uint256 supplied = token.balanceOf(address(aave));
+        aave.setLiquidityIndex(address(token), next);
+        token.mint(address(aave), supplied * (next - idx) / idx + 1);
+    }
+
+    function test_yield_accrues_to_holders() public {
+        uint256 a = depositToken(alice, 100e18, 1);
+        accrue(1000); // +10%
+        assertApproxEqAbs(pool.previewRedeem(id, a), 110e18, 1);
+        // A later depositor buys in at the new rate: ~ the same shares for 110 tokens.
+        uint256 b = depositToken(bob, 110e18, 1);
+        assertApproxEqRel(b, a, 1e9);
+        withdraw(id, a, alice, relayer, 0);
+        assertApproxEqAbs(token.balanceOf(alice), 1e30 - 100e18 + 110e18, 2);
+        accrue(500); // +5% on bob's 110
+        withdraw(id, b, bob, relayer, 0);
+        assertApproxEqAbs(token.balanceOf(bob), 1e30 - 110e18 + 115.5e18, 3);
+        assertEq(pool.totalShares(id), 0);
+        // What is left is rounding dust, never a shortfall.
+        assertLe(aToken.balanceOf(address(pool)), 3);
+    }
+
+    /// Any interleaving of deposits, yield and withdrawals: no payout ever exceeds what the
+    /// pool holds (the mock's burn would underflow), and no depositor gets more than their
+    /// fair share.
+    function testFuzz_rounding_never_overpays(uint256 seed) public {
+        uint256[8] memory shares;
+        uint256[8] memory amounts;
+        uint256 n;
+        for (uint256 step = 0; step < 24; ++step) {
+            uint256 r = uint256(keccak256(abi.encode(seed, step)));
+            uint256 op = r % 4;
+            if (op <= 1 && n < 8) {
+                uint256 amt = 1 + (r >> 8) % 1e24;
+                if (pool.previewDeposit(address(token), 1, amt) == 0) continue;
+                amounts[n] = amt;
+                shares[n++] = depositToken(alice, amt, 1);
+            } else if (op == 2) {
+                accrue((r >> 8) % 300);
+            } else if (n > 0) {
+                uint256 k = (r >> 8) % n;
+                if (shares[k] == 0) continue;
+                uint256 held = aToken.balanceOf(address(pool));
+                uint256 quoted = pool.previewRedeem(id, shares[k]);
+                assertLe(quoted, held, "quote within holdings");
+                if (quoted == 0) {
+                    // Dust that redeems for nothing is kept, not burned (issue #8).
+                    vm.expectRevert(SealPool.AaveRedeemsZero.selector);
+                    withdraw(id, shares[k], recipient, relayer, 0);
+                    continue;
+                }
+                uint256 before = token.balanceOf(recipient);
+                withdraw(id, shares[k], recipient, relayer, 0);
+                assertEq(token.balanceOf(recipient) - before, quoted);
+                shares[k] = 0;
+            }
+        }
+        // Everyone left exits; the last one is still fully paid. Notes that redeem for nothing
+        // stay (issue #8), so only they may remain.
+        uint256 kept;
+        for (uint256 k = 0; k < n; ++k) {
+            if (shares[k] == 0) continue;
+            uint256 quoted = pool.previewRedeem(id, shares[k]);
+            assertLe(quoted, aToken.balanceOf(address(pool)));
+            if (quoted == 0) kept += shares[k];
+            else withdraw(id, shares[k], recipient, relayer, 0);
+        }
+        assertEq(pool.totalShares(id), kept);
+    }
+
+    /// The deposit rounds down: a deposit never gets shares worth more than it paid.
+    function testFuzz_deposit_rounds_down(uint96 first, uint96 second, uint16 bps) public {
+        vm.assume(first > 0 && second > 0);
+        depositToken(alice, first, 1);
+        accrue(bps % 5000);
+        if (pool.previewDeposit(address(token), 1, second) == 0) return;
+        uint256 s = depositToken(bob, second, 1);
+        assertLe(pool.previewRedeem(id, s), second);
+    }
+
+    /// Classic ERC-4626 inflation: the first depositor mints 1 wei of shares-worth, donates a
+    /// large aToken balance to the pool, and hopes the victim's deposit rounds to ~0 shares.
+    function test_inflation_attack_is_unprofitable() public {
+        address attacker = makeAddr("attacker");
+        token.mint(attacker, 1e30);
+        vm.startPrank(attacker);
+        token.approve(address(pool), type(uint256).max);
+        (, uint256 atkShares) = pool.deposit(address(token), 1, digest(1), 1, bytes32(0));
+        // Donate 100 tokens of aTokens straight to the pool.
+        token.approve(address(aave), type(uint256).max);
+        aave.supply(address(token), 100e18, attacker, 0);
+        require(aToken.transfer(address(pool), 100e18));
+        vm.stopPrank();
+
+        uint256 victim = depositToken(bob, 100e18, 1);
+        assertGt(victim, 0);
+        // The victim keeps essentially all of its deposit (here: more, half the donation).
+        assertGe(pool.previewRedeem(id, victim), 100e18 * 999_999 / 1_000_000);
+        // The attacker gets back less than it put in.
+        assertLt(pool.previewRedeem(id, atkShares), 100e18 + 1);
+    }
+
+    /// A deposit too small for the inflated rate reverts instead of minting zero shares.
+    function test_zero_shares_rejected() public {
+        depositToken(alice, 1, 1);
+        vm.startPrank(alice);
+        token.approve(address(aave), type(uint256).max);
+        aave.supply(address(token), 1e24, alice, 0);
+        require(aToken.transfer(address(pool), 1e24));
+        vm.stopPrank();
+        // rate: (1e6 + 1e6) / (1e24 + 2) per token unit
+        vm.prank(bob);
+        vm.expectRevert(SealPool.ZeroShares.selector);
+        pool.deposit(address(token), 1e17, digest(2), 1, bytes32(0));
+    }
+
+    /// Issue #8: positive shares that redeem for 0 assets revert the direct withdrawal, so the
+    /// note's nullifiers stay unspent and its shares outstanding; a positive redemption of the
+    /// same note still settles.
+    function test_aave_zero_redemption_keeps_note() public {
+        uint256 shares = depositToken(alice, 1, 1); // 1 token unit: ~10^6 shares
+        assertGt(shares, 1);
+        assertEq(pool.previewRedeem(id, 1), 0);
+        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
+        TransactPV.Statement memory st = stmt(id, 1);
+        uint256[76] memory pv = pvOf(st, c);
+        vm.expectRevert(SealPool.AaveRedeemsZero.selector);
+        send(pv, c);
+        assertFalse(pool.nullifierSpent(st.nf[0]));
+        assertFalse(pool.nullifierSpent(st.nf[1]));
+        assertEq(pool.totalShares(id), shares);
+        // The same note (same nullifiers) spends for a positive amount.
+        st.publicOut = shares;
+        send(pvOf(st, c), c);
+        assertTrue(pool.nullifierSpent(st.nf[0]));
+        assertEq(pool.totalShares(id), 0);
+        assertEq(token.balanceOf(recipient), 1);
+    }
+}

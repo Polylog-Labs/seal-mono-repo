@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "proofScheme": "hash-based",
+  "notice": "Hash-based SealPool planning budgets: measured mainnet-fork receipts with headroom, not upper bounds. Final simulation determines gas; live chain prices and L2 data charges are quoted separately.",
+  "sources": {
+    "budgets": {
+      "file": "config/gas-estimates.json"
+    },
+    "measurements": {
+      "file": "config/measured-gas.json",
+      "sourceDigest": "218d49aa17bc013832218fd832703dce2c811e990fc4d984897a7ebbb93e8bcc"
+    }
+  },
+  "entries": [
+    {
+      "id": "1:approval:*:*",
+      "chainId": 1,
+      "action": "approval",
+      "gas": 70000,
+      "bytes": 256,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 136
+      },
+      "label": "approval",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:deposit:*:*",
+      "chainId": 1,
+      "action": "deposit",
+      "gas": 400000,
+      "bytes": 512,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 164
+      },
+      "label": "deposit",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:transfer:*:*",
+      "chainId": 1,
+      "action": "transfer",
+      "gas": 5600000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 81796
+      },
+      "label": "transfer",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:claim:*:*",
+      "chainId": 1,
+      "action": "claim",
+      "gas": 5400000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 82180
+      },
+      "label": "claim",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:withdraw:*:*",
+      "chainId": 1,
+      "action": "withdraw",
+      "gas": 5500000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 80452
+      },
+      "label": "withdraw",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:consolidate:*:*",
+      "chainId": 1,
+      "action": "consolidate",
+      "gas": 11000000,
+      "bytes": 196608,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 167624
+      },
+      "label": "consolidate",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:approval:*:*",
+      "chainId": 8453,
+      "action": "approval",
+      "gas": 70000,
+      "bytes": 256,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 136
+      },
+      "label": "approval",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:deposit:*:*",
+      "chainId": 8453,
+      "action": "deposit",
+      "gas": 400000,
+      "bytes": 512,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 164
+      },
+      "label": "deposit",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:transfer:*:*",
+      "chainId": 8453,
+      "action": "transfer",
+      "gas": 5600000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 81796
+      },
+      "label": "transfer",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:claim:*:*",
+      "chainId": 8453,
+      "action": "claim",
+      "gas": 5400000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 82180
+      },
+      "label": "claim",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:withdraw:*:*",
+      "chainId": 8453,
+      "action": "withdraw",
+      "gas": 5500000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 80452
+      },
+      "label": "withdraw",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:consolidate:*:*",
+      "chainId": 8453,
+      "action": "consolidate",
+      "gas": 11000000,
+      "bytes": 196608,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 167624
+      },
+      "label": "consolidate",
+      "source": "hash-based-planning-budgets"
+    }
+  ]
+}

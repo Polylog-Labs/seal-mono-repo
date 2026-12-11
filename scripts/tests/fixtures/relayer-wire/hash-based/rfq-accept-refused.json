@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/rfq/accept"
+  },
+  "status": 409,
+  "body": {
+    "error": "price_moved",
+    "message": "The price moved against this quote. Ask for a new one."
+  }
+}

@@ -1,0 +1,103 @@
+.rpc-settings {
+  min-width: 0;
+}
+.rpc-settings > p {
+  overflow-wrap: anywhere;
+}
+.rpc-settings > label {
+  display: block;
+  margin: 18px 0 8px;
+}
+.rpc-url-row {
+  display: flex;
+  gap: 8px;
+}
+.rpc-url-row input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+}
+/* A passed connection test reads as a success, apart from the fine print. */
+.rpc-settings > .rpc-connected {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 22px;
+  color: var(--green);
+  font-weight: 600;
+}
+.rpc-connected svg {
+  flex-shrink: 0;
+  margin-top: 0.2em;
+}
+.rpc-settings > h3 {
+  margin-top: 22px;
+}
+.rpc-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 18px 0;
+  align-items: center;
+}
+/* Settings → Advanced: the relayer choice sits above the proof benchmark. */
+.advanced-content > .relayer-settings {
+  padding-bottom: 26px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--border);
+}
+.relayer-settings .rpc-url-row + .form-error {
+  margin-top: 8px;
+}
+
+/* Settings → Advanced: the relayer list below the main relayer. */
+.advanced-content > .relayer-list {
+  padding-bottom: 26px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--border);
+}
+.relayer-rows {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.relayer-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.relayer-row-host {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.relayer-row-host strong,
+.relayer-row-host small {
+  overflow-wrap: anywhere;
+}
+.relayer-row-host small {
+  color: var(--muted, inherit);
+}
+.relayer-rows .is-ready {
+  color: var(--accent, #27ae60);
+}
+.relayer-list .rpc-url-row + .form-error {
+  margin-top: 8px;
+}
+.rpc-settings > .rpc-history-relayer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

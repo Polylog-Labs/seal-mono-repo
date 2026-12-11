@@ -1,0 +1,1864 @@
+//! The batch route's rules: its price, the settle rule, admission's refusals, a batch's life
+//! through its root commit, aggregation and its four transactions, a restart in the middle, the
+//! abort when its fees stop covering it, and settlements read from the chain whoever sent them.
+
+use super::{
+    Slot, Status, Statuses,
+    admission::{self, Admission},
+    engine::Engine,
+    host::{Host, Price, Simulated},
+    pricing::{self, Candidate},
+    settlement::{self, Side},
+    store::Store,
+};
+use crate::{
+    config::{BATCH_SLOT_GAS, BATCH_SLOTS, Config},
+    domain::{
+        quote::{self, Quote},
+        relay::{self, Action, Route, WireError},
+        stark::TransactValues,
+    },
+    runtime::{
+        direct::{BatchCall, BatchCommand, BatchSent},
+        nonce,
+    },
+    tests::{relay_wire, support},
+    transport::admission::{AdmissionError, Enqueue},
+};
+use alloy::primitives::{Address, B256, Bytes, U256, keccak256};
+use alloy_sol_types::SolCall;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+const SETTLEMENT: Address = Address::new([
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09, 0x03,
+]);
+const GWEI: u64 = 1_000_000_000;
+
+fn config() -> Config {
+    let mut c = support::config();
+    c.batch_settlement = Some(SETTLEMENT);
+    c.max_fee_per_gas_wei = (1000 * GWEI).to_string();
+    c
+}
+
+/// The start price when the next block costs `price` with a one-wei tip, as the fake host has it.
+fn start(price: U256) -> U256 {
+    pricing::start_price(price - U256::from(1), U256::from(1))
+}
+
+/// What a slot's fee is worth when it was quoted with the next block at `price`: its share of a
+/// full batch at the start price with the margin, as `pricing::slot_cost` and the quote's markup
+/// make it (no fee-note claim here).
+fn quoted_value(c: &Config, price: U256) -> U256 {
+    let full = U256::from(pricing::route_gas(c, BATCH_SLOTS, 1, 0)) * start(price);
+    let share = quote::muldiv(full, U256::from(1), U256::from(BATCH_SLOTS), true).unwrap();
+    quote::marked_up(share, c.batch.margin_bps, U256::ZERO)
+        .unwrap()
+        .1
+}
+
+fn candidates(n: usize, value: U256) -> Vec<Candidate> {
+    (0..n)
+        .map(|_| Candidate {
+            value,
+            fee_note: false,
+            commit: false,
+            aave: false,
+            payout_gas: 0,
+        })
+        .collect()
+}
+
+#[test]
+fn route_gas_is_the_fixed_part_the_slots_their_payouts_and_one_root_commit() {
+    let c = config();
+    let root = c.root_commit_gas().0;
+    let fixed = c.batch_fixed_gas();
+    assert_eq!(
+        pricing::route_gas(&c, 16, 0, 0),
+        fixed + 16 * BATCH_SLOT_GAS + root
+    );
+    assert_eq!(
+        pricing::route_gas(&c, 3, 1, 500),
+        fixed + 3 * BATCH_SLOT_GAS + 500 + root
+    );
+    // Several `newRoot` slots of one batch share its one commit.
+    let mut slots = candidates(3, U256::from(1));
+    slots[0].commit = true;
+    slots[1].commit = true;
+    let value = |price: U256| {
+        U256::from(pricing::route_gas(&c, 3, 1, 0)) * price * U256::from(11) / U256::from(30)
+            + U256::from(1)
+    };
+    for slot in &mut slots {
+        slot.value = value(U256::from(GWEI));
+    }
+    assert!(pricing::settles(
+        &c,
+        &[0, 1, 2],
+        &slots,
+        U256::from(GWEI),
+        U256::ZERO
+    ));
+}
+
+#[test]
+fn the_fixed_gas_is_the_measured_batch_less_its_rows_with_the_allowance() {
+    let mut c = config();
+    c.measured_gas = Some(crate::config::MeasuredGas {
+        source_digest: String::new(),
+        source_files: Default::default(),
+        actions: Default::default(),
+        variants: Default::default(),
+        claim_batch: 8,
+        consolidation: None,
+        root_commit: None,
+        batch: Some((3, 15_954_105)),
+    });
+    assert_eq!(
+        c.batch_fixed_gas(),
+        crate::config::with_allowance(15_954_105 - 3 * BATCH_SLOT_GAS)
+    );
+    c.measured_gas = None;
+    assert_eq!(c.batch_fixed_gas(), crate::config::BATCH_FIXED_GAS);
+}
+
+#[test]
+fn a_withdrawal_pays_for_its_own_token_or_aave_payout() {
+    let mut position = config().positions[0].clone();
+    position.token = Address::ZERO;
+    position.mode = "idle".into();
+    assert_eq!(pricing::payout_gas("withdraw", &position), 0);
+    position.token = Address::with_last_byte(7);
+    assert_eq!(
+        pricing::payout_gas("withdraw", &position),
+        crate::config::BATCH_TOKEN_PAYOUT_GAS
+    );
+    position.mode = "aave".into();
+    assert_eq!(
+        pricing::payout_gas("withdraw", &position),
+        crate::config::BATCH_TOKEN_PAYOUT_GAS + crate::config::BATCH_AAVE_PAYOUT_GAS
+    );
+    assert_eq!(pricing::payout_gas("transfer", &position), 0);
+}
+
+#[test]
+fn a_batch_starts_one_block_of_base_fee_rise_above_the_next_block() {
+    assert_eq!(
+        pricing::start_price(U256::from(8 * GWEI), U256::from(5)),
+        U256::from(9 * GWEI + 5)
+    );
+    assert_eq!(
+        pricing::start_price(U256::from(1), U256::ZERO),
+        U256::from(2)
+    );
+}
+
+#[tokio::test]
+async fn a_batch_quote_charges_a_sixteenth_of_a_full_batch_with_the_margin() {
+    let c = config();
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let q = Quote::issue_priced(
+        &c,
+        &rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        "transfer",
+        support::position(),
+        None,
+        false,
+        Route::Batch,
+    )
+    .await
+    .unwrap();
+    assert_eq!(q.route, Route::Batch);
+    assert_eq!(q.size_class, relay::CLASS_BYTES[1]);
+    assert_eq!(q.network_cost.pricing, quote::BATCH_PRICING);
+    assert_eq!(q.network_cost.service_markup_bps, c.batch.margin_bps);
+    assert_eq!(
+        q.network_cost.gas,
+        Some(pricing::route_gas(&c, 16, 1, 0).div_ceil(16))
+    );
+    let deadline: u64 = q.deadline.parse().unwrap();
+    let now = crate::transport::rpc::now();
+    assert!((now + c.batch.quote_seconds - 5..=now + c.batch.quote_seconds).contains(&deadline));
+    // The share of the full batch, rounded up, plus the fee note's claim share, at the start price.
+    let next: U256 = q
+        .network_cost
+        .next_base_fee_wei
+        .as_ref()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let tip: U256 = q
+        .network_cost
+        .priority_fee_wei
+        .as_ref()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let price = U256::from(
+        q.network_cost
+            .gas_price_wei
+            .as_ref()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap(),
+    );
+    assert_eq!(price, pricing::start_price(next, tip));
+    let claim: U256 = q.network_cost.claim_wei.as_ref().unwrap().parse().unwrap();
+    let full = U256::from(pricing::route_gas(&c, 16, 1, 0)) * price;
+    let share = quote::muldiv(full, U256::from(1), U256::from(16), true).unwrap();
+    assert_eq!(
+        q.network_cost.execution_wei.parse::<U256>().unwrap(),
+        share + claim
+    );
+    q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+}
+
+#[tokio::test]
+async fn only_transfers_and_withdrawals_are_batched_and_only_where_batches_settle() {
+    let mut c = config();
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let issue = |c: Config, operation: &'static str| {
+        let rpc = rpc.clone();
+        async move {
+            Quote::issue_priced(
+                &c,
+                &rpc,
+                &support::QUOTE_KEY,
+                &support::fee_key(),
+                operation,
+                support::position(),
+                None,
+                false,
+                Route::Batch,
+            )
+            .await
+        }
+    };
+    for operation in ["consolidate", "convert"] {
+        let error = issue(c.clone(), operation).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<WireError>(),
+            Some(&WireError::UnsupportedOperation)
+        );
+    }
+    assert!(issue(c.clone(), "withdraw").await.is_ok());
+    c.batch_settlement = None;
+    let error = issue(c, "transfer").await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<WireError>(),
+        Some(&WireError::UnsupportedOperation)
+    );
+}
+
+#[test]
+fn sixteen_slots_settle_at_the_price_they_were_quoted_at() {
+    let c = config();
+    let price = U256::from(2 * GWEI);
+    let value = quoted_value(&c, price);
+    let chosen = pricing::choose(&c, &candidates(16, value), start(price), U256::ZERO).unwrap();
+    assert_eq!(chosen.len(), 16);
+    // A seventeenth waits for the next batch.
+    assert_eq!(
+        pricing::choose(&c, &candidates(17, value), start(price), U256::ZERO)
+            .unwrap()
+            .len(),
+        16
+    );
+}
+
+#[test]
+fn fewer_slots_settle_only_once_gas_is_cheap_enough_to_cover_them() {
+    let c = config();
+    let quoted = U256::from(2 * GWEI);
+    let value = quoted_value(&c, quoted);
+    for n in 1..16 {
+        assert!(pricing::choose(&c, &candidates(n, value), start(quoted), U256::ZERO).is_none());
+    }
+    // At a tenth of the price four slots' fees pay for a batch of four.
+    assert_eq!(
+        pricing::choose(
+            &c,
+            &candidates(4, value),
+            quoted / U256::from(10),
+            U256::ZERO
+        )
+        .unwrap()
+        .len(),
+        4
+    );
+    // One slot settles alone only when its fee pays for the whole route.
+    assert_eq!(
+        pricing::choose(
+            &c,
+            &candidates(1, value * U256::from(100)),
+            quoted,
+            U256::ZERO
+        ),
+        Some(vec![0])
+    );
+}
+
+#[test]
+fn a_batch_is_never_chosen_unless_its_fees_cover_its_cost_with_the_margin() {
+    let c = config();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..2000 {
+        let n = (next() % 20) as usize + 1;
+        let price = U256::from(next() % (50 * GWEI) + 1);
+        let claim = U256::from(next() % 1_000_000_000_000);
+        let slots: Vec<Candidate> = (0..n)
+            .map(|_| Candidate {
+                value: U256::from(next() % 10_000_000_000_000_000),
+                fee_note: next() % 2 == 0,
+                commit: next() % 4 == 0,
+                aave: next() % 3 == 0,
+                payout_gas: next() % 400_000,
+            })
+            .collect();
+        let Some(chosen) = pricing::choose(&c, &slots, price, claim) else {
+            continue;
+        };
+        assert!(chosen.len() >= pricing::MIN_SLOTS && chosen.len() <= 16);
+        assert!(chosen.iter().filter(|&&i| slots[i].aave).count() <= pricing::MAX_AAVE_PAYOUTS);
+        let value = chosen
+            .iter()
+            .fold(U256::ZERO, |sum, &i| sum + slots[i].value);
+        let notes = chosen.iter().filter(|&&i| slots[i].fee_note).count() as u64;
+        let payouts = chosen.iter().map(|&i| slots[i].payout_gas).sum();
+        let cost = pricing::cost(
+            pricing::route_gas(&c, chosen.len() as u64, 1, payouts),
+            price,
+            notes,
+            claim,
+        );
+        assert!(value * U256::from(10_000) >= cost * U256::from(10_000 + c.batch.margin_bps));
+    }
+}
+
+#[test]
+fn a_batch_takes_at_most_two_aave_payouts() {
+    let c = config();
+    let price = U256::from(GWEI);
+    let mut slots = candidates(5, quoted_value(&c, price) * U256::from(10));
+    for slot in &mut slots[..3] {
+        slot.aave = true;
+    }
+    let chosen = pricing::choose(&c, &slots, price, U256::ZERO).unwrap();
+    assert_eq!(chosen, vec![0, 1, 3, 4]);
+}
+
+#[test]
+fn the_signing_cap_keeps_the_worst_case_within_the_fees() {
+    let value = U256::from(10u64.pow(16));
+    let (gas, limit, margin) = (20_000_000u64, 6_000_000u64, 1000);
+    let cap = pricing::covered_price(value, gas, limit, 0, U256::ZERO, margin);
+    assert!(pricing::covers(
+        value,
+        pricing::cost(gas, cap, 0, U256::ZERO),
+        margin
+    ));
+    assert!(!pricing::covers(
+        value,
+        pricing::cost(gas, cap + U256::from(1), 0, U256::ZERO),
+        margin
+    ));
+    assert!(cap * U256::from(limit) <= value);
+}
+
+#[test]
+fn a_proofs_public_values_are_read_from_its_postcard_tail() {
+    let pv: Vec<u32> = (0..76).map(|i| i * 1_000_003 % 0x7f00_0001).collect();
+    let proof = relay_wire::batch_proof("tail", &pv);
+    assert_eq!(admission::proof_values(&proof), Some(pv));
+    assert_eq!(admission::proof_values(&proof[..100]), None);
+}
+
+#[test]
+fn skipped_slots_are_read_from_the_settle_receipt() {
+    let pool: Address = relay_wire::POOL.parse().unwrap();
+    let log = |at: Address, slot: u64, reason: u64| {
+        json!({"address":at,"topics":[<settlement::BatchSlotSkipped as alloy_sol_types::SolEvent>::SIGNATURE_HASH, B256::from(U256::from(slot))],
+            "data":format!("0x{:064x}", reason)})
+    };
+    let logs = vec![log(pool, 3, 2), log(Address::ZERO, 4, 1), log(pool, 7, 4)];
+    assert_eq!(
+        settlement::skipped(&logs, pool),
+        vec![(3, "spent".into()), (7, "refund_early".into())]
+    );
+}
+
+// Admission.
+
+struct Admitting {
+    config: Config,
+    chain: Arc<support::MockChain>,
+    admission: Admission,
+    _server: tokio::task::JoinHandle<()>,
+    _dir: tempfile::TempDir,
+    rpc: crate::transport::rpc::Rpc,
+}
+
+/// A batch admission on the mock chain, whose `seal-stark` answers `nullifiers` as
+/// `batch-check` would for a valid proof.
+async fn admitting(nullifiers: [B256; 2]) -> Admitting {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("seal-stark");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"{} {}\"\n", nullifiers[0], nullifiers[1]),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = config();
+    c.batch.seal_stark = Some(script);
+    let (rpc, chain, server) = support::mock_for(&c).await;
+    let admission = Admission::new(
+        c.clone(),
+        rpc.clone(),
+        support::QUOTE_KEY,
+        support::submission_keys(),
+        support::fee_key(),
+        Store::memory(),
+        Statuses::default(),
+    );
+    Admitting {
+        config: c,
+        chain,
+        admission,
+        _server: server,
+        _dir: dir,
+        rpc,
+    }
+}
+
+async fn batch_quote(a: &Admitting, operation: &str) -> Quote {
+    Quote::issue_priced(
+        &a.config,
+        &a.rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        operation,
+        support::position(),
+        None,
+        false,
+        Route::Batch,
+    )
+    .await
+    .unwrap()
+}
+
+/// The nullifiers a submission for `operation` spends (every test submission of one operation
+/// spends the same notes).
+fn nullifiers_of(operation: &str) -> [B256; 2] {
+    let c = config();
+    let mut q = relay_wire_quote(&c, operation);
+    q.route = Route::Batch;
+    let plain = relay_wire::submission(operation, &q, c.executor, Address::ZERO);
+    let Action::Transact(t) = &plain.submission.request.actions[0] else {
+        unreachable!()
+    };
+    TransactValues::new(t.pv.clone()).unwrap().nullifiers()
+}
+
+/// Any quote of `operation`: the nullifiers of a test submission do not depend on it.
+fn relay_wire_quote(c: &Config, operation: &str) -> Quote {
+    let mut value = json!({
+        "id": "00".repeat(32), "operation": operation, "chainId": c.chain_id.to_string(),
+        "pool": c.pool, "relayer": c.executor, "feePosition": support::position(), "fee": "10", "newRoot": false,
+        "deadline": "4000000000", "sizeClass": relay::CLASS_BYTES[1], "transport": "private-queue",
+        "submissionKey": c.submission_key, "signature": "",
+        "networkCost": {"executionWei":"0","l1DataWei":"0","operatorWei":"0","totalWei":"0",
+            "blockNumber":0,"blockHash":"0x","pricing":"x","priceHeadroomBps":0,"serviceMarkupBps":0,
+            "serviceWei":"0","minimumUsdMicros":0,"minimumProfitWei":"0"}
+    });
+    if operation != "withdraw" {
+        value["feeNote"] = json!({"pre": B256::repeat_byte(1)});
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+/// A change to a submission before it is sealed.
+type Change = Box<dyn FnOnce(&mut relay_wire::Plain)>;
+/// What one batch's settled slots left: their fee notes and memos.
+type Settled = (Vec<(String, String)>, Vec<(String, String)>);
+
+fn submission(
+    a: &Admitting,
+    q: &Quote,
+    change: impl FnOnce(&mut relay_wire::Plain),
+) -> (Enqueue, Value) {
+    let enqueue = support::enqueue_with(&a.config, q, change);
+    let raw = serde_json::to_value(&enqueue).unwrap();
+    (enqueue, raw)
+}
+
+fn refusal(error: anyhow::Error) -> AdmissionError {
+    error
+        .downcast::<AdmissionError>()
+        .unwrap_or_else(|error| panic!("not a refusal: {error:#}"))
+}
+
+#[tokio::test]
+async fn a_valid_slot_is_queued_and_its_retry_answers_the_same() {
+    let a = admitting(nullifiers_of("transfer")).await;
+    let q = batch_quote(&a, "transfer").await;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    let status = a.admission.admit(&enqueue, &raw).await.unwrap();
+    assert_eq!(status["state"], "queued");
+    assert_eq!(status["route"], "batch");
+    assert_eq!(a.admission.admit(&enqueue, &raw).await.unwrap(), status);
+    let id = crate::storage::journal::id(&q.id).unwrap();
+    let slot = a.admission.store.get(&id).await.unwrap().unwrap();
+    assert_eq!(slot.nullifiers, nullifiers_of("transfer"));
+    assert!(slot.fee_note.is_some() && !slot.commit && !slot.aave);
+    // Another body under the same quote is a conflict.
+    let mut other = raw.clone();
+    other["envelope"]["nonce"] = json!(format!("0x{}", "00".repeat(24)));
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &other).await.unwrap_err()),
+        AdmissionError::Conflict
+    );
+}
+
+#[tokio::test]
+async fn a_slot_spending_a_queued_note_is_refused() {
+    let a = admitting(nullifiers_of("transfer")).await;
+    let first = batch_quote(&a, "transfer").await;
+    let (enqueue, raw) = submission(&a, &first, |_| {});
+    a.admission.admit(&enqueue, &raw).await.unwrap();
+    let second = batch_quote(&a, "transfer").await;
+    let (enqueue, raw) = submission(&a, &second, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::InputsReserved
+    );
+}
+
+#[tokio::test]
+async fn a_slot_spending_a_spent_note_is_refused() {
+    let nullifiers = nullifiers_of("withdraw");
+    let a = admitting(nullifiers).await;
+    a.chain.spent.lock().unwrap().insert(nullifiers[1]);
+    let q = batch_quote(&a, "withdraw").await;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::SimulationFailed("NullifierSpent")
+    );
+}
+
+#[tokio::test]
+async fn a_slot_against_an_unknown_root_is_refused() {
+    let a = admitting(nullifiers_of("transfer")).await;
+    a.chain
+        .root_unknown
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let q = batch_quote(&a, "transfer").await;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::SimulationFailed("UnknownRoot")
+    );
+}
+
+#[tokio::test]
+async fn a_slot_without_the_batch_tag_or_with_other_terms_is_refused() {
+    let a = admitting(nullifiers_of("withdraw")).await;
+    let q = batch_quote(&a, "withdraw").await;
+    // Proved as a direct action: no batch tag.
+    let mut direct = q.clone();
+    direct.route = Route::Direct;
+    let mut plain = relay_wire::submission(
+        "withdraw",
+        &direct,
+        a.config.executor,
+        Address::with_last_byte(0xb0),
+    );
+    plain.submission.quote = q.clone();
+    let frame = plain.frame();
+    let unframed = relay::unframe(&frame).unwrap();
+    let deployment = relay::Deployment {
+        chain_id: a.config.chain_id,
+        pool: a.config.pool,
+        relayer: a.config.executor,
+        convert_adapter: None,
+    };
+    let error = relay::check(&unframed, &deployment, false).err().unwrap();
+    assert!(error.to_string().contains("batch tag"), "{error}");
+    let enqueue = Enqueue {
+        quote: q.clone(),
+        envelope: support::seal(&a.config, &q.id, &frame),
+    };
+    let raw = serde_json::to_value(&enqueue).unwrap();
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::Invalid
+    );
+    // Another fee, another deadline, or public values the proof does not carry.
+    let changes: [Change; 3] = [
+        Box::new(|plain| {
+            if let Action::Transact(t) = &mut plain.submission.request.actions[0] {
+                t.fee = "11".into();
+            }
+        }),
+        Box::new(|plain| {
+            if let Action::Transact(t) = &mut plain.submission.request.actions[0] {
+                t.expiry = (t.expiry.parse::<u64>().unwrap() + 1).to_string();
+            }
+        }),
+        Box::new(|plain| {
+            let proof = &mut plain.attachments[0];
+            let at = proof.len() - 4;
+            proof[at] ^= 1;
+        }),
+    ];
+    for change in changes {
+        let q = batch_quote(&a, "withdraw").await;
+        let (enqueue, raw) = submission(&a, &q, change);
+        assert_eq!(
+            refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+            AdmissionError::Invalid
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_slot_whose_proof_fails_batch_check_is_refused() {
+    // `batch-check` answers other nullifiers than the submission's values carry.
+    let a = admitting([B256::repeat_byte(1), B256::repeat_byte(2)]).await;
+    let q = batch_quote(&a, "transfer").await;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::Invalid
+    );
+}
+
+#[tokio::test]
+async fn a_direct_quote_never_backs_a_batch_slot() {
+    let a = admitting(nullifiers_of("transfer")).await;
+    let q = support::quote(&a.config, &a.rpc, "transfer").await;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::Invalid
+    );
+}
+
+// The engine.
+
+#[derive(Default)]
+struct Chain {
+    now: u64,
+    price: u64,
+    spent: Vec<B256>,
+    values: std::collections::BTreeMap<String, U256>,
+    reverts: Option<String>,
+    /// Only `settle` reverts.
+    settle_reverts: bool,
+    /// Slots whose payout the token refuses.
+    refused: Vec<String>,
+    aggregate_fails: bool,
+    /// Proofs `batch-check` now refuses.
+    bad_proofs: Vec<String>,
+    mine: bool,
+    /// Slots `settle` skips, with the pool's reason codes.
+    skips: Vec<(u64, u64)>,
+    pending: Option<(BatchCall, B256, u64)>,
+    mined: Option<BatchSent>,
+    sent: Vec<BatchCall>,
+    bumps: usize,
+    cancels: usize,
+    /// The next poll of a pending transaction finds its nonce taken by another.
+    taken: bool,
+    /// The executor's `Settled` record fails once.
+    record_fails: bool,
+    settled: Vec<Settled>,
+    aggregated: Vec<usize>,
+    /// The slots of the last aggregation, by their index in `run`.
+    batch: Vec<usize>,
+    /// Slots settled on chain, by the transaction that did.
+    landed: std::collections::BTreeMap<String, B256>,
+    /// Roots the pool does not know.
+    unknown: Vec<B256>,
+    current: B256,
+    /// Root commits sent.
+    commits: Vec<B256>,
+    /// A note lands before each commit, which then commits a later root.
+    commit_loses: bool,
+    /// What every slot's fee was worth when its transactions were signed, less what they spent:
+    /// never below zero while the batch is safe.
+    spent_wei: U256,
+}
+
+#[derive(Clone)]
+struct Fake {
+    config: Config,
+    chain: Arc<Mutex<Chain>>,
+}
+
+const STEP_GAS: u64 = 4_000_000;
+const COMMIT_GAS: u64 = 1_000_000;
+
+/// `SealPool.Transact` spending slot `i`'s notes into its outputs.
+fn transact_log(pool: Address, i: usize) -> Value {
+    use alloy_sol_types::SolEvent;
+    let (nullifiers, commitments) = notes(i);
+    let mut data = String::from("0x");
+    for word in commitments.iter().chain(&[B256::ZERO; 3]) {
+        data.push_str(&hex::encode(word));
+    }
+    json!({"address":pool,"topics":[crate::domain::abi::SealPool::Transact::SIGNATURE_HASH,
+        nullifiers[0], nullifiers[1]],"data":data,"transactionHash":B256::repeat_byte(0xee)})
+}
+
+fn notes(i: usize) -> ([B256; 2], [B256; 3]) {
+    (
+        [
+            keccak256(format!("slot{i}:0")),
+            keccak256(format!("slot{i}:1")),
+        ],
+        [0, 1, 2].map(|j| keccak256(format!("slot{i}:cm{j}"))),
+    )
+}
+
+impl Host for Fake {
+    fn config(&self) -> &Config {
+        &self.config
+    }
+    fn now(&self) -> u64 {
+        self.chain.lock().unwrap().now
+    }
+    async fn price(&self) -> anyhow::Result<Price> {
+        let price = U256::from(self.chain.lock().unwrap().price);
+        Ok(Price {
+            price,
+            start: start(price),
+            max_fee: price * U256::from(2),
+            priority: U256::from(1),
+            claim: U256::ZERO,
+        })
+    }
+    async fn spent(&self, nullifier: B256) -> anyhow::Result<bool> {
+        Ok(self.chain.lock().unwrap().spent.contains(&nullifier))
+    }
+    async fn value(&self, slot: &Slot) -> anyhow::Result<U256> {
+        let chain = self.chain.lock().unwrap();
+        chain
+            .values
+            .get(&slot.id)
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("no price"))
+    }
+    async fn simulate(&self, _to: Address, data: &Bytes) -> anyhow::Result<Simulated> {
+        let chain = self.chain.lock().unwrap();
+        let settle = data.starts_with(&settlement::settleCall::SELECTOR);
+        Ok(match &chain.reverts {
+            Some(reason) => Simulated::Reverts(reason.clone()),
+            None if settle && chain.settle_reverts => Simulated::Reverts("TokenCallFailed".into()),
+            None => Simulated::Gas(STEP_GAS),
+        })
+    }
+    async fn pays(&self, slot: &Slot) -> anyhow::Result<bool> {
+        Ok(!self.chain.lock().unwrap().refused.contains(&slot.id))
+    }
+    fn ready(&self) -> bool {
+        true
+    }
+    async fn transaction(&self, command: BatchCommand) -> anyhow::Result<BatchSent> {
+        let mut chain = self.chain.lock().unwrap();
+        let pending = |call: &BatchCall, hash: B256, at: u64| BatchSent::Pending {
+            hash,
+            signed_at: at,
+            gas: call.gas,
+            max_fee: call.max_fee,
+            priority: call.priority,
+        };
+        Ok(match command {
+            BatchCommand::Send(call) => {
+                anyhow::ensure!(
+                    chain.pending.is_none() && chain.mined.is_none(),
+                    nonce::Delay("batch_in_flight")
+                );
+                let hash = keccak256((chain.sent.len() as u64).to_be_bytes());
+                let at = chain.now;
+                chain.sent.push(call.clone());
+                chain.pending = Some((call.clone(), hash, at));
+                pending(&call, hash, at)
+            }
+            BatchCommand::Bump { max_fee, priority } => {
+                let now = chain.now;
+                let (call, hash, at) = chain.pending.as_mut().unwrap();
+                call.max_fee = max_fee;
+                call.priority = priority;
+                *at = now;
+                let sent = pending(call, *hash, *at);
+                chain.bumps += 1;
+                sent
+            }
+            BatchCommand::Cancel { max_fee, priority } => {
+                let now = chain.now;
+                let executor = self.config.executor;
+                let (call, hash, at) = chain.pending.as_mut().unwrap();
+                *call = BatchCall {
+                    to: executor,
+                    input: Bytes::new(),
+                    gas: 21_000,
+                    max_fee,
+                    priority,
+                };
+                *hash = keccak256(hash.as_slice());
+                *at = now;
+                let sent = pending(call, *hash, *at);
+                chain.cancels += 1;
+                sent
+            }
+            BatchCommand::Poll => {
+                if let Some(mined) = &chain.mined {
+                    mined.clone()
+                } else if let Some((call, hash, at)) = chain.pending.clone() {
+                    if chain.taken {
+                        chain.taken = false;
+                        let mined = BatchSent::Mined {
+                            hash,
+                            success: false,
+                            gas_used: 0,
+                            logs: Vec::new(),
+                            input: B256::ZERO,
+                            fee_wei: U256::ZERO,
+                        };
+                        chain.mined = Some(mined.clone());
+                        mined
+                    } else if chain.mine {
+                        let settle = call.input.starts_with(&settlement::settleCall::SELECTOR);
+                        let pool = self.config.pool;
+                        let mut logs: Vec<Value> = Vec::new();
+                        if settle {
+                            let skips = chain.skips.clone();
+                            logs.extend(skips.iter().map(|(slot, reason)| json!({"address":pool,
+                                "topics":[<settlement::BatchSlotSkipped as alloy_sol_types::SolEvent>::SIGNATURE_HASH, B256::from(U256::from(*slot))],
+                                "data":format!("0x{reason:064x}")})));
+                            for (row, i) in chain.batch.clone().into_iter().enumerate() {
+                                let id = hex::encode(keccak256(format!("slot{i}")));
+                                if skips.iter().any(|(s, _)| *s == row as u64)
+                                    || chain.landed.contains_key(&id)
+                                {
+                                    continue;
+                                }
+                                logs.push(transact_log(pool, i));
+                                chain.landed.insert(id, hash);
+                                chain.spent.extend(notes(i).0);
+                            }
+                        }
+                        let gas_used = if call.input.is_empty() {
+                            21_000
+                        } else {
+                            STEP_GAS
+                        };
+                        let fee_wei = U256::from(gas_used) * U256::from(chain.price);
+                        chain.spent_wei += fee_wei;
+                        let mined = BatchSent::Mined {
+                            hash,
+                            success: true,
+                            gas_used,
+                            logs,
+                            input: keccak256(&call.input),
+                            fee_wei,
+                        };
+                        chain.mined = Some(mined.clone());
+                        mined
+                    } else {
+                        pending(&call, hash, at)
+                    }
+                } else {
+                    BatchSent::Idle
+                }
+            }
+            BatchCommand::Finish(hash) => {
+                if matches!(&chain.mined, Some(BatchSent::Mined { hash: h, .. }) if *h == hash) {
+                    chain.mined = None;
+                    chain.pending = None;
+                }
+                BatchSent::Idle
+            }
+            BatchCommand::Settled { fee_notes, memos } => {
+                if chain.record_fails {
+                    chain.record_fails = false;
+                    anyhow::bail!("journal unavailable");
+                }
+                chain.settled.push((fee_notes, memos));
+                BatchSent::Idle
+            }
+        })
+    }
+    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> anyhow::Result<()> {
+        let n = proofs.len();
+        {
+            let mut chain = self.chain.lock().unwrap();
+            chain.aggregated.push(n);
+            anyhow::ensure!(
+                !chain.aggregate_fails,
+                "seal-stark aggregate failed: killed"
+            );
+            chain.batch = proofs
+                .iter()
+                .map(|proof| {
+                    std::str::from_utf8(proof).unwrap()["proof".len()..]
+                        .parse()
+                        .unwrap()
+                })
+                .collect();
+        }
+        let column = 20 * 32;
+        std::fs::write(
+            out.join("batch.json"),
+            json!({"real":n,"slots":16,"digest":B256::repeat_byte(9)}).to_string(),
+        )?;
+        std::fs::write(out.join("slots.packed"), vec![1u8; 304 * (n + 1).min(16)])?;
+        std::fs::write(
+            out.join("root.inputs"),
+            vec![0u8; 96 + column + 24 * column],
+        )?;
+        std::fs::write(out.join("root.fri"), vec![0u8; 256 + column + 8 * column])?;
+        std::fs::write(out.join("root.prefix"), vec![7u8; 1024])?;
+        Ok(())
+    }
+    async fn check(&self, _slot: &Slot, proof: &[u8]) -> anyhow::Result<bool> {
+        let proof = String::from_utf8_lossy(proof).into_owned();
+        Ok(!self.chain.lock().unwrap().bad_proofs.contains(&proof))
+    }
+    async fn known_root(&self, root: B256) -> anyhow::Result<bool> {
+        Ok(!self.chain.lock().unwrap().unknown.contains(&root))
+    }
+    async fn current_root(&self) -> anyhow::Result<B256> {
+        Ok(self.chain.lock().unwrap().current)
+    }
+    async fn commit_root(&self) -> anyhow::Result<B256> {
+        let mut chain = self.chain.lock().unwrap();
+        let hash = keccak256(format!("commit{}", chain.commits.len()));
+        chain.commits.push(hash);
+        Ok(hash)
+    }
+    async fn receipt(&self, hash: B256) -> anyhow::Result<Option<(bool, u64, U256)>> {
+        let mut chain = self.chain.lock().unwrap();
+        if !chain.mine || !chain.commits.contains(&hash) {
+            return Ok(None);
+        }
+        // Mined: it commits the pool's current root, unless a note landed first.
+        if chain.commit_loses {
+            chain.current = B256::repeat_byte(0x77);
+        } else {
+            let current = chain.current;
+            chain.unknown.retain(|root| *root != current);
+        }
+        let wei = U256::from(COMMIT_GAS) * U256::from(chain.price);
+        Ok(Some((true, COMMIT_GAS, wei)))
+    }
+    async fn landed(&self, slot: &Slot) -> anyhow::Result<Option<B256>> {
+        Ok(self.chain.lock().unwrap().landed.get(&slot.id).copied())
+    }
+}
+
+struct Run {
+    fake: Fake,
+    store: Store,
+    engine: Engine<Fake>,
+    slots: Vec<String>,
+}
+
+const START: u64 = 1_800_000_000;
+const ROOT: B256 = B256::repeat_byte(0x11);
+
+/// Slot `i` of a run, queued, deadline an hour and `i` seconds out, admitted in order.
+fn slot_record(c: &Config, i: usize) -> Slot {
+    let (nullifiers, commitments) = notes(i);
+    Slot {
+        id: hex::encode(keccak256(format!("slot{i}"))),
+        digest: format!("digest{i}"),
+        quote: relay_wire_quote(c, "transfer"),
+        status: Status::Queued,
+        reason: None,
+        nullifiers,
+        root: ROOT,
+        refund_at: 0,
+        aave: false,
+        commit: false,
+        commitments,
+        admitted_block: 1,
+        payout_gas: 0,
+        failures: 0,
+        certified: false,
+        fee_note: Some((format!("cm{i}"), format!("row{i}"))),
+        side: Side {
+            recipient: Address::ZERO,
+            relayer: c.executor,
+            fee: "0".into(),
+            memo_hash: B256::repeat_byte(2),
+            hint: B256::repeat_byte(3),
+            expiry: START + 3600 + i as u64,
+        },
+        batch: None,
+        transaction_hash: None,
+        admitted_at: START + i as u64,
+    }
+}
+
+/// An engine with `n` queued slots, each worth what a full batch at `price` charges a slot, and
+/// deadlines an hour out.
+async fn run(n: usize, price: u64) -> Run {
+    run_with(n, price, |_| {}).await
+}
+
+async fn run_with(n: usize, price: u64, change: impl Fn(&mut Slot)) -> Run {
+    let c = config();
+    let fake = Fake {
+        config: c.clone(),
+        chain: Arc::new(Mutex::new(Chain {
+            now: START,
+            price,
+            mine: true,
+            current: ROOT,
+            ..Chain::default()
+        })),
+    };
+    let store = Store::memory();
+    let value = quoted_value(&c, U256::from(price));
+    let mut slots = Vec::new();
+    for i in 0..n {
+        let mut slot = slot_record(&c, i);
+        change(&mut slot);
+        store
+            .admit(
+                &slot,
+                format!("proof{i}").as_bytes(),
+                format!("memo{i}").as_bytes(),
+            )
+            .await
+            .unwrap();
+        fake.chain
+            .lock()
+            .unwrap()
+            .values
+            .insert(slot.id.clone(), value);
+        slots.push(slot.id);
+    }
+    let engine = Engine::new(fake.clone(), store.clone(), Statuses::default());
+    Run {
+        fake,
+        store,
+        engine,
+        slots,
+    }
+}
+
+fn open_batch(slots: &[String], stage: super::Stage, step: usize) -> super::Batch {
+    super::Batch {
+        id: "b".into(),
+        slots: slots.to_vec(),
+        stage,
+        step,
+        gas_used: 0,
+        spent_wei: U256::ZERO,
+        commit: None,
+        settlement: None,
+        transactions: Vec::new(),
+        calls: Vec::new(),
+        uncovered_since: None,
+        started_at: START,
+    }
+}
+
+impl Run {
+    async fn status(&self, i: usize) -> (Status, Option<String>) {
+        let slot = self.store.get(&self.slots[i]).await.unwrap().unwrap();
+        (slot.status, slot.reason)
+    }
+    async fn slot(&self, i: usize) -> Slot {
+        self.store.get(&self.slots[i]).await.unwrap().unwrap()
+    }
+    fn sent(&self) -> usize {
+        self.fake.chain.lock().unwrap().sent.len()
+    }
+    async fn tick(&mut self) {
+        self.engine.tick().await.unwrap();
+    }
+    fn chain(&self) -> std::sync::MutexGuard<'_, Chain> {
+        self.fake.chain.lock().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn sixteen_slots_aggregate_and_settle_through_four_transactions() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![16]);
+    assert_eq!(r.status(0).await.0, Status::Settling);
+    assert_eq!(r.sent(), 1);
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    assert_eq!(r.sent(), 4);
+    let selectors: Vec<[u8; 4]> = r
+        .fake
+        .chain
+        .lock()
+        .unwrap()
+        .sent
+        .iter()
+        .map(|call| call.input[..4].try_into().unwrap())
+        .collect();
+    assert_eq!(
+        selectors,
+        [
+            settlement::authenticateCompactCall::SELECTOR,
+            settlement::authenticateCompactCall::SELECTOR,
+            settlement::certifyCall::SELECTOR,
+            settlement::settleCall::SELECTOR,
+        ]
+    );
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+    }
+    let chain = r.fake.chain.lock().unwrap();
+    assert_eq!(chain.settled.len(), 1);
+    assert_eq!(chain.settled[0].0.len(), 16);
+    assert_eq!(
+        chain.settled[0].1[0],
+        (r.slots[0].clone(), format!("0x{}", hex::encode("memo0")))
+    );
+    // Every transaction was signed at a cap the slots' fees still cover, with what was spent.
+    let value = quoted_value(&r.fake.config, U256::from(2 * GWEI)) * U256::from(16);
+    let worst = chain.sent.iter().fold(U256::ZERO, |sum, call| {
+        sum + call.max_fee * U256::from(STEP_GAS)
+    });
+    assert!(worst <= value);
+    assert!(chain.spent_wei < value);
+    assert!(chain.sent.iter().all(|call| call.to == SETTLEMENT));
+}
+
+#[tokio::test]
+async fn a_batch_resumes_where_it_stopped_after_a_restart() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.tick().await;
+    r.tick().await;
+    assert_eq!(r.sent(), 2);
+    // A new engine on the same store and executor, as after a restart.
+    let mut engine = Engine::new(r.fake.clone(), r.store.clone(), Statuses::default());
+    engine.load().await.unwrap();
+    assert_eq!(
+        engine.statuses.read().await.get(&r.slots[0]).unwrap()["state"],
+        "settling"
+    );
+    for _ in 0..3 {
+        engine.tick().await.unwrap();
+    }
+    assert_eq!(r.sent(), 4);
+    assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![16]);
+    assert_eq!(r.status(15).await.0, Status::Settled);
+}
+
+#[tokio::test]
+async fn a_batch_restarted_during_aggregation_aggregates_again() {
+    let mut r = run(16, 2 * GWEI).await;
+    // A batch whose aggregation never finished, as a crash leaves it.
+    let batch = open_batch(&r.slots, super::Stage::Aggregating, 0);
+    r.store.save_batch(&batch).await.unwrap();
+    r.tick().await;
+    assert_eq!(r.status(0).await.0, Status::Settling);
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn too_few_slots_wait_until_gas_is_cheap_enough() {
+    let mut r = run(4, 2 * GWEI).await;
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    r.fake.chain.lock().unwrap().price = 2 * GWEI / 10;
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![4]);
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_aggregation_returns_its_slots_to_the_queue_then_releases_them() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.chain().aggregate_fails = true;
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    for i in 0..16 {
+        assert_eq!(r.status(i).await.0, Status::Queued);
+    }
+    assert_eq!(r.slot(0).await.failures, 1);
+    // A second failure of proofs that still check out releases them.
+    r.tick().await;
+    assert_eq!(r.chain().aggregated, vec![16, 16]);
+    for i in 0..16 {
+        assert_eq!(
+            r.status(i).await,
+            (Status::Released, Some("aggregation_failed".into()))
+        );
+    }
+    // Their notes are free again.
+    assert!(!r.store.reserved(&[keccak256("slot0:0")]).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_proof_that_no_longer_checks_out_leaves_and_the_rest_aggregate_again() {
+    let mut r = run(16, 2 * GWEI).await;
+    {
+        let mut chain = r.chain();
+        chain.aggregate_fails = true;
+        chain.bad_proofs = vec!["proof4".into()];
+    }
+    r.tick().await;
+    assert_eq!(
+        r.status(4).await,
+        (Status::Released, Some("invalid_proof".into()))
+    );
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    // Fifteen pay for the route once gas is a little cheaper.
+    {
+        let mut chain = r.chain();
+        chain.aggregate_fails = false;
+        chain.price = GWEI;
+    }
+    r.tick().await;
+    assert_eq!(r.chain().aggregated, vec![16, 15]);
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_batch_whose_fees_stop_covering_it_waits_then_aborts() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.tick().await;
+    r.tick().await;
+    assert_eq!(r.sent(), 2);
+    // Gas triples while the second authentication is mined: what is left is no longer covered.
+    r.fake.chain.lock().unwrap().price = 6 * GWEI;
+    r.tick().await;
+    assert_eq!(r.sent(), 2);
+    assert_eq!(r.status(0).await.0, Status::Settling);
+    // It waits while its slots have time, then gives up without sending more: what is left
+    // would cost more than all their fees.
+    r.fake.chain.lock().unwrap().now = START + 3580;
+    r.tick().await;
+    assert_eq!(r.sent(), 2);
+    for i in 0..16 {
+        assert_eq!(
+            r.status(i).await,
+            (Status::Released, Some("not_covered".into()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_batch_that_loses_its_cover_before_any_transaction_returns_to_the_queue() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.fake.chain.lock().unwrap().values.clear();
+    r.engine
+        .store
+        .save_batch(&open_batch(&r.slots, super::Stage::Aggregating, 0))
+        .await
+        .unwrap();
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    assert_eq!(r.status(0).await.0, Status::Queued);
+}
+
+#[tokio::test]
+async fn a_reverting_transaction_is_never_sent() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.fake.chain.lock().unwrap().reverts = Some("InvalidProof".into());
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    assert_eq!(
+        r.status(3).await,
+        (Status::Released, Some("settlement_failed".into()))
+    );
+}
+
+#[tokio::test]
+async fn slots_the_pool_skips_are_skipped_and_never_counted_as_fees() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.fake.chain.lock().unwrap().skips = vec![(3, 2), (9, 1)];
+    for _ in 0..5 {
+        r.tick().await;
+    }
+    assert_eq!(r.status(3).await, (Status::Skipped, Some("spent".into())));
+    assert_eq!(r.status(9).await, (Status::Skipped, Some("expired".into())));
+    assert_eq!(r.status(4).await, (Status::Settled, None));
+    let chain = r.fake.chain.lock().unwrap();
+    assert_eq!(chain.settled[0].0.len(), 14);
+    assert!(
+        !chain.settled[0]
+            .0
+            .iter()
+            .any(|(cm, _)| cm == "cm3" || cm == "cm9")
+    );
+}
+
+#[tokio::test]
+async fn dead_slots_leave_the_queue() {
+    let mut r = run(3, 2 * GWEI).await;
+    let spent = r.store.get(&r.slots[0]).await.unwrap().unwrap().nullifiers[1];
+    r.fake.chain.lock().unwrap().spent.push(spent);
+    r.tick().await;
+    assert_eq!(r.status(0).await, (Status::Skipped, Some("spent".into())));
+    assert_eq!(r.status(1).await.0, Status::Queued);
+    // Past its deadline, or too close to it to be aggregated and settled.
+    r.fake.chain.lock().unwrap().now = START + 3602;
+    r.tick().await;
+    assert_eq!(r.status(1).await, (Status::Expired, None));
+    assert_eq!(
+        r.status(2).await,
+        (Status::Released, Some("deadline".into()))
+    );
+}
+
+#[tokio::test]
+async fn an_unmined_transaction_is_bumped_only_while_its_fees_cover_the_higher_cap() {
+    // Quoted at 2 gwei, sent at 0.5: the fees leave room for a higher cap.
+    let mut r = run(16, 2 * GWEI).await;
+    {
+        let mut chain = r.fake.chain.lock().unwrap();
+        chain.mine = false;
+        chain.price = GWEI / 2;
+    }
+    r.tick().await;
+    assert_eq!(r.sent(), 1);
+    r.fake.chain.lock().unwrap().now += 40;
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().bumps, 1);
+    // At a price the fees cannot pay, it is left as it is.
+    {
+        let mut chain = r.fake.chain.lock().unwrap();
+        chain.now += 40;
+        chain.price = 40 * GWEI;
+    }
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().bumps, 1);
+}
+
+#[test]
+fn compact_packs_repeated_columns_into_one_digest() {
+    let column = 20 * 32;
+    let mut opening = vec![0u8; 96 + column + 24 * column];
+    opening[96 + column + 5] = 1; // column 0 differs within itself
+    let packed = settlement::compact(&opening, false).unwrap();
+    let mask = u32::from_be_bytes([0, packed[0], packed[1], packed[2]]);
+    assert_eq!(mask, (1 << 24) - 2);
+    assert_eq!(packed.len(), 3 + 96 + 20 * 3 + column + 23 * 32);
+    let mut wide = opening.clone();
+    wide[96] = 1;
+    assert!(settlement::compact(&wide, false).is_err());
+}
+
+#[tokio::test]
+async fn info_advertises_the_batch_route() {
+    let c = config();
+    let info = super::Route::info(&c);
+    assert_eq!(info["slots"], 16);
+    assert_eq!(info["quoteSeconds"], c.batch.quote_seconds);
+    assert_eq!(info["margin"], 1000);
+    assert_eq!(info["marginBps"], 1000);
+    assert_eq!(info["operations"], json!(["transfer", "withdraw"]));
+}
+
+#[tokio::test]
+#[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+async fn postgres_keeps_slots_and_their_locks_across_a_restart() {
+    let database = crate::tests::postgres::Database::start();
+    let c = config();
+    let store = Store::postgres(database.pool(), &c);
+    let quote = relay_wire_quote(&c, "transfer");
+    let slot = |i: u8, nullifier: u8| Slot {
+        id: hex::encode([i; 32]),
+        digest: format!("digest{i}"),
+        quote: quote.clone(),
+        nullifiers: [
+            B256::repeat_byte(nullifier),
+            B256::repeat_byte(nullifier + 100),
+        ],
+        fee_note: None,
+        ..slot_record(&c, 0)
+    };
+    assert!(
+        store
+            .admit(&slot(1, 1), b"proof", b"memo")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // The same slot again is answered with the saved one; another spending its note is refused.
+    assert!(
+        store
+            .admit(&slot(1, 1), b"proof", b"memo")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let error = store.admit(&slot(2, 1), b"p", b"m").await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<AdmissionError>(),
+        Some(&AdmissionError::InputsReserved)
+    );
+    assert!(store.get(&hex::encode([2; 32])).await.unwrap().is_none());
+    // A new store on the same database, as after a restart.
+    let store = Store::postgres(database.pool(), &c);
+    assert_eq!(store.live().await.unwrap().len(), 1);
+    assert_eq!(
+        store.payloads(&[hex::encode([1; 32])]).await.unwrap(),
+        vec![(b"proof".to_vec(), b"memo".to_vec())]
+    );
+    let mut batch = open_batch(&[hex::encode([1; 32])], super::Stage::Settling, 2);
+    batch.calls = vec![Bytes::from(vec![1, 2])];
+    store.save_batch(&batch).await.unwrap();
+    assert_eq!(store.open_batch().await.unwrap().unwrap().step, 2);
+    // One open batch at a time.
+    let mut other = batch.clone();
+    other.id = "c".into();
+    assert!(store.save_batch(&other).await.is_err());
+    // A slot released from a certified batch is watched.
+    let mut watched = slot(3, 3);
+    store.admit(&watched, b"p", b"m").await.unwrap();
+    watched.status = Status::Released;
+    watched.certified = true;
+    store.update(&watched).await.unwrap();
+    assert_eq!(store.certified().await.unwrap().len(), 1);
+    let mut settled = slot(1, 1);
+    settled.status = Status::Settled;
+    store.update(&settled).await.unwrap();
+    assert!(!store.reserved(&[B256::repeat_byte(1)]).await.unwrap());
+    assert!(store.live().await.unwrap().is_empty());
+    let saved = store.slots(0).await.unwrap();
+    let first = saved.iter().find(|s| s.id == hex::encode([1; 32])).unwrap();
+    assert_eq!(first.status, Status::Settled);
+    assert!(
+        store
+            .admit(&slot(2, 1), b"p", b"m")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_slot_whose_payout_the_token_refuses_never_joins_a_batch() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.fake.chain.lock().unwrap().refused = vec![r.slots[5].clone()];
+    r.tick().await;
+    assert_eq!(
+        r.status(5).await,
+        (Status::Released, Some("payout_failed".into()))
+    );
+    assert_eq!(r.sent(), 0);
+    // Fifteen no longer pay for the route at this price; at a lower one they do.
+    r.fake.chain.lock().unwrap().price = GWEI;
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![15]);
+}
+
+#[tokio::test]
+async fn a_settle_that_reverts_on_a_payout_is_aggregated_again_without_it() {
+    let mut r = run(16, GWEI).await;
+    r.fake.chain.lock().unwrap().values = r
+        .slots
+        .iter()
+        .map(|id| (id.clone(), quoted_value(&config(), U256::from(2 * GWEI))))
+        .collect();
+    for _ in 0..3 {
+        r.tick().await;
+    }
+    assert_eq!(r.sent(), 3);
+    // The payee was blacklisted after the batch was certified.
+    {
+        let mut chain = r.fake.chain.lock().unwrap();
+        chain.settle_reverts = true;
+        chain.refused = vec![r.slots[2].clone()];
+    }
+    r.tick().await;
+    assert_eq!(r.sent(), 3);
+    assert_eq!(
+        r.status(2).await,
+        (Status::Released, Some("payout_failed".into()))
+    );
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    r.fake.chain.lock().unwrap().settle_reverts = false;
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![16, 15]);
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    assert_eq!(r.sent(), 7);
+    assert_eq!(r.status(0).await.0, Status::Settled);
+}
+
+// Root commits (`newRoot` slots).
+
+/// `n` slots, the first `commits` of them `newRoot` slots against the pool's current root, not
+/// yet committed.
+async fn committing(n: usize, commits: usize, price: u64) -> Run {
+    let r = run_with(n, price, |slot| {
+        let i = slot.admitted_at - START;
+        slot.commit = (i as usize) < commits;
+    })
+    .await;
+    r.chain().unknown = vec![ROOT];
+    r
+}
+
+#[tokio::test]
+async fn a_root_is_committed_only_for_a_batch_that_was_chosen() {
+    // Two slots cannot pay for a batch: no commit is sent for them, however long they wait.
+    let mut r = committing(2, 2, 2 * GWEI).await;
+    for _ in 0..3 {
+        r.chain().now += 12;
+        r.tick().await;
+    }
+    assert!(r.chain().commits.is_empty());
+    assert_eq!(r.status(0).await.0, Status::Queued);
+
+    // Sixteen do: one commit, then the batch goes on once its root is known.
+    let mut r = committing(16, 3, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    assert_eq!(r.chain().aggregated, Vec::<usize>::new());
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    r.chain().mine = true;
+    r.tick().await;
+    assert_eq!(r.chain().aggregated, vec![16]);
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    assert_eq!(r.status(0).await, (Status::Settled, None));
+    let batch = r.store.open_batch().await.unwrap();
+    assert!(batch.is_none());
+    assert_eq!(r.chain().commits.len(), 1);
+}
+
+#[tokio::test]
+async fn a_slot_whose_root_can_no_longer_be_committed_is_released() {
+    let mut r = committing(16, 1, 2 * GWEI).await;
+    // A note landed: the pool's current root is another.
+    r.chain().current = B256::repeat_byte(0x22);
+    r.tick().await;
+    assert_eq!(
+        r.status(0).await,
+        (Status::Released, Some("root_changed".into()))
+    );
+    assert!(r.chain().commits.is_empty());
+    // A root committed since needs no commit of its own.
+    let mut r = committing(16, 1, 2 * GWEI).await;
+    r.chain().unknown.clear();
+    r.tick().await;
+    assert!(r.chain().commits.is_empty());
+    assert!(!r.slot(0).await.commit);
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_lost_commit_releases_its_slots_and_holds_back_commits_for_a_while() {
+    let mut r = committing(17, 1, 2 * GWEI).await;
+    r.chain().commit_loses = true;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    r.tick().await;
+    assert_eq!(
+        r.status(0).await,
+        (Status::Released, Some("root_changed".into()))
+    );
+    // The others wait for a batch of their own, which needs no commit.
+    assert_eq!(r.status(1).await.0, Status::Queued);
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    assert_eq!(r.chain().aggregated, vec![16]);
+}
+
+#[tokio::test]
+async fn while_commits_are_held_back_newroot_slots_wait() {
+    let mut r = committing(16, 16, 2 * GWEI).await;
+    r.engine.commit_lost_at = Some(START - 3000);
+    r.tick().await;
+    assert!(r.chain().commits.is_empty());
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    r.chain().now = START + 601;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+}
+
+// Settlements read from the chain.
+
+#[tokio::test]
+async fn a_batch_another_sender_settled_is_recorded_with_its_fee_notes() {
+    let mut r = run(16, 2 * GWEI).await;
+    for _ in 0..3 {
+        r.tick().await;
+    }
+    assert_eq!(r.sent(), 3);
+    // Anyone may redeem the certified digest: it is settled before the executor's `settle`.
+    {
+        let mut chain = r.chain();
+        let other = B256::repeat_byte(0xab);
+        for i in 0..16 {
+            chain
+                .landed
+                .insert(hex::encode(keccak256(format!("slot{i}"))), other);
+            chain.spent.extend(notes(i).0);
+        }
+    }
+    r.tick().await;
+    assert_eq!(r.sent(), 3);
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+        assert_eq!(
+            r.slot(i).await.transaction_hash,
+            Some(B256::repeat_byte(0xab))
+        );
+    }
+    assert_eq!(
+        r.chain().settled.iter().map(|s| s.0.len()).sum::<usize>(),
+        16
+    );
+    assert!(r.store.open_batch().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn slots_settled_before_the_executors_settle_are_not_counted_as_skipped() {
+    let mut r = run(16, 2 * GWEI).await;
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    // Two rows landed in another sender's `settle` while the executor's was pending: it skips
+    // them as spent.
+    {
+        let mut chain = r.chain();
+        let other = B256::repeat_byte(0xab);
+        for row in [5usize, 6] {
+            let i = chain.batch[row];
+            chain
+                .landed
+                .insert(hex::encode(keccak256(format!("slot{i}"))), other);
+        }
+        chain.skips = vec![(5, 2), (6, 2)];
+    }
+    r.tick().await;
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+    }
+    assert_eq!(r.chain().settled[0].0.len(), 16);
+}
+
+#[tokio::test]
+async fn a_crash_while_recording_a_settlement_records_it_after_the_restart() {
+    let mut r = run(16, 2 * GWEI).await;
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    r.chain().record_fails = true;
+    assert!(r.engine.tick().await.is_err());
+    assert_eq!(r.status(0).await.0, Status::Settling);
+    let mut engine = Engine::new(r.fake.clone(), r.store.clone(), Statuses::default());
+    engine.tick().await.unwrap();
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+    }
+    let chain = r.chain();
+    assert_eq!(chain.sent.len(), 4);
+    assert_eq!(chain.settled.len(), 1);
+    assert_eq!(chain.settled[0].0.len(), 16);
+}
+
+#[tokio::test]
+async fn a_slot_released_after_certification_that_lands_later_is_settled() {
+    let mut r = run(16, 2 * GWEI).await;
+    for _ in 0..3 {
+        r.tick().await;
+    }
+    r.chain().settle_reverts = true;
+    r.tick().await;
+    assert_eq!(
+        r.status(0).await,
+        (Status::Released, Some("settlement_failed".into()))
+    );
+    assert!(r.slot(0).await.certified);
+    r.chain()
+        .landed
+        .insert(r.slots[0].clone(), B256::repeat_byte(0xcd));
+    r.tick().await;
+    assert_eq!(r.status(0).await, (Status::Settled, None));
+    assert_eq!(r.chain().settled[0].0, vec![("cm0".into(), "row0".into())]);
+}
+
+// Transactions the executor lost or cannot raise.
+
+#[tokio::test]
+async fn a_transaction_whose_nonce_was_taken_is_sent_again() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
+    assert_eq!(r.sent(), 1);
+    r.chain().taken = true;
+    r.tick().await;
+    assert_eq!(r.sent(), 2);
+    let sent = r.chain().sent.clone();
+    assert_eq!(sent[0].input, sent[1].input);
+    assert_eq!(r.status(0).await.0, Status::Settling);
+}
+
+#[tokio::test]
+async fn a_first_transaction_stuck_below_the_price_is_cancelled_and_its_slots_wait_again() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
+    // Gas jumps past what the fees pay for; the transaction waits, then is cancelled.
+    {
+        let mut chain = r.chain();
+        chain.price = 40 * GWEI;
+        chain.now += 60;
+    }
+    r.tick().await;
+    let (bumps, cancels) = {
+        let chain = r.chain();
+        (chain.bumps, chain.cancels)
+    };
+    assert_eq!((bumps, cancels), (0, 0));
+    r.chain().now = START + 600;
+    r.tick().await;
+    assert_eq!(r.chain().cancels, 1);
+    r.chain().mine = true;
+    r.tick().await;
+    for i in 0..16 {
+        assert_eq!(r.status(i).await.0, Status::Queued);
+    }
+    assert!(r.store.open_batch().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_batch_whose_notes_are_spent_after_it_started_settles_the_rest_at_the_smallest_loss() {
+    let mut r = run(16, 2 * GWEI).await;
+    for _ in 0..3 {
+        r.tick().await;
+    }
+    // Ten owners spent their notes directly after certification: the six left no longer cover
+    // what was spent, but do cover `settle` itself.
+    {
+        let mut chain = r.chain();
+        for i in 0..10 {
+            chain.spent.extend(notes(i).0);
+        }
+    }
+    r.tick().await;
+    assert_eq!(r.sent(), 3);
+    assert_eq!(r.status(12).await.0, Status::Settling);
+    // In the last block their deadlines allow, `settle` is sent at the cap the six pay for.
+    r.chain().now = START + 3600 + 15 - 2 * 12 + 1;
+    let batch = r.chain().batch.clone();
+    r.chain().skips = batch
+        .iter()
+        .enumerate()
+        .filter_map(|(row, &i)| (i < 10).then_some((row as u64, 2)))
+        .collect();
+    r.tick().await;
+    assert_eq!(r.sent(), 4);
+    r.tick().await;
+    assert_eq!(r.status(12).await, (Status::Settled, None));
+    assert_eq!(r.status(0).await, (Status::Skipped, Some("spent".into())));
+}
+
+#[tokio::test]
+async fn slots_are_batched_first_admitted_first_whatever_their_deadlines() {
+    let mut r = run_with(17, 2 * GWEI, |slot| {
+        // The last admitted has the soonest deadline.
+        if slot.admitted_at == START + 16 {
+            slot.side.expiry = START + 3000;
+        }
+    })
+    .await;
+    r.tick().await;
+    assert_eq!(r.status(16).await.0, Status::Queued);
+    assert_eq!(r.status(0).await.0, Status::Settling);
+}
+
+#[tokio::test]
+async fn the_route_is_off_where_blocks_are_not_ethereums() {
+    let mut c = config();
+    c.chain_id = 10;
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    assert_eq!(
+        super::unavailable(&c, &rpc).await,
+        Some("chain_unsupported")
+    );
+}
+
+#[tokio::test]
+async fn a_slot_whose_deadline_leaves_no_time_in_the_queue_is_refused() {
+    let mut a = admitting(nullifiers_of("transfer")).await;
+    let q = batch_quote(&a, "transfer").await;
+    a.admission.config.batch.aggregate_timeout_seconds = a.config.batch.quote_seconds;
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::SimulationFailed("Expired")
+    );
+}
+
+#[tokio::test]
+async fn a_newroot_slot_is_queued_without_any_transaction_sent() {
+    let a = admitting(nullifiers_of("transfer")).await;
+    a.chain
+        .root_unknown
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // The proof's root is the pool's current one, not yet committed.
+    let values =
+        |q: &Quote| match &relay_wire::submission("transfer", q, a.config.executor, Address::ZERO)
+            .submission
+            .request
+            .actions[0]
+        {
+            Action::Transact(t) => TransactValues::new(t.pv.clone()).unwrap(),
+            _ => unreachable!(),
+        };
+    *a.chain.current_root.lock().unwrap() =
+        Some(values(&relay_wire_quote(&a.config, "transfer")).root());
+    let q = Quote::issue_priced(
+        &a.config,
+        &a.rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        "transfer",
+        support::position(),
+        None,
+        true,
+        Route::Batch,
+    )
+    .await
+    .unwrap();
+    let (enqueue, raw) = submission(&a, &q, |_| {});
+    let status = a.admission.admit(&enqueue, &raw).await.unwrap();
+    assert_eq!(status["state"], "queued");
+    let id = crate::storage::journal::id(&q.id).unwrap();
+    let slot = a.admission.store.get(&id).await.unwrap().unwrap();
+    assert!(slot.commit);
+    assert_eq!(slot.commitments, values(&q).commitments());
+    assert_eq!(
+        a.chain.broadcasts.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}

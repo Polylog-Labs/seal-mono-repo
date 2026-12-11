@@ -1,0 +1,32 @@
+.account-sync-notice {
+  position: fixed;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 80;
+  width: min(420px, calc(100vw - 48px));
+  margin: 0;
+  align-items: flex-start;
+  box-shadow: 0 8px 30px #02122925;
+}
+.account-sync-notice > svg {
+  flex-shrink: 0;
+}
+.account-sync-notice > div {
+  min-width: 0;
+}
+.account-sync-notice p {
+  margin: 6px 0;
+}
+.account-sync-notice details {
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+}
+@media (max-width: 760px) {
+  .account-sync-notice {
+    right: 16px;
+    bottom: calc(var(--mobile-nav-space, 70px) + 20px);
+    width: calc(100vw - 32px);
+  }
+}

@@ -1,0 +1,23 @@
+/* The relayer can't be reached: what that means, and both ways on (RelayerDownNotice.tsx). */
+.connection-notice.relayer-down-notice {
+  margin: 0 0 14px;
+  text-align: left;
+}
+.relayer-down-notice > div {
+  min-width: 0;
+}
+.relayer-down-notice p {
+  line-height: 1.45;
+}
+.relayer-down-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.relayer-down-actions .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-target, 44px);
+}

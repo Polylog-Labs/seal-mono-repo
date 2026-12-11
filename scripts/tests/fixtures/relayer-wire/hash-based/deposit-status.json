@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/relay/deposits/0x030b87f3310d67643b98702a24432f31a00c396b5300d0a5d0a77d12938f53b7"
+  },
+  "status": 200,
+  "body": {
+    "id": "0x030b87f3310d67643b98702a24432f31a00c396b5300d0a5d0a77d12938f53b7",
+    "status": "confirmed",
+    "fee": "180000",
+    "transactionHash": "0x14706be06134c6cf502a20287ba0721f0940ed629ffb77ce1c35887de811bbe8"
+  }
+}

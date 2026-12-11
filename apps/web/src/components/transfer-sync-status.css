@@ -1,0 +1,85 @@
+.transfer-sync-status {
+  margin: 4px 0 16px;
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.transfer-sync-row,
+.transfer-sync-row > strong,
+.transfer-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.transfer-sync-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  padding: 6px 0;
+}
+.transfer-sync-row > strong {
+  min-height: 36px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.transfer-sync-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.transfer-sync-status[data-phase="ready"] .transfer-sync-dot {
+  background: var(--green);
+}
+.transfer-sync-status:is([data-phase="incomplete"], [data-phase="error"])
+  .transfer-sync-dot {
+  background: #c78d35;
+}
+.transfer-sync-actions {
+  gap: 20px;
+}
+.transfer-sync-actions .text-button {
+  min-height: 44px;
+  font-size: 12px;
+}
+.transfer-sync-actions .transfer-sync-toggle {
+  color: var(--muted);
+}
+.transfer-sync-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.transfer-sync-details {
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.transfer-sync-details dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 16px;
+}
+.transfer-sync-details dt {
+  margin-bottom: 6px;
+}
+.transfer-sync-details dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-sync-details p,
+.transfer-sync-message {
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 6px 0;
+}
+.transfer-sync-message {
+  margin: 0 0 12px 17px;
+}
+@media (max-width: 760px) {
+  .transfer-sync-details dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

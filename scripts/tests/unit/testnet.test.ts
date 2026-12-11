@@ -1,0 +1,299 @@
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { hexlify } from "ethers";
+import { xwingPublicKey } from "@seal-pool/sdk";
+import {
+  SYNTHETIC_USDC,
+  SYNTHETIC_WETH,
+  syntheticDeployment,
+} from "../support/testnet.ts";
+import { relayerConfig } from "../../relayer/prepare-relayer.ts";
+
+const keys = {
+  executor: "0x" + "11".repeat(20),
+  submissionKey: hexlify(xwingPublicKey(new Uint8Array(32), "submission")),
+};
+const zero = "0x" + "00".repeat(20);
+const MARKET = [
+  "intentAdapter",
+  "depositAdapter",
+  "depositAddressFactory",
+  "depositSweeps",
+  "solver",
+  "rfq",
+  "treasury",
+];
+
+test("service configuration names the pool, its positions and the operations' gas budgets", () => {
+  const deployment = syntheticDeployment();
+  const relay = relayerConfig(deployment, keys);
+  assert.equal(relay.pool, deployment.sealPool.pool);
+  assert.equal(relay.deploymentBlock, 7);
+  assert.equal(relay.mode, "simulate");
+  assert.deepEqual(relay.positions, deployment.sealPool.positions);
+  // One asset per token: ETH leaves the pool as WETH and is priced as WETH.
+  assert.deepEqual(relay.assets, {
+    [zero]: {
+      underlying: SYNTHETIC_WETH,
+      symbol: "WETH",
+      decimals: 18,
+      nativeWrapped: true,
+      usd: [],
+      testFee: null,
+    },
+    [SYNTHETIC_USDC.toLowerCase()]: {
+      underlying: SYNTHETIC_USDC,
+      symbol: "USDC",
+      decimals: 6,
+      nativeWrapped: false,
+      usd: [],
+      testFee: null,
+    },
+  });
+  // Sepolia's floors.
+  assert.deepEqual(relay.actionGas, {
+    transfer: 9_000_000,
+    withdraw: 9_000_000,
+    consolidate: 18_500_000,
+  });
+  assert.equal(relay.overrides.feeClaimGas, relay.actionGas.transfer);
+  for (const key of [...MARKET, "scope", "feePrecommitment"])
+    assert.ok(!(key in relay), key);
+});
+
+test("serves the market adapters of the selected SealPool", () => {
+  const deployment = syntheticDeployment();
+  const address = (n: number) => "0x" + n.toString(16).padStart(40, "0");
+  const adapters = {
+    intentAdapter: address(10),
+    rfqAdapter: address(11),
+    depositAdapter: address(12),
+    depositAddressFactory: address(13),
+  };
+  const configured = {
+    ...deployment,
+    sealPool: { ...deployment.sealPool, ...adapters },
+  };
+  const relay = relayerConfig(configured, keys);
+  assert.equal(relay.intentAdapter, adapters.intentAdapter);
+  assert.deepEqual(relay.rfq, { adapter: adapters.rfqAdapter });
+  assert.equal(relay.depositAdapter, adapters.depositAdapter);
+  assert.equal(relay.depositAddressFactory, adapters.depositAddressFactory);
+  for (const invalid of [
+    zero,
+    keys.executor,
+    configured.sealPool.pool,
+    adapters.depositAdapter,
+    "invalid",
+  ])
+    assert.throws(
+      () =>
+        relayerConfig(
+          {
+            ...configured,
+            sealPool: { ...configured.sealPool, intentAdapter: invalid },
+          },
+          keys,
+        ),
+      /market adapter/,
+    );
+});
+
+test("Ethereum budgets cover the fork measurements of every relayed operation with headroom", () => {
+  const deployment = {
+    ...syntheticDeployment(),
+    chainId: 1,
+    sealPool: { ...syntheticDeployment().sealPool, chainId: 1 },
+  };
+  const relay = relayerConfig(deployment, keys);
+  const report = JSON.parse(
+    readFileSync(
+      new URL("../../../config/measured-gas.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const operation of ["transfer", "withdraw", "consolidate"] as const) {
+    const forms = report.measurements.filter(
+      (m: { operation: string; relayed: boolean }) =>
+        m.relayed && m.operation === operation,
+    );
+    assert.ok(forms.length, operation);
+    for (const form of forms)
+      assert.ok(
+        relay.actionGas[operation] >= Math.ceil((form.gas * 12_500) / 10000),
+        form.id,
+      );
+  }
+});
+
+test("Ethereum prices only tokens with a fee policy, by their underlying", () => {
+  const base = syntheticDeployment();
+  const usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+  const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+  const position = (token: string, symbol: string, decimals: number) => ({
+    ...base.sealPool.positions[2],
+    id: "0x" + BigInt(token).toString(16).padStart(64, "0"),
+    token,
+    symbol,
+    decimals,
+  });
+  const deployment = {
+    ...base,
+    chainId: 1,
+    sealPool: {
+      ...base.sealPool,
+      chainId: 1,
+      weth,
+      positions: [
+        base.sealPool.positions[0],
+        position(usdc, "USDC", 6),
+        position(SYNTHETIC_USDC, "XYZ", 6),
+      ],
+    },
+  };
+  const relay = relayerConfig(deployment, keys);
+  assert.deepEqual(Object.keys(relay.assets), [zero, usdc.toLowerCase()]);
+  assert.equal(relay.assets[zero].symbol, "WETH");
+  assert.equal(relay.assets[zero].underlying, weth);
+  assert.equal(relay.assets[zero].nativeWrapped, true);
+  assert.equal(relay.assets[usdc.toLowerCase()].symbol, "USDC");
+  assert.ok(relay.nativeUsd.length);
+  assert.throws(
+    () =>
+      relayerConfig(
+        {
+          ...deployment,
+          sealPool: {
+            ...deployment.sealPool,
+            positions: [position(usdc, "USDC", 18)],
+          },
+        },
+        keys,
+      ),
+    /decimals/,
+  );
+});
+
+test("a local deployment prices a test fee in every token", () => {
+  const base = syntheticDeployment();
+  const relay = relayerConfig(
+    {
+      ...base,
+      chainId: 31337,
+      sealPool: { ...base.sealPool, chainId: 31337 },
+    },
+    keys,
+  );
+  assert.deepEqual(
+    Object.values(relay.assets).map((asset: any) => asset.testFee),
+    ["10000000000000000", "10000"],
+  );
+  assert.deepEqual(relay.actionGas, {
+    transfer: 6_000_000,
+    withdraw: 6_000_000,
+    consolidate: 12_000_000,
+  });
+});
+
+test("service configuration rejects other pools, zero or malformed identities", () => {
+  const deployment = syntheticDeployment();
+  const seal = deployment.sealPool;
+  const invalid = (change: object, expected: RegExp) =>
+    assert.throws(
+      () => relayerConfig({ ...deployment, ...change }, keys),
+      expected,
+    );
+  invalid({ chainId: 5 }, /deployment identity/);
+  invalid({ sealPool: undefined }, /deployment identity/);
+  invalid({ sealPool: { ...seal, chainId: 1 } }, /deployment identity/);
+  invalid({ sealPool: { ...seal, pool: zero } }, /deployment identity/);
+  invalid({ sealPool: { ...seal, positions: [] } }, /deployment identity/);
+  for (const change of [
+    { id: "0x1" },
+    { mode: "loop" },
+    { token: "0x1" },
+    { decimals: 37 },
+    { symbol: "" },
+  ])
+    invalid(
+      {
+        sealPool: {
+          ...seal,
+          positions: [{ ...seal.positions[2], ...change }],
+        },
+      },
+      /position deployment/,
+    );
+  assert.throws(
+    () => relayerConfig(deployment, { ...keys, executor: zero }),
+    /deployment identity/,
+  );
+  assert.throws(
+    () => relayerConfig(deployment, { ...keys, submissionKey: "0x00" }),
+    /public key/,
+  );
+});
+
+test("the deploy build verifies through the first public Sepolia RPC that serves the pool's deployment block", async () => {
+  const { createServer } = await import("node:http");
+  const { pickVerificationRpc } = await import(
+    "../../build/pick-verification-rpc.ts"
+  );
+  const fromBlock = 100;
+  // Each fake node answers eth_chainId and eth_getBlockByNumber the way one kind of provider does.
+  // Only the block header is asked for: an ordinary full node qualifies, no archive state.
+  const node = (chainId: string, block: object | null | Error) =>
+    new Promise<{ url: string; close: () => void }>((resolve) => {
+      const server = createServer((request, response) => {
+        let body = "";
+        request.on("data", (chunk) => (body += chunk));
+        request.on("end", () => {
+          const { method, params } = JSON.parse(body);
+          const reply =
+            method === "eth_chainId"
+              ? { result: chainId }
+              : (assert.equal(method, "eth_getBlockByNumber"),
+                assert.deepEqual(params, ["0x64", false]),
+                block instanceof Error
+                  ? { error: { message: block.message } }
+                  : { result: block });
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, ...reply }));
+        });
+      });
+      server.listen(0, "127.0.0.1", () => {
+        const { port } = server.address() as { port: number };
+        resolve({
+          url: `http://127.0.0.1:${port}`,
+          close: () => server.close(),
+        });
+      });
+    });
+  const header = { number: "0x64", hash: "0x" + "cd".repeat(32) };
+  const wrongChain = await node("0x1", header);
+  const missing = await node("0xaa36a7", null);
+  const failing = await node("0xaa36a7", new Error("history unavailable"));
+  const full = await node("0xaa36a7", header);
+  try {
+    const picked = await pickVerificationRpc({
+      chainId: 11155111,
+      rpcFallbacks: [wrongChain.url, missing.url, failing.url, full.url],
+      rpcUrl: missing.url,
+      sealPool: { deploymentBlock: fromBlock },
+    });
+    assert.equal(picked.url, full.url);
+    assert.equal(picked.failures.length, 3);
+    assert.match(picked.failures[0], /chain 1, not 11155111/);
+    assert.match(picked.failures[1], /no pool deployment block/);
+    assert.match(picked.failures[2], /history unavailable/);
+    const none = await pickVerificationRpc({
+      chainId: 11155111,
+      rpcFallbacks: [missing.url],
+      sealPool: { deploymentBlock: fromBlock },
+    });
+    assert.equal(none.url, undefined);
+  } finally {
+    for (const server of [wrongChain, missing, failing, full]) server.close();
+  }
+});

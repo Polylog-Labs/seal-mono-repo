@@ -1,0 +1,145 @@
+.position-panel > .button {
+  align-self: flex-start;
+}
+.position-locked .button {
+  margin-top: 3px;
+}
+.position-locked p {
+  margin-top: 4px;
+}
+.position-refresh {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.position-dialog-content {
+  display: grid;
+  gap: 12px;
+  padding: 16px 24px 24px;
+  overflow-wrap: anywhere;
+}
+.position-account-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.position-share-balance {
+  display: block;
+  margin-top: 3px;
+}
+#position-order-expiry {
+  width: 6ch;
+  text-align: right;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  appearance: textfield;
+}
+#position-order-expiry:focus-visible {
+  outline: none;
+}
+#position-order-expiry::-webkit-inner-spin-button {
+  appearance: none;
+}
+.position-address-value {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--text);
+}
+.position-address-value {
+  font-family: monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+.position-receive-body .text-button {
+  justify-self: start;
+}
+.position-receive-body .copy-control {
+  display: grid;
+}
+.position-receive-body .address-qr {
+  margin: 0;
+}
+/* From 360 px up the code stays at 280 CSS pixels: it takes the panel's side padding, and the
+   content must not clip it. The dock itself scrolls. */
+@media (max-width: 760px) {
+  .side-dock .modal.position-receive-dialog > .modal-content {
+    overflow: visible;
+  }
+  .position-receive-body .address-qr {
+    margin-inline: -20px;
+  }
+  .position-receive-body .address-qr p {
+    padding-inline: 20px;
+  }
+}
+.swap-ticket-header .segmented-control {
+  display: inline-flex;
+  width: auto;
+}
+.swap-ticket-header .segmented-control button {
+  white-space: nowrap;
+}
+.swap-page-ticket > .fine-print {
+  margin: 12px 0;
+  font-size: 12px;
+}
+
+.position-request-dialog .position-dialog-content {
+  padding: 0;
+  gap: 22px;
+}
+.position-request-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.position-action-modal .transaction-completion {
+  width: min(100%, 480px);
+  margin-inline: auto;
+}
+.position-transaction-wait {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  /* Clear of the panel's title, which sits directly above while waiting. */
+  margin-top: 18px;
+}
+.position-transaction-wait .seal-loader {
+  flex: none;
+}
+/* A deposit that stopped part way: its stages, clear of the panel's title. */
+.position-dialog-content > .deposit-steps {
+  margin-top: 8px;
+}
+
+.position-test-tokens form {
+  display: grid;
+  gap: 14px;
+}
+
+.position-test-token-amount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.position-test-token-amount .swap-token-select {
+  min-height: 44px;
+}
+
+.position-test-tokens form > .button {
+  justify-self: start;
+}

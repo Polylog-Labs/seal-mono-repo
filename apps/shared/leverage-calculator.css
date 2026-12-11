@@ -1,0 +1,58 @@
+.leverage-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.leverage-calc-grid > * {
+  min-width: 0;
+}
+.leverage-calc-results {
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--leverage-calc-border);
+}
+.leverage-calc-prices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.leverage-calc-forecast-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.leverage-calc-forecast-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 5px 0 0;
+  color: var(--leverage-calc-forecast-color);
+}
+.leverage-calc-pnl {
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+.leverage-calc-return {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(
+    in srgb,
+    var(--leverage-calc-forecast-color) 10%,
+    transparent
+  );
+  font-size: 11px;
+}
+@media (max-width: 700px) {
+  .leverage-calc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .leverage-calc-results {
+    padding: 20px 0 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--leverage-calc-border);
+  }
+}

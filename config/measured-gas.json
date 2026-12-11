@@ -1,0 +1,260 @@
+{
+  "version": 1,
+  "notice": "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool: ETH in its idle position. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
+  "measuredAt": "2026-12-11T08:38:14.842Z",
+  "chain": {
+    "kind": "anvil",
+    "chainId": 31337,
+    "hardfork": "osaka",
+    "fork": {
+      "chainId": 1,
+      "block": 26605792,
+      "hash": "0x38649602e1e6168b84d63acee48ae3164e8cdcd071c34a1a9edd60e1e3ce44c0"
+    },
+    "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+    "pool": "0x61b1179E34c9Dce200259FeBa1Df02551B304112",
+    "positions": [
+      {
+        "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000010000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "mode": "aave"
+      },
+      {
+        "id": "0x000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "symbol": "USDC",
+        "decimals": 6,
+        "mode": "idle"
+      },
+      {
+        "id": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "symbol": "USDC",
+        "decimals": 6,
+        "mode": "aave"
+      },
+      {
+        "id": "0x000000000000000000000000dac17f958d2ee523a2206206994597c13d831ec7",
+        "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "symbol": "USDT",
+        "decimals": 6,
+        "mode": "idle"
+      },
+      {
+        "id": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+        "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "symbol": "USDT",
+        "decimals": 6,
+        "mode": "aave"
+      },
+      {
+        "id": "0x0000000000000000000000006b175474e89094c44da98b954eedeac495271d0f",
+        "token": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+        "symbol": "DAI",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000016b175474e89094c44da98b954eedeac495271d0f",
+        "token": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+        "symbol": "DAI",
+        "decimals": 18,
+        "mode": "aave"
+      },
+      {
+        "id": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "symbol": "WETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000007f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+        "token": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+        "symbol": "wstETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000017f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+        "token": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+        "symbol": "wstETH",
+        "decimals": 18,
+        "mode": "aave"
+      },
+      {
+        "id": "0x0000000000000000000000002260fac5e5542a773aa44fbcfedf7c193bc2c599",
+        "token": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "symbol": "WBTC",
+        "decimals": 8,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000012260fac5e5542a773aa44fbcfedf7c193bc2c599",
+        "token": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "symbol": "WBTC",
+        "decimals": 8,
+        "mode": "aave"
+      }
+    ],
+    "forge": "1.5.1-v1.5.1",
+    "anvil": "1.5.1-v1.5.1"
+  },
+  "claimBatch": 8,
+  "sources": {
+    "digest": "218d49aa17bc013832218fd832703dce2c811e990fc4d984897a7ebbb93e8bcc",
+    "files": {
+      "releases/prover/seal-wasm/manifest.json": "09da16e23e4f6bae9a13bb79d367e26494fd1800545dd6ba9682b5f70da65a5e",
+      "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "d91d72029fb3871d8fcb90954c61594a01ba6ed62213dfa4085a89ffc82b018f",
+      "seal-pool/packages/contracts/src/contracts/seal/adapters/ConvertAdapter.sol": "c657b9e21a35e0f9ae2222c96680548e9424c4d522301cfb96dfd73acf859ef0",
+      "seal-pool/packages/contracts/src/contracts/seal/adapters/DepositAdapter.sol": "08659b52031740c9fcd83360eeb4f14b2f7ecff486d0df67f786e3d3e3693efa",
+      "seal-pool/packages/contracts/src/contracts/seal/adapters/IntentAdapter.sol": "5acf134659cad81834aca1b7e176edd0004e8a92bf57e9a877104fa44f94a590",
+      "seal-pool/packages/contracts/src/contracts/seal/adapters/RfqAdapter.sol": "b1b625383acea3744ef4d7c2a7209becdcf3d306ea7082e572fb4c564d0fbbc4",
+      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol": "cdd0b9e8b9dc73a801f409c72ef11a81c615641cac999c7fc8478050b44dbbc7",
+      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol": "311b9d19bd9d3f258345dcbd293517635a609f500a14aa5dec72af0a0ed22451",
+      "seal-pool/packages/contracts/src/contracts/seal/pool/IAaveV3.sol": "7a3bb3177123e84db5774028b8a776c70ffd86d8bd1f1030fab29f2ca0d583d0",
+      "seal-pool/packages/contracts/src/contracts/seal/pool/SealPool.sol": "e1c6fe605fe861b658f0440b9b6c12199e21dde4cc487a8676ea75b0b394f0d9",
+      "seal-pool/packages/contracts/src/contracts/seal/routing/IIntentSolver.sol": "9b08afa5b90f9668c101615b80864a1fd7e140fc6e5e7e1ddd73f493c78b352c",
+      "seal-pool/packages/contracts/src/contracts/seal/routing/SealRouteSolver.sol": "37320ad8dab7faf7e9d18374879693dacd1ffb900c5282503d98e1e1f3a2fed5",
+      "seal-pool/packages/contracts/src/contracts/seal/settlement/BatchSettlement.sol": "846e5916970f391738703255e98ef18029571e96a4e99df4c1a4612328d3ba61",
+      "seal-pool/packages/contracts/src/contracts/seal/settlement/RfqCalldata.sol": "84760ddf494f9154290fbe64bdcf5fccb4e21feea87df9330a7e93d4e790509b",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol": "13c482d94c4bd9beb38cda9c9c5522eac85883f3a3fe707dbc03a08e2ac2b446",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidatePV.sol": "06fc5d4845a5621c460495f0176559891781d11c397dfad417b7c311322c7c38",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateVerifierP100T.sol": "9fded795bcd218a17aa908ab8cdfada4f9aac926cb536f8f950ea051948c3809",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/IConsolidateVerifier.sol": "e2ee24cecfca2a89750b780409bc68e6837bd76732c58f13c5e9f76c6a917551",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/IRootVerifier.sol": "ef512a3ca7714246db3768e5319adfbce1146b4a5f2ff38793dfbc6d180e233a",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/ITransactVerifier.sol": "d6c1c84af0c3dfdfd9dfb1250a5411c784b2042c142e3731eec144f3a50639f2",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/Poseidon1KB16.sol": "bdb6d7b830d66d32cf49baa165f54963e7a09cd90d6b4157c3be433e0507815d",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/RootVerifierTransact16P100.sol": "890b5e9a3eed26c4104a14fec67d0def499c04391ca238633378d5e654aa82a3",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/TransactConstraintsP100T.sol": "89bf314965e0fea5aad035320f3148ec3672cb4b675f743ccf0e2cb17cb42a05",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/TransactPV.sol": "cac0266f33828c63a76a2bc2291d31d6a2c815e56214a55eebdeed1f2a482eb1",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/TransactVerifierP100T.sol": "70c3f9f26206d2b5cd952fd3af3e4624bc68d34f6733f9bdbabda312bb03c01b",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/ConsolidateP100TConstants.sol": "bb47c7ba130eb1ff1b203970ec39e063fa90e9183a0e51b5db7947ff71dad698",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/ConsolidateP100TData.sol": "d8ed148933fb94283c7454fa473c45355a68c8aff8a3953636730545eab3e8f9",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/Poseidon1Zeros.sol": "a0adb09ee039cb59f1c4cd798d73c5547784ccbd0498bab7327af3ef1623273e",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol": "366c576664b95a5520138fc76ce7608f5262f68230c493652e2379620bb43ef1",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol": "720493b81cb7212464fb6eead69b755dc357ca0aa2f0318e89732886ffbd535b",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/TransactP100TConstants.sol": "4af17e1f24733e11bc51304a8a5f53eabdc6fc234cc9a72dd668e5144c969243",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/TransactP100TData.sol": "eb6c49f52507dbb4081735bda23907812dafef5a5f7a448dc9a1f285da84eea4"
+    }
+  },
+  "measurements": [
+    {
+      "id": "deposit-idle",
+      "label": "Deposit ETH into its idle position",
+      "method": "SealPool.deposit",
+      "action": "deposit",
+      "notes": 0,
+      "relayed": false,
+      "gas": 120868,
+      "calldataBytes": 164
+    },
+    {
+      "id": "commit-root",
+      "label": "Commit the root over new notes (inline in a spend's transaction)",
+      "method": "SealPool.commitRoot",
+      "action": "commitRoot",
+      "notes": 0,
+      "relayed": true,
+      "gas": 1028479,
+      "calldataBytes": 4
+    },
+    {
+      "id": "transfer-1-relayed",
+      "label": "Claim a payment through the relayer (one note, fee note)",
+      "method": "SealPool.transact",
+      "action": "transfer",
+      "operation": "transfer",
+      "notes": 1,
+      "relayed": true,
+      "gas": 4421045,
+      "calldataBytes": 82180
+    },
+    {
+      "id": "transfer-2-relayed",
+      "label": "Pay through the relayer (two notes, fee note)",
+      "method": "SealPool.transact",
+      "action": "transfer",
+      "operation": "transfer",
+      "notes": 2,
+      "relayed": true,
+      "gas": 4558173,
+      "calldataBytes": 81796
+    },
+    {
+      "id": "withdraw-2-relayed",
+      "label": "Withdraw through the relayer (two notes, public fee)",
+      "method": "SealPool.transact",
+      "action": "withdraw",
+      "operation": "withdraw",
+      "notes": 2,
+      "relayed": true,
+      "gas": 4491603,
+      "calldataBytes": 80452
+    },
+    {
+      "id": "consolidate-8",
+      "label": "Merge 8 notes into one",
+      "method": "SealPool.consolidate",
+      "action": "consolidate",
+      "notes": 8,
+      "relayed": true,
+      "gas": 4569784,
+      "calldataBytes": 87556
+    },
+    {
+      "id": "consolidate-relayed",
+      "label": "Merge notes through the relayer: its fee transact, then the consolidation",
+      "method": "SealPool.transact + SealPool.consolidate",
+      "action": "consolidate",
+      "operation": "consolidate",
+      "notes": 2,
+      "relayed": true,
+      "gas": 9009116,
+      "calldataBytes": 167624
+    },
+    {
+      "id": "batch-3",
+      "label": "Settle 3 batch slots through the relayer: the root proof's inputs and FRI, its certification, the settlement",
+      "method": "BatchSettlement.authenticateCompact ×2 + BatchSettlement.certify + BatchSettlement.settle",
+      "action": "batch",
+      "notes": 0,
+      "relayed": true,
+      "slots": 3,
+      "gas": 15873705,
+      "gasPerSlot": 5291235,
+      "calldataBytes": 200496,
+      "transactions": [
+        {
+          "method": "authenticateCompact(inputs)",
+          "gas": 2458650,
+          "calldataBytes": 61188
+        },
+        {
+          "method": "authenticateCompact(fri)",
+          "gas": 2271830,
+          "calldataBytes": 56516
+        },
+        {
+          "method": "certify",
+          "gas": 10377262,
+          "calldataBytes": 80772
+        },
+        {
+          "method": "settle",
+          "gas": 765963,
+          "calldataBytes": 2020
+        }
+      ]
+    }
+  ]
+}

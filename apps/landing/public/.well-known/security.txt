@@ -1,0 +1,9 @@
+# SEAL security contact (RFC 9116).
+# TODO(owner): replace the placeholder Contact with a monitored address before launch, add a
+# Policy URL once the disclosure policy is published, and renew Expires
+# (at most a year ahead). Keep this file identical on sealpool.app and app.sealpool.app,
+# apart from Canonical.
+Contact: mailto:security@sealpool.app
+Expires: 2027-05-25T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://sealpool.app/.well-known/security.txt

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "notice": "Receipts the whitepaper cites from local Anvil chains under Osaka rules, with fresh proofs and keys: scripts/hash-based/e2e.sh (just test-pool-e2e) and a verify-only call of the committed fixtures, measured on 10 December 2026, and the batch route, measured on 11 December 2026 with scripts/hash-based/e2e-batch.sh (E2E_SLOTS=N just test-pool-e2e-batch): batch-N settles N ETH withdrawals, slot 0 spending two notes, through the four transactions (authenticateCompact of the FRI and input paths, certify, settle), listed as their total gas and calldata. The mainnet-fork receipts are in config/measured-gas.json.",
+  "measurements": [
+    { "id": "deposit-eth-idle", "gas": 120868, "calldataBytes": 164 },
+    { "id": "deposit-erc20-idle", "gas": 134987, "calldataBytes": 164 },
+    { "id": "deposit-erc20-aave", "gas": 204162, "calldataBytes": 164 },
+    { "id": "sponsored-deposit", "gas": 409265, "calldataBytes": 708 },
+    { "id": "deposit-address-sweep", "gas": 278988, "calldataBytes": 228 },
+    { "id": "transfer-self", "gas": 4411764, "calldataBytes": 81796 },
+    { "id": "transfer-relayed", "gas": 4516772, "calldataBytes": 81412 },
+    { "id": "claim", "gas": 4474774, "calldataBytes": 81796 },
+    { "id": "refund", "gas": 4412675, "calldataBytes": 80484 },
+    { "id": "withdraw-erc20", "gas": 4532737, "calldataBytes": 81316 },
+    { "id": "withdraw-eth", "gas": 4461699, "calldataBytes": 80452 },
+    { "id": "withdraw-aave", "gas": 4654664, "calldataBytes": 81412 },
+    { "id": "intent-fill", "gas": 4699755, "calldataBytes": 82116 },
+    { "id": "intent-fill-two", "gas": 9353076, "calldataBytes": 164292 },
+    { "id": "rfq", "gas": 8916508, "calldataBytes": 162820 },
+    { "id": "consolidate-3", "gas": 4542053, "calldataBytes": 86404 },
+    { "id": "contract-call", "gas": 4840279, "calldataBytes": 80612 },
+    { "id": "verify-transfer", "gas": 4247872, "calldataBytes": 81764 },
+    { "id": "batch-1", "gas": 15499372, "calldataBytes": 201168 },
+    { "id": "batch-2", "gas": 15810942, "calldataBytes": 201520 },
+    { "id": "batch-4", "gas": 16269321, "calldataBytes": 200592 },
+    { "id": "batch-8", "gas": 17260801, "calldataBytes": 200720 },
+    { "id": "batch-16", "gas": 19608000, "calldataBytes": 210064 }
+  ]
+}

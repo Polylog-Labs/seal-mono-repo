@@ -1,0 +1,357 @@
+/**
+ * Deposit addresses (`SealDepositAddressFactory`, docs/hash-based/SPEC.md §4.12): ordinary-looking
+ * addresses of one owner. An exchange pays one like any address; anyone then sweeps it into a
+ * private note for its owner, for a capped fee. The contract is the reference: `depositAddressOf`
+ * here must equal its `addressOf`.
+ *
+ * Everything about an address derives from the 24 words (§1.2):
+ * - its 128-bit deposit nonce `n = HKDF(D, "seal.deposit-address",
+ *   "nonce|<chain>|<factory>|<position word>|<maxFee>|<maxFeeBps>|<index>", 16)`;
+ * - its precommitment `out(TAG_PRE ‖ pk ‖ secret(deposit.rho, d:<hex n>, 0, 7))`, from the prover's
+ *   helpers;
+ * - its deposit hint, in the terms, so every sweep's `Deposit` event carries it and the words find
+ *   the note (§4.13);
+ * - its rescuer, a secp256k1 key `int(HKDF(D, "seal.deposit-address",
+ *   "rescuer|<chain>|<factory>|d:<hex n>", 64)) mod (N − 1) + 1`, outside the pool and the proofs.
+ */
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import {
+  AbiCoder,
+  Signature,
+  SigningKey,
+  TypedDataEncoder,
+  ZeroAddress,
+  ZeroHash,
+  computeAddress,
+  concat,
+  getAddress,
+  getCreate2Address,
+  getCreateAddress,
+  keccak256,
+} from "ethers";
+import { DEPOSIT_ADDRESS_FACTORY } from "./abi.js";
+import { depositHint } from "./memo.js";
+import { positionHex, positionOf } from "./position.js";
+import type { StarkHelpers } from "./types.js";
+
+/** The factory's CREATE2 salt: the clone arguments already make every address unique. */
+export const DEPOSIT_ADDRESS_SALT = ZeroHash;
+/** The factory's `MAX_FEE_BPS`: no address allows more than 10% of a sweep as its fee. */
+export const DEPOSIT_ADDRESS_MAX_FEE_BPS = 1000;
+export const DEPOSIT_TERMS_TYPE =
+  "tuple(uint256 position,bytes32 precommitment,bytes32 hint,uint128 maxFee,uint16 maxFeeBps,address rescuer)";
+
+/** `DepositTerms`: fixed for the address's life. */
+export interface DepositTerms {
+  position: string;
+  precommitment: string;
+  hint: string;
+  maxFee: bigint;
+  maxFeeBps: number;
+  rescuer: string;
+}
+export interface DepositAddressFees {
+  maxFee: bigint;
+  maxFeeBps: number;
+}
+/** `SealDepositAddress`'s `Rescue`. `token` is the zero address for ETH. */
+export interface DepositRescue {
+  token: string;
+  to: string;
+  fee: bigint;
+  nonce: bigint;
+  deadline: bigint;
+}
+
+const SALT = utf8ToBytes("seal.deposit-address");
+const SECP256K1_ORDER =
+  0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const coder = AbiCoder.defaultAbiCoder();
+const lower = (address: string) => getAddress(address).toLowerCase();
+
+function checkFees(fees: DepositAddressFees) {
+  if (fees.maxFee < 0n || fees.maxFee >= 1n << 128n)
+    throw new Error("Invalid deposit fee cap");
+  if (
+    !Number.isSafeInteger(fees.maxFeeBps) ||
+    fees.maxFeeBps < 0 ||
+    fees.maxFeeBps > DEPOSIT_ADDRESS_MAX_FEE_BPS
+  )
+    throw new Error("Invalid deposit fee rate");
+}
+
+/** The 128-bit deposit nonce of address `index` of `position` under one fee schedule. */
+export function depositAddressNonce(
+  key: Uint8Array,
+  chainId: bigint,
+  factory: string,
+  position: string,
+  fees: DepositAddressFees,
+  index: number,
+): Uint8Array {
+  if (key.length !== 32)
+    throw new RangeError("A deposit-address key is 32 bytes");
+  if (!Number.isSafeInteger(index) || index < 0 || index >= 2 ** 31)
+    throw new RangeError("Invalid deposit-address index");
+  checkFees(fees);
+  return hkdf(
+    sha256,
+    key,
+    SALT,
+    utf8ToBytes(
+      `nonce|${chainId}|${lower(factory)}|${positionHex(position)}|${fees.maxFee}|${fees.maxFeeBps}|${index}`,
+    ),
+    16,
+  );
+}
+
+/** The rescuer of the address whose deposit nonce is `nonce`. */
+export function depositAddressRescuer(
+  key: Uint8Array,
+  chainId: bigint,
+  factory: string,
+  nonce: Uint8Array,
+) {
+  if (nonce.length !== 16) throw new RangeError("A deposit nonce is 16 bytes");
+  const wide = BigInt(
+    `0x${bytesToHex(
+      hkdf(
+        sha256,
+        key,
+        SALT,
+        utf8ToBytes(
+          `rescuer|${chainId}|${lower(factory)}|d:${bytesToHex(nonce)}`,
+        ),
+        64,
+      ),
+    )}`,
+  );
+  const privateKey = `0x${((wide % (SECP256K1_ORDER - 1n)) + 1n).toString(16).padStart(64, "0")}`;
+  return { privateKey, address: computeAddress(privateKey) };
+}
+
+/** The implementation every address delegates to: the factory's first CREATE (nonce 1). */
+export const depositAddressImplementation = (factory: string) =>
+  getCreateAddress({ from: getAddress(factory), nonce: 1 });
+
+/** The factory's checks that need no chain read. */
+export function validateDepositTerms(terms: DepositTerms) {
+  positionOf(terms.position);
+  if (
+    !/^0x[\da-f]{64}$/i.test(terms.precommitment) ||
+    BigInt(terms.precommitment) === 0n
+  )
+    throw new Error("Invalid deposit precommitment");
+  if (!/^0x[\da-f]{64}$/i.test(terms.hint))
+    throw new Error("Invalid deposit hint");
+  checkFees(terms);
+  if (getAddress(terms.rescuer) === ZeroAddress)
+    throw new Error("Missing deposit rescuer");
+}
+
+export const depositTermsTuple = (terms: DepositTerms) => [
+  BigInt(terms.position),
+  terms.precommitment,
+  terms.hint,
+  terms.maxFee,
+  terms.maxFeeBps,
+  getAddress(terms.rescuer),
+];
+
+/** The clone arguments, `abi.encode(terms)` (192 bytes): the factory's `argsOf`. */
+export function depositAddressArgs(terms: DepositTerms) {
+  validateDepositTerms(terms);
+  return coder.encode([DEPOSIT_TERMS_TYPE], [depositTermsTuple(terms)]);
+}
+
+/** OpenZeppelin 5.2 `Clones` initcode with immutable arguments. */
+function cloneInitCode(implementation: string, args: string) {
+  const length = (args.length - 2) / 2;
+  return concat([
+    "0x61",
+    `0x${(length + 45).toString(16).padStart(4, "0")}`,
+    "0x3d81600a3d39f3363d3d373d3d3d363d73",
+    getAddress(implementation),
+    "0x5af43d82803e903d91602b57fd5bf3",
+    args,
+  ]);
+}
+
+/** The CREATE2 address with `terms`, deployed or not: the factory's `addressOf`. */
+export function depositAddressOf(options: {
+  factory: string;
+  terms: DepositTerms;
+  /** Defaults to the factory's first CREATE. */
+  implementation?: string;
+}) {
+  const implementation =
+    options.implementation ?? depositAddressImplementation(options.factory);
+  return getCreate2Address(
+    getAddress(options.factory),
+    DEPOSIT_ADDRESS_SALT,
+    keccak256(cloneInitCode(implementation, depositAddressArgs(options.terms))),
+  );
+}
+
+/** The largest fee one sweep of `amount` may pay. */
+export function depositFeeCap(amount: bigint, fees: DepositAddressFees) {
+  const rate = (amount * BigInt(fees.maxFeeBps)) / 10_000n;
+  return rate < fees.maxFee ? rate : fees.maxFee;
+}
+
+export interface DepositAddress {
+  address: string;
+  /** The position's token: the only token the address turns into a note (zero for ETH). */
+  token: string;
+  index: number;
+  /** The 128-bit deposit nonce, as 32 hex characters. */
+  nonce: string;
+  terms: DepositTerms;
+  /** The rescuer's address and key. Keep the key on the device; it only signs rescues. */
+  rescuer: { address: string; privateKey: string };
+}
+
+/**
+ * Address `index` of `position` under `fees`. Deterministic: the same words, chain, factory,
+ * position, fees and index always give the same address. Ethereum addresses need an idle position.
+ */
+export function deriveDepositAddress(options: {
+  helpers: Pick<StarkHelpers, "accountPk" | "noteSecret" | "precommitment">;
+  words: string;
+  /** `D`, the deposit-address root key (`wordKeys(words).depositAddressKey`). */
+  depositKey: Uint8Array;
+  /** `R` (`wordKeys(words).recoveryKey`). */
+  recoveryKey: Uint8Array;
+  chainId: bigint;
+  pool: string;
+  factory: string;
+  implementation?: string;
+  position: string;
+  index: number;
+  fees: DepositAddressFees;
+}): DepositAddress {
+  const { token, mode } = positionOf(options.position);
+  if (options.chainId === 1n && mode !== "idle")
+    throw new Error("An Ethereum deposit address needs an idle position.");
+  const nonce = depositAddressNonce(
+    options.depositKey,
+    options.chainId,
+    options.factory,
+    options.position,
+    options.fees,
+    options.index,
+  );
+  const n = `0x${bytesToHex(nonce)}`;
+  const { helpers, words, chainId, pool } = options;
+  const blind = helpers.noteSecret(words, chainId, pool, "deposit.rho", n, 0);
+  const rescuer = depositAddressRescuer(
+    options.depositKey,
+    chainId,
+    options.factory,
+    nonce,
+  );
+  const terms: DepositTerms = {
+    position: positionHex(options.position),
+    precommitment: helpers.precommitment(helpers.accountPk(words), blind),
+    hint: depositHint(options.recoveryKey, chainId, pool, nonce),
+    maxFee: options.fees.maxFee,
+    maxFeeBps: options.fees.maxFeeBps,
+    rescuer: rescuer.address,
+  };
+  return {
+    address: depositAddressOf({
+      factory: options.factory,
+      implementation: options.implementation,
+      terms,
+    }),
+    token,
+    index: options.index,
+    nonce: bytesToHex(nonce),
+    terms,
+    rescuer,
+  };
+}
+
+/** Calldata of `factory.sweep(terms, fee)`: anyone may send it; the fee goes to the sender. */
+export function encodeDepositSweep(terms: DepositTerms, fee: bigint) {
+  validateDepositTerms(terms);
+  return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("sweep", [
+    depositTermsTuple(terms),
+    fee,
+  ]);
+}
+export function encodeDepositQuote(terms: DepositTerms) {
+  validateDepositTerms(terms);
+  return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("quote", [
+    depositTermsTuple(terms),
+  ]);
+}
+export function decodeDepositQuote(data: string) {
+  const [account, amount, cap] = DEPOSIT_ADDRESS_FACTORY.decodeFunctionResult(
+    "quote",
+    data,
+  );
+  return {
+    account: getAddress(account),
+    amount: BigInt(amount),
+    cap: BigInt(cap),
+  };
+}
+
+export const DEPOSIT_RESCUE_TYPES = {
+  Rescue: [
+    { name: "token", type: "address" },
+    { name: "to", type: "address" },
+    { name: "fee", type: "uint256" },
+    { name: "nonce", type: "uint256" },
+    { name: "deadline", type: "uint256" },
+  ],
+};
+export const depositRescueDomain = (chainId: bigint, account: string) => ({
+  name: "SEAL Deposit Address",
+  version: "1",
+  chainId,
+  verifyingContract: getAddress(account),
+});
+export const depositRescueDigest = (
+  chainId: bigint,
+  account: string,
+  request: DepositRescue,
+) =>
+  TypedDataEncoder.hash(
+    depositRescueDomain(chainId, account),
+    DEPOSIT_RESCUE_TYPES,
+    request,
+  );
+export function signDepositRescue(
+  privateKey: string,
+  chainId: bigint,
+  account: string,
+  request: DepositRescue,
+) {
+  return Signature.from(
+    new SigningKey(privateKey).sign(
+      depositRescueDigest(chainId, account, request),
+    ),
+  ).serialized;
+}
+export function encodeDepositRescue(
+  terms: DepositTerms,
+  request: DepositRescue,
+  signature: string,
+) {
+  validateDepositTerms(terms);
+  return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("rescue", [
+    depositTermsTuple(terms),
+    [
+      getAddress(request.token),
+      getAddress(request.to),
+      request.fee,
+      request.nonce,
+      request.deadline,
+    ],
+    signature,
+  ]);
+}

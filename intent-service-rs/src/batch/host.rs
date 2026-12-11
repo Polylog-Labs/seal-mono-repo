@@ -1,0 +1,299 @@
+//! What the batch engine reads from the chain and asks of the executor, behind one trait so its
+//! rules run in tests without either. `Live` is the service's: its RPC, the direct engine's
+//! signer and journal, and `seal-stark`.
+
+use super::Slot;
+use crate::{
+    config::Config,
+    domain::{abi::SealPool, quote},
+    runtime::{
+        direct::{BatchCall, BatchCommand, BatchSent, Direct},
+        worker,
+    },
+    transport::rpc::{self, Head, Rpc, SimulationRevert},
+};
+use alloy::primitives::{Address, B256, Bytes, U256};
+use alloy_sol_types::SolCall;
+use anyhow::{Result, bail};
+
+alloy::sol! {
+    function transfer(address to, uint256 amount) returns (bool);
+}
+use serde_json::json;
+use std::{path::Path, sync::Arc};
+
+/// The price a transaction pays now and the caps it may be signed with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Price {
+    /// The next block's base fee plus the tip: what a transaction pays if mined next.
+    pub price: U256,
+    /// What a batch must pay for itself at to start (`pricing::start_price`).
+    pub start: U256,
+    /// Twice the next base fee plus the tip, within the policy's cap.
+    pub max_fee: U256,
+    pub priority: U256,
+    /// One fee note's share of the claim that later spends it, at `price`.
+    pub claim: U256,
+}
+
+/// A simulated call's outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Simulated {
+    /// It would succeed, using this much gas.
+    Gas(u64),
+    /// It would revert, with this reason.
+    Reverts(String),
+}
+
+#[allow(async_fn_in_trait)]
+pub trait Host {
+    fn config(&self) -> &Config;
+    fn now(&self) -> u64;
+    async fn price(&self) -> Result<Price>;
+    async fn spent(&self, nullifier: B256) -> Result<bool>;
+    /// What a slot's fee is worth now, in wei.
+    async fn value(&self, slot: &Slot) -> Result<U256>;
+    async fn simulate(&self, to: Address, data: &Bytes) -> Result<Simulated>;
+    /// Whether the token a slot pays out in would take the transfer to its recipient: a refused
+    /// ERC-20 transfer reverts the whole batch (an ETH payout that fails is credited instead).
+    async fn pays(&self, slot: &Slot) -> Result<bool>;
+    /// Whether the executor may send a transaction now: signing on, nothing else of it unmined.
+    fn ready(&self) -> bool;
+    async fn transaction(&self, command: BatchCommand) -> Result<BatchSent>;
+    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> Result<()>;
+    /// Whether `seal-stark batch-check` still accepts a slot's proof under its terms.
+    async fn check(&self, slot: &Slot, proof: &[u8]) -> Result<bool>;
+    async fn known_root(&self, root: B256) -> Result<bool>;
+    async fn current_root(&self) -> Result<B256>;
+    /// Sends `SealPool.commitRoot` through the executor; its transaction hash.
+    async fn commit_root(&self) -> Result<B256>;
+    /// A transaction's receipt with the confirmations policy asks: whether it succeeded, the gas
+    /// it used and what that cost, in wei.
+    async fn receipt(&self, hash: B256) -> Result<Option<(bool, u64, U256)>>;
+    /// The transaction that spent a slot's notes with its own outputs (`SealPool.Transact` with
+    /// its nullifiers and commitments), whoever sent it.
+    async fn landed(&self, slot: &Slot) -> Result<Option<B256>>;
+}
+
+/// Whether `log` is `SealPool.Transact` spending `slot`'s notes into its own outputs: what a
+/// settlement of it leaves, from any sender.
+pub fn settles(log: &serde_json::Value, pool: Address, slot: &Slot) -> bool {
+    use alloy_sol_types::SolEvent;
+    let topic = |i: usize| serde_json::from_value::<B256>(log["topics"][i].clone()).ok();
+    let Some(data) = log["data"]
+        .as_str()
+        .and_then(|data| crate::crypto::decode(data).ok())
+    else {
+        return false;
+    };
+    serde_json::from_value::<Address>(log["address"].clone()).ok() == Some(pool)
+        && topic(0) == Some(SealPool::Transact::SIGNATURE_HASH)
+        && topic(1) == Some(slot.nullifiers[0])
+        && topic(2) == Some(slot.nullifiers[1])
+        && data.len() >= 96
+        && (0..3).all(|j| data[32 * j..32 * j + 32] == slot.commitments[j].0)
+}
+
+pub struct Live {
+    pub config: Config,
+    pub rpc: Rpc,
+    pub direct: Arc<Direct>,
+}
+
+impl Live {
+    async fn head(&self) -> Result<Head> {
+        self.rpc.head(&self.config).await
+    }
+}
+
+impl Host for Live {
+    fn config(&self) -> &Config {
+        &self.config
+    }
+    fn now(&self) -> u64 {
+        rpc::now()
+    }
+    async fn price(&self) -> Result<Price> {
+        let head = self.head().await?;
+        let price = quote::add(head.next_base_fee, head.priority)?;
+        let start = super::pricing::start_price(head.next_base_fee, head.priority);
+        let cap = crate::config::uint(&self.config.max_fee_per_gas_wei)?;
+        let claim = quote::network_cost(&self.config, &self.rpc, &head, price, "transfer", 1, 0)
+            .await?
+            .claim_wei;
+        Ok(Price {
+            price,
+            start,
+            max_fee: head.max_fee.min(cap),
+            priority: head.priority,
+            claim,
+        })
+    }
+    async fn spent(&self, nullifier: B256) -> Result<bool> {
+        let head = self.head().await?;
+        self.rpc
+            .call(
+                self.config.pool,
+                SealPool::nullifierSpentCall(nullifier),
+                &head,
+            )
+            .await
+    }
+    async fn value(&self, slot: &Slot) -> Result<U256> {
+        let head = self.head().await?;
+        worker::revenue(&self.config, &self.rpc, &slot.quote, &head).await
+    }
+    async fn simulate(&self, to: Address, data: &Bytes) -> Result<Simulated> {
+        let head = self.head().await?;
+        let tx = json!({"from":self.config.executor,"to":to,"data":data,"value":"0x0",
+            "gas":format!("0x{:x}", worker::MAX_TRANSACTION_GAS)});
+        match self.rpc.request("eth_call", json!([tx, head.at()])).await {
+            Ok(_) => {}
+            Err(error) => {
+                if let Some(revert) = error.downcast_ref::<SimulationRevert>() {
+                    return Ok(Simulated::Reverts(revert.0.to_owned()));
+                }
+                return Err(error);
+            }
+        }
+        let estimate = rpc::number(
+            &self
+                .rpc
+                .request("eth_estimateGas", json!([tx, head.tag()]))
+                .await?,
+        )?;
+        Ok(Simulated::Gas(estimate))
+    }
+    async fn pays(&self, slot: &Slot) -> Result<bool> {
+        if slot.quote.operation != "withdraw" {
+            return Ok(true);
+        }
+        let Some(position) = self
+            .config
+            .positions
+            .iter()
+            .find(|position| position.id == slot.quote.fee_position)
+        else {
+            return Ok(false);
+        };
+        if position.token.is_zero() {
+            return Ok(true);
+        }
+        let head = self.head().await?;
+        // From the pool, one unit: a blacklist or a pause refuses any amount.
+        let data = transferCall {
+            to: slot.side.recipient,
+            amount: U256::from(1),
+        }
+        .abi_encode();
+        let tx = json!({"from":self.config.pool,"to":position.token,"data":Bytes::from(data)});
+        match self.rpc.request("eth_call", json!([tx, head.at()])).await {
+            Ok(answer) => {
+                let bytes = crate::crypto::decode(answer.as_str().unwrap_or("0x"))?;
+                Ok(bytes.is_empty()
+                    || bytes.len() == 32 && bytes[31] == 1 && bytes[..31] == [0; 31])
+            }
+            Err(error) if error.is::<SimulationRevert>() => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+    fn ready(&self) -> bool {
+        !self.config.pause_signing && self.config.mode != "simulate" && !self.direct.load().busy
+    }
+    async fn transaction(&self, command: BatchCommand) -> Result<BatchSent> {
+        self.direct.batch(command).await
+    }
+    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> Result<()> {
+        let inputs = tempfile::tempdir()?;
+        let mut files = Vec::with_capacity(proofs.len());
+        for (i, proof) in proofs.iter().enumerate() {
+            let file = inputs.path().join(format!("slot{i:02}.proof"));
+            std::fs::write(&file, proof)?;
+            files.push(file);
+        }
+        if !self.config.batch.root_key().is_file() {
+            bail!("root16.key is missing");
+        }
+        super::prover::aggregate(&self.config, &files, out).await
+    }
+    async fn check(&self, slot: &Slot, proof: &[u8]) -> Result<bool> {
+        let Some(values) = super::admission::proof_values(proof)
+            .and_then(|values| crate::domain::stark::TransactValues::new(values).ok())
+        else {
+            return Ok(false);
+        };
+        let terms = super::prover::Terms::of(&self.config, slot, values.public_out());
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), proof)?;
+        Ok(super::prover::check(&self.config, file.path(), &terms)
+            .await
+            .is_ok_and(|nullifiers| nullifiers == slot.nullifiers))
+    }
+    async fn known_root(&self, root: B256) -> Result<bool> {
+        let head = self.head().await?;
+        self.rpc
+            .call(self.config.pool, SealPool::knownRootCall { root }, &head)
+            .await
+    }
+    async fn current_root(&self) -> Result<B256> {
+        let head = self.head().await?;
+        self.rpc
+            .call(self.config.pool, SealPool::currentRootCall {}, &head)
+            .await
+    }
+    async fn commit_root(&self) -> Result<B256> {
+        self.direct
+            .sponsor(crate::runtime::direct::Sponsored {
+                to: self.config.pool,
+                value: U256::ZERO,
+                input: SealPool::commitRootCall {}.abi_encode().into(),
+            })
+            .await
+    }
+    async fn receipt(&self, hash: B256) -> Result<Option<(bool, u64, U256)>> {
+        let receipt = self
+            .rpc
+            .request("eth_getTransactionReceipt", json!([hash]))
+            .await?;
+        if receipt.is_null() {
+            return Ok(None);
+        }
+        let head = rpc::number(&self.rpc.request("eth_blockNumber", json!([])).await?)?;
+        let block = rpc::number(&receipt["blockNumber"])?;
+        if block.saturating_add(self.config.confirmations.max(1)) > head.saturating_add(1) {
+            return Ok(None);
+        }
+        let gas = rpc::number(&receipt["gasUsed"])?;
+        let price = rpc::quantity(&receipt["effectiveGasPrice"]).unwrap_or(U256::ZERO);
+        Ok(Some((
+            rpc::number(&receipt["status"])? == 1,
+            gas,
+            U256::from(gas).saturating_mul(price),
+        )))
+    }
+    async fn landed(&self, slot: &Slot) -> Result<Option<B256>> {
+        use alloy_sol_types::SolEvent;
+        let head = rpc::number(&self.rpc.request("eth_blockNumber", json!([])).await?)?;
+        let from = slot
+            .admitted_block
+            .max(self.config.deployment_block.unwrap_or(0));
+        let filter = json!({"address":self.config.pool,"topics":[
+            SealPool::Transact::SIGNATURE_HASH, slot.nullifiers[0], slot.nullifiers[1]]});
+        let logs = self.rpc.logs(&filter, from, head).await?;
+        Ok(logs
+            .iter()
+            .find(|log| settles(log, self.config.pool, slot))
+            .and_then(|log| serde_json::from_value(log["transactionHash"].clone()).ok()))
+    }
+}
+
+/// The batch transaction for `input` on `to` under the caps the engine chose.
+pub fn call(to: Address, input: Bytes, gas: u64, max_fee: U256, priority: U256) -> BatchCall {
+    BatchCall {
+        to,
+        input,
+        gas,
+        max_fee,
+        priority: priority.min(max_fee),
+    }
+}

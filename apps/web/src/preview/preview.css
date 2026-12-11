@@ -1,0 +1,549 @@
+.boot-screen {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 28px;
+  text-align: center;
+  background: var(--bg);
+}
+.boot-screen > strong {
+  font-family: var(--display);
+  font-size: clamp(28px, 5vw, 44px);
+  letter-spacing: -1.5px;
+}
+.boot-screen > strong > span {
+  color: var(--blue);
+}
+.boot-screen p {
+  max-width: 380px;
+  color: var(--muted);
+}
+.boot-progress {
+  position: relative;
+  overflow: hidden;
+  height: 3px;
+  width: 110px;
+  border-radius: 4px;
+  background: var(--blue-soft);
+}
+.boot-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    var(--blue-soft),
+    var(--blue),
+    var(--blue-soft)
+  );
+  animation: boot-loading 1.5s linear infinite;
+  /* BootScreen sets the phase, so a boot screen taking over from another doesn't restart it. */
+  animation-delay: var(--boot-phase, 0ms);
+}
+/* The open account's boot screen: over the app, which loads hidden beneath it until the
+   Overview can paint all its sections at once (useBootHold). */
+.boot-screen.boot-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  visibility: visible;
+}
+:root:has(.boot-cover) {
+  overflow: hidden;
+}
+.app-shell-held {
+  visibility: hidden;
+}
+@keyframes boot-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: -80px;
+  z-index: 1000;
+  padding: 14px 20px;
+  background: var(--surface);
+  color: var(--blue);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.skip-link:focus {
+  top: 12px;
+}
+.demo-label,
+.example-tag {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  line-height: 1.6;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.example-tag {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.rate-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  margin-bottom: 24px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.demo-transfer-nudge {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 22px;
+  background: var(--surface);
+  margin: -2px 0 26px;
+}
+.demo-transfer-nudge > div {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+}
+.demo-transfer-nudge strong {
+  font-size: 14px;
+}
+.demo-transfer-nudge span:not(.mini-icon) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.empty-state {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  padding: 36px 20px;
+  gap: 16px;
+}
+.empty-state img {
+  object-fit: contain;
+  margin: -15px 0 -10px;
+}
+.empty-state h3 {
+  font-size: 19px;
+}
+.empty-state p {
+  font-size: 14px;
+  color: var(--muted);
+  max-width: 410px;
+}
+.empty-state .button {
+  margin-top: 6px;
+}
+.demo-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 26px 0 20px;
+}
+.transfer-status {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.transfer-status.claimed,
+.transfer-status.reclaimed {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 9%, var(--surface));
+}
+.transfer-timing,
+.transfer-complete {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.transfer-complete {
+  color: var(--green);
+  margin-top: auto;
+  min-height: 44px;
+}
+.demo-time-control {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  margin-top: 24px;
+}
+.demo-time-control strong {
+  font-size: 14px;
+}
+.demo-time-control p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.demo-time-control .button {
+  flex-shrink: 0;
+}
+.demo-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px;
+  margin: 22px 0 12px;
+}
+.demo-address code {
+  font-size: 13px;
+  color: var(--muted);
+}
+.demo-request-button {
+  margin-top: 18px;
+}
+.demo-proof-status {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  margin-block: 16px;
+}
+.demo-proof-footer {
+  display: grid;
+  gap: 16px;
+}
+.demo-proof-footer > [role="status"] {
+  color: var(--muted);
+  font-size: 13px;
+}
+.demo-settings-description {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 24px 0;
+}
+.demo-details {
+  padding: 20px 0;
+  border-top: 1px solid var(--border);
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.demo-details summary {
+  cursor: pointer;
+  min-height: 36px;
+  font-weight: 600;
+}
+.demo-details p {
+  color: var(--muted);
+  line-height: 1.8;
+  padding-top: 12px;
+}
+.seal-preview-label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.account-dialog:not(.transaction-modal) {
+  max-width: 510px !important;
+  width: 100%;
+}
+.account-dialog .modal-subtitle {
+  font-size: 14px;
+  line-height: 1.7;
+  margin-bottom: 26px;
+}
+.account-dialog .form-error {
+  margin: 0 0 22px;
+}
+.account-dialog .transaction-form select {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 14px;
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+.account-dialog .transaction-form .full-width {
+  margin-top: 20px;
+  min-height: 48px;
+}
+.account-dialog textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 88px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  background: var(--input);
+  color: var(--text);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.account-dialog .request-link-result .text-button {
+  margin-top: 20px;
+}
+.account-dialog .amount-input {
+  gap: 12px;
+}
+.account-dialog .amount-input > span:not(:first-child) {
+  font-size: 13px;
+}
+.account-dialog .fine-print {
+  font-size: 12px;
+  line-height: 1.75;
+}
+.account-dialog.transaction-modal .modal-content,
+.demo-claim-dialog .modal-content {
+  flex-direction: column;
+}
+.account-dialog.transaction-modal .modal-content:has(> .demo-proof-status),
+.account-dialog.transaction-modal .modal-content:has(> .demo-success),
+.account-dialog.transaction-modal .modal-content:has(> .transfer-receive),
+.demo-claim-dialog .modal-content {
+  overflow: auto;
+}
+.account-dialog.transaction-modal .funds-review {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.account-dialog.transaction-modal .action-fields,
+.demo-claim-dialog .action-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.account-dialog.transaction-modal .token-selector,
+.account-dialog.transaction-modal .form-label,
+.account-dialog.transaction-modal .available-line {
+  margin: 0;
+}
+.account-dialog.transaction-modal .token-selector {
+  display: flex;
+  flex-wrap: wrap;
+}
+.account-dialog.transaction-modal .token-selector button {
+  flex: 1 0 calc(33.333% - 8px);
+  min-width: 84px;
+}
+.account-dialog.transaction-modal .action-feedback .full-width {
+  margin-top: 0;
+}
+.account-dialog.transaction-modal .modal-content > .demo-proof-status,
+.demo-claim-dialog .demo-proof-status {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.demo-swap-dialog .demo-proof-status {
+  margin-top: 0;
+}
+.swap-review + .demo-fee-summary {
+  margin-top: 16px;
+}
+.demo-proof-status:focus {
+  outline: none;
+}
+.demo-proof-status .submission-status p {
+  font-size: 12px;
+}
+.account-dialog .funds-review .action-feedback > .text-button {
+  margin: 12px auto 0;
+}
+.demo-connect,
+.demo-success {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  gap: 22px;
+  padding-top: 8px;
+}
+.demo-connect img {
+  object-fit: contain;
+  margin: -26px 0 -16px;
+}
+.demo-connect h3,
+.demo-success h3 {
+  font-size: 23px;
+  letter-spacing: -0.7px;
+}
+.demo-connect p,
+.demo-success p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.8;
+}
+.demo-connect .button,
+.demo-success .button {
+  margin-top: 8px;
+  min-height: 48px;
+}
+.demo-success {
+  padding-top: 20px;
+}
+.success-ring {
+  display: grid;
+  place-items: center;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+}
+.demo-incoming {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--blue-soft);
+  padding: 17px;
+  border-radius: 12px;
+}
+.demo-incoming > div {
+  display: grid;
+  gap: 7px;
+  flex: 1;
+}
+.demo-incoming strong {
+  font-size: 14px;
+}
+.demo-incoming span:not(.token-badge) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.chart-unavailable {
+  min-height: 245px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+.chart-unavailable strong {
+  color: var(--text);
+}
+@media (max-width: 760px) {
+  .demo-transfer-nudge {
+    flex-wrap: wrap;
+    padding: 17px;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .demo-transfer-nudge strong {
+    font-size: 13px;
+  }
+  .demo-transfer-nudge > .text-button {
+    min-height: 38px;
+  }
+  .demo-section-heading {
+    margin: 24px 0 18px;
+    gap: 10px;
+  }
+  .demo-section-heading .button {
+    padding: 12px;
+    font-size: 12px;
+  }
+  .demo-section-heading h2 {
+    font-size: 17px;
+  }
+  .demo-time-control {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 20px;
+  }
+  .demo-time-control .button {
+    width: 100%;
+  }
+  .account-dialog {
+    padding: 24px 20px !important;
+    max-width: 100% !important;
+  }
+  .account-dialog .modal-subtitle {
+    font-size: 13px;
+    padding-right: 0;
+  }
+  .account-dialog h2 {
+    font-size: 24px;
+    padding-right: 24px;
+  }
+  .account-dialog textarea,
+  .account-dialog select {
+    font-size: 16px !important;
+  }
+  .account-dialog .amount-input {
+    padding: 16px 12px;
+  }
+  .account-dialog .amount-input input {
+    font-size: 32px;
+  }
+  .account-dialog .amount-input .max-button {
+    font-size: 11px;
+    padding: 7px;
+  }
+  .demo-incoming {
+    flex-wrap: wrap;
+  }
+  .demo-incoming .text-button {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    padding-top: 8px;
+  }
+  .rate-notice {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 16px;
+    font-size: 12px;
+  }
+  .empty-state {
+    padding: 28px 10px;
+  }
+  .empty-state h3 {
+    font-size: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-progress::after {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

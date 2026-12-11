@@ -1,0 +1,117 @@
+# Direct P100T Fiat–Shamir correspondence probe
+
+Candidate `7991d5cb9b67344aded78a43bc5f33c0ba6009cf` from #632.
+The direct withdrawal uses the checked-in `transact-withdraw-p100t.json`.
+The transfer control and withdrawal stage-1 replay each check `alpha`,
+`zeta`, `alphaPcs` and `beta0` against their own fixture. The production
+Lean fixture replay also compares `beta1`, `beta2` and all seventeen query
+words to the withdrawal fixture. These are execution results.
+
+## Upstream theorem interface
+
+The [typed probe](FiatShamirProbe.lean) imports the theorem from ArkLib
+`9d8fd8f4b91c2d9846a397b53af9addfb07138bd` in a separate checkout. The
+production ArkLib pin remains `44d1d1d4bf507a2119a8ecd498a821f0804fa70e`.
+The theorem's challenge key is a pair of the source input statement and
+the challenge node reached by the preceding prover messages. Its cached
+oracle returns a uniform value of that node's challenge type. Completion
+uses the same cache as the compiled prover and works alongside a separate
+ambient oracle world.
+
+| Hypothesis or interface | Status for P100T |
+| --- | --- |
+| `Nonempty world.State` | Open for the release instantiation. An empty cache supplies a state once the concrete world is defined. |
+| Typed challenge keys and cached completion | Established in upstream Lean for its abstract protocol and keyed oracle. The release instantiation remains open. |
+| Concrete byte-to-key correspondence and shared history | Open from the first alpha draw. A raw digest and its refill inputs need a simulation that is consistent with the typed key, remaining words and all other raw queries. |
+| `h` (round-by-round knowledge soundness with the source verifier and output relation) | Open. The local field, agreement and fixed-prefix lemmas lack the full RBR extractor required here. |
+| `decode` and `hrel` (valid compiled output witnesses decode to valid source witnesses at acceptance) | Open. The production acceptance and serialized proof path have not been refined to the theorem's witness and relation. |
+| `hcounts` (every keyed query is counted) | Established as an abstract requirement. Open for the release reduction, which must account for raw-prefix queries, refills and grinding under one adversary budget. |
+| `hε` (every challenge node's error is at most `e`) | Open. Existing bounds have distinct assumptions, and an assignment and uniform maximum for the release nodes have not been established. |
+| `hcount` (at most `k` challenge nodes on every path) | Open. Six quintic draws and one possible grinding-plus-query tuple describe the honest direct schedule. A typed protocol and a correspondence for every accepted path remain to be established. |
+| Parent-child composition | Open. The direct Keccak replay leaves the batch client's Poseidon challenger and the shared query budget through the recursive tree open. |
+
+## Direct withdrawal transcript
+
+Offsets are half-open ranges of the decoded proof bytes. `D` denotes the
+last digest output by `t_flush`. `K(stmt, node)` denotes the *proposed*
+typed query for a challenge node. The boundaries and outputs below are
+established by the fixture replays. The keyed paths, distributions and
+accounting for the raw oracle are open.
+
+| Operation in order | Verifier read or raw Keccak input | Candidate correspondence |
+| --- | --- | --- |
+| Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | Construct alpha's key from the public statement and the trace commitment. Requires canonical serialization and placement of this input in the shared transcript oracle. |
+| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | One typed quintic query `K(stmt, alpha node)`. Requires the shared-oracle bridge below. |
+| Absorb quotient and randomizer roots, draw `zeta` | `D` plus proof `[32,96)`, 96 bytes total. Draw a quintic. | One typed `K(stmt, zeta node)` after the trace, quotient and randomizer commitments. Requires consistency of the prior digest and challenge-dependent commitments. |
+| Absorb PCS seed and OOD openings, draw `alphaPcs` | `D`, 364 PCS seed bytes, proof `[96,10376)`, 10,676 bytes total. Draw a quintic. | One typed `K(stmt, PCS node)` extending the path with the claimed openings. Requires the canonical openings and the history bridge for adaptive openings. The OOD contract check itself makes no transcript draw. |
+| Absorb FRI seed and first FRI commitment, draw `beta0` | `D`, 220 FRI seed bytes, proof `[10376,10408)`, 284 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 0)` after the first FRI root. Requires the fresh-draw bridge with the earlier transcript state. |
+| Absorb second FRI commitment, draw `beta1` | `D` plus proof `[10408,10440)`, 64 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 1)` after the second FRI root. Requires consistent encoding and accounting for shared raw calls. |
+| Absorb third FRI commitment, draw `beta2` | `D` plus proof `[10440,10472)`, 64 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 2)` after the third FRI root. Same bridge for this adaptive prefix. |
+| Rejection and refill during any quintic | Reject a 31-bit candidate at least `p`. If all eight words run out, hash the 32-byte `D` again as the new input. Each absorption discards unused words. | Part of the corresponding typed draw. A refill has no new source prover message. Requires joint simulation of chained raw queries, including repeats and previous raw cache hits. The withdrawal fixture rejected zero candidates and left three words at each quintic boundary. |
+| Absorb terminal word and prepare grinding | Append the 20-byte final polynomial `[10472,10492)` to `D`, reset the word counter and flush the 52-byte input. | Establish the digest prefix before the nonce message. This preparation hash requires ambient or typed-world accounting that preserves its relation to the nonce query. |
+| Absorb nonce and check grinding | Append canonical little-endian nonce `[10492,10496)` to the preparation digest and hash 36 bytes. Require the low 22 bits of the first word to be zero. | A possible challenge node after the terminal word and the nonce. Requires a reduction for adversarially selected prefixes, nonce reuse and raw queries before the final submission. |
+| Draw 17 query positions | Use the next seven words of the nonce digest, all eight words of the first refill and two words of the second. Keep the low 19 bits of each. The two refills each hash 32 bytes. | The grinding word and these indices share the same logical query tuple. Treating the query words as seventeen independent keyed calls would require a separate coupling and accounting argument. |
+| Authenticate openings | Read proof bytes from offset 10496 onward for queried leaf data and siblings. Hash leaf and internal node preimages using the same Keccak primitive. | Ambient oracle calls, with shared-cache and domain interactions to account for. These reads produce no further challenge node. |
+
+The honest fixture makes ten transcript Keccak calls, with input lengths
+604, 96, 10,676, 284, 64, 64, 52, 36, 32 and 32 bytes. The verifier's
+quintic rejection loop and adversarial raw queries prevent this fixture
+count from supplying a query bound for the reduction.
+
+## First missing bridge
+
+The first `t_flush` hashes the 604-byte input for alpha. The upstream
+oracle answers the alpha key with a quintic. The real byte oracle answers
+a public raw input with a digest. That digest can be independently requested
+by the adversary and is retained as the next transcript prefix. Equating
+the marginal distribution of the five field coordinates would leave those
+raw observations and continuation state unaccounted for.
+
+The [typed target](FirstAlphaBridge.lean) defines the missing proposition
+`SealStark.FirstAlphaBridge.Obligation runReal runIdeal cost error` under
+the production pin. Its `runReal` must interpret the raw interface by one
+lazy byte oracle and interpret alpha by the release's Montgomery encoding,
+prefix absorption, rejection and refill procedure through that same oracle.
+Its `runIdeal` must interpret alpha as the cached quintic at the upstream
+statement/node key. The simulator must expose a consistent last digest and
+unconsumed word count, and must answer arbitrary raw queries before and
+after adaptive alpha keys. Its cost bound counts the resulting typed alpha
+queries, and its error bounds the Boolean observation difference in the
+direction needed by a forgery reduction. Neither the simulator nor cost
+and error bounds are established here. The proposition introduces no axiom.
+
+`KeccakChallenge.challenge_bound` assumes a fresh first digest and a
+fixed prior cache of 32-byte inputs. Its single-draw exceptional-set cost
+includes `2^-126 + (2c+1)/2^256` for `c` prior cached refill inputs.
+`NonceSearch.fixed_prefix` fixes the prefix and candidate sets before the
+nonce and refill tables. Those results apply to their stated experiments.
+They do not establish the adaptive joint simulation or the RBR extraction
+hypotheses for this verifier.
+
+The `(Q + k) * e` transfer therefore has no instantiated bound here.
+The 101.4895- and 101.3716-bit figures are modeled interactive eight- and
+sixteen-slot estimates. An end-to-end classical forgery claim for either
+tree depends on a shared-oracle, query-counted reduction, release
+RBR extraction and recursive composition. The current candidate packages
+the sixteen-slot verifier for batches of one to sixteen.
+
+## Reproduction
+
+From the separate ArkLib checkout at
+`9d8fd8f4b91c2d9846a397b53af9addfb07138bd`, run
+
+```sh
+lake build ArkLib.Interactive.FiatShamir.KnowledgeSoundness
+lake env lean "$SEAL_CHECKOUT/formal-verification/hash-based/evidence/FiatShamirProbe.lean"
+```
+
+Set `SEAL_CHECKOUT` to the PR checkout. From that checkout, with built
+contracts and Forge 1.5.1 on PATH, run
+
+```sh
+(cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
+  --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
+(cd formal-verification/hash-based/arklib && lake env lean ../evidence/FirstAlphaBridge.lean)
+(cd formal-verification/hash-based/arklib && \
+  lake env lean --run CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
+```

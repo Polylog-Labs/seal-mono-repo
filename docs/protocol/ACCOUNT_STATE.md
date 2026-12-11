@@ -1,0 +1,114 @@
+# Account State & Recovery
+
+A SEAL account is its 24 recovery words. With the words and the pool's logs, a wallet rebuilds every note the account made itself: deposits, change, consolidations and the outputs of its own actions (`docs/hash-based/SPEC.md`). Some things the words can't rebuild: a payment someone else sent, a precommitment the account handed out, a payment it sent to another key, an intent or RFQ leg it proved, an action whose proof is on its way. The **account document** holds exactly these, one entry per pool. The web app and `seal` (the CLI) write and read the same document, sealed the same way in the same **account file**, so either opens a file the other wrote with the same words.
+
+Nothing of the pool's public history is in the document. The pool's commitment tree, its logs and the leaves a proof needs are kept apart, in the pool-history store, and downloaded again when lost.
+
+## Keys
+
+Every key below derives from the words ([Keys](KEYS.md)): `K(label) = HKDF-SHA-256(BIP39 seed, salt "seal.root", info label, 32 bytes)`.
+
+| Key                      | Use                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `K("seal.root\|vault")`  | AES-256-GCM key of the account file and of this device's vault                                                    |
+| `K("seal.root\|backup")` | root of the relayer backup's slots and their encryption ([Keys](KEYS.md)) |
+
+The account's ID, which names its storage on a device and its access record, is the last 20 bytes of `keccak256("seal.account.id|" ‖ viewing public key)`, where the viewing public key is the account's X-Wing key of `wordKeys(words)` in `@seal-pool/sdk/stark`. It is a local name: it never goes on chain or to a relayer.
+
+## The account document
+
+```text
+document = { "stack": "hash-based", "exportedAt": <ms>, "name"?: <string>, "createdAt"?: <ms>,
+             "pools": [entry, …] }
+entry    = { "chainId": "<decimal>", "pool": "0x<20 bytes, lowercase>", "deployment"?: <string>,
+             "state": state, "app"?: <object> }
+state    = { "notes", "requests", "sent", "intents", "legs", "inFlight", "announced",
+             "memosScanned" }
+```
+
+`state` is the SDK's `PositionWalletState` (`@seal-pool/sdk/stark`, `wallet.ts`) as plain JSON. Integers that can pass 2^53 (shares, intent amounts and times, an in-flight deadline) are decimal strings; digests, keys and nonces are 0x lowercase hex; note secrets and blindings are arrays of KoalaBear elements as JSON numbers; times in milliseconds or seconds are JSON numbers. A field a record doesn't hold is absent (a reader takes `null` as absent too). A reader refuses a field it doesn't know, a record that doesn't parse, and a pool listed twice.
+
+| Field          | Records                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notes`        | `{position, shares, cm, blind?, sk?, pending?, source}`: a note the words don't rebuild. `source` is `received`, `direct`, `rfq` or `link`; `blind` or `pending` opens it |
+| `requests`     | `{nonce (16 bytes), pre, purpose ("direct" or "rfq"), position?, until?}`: a precommitment handed out                                                                     |
+| `sent`         | `{kind ("pending", "link" or "direct"), position, shares, cm, pending?, precommitment?, linkSk?, memo?, tx?}`: what a refund or the payment's file needs                  |
+| `intents`      | `{id, adapter, intent, nullifiers, receivePre, expiresAt, cancelled?}`. `intent` is the SDK's `WireIntent`; `cancelled` is `"pending"`, then the transaction              |
+| `legs`         | `{tradeHash, deadline, nullifiers, receives?}`: a proved RFQ leg, its notes reserved until its deadline                                                                   |
+| `inFlight`     | the SDK's `InFlightRecord`: an action saved before its proof left the device. A final one (`mined`, `expired`, `replaced`) keeps no `request`, so no proof                |
+| `announced`    | `{cm, position, shares, precommitment, memoHash}`: a pending payment a role-3 memo announced, waiting for its payment file. A role-5 memo's payment goes to `notes`       |
+| `memosScanned` | how many pool logs' memos were read: a position to resume from, never a fact. A restore reads every memo again                                                            |
+
+`app` is the web app's own records of the pool's deployment, in the app's account encoding (big integers as `{"$bigint": "<decimal>"}`, bytes as `{"$bytes": "<base64>"}`): contacts, activity, transfer records, RFQ refusals, announced-payment bookkeeping, withdrawal destinations, known recipients, transaction jobs, relay records and transactions (`APP_FIELDS` in `apps/web/src/storage.ts`). `deployment` is the web app's storage context of the pool. The CLI keeps neither: it imports `state` and writes entries without them.
+
+A typical document is small. An account with a few received notes, requests, sent payments, an RFQ leg and settled actions is about 4 KB. An open intent or an action in flight carries its proof, about 79 KB written as hex, so about 160 KB each while it is open; it drops when the action is final.
+
+## Merging
+
+Two copies of the document (a device's, a file's, a backup's) merge without history, and never refuse a copy of the same account. Each record is keyed, and two copies of one key join by a fixed rule:
+
+| Records     | Key         | Two copies of one record                                                                                                                                       |
+| ----------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notes`     | `cm`        | the copy holding more of the opening; else the one whose canonical JSON sorts first                                                                            |
+| `requests`  | `nonce`     | every field either holds; `until` the later                                                                                                                    |
+| `sent`      | `cm`        | every field either holds; `tx` the one known                                                                                                                   |
+| `intents`   | `id`        | every field either holds; `cancelled` moves one way: none, `"pending"`, the transaction                                                                        |
+| `legs`      | `tradeHash` | every field either holds; `receives` the one known                                                                                                             |
+| `inFlight`  | `id`        | the SDK's `mergeInFlight`: the copy further along (`proved` < `submitted` < `broadcast` < `expired` < `replaced` < `mined`) wins, keeping what the other knows |
+| `announced` | `cm`        | either; dropped once the note is in `notes` or `sent`                                                                                                          |
+
+`memosScanned` is the lower of the two. Records come out sorted by key, and for fields both copies hold differently the copy whose canonical JSON sorts first gives its value, so the result doesn't depend on the order of the copies or how many times one is merged. Every record is a fact that never changes or a value that moves one way, so the join of two copies loses nothing either holds. A note is spendable only while its commitment is in the pool and its nullifier unspent: a merge can't bring spent funds back. Entries of two pools never merge; `app` records merge by each record's own rule (`apps/web/src/account-merge-material.ts`).
+
+A wallet that saves over state another writer changed since its last save (a restore merged a backup in, or a second wallet of the same account saved) saves a three-way merge against its own last save: what it removed since stays removed, what it never saw is kept (`rebasePoolState`, `apps/web/src/wallet-storage.ts`).
+
+## Account file
+
+```text
+file       = { "format": "seal-account", "stack": "hash-based",
+               "nonce": <base64, 12 bytes>, "ciphertext": <base64> }
+ciphertext = AES-256-GCM(K("seal.root|vault"), nonce, aad = UTF-8 "seal-account|hash-based",
+                         UTF-8 JSON of the document)
+```
+
+Base64 is RFC 4648's standard alphabet with padding; any other spelling is refused. The file has exactly these four fields. It carries no password: only the words open it, on any device, and nothing in it can be guessed offline. A file is at most 8,000,000 characters. Any change to it, or other words, fails the decryption.
+
+The web app's file holds every pool the browser holds the account on: each deployment's saved vault, and the entries a restore brought for deployments not opened since. `seal account export` writes its pool's entry; `seal account import FILE` merges the entry of its pool from a file that may hold others, and says when the file holds nothing of its pool.
+
+## Relayer backup and folder copy
+
+The automatic relayer backup carries the account file, sealed again in a fixed-size slot only the words can name and fill ([Keys](KEYS.md), `apps/web/src/account-backup-crypto.ts`). Every slot is 1 MiB, so the file must fit in 1,048,495 bytes. Nothing is cut to make it fit: a larger account is backed up to a folder or as a downloaded file, and the app says so. With no proof-bearing record open, a document is far below the limit; about five open intents or actions in flight fill it.
+
+The folder copy (desktop Chrome and Edge) is the account file itself, written a few seconds after each change, the copy before it kept as `.previous.json`.
+
+## Device vault
+
+Each browser keeps one vault per deployment the account was opened on, under `seal:account:v1:<chainId>:<deploymentId>:<account ID>` in IndexedDB:
+
+```text
+vault     = { "format": "seal-account-vault", "stack": "hash-based", "iv": <base64>, "ciphertext": <base64> }
+plaintext = AES-256-GCM(K("seal.root|vault"), iv, aad = UTF-8 "seal-account-vault|hash-based",
+            { stack, root, pool?, access, createdAt?, app records…, device fields… })
+```
+
+`root` is the words' 32 bytes of entropy: every key is derived from it again on open, and none is stored. `pool` is this deployment's entry of the document, without `app`; the app records sit beside it. The device fields are kept by this browser only and are never exported: the access record's name, display estimates (`balanceCache`, `lastValuation`) and timestamps (`backupAt`, `stateChangedAt`). The device password wraps the vault key in an access record ([Account Client](ACCOUNT_CLIENT.md#account-file-and-access)), and so may a passkey ([Passkey unlock](ACCOUNT_CLIENT.md#passkey-unlock)).
+
+Entries of deployments this browser hasn't opened since a restore wait in a registry, sealed like an account file under the vault key (`seal:account-bundles:v1:<account ID>`). The deployment's first open merges its entry into its vault; the entry is dropped after the vault's next save. An export takes what is left in the registry with the saved vaults.
+
+A deployment whose pool is deployed again at a new address (a fork's restart does this) keeps its storage context, so its vault holds the other pool's state. Opening the account, or the wallet on the new pool, moves that state to the registry as the other pool's entry, without a `deployment`, and the vault starts the new pool from an empty state that the words and the chain rebuild. The registry is written before the vault lets go of the state, so nothing is dropped: an export carries both pools, and a deployment of the first pool takes its entry back when it opens. The vault's app records stay with the vault.
+
+Only the tab holding the account's lock writes its vault. Each write checks the record's sequence number in the same transaction: another number means another tab took the account over, so the save is refused and this tab locks the account.
+
+## Restore
+
+Restoring takes the words (typed, or from the recovery file) and a device password for this browser.
+
+1. The words give the keys, the account ID and the vault key.
+2. Every relayer backup copy the words find, and the account file the person adds, are opened and their documents merged. A backup copy that doesn't open is left out; the chosen file must open.
+3. This deployment's entry merges into the vault (or a new one); the other entries go to the registry. The memo position is reset to 0, so every memo is read again.
+4. The wallet syncs: the words and the pool's logs give back every note the account made itself, the memos give back payments others announced, and the merged records add what neither can.
+
+An account already on this browser is merged, never replaced. With no file and no backup, the words alone still bring back the account's own notes; payments others sent come back from their memos or payment files.
+
+## Privacy and limits
+
+The relayer receives proofs and public action data, and, for backups, fixed-size ciphertext it can't open or link. The chain stores commitments, nullifiers and memo hashes, never account documents. The document and every copy of it are encrypted with AES-256-GCM under a 256-bit key from the words, which a quantum computer does not break.

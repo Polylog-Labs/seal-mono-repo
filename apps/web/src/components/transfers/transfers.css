@@ -1,0 +1,627 @@
+/* Transfers share the Shield layout (shield.css); these are its own parts. */
+/* A payment panel is as tall as what it shows: it shrinks as its review gives way to transaction
+   progress, then to the receipt. */
+.transfers-page
+  .shield-main:has(
+    > .shield-side
+      > .shield-dock
+      > .dock-panel:not([hidden])
+      :is(.funds-review, .transaction-completion)
+  ) {
+  align-items: start;
+}
+.transfers-page
+  .shield-side
+  > .shield-dock
+  > .dock-panel
+  > .modal:has(.funds-review, .transaction-completion) {
+  min-height: 0 !important;
+}
+.transfers-page .shield-card-heading > svg {
+  color: var(--blue);
+}
+.transfers-page .shield-card-heading img {
+  width: 84px;
+  height: 60px;
+  object-fit: contain;
+}
+.transfer-recipient {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.transfer-recipient-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.transfer-recipient-choices button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.transfer-recipient-choices button[aria-checked="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.transfer-recipient-choices button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.transfer-error {
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+}
+.transfer-receive-tab {
+  display: grid;
+  gap: 14px;
+}
+.transfer-receive-actions {
+  display: grid;
+  gap: 10px;
+}
+.transfer-receive-actions .button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+}
+
+/* ---------- explainer beside the card ---------- */
+.transfer-steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.transfer-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.transfer-steps li > svg {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--blue-soft);
+  color: var(--blue);
+  box-sizing: border-box;
+}
+.transfer-steps strong {
+  display: block;
+  font-size: 14px;
+}
+.transfer-steps span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.transfer-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.transfer-counts > div {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.transfer-counts dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-counts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* The art scales into whatever room the steps leave; it never adds height. */
+.transfer-art {
+  position: relative;
+}
+.shield-fill.transfer-art > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.92;
+}
+/* Under the card: steps stay together at the top. */
+.transfers-page .shield-column > .shield-fill > .panel {
+  align-content: start;
+}
+.transfer-tools-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* ---------- every transfer ---------- */
+.transfer-list ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.transfer-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.transfer-list li:first-child {
+  border-top: 0;
+}
+.transfer-row-main,
+.transfer-row-state {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+/* Wide, the status sits at the row's right edge, beside any actions. */
+.transfer-row-state {
+  justify-items: end;
+  text-align: end;
+}
+.transfer-row-state > .transfer-status {
+  justify-self: end;
+}
+.transfer-row-main strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-row-main small,
+.transfer-row-state small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.transfer-status {
+  justify-self: start;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 650;
+}
+.transfer-status.is-done {
+  --tone: var(--muted);
+}
+.transfer-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.transfer-row-actions .button {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+@media (max-width: 1020px) {
+  .transfer-art {
+    display: none;
+  }
+}
+/* A phone: each transfer reads top to bottom. Amount and status share the first line, the detail
+   runs the full width under them, then the actions: a square download beside a wide claim. The
+   counts sit in one divided strip, and the demo clock keeps its button on one line. */
+@media (max-width: 760px) {
+  .transfer-list li {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon main status"
+      "detail detail detail"
+      "actions actions actions";
+    align-items: center;
+    gap: 10px 12px;
+    padding: 16px 0;
+  }
+  .transfer-list li > :first-child {
+    grid-area: icon;
+  }
+  .transfer-row-main {
+    grid-area: main;
+  }
+  .transfer-row-state {
+    display: contents;
+  }
+  .transfer-row-state > .transfer-status {
+    grid-area: status;
+    align-self: start;
+    margin-top: 1px;
+    white-space: nowrap;
+  }
+  .transfer-row-state > small {
+    grid-area: detail;
+    text-align: start;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--surface-soft);
+    line-height: 1.35;
+  }
+  .transfer-row-actions {
+    grid-area: actions;
+    justify-content: stretch;
+    gap: 8px;
+  }
+  .transfer-row-actions:empty {
+    display: none;
+  }
+  .transfer-row-actions > .button {
+    flex: 1;
+    min-height: 44px;
+  }
+  .transfer-row-actions > .text-button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--muted);
+  }
+  .transfer-counts {
+    gap: 0;
+    padding: 4px 0;
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    border-radius: 14px;
+    background: var(--surface-soft);
+  }
+  .transfer-counts > div {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 10px 4px;
+    border-radius: 0;
+    background: none;
+    text-align: center;
+  }
+  .transfer-counts > div + div {
+    border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  }
+  .transfer-counts dd {
+    font-size: 20px;
+  }
+  .transfer-counts dt {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .transfer-tools-row {
+    gap: 12px;
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .transfer-tools-row > .button {
+    flex: none;
+    min-height: 40px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+}
+
+.transfer-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: default;
+}
+.transfer-no-assets {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+}
+.transfer-address-book-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.transfer-address-book-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: 10px;
+  padding: 8px 0;
+}
+.transfer-address-book-row + .transfer-address-book-row {
+  border-top: 1px solid var(--border);
+}
+.transfer-address-book-recipient {
+  display: flex;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.transfer-address-book-recipient:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+.transfer-address-book-row > .copy-control,
+.transfer-address-book-row > .contact-editor {
+  justify-self: end;
+  min-width: 0;
+  margin: 0;
+}
+.transfer-address-book .text-button {
+  white-space: nowrap;
+}
+/* Editing a name: the form takes its own line under the address, full width. */
+.transfer-address-book-row > .contact-editor:has(form) {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  /* Spanning every column, its own width must not widen the action columns. */
+  contain: inline-size;
+  padding: 0 8px 4px;
+}
+.transfer-address-book .contact-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.transfer-address-book .contact-save-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.transfer-address-book-add-button {
+  min-height: 32px;
+  font-size: 13px;
+}
+/* A new contact: address and name, at the top of the list. */
+.transfer-address-book-new {
+  display: grid;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+.transfer-address-book-new .form-label {
+  margin: 0 0 7px;
+}
+.transfer-address-book-new .form-label ~ .form-label {
+  margin-top: 14px;
+}
+.transfer-address-book-new input {
+  min-width: 0;
+  font-size: 13px;
+}
+.transfer-address-book-new .transfer-recipient-entry input {
+  flex: 1;
+}
+.transfer-address-book-new .transfer-error {
+  margin-top: 6px;
+  line-height: 1.45;
+}
+.transfer-address-book-new-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+}
+.transfer-address-book-new-actions .button {
+  min-width: 96px;
+}
+.transfer-address-book-new-actions .text-button {
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .transfer-address-book-new {
+    padding: 12px;
+  }
+  .transfer-address-book-new-actions .button {
+    flex: 1;
+  }
+  /* The address on its own line; its two actions under it, side by side. */
+  .transfer-address-book-list {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .transfer-address-book-recipient {
+    grid-column: 1 / -1;
+  }
+  .transfer-address-book-row > .copy-control,
+  .transfer-address-book-row > .contact-editor {
+    justify-self: start;
+    padding-left: 8px;
+  }
+  .transfer-address-book .contact-save-row input {
+    flex-basis: 100%;
+  }
+}
+.transfer-file-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* The recipient field matches the amount card: one bordered box, with its
+   focus drawn inside so the card's edges never clip it. */
+.transfer-address {
+  width: 100%;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-variant-ligatures: none;
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.transfer-address::placeholder {
+  color: var(--muted);
+}
+.transfer-address:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--blue) 35%, var(--border));
+}
+.transfer-address:focus,
+.transfer-address:focus-visible {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.transfer-address[aria-invalid="true"] {
+  border-color: #c95454;
+  box-shadow: inset 0 0 0 1px #c95454;
+}
+
+/* Activity: sent payments still waiting, one row each, to pass on by hand. */
+.sent-payments {
+  padding-bottom: 12px;
+}
+.sent-payments-note {
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sent-payments table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.sent-payments th,
+.sent-payments td {
+  padding: 12px 10px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+  font-weight: inherit;
+}
+.sent-payments th:first-child,
+.sent-payments td:first-child {
+  padding-left: 0;
+}
+.sent-payments th:last-child,
+.sent-payments td:last-child {
+  padding-right: 0;
+}
+.sent-payments thead th {
+  border-top: 0;
+  padding-top: 4px;
+  padding-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sent-payment-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sent-payment-name > span:last-child {
+  display: grid;
+  gap: 2px;
+}
+.sent-payment-name strong {
+  font-variant-numeric: tabular-nums;
+}
+.sent-payments small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sent-payments .transfer-status {
+  white-space: nowrap;
+}
+.sent-payment-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.sent-payment-actions > * {
+  vertical-align: middle;
+}
+.sent-payment-actions > * + * {
+  margin-left: 8px;
+}
+.sent-payment-actions .button {
+  min-height: 36px;
+}
+@media (max-width: 900px) {
+  /* A card per payment: the columns no longer fit side by side. */
+  .sent-payments thead {
+    display: none;
+  }
+  .sent-payments tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 12px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  .sent-payments th,
+  .sent-payments td {
+    display: contents;
+    padding: 0;
+    border: 0;
+  }
+  .sent-payments tbody th {
+    display: block;
+    grid-column: 1 / -1;
+  }
+  .sent-payments td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+    align-self: center;
+  }
+  .sent-payments td[data-label] > * {
+    justify-self: end;
+  }
+  .sent-payments td.sent-payment-actions {
+    display: flex;
+    grid-column: 1 / -1;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .sent-payment-actions > * + * {
+    margin-left: 0;
+  }
+  .sent-payment-actions > *,
+  .sent-payment-actions .copy-control .button {
+    flex: 1;
+  }
+  .sent-payment-actions .copy-control {
+    display: flex;
+  }
+}

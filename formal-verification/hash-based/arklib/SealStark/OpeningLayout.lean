@@ -1,0 +1,80 @@
+module
+
+@[expose] public section
+
+namespace SealStark.VerifierMul
+
+/-- Byte offsets and extension-element counts for the two ranges scanned at
+the start of the generated transcript, relative to the proof's data pointer. -/
+structure OpeningLayout where
+  start : Nat
+  terminals : Nat
+  opened : Nat
+  finalAt : Nat
+  finalCount : Nat
+
+inductive Profile where | transact | consolidate | root16
+
+def Profile.layout : Profile → OpeningLayout
+  | .transact => ⟨96, 0, 514, 10472, 1⟩
+  | .consolidate => ⟨96, 0, 512, 10464, 1⟩
+  | .root16 => ⟨96, 6, 1219, 24852, 1⟩
+
+/-- Input-tree geometry and FRI folding schedule from the direct verifier keys. -/
+structure LeafLayout where
+  logLde : Nat
+  inputBytes : List Nat
+  logArities : List Nat
+
+def directLeaves (consolidate : Bool) : LeafLayout :=
+  if consolidate then ⟨20, [60,864,480], [3,3,3,1]⟩ else ⟨19, [60,868,480], [3,3,3]⟩
+
+/-- For each FRI commitment: query-index right shift and binary tree height. -/
+def LeafLayout.friPaths (l : LeafLayout) : List (Nat × Nat) :=
+  go 0 l.logArities
+where
+  go (shift : Nat) : List Nat → List (Nat × Nat)
+    | [] => []
+    | a :: rest =>
+      let next := shift+a
+      (next, l.logLde-next) :: go next rest
+
+def queryOffset (c : Bool) : Nat :=
+  let p : Profile := if c then .consolidate else .transact
+  p.layout.finalAt + 24
+
+def queryStride (c : Bool) : Nat :=
+  let layout := directLeaves c
+  layout.inputBytes.sum + (layout.logArities.map (fun a => 20*2^a)).sum
+
+def siblingOffset (c : Bool) : Nat := queryOffset c + 17 * queryStride c
+
+def memoryBase (consolidate : Bool) : Nat := if consolidate then 0x640 else 0x620
+def powerOffset (consolidate high : Bool) : Nat :=
+  (if consolidate then 868 else 852) + (if high then 4096 else 0)
+def powerRows (consolidate high : Bool) : Nat :=
+  if high && !consolidate then 512 else 1024
+
+/-- Shared query and grinding counts for the two settlement keys. -/
+abbrev rootQueries : Nat := 20
+def rootPowBits : Nat := 24
+def rootQueryOffset : Nat := 25372
+def rootQueryStride : Nat := 2764
+def rootSiblingOffset : Nat := rootQueryOffset + rootQueries * rootQueryStride
+
+/-- Byte addresses of the row, fold scratch and butterfly weights in both root keys. -/
+def rootRowBase : Nat := 0x45c0
+def rootFoldBase : Nat := 0x46a0
+def rootWeightsBase : Nat := 0x47a0
+
+/-- u32 table rows in the first data contract of each settlement verifier. -/
+def rootHeights : List Nat := [24,22,20,19,15,8]
+
+/-- Within each input tree, slots follow the height table in order. -/
+def rootInputSlot (tree heightIndex : Nat) : Nat :=
+  tree * rootHeights.length + heightIndex
+
+def rootLogArities : List Nat := [2,2,1,3,1,3,3,1]
+def rootRollIn : List Nat := [2,3,4,0,5,0,0,6]
+
+end SealStark.VerifierMul

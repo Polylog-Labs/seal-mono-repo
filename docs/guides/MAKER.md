@@ -1,0 +1,115 @@
+# Run a Maker
+
+A maker quotes its own inventory through SEAL's private quote venue: private quotes to people who swap. Each trade settles as two private payments in one transaction: the maker pays the taker what it quoted, and the taker pays the maker what she sells. The chain shows that a trade settled, but not the assets, the amounts, the side or either party.
+
+A maker runs inside a relayer: the relayer answers takers on its `/relay/rfq/*` routes and settles each trade through its executor. It proves through `seal`, the command-line wallet. The routes are described in [the intent service's README](../../intent-service-rs/README.md#private-rfq); what a taker sees is in [Swap](SWAP.md#private-quotes).
+
+## What a maker does
+
+1. It lists its pairs and sizes on `GET /relay/rfq/makers`.
+2. A taker asks for a quote: the position she sells, the position she buys, how many shares she sells, and the precommitment of the note she receives. The maker prices it and answers with a firm quote, which names both notes and the trade hash and holds the maker's notes that would pay it.
+3. The taker proves her leg, paying the maker's note and bound to the trade hash, and accepts the quote before it expires.
+4. The maker checks her leg (its public values, its nullifiers, its root and its proof) and its own price again (the last look), proves its leg with `seal rfq leg`, and settles both legs with `RfqAdapter.settle` from the relayer's executor. Both settle in one transaction, or neither does.
+5. Once `RfqSettled` is mined, it records the note it received with `seal rfq receive`. The taker reads the maker's leg, and so her note, from `GET /relay/rfq/trades/{tradeHash}`.
+
+The maker sends its leg to no one before the pair settles, so a taker never holds both legs as a free option on the quote.
+
+## What you need
+
+- **A relayer** you run, with its executor and the deployment's `RfqAdapter` (`make run` binds the run's `sealPool.rfqAdapter`).
+- **Inventory in SEAL.** The maker pays from the private account of its `seal` wallet. Fund it with the positions you will pay out.
+- **The `seal` CLI**, built from the repository and configured for the deployment.
+
+```sh
+cargo build --release --locked --manifest-path seal-cli/Cargo.toml
+seal-cli/target/release/seal --config deployment.json --db wallet.json --key-file account.key account new
+seal-cli/target/release/seal --config deployment.json --db wallet.json --key-file account.key deposit <position> <assets>
+seal-cli/target/release/seal --config deployment.json --db wallet.json --key-file account.key deposit <position> <assets> --min-shares <shares> --execute
+```
+
+`deployment.json` is `{"chainId": …, "sealPool": {"pool": "0x…", "fromBlock": …, "rfqAdapter": "0x…"}}`. The account is 24 recovery words, like any SEAL account: `seal account new` prints them once; write them down. A deposit is public, like every [deposit](DEPOSIT.md); to keep the source of your inventory private, pay the account from another SEAL account instead. Deposit inventory as several notes: an open quote holds whole notes until it expires.
+
+## Set it up
+
+Write the maker's configuration, JSON (a `.json` file) or TOML, and name it with `SEAL_MAKER_CONFIG` in the relayer's `.env`, then start the relayer with `make run`. A maker that cannot start leaves the relayer running, and the RFQ routes answer `503 rfq_unavailable`.
+
+```json
+{
+  "paper": true,
+  "id": "desk",
+  "deployment": "/srv/maker/deployment.json",
+  "db": "/srv/maker/wallet.json",
+  "keyFile": "/srv/maker/account.key",
+  "spreadBps": 30,
+  "minShares": "1000000",
+  "maxShares": "2000000000",
+  "pairs": [{ "sellPosition": "0x…", "buyPosition": "0x…" }],
+  "prices": { "source": "fixed", "fixed": [{ "sellPosition": "0x…", "buyPosition": "0x…", "numerator": "1", "denominator": "1" }] }
+}
+```
+
+The maker starts **on paper** (`paper`, true by default): it quotes and records hypothetical fills from `paperInventory`, and never proves or settles; an acceptance answers `refused` with reason `paper_mode`. Set `"paper": false` to trade.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id` | `desk` | The name its listing and quotes carry. |
+| `rpcUrl` | `SEAL_RPC_URL`, else the relayer's | The endpoint for prices and for `seal`. |
+| `cli` | `seal-cli/target/release/seal` | The `seal` binary. |
+| `deployment`, `db`, `keyFile` | required when live | The `seal` wallet. |
+| `status` | none | A loopback address serving `GET /maker/status`. |
+| `pairs` | required | From the taker's side: she sells `sellPosition` and receives `buyPosition`, which the maker pays. |
+| `minShares`, `maxShares` | required | Bounds of a request's sell shares. |
+| `spreadBps` | 30 | Your margin under the reference price. |
+| `quoteValiditySecs` | 20 | How long a quote can be accepted (1 to 300). |
+| `deadlineSecs` | 90 | When its trade must settle, at least `quoteValiditySecs + settleMarginSecs` and at most 600. |
+| `settleMarginSecs` | 45 | Time to prove and settle: an acceptance leaving less before the deadline is refused. |
+| `lastLookBps` | 10 | How much worse for you the price may be at acceptance than at the quote. |
+| `maxConcurrentLegs` | 2 | Trades proving or settling at once. |
+
+A Sepolia relayer needs none of this for test USDC and test USDT: `make run` creates and runs [its own maker](../operations/SIMPLE_RELAYER.md#a-maker-on-sepolia) from the test tokens its executor holds.
+
+`/maker/status` and the `maker` entry of `/relay/health` report quotes, fills, inventory, precommitments made ahead, refusals and whether the kill switch has halted it (`halted`). A quote never waits for `seal`: the maker reads its wallet (`seal balance`) every 30 seconds and after each trade, and makes precommitments ahead, four for each position it receives.
+
+## Pricing and limits
+
+Requests are exact-in: the taker names how many shares she sells, and the maker answers with how many it pays.
+
+- **Reference price.** `prices.source` is `uniswap` (a QuoterV2 quote for the request's size in the `poolFee` pool, checked against the Chainlink `feeds` within `toleranceBps`, answers no older than `maxAgeSecs`), `binance` (Binance spot; each feed names its `binance` symbol in USDT terms, `USDT` itself being 1) or `fixed` (a rate per pair). The pool's ETH is priced as `weth`.
+- **Your price.** A quote pays the reference amount less `spreadBps`, and with `gas` less the settlement's gas in the paid position's shares.
+- **The last look.** At acceptance the maker prices the trade again, with the same spread and gas, and refuses (`price_moved`) when the quote pays more than `lastLookBps` above that.
+- **Expiry.** A quote is accepted by `validUntil` or not at all (`quote_expired`); the legs bind the trade's `deadline` as their expiry, and the adapter refuses a pair after it.
+- **Inventory.** Each quote holds the smallest one or two of your notes that cover it, and its leg spends exactly those, so two quotes never count the same note. Open quotes may hold at most `rails.maxQuotedShareBps` (5000) of a position's notes.
+- **Rails**, under `rails`: `maxPosition` (the most shares of a position held after a fill), `dailyVolume` (the most paid out per UTC day), `maxOpenQuotes` (16), and the kill switch: once what a position paid out within `killSwitchWindowSecs` (3600) reaches its `maxWindowNotional`, quoting and filling stop for `killSwitchPauseSecs` (600).
+- **Takers.** The relayer allows each client `rfq.openTradesPerClient` (1) trades in flight, and refuses a leg whose nullifiers a trade in flight already spends (`leg_in_use`). Quotes and acceptances carry the relayer's admission work.
+
+## Gas
+
+The relayer's executor pays each settlement's gas: about 8.8 million gas for two proofs through `RfqAdapter.settle`. `gas` prices it into every quote:
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `enabled` | false | Off unless set. |
+| `ethUsdFeed` or `ethBinance` | one required | Chainlink ETH/USD (`ethUsdDecimals`, 8) or a Binance symbol such as `ETHUSDT`. |
+| `settleGas` | 10100000 | One settlement, with 15% over the measured gas. |
+| `multiplierBps` | 15000 | 1.5x over the live gas price. |
+| `maxGasPriceWei` | 50000000000 | Above it quotes are refused (`gas_above_cap`); an unreadable gas price is priced at it. |
+| `maxShareBps` | 100 | A quote whose gas is more than 1% of what it pays is refused. |
+
+## What each side learns
+
+| Who | Learns |
+| --- | --- |
+| The relayer hosting the maker | Each request (pair and size), the taker's leg (her nullifiers, root and new commitments), her network address and the trade's outcome |
+| The taker | The maker's quote and, once settled, its leg |
+| Everyone | That a trade settled, when, its nullifiers and new commitments, and the adapter it used |
+
+The chain does not show the assets, the amounts, the side or either party.
+
+## Risks
+
+- **Inventory and price risk.** You hold what you quote, and prices move. Keep quotes short; the last look and the kill switch limit a stale price, but do not remove it.
+- **A hedge can reveal a trade.** Hedging a large trade on a public market can reveal its size and side.
+- **Deposits and withdrawals are public**, like any other.
+- **Keys.** The wallet file and the account key control your inventory; keep both private, with the recovery words somewhere safe.
+
+See also [Risks & Security](RISKS_SECURITY.md).

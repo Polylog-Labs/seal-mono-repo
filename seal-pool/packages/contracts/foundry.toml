@@ -1,0 +1,108 @@
+[fmt]
+line_length = 120
+tab_width = 4
+ignore = [
+  # Preserve generated sources exactly. Use Foundry 1.5.1 for first-party formatting.
+  # The verifiers are reproduced by the Solidity generator.
+  'src/contracts/seal/verifiers/Poseidon1KB16.sol',
+  'src/contracts/seal/verifiers/*Verifier*.sol',
+  'src/contracts/seal/verifiers/*Constraints*.sol',
+  'src/contracts/seal/verifiers/generated/*.sol',
+  'test/seal/*.sol',
+  'test/seal/mocks/*.sol',
+]
+bracket_spacing = false
+int_types = 'long'
+quote_style = 'double'
+number_underscore = 'thousands'
+multiline_func_header = 'params_first_multi'
+sort_imports = false
+
+[profile.default]
+# Population tests simulate thousands of independent transactions in one test call.
+gas_limit = 100_000_000_000
+solc_version = '0.8.36'
+# Compatibility checks compare the compiler's normalized storage layout.
+extra_output = ['storageLayout']
+ast = true
+# Both native targets support Cancun. Fork execution must understand upstream opcodes.
+evm_version = 'cancun'
+libs = ['lib']
+# Keep the complete pool runtime below EIP-170; deployment-size regressions run in CI.
+optimizer = true
+optimizer_runs = 200
+# The hasher uses the standard code generation pipeline.
+via_ir = false
+bytecode_hash = "none"
+cbor_metadata = false
+fs_permissions = [
+  { access = "read-write", path = "./deployments/" },
+  { access = "read", path = "./test/fixtures/" },
+  # The hash-based scripts' work directory (scripts/hash-based): proofs made by a run, read by the
+  # suites in test/seal.
+  { access = "read-write", path = "../../../.local/hash-based" },
+]
+# EIP-170 for everything deployed, in tests too.
+code_size_limit = 24_576
+# solc 0.8.36 warns that `at`, a local name in TransactPV, ConsolidatePV and IntentAdapter (and their
+# suites in test/seal), becomes a keyword later. hash-based-seal builds with 0.8.28, which does not
+# warn; the names change there with the next regeneration. Only this code is added to Foundry's
+# defaults, and check-solc-warnings pins each file that raises it (config/solc-warning-exceptions.json).
+ignored_error_codes = ["license", "code-size", "init-code-size", "transient-storage", 6335]
+
+# The hash-based contracts (src/contracts/seal, test/seal, test/fixtures/seal).
+# They take the settings above (solc, EVM version, no metadata) and the restrictions below.
+# They need via-IR at 500 runs or more: the batch root verifier fits EIP-170 at 2,700 runs, the two
+# constraint stages (generated straight-line Yul) only at 500, and the verifiers that deploy the stages
+# compile at 500 too. The hasher is straight-line assembly, built without via-IR. A restriction also
+# applies to every file that imports the restricted one, so the pool and the adapters take a minimum,
+# not an exact run count, and a suite that imports a verifier and the pool compiles at 500.
+additional_compiler_profiles = [
+  { name = "hbs", via_ir = true, optimizer_runs = 833 },
+  { name = "hbs-no-ir", via_ir = false, optimizer_runs = 833 },
+  { name = "hbs-root16", via_ir = true, optimizer_runs = 2700 },
+  { name = "hbs-stage", via_ir = true, optimizer_runs = 500 },
+]
+compilation_restrictions = [
+  { paths = "src/contracts/seal/verifiers/Poseidon1KB16.sol", via_ir = false, optimizer_runs = 833 },
+  { paths = "src/contracts/seal/verifiers/RootVerifierTransact16P100.sol", via_ir = true, optimizer_runs = 2700 },
+  { paths = "src/contracts/seal/verifiers/TransactConstraintsP100T.sol", via_ir = true, optimizer_runs = 500 },
+  { paths = "src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol", via_ir = true, optimizer_runs = 500 },
+  { paths = "src/contracts/seal/pool/SealPool.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/seal/adapters/*.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/margin/*.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/seal/deposit-addresses/*.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/seal/routing/SealRouteSolver.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/seal/settlement/BatchSettlement.sol", via_ir = true, min_optimizer_runs = 500 },
+  { paths = "src/contracts/seal/verifiers/{TransactVerifierP100T,ConsolidateVerifierP100T}.sol", via_ir = true, min_optimizer_runs = 500 },
+]
+
+[lint]
+# As in hash-based-seal, for src/contracts/seal and test/seal. screaming-snake-case-immutable:
+# `verifier`, `rootVerifier`, `hasher` are public getters (ABI). unaliased-plain-import: the verifiers
+# import their generated constants files wholesale. unsafe-cheatcode: the suites read fixtures and env
+# (vm.readFile, vm.envOr) by design. unwrapped-modifier-logic: the pool's nonReentrant modifier is two
+# small helpers already.
+exclude_lints = ["screaming-snake-case-immutable", "unaliased-plain-import", "unsafe-cheatcode", "unwrapped-modifier-logic"]
+
+[fuzz]
+runs = 1000
+
+[invariant]
+runs = 128
+depth = 64
+fail_on_revert = true
+
+# Release/security campaigns supplement the normal CI suite with longer histories.
+[profile.security.invariant]
+runs = 256
+depth = 128
+fail_on_revert = true
+
+[rpc_endpoints]
+mainnet = "${ETHEREUM_MAINNET_RPC}"
+sepolia = "${ETHEREUM_SEPOLIA_RPC}"
+
+[etherscan]
+mainnet = { key = "${ETHERSCAN_API_KEY}" }
+sepolia = { key = "${ETHERSCAN_API_KEY}" }

@@ -1,0 +1,187 @@
+/* The gas station reuses the status page's layout and cards (status.css). */
+.gas-station .gas-lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.gas-station .gas-note {
+  margin: -6px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+.gas-station .gas-level-notice {
+  margin: -6px 0 0;
+  font-size: 13px;
+}
+.gas-station .gas-card-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gas-table-panel {
+  display: grid;
+  /* One column the panel's width: the token row and the table never stretch it past the
+     screen (the row scrolls sideways on a phone instead). */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px 20px;
+  min-width: 0;
+}
+.gas-table-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.gas-table-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.gas-table-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.gas-token-picker {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+.gas-token-picker button {
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.gas-token-picker button.is-selected {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 12%, transparent);
+}
+.gas-token-picker button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.gas-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gas-table th,
+.gas-table td {
+  padding: 10px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  text-align: right;
+  vertical-align: top;
+}
+.gas-table thead th {
+  border-top: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.gas-table thead th small {
+  display: block;
+  font-weight: 500;
+}
+.gas-table th[scope="row"],
+.gas-table thead th:first-child {
+  text-align: left;
+}
+.gas-table th[scope="row"] {
+  font-weight: 500;
+}
+.gas-table strong,
+.gas-table span {
+  display: block;
+}
+.gas-table strong {
+  font-weight: 650;
+}
+.gas-table td span,
+.gas-table th[scope="row"] span,
+.gas-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.gas-unavailable {
+  color: var(--muted);
+  font-style: italic;
+}
+.gas-copy {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.gas-copy p {
+  margin: 0;
+}
+
+/* Phones: each action becomes a card of label/value lines. */
+@media (max-width: 760px) {
+  .gas-table-panel {
+    padding: 16px;
+  }
+  .gas-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .gas-table,
+  .gas-table tbody,
+  .gas-table tr,
+  .gas-table th,
+  .gas-table td {
+    display: block;
+  }
+  .gas-table tr {
+    padding: 12px 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .gas-table th,
+  .gas-table td {
+    padding: 4px 0;
+    border-top: 0;
+  }
+  .gas-table td {
+    display: grid;
+    grid-template-columns: minmax(84px, 34%) 1fr;
+    gap: 2px 12px;
+  }
+  .gas-table td::before {
+    content: attr(data-label);
+    grid-row: span 3;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: left;
+  }
+  .gas-table td > *,
+  .gas-fee {
+    grid-column: 2;
+  }
+}

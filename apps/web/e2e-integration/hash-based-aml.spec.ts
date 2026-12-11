@@ -1,0 +1,87 @@
+/**
+ * The AML report on the hash-based pool, end to end: an account made in the UI, its activity made
+ * on the fork with the SDK and the pinned Node prover (two deposits, a reclaimable payment, a direct
+ * payment and a withdrawal), then More → AML generates the PDF with real key proofs in the browser.
+ * A fresh context with no account verifies it on /verify, and refuses a copy whose statement was
+ * changed by one character.
+ */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { createAccount, recoveryWords } from "../e2e/fixtures/account-setup";
+import { watchProblems } from "./fixtures/app";
+import { fundedWallet } from "./fixtures/environment";
+
+async function openAml(page: Page) {
+  const more = page.getByRole("banner").getByRole("button", { name: "More", exact: true });
+  await more.click();
+  await page
+    .locator(`#${await more.getAttribute("aria-controls")}`)
+    .getByRole("button", { name: "AML", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 2, name: "Generate a proof of funds report" })).toBeVisible();
+  return page.locator(".aml-page");
+}
+
+test("an AML report made in the app verifies on /verify, and a changed copy doesn't", async ({ browser }, info) => {
+  test.setTimeout(900_000);
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  const problems = watchProblems(page);
+  await page.goto("/");
+  const { file } = await createAccount(page);
+  const words = await recoveryWords(file);
+
+  // The account's activity, made with the SDK from the same words, in its own process.
+  const signer = await fundedWallet({ USDC: "5000" }, "5");
+  execFileSync(process.execPath, ["--experimental-strip-types", resolve(import.meta.dirname, "fixtures/statement-activity.ts")], {
+    env: { ...process.env, SEAL_WORDS: words, SEAL_KEY: signer.privateKey },
+    stdio: "inherit",
+    timeout: 600_000,
+  });
+
+  // Generate in the app.
+  await page.reload();
+  const aml = await openAml(page);
+  const yours = aml.getByRole("region", { name: "Generate report" });
+  await yours.getByText("Add a name or reference").click();
+  await yours.getByLabel("For", { exact: true }).fill("Example Exchange");
+  const downloaded = page.waitForEvent("download", { timeout: 600_000 });
+  await yours.getByRole("button", { name: "Generate report" }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toMatch(/^seal-statement-\d{4}-\d{2}-\d{2}-all\.pdf$/);
+  await expect(yours.getByRole("status")).toContainText("Report downloaded:", { timeout: 120_000 });
+  const preview = aml.getByRole("region", { name: "What your report contains" });
+  await expect(preview.getByRole("row")).toHaveCount(6);
+  for (const type of ["Deposit", "Payment sent", "Withdrawal"])
+    await expect(preview.getByRole("cell", { name: type, exact: true }).first()).toBeVisible();
+  const pdf = readFileSync((await download.path())!);
+  const changed = Buffer.from(pdf.toString("latin1").replace('"audience": "Example Exchange"', '"audience": "Example Exchangf"'), "latin1");
+  expect(changed.equals(pdf)).toBe(false);
+  const tampered = info.outputPath("tampered.pdf");
+  await writeFile(tampered, changed);
+  expect(problems).toEqual([]);
+
+  // Verify without an account.
+  const recipient = await browser.newContext();
+  const check = await recipient.newPage();
+  await check.goto("/verify");
+  await expect(check.getByRole("heading", { level: 1 })).toContainText("AML");
+  const choose = check.getByLabel("Choose a report");
+  await choose.setInputFiles((await download.path())!);
+  await check.getByRole("button", { name: "Verify", exact: true }).click();
+  const verdict = check.locator(".statement-verdict");
+  await expect(verdict).toContainText("Verified", { timeout: 300_000 });
+  await expect(verdict).not.toContainText("Not verified");
+  await expect(check.getByRole("cell", { name: "Withdrawal", exact: true })).toBeVisible();
+  await expect(check.getByText(signer.address).first()).toBeVisible();
+
+  await choose.setInputFiles(tampered);
+  await check.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(check.locator(".statement-verdict")).toContainText("Not verified", { timeout: 300_000 });
+  await expect(check.locator(".statement-verdict")).toContainText("doesn’t sign this statement");
+  await recipient.close();
+  await context.close();
+});

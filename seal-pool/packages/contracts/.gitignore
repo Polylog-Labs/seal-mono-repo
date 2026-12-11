@@ -1,0 +1,11 @@
+# Foundry outputs
+cache
+out
+
+# Local configuration
+.env
+
+# Analysis and coverage outputs
+crytic-export
+lcov.info
+broadcast/*/*/*

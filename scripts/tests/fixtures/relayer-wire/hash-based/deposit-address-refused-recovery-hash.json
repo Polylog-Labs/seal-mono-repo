@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/deposit-addresses",
+    "body": {
+      "terms": {
+        "position": "0x5ea1000000000000000000000000000000000101",
+        "precommitment": "0x0102030401020304010203040102030401020304010203040102030401020304",
+        "hint": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "maxFee": "3000000",
+        "maxFeeBps": 200,
+        "rescuer": "0x4444444444444444444444444444444444444444",
+        "recoveryHash": "0x2e20be7c267679e60d94d54fdb2560966b45a031b2e594bacc4f8bf726c60f8d"
+      }
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "unsupported_format",
+    "message": "This request format is unsupported. Update the app and try again."
+  }
+}

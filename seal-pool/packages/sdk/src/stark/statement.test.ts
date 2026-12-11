@@ -1,0 +1,146 @@
+// Account statements: the format, the key proof's nullifiers, the derived activity and the PDF.
+// The chain-backed checks (the hasher's root, the pool's ctx) run in scripts/tests/integration/
+// statement-fork.ts.
+import { describe, expect, it } from "vitest";
+import { ZeroHash } from "ethers";
+import { loadNodeProver } from "./testProver.js";
+import { PoolView, type PoolEvent } from "./history.js";
+import { pvDigest } from "./rfq.js";
+import {
+  STATEMENT_VERSION,
+  StatementFormatError,
+  canonicalJson,
+  keyProofWitness,
+  parseStatement,
+  sparseLeaves,
+  statementActivity,
+  statementDigest,
+  type Statement,
+  type StatementChainReads,
+} from "./statement.js";
+import { readStatementFile, statementPdf, statementReport } from "./statementPdf.js";
+
+const h = await loadNodeProver();
+const WORDS =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+const CHAIN = 11155111n;
+const POOL = "0x00000000000000000000000000000000000000a1";
+const USDC = {
+  id: "0x0000000000000000000000000000000000000000000000000000000000000011",
+  token: "0x0000000000000000000000000000000000000011",
+  mode: "idle" as const,
+  symbol: "USDC",
+  decimals: 6,
+};
+const pk = h.accountPk(WORDS).toLowerCase();
+const sk = h.depositNote(WORDS, CHAIN, POOL).sk;
+const scope = h.scope(CHAIN, POOL);
+const BLIND = [1, 2, 3, 4, 5, 6, 7];
+const cmOf = (shares: string, blind = BLIND) =>
+  h.noteCommitment(USDC.id, shares, h.precommitment(pk, blind)).toLowerCase();
+
+const base = (): Statement => ({
+  format: "seal.statement",
+  version: STATEMENT_VERSION,
+  deployment: { chainId: CHAIN.toString(), pool: POOL },
+  issuedAt: 1_800_000_000,
+  asOf: { block: 10, hash: `0x${"ab".repeat(32)}`, time: 1_800_000_000 },
+  scope: { kind: "all" },
+  account: { pk },
+  notes: [{ kind: "note", leaf: 0, position: USDC.id, shares: "1000000", blind: BLIND }],
+  proofs: [{ notes: [0], proof: "0x00", publicValues: new Array(76).fill(0) }],
+});
+
+describe("format", () => {
+  it("canonical JSON sorts keys and leaves out undefined", () => {
+    expect(canonicalJson({ b: 1, a: [true, "x"], c: undefined })).toBe('{"a":[true,"x"],"b":1}');
+    expect(() => canonicalJson({ a: 1.5 })).toThrow(StatementFormatError);
+  });
+  it("the digest ignores the proofs and covers everything else", () => {
+    const s = base();
+    expect(statementDigest({ ...s, proofs: [] })).toBe(statementDigest(s));
+    expect(statementDigest({ ...s, audience: "x" })).not.toBe(statementDigest(s));
+  });
+  it("parses its own output and refuses other versions, unknown fields and foreign notes", () => {
+    const s = base();
+    expect(parseStatement(JSON.stringify(s))).toEqual(s);
+    expect(() => parseStatement({ ...s, version: 1 })).toThrow(/version 1 isn’t supported/);
+    expect(() => parseStatement({ ...s, signature: "0x" })).toThrow(/unknown field signature/);
+    expect(() =>
+      parseStatement({
+        ...s,
+        notes: [{ kind: "pending", leaf: 0, position: USDC.id, shares: "1", recipientPk: ZeroHash, refundPk: ZeroHash, rho: BLIND }],
+      }),
+    ).toThrow(/not a payment to or from this account/);
+    expect(() => parseStatement({ ...s, notes: [s.notes[0], s.notes[0]] })).toThrow(/leaf twice/);
+  });
+});
+
+describe("key proofs", () => {
+  it("a tree that holds only the note gives the note's own nullifier, and the pool can't settle it", () => {
+    const shares = "1000000";
+    const cm = cmOf(shares);
+    const leaf = 5;
+    const witness = keyProofWitness(CHAIN, POOL, `0x${"11".repeat(32)}`, [
+      { file: { sk, blind: BLIND, position: USDC.id, shares }, leaf, cm },
+    ]);
+    expect(witness.expiry).toBe(0);
+    expect(sparseLeaves([{ leaf, cm }])[0].split(" ")).toHaveLength(leaf + 2);
+    const r = h.proveTransact(JSON.stringify(witness)) as { proof: string; publicValues: number[] };
+    expect(h.verifyTransact(r.proof, r.publicValues)).toBe(true);
+    expect(pvDigest(r.publicValues, 8)).toBe(h.nullifier(sk, cm, leaf, scope).toLowerCase());
+    // No value leaves the pool, and it is no refund.
+    expect(r.publicValues.slice(54, 62).every((v) => v === 0)).toBe(true);
+    expect(r.publicValues[75]).toBe(0);
+  }, 120_000);
+});
+
+describe("activity", () => {
+  const at = (block: number, index: number, tx: string) => ({ block, index, tx });
+  const nfA = `0x${"0a".repeat(32)}`;
+  const deposited = cmOf("1000000");
+  const change = cmOf("400000", [7, 6, 5, 4, 3, 2, 1]);
+  const logs: PoolEvent[] = [
+    { ...at(1, 0, "0x01"), event: "PositionRegistered", positionId: USDC.id, token: USDC.token, mode: 0 },
+    { ...at(2, 0, "0x02"), event: "Deposit", positionId: USDC.id, cm: deposited, leaf: 0, amount: "1000000", shares: "1000000", hint: ZeroHash },
+    { ...at(3, 0, "0x03"), event: "Transact", nf: [nfA, `0x${"0b".repeat(32)}`], cm: [`0x${"0c".repeat(32)}`, change, `0x${"0d".repeat(32)}`], firstIndex: 1, memoHash: ZeroHash, hint: ZeroHash },
+    { ...at(3, 1, "0x03"), event: "Payout", positionId: USDC.id, shares: "600000", assets: "600000", recipient: "0x00000000000000000000000000000000000000b0", relayer: "0x00000000000000000000000000000000000000b1", fee: "1000" },
+  ];
+  const view = new PoolView({ number: 4, hash: ZeroHash, timestamp: 400 }, logs);
+  const chain: StatementChainReads = {
+    receipt: async () => ({ logs: [] }) as never,
+    sender: async () => "0x00000000000000000000000000000000000000C0",
+    time: async (block) => block * 100,
+    transfersInto: async () => [],
+  };
+  const notes = [
+    { index: 0, note: { kind: "note" as const, leaf: 0, position: USDC.id, shares: "1000000", blind: BLIND }, cm: deposited, nf: nfA, owned: true },
+    { index: 1, note: { kind: "note" as const, leaf: 2, position: USDC.id, shares: "400000", blind: [7, 6, 5, 4, 3, 2, 1] }, cm: change, nf: `0x${"0e".repeat(32)}`, owned: true },
+  ];
+  it("derives a deposit with its funding address and a withdrawal with its recipient", async () => {
+    const activity = await statementActivity(notes, view, chain, {});
+    expect(activity.rows.map((r) => r.kind)).toEqual(["deposit", "withdrawal"]);
+    expect(activity.rows[0].funding).toEqual([{ address: "0x00000000000000000000000000000000000000C0", via: "sender" }]);
+    expect(activity.rows[1]).toMatchObject({
+      recipient: "0x00000000000000000000000000000000000000B0",
+      out: [{ position: USDC.id, value: "600000", unit: "tokens" }],
+      fee: { value: "1000" },
+      time: 300,
+    });
+    expect(activity.balances).toEqual([{ position: USDC.id, shares: "400000", notes: [1] }]);
+    expect(activity.fundingAddresses).toEqual(["0x00000000000000000000000000000000000000C0"]);
+  });
+  it("prints it to a PDF that carries the statement", async () => {
+    const activity = await statementActivity(notes, view, chain, {});
+    const statement = base();
+    const report = statementReport(statement, activity, { positions: [USDC] });
+    expect(report.rows.map((r) => [r.type, r.out.map((a) => `${a.amount} ${a.asset}`)])).toEqual([
+      ["Deposit", []],
+      ["Withdrawal", ["0.6 USDC"]],
+    ]);
+    expect(report.balances[0].amount).toBe("0.4");
+    const pdf = statementPdf(statement, activity, { positions: [USDC], network: "Sepolia" });
+    expect(new TextDecoder("latin1").decode(pdf.slice(0, 8))).toBe("%PDF-1.7");
+    expect(await readStatementFile(pdf)).toEqual(statement);
+  });
+});

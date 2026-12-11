@@ -1,0 +1,488 @@
+//! The pool on chain: its logs, saved in the wallet and read again from the last saved block;
+//! the leaves, nullifiers and committed roots they give; and the positions it lists.
+
+use std::collections::HashSet;
+
+use alloy::{
+    primitives::{Address, B256, U256},
+    sol_types::SolEventInterface,
+};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use seal_client::{
+    codec::{digest_hex, digest_of, tree_of},
+    notes::Position,
+};
+use seal_core::{
+    hash::{Digest, digest_word},
+    recover,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    abi::SealPool::SealPoolEvents,
+    config::Config,
+    rpc::{Block, RangeLimited, Rpc, RpcLog},
+    store::{Cursor, Event, Log, State},
+};
+
+/// The widest log query; a provider that refuses it is asked for halves.
+const LOG_SPAN: u64 = 50_000;
+
+pub struct Chain {
+    pub rpc: Rpc,
+    pub config: Config,
+    pub pool: Address,
+}
+
+/// A pool position: its id, token and mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: U256,
+    pub position: Position,
+}
+
+impl Listed {
+    pub fn json(&self, config: &Config) -> Value {
+        let token = Address::from(self.position.token);
+        let configured = config.token(token);
+        json!({
+            "id": position_hex(self.id),
+            "token": token,
+            "mode": if self.position.mode == 0 { "idle" } else { "aave" },
+            "symbol": configured.and_then(|t| t.symbol.clone()),
+            "decimals": configured.and_then(|t| t.decimals),
+        })
+    }
+}
+
+/// A position id as a 32-byte hex word.
+pub fn position_hex(id: U256) -> String {
+    format!("{:#066x}", id)
+}
+
+/// The position of an id: `token | mode << 160`.
+pub fn position_of(id: U256) -> Result<Position> {
+    Position::parse(&position_hex(id))
+}
+
+pub fn id_of(position: &Position) -> U256 {
+    U256::from_be_bytes(position.word())
+}
+
+/// The pool's state as its logs give it.
+pub struct View {
+    pub head: Block,
+    pub leaves: Vec<Digest>,
+    pub spent: HashSet<Digest>,
+    pub positions: Vec<Listed>,
+    /// Committed roots in order, with the leaves under them.
+    pub roots: Vec<(B256, u32)>,
+}
+
+impl View {
+    pub fn head_time(&self) -> u64 {
+        u64::try_from(self.head.timestamp).unwrap_or(u64::MAX)
+    }
+
+    pub fn index_of(&self, cm: &Digest) -> Option<u32> {
+        self.leaves.iter().position(|l| l == cm).map(|i| i as u32)
+    }
+
+    /// Every leaf holding `cm`: equal deposits to one deposit address, or two equal payments to
+    /// one request, insert one commitment at several leaves, each its own note.
+    pub fn indices_of<'a>(&'a self, cm: &'a Digest) -> impl Iterator<Item = u32> + 'a {
+        self.leaves
+            .iter()
+            .enumerate()
+            .filter(move |(_, l)| *l == cm)
+            .map(|(i, _)| i as u32)
+    }
+
+    pub fn listed(&self, id: U256) -> Result<Listed> {
+        self.positions
+            .iter()
+            .copied()
+            .find(|p| p.id == id)
+            .with_context(|| format!("position {} is not registered", position_hex(id)))
+    }
+
+    /// The latest committed root over at least `leaves` leaves, checked against the leaves.
+    pub fn committed_root(&self, leaves: u32) -> Result<Option<(B256, u32)>> {
+        let Some(&(root, n)) = self.roots.iter().rev().find(|(_, n)| *n >= leaves) else {
+            return Ok(None);
+        };
+        self.check_root(root, n)?;
+        Ok(Some((root, n)))
+    }
+
+    /// The oldest committed root over at least `leaves` leaves.
+    pub fn first_root(&self, leaves: u32) -> Option<(B256, u32)> {
+        self.roots.iter().copied().find(|(_, n)| *n >= leaves)
+    }
+
+    pub fn check_root(&self, root: B256, n: u32) -> Result<()> {
+        let leaves = self
+            .leaves
+            .get(..n as usize)
+            .context("a committed root over leaves not yet seen")?;
+        let got = digest_word(&tree_of(leaves).root());
+        ensure!(
+            got == root.0,
+            "the pool's root {root} does not match its logs: run sync again"
+        );
+        Ok(())
+    }
+}
+
+fn word(d: B256) -> Result<Digest> {
+    digest_of(&d.0)
+}
+
+fn small<T: TryFrom<U256>>(x: U256, what: &str) -> Result<T> {
+    T::try_from(x).map_err(|_| anyhow!("{what} out of range"))
+}
+
+/// A log of the pool, decoded; `None` for an event the wallet does not need.
+fn decode(log: RpcLog) -> Result<Option<Log>> {
+    ensure!(!log.removed, "a removed log");
+    let block = small(log.block_number, "block")?;
+    let tx = log
+        .transaction_hash
+        .context("a log without its transaction")?;
+    let decoded = match SealPoolEvents::decode_log(&log.log()?) {
+        Ok(d) => d.data,
+        Err(_) => return Ok(None),
+    };
+    let event = match decoded {
+        SealPoolEvents::PositionRegistered(e) => Event::PositionRegistered {
+            id: e.positionId,
+            token: e.token,
+            mode: small(e.mode, "mode")?,
+        },
+        SealPoolEvents::Deposit(e) => Event::Deposit {
+            position: e.positionId,
+            cm: e.commitment,
+            index: small(e.index, "index")?,
+            amount: e.amount,
+            shares: e.shares,
+            hint: e.hint,
+        },
+        SealPoolEvents::RootCommitted(e) => Event::RootCommitted {
+            root: e.root,
+            leaves: small(e.leaves, "leaves")?,
+        },
+        SealPoolEvents::Transact(e) => Event::Transact {
+            nf: [e.nf0, e.nf1],
+            cm: [e.cm0, e.cm1, e.cm2],
+            first_index: small(e.firstIndex, "index")?,
+            memo_hash: e.memoHash,
+            hint: e.hint,
+        },
+        SealPoolEvents::Consolidate(e) => Event::Consolidate {
+            nf: e.nf,
+            cm: e.cm,
+            index: small(e.index, "index")?,
+            memo_hash: e.memoHash,
+            hint: e.hint,
+        },
+        SealPoolEvents::Payout(_) => return Ok(None),
+    };
+    Ok(Some(Log { block, tx, event }))
+}
+
+impl Chain {
+    pub fn new(config: Config, rpc_url: Option<String>) -> Result<Self> {
+        let url = rpc_url
+            .or_else(|| config.rpc_url.clone())
+            .context("give --rpc-url or SEAL_RPC_URL")?;
+        let pool = config.pool().pool;
+        Ok(Self {
+            rpc: Rpc::new(&url)?,
+            config,
+            pool,
+        })
+    }
+
+    pub fn chain_id(&self) -> u64 {
+        self.config.chain_id
+    }
+
+    pub async fn check_chain(&self) -> Result<()> {
+        let id: U256 = self.rpc.request("eth_chainId", json!([])).await?;
+        ensure!(
+            id == U256::from(self.chain_id()),
+            "the RPC serves chain {id}, the deployment names chain {}",
+            self.chain_id()
+        );
+        Ok(())
+    }
+
+    /// Reads the pool's logs after the saved block into `state`, and returns the pool's view.
+    pub async fn sync(&self, state: &mut State) -> Result<View> {
+        if let Some(cursor) = &state.cursor {
+            // An earlier run read the pool to this block, and may have sent a transaction in it.
+            // A node behind it would show neither: wait for one that has it, so a missing block
+            // means a reorganisation, never a lagging node.
+            self.rpc.reached(cursor.block);
+            self.rpc.synced_head().await?;
+            let block: Option<Block> = self
+                .rpc
+                .request(
+                    "eth_getBlockByNumber",
+                    json!([U256::from(cursor.block), false]),
+                )
+                .await?;
+            if block.is_none_or(|b| b.hash != cursor.hash) {
+                // A reorganisation (or another chain at the same RPC): read every log again.
+                state.cursor = None;
+                state.logs.clear();
+            }
+        }
+        let head = self.rpc.synced_head().await?;
+        let to: u64 = small(head.number, "block")?;
+        let mut from = state
+            .cursor
+            .as_ref()
+            .map_or(self.config.pool().from_block, |c| c.block + 1);
+        let mut span = LOG_SPAN;
+        while from <= to {
+            let end = to.min(from + span - 1);
+            let filter = json!([{"address": self.pool, "fromBlock": U256::from(from),
+                "toBlock": U256::from(end)}]);
+            match self.rpc.request::<Vec<RpcLog>>("eth_getLogs", filter).await {
+                Ok(logs) => {
+                    for log in logs {
+                        if let Some(log) = decode(log)? {
+                            state.logs.push(log);
+                        }
+                    }
+                    from = end + 1;
+                }
+                Err(e) if e.downcast_ref::<RangeLimited>().is_some() && span > 1 => {
+                    span = (span / 2).max(1);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        state.cursor = Some(Cursor {
+            block: to,
+            hash: head.hash,
+        });
+        view(head, &state.logs)
+    }
+}
+
+/// The commitment and shares of the pool's `Deposit` event in a transaction's receipt. Read from
+/// the transaction itself, they do not depend on a later log query reaching its block.
+pub fn deposit_in_receipt(receipt: &Value, pool: Address) -> Result<(B256, U256)> {
+    let logs: Vec<RpcLog> =
+        serde_json::from_value(receipt["logs"].clone()).context("the receipt's logs")?;
+    for log in logs {
+        if log.address != pool {
+            continue;
+        }
+        if let Some(Log {
+            event: Event::Deposit { cm, shares, .. },
+            ..
+        }) = decode(log)?
+        {
+            return Ok((cm, shares));
+        }
+    }
+    bail!("the deposit's receipt has no Deposit event from the pool")
+}
+
+/// The pool's view of `logs`.
+pub fn view(head: Block, logs: &[Log]) -> Result<View> {
+    let mut at: Vec<(u32, Digest)> = Vec::new();
+    let mut spent = HashSet::new();
+    let mut positions = Vec::new();
+    let mut roots = Vec::new();
+    for log in logs {
+        match &log.event {
+            Event::PositionRegistered { id, .. } => positions.push(Listed {
+                id: *id,
+                position: position_of(*id)?,
+            }),
+            Event::Deposit { cm, index, .. } => at.push((*index, word(*cm)?)),
+            Event::RootCommitted { root, leaves } => roots.push((*root, *leaves)),
+            Event::Transact {
+                nf,
+                cm,
+                first_index,
+                ..
+            } => {
+                for (k, c) in cm.iter().enumerate() {
+                    at.push((first_index + k as u32, word(*c)?));
+                }
+                for n in nf {
+                    spent.insert(word(*n)?);
+                }
+            }
+            Event::Consolidate { nf, cm, index, .. } => {
+                at.push((*index, word(*cm)?));
+                for n in nf {
+                    spent.insert(word(*n)?);
+                }
+            }
+        }
+    }
+    at.sort_by_key(|x| x.0);
+    for (k, (i, cm)) in at.iter().enumerate() {
+        if *i != k as u32 {
+            bail!(
+                "leaf {k} is missing from the logs (found {i}, {})",
+                digest_hex(cm)
+            );
+        }
+    }
+    Ok(View {
+        head,
+        leaves: at.into_iter().map(|x| x.1).collect(),
+        spent,
+        positions,
+        roots,
+    })
+}
+
+/// The logs as `seal_core::recover` reads them, in order.
+pub fn recover_logs(logs: &[Log]) -> Result<Vec<recover::Log>> {
+    let mut out = Vec::new();
+    for log in logs {
+        let event = match &log.event {
+            Event::Deposit {
+                position,
+                cm,
+                index,
+                shares,
+                hint,
+                ..
+            } => recover::Event::Deposit {
+                position: position_of(*position)?.asset(),
+                cm: word(*cm)?,
+                index: *index,
+                shares: small(*shares, "shares")?,
+                hint: hint.0,
+            },
+            Event::Transact {
+                nf,
+                cm,
+                first_index,
+                hint,
+                ..
+            } => recover::Event::Transact {
+                nf: [word(nf[0])?, word(nf[1])?],
+                cm: [word(cm[0])?, word(cm[1])?, word(cm[2])?],
+                first_index: *first_index,
+                hint: hint.0,
+            },
+            Event::Consolidate {
+                nf,
+                cm,
+                index,
+                hint,
+                ..
+            } => {
+                let mut nfs = [[seal_core::F::new(0); 8]; 8];
+                for (o, n) in nfs.iter_mut().zip(nf) {
+                    *o = word(*n)?;
+                }
+                recover::Event::Consolidate {
+                    nf: nfs,
+                    cm: word(*cm)?,
+                    index: *index,
+                    hint: hint.0,
+                }
+            }
+            Event::PositionRegistered { .. } | Event::RootCommitted { .. } => continue,
+        };
+        out.push(recover::Log {
+            tx: log.tx.0,
+            event,
+        });
+    }
+    Ok(out)
+}
+
+/// Positions the pool lists, read from the chain when the wallet has no logs (`positions`).
+pub async fn registered(chain: &Chain) -> Result<Vec<Listed>> {
+    let mut state = State::default();
+    let view = chain.sync(&mut state).await?;
+    Ok(view.positions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_commitment_at_several_leaves_is_several_notes() {
+        let word = |n: u8| crate::wallet::digest(B256::with_last_byte(n)).unwrap();
+        let (a, b) = (word(1), word(2));
+        let view = View {
+            head: crate::rpc::Block {
+                number: U256::ZERO,
+                timestamp: U256::ZERO,
+                hash: B256::ZERO,
+            },
+            leaves: vec![a, b, a, a],
+            spent: HashSet::new(),
+            positions: vec![],
+            roots: vec![],
+        };
+        assert_eq!(view.indices_of(&a).collect::<Vec<_>>(), [0, 2, 3]);
+        assert_eq!(view.indices_of(&b).collect::<Vec<_>>(), [1]);
+        assert_eq!(view.index_of(&a), Some(0));
+    }
+
+    /// A receipt log as an RPC returns it.
+    fn receipt_log(address: Address, data: alloy::primitives::LogData) -> Value {
+        json!({
+            "address": address,
+            "topics": data.topics(),
+            "data": data.data,
+            "blockNumber": "0x10",
+            "blockHash": B256::repeat_byte(7),
+            "logIndex": "0x0",
+            "transactionHash": B256::repeat_byte(9),
+            "removed": false,
+        })
+    }
+
+    #[test]
+    fn a_deposit_is_read_from_its_own_receipt() {
+        use alloy::primitives::IntoLogData;
+        let pool = Address::repeat_byte(1);
+        let cm = B256::repeat_byte(2);
+        let deposit = crate::abi::SealPool::Deposit {
+            positionId: U256::from(3),
+            commitment: cm,
+            index: U256::from(4),
+            amount: U256::from(5),
+            shares: U256::from(6),
+            hint: B256::ZERO,
+        }
+        .to_log_data();
+        let transfer =
+            alloy::primitives::LogData::new_unchecked(vec![B256::repeat_byte(8)], vec![].into());
+        // A token's own log comes first, and the same event from another contract is ignored.
+        let receipt = json!({"logs": [
+            receipt_log(Address::repeat_byte(5), transfer),
+            receipt_log(Address::repeat_byte(6), deposit.clone()),
+            receipt_log(pool, deposit),
+        ]});
+        assert_eq!(
+            deposit_in_receipt(&receipt, pool).unwrap(),
+            (cm, U256::from(6))
+        );
+        let other = json!({"logs": [receipt_log(Address::repeat_byte(6), crate::abi::SealPool::Deposit {
+            positionId: U256::from(3),
+            commitment: cm,
+            index: U256::from(4),
+            amount: U256::from(5),
+            shares: U256::from(6),
+            hint: B256::ZERO,
+        }.to_log_data())]});
+        assert!(deposit_in_receipt(&other, pool).is_err());
+    }
+}

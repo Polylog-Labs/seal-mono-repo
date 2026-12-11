@@ -1,0 +1,168 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  checksums,
+  cidBytes,
+  contenthashCid,
+  ipfsContenthash,
+  isDeploymentConfig,
+  mirrorDeployments,
+  readRewrites,
+  redirectsFile,
+  siteManifest,
+  workerPaths,
+} from "../../lib/mirror.ts";
+import { FRONTEND_SECURITY_HEADERS } from "../../lib/frontend-policy.ts";
+
+const vercel = JSON.parse(
+  await readFile(new URL("../../../vercel.json", import.meta.url), "utf8"),
+);
+
+test("mirrors serve the same pages and worker scripts as the hosted app", () => {
+  const rewrites = readRewrites(vercel);
+  assert.deepEqual(
+    rewrites.map((r) => r.source),
+    ["/sandbox", "/sandbox/", "/app", "/app/", "/verify", "/verify/"],
+  );
+  assert.ok(rewrites.every((r) => r.destination === "/index.html"));
+  assert.deepEqual(
+    workerPaths(vercel, [
+      "index.html",
+      "prover/stark-prover.js",
+      "prover/pkg/seal_wasm.js",
+      "prover/pkg/seal_wasm_bg.wasm",
+    ]),
+    [
+      "/prover/pkg/seal_wasm.js",
+      "/prover/pkg/seal_wasm_bg.wasm",
+      "/prover/stark-prover.js",
+      "/unlock-worker.js",
+    ],
+  );
+  assert.throws(() =>
+    workerPaths(
+      {
+        headers: [
+          {
+            source: "/prover/(.*)",
+            headers: [{ key: "Content-Security-Policy", value: "x" }],
+          },
+        ],
+      },
+      ["prover/a b.js"],
+    ),
+  );
+  assert.equal(
+    redirectsFile(rewrites),
+    "/sandbox /index.html 200\n/sandbox/ /index.html 200\n/app /index.html 200\n/app/ /index.html 200\n/verify /index.html 200\n/verify/ /index.html 200\n",
+  );
+});
+
+test("the site manifest carries the hosted headers and both policies", () => {
+  const manifest = siteManifest(
+    { document: "default-src 'none'", proofWorker: "connect-src 'self'" },
+    readRewrites(vercel),
+    workerPaths(vercel),
+  );
+  assert.equal(manifest.format, "seal-mirror-site");
+  assert.deepEqual(manifest.headers, FRONTEND_SECURITY_HEADERS);
+  assert.ok(!("Content-Security-Policy" in manifest.headers));
+  assert.equal(manifest.documentPolicy, "default-src 'none'");
+  assert.equal(manifest.workerPolicy, "connect-src 'self'");
+});
+
+test("mirrors refuse rewrites they cannot reproduce", () => {
+  for (const source of ["/app/(.*)", "/../x", "/a?b"])
+    assert.throws(() =>
+      readRewrites({ rewrites: [{ source, destination: "/index.html" }] }),
+    );
+  assert.throws(() =>
+    readRewrites({ rewrites: [{ source: "/app", destination: "/../x" }] }),
+  );
+});
+
+test("checksums do not depend on file order", () => {
+  const a = { path: "b.js", bytes: new Uint8Array([1]) };
+  const b = { path: "a.js", bytes: new Uint8Array([2]) };
+  const first = checksums([a, b]);
+  assert.deepEqual(first, checksums([b, a]));
+  assert.match(first.text, /^[0-9a-f]{64} {2}a\.js\n[0-9a-f]{64} {2}b\.js\n$/);
+  assert.notEqual(
+    first.digest,
+    checksums([a, { ...b, bytes: new Uint8Array([3]) }]).digest,
+  );
+});
+
+test("mirrored deployments discover the key of the relayer they use", () => {
+  const live = {
+    version: 1,
+    chainId: 1,
+    pool: "0x" + "11".repeat(20),
+    local: false,
+    relayerUrl: "https://intent.sealpool.app",
+    relayerTransport: "private-queue",
+    relayerSubmissionKey: "0x" + "ab".repeat(1216),
+  };
+  const sandbox = { ...live, preview: true };
+  const direct = {
+    ...live,
+    relayerTransport: undefined,
+    relayerUrl: undefined,
+  };
+  assert.ok(isDeploymentConfig(live));
+  assert.ok(isDeploymentConfig({ kind: "seal-deployments", deployments: [] }));
+  assert.ok(!isDeploymentConfig({ document: "default-src 'none'" }));
+  assert.ok(!isDeploymentConfig(["not", "a", "config"]));
+  const mirrored = mirrorDeployments(live);
+  assert.equal(mirrored.relayerDiscoverKey, true);
+  assert.ok(!("relayerSubmissionKey" in mirrored));
+  // The packaged relayer stays for hosts that serve no API, such as IPFS gateways.
+  assert.equal(mirrored.relayerUrl, live.relayerUrl);
+  const catalog = mirrorDeployments({
+    kind: "seal-deployments",
+    version: 1,
+    defaultDeploymentId: "live",
+    deployments: [live, sandbox, direct],
+  });
+  assert.equal(catalog.deployments[0].relayerDiscoverKey, true);
+  assert.deepEqual(catalog.deployments[1], sandbox);
+  assert.deepEqual(catalog.deployments[2], direct);
+});
+
+test("ENS contenthash names the release CID as EIP-1577 encodes it", () => {
+  // The example in the ENS documentation: ipfs://QmRAQB6YaCyidP37UdDnjFY5vQuiBrcqdyoW1CuDgwxkD4.
+  const cid = "bafybeibj6lixxzqtsb45ysdjnupvqkufgdvzqbnvmhw2kf7cfkesy7r7d4";
+  const contenthash =
+    "0xe3010170122029f2d17be6139079dc48696d1f582a8530eb9805b561eda517e22a892c7e3f1f";
+  assert.equal(ipfsContenthash(cid), contenthash);
+  assert.equal(contenthashCid(contenthash), cid);
+  assert.equal(contenthashCid("0x"), undefined);
+  assert.equal(contenthashCid("0xe40101701220" + "00".repeat(32)), undefined);
+  for (const bad of [
+    "QmRAQB6YaCyidP37UdDnjFY5vQuiBrcqdyoW1CuDgwxkD4",
+    cid.toUpperCase(),
+    cid.slice(0, -4),
+    "b" + "a".repeat(58),
+  ])
+    assert.throws(() => cidBytes(bad), bad);
+});
+
+test("the published site release record names a CID only once one is published", async () => {
+  const record = JSON.parse(
+    await readFile(
+      new URL("../../../releases/site/release.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(record.format, "seal-site-release");
+  assert.equal(record.version, 1);
+  if (record.cid !== null) {
+    cidBytes(record.cid);
+    assert.match(record.commit, /^[0-9a-f]{40}$/);
+    assert.match(record.sha256sums, /^[0-9a-f]{64}$/);
+  }
+  if (record.onion !== null)
+    assert.match(record.onion, /^http:\/\/[a-z2-7]{56}\.onion$/);
+  if (record.ens !== null) assert.match(record.ens, /^([a-z0-9-]+\.)+eth$/);
+});

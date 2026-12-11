@@ -1,0 +1,37 @@
+/* The tabs at the start, and the quote clock, settings and market toggle together at the end. */
+.swap-ticket-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+/* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
+.swap-breakdown {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.swap-breakdown + .swap-receive-least {
+  margin-top: 8px;
+}
+/* If the tabs and controls cannot fit on one row, wrap the controls without breaking labels. */
+.swap-ticket-header .swap-order-tabs button {
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .swap-ticket-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .swap-ticket-header .swap-order-tabs {
+    gap: 0;
+    min-width: 0;
+  }
+  .swap-ticket-header .swap-order-tabs button {
+    padding: 6px 8px;
+  }
+}

@@ -1,0 +1,145 @@
+/*
+ * The header's wallet control: one rounded pill. Connected, it shows the short address with the
+ * wallet's identicon at its end; before that, "Connect wallet". On a small phone only the icon
+ * stays, with the full name kept for screen readers.
+ */
+:root .topbar-actions .connect-button.wallet-pill {
+  /* The old button's footprint, so the header fits the same tabs. One width in every state
+     (Connect wallet, Connecting…, the address): connecting never shifts the bar beside it. */
+  width: 140px;
+  height: 36px;
+  min-height: 36px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+:root .topbar-actions .connect-button.wallet-pill:hover:not(:disabled),
+:root .topbar-actions .connect-button.wallet-pill[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--border));
+  background: color-mix(in srgb, var(--blue) 8%, var(--surface-soft));
+}
+:root .topbar-actions .connect-button.wallet-pill > span {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .topbar-actions .connect-button.wallet-pill .address-avatar {
+  flex: none;
+  border-radius: 50%;
+}
+:root .topbar-actions .connect-button.wallet-pill-connect {
+  justify-content: center;
+  padding: 0 10px;
+  border-color: color-mix(in srgb, var(--blue) 35%, var(--border));
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+:root .topbar-actions .connect-button.wallet-pill-connect svg {
+  color: currentColor;
+}
+@media (max-width: 760px) {
+  :root .topbar-actions .connect-button.wallet-pill {
+    height: 44px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 420px) {
+  :root .topbar-actions .connect-button.wallet-pill {
+    width: 44px;
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+    font-size: 0;
+  }
+  :root .topbar-actions .connect-button.wallet-pill > span {
+    display: none;
+  }
+  :root .topbar-actions .connect-button.wallet-pill-connect {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+.connected-wallet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wallet-network-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.wallet-network-message {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(300px, calc(100vw - 24px));
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .wallet-network-switch > span {
+    display: none;
+  }
+}
+
+/* Several browser wallets (Brave Wallet beside MetaMask, say): pick one under the pill. */
+.wallet-choice-menu {
+  display: grid;
+  gap: 6px;
+  width: 260px;
+  padding: 14px;
+}
+.wallet-choice-menu > strong {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.wallet-choice-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.wallet-choice-option svg {
+  color: var(--blue);
+}
+.wallet-choice-option:hover,
+.wallet-choice-option:focus-visible {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--border));
+  background: color-mix(in srgb, var(--blue) 8%, var(--surface-soft));
+}
+:root .topbar-actions .connect-button.wallet-pill-connect[aria-busy="true"] {
+  opacity: 0.85;
+  cursor: progress;
+}
