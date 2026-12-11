@@ -178,6 +178,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_chain_one_anvil_rehearsal_keeps_the_signed_bytes_on_its_own_rpc() {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let calls = seen.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    let method = body["method"].as_str().unwrap();
+                    calls.lock().unwrap().push(method.to_owned());
+                    let reply = match method {
+                        "web3_clientVersion" => json!("anvil/rehearsal"),
+                        "eth_sendRawTransaction" => json!(format!("{:#x}", keccak256([2u8]))),
+                        _ => panic!("unexpected RPC method"),
+                    };
+                    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":reply}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let rpc = Rpc::endpoint(url.clone(), Duration::from_secs(3)).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut config = support::config();
+        config.chain_id = 1;
+        config.submitter.private_rpc_url = Some(format!("{url}/unused-private"));
+        send(&config, &rpc, "0x02").await.unwrap();
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            ["web3_clientVersion", "eth_sendRawTransaction"]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn a_builder_ack_with_the_wrong_id_is_refused() {
         let app = Router::new().route("/", post(|| async {
             Json(json!({"jsonrpc":"2.0","id":0,"result":{"bundleHash":format!("0x{}", "01".repeat(32))}}))
