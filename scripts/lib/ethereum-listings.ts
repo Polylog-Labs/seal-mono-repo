@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Contract, type JsonRpcProvider, getAddress, keccak256 } from "ethers";
 import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import poolAbi from "../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
-import { transactionBuilderBatch } from "./deploy-plan.ts";
+import { type ManagerCall, transactionBuilderBatch } from "./deploy-plan.ts";
 import { assertListingCodeHashes } from "./listing-code-hash.ts";
 import {
   sealListings,
@@ -64,7 +64,7 @@ export async function ethereumListingBatch(
     }),
   }));
   const positions = sealPositions(sealListings(assets, weth));
-  const calls = [];
+  const calls: ManagerCall[] = [];
   for (const { token, id, mode, symbol } of positions) {
     assert.equal(
       await pool.registered(id, { blockTag }),
