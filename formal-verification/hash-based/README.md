@@ -146,6 +146,8 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   ETH credits at every step. A redemption reserves enough for both the recipient and the
   fee. A failed ETH push converts the amount to a credit. A successful `claim` removes
   exactly that caller's credits, even if several payments had to be deferred.
+  `claimReady` constructs this step for any nonzero credit whose caller accepts ETH and
+  proves that every other caller retains their balance.
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
 
 **Non-vacuity.** `Example.run` holds for any hash whose `out` is injective and never gives zero.

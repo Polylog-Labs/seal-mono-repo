@@ -182,4 +182,31 @@ theorem backingIdle (dep : Deployment D) : Goal_backingIdle dep := by
   intro now s hr t ht
   simpa [IdleBacking.Covered, positionId] using IdleBacking.reachable hr ht
 
+/-- A nonzero ETH credit can be claimed in full as soon as the caller accepts ETH.
+The call clears the caller's credits and leaves every other address's credits intact. -/
+theorem claimReady {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
+    (credit : pendingOf s env.sender ≠ 0) (accepts : env.pushFails env.sender = false) :
+    ∃ paid, Step dep env s .claim paid ∧ Reachable dep env.now paid ∧
+      paid.payments = s.payments ++ [⟨0, env.sender, pendingOf s env.sender, false⟩] ∧
+      paid.bal 0 + pendingOf s env.sender = s.bal 0 ∧ pendingOf paid env.sender = 0 ∧
+      ∀ a, a ≠ env.sender → pendingOf paid a = pendingOf s a := by
+  have backed := backingIdle dep t s hr 0 (by decide)
+  have partition := IdleBacking.partition_credits s.pending env.sender
+  have covered : pendingOf s env.sender ≤ s.bal 0 := by
+    simp only [pendingTotal, ite_true] at backed
+    unfold pendingOf
+    omega
+  have step := Step.claim (dep := dep) (env := env) (s := s) credit accepts covered
+  refine ⟨_, step, .step hr later step, rfl, ?_, ?_, ?_⟩
+  · simp only [upd_same, Nat.sub_add_cancel covered]
+  · unfold pendingOf
+    have empty : s.pending.filter (fun _ => false) = [] := by simp
+    simp [List.filter_filter, empty]
+  · intro a different
+    unfold pendingOf
+    simp only [List.filter_filter]
+    congr 3
+    funext p
+    by_cases same : p.1 = a <;> simp [same, different]
+
 end SealPool
