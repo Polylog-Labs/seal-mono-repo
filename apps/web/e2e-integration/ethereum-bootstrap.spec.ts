@@ -2,7 +2,13 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Interface, getAddress, parseEther } from "ethers";
+import {
+  Contract,
+  Interface,
+  ZeroAddress,
+  getAddress,
+  parseEther,
+} from "ethers";
 import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json";
 import {
   closeReceipt,
@@ -123,6 +129,47 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     expect(payout.args.assets).toBe(parseEther("0.1"));
     expect(paid).toBe(payout.args.assets - payout.args.fee);
     expect(paid).toBeGreaterThan(0n);
+    await closeReceipt(alice.page);
+    await walletDeposit(alice.page, "ETH", "0.2", "aave");
+    const supply = await receipt(
+      "Deposit",
+      payout.record.block,
+      alice.wallet.address,
+    );
+    const position = config.sealPool.positions.find(
+      (p) => p.symbol === "ETH" && p.mode === "aave",
+    )!;
+    expect(supply.args.positionId).toBe(BigInt(position.id));
+    expect(supply.args.amount).toBe(parseEther("0.2"));
+    expect(supply.args.shares).toBeGreaterThan(0n);
+    const atSupply = { blockTag: supply.record.block };
+    const weth = getAddress(source.config.sealPool.weth);
+    const aTokenAddress = await new Contract(pool, poolAbi, rpc).aTokenOf(
+      weth,
+      atSupply,
+    );
+    expect(aTokenAddress).not.toBe(ZeroAddress);
+    const aToken = new Contract(
+      aTokenAddress,
+      [
+        "function UNDERLYING_ASSET_ADDRESS() view returns(address)",
+        "function POOL() view returns(address)",
+        "function balanceOf(address) view returns(uint256)",
+      ],
+      rpc,
+    );
+    expect(await aToken.UNDERLYING_ASSET_ADDRESS(atSupply)).toBe(weth);
+    expect(await aToken.POOL(atSupply)).toBe(
+      getAddress(source.config.aavePool),
+    );
+    const reserveBefore: bigint = await aToken.balanceOf(pool, {
+      blockTag: supply.record.block - 1,
+    });
+    const reserveAfter: bigint = await aToken.balanceOf(pool, atSupply);
+    expect(reserveAfter - reserveBefore).toBeGreaterThanOrEqual(
+      supply.args.amount - 1n,
+    );
+
     expect(alice.problems).toEqual([]);
     expect(bob.problems).toEqual([]);
     await writeFile(
@@ -149,6 +196,14 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
           deposit: {
             ...deposit.record,
             amountWei: deposit.args.amount.toString(),
+          },
+          aaveDeposit: {
+            ...supply.record,
+            positionId: position.id,
+            amountWei: supply.args.amount.toString(),
+            aToken: aTokenAddress,
+            reserveBalanceBeforeWei: reserveBefore.toString(),
+            reserveBalanceAfterWei: reserveAfter.toString(),
           },
           transfer: {
             ...spend.record,
