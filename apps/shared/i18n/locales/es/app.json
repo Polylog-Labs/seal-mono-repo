@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Se guardó una copia. El almacenamiento de copias de seguridad de otro relayer está lleno.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "El almacenamiento de copias de seguridad del relayer está lleno. Guarda una copia en una carpeta o un archivo mientras vuelve a intentarlo.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Este estado está en {0}: las direcciones son iguales en todas las cadenas, y el oráculo está solo en Ethereum mainnet, así que se comprueban allí.",
   "# asset || # assets": {
     "one": "# activo",
@@ -2160,7 +2162,7 @@
   "No approved swap path is available.": "No hay ninguna ruta de swap aprobada disponible.",
   "No assets deposited yet": "Aún no hay activos depositados",
   "No assets deposited yet.": "Aún no hay activos depositados.",
-  "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.": "No se encontró ninguna copia de respaldo. Tus fondos vuelven desde la cadena; los pagos que otros te enviaron pueden necesitar sus archivos de pago.",
+  "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "No se encontró ninguna copia de seguridad. Si usaste otro relayer, añádelo en Ajustes y vuelve a restaurar. Para los pagos que te enviaron otras personas, es posible que necesites sus archivos de pago.",
   "No backup from this device yet.": "Aún no hay respaldo de este dispositivo.",
   "No batch formed before its time ran out.": "No se formó ningún lote antes de que se acabara su tiempo.",
   "No camera found. Paste the recipient’s address instead.": "No se encontró ninguna cámara. Pega la dirección del destinatario en su lugar.",
@@ -2355,11 +2357,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Un paso privado les da una identidad nueva: siguen siendo tuyas, con el mismo monto, menos una comisión de {fee}.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Un paso privado les da una identidad nueva: siguen siendo tuyas, con el mismo monto. Tu billetera paga la comisión de red en ETH.",
   "One proof": "Una prueba",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "Una copia guardada venía de una versión anterior de SEAL y se dejó fuera. Las palabras y la cadena recuperan lo que pueden.",
-    "many": "# copias guardadas venían de una versión anterior de SEAL y se dejaron fuera. Las palabras y la cadena recuperan lo que pueden.",
-    "other": "# copias guardadas venían de una versión anterior de SEAL y se dejaron fuera. Las palabras y la cadena recuperan lo que pueden."
-  },
   "One withdrawal": "Un retiro",
   "Onion address": "Dirección onion",
   "Only 1 other is waiting.": "Solo hay 1 más esperando.",
@@ -3307,6 +3304,11 @@
   "Since your last deposit": "Desde tu último depósito",
   "Size ({asset})": "Tamaño ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Los tamaños se redondean hacia abajo a dos cifras significativas, así que tu monto exacto no se comparte.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Se omitió una copia de seguridad ilegible.",
+    "many": "Se omitieron # copias de seguridad ilegibles.",
+    "other": "Se omitieron # copias de seguridad ilegibles."
+  },
   "Sold": "Vendido",
   "Sold from your Aave earning balance": "Vendido de tu saldo con rendimiento en Aave",
   "Solver": "Solver",
@@ -3724,7 +3726,7 @@
   "The relayer's fee is above your limit": "La comisión del relayer está por encima de tu límite",
   "The relayer's fee quote expires before the trade's deadline": "La cotización de la comisión del relayer vence antes de la fecha límite de la operación",
   "The relayer's quote expires at a time this app didn't ask for. Try again for another relayer.": "La cotización del relayer vence a una hora que esta app no pidió. Intenta de nuevo con otro relayer.",
-  "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.": "No se pudo contactar a los relayers. Tus fondos vuelven desde la cadena; restaura de nuevo más tarde para fusionar tu respaldo.",
+  "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.": "No se pudieron comprobar algunos relayers de respaldo. Mientras la cuenta esté desbloqueada, SEAL volverá a intentarlo y combinará las copias recuperadas.",
   "The relayer’s order book wasn’t reachable while it was open.": "No se pudo acceder al libro de órdenes del relayer mientras estaba abierta.",
   "The report can show private payments you sent or received. By design, it keeps the other party’s name and address private.": "El informe puede mostrar pagos privados que enviaste o recibiste. Por diseño, mantiene privados el nombre y la dirección de la otra parte.",
   "The report contains no spending keys. Recipients cannot use it to spend your assets.": "El informe no contiene claves de gasto. Los destinatarios no pueden usarlo para gastar tus activos.",

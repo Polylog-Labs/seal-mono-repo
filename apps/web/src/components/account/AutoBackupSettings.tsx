@@ -115,6 +115,8 @@ export function AutoBackupSettings({
           ? t(
               "On · the first backup is on its way. Encrypted with your recovery words; relayers can’t read it.",
             )
+          : status.relayer.state === "saved" && status.relayer.full
+            ? t("A copy was saved. Another relayer’s backup storage is full.")
           : relayer.kind === "current"
             ? t(
                 "On · backed up {age}. Encrypted with your recovery words; relayers can’t read it.",

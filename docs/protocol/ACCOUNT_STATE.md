@@ -78,7 +78,7 @@ The web app's file holds every pool the browser holds the account on: each deplo
 
 The automatic relayer backup carries the account file, sealed again in a fixed-size slot only the words can name and fill ([Keys](KEYS.md), `apps/web/src/account-backup-crypto.ts`). Every slot is 1 MiB, so the file must fit in 1,048,495 bytes. Nothing is cut to make it fit: a larger account is backed up to a folder or as a downloaded file, and the app says so. With no proof-bearing record open, a document is far below the limit; about five open intents or actions in flight fill it.
 
-The folder copy (desktop Chrome and Edge) is the account file itself, written a few seconds after each change, the copy before it kept as `.previous.json`.
+The folder copy (desktop Chrome and Edge) is the account file itself, written a few seconds after each change, with a UTC export time, a local writer identifier and a digest of the encrypted file in the name. Previous generations remain available.
 
 ## Device vault
 
