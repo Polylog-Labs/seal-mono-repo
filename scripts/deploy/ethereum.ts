@@ -29,11 +29,13 @@ import {
   checkSavedDeployment,
   lockDeploymentRun,
 } from "../lib/deploy-journal.ts";
-import { ethereumListingBatch } from "../lib/ethereum-listings.ts";
+import {
+  ethereumLaunchPositions,
+  ethereumListingBatch,
+  ethereumWeth,
+} from "../lib/ethereum-listings.ts";
 import {
   deploySealPool,
-  sealListings,
-  sealPositions,
   verifyEthereumPoolManager,
 } from "../lib/seal-deployment.ts";
 
@@ -118,19 +120,7 @@ try {
     "Ethereum dependency mismatch: " + problems.join(", "),
   );
   await verifyEthereumPoolManager(rpc, manager, head);
-  const weth = profile.assets.find((asset) => asset.symbol === "WETH")!.address;
-  const positions = sealPositions(
-    sealListings(
-      profile.assets.map((asset) => ({
-        ...asset,
-        modes: asset.modes.map((mode) => {
-          assert.ok(mode === "idle" || mode === "aave");
-          return mode;
-        }),
-      })),
-      weth,
-    ),
-  );
+  const positions = ethereumLaunchPositions();
   const identity =
     target.kind === "fork" ? "fork-" + target.forkBlockHash : "ethereum";
   const preflight = {
@@ -353,7 +343,7 @@ try {
       rpc,
       signer,
       root,
-      { poolManager: manager, aavePool: profile.aavePool, weth },
+      { poolManager: manager, aavePool: profile.aavePool, weth: ethereumWeth },
       submit,
     );
     const receipts = {

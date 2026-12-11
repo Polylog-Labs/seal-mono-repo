@@ -3,7 +3,17 @@ import { after, before, test } from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getAddress, keccak256 } from "ethers";
+import {
+  type TransactionRequest,
+  Interface,
+  getAddress,
+  keccak256,
+} from "ethers";
+import ethereum from "../../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
+import {
+  ethereumLaunchPositions,
+  ethereumWeth,
+} from "../../lib/ethereum-listings.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
 
 // Use real constructor/child relationships and named addresses from the recorded Sepolia
@@ -30,12 +40,28 @@ const codeHashes = Object.fromEntries(
 );
 const blockHash = transactions[0].blockHash;
 const record = { version: 1, chainId: 1, pool: layout.pool, codeHashes };
+const positions = ethereumLaunchPositions();
+const release = {
+  chainId: 1,
+  poolManager: ethereum.authorities.poolManager,
+  positions: positions.length,
+  launchPositions: positions,
+  intentFillFeeBps: 0,
+};
 const wallet = {
   ...record,
   local: false,
   rpcUrl: "https://rpc.example",
   rpcPolicy: { checkpoint: { number: transactions[0].block, hash: blockHash } },
-  sealPool: { ...layout, ...record },
+  aavePool: ethereum.aavePool,
+  sealPool: {
+    ...layout,
+    ...record,
+    positions,
+    poolManager: release.poolManager,
+    aavePool: ethereum.aavePool,
+    weth: ethereumWeth,
+  },
 };
 let directory: string;
 before(async () => {
@@ -43,14 +69,44 @@ before(async () => {
   for (const [name, value] of Object.entries({
     "mainnet-config": wallet,
     "relayer-pins": record,
-    "deployment-receipts": { ...record, transactions, contracts },
+    "deployment-receipts": { ...record, transactions, contracts, release },
   }))
     await writeFile(join(directory, name + ".json"), JSON.stringify(value));
 });
 after(async () => rm(directory, { recursive: true, force: true }));
+const state = new Interface([
+  "function POOL_MANAGER() view returns(address)",
+  "function aavePool() view returns(address)",
+  "function weth() view returns(address)",
+  "function registered(uint256) view returns(bool)",
+  "function feeBps() view returns(uint16)",
+]);
+const height = transactions[0].block + 100;
 const rpc = {
+  provider: null,
+  async call(tx: TransactionRequest) {
+    assert.equal(tx.blockTag, height);
+    const read = state.parseTransaction({ data: String(tx.data) })!;
+    assert.equal(
+      getAddress(String(tx.to)),
+      getAddress(read.name === "feeBps" ? layout.intentAdapter : layout.pool),
+    );
+    const values: Record<string, unknown> = {
+      POOL_MANAGER: release.poolManager,
+      aavePool: ethereum.aavePool,
+      weth: ethereumWeth,
+      registered:
+        read.name === "registered" &&
+        positions.some((p) => BigInt(p.id) === read.args[0]),
+      feeBps: 0,
+    };
+    return state.encodeFunctionResult(read.fragment, [values[read.name]]);
+  },
   send: async () => "0x1",
-  getBlock: async () => ({ hash: blockHash }),
+  getBlock: async (tag: number | "latest") => ({
+    number: tag === "latest" ? height : tag,
+    hash: blockHash,
+  }),
   getCode: async (address: string) => codes.get(getAddress(address)) ?? "0x",
   getTransactionReceipt: async (hash: string) => {
     const tx = blocks.get(hash) as
@@ -93,7 +149,8 @@ test("joins the deployment record to successful creation receipts and latest Eth
   await assert.rejects(
     verifyMainnetDeployment(directory, () => ({
       ...rpc,
-      getBlock: async () => null,
+      getBlock: async (tag) =>
+        tag === transactions[0].block ? null : rpc.getBlock(tag),
     })),
     /checkpoint mismatch/,
   );
@@ -123,4 +180,75 @@ test("substituting a different pinned verifier is rejected before contacting Eth
   } finally {
     await rm(copy, { recursive: true, force: true });
   }
+});
+
+test("rejects inconsistent position metadata even when the wallet and release record agree", async () => {
+  const copy = await mkdtemp(join(tmpdir(), "seal-wrong-positions-"));
+  try {
+    const changed = positions.map((p) =>
+      p.symbol === "USDC" ? { ...p, decimals: 18 } : p,
+    );
+    await writeFile(join(copy, "relayer-pins.json"), JSON.stringify(record));
+    await writeFile(
+      join(copy, "mainnet-config.json"),
+      JSON.stringify({
+        ...wallet,
+        sealPool: { ...wallet.sealPool, positions: changed },
+      }),
+    );
+    await writeFile(
+      join(copy, "deployment-receipts.json"),
+      JSON.stringify({
+        ...record,
+        transactions,
+        contracts,
+        release: { ...release, launchPositions: changed },
+      }),
+    );
+    await assert.rejects(
+      verifyMainnetDeployment(copy, () => {
+        throw Error("unexpected RPC call");
+      }),
+      /position mismatch for USDC aave/,
+    );
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
+});
+
+test("rejects a missing pool registration, a changed fill fee and a replaced verification block", async () => {
+  const usdc = positions.find((p) => p.symbol === "USDC")!;
+  const changed = (method: string, data: string, result: unknown) => ({
+    ...rpc,
+    call: (tx: TransactionRequest) =>
+      tx.data === data
+        ? Promise.resolve(state.encodeFunctionResult(method, [result]))
+        : rpc.call(tx),
+  });
+  await assert.rejects(
+    verifyMainnetDeployment(directory, () =>
+      changed(
+        "registered",
+        state.encodeFunctionData("registered", [usdc.id]),
+        false,
+      ),
+    ),
+    /Unregistered Ethereum position: USDC aave/,
+  );
+  await assert.rejects(
+    verifyMainnetDeployment(directory, () =>
+      changed("feeBps", state.encodeFunctionData("feeBps"), 1n),
+    ),
+    /Deployed intent fill fee mismatch/,
+  );
+  await assert.rejects(
+    verifyMainnetDeployment(directory, () => ({
+      ...rpc,
+      getBlock: async (tag) =>
+        tag === height
+          ? { number: height, hash: "0x" + "ff".repeat(32) }
+          : rpc.getBlock(tag),
+    })),
+    /verification block changed/,
+  );
 });
