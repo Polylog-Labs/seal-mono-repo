@@ -105,6 +105,13 @@ export interface ForkOptions {
   maker?: MakerMode;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
+  /**
+   * An archive mainnet RPC the maker's reference prices and the app's market quote read at the
+   * fork block (`fork.marketRpcUrl`). Without it they run through Anvil, which fetches a cold
+   * pool's state one storage slot at a time: a quote of an empty fee tier walks every tick
+   * bitmap word (WBTC/wstETH at 0.01% reads about 4,000 slots) and holds the fork for minutes.
+   */
+  marketRpc?: string;
   /** A separate wallet network for interactive MetaMask testing. */
   chainId?: 31337 | 31339;
   /** Fork block; defaults to the upstream head less two. A fixed block reuses Anvil's fork cache. */
@@ -472,9 +479,7 @@ export async function startForkEnvironment(
         chainId: 1,
         blockNumber: forkBlock,
         blockHash: forkHash,
-        ...(process.env.SEAL_FORK_MARKET_RPC && {
-          marketRpcUrl: process.env.SEAL_FORK_MARKET_RPC,
-        }),
+        ...(options.marketRpc && { marketRpcUrl: options.marketRpc }),
       },
       accounts: ROLES.web.map((i) => accounts[i]),
       rpcUrl,

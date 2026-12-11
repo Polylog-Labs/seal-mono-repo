@@ -298,6 +298,9 @@ async fn an_accepted_quote_is_proved_settled_and_its_note_received() {
     let legs = setup.desk.wallet.legs.lock().unwrap().clone();
     assert_eq!(legs[0].to_precommitment, canonical("taker-pre"));
     assert_eq!(legs[0].shares, U256::from(997));
+    // The maker's leg names the taker's root, so settling the maker's leg first can't leave a
+    // taker's leg against the current, uncommitted root behind.
+    assert_eq!(legs[0].taker_root, taker.values().unwrap().root());
     assert!(setup.idle());
     // The next pass records the note the taker paid.
     setup.desk.tick().await;

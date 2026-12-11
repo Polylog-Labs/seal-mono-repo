@@ -596,6 +596,10 @@ pub struct LegRequest {
     pub deadline: u64,
     /// The notes, by commitment, the quote held: the leg spends only these.
     pub notes: Vec<U256>,
+    /// The taker's leg's root. `RfqAdapter.settle` runs the maker's leg first, and its outputs
+    /// move the pool's tree: a taker's leg proved against the current, uncommitted root is only
+    /// accepted after that when the maker's leg names the same root and commits it inline.
+    pub taker_root: B256,
 }
 
 /// A proved leg.
@@ -818,6 +822,8 @@ struct Live {
     leg: Leg,
     client: Vec<u8>,
     nullifiers: [B256; 2],
+    /// The root the taker's leg names.
+    root: B256,
 }
 
 struct TradeRecord {
@@ -1223,6 +1229,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             leg: accept.leg,
             client,
             nullifiers: values.nullifiers(),
+            root: values.root(),
         };
         if let Err(refusal) = self.check_acceptance(&live, &values).await {
             let mut state = self.lock();
@@ -1366,6 +1373,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                         adapter: self.venue.adapter,
                         deadline: terms.deadline,
                         notes: open.notes.clone(),
+                        taker_root: live.root,
                     })
                     .await
                     .map_err(|e| ("proving_failed", e))?;
@@ -2209,6 +2217,8 @@ impl Wallet for SealCli {
             request.adapter.to_string(),
             "--deadline".into(),
             request.deadline.to_string(),
+            "--counterparty-root".into(),
+            request.taker_root.to_string(),
         ];
         if !request.notes.is_empty() {
             args.push("--notes".into());

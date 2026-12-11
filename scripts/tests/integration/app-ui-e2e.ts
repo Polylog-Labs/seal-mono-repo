@@ -54,6 +54,8 @@ const started = Date.now();
 // Each start deploys a new pool and wipes the directory but Anvil's fork cache.
 const environment = await startForkEnvironment(directory, {
   upstream,
+  // The upstream is an archive endpoint: market quotes read it at the fork block, not Anvil.
+  marketRpc: upstream,
   block,
 });
 const { config, service, stack } = environment;

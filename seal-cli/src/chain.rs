@@ -115,6 +115,17 @@ impl View {
         Ok(Some((root, n)))
     }
 
+    /// The leaves under `root`: a committed root's, or all of them when `root` is the current
+    /// tree's (the root a proof commits inline as it runs). `None` for any other root.
+    pub fn leaves_under(&self, root: B256) -> Result<Option<u32>> {
+        if let Some(&(_, n)) = self.roots.iter().rev().find(|(r, _)| *r == root) {
+            self.check_root(root, n)?;
+            return Ok(Some(n));
+        }
+        let current = digest_word(&tree_of(&self.leaves).root());
+        Ok((current == root.0).then_some(self.leaves.len() as u32))
+    }
+
     /// The oldest committed root over at least `leaves` leaves.
     pub fn first_root(&self, leaves: u32) -> Option<(B256, u32)> {
         self.roots.iter().copied().find(|(_, n)| *n >= leaves)
@@ -433,6 +444,29 @@ mod tests {
         assert_eq!(view.indices_of(&a).collect::<Vec<_>>(), [0, 2, 3]);
         assert_eq!(view.indices_of(&b).collect::<Vec<_>>(), [1]);
         assert_eq!(view.index_of(&a), Some(0));
+    }
+
+    #[test]
+    fn a_root_holds_its_committed_leaves_or_the_whole_current_tree() {
+        let word = |n: u8| crate::wallet::digest(B256::with_last_byte(n)).unwrap();
+        let leaves = vec![word(1), word(2), word(3)];
+        let root = |n: usize| B256::from(digest_word(&tree_of(&leaves[..n]).root()));
+        let view = View {
+            head: crate::rpc::Block {
+                number: U256::ZERO,
+                timestamp: U256::ZERO,
+                hash: B256::ZERO,
+            },
+            leaves: leaves.clone(),
+            spent: HashSet::new(),
+            positions: vec![],
+            roots: vec![(root(2), 2)],
+        };
+        assert_eq!(view.leaves_under(root(2)).unwrap(), Some(2));
+        // The current root, not yet committed: a proof against it commits it inline.
+        assert_eq!(view.leaves_under(root(3)).unwrap(), Some(3));
+        // An older tree's root that was never committed is accepted nowhere.
+        assert_eq!(view.leaves_under(root(1)).unwrap(), None);
     }
 
     /// A receipt log as an RPC returns it.

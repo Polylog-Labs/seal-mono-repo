@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createAccount, recoveryWords } from "../e2e/fixtures/account-setup";
 import { watchProblems } from "./fixtures/app";
 import { fundedWallet } from "./fixtures/environment";
@@ -24,6 +24,10 @@ async function openAml(page: Page) {
   await expect(page.getByRole("heading", { level: 2, name: "Generate a proof of funds report" })).toBeVisible();
   return page.locator(".aml-page");
 }
+
+/** The statement's entries of `type`: the type leads each row's "Type and counterparty" cell. */
+const entries = (statement: Locator, type: string) =>
+  statement.getByRole("row").filter({ has: statement.page().getByText(type, { exact: true }) });
 
 test("an AML report made in the app verifies on /verify, and a changed copy doesn't", async ({ browser }, info) => {
   test.setTimeout(900_000);
@@ -56,7 +60,7 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
   const preview = aml.getByRole("region", { name: "What your report contains" });
   await expect(preview.getByRole("row")).toHaveCount(6);
   for (const type of ["Deposit", "Payment sent", "Withdrawal"])
-    await expect(preview.getByRole("cell", { name: type, exact: true }).first()).toBeVisible();
+    await expect(entries(preview, type).first()).toBeVisible();
   const pdf = readFileSync((await download.path())!);
   const changed = Buffer.from(pdf.toString("latin1").replace('"audience": "Example Exchange"', '"audience": "Example Exchangf"'), "latin1");
   expect(changed.equals(pdf)).toBe(false);
@@ -75,8 +79,9 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
   const verdict = check.locator(".statement-verdict");
   await expect(verdict).toContainText("Verified", { timeout: 300_000 });
   await expect(verdict).not.toContainText("Not verified");
-  await expect(check.getByRole("cell", { name: "Withdrawal", exact: true })).toBeVisible();
-  await expect(check.getByText(signer.address).first()).toBeVisible();
+  await expect(entries(check.locator(".statement-view"), "Withdrawal")).toBeVisible();
+  // Addresses show short, with the full address in their title.
+  await expect(check.locator(".statement-view").getByTitle(signer.address, { exact: true }).first()).toBeVisible();
 
   await choose.setInputFiles(tampered);
   await check.getByRole("button", { name: "Verify", exact: true }).click();

@@ -136,6 +136,7 @@ const environment = await startForkEnvironment(directory, {
   maker,
   chainId: Number(values["chain-id"]) as 31337 | 31339,
   upstream: values.upstream,
+  marketRpc: process.env.SEAL_FORK_MARKET_RPC,
   block: values.block ? Number(values.block) : undefined,
   rpcPort: Number(values["rpc-port"] ?? process.env.SEAL_FORK_RPC_PORT ?? 0),
   webPort: Number(values.port ?? process.env.SEAL_POSITION_WEB_PORT ?? 5173),

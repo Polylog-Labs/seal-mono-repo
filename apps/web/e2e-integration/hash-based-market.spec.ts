@@ -134,7 +134,9 @@ test("a native ETH deposit stays in ETH and swaps to USDC through Uniswap V3", a
   );
   await expect(page.getByText(/Received [\d,.]+ USDC/).first()).toBeVisible();
   const progress = page.locator(".market-swap-status .seal-progress-track");
-  await expect(progress).toHaveAttribute("data-first-step", "Proof generated");
+  // One bar from Submit to the balance: it starts on the proof step, which reads "Generating
+  // proof" while it runs.
+  await expect(progress).toHaveAttribute("data-first-step", "Generating proof");
   await expect(progress).toHaveAttribute("data-same-bar", "true");
   await expect(progress).toHaveAttribute("aria-valuenow", "100");
   const adapter = new Contract(

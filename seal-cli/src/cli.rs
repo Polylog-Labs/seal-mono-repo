@@ -336,6 +336,11 @@ enum RfqCommand {
         /// Commitments of the notes to spend, comma-separated
         #[arg(long)]
         notes: Option<String>,
+        /// The root of the counterparty's leg, when it was proved first. A maker's leg runs
+        /// first in `RfqAdapter.settle`: it names this root when it holds the leg's notes, so a
+        /// taker's leg proved against the pool's current root is committed, not left behind
+        #[arg(long)]
+        counterparty_root: Option<B256>,
     },
     /// Record the note a settled trade paid to one of this account's precommitments
     Receive {
@@ -751,6 +756,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 adapter,
                 deadline,
                 notes,
+                counterparty_root,
                 ..
             } => {
                 w.rfq_leg(
@@ -761,6 +767,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                     *adapter,
                     *deadline,
                     notes.as_deref(),
+                    *counterparty_root,
                 )
                 .await
             }

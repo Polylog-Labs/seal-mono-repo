@@ -460,7 +460,7 @@ pub(crate) fn retryable_rpc_error(method: &str, code: i64, message: &str) -> boo
 pub struct SimulationRevert(pub &'static str);
 impl Display for SimulationRevert {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str("Transaction simulation reverted")
+        write!(f, "Transaction simulation reverted: {}", self.0)
     }
 }
 impl Error for SimulationRevert {}

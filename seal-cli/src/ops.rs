@@ -1273,6 +1273,7 @@ impl Wallet {
         adapter: Address,
         deadline: u64,
         notes: Option<&str>,
+        counterparty_root: Option<B256>,
     ) -> Result<Value> {
         let pre = parse_digest(to_pre)?;
         if let Some(known) = self.chain.config.pool().rfq_adapter {
@@ -1299,7 +1300,20 @@ impl Wallet {
                 .context("no two notes hold the leg's shares: consolidate first")?,
         };
         let max = inputs.iter().map(|n| n.index).max().expect("inputs");
-        let (view, leaves) = self.committed(view, max + 1).await?;
+        // `RfqAdapter.settle` runs the maker's leg before the taker's, and the maker's outputs
+        // move the tree. A counterparty leg proved against the current, uncommitted root is only
+        // accepted after that if this leg names the same root, which it commits inline.
+        let (view, leaves) = match counterparty_root {
+            Some(root) => match view.leaves_under(root)? {
+                Some(n) if n > max => (view, n),
+                // Only a committed root holds fewer leaves than the tree: it stays accepted.
+                Some(_) => self.committed(view, max + 1).await?,
+                None => bail!(
+                    "the counterparty's root {root} is neither committed nor the pool's current root"
+                ),
+            },
+            None => self.committed(view, max + 1).await?,
+        };
         let mut ctx = self.ctx(&view);
         ctx.recipient = adapter.0.0;
         ctx.action_hash = trade_hash.0;
