@@ -769,13 +769,16 @@ pub static LAUNCHER_RUN: OnceLock<PathBuf> = OnceLock::new();
 impl Run {
     /// The launcher's run, else the private environment's `SEAL_TESTNET_RUN`, else this
     /// checkout's committed one.
-    fn selected(root: &Path) -> Result<Self> {
-        let directory = LAUNCHER_RUN
+    fn directory(root: &Path) -> PathBuf {
+        LAUNCHER_RUN
             .get()
             .cloned()
+            .or_else(|| env::var_os("SEAL_DEPLOYMENT_RUN").map(PathBuf::from))
             .or_else(|| env::var_os("SEAL_TESTNET_RUN").map(PathBuf::from))
-            .unwrap_or_else(|| root.join(DEFAULT_RUN));
-        Self::read(&directory)
+            .unwrap_or_else(|| root.join(DEFAULT_RUN))
+    }
+    fn selected(root: &Path) -> Result<Self> {
+        Self::read(&Self::directory(root))
     }
 
     fn read(directory: &Path) -> Result<Self> {
@@ -783,32 +786,47 @@ impl Run {
             let bytes = fs::read(directory.join(name)).context(StartupFailure(message))?;
             serde_json::from_slice(&bytes).context(StartupFailure(message))
         };
+        let mainnet = directory.join("mainnet-config.json").try_exists()?;
+        let catalog = if mainnet {
+            ensure!(
+                !directory.join("testnet-config.json").try_exists()?,
+                "Ambiguous deployment directory"
+            );
+            "mainnet-config.json"
+        } else {
+            "testnet-config.json"
+        };
         let deployment = read(
-            "testnet-config.json",
-            "Cannot read the selected testnet-config.json. Set SEAL_TESTNET_RUN to a deployed run containing SealPool deployment data and reviewed code pins.",
+            catalog,
+            "Cannot read the selected deployment catalog and runtime pins.",
         )?;
+        let chain = if mainnet { 1 } else { 11155111 };
+        ensure!(
+            deployment["chainId"] == chain,
+            "Deployment catalog and chain disagree"
+        );
         let pins = read(
             "relayer-pins.json",
             "Cannot read the selected relayer-pins.json. Restore the complete deployed run directory.",
         )?;
         let run = Self { deployment, pins };
         run.verify().context(StartupFailure(
-            "The selected run is not a verified Sepolia deployment of the hash-based pool (its testnet-config.json has no sealPool section), or a contract it names has no runtime pin.",
+            "The selected deployment has no runtime pin for its pool, or the selected chain or contract pins disagree.",
         ))?;
         Ok(run)
     }
 
-    /// A Sepolia deployment of the hash-based pool whose contracts each carry a runtime pin.
+    /// A live deployment of the hash-based pool whose contracts each carry a runtime pin.
     fn verify(&self) -> Result<()> {
         let (deployment, pins) = (&self.deployment, &self.pins);
         let seal = seal_pool(deployment)?;
         ensure!(
             deployment["version"] == 1
                 && pins["version"] == 1
-                && deployment["chainId"] == 11155111
+                && matches!(deployment["chainId"].as_u64(), Some(1 | 11155111))
                 && seal["chainId"] == deployment["chainId"]
                 && deployment["local"] == false,
-            "Select a verified Sepolia deployment"
+            "Select a verified Ethereum or Sepolia deployment"
         );
         ensure!(
             pins["chainId"] == deployment["chainId"] && pins["pool"] == seal["pool"],
@@ -830,6 +848,22 @@ impl Run {
                 && hash[2..].bytes().any(|c| c != b'0'),
             "Invalid deployment runtime pin"
         );
+        if deployment["chainId"] == 1 {
+            let wallet_pool: Address = serde_json::from_value(deployment["pool"].clone())?;
+            ensure!(wallet_pool == self.pool()?, "Wallet pool mismatch");
+            let relayer: BTreeMap<Address, String> =
+                serde_json::from_value(pins["codeHashes"].clone())?;
+            for source in [&deployment["codeHashes"], &seal["codeHashes"]] {
+                let wallet: BTreeMap<Address, String> = serde_json::from_value(source.clone())?;
+                ensure!(
+                    wallet.contains_key(&wallet_pool)
+                        && wallet
+                            .iter()
+                            .all(|(address, hash)| relayer.get(address) == Some(hash)),
+                    "Wallet and relayer code pins disagree"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -959,6 +993,42 @@ fn seal_pool(deployment: &Value) -> Result<&Value> {
         .context("The selected run records no hash-based pool")
 }
 
+/// Resolve the candidate feed policy by token address. The fresh executor starts in simulation.
+fn ethereum_feed_defaults(config: &mut Value) -> Result<()> {
+    let policy: Value =
+        serde_json::from_str(include_str!("../../../config/relay-oracles.ethereum.json"))?;
+    let feed = |value: &Value| {
+        json!({
+            "address": value["address"], "decimals": value["decimals"], "maxAgeSeconds": value["maxAgeSeconds"]
+        })
+    };
+    config["nativeUsd"] = json!([feed(&policy["nativeUsd"])]);
+    let prices: BTreeMap<Address, Value> = serde_json::from_value(policy["assets"].clone())?;
+    for (token, asset) in config["assets"]
+        .as_object_mut()
+        .context("Missing deployment assets")?
+    {
+        if asset["nativeWrapped"] == true {
+            continue;
+        }
+        let listing = prices
+            .get(&token.parse::<Address>()?)
+            .context("Missing Ethereum asset feed policy")?;
+        ensure!(
+            asset["decimals"] == listing["decimals"],
+            "Ethereum asset decimals differ from feed policy"
+        );
+        let price = &listing["usd"];
+        asset["usd"] = if let Some(path) = price.as_array() {
+            Value::Array(path.iter().map(feed).collect())
+        } else {
+            ensure!(price.is_object(), "Missing Ethereum asset price");
+            json!([feed(price)])
+        };
+    }
+    Ok(())
+}
+
 /// Settings outside the SealPool deployment schema.
 const MARKET_FIELDS: [&str; 5] = ["intentAdapter", "ethAdapter", "solver", "rfq", "treasury"];
 
@@ -1044,6 +1114,12 @@ fn select_config(root: &Path, mut config: Config) -> Result<Config> {
     config.apply_quote_policy();
     config.apply_sepolia_policy();
     config.validate()?;
+    if config.chain_id == 1
+        && (env::var_os("SEAL_DEPLOYMENT_RUN").is_some() || LAUNCHER_RUN.get().is_some())
+    {
+        let run = Run::selected(root)?;
+        return checked(selected_config(config, &run.deployment, &run.pins));
+    }
     if config.chain_id != 11155111 {
         return Ok(config);
     }
@@ -1639,6 +1715,9 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         config[field] = value;
     }
     run.bind(&mut config)?;
+    if deployment["chainId"] == 1 {
+        ethereum_feed_defaults(&mut config)?;
+    }
     selected_config(
         serde_json::from_value(config.clone())?,
         deployment,
@@ -1680,6 +1759,15 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
                 .unwrap_or_else(|_| deployment["relayerUrl"].as_str().unwrap_or("").into()),
         ),
     ]));
+    if deployment["chainId"] == 1 {
+        keys.insert(
+            "SEAL_DEPLOYMENT_RUN".into(),
+            Run::directory(root)
+                .canonicalize()?
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
     if let Ok(url) = env::var("SEAL_TRANSFER_DATABASE_URL") {
         keys.insert("SEAL_TRANSFER_DATABASE_URL".into(), url);
     }
@@ -1691,7 +1779,7 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         fs::remove_file(keys_file)?;
     }
     println!(
-        "Created executor: {executor}\nSaved keys and settings in {}\nUse this same private environment for setup and run. Fund this executor with Sepolia ETH before accepting transactions. Existing nginx/TLS configuration is preserved.",
+        "Created executor: {executor}\nSaved keys and settings in {}\nUse this same private environment for setup and run. Review its chain, signing policy and funding before accepting transactions. Existing nginx/TLS configuration is preserved.",
         env_file.display()
     );
     Ok(())
@@ -2021,6 +2109,30 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn ethereum_catalog_requires_matching_wallet_and_relayer_pins() {
+        let root = seal_run_checkout();
+        let dir = root.join(DEFAULT_RUN);
+        let mut run = Run::read(&dir).unwrap();
+        let pool = run.deployment["sealPool"]["pool"].clone();
+        run.deployment["chainId"] = json!(1);
+        run.deployment["sealPool"]["chainId"] = json!(1);
+        run.deployment["pool"] = pool.clone();
+        run.pins["chainId"] = json!(1);
+        run.deployment["codeHashes"] = run.pins["codeHashes"].clone();
+        run.deployment["sealPool"]["codeHashes"] = run.pins["codeHashes"].clone();
+        fs::write(dir.join("mainnet-config.json"), run.deployment.to_string()).unwrap();
+        fs::write(dir.join("relayer-pins.json"), run.pins.to_string()).unwrap();
+        assert!(Run::read(&dir).is_err());
+        fs::remove_file(dir.join("testnet-config.json")).unwrap();
+        Run::read(&dir).unwrap();
+        run.deployment["codeHashes"][pool.as_str().unwrap()] =
+            json!(format!("0x{}", "cd".repeat(32)));
+        fs::write(dir.join("mainnet-config.json"), run.deployment.to_string()).unwrap();
+        assert!(Run::read(&dir).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

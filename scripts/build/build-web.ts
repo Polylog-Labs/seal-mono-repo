@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
 import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -12,12 +13,16 @@ const { values } = parseArgs({
 });
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
-  target === "testnet" ? "/testnet-config.json" : "/preview-config.json";
+  target === "mainnet"
+    ? "/mainnet-config.json"
+    : target === "testnet"
+      ? "/testnet-config.json"
+      : "/preview-config.json";
 assert.ok(
-  ["preview", "testnet"].includes(target),
-  "Select preview or testnet.",
+  ["preview", "testnet", "mainnet"].includes(target),
+  "Select preview, testnet or mainnet.",
 );
-if (process.env.VERCEL_ENV === "production" && target !== "testnet") {
+if (process.env.VERCEL_ENV === "production" && target === "preview") {
   throw new Error(
     "A reviewed SealPool deployment is required for a production site.",
   );
@@ -25,6 +30,8 @@ if (process.env.VERCEL_ENV === "production" && target !== "testnet") {
 assert.ok(
   !process.env.VITE_CONFIG_URL || process.env.VITE_CONFIG_URL === configUrl,
 );
+if (target === "mainnet")
+  await verifyMainnetDeployment(resolve(root, "config/ethereum"));
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {

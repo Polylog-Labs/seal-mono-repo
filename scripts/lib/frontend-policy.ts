@@ -189,7 +189,7 @@ export function frontendPolicyPlugin({
           "CSP generation requires a local deployment catalog file",
         );
       const file =
-        path === "/testnet-config.json" && testnetConfig
+        (path === "/testnet-config.json" || path === "/mainnet-config.json") && testnetConfig
           ? testnetConfig
           : development && path.startsWith("/@fs/")
             ? path.slice(4)
