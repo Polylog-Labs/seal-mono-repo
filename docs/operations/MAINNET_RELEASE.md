@@ -93,3 +93,16 @@ For a separately authorized live deployment, the release owner supplies the depl
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
+
+#### Exercise the hosted build with a fresh fork relayer
+
+Use the finalized loopback run from the deployment procedure above. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records.
+
+Build the wallet with `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --rehearsal "$run"` and serve `apps/web/dist` with Vite preview on loopback. With Chromium installed, the following command writes the verified receipts to the selected output file.
+
+```sh
+node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
+  --run "$run" --wallet "$wallet_origin" --evidence "$output_file"
+```
+
+The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. Two fresh holders make an ETH deposit, private payment and withdrawal in Chromium. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
