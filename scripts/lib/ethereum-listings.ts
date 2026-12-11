@@ -19,6 +19,7 @@ export async function ethereumListingBatch(
     poolManager: string;
     codeHashes: Record<string, string>;
   },
+  pendingOnly = false,
 ) {
   const chainId = Number(BigInt(await rpc.send("eth_chainId", [])));
   assert.equal(chainId, 1, "Launch listings require Ethereum chain ID 1");
@@ -66,8 +67,10 @@ export async function ethereumListingBatch(
   const positions = sealPositions(sealListings(assets, weth));
   const calls: ManagerCall[] = [];
   for (const { token, id, mode, symbol } of positions) {
+    const registered = await pool.registered(id, { blockTag });
+    if (pendingOnly && registered) continue;
     assert.equal(
-      await pool.registered(id, { blockTag }),
+      registered,
       false,
       `${symbol} ${mode} is already listed`,
     );
