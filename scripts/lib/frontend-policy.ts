@@ -176,12 +176,14 @@ export function frontendPolicyPlugin({
   appRoot,
   env,
   development,
+  previewServer = false,
   testnetConfig,
 }) {
   let policy;
   return {
     name: "seal-frontend-policy",
     async configResolved() {
+      if (previewServer) return;
       const preview = JSON.parse(
         await readFile(resolve(appRoot, "public/preview-config.json"), "utf8"),
       );
@@ -245,8 +247,27 @@ export function frontendPolicyPlugin({
     configureServer(server) {
       server.middlewares.use(securityHeaders(policy));
     },
-    configurePreviewServer(server) {
-      server.middlewares.use(securityHeaders(policy));
+    async configurePreviewServer(server) {
+      const file = resolve(
+        server.config.root,
+        server.config.build.outDir,
+        "security-headers.json",
+      );
+      const { document, proofWorker } = JSON.parse(
+        await readFile(file, "utf8"),
+      );
+      if (
+        typeof document !== "string" ||
+        !document.trim() ||
+        typeof proofWorker !== "string" ||
+        !proofWorker.trim()
+      )
+        throw new Error(
+          "Built wallet document and worker security policies are required",
+        );
+      server.middlewares.use(
+        securityHeaders({ header: document, worker: proofWorker }),
+      );
     },
     generateBundle() {
       this.emitFile({
