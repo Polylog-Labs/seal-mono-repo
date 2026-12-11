@@ -15,7 +15,7 @@ export const WORKER_SCRIPTS = ["/unlock-worker.js"];
  * Directories served with PROOF_WORKER_CSP, every file in them: the hash-based prover's module
  * worker, its two WASM builds and the WASM-threads pool's workers (`/prover/**`).
  */
-export const WORKER_DIRECTORIES = ["/prover/"];
+export const WORKER_DIRECTORIES = ["/prover/", "/assets/workers/"];
 
 /** Whether a request path is served with PROOF_WORKER_CSP. */
 export function isWorkerPath(path: string | undefined): boolean {
@@ -86,14 +86,21 @@ export function frontendPolicy(
         config.archiveUrl,
         ...(config.archiveReplicas ?? []),
         config.relayerUrl,
+        ...(config.relayers ?? []),
       ].filter(Boolean)) {
         const url = new URL(endpoint);
         if (
           !["http:", "https:"].includes(url.protocol) ||
           url.username ||
           url.password ||
-          (!development && (config.local || url.protocol !== "https:") &&
-            !(rehearsal && config.local && config.fork?.chainId === 1 && ["127.0.0.1","localhost","[::1]"].includes(url.hostname)))
+          (!development &&
+            (config.local || url.protocol !== "https:") &&
+            !(
+              rehearsal &&
+              config.local &&
+              config.fork?.chainId === 1 &&
+              ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+            ))
         )
           throw new Error(
             "Hosted CSP requires reviewed HTTPS deployment endpoints",
@@ -191,7 +198,8 @@ export function frontendPolicyPlugin({
           "CSP generation requires a local deployment catalog file",
         );
       const file =
-        (path === "/testnet-config.json" || path === "/mainnet-config.json") && testnetConfig
+        (path === "/testnet-config.json" || path === "/mainnet-config.json") &&
+        testnetConfig
           ? testnetConfig
           : development && path.startsWith("/@fs/")
             ? path.slice(4)
@@ -210,13 +218,17 @@ export function frontendPolicyPlugin({
           "utf8",
         ),
       );
-      policy = frontendPolicy([config, preview, basePreview], {
-        development,
-        rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
-        customRpc: development || (!process.env.SEAL_WALLET_REHEARSAL_RUN && path !== "/mainnet-config.json"),
-        walletConnect: false,
-        relayer: env.VITE_SEAL_RELAYER,
-      });
+      // The Gas Station also reads the public Base fee oracle.
+      policy = frontendPolicy(
+        [config, preview, basePreview, { rpcUrl: "https://mainnet.base.org" }],
+        {
+          development,
+          rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
+          customRpc: development,
+          walletConnect: false,
+          relayer: env.VITE_SEAL_RELAYER,
+        },
+      );
     },
     transformIndexHtml() {
       return [

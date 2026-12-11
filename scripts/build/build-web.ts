@@ -1,6 +1,8 @@
 /** Builds files only. Never signs transactions or publishes the website. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,6 +24,15 @@ assert.ok(
   ["preview", "testnet", "mainnet"].includes(target),
   "Select preview, testnet or mainnet.",
 );
+if (process.env.VERCEL_ENV === "production") {
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("VITE_") || key.startsWith("SEAL_")) {
+      throw new Error(
+        `Hosted deployment inputs must come from the repository: ${key}`,
+      );
+    }
+  }
+}
 if (process.env.VERCEL_ENV === "production" && target === "preview") {
   throw new Error(
     "A reviewed SealPool deployment is required for a production site.",
@@ -47,6 +58,10 @@ if (target === "mainnet")
     undefined,
     Boolean(values.rehearsal),
   );
+const production = process.env.VERCEL_ENV === "production";
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+if (production) git("diff", "--quiet", "HEAD", "--", ".");
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {
@@ -69,3 +84,120 @@ buildWorkspace("@seal-pool/sdk");
 const output = resolve(root, "apps/web/dist");
 buildWorkspace("@seal/web");
 await cleanHostedOutput(output, configUrl.slice(1));
+
+// Hash the final emitted bytes for every executable or stylesheet tag in the entry page.
+const indexPath = resolve(output, "index.html");
+let html = await readFile(indexPath, "utf8");
+for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+  if (
+    tag.startsWith("<link") &&
+    !/\brel="(?:modulepreload|stylesheet|preload)"/.test(tag)
+  )
+    continue;
+  const path = /\b(?:src|href)="([^"]+)"/.exec(tag)?.[1];
+  if (!path) continue;
+  assert.ok(
+    /^\/assets\/[\w./-]+$/.test(path) && !path.includes(".."),
+    "Expected a local build asset",
+  );
+  const hash = createHash("sha384")
+    .update(await readFile(resolve(output, "." + path)))
+    .digest("base64");
+  html = html.replace(
+    tag,
+    tag.replace(
+      /\s*\/?>$/,
+      ` integrity="sha384-${hash}"${tag.includes("crossorigin") ? "" : ' crossorigin="anonymous"'}>`,
+    ),
+  );
+}
+await writeFile(indexPath, html);
+
+// Vercel loads headers from the project configuration before it runs the build.
+// Compare those routes with the policy emitted by this exact wallet bundle.
+if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
+  const { document, proofWorker } = JSON.parse(
+    await readFile(resolve(output, "security-headers.json"), "utf8"),
+  );
+  const { headers } = JSON.parse(
+    await readFile(resolve(root, "apps/web/vercel.json"), "utf8"),
+  );
+  const policies = new Map(
+    headers.map((route) => [
+      route.source,
+      route.headers.find((header) => header.key === "Content-Security-Policy")
+        ?.value,
+    ]),
+  );
+  assert.equal(
+    policies.get("/(.*)"),
+    document,
+    "Vercel must serve the built wallet document policy",
+  );
+  for (const route of [
+    "/assets/workers/(.*)",
+    "/prover/(.*)",
+    "/unlock-worker.js",
+  ]) {
+    assert.equal(
+      policies.get(route),
+      proofWorker,
+      "Vercel must confine every wallet worker",
+    );
+  }
+}
+
+// Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
+if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
+  const inputs = [
+    "config/npm/package-lock.json",
+    "config/node-version",
+    "apps/web/vercel.json",
+    "releases/prover/seal-wasm/manifest.json",
+    ...[
+      configUrl.slice(1),
+      "relayer-pins.json",
+      "deployment-receipts.json",
+    ].map(
+      (file) =>
+        "config/" +
+        (target === "mainnet" ? "ethereum" : "sepolia") +
+        "/" +
+        file,
+    ),
+  ];
+  const hashes = Object.fromEntries(
+    await Promise.all(
+      inputs.map(async (file) => [
+        file,
+        createHash("sha256")
+          .update(await readFile(resolve(root, file)))
+          .digest("hex"),
+      ]),
+    ),
+  );
+  const inputManifest = {
+    version: 1,
+    target,
+    configUrl,
+    commit: git("rev-parse", "HEAD"),
+    sourceTree: git("rev-parse", "HEAD^{tree}"),
+    sourceModified:
+      git("status", "--porcelain", "--untracked-files=no").length > 0,
+    node: process.version,
+    npm: execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(),
+    platform: process.platform,
+    architecture: process.arch,
+    files: hashes,
+  };
+  if (production)
+    assert.equal(
+      inputManifest.sourceModified,
+      false,
+      "The production build changed tracked inputs",
+    );
+  await writeFile(
+    resolve(output, ".well-known/seal-build-inputs.json"),
+    JSON.stringify(inputManifest, null, 2) + "\n",
+  );
+}

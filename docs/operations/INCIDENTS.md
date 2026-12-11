@@ -44,7 +44,7 @@ on every new address (URL, CID, onion address) users are sent to.
 [`scripts/ops/probe.ts`](../../scripts/ops/probe.ts) checks, from outside the hosts it watches:
 
 - each site answers 200 with HTML and the hosted security headers, and, with `--manifest`, serves
-  the `index.html` the [release manifest](../../scripts/release/README.md) names;
+  the exact bytes of every file listed in the [release manifest](../../scripts/release/README.md);
 - the relayer's `/relay/health`: live, on the expected chain, signing, a chain head younger than
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
