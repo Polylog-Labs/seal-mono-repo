@@ -1,9 +1,15 @@
 # A Lean model of `SealPool`
 
-`just formally-verify` checks the model with Lean 4.36 and no Mathlib, in
-about 5 s from clean. The build treats every warning as an error, `declaration uses 'sorry'`
-included, so whatever is stated as a `theorem` is proved. The scheduled share-conservation theorem uses
-`propext`, `Classical.choice` and `Quot.sound`, as reported by `#print axioms`.
+`just formally-verify` checks this model with Lean 4.36 and no Mathlib. Warnings,
+including `declaration uses 'sorry'`, fail the build. All eleven statements in
+`SealPool/Goals.lean` have proofs under their stated premises. The correspondence
+between this model and deployed code, verifier extraction and the cryptographic
+assumptions are separate obligations.
+
+After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
+to print the axiom dependencies of the eleven proofs, the combined exit and claim
+results, and four concrete examples. The only dependencies reported are Lean's
+`propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
 * anyone may submit any proof, and `consolidate` has no submitter gate (#36);
@@ -104,6 +110,24 @@ The model assumes the following about the world outside the pool:
   relayer and token into one payment, which has the same total.
 * Gas and the root proof of a batch are not modelled.
 
+### Conditions for a direct exit
+
+`directWithdrawal` constructs the model's steps for a positive ordinary note in
+an idle position. A holder needs the note opening and key, the leaf index and enough
+tree data to build a path, a distinct fresh dummy nullifier, room for three outputs
+and a nonzero recipient. The call sequence assumes a root the pool can commit and
+use. A real exit also requires an honest prover for the deployed keys, a verifier
+that accepts the resulting proof, a gas-paying account, inclusion before expiry
+and an asset that transfers the exact amount. The note must stay live through
+execution. A recipient that rejects ETH must later be able to call `claim` and
+receive ETH.
+
+The Aave theorem bounds the redemption against the recorded aToken balance.
+Withdrawal still depends on reserve liquidity and availability. In `SealPool.sol`,
+a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
+skips such a row, as it does when the redemption cannot cover its fee. An inexact
+receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
 ## Goals (over reachable states)
 
 | Goal | Statement | Status |
@@ -112,8 +136,8 @@ The model assumes the following about the world outside the pool:
 | 1 Refund delay | `Goal_refundDelay` | **proved** (`refundDelay`) |
 | 1 Refund per payment | `Goal_refundPerPayment` | **proved** (`refundPerPayment`, Q10) |
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
-| 2 Single spending: leaves | `Goal_singleSpending` | stated |
-| 3 Conservation | `Goal_conservation` | stated |
+| 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
+| 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
@@ -149,6 +173,14 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   excludes both a pending claim or refund at another index and any dummy input.
 * Listing is add-only (`registered_monotone`), and spent nullifiers stay spent
   (`spent_monotone`).
+* `SingleSpending.lean` preserves input order and multiplicity when filtering
+  the public nullifier log down to enabled inputs. Two spends of the same index
+  have comparable root snapshots and the same nullifier, contradicting
+  `nullifiersOnce`.
+* `Conservation.lean` matches each enabled input to the position and shares of
+  its indexed note. Disabled inputs contribute zero. Removing each consumed index
+  exactly once from the sum of all notes leaves the outstanding supply of that
+  position. This also proves an individual live note fits in the supply.
 * `IdleBacking.lean` proves that each idle balance still covers outstanding shares and all
   ETH credits at every step. A redemption reserves enough for both the recipient and the
   fee. A failed ETH push converts the amount to a credit. A successful `claim` removes
@@ -160,10 +192,11 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
   and fresh nullifiers. For a note in the protocol's share range, `DirectExit.valid`
   proves that this same transaction has a witness satisfying `RTransact`. The path
   is computed from the current leaves.
-* `directWithdrawal` combines these results with `exitUnspent` and `backingIdle`.
-  Given the live note and its opening, the observed hash and extraction premises,
-  sufficient outstanding shares, capacity and a distinct fresh dummy, it derives
-  balance coverage and freshness of the real nullifier. The final state is reachable,
+* `directWithdrawal` combines these results with `History.reachable`, `conservation`,
+  `exitUnspent` and `backingIdle`. Given the live, positive idle note and its opening,
+  the hash and extraction premises, capacity and a distinct fresh dummy, it derives
+  the committed leaf, share range, sufficient supply, balance coverage and freshness
+  of the real nullifier. The final state is reachable,
   the shares are burned, the nullifier is marked, and exactly one payment is added.
   A failed ETH push adds the payment to that recipient's credit.
 * A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
@@ -172,7 +205,8 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
 `Example.nonvacuous` instantiates it with no hypotheses left. The run is: list token 5 as idle,
 deposit 100, `commitRoot`, a private transfer of 60 with a dummy input, then a withdraw of the 60
 to address 3 against the uncommitted root. It is reachable, `Extracted` and `HashPremises`
-hold, and the only payment is 60 of token 5 to address 3.
+hold, and the only payment is 60 of token 5 to address 3. The consumed indices are
+exactly `[0, 1]` with no repeats and 40 live shares remain in position 5.
 
 `Example.oneClaimed` instantiates both live-note results with no remaining assumptions.
 Two deposits of 100 shares have identical pending commitments. The recipient spends the
@@ -561,6 +595,4 @@ execution against the modeled root commitment, nullifier updates, and payout.
 
 ## TODO
 
-* Prove `Goal_singleSpending` (from `nullifiersOnce` and nullifier binding) and
-  `Goal_conservation` (an invariant over `notes`, `accepted` and `totalShares`).
 * Prove that the frontier of `_insert` computes `rootOf`.
