@@ -21,6 +21,8 @@ import SealPool.ShareRows
 import SealPool.SpendBinding
 import SealPool.History
 import SealPool.Authorization
+import SealPool.SingleSpending
+import SealPool.Conservation
 import SealPool.RefundExample
 import SealPool.SparseOpenings
 import SealPool.SplitRoot
