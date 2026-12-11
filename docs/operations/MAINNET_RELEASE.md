@@ -153,3 +153,11 @@ disposition for these open proof obligations.
 | #629 | Whole-tree extraction and adaptive Fiat–Shamir reduction with shared refills, grinding and recursive composition. The interactive accounting does not establish a concrete forgery bound for the deployed tree. |
 | #630 | Implementation-to-model refinement for deployed custody routes, and constructive operator-independent exit under explicit verifier, chain, witness and liquidity premises. |
 | #631 | ChaCha12 advantage and joint simulation of salted commitments, adaptive challenges and openings under implemented randomness, including repeated proofs and aggregation. |
+
+### Resumable Ethereum deployment
+
+Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. This reads the Safe and dependency pins and prints the source and artifact SHA-256 identifier. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
+
+For a separately authorized live deployment, the release owner supplies the deployment signer through `SEAL_DEPLOYER_PRIVATE_KEY`, uses `--broadcast` in place of `--fork`, and passes the reviewed `--plan-sha256`. The Safe remains the pool manager. Provide its owners the unsigned `safe-launch.json` from the run directory. A rerun exports only the remaining registrations.
+
+After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.

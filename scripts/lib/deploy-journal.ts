@@ -72,7 +72,7 @@ const now = () => new Date().toISOString();
 
 async function writeAtomic(path: string, value: unknown) {
   const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n");
+  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   await rename(temporary, path);
 }
 
