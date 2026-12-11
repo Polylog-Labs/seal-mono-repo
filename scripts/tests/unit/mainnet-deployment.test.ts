@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
   ethereumWeth,
 } from "../../lib/ethereum-listings.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
+import { readEthereumCreations } from "../../lib/ethereum-creations.ts";
 
 // Use real constructor/child relationships and named addresses from the recorded Sepolia
 // rehearsal. The provider and runtime bytes here are synthetic and report chain ID 1.
@@ -308,5 +309,45 @@ test("every verifier dependency must match its named creation even when all pinn
         ),
       );
     }
+  }
+});
+
+test("the Ethereum profile pins every named creation from the deployment rehearsal", async () => {
+  const evidence = JSON.parse(
+    await readFile(
+      new URL(
+        "../../../docs/operations/evidence/ethereum-deploy-resume-fork.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    Object.keys(ethereum.deployment.creationCodeHashes).sort(),
+    evidence.creationReceipts.map((tx: { step: string }) => tx.step).sort(),
+  );
+});
+
+test("a valid Forge artifact for the first creation with different bytes fails preflight", async () => {
+  const root = await mkdtemp(join(tmpdir(), "seal-partial-build-"));
+  try {
+    const dir = join(
+      root,
+      "seal-pool/packages/contracts/out/Poseidon1KB16.sol",
+    );
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "Poseidon1KB16.json"),
+      JSON.stringify({
+        ast: { absolutePath: "src/contracts/seal/Poseidon1KB16.sol" },
+        bytecode: { object: "0x6000" },
+      }),
+    );
+    await assert.rejects(
+      readEthereumCreations(root),
+      /creation bytecode mismatch for Poseidon1KB16/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

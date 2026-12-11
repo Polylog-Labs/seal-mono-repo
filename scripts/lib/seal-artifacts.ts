@@ -39,10 +39,8 @@ const listings = new Map<string, Promise<string[]>>();
  *
  * Forge writes one artifact per compiler profile for a file built under several
  * (`foundry.toml`: Name.json, Name.<profile>.json), and uses subdirectories of `out/` to
- * disambiguate contracts with the same name. Look up each build by its source path. Of several, the deployment build is the via-IR one with the most optimizer
- * runs: the pool and the adapters at 833, the verifiers at 500 (their constraint stages fit
- * EIP-170 only there), the 16-slot root verifier at 2,700 and the hasher on the legacy pipeline (its only
- * build). A data contract deploys the same code under any profile.
+ * disambiguate contracts with the same name. Select by source, preferring via-IR and
+ * then the highest optimizer runs available. A partial build can omit the release profile.
  */
 export async function readSealArtifact(
   root: string,
@@ -93,6 +91,16 @@ export async function readSealArtifact(
     return (settings?.viaIR ? 1e9 : 0) + (settings?.optimizer?.runs ?? 0);
   };
   return builds.sort((a, b) => rank(b) - rank(a))[0];
+}
+
+/** Several generated creation contracts share a Solidity source file. */
+export function readSealCreation(root: string, name: string) {
+  let file = name + ".sol";
+  if (/^RootTransact16P100Data[012]$/.test(name))
+    file = "verifiers/generated/RootTransact16P100Data.sol";
+  if (name === "TransactP100TData" || name === "ConsolidateP100TData")
+    file = "verifiers/generated/" + file;
+  return readSealArtifact(root, name, file);
 }
 
 /** The ABI of `contract`, as `just export-abis` writes it: one JSON array, two-space indent. */
