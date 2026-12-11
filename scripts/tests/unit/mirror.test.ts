@@ -16,7 +16,10 @@ import {
 import { FRONTEND_SECURITY_HEADERS } from "../../lib/frontend-policy.ts";
 
 const vercel = JSON.parse(
-  await readFile(new URL("../../../vercel.json", import.meta.url), "utf8"),
+  await readFile(
+    new URL("../../../apps/web/vercel.json", import.meta.url),
+    "utf8",
+  ),
 );
 
 test("mirrors serve the same pages and worker scripts as the hosted app", () => {

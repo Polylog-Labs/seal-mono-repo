@@ -75,14 +75,6 @@ test("development exceptions stay out of hosted output and worker header matches
       "utf8",
     ),
   );
-  const rootConfig = JSON.parse(
-    await readFile(new URL("../../../vercel.json", import.meta.url), "utf8"),
-  );
-  assert.deepEqual(
-    rootConfig.headers,
-    config.headers,
-    "Root and apps/web hosting must enforce the same response policy",
-  );
   const headers = Object.fromEntries(
     config.headers
       .find((entry) => entry.source === "/(.*)")

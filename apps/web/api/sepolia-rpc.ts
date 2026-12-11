@@ -1,1 +1,1 @@
-export { default } from "../../../api/sepolia-rpc.js";
+export { default } from "../server/sepolia-rpc.js";

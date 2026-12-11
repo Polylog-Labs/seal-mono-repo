@@ -129,8 +129,6 @@ export function affectedBy(file: string): Work {
     file.startsWith("scripts/deploy/")
   )
     return { checks, sites: ["web"] };
-  if (file.startsWith("api/") || file === "vercel.json")
-    return { checks: ["web"], sites: ["web"] };
   if (file.startsWith("scripts/ci/") || file.startsWith("scripts/git-hooks/"))
     return { checks, sites };
   if (

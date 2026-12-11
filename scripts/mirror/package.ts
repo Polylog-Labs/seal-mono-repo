@@ -64,7 +64,7 @@ try {
   throw new Error(`No web build in ${dist}. Run \`just build-web\` first.`);
 }
 const vercel = JSON.parse(
-  await readFile(join(repository, "vercel.json"), "utf8"),
+  await readFile(join(repository, "apps/web/vercel.json"), "utf8"),
 );
 const rewrites = readRewrites(vercel);
 

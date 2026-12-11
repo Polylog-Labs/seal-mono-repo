@@ -34,12 +34,13 @@ it("starts both deployed API entrypoints as native Node ESM", async () => {
         "--skipLibCheck",
         "--outDir",
         output,
-        "api/sepolia-rpc.ts",
+        "--rootDir",
+        ".",
         "apps/web/api/sepolia-rpc.ts",
       ],
       { cwd: root },
     );
-    for (const entry of ["api/sepolia-rpc.js", "apps/web/api/sepolia-rpc.js"]) {
+    for (const entry of ["apps/web/api/sepolia-rpc.js"]) {
       execFileSync(
         process.execPath,
         [

@@ -59,7 +59,15 @@ test("release tags identify the exact commit and VERSION bytes", async (t) => {
 });
 
 test("the pinned browser prover matches its release manifest and sources", () => {
-  execFileSync(process.execPath, ["--experimental-strip-types", "scripts/build/release-stark-prover.ts", "--check"], { cwd: root });
+  execFileSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "scripts/build/release-stark-prover.ts",
+      "--check",
+    ],
+    { cwd: root },
+  );
 });
 
 test("repository-owned modules use TypeScript instead of mjs", () => {
@@ -198,25 +206,16 @@ test("a production build requires a reviewed SealPool deployment", () => {
   );
   // The refusal is the production target's own check, made before anything is built.
   assert.notEqual(mainnet.status, 0);
-  assert.match(
-    mainnet.stderr,
-    /A reviewed SealPool deployment is required/,
-  );
+  assert.match(mainnet.stderr, /A reviewed SealPool deployment is required/);
 });
 
 test("the hosted app builds the committed Sepolia deployment", () => {
   // The pre-push hook runs this command with VERCEL_ENV=production, which
   // refuses a build that names no target.
-  for (const file of ["vercel.json", "apps/web/vercel.json"]) {
-    const { buildCommand } = JSON.parse(
-      readFileSync(resolve(root, file), "utf8"),
-    );
-    assert.match(
-      buildCommand,
-      /scripts\/build\/build-web\.ts --target testnet$/,
-      file,
-    );
-  }
+  const { buildCommand } = JSON.parse(
+    readFileSync(resolve(root, "apps/web/vercel.json"), "utf8"),
+  );
+  assert.match(buildCommand, /scripts\/build\/build-web\.ts --target testnet$/);
 });
 
 test("the UI's gas budgets cover the hash-based pool's measured receipts", () => {
