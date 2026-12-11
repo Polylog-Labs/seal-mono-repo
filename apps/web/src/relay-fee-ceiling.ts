@@ -177,7 +177,9 @@ export async function checkMainnetFee(
         operation,
         gasPrice,
         newRoot,
-        tier && { tier, token: position.token, mode: position.mode },
+        tier === undefined
+          ? undefined
+          : { tier, token: position.token, mode: position.mode },
       );
       let limit = prices
         ? feeTokenCeiling(wei, position.decimals, prices.native, prices.token)
@@ -186,6 +188,8 @@ export async function checkMainnetFee(
         limit = BigInt(
           await converter.previewDeposit(position.token, 1n, limit, at),
         );
+      // The relayer adds one smallest share after rounding a private fee note.
+      if (operation === "transfer" || operation === "consolidate") limit += 1n;
       if (amount > limit)
         throw new Error(
           "This relayer fee exceeds the wallet’s independently calculated limit.",

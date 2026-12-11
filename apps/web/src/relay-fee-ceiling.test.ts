@@ -27,7 +27,7 @@ it("enforces an exact native ceiling for a background claim, independent of its 
   vi.mocked(accountRpc).mockReturnValue({
     getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
   } as never);
-  const cap = feeCeilingWei("transfer", 10n);
+  const cap = feeCeilingWei("transfer", 10n) + 1n;
   await checkMainnetFee(config, "transfer", id, cap);
   await expect(
     checkMainnetFee(config, "transfer", id, cap + 1n),
@@ -53,12 +53,14 @@ it("converts Aave fee notes at the pinned block and checks payout fees in underl
     call,
     getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
   } as never);
+  const aaveId = "0x" + (1n << 160n).toString(16).padStart(64, "0");
   const aave = {
     ...config,
     sealPool: {
       ...config.sealPool!,
       positions: config.sealPool!.positions.map((p) => ({
         ...p,
+        id: aaveId,
         mode: "aave" as const,
       })),
     },
@@ -66,17 +68,25 @@ it("converts Aave fee notes at the pinned block and checks payout fees in underl
   await checkMainnetFee(
     aave,
     "transfer",
-    id,
-    feeCeilingWei("transfer", 10n) * 3n,
+    aaveId,
+    feeCeilingWei("transfer", 10n) * 3n + 1n,
   );
+  await expect(
+    checkMainnetFee(
+      aave,
+      "transfer",
+      aaveId,
+      feeCeilingWei("transfer", 10n) * 3n + 2n,
+    ),
+  ).rejects.toThrow(/exceeds/);
   for (const operation of ["withdraw", "convert", "deposit"] as const) {
     const cap = feeCeilingWei(operation, 10n);
-    await checkMainnetFee(aave, operation, id, cap);
+    await checkMainnetFee(aave, operation, aaveId, cap);
     await expect(
-      checkMainnetFee(aave, operation, id, cap + 1n),
+      checkMainnetFee(aave, operation, aaveId, cap + 1n),
     ).rejects.toThrow(/exceeds/);
   }
-  expect(call).toHaveBeenCalledOnce();
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
