@@ -1,4 +1,4 @@
-// Keep this planner dependency-free: the pre-push hook runs the copy from the target commit.
+// Keep this planner dependency-free: the installed release hook runs the copy from fetched main.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
