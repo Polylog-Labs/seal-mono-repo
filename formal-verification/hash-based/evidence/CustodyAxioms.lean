@@ -3,7 +3,8 @@ import SealPool
 /-!
 Run `lake env lean evidence/CustodyAxioms.lean` after building the model. The first
 group follows Goals.lean in order. The second covers the end-to-end direct exit
-and the concrete witnesses for the model's assumptions.
+and the concrete witnesses for the model's assumptions. The last checks the
+incremental root calculation against the full tree and pool transition.
 -/
 
 #print axioms SealPool.authorization
@@ -24,3 +25,8 @@ and the concrete witnesses for the model's assumptions.
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline
 #print axioms SealPool.Example.deferredExit
+
+#print axioms SealPool.Frontier.Correct.appendMany
+#print axioms SealPool.Frontier.fold_root
+#print axioms SealPool.Frontier.insertLeaves_agree
+#print axioms SealPool.Frontier.reachable_root

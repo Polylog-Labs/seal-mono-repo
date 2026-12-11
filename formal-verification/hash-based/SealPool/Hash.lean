@@ -100,7 +100,7 @@ def nodeAt (L : List D) : Nat → Nat → D
     else compress H (nodeAt L h (2 * j)) (nodeAt L h (2 * j + 1))
 
 /-- The root of the tree with leaves `L` (`currentRoot()`). The eth2 frontier that
-`SealPool._insert` keeps is a cache of this function; the equivalence is a TODO (README). -/
+`SealPool._insert` keeps is a cache of this function, as proved in `Frontier.fold_root`. -/
 def rootOf (L : List D) : D := nodeAt H L TREE_DEPTH 0
 
 /-- The block that one level of a path hashes: the running node is the left input when its

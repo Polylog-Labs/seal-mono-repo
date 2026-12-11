@@ -4,6 +4,7 @@ import SealPool.Relation
 import SealPool.State
 import SealPool.Step
 import SealPool.Merkle
+import SealPool.Frontier
 import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame

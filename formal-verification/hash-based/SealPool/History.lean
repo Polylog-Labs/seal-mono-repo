@@ -233,7 +233,8 @@ private theorem paid {token to amount : Nat} (hp : pay env s token to amount = s
       · cases hp; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
       · cases hp
 
-private theorem payout_fields {st : TxStmt D} {recipient relayer fee : Nat}
+/-- Paying the recipient and relayer leaves the tree and proof log unchanged. -/
+theorem payout_fields {st : TxStmt D} {recipient relayer fee : Nat}
     (hp : if st.publicOut = 0 then s' = s else
       payout dep env s st.pubAsset st.publicOut recipient relayer fee = some s') :
     s'.leaves = s.leaves ∧ s'.notes = s.notes ∧ s'.rootTime = s.rootTime ∧
