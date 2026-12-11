@@ -10,6 +10,25 @@ import {
   verifyEthereumPoolManager,
 } from "./seal-deployment.ts";
 
+export const ethereumWeth = ethereum.assets.find(
+  (asset) => asset.symbol === "WETH",
+)!.address;
+
+/** The positions selected by the Ethereum profile, including native ETH in WETH's modes. */
+export function ethereumLaunchPositions() {
+  const assets = ethereum.assets.map((asset) => ({
+    ...asset,
+    modes: asset.modes.map((mode) => {
+      assert.ok(
+        mode === "idle" || mode === "aave",
+        `Unknown launch mode for ${asset.symbol}`,
+      );
+      return mode;
+    }),
+  }));
+  return sealPositions(sealListings(assets, ethereumWeth));
+}
+
 /** Read the reviewed pool and produce the Safe's unsigned launch calls at one block. */
 export async function ethereumListingBatch(
   rpc: JsonRpcProvider,
@@ -45,35 +64,18 @@ export async function ethereumListingBatch(
     "Pool manager differs from the deployment record",
   );
   await verifyEthereumPoolManager(rpc, safe, blockTag);
-  const weth = ethereum.assets.find(
-    (asset) => asset.symbol === "WETH",
-  )!.address;
-  assert.equal(await pool.weth({ blockTag }), getAddress(weth));
+  assert.equal(await pool.weth({ blockTag }), getAddress(ethereumWeth));
   assert.equal(
     await pool.aavePool({ blockTag }),
     getAddress(ethereum.aavePool),
   );
   await assertListingCodeHashes(rpc, ethereum, ethereum.assets, blockTag);
-  const assets = ethereum.assets.map((asset) => ({
-    ...asset,
-    modes: asset.modes.map((mode) => {
-      assert.ok(
-        mode === "idle" || mode === "aave",
-        `Unknown launch mode for ${asset.symbol}`,
-      );
-      return mode;
-    }),
-  }));
-  const positions = sealPositions(sealListings(assets, weth));
+  const positions = ethereumLaunchPositions();
   const calls: ManagerCall[] = [];
   for (const { token, id, mode, symbol } of positions) {
     const registered = await pool.registered(id, { blockTag });
     if (pendingOnly && registered) continue;
-    assert.equal(
-      registered,
-      false,
-      `${symbol} ${mode} is already listed`,
-    );
+    assert.equal(registered, false, `${symbol} ${mode} is already listed`);
     calls.push({
       to,
       method: "registerPosition",
