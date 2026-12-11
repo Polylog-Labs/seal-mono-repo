@@ -50,11 +50,14 @@ test("a holder withdraws ETH with the configured Ethereum relayer offline", asyn
     const contract = new Contract(pool, poolAbi, rpc);
     const start = await rpc.getBlockNumber();
     await walletDeposit(holder.page, "ETH", "0.25", "idle");
-    const [deposit] = await contract.queryFilter(
+    const deposits = await contract.queryFilter(
       contract.filters.Deposit(),
       start + 1,
     );
+    expect(deposits).toHaveLength(1);
+    const deposit = deposits[0];
     const depositReceipt = await deposit.getTransactionReceipt();
+    expect(depositReceipt.status).toBe(1);
     expect(depositReceipt.from).toBe(holder.wallet.address);
     expect(abi.parseLog(deposit)!.args.amount).toBe(parseEther("0.25"));
     await nav(holder.page, "Overview");
@@ -115,13 +118,20 @@ test("a holder withdraws ETH with the configured Ethereum relayer offline", asyn
     expect(spends).toHaveLength(1);
     const nullifiers = spends[0].topics.slice(1);
     expect(nullifiers).toHaveLength(2);
-    for (const nf of nullifiers) {
-      expect(await contract.nullifierSpent(nf, { blockTag: previous })).toBe(
-        false,
-      );
-      expect(
-        await contract.nullifierSpent(nf, { blockTag: receipt.blockNumber }),
-      ).toBe(true);
+    const spentState = await Promise.all(
+      nullifiers.map(async (nullifier) => ({
+        nullifier,
+        before: await contract.nullifierSpent(nullifier, {
+          blockTag: previous,
+        }),
+        after: await contract.nullifierSpent(nullifier, {
+          blockTag: receipt.blockNumber,
+        }),
+      })),
+    );
+    for (const state of spentState) {
+      expect(state.before).toBe(false);
+      expect(state.after).toBe(true);
     }
     const after = await outage();
     expect(successfulRelayResponses).toEqual([]);
@@ -154,7 +164,7 @@ test("a holder withdraws ETH with the configured Ethereum relayer offline", asyn
         relayerFeeWei: String(payout.fee),
         balanceBeforeWei: String(balanceBefore),
         balanceAfterWei: String(balanceAfter),
-        spentNullifiers: nullifiers,
+        nullifiers: spentState,
       },
     };
     await writeFile(
