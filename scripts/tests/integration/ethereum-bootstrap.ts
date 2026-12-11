@@ -17,11 +17,15 @@ const { values } = parseArgs({
     wallet: { type: "string" },
     evidence: { type: "string" },
     executor: { type: "string" },
+    "offline-exit": { type: "boolean" },
   },
 });
 assert.ok(
-  values.run && values.wallet && values.evidence && values.executor,
-  "Supply --run <deployment directory> --wallet <loopback wallet origin> --executor <initialized address> --evidence <output file>",
+  values.run &&
+    values.wallet &&
+    values.evidence &&
+    (values.executor || values["offline-exit"]),
+  "Supply --run <deployment directory> --wallet <loopback wallet origin> (--executor <initialized address> or --offline-exit) --evidence <output file>",
 );
 const run = resolve(values.run);
 const config = JSON.parse(
@@ -92,7 +96,7 @@ await writeFile(
       deploymentTransactions: receipts.transactions.length,
     },
     entrySha256,
-    expectedExecutor: getAddress(values.executor),
+    expectedExecutor: values.executor && getAddress(values.executor),
     url: new URL(values.wallet).origin,
     config,
     rpcUrl: config.rpcUrl,
@@ -105,14 +109,16 @@ const result = spawnSync(
     "test",
     "--config",
     "apps/web/playwright.integration.config.ts",
-    "ethereum-bootstrap.spec.ts",
+    values["offline-exit"]
+      ? "ethereum-offline-exit.spec.ts"
+      : "ethereum-bootstrap.spec.ts",
   ],
   {
     cwd: repositoryRoot,
     env: {
       ...process.env,
       SEAL_APP_INTEGRATION: path,
-      SEAL_ETHEREUM_BOOTSTRAP: "1",
+      SEAL_ETHEREUM_BOOTSTRAP: values["offline-exit"] ? "offline-exit" : "1",
     },
     stdio: "inherit",
   },
