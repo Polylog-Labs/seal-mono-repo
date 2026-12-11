@@ -5,8 +5,9 @@
 //! its fee note's share of the claim that later spends it, with `batch.marginBps` on top, at the
 //! start price (`start_price`). `cost(n)` is the gas of the four-transaction route for `n` slots
 //! (`Config::batch_fixed_gas` + `BATCH_SLOT_GAS · n`, each slot's payout allowance) plus one
-//! `commitRoot` allowance: a batch commits at most one root, the pool's current one, for all of
-//! its `newRoot` slots. A batch can start only while the fees of its live slots cover
+//! `commitRoot` allowance, for the root the relayer commits ahead of the batch for its `newRoot`
+//! slots (`engine::commit_roots`; such a slot's quote also prices that commit in full). A batch
+//! can start only while the fees of its live slots cover
 //! `cost(n) · (1 + margin)` at the start price: `k` slots of tier `k` do at the price they were
 //! quoted at, fewer only once gas is cheaper than it was; `engine` says when it does start. Once
 //! a transaction of it is mined, the rest is sent only while the live fees cover what is left.
@@ -65,14 +66,14 @@ pub fn payout_gas(operation: &str, position: &PoolPosition) -> u64 {
     token + aave
 }
 
-/// Gas of the four-transaction route for `n` slots whose payouts add `payouts`, with an allowance
-/// for `commits` root commits, and at least one (a batch sends at most one).
-pub fn route_gas(config: &Config, n: u64, commits: u64, payouts: u64) -> u64 {
+/// Gas of the four-transaction route for `n` slots whose payouts add `payouts`, with one root
+/// commit's allowance.
+pub fn route_gas(config: &Config, n: u64, payouts: u64) -> u64 {
     config
         .batch_fixed_gas()
         .saturating_add(BATCH_SLOT_GAS.saturating_mul(n))
         .saturating_add(payouts)
-        .saturating_add(config.root_commit_gas().0.saturating_mul(commits.max(1)))
+        .saturating_add(config.root_commit_gas().0)
 }
 
 /// A slot's share of a batch of `tier` slots at `price` (`start_price`), and its own payout's
@@ -88,7 +89,7 @@ pub async fn slot_cost(
     tier: u8,
 ) -> Result<(u64, Priced)> {
     let slots = u64::from(tier).clamp(1, BATCH_SLOTS);
-    let full = route_gas(config, slots, 1, 0);
+    let full = route_gas(config, slots, 0);
     let own = payout_gas(operation, position);
     let (execution, l1, operator) = rpc
         .costs_at(config, head, price, full, config.unsigned_bytes)
@@ -145,8 +146,6 @@ pub struct Candidate {
     /// What its fee is worth now, in wei.
     pub value: U256,
     pub fee_note: bool,
-    /// Its root is to be committed for it (a `newRoot` quote).
-    pub commit: bool,
     /// It pays out of an Aave position.
     pub aave: bool,
     /// What its payout adds to `settle` (`payout_gas`).
@@ -194,8 +193,7 @@ pub fn settles(
         sum.saturating_add(candidates[i].value)
     });
     let notes = chosen.iter().filter(|&&i| candidates[i].fee_note).count() as u64;
-    let commits = u64::from(chosen.iter().any(|&i| candidates[i].commit));
     let payouts = chosen.iter().map(|&i| candidates[i].payout_gas).sum();
-    let gas = route_gas(config, chosen.len() as u64, commits, payouts);
+    let gas = route_gas(config, chosen.len() as u64, payouts);
     covers(value, cost(gas, price, notes, claim), margin_bps)
 }

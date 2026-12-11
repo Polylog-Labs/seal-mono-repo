@@ -12,6 +12,7 @@ import {
   batchWaitView,
   quoteBook,
   readBatchSlots,
+  releaseReasonText,
   savingPercent,
   skipReasonText,
   slotWindows,
@@ -159,6 +160,22 @@ describe("a batched action's wait", () => {
     }
     // Unknown to the relayer: it may still settle, so it isn't cleared.
     expect(view("unknown")).toMatchObject({ sendNow: true, dismiss: false });
+  });
+
+  it("says why the relayer released it", () => {
+    expect(view("released", "root_changed").text[0]).toBe(
+      "Another action changed the pool before the relayer could record the state its proof was made for.",
+    );
+    expect(releaseReasonText("payout_failed")).toBe(
+      "Its token wouldn’t pay out to its recipient.",
+    );
+    expect(releaseReasonText("aggregation_failed")).toBe(
+      "The relayer couldn’t add its proof to a batch.",
+    );
+    for (const reason of ["deadline", "not_covered", undefined])
+      expect(releaseReasonText(reason)).toBe(
+        "The relayer dropped it, as no batch could settle it in time.",
+      );
   });
 
   it("says why the pool skipped it", () => {

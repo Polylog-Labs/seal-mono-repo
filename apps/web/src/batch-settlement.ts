@@ -335,6 +335,19 @@ export function skipReasonText(reason?: string) {
   return en("The pool couldn’t settle it in its batch.");
 }
 
+/** Why the relayer released a slot it had queued, from its `reason`. */
+export function releaseReasonText(reason?: string) {
+  if (reason === "root_changed")
+    return en(
+      "Another action changed the pool before the relayer could record the state its proof was made for.",
+    );
+  if (reason === "payout_failed")
+    return en("Its token wouldn’t pay out to its recipient.");
+  if (reason === "invalid_proof" || reason === "aggregation_failed")
+    return en("The relayer couldn’t add its proof to a batch.");
+  return en("The relayer dropped it, as no batch could settle it in time.");
+}
+
 /** What a batched action's wait shows: its state, what it means, and what can be done. */
 export function batchWaitView(
   wait: BatchWait,
@@ -406,10 +419,7 @@ export function batchWaitView(
       return {
         label: en("Not settled"),
         tone: "ended",
-        text: [
-          en("The relayer dropped it, as no batch could settle it in time."),
-          NOTHING_CHARGED,
-        ],
+        text: [releaseReasonText(reason), NOTHING_CHARGED],
         sendNow: true,
         dismiss: true,
       };

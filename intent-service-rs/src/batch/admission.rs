@@ -6,8 +6,8 @@
 //! context, scope, memo and fee), its proof's public values are read from the proof itself and
 //! must be the ones sent, and `seal-stark batch-check` verifies the proof against the batch tag and
 //! those terms. Its nullifiers must be unspent and held by no other slot; its root known to the
-//! pool, or, under a `newRoot` quote, the pool's current root, which the engine commits only for
-//! a batch it has chosen with the slot (admission itself sends nothing and spends nothing). Its
+//! pool, or, under a `newRoot` quote, the pool's current root, which the engine then commits at
+//! once, before a later note can change it (admission itself sends nothing). Its
 //! deadline must leave the longest aggregation, four blocks and five minutes in the queue. A
 //! refund must be able to settle before its deadline.
 
@@ -50,6 +50,8 @@ pub struct Admission {
     pub fee_key: FeeKey,
     pub store: Store,
     pub statuses: Statuses,
+    /// Wakes the engine to commit a `newRoot` slot's root without waiting for the next block.
+    pub wake: std::sync::Arc<tokio::sync::Notify>,
     /// `seal-stark batch-check` runs at most `CHECKS` at a time: a flood of batch submissions
     /// waits, then is refused, and never takes the cores direct sends need.
     checks: tokio::sync::Semaphore,
@@ -100,6 +102,7 @@ impl Admission {
             fee_key,
             store,
             statuses,
+            wake: Default::default(),
             checks: tokio::sync::Semaphore::new(CHECKS),
         }
     }
@@ -270,6 +273,7 @@ impl Admission {
             refund_at,
             aave: public && values.position() >> 160 == U256::from(1),
             commit,
+            root_commit: None,
             commitments: values.commitments(),
             admitted_block: head.number,
             payout_gas: if public {
@@ -330,6 +334,9 @@ impl Admission {
             "batch slot queued",
             json!({"slot":id,"operation":quote.operation,"deadline":context.expiry,"commit":commit}),
         );
+        if commit {
+            self.wake.notify_one();
+        }
         Ok(slot.status_value())
     }
 

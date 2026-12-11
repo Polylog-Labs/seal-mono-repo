@@ -272,8 +272,8 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   `relay::check` does, requires the public values the proof carries to be the ones sent, runs
   `seal-stark batch-check` (proof, terms, tag; it prints the two nullifiers), and requires both
   nullifiers unspent and held by no other slot and the root known to the pool, or under a
-  `newRoot` quote the pool's current root. Admission sends no transaction: such a root is
-  committed by the engine only for a batch it has chosen. A refund must be able to settle before
+  `newRoot` quote the pool's current root. Admission sends no transaction: the engine commits
+  such a root at its next block (see Settling). A refund must be able to settle before
   the deadline, and the deadline must be at least `aggregateTimeoutSeconds` + 48 + 300 seconds
   away (the longest aggregation, four blocks and five minutes in the queue). The answer is 202
   with the slot's status.
@@ -311,9 +311,15 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   `batch.targetWaitSeconds`. If only `batch.urgentMarginBps` is covered, it starts only to save a
   slot about to miss its deadline, and that batch's fee caps are held to the thinner margin. A slot whose token payout the token would refuse (an `eth_call` of `transfer` from the
   pool to its recipient) is released first, since a refused ERC-20 transfer reverts the whole
-  batch; this is checked again before each transaction. If the batch holds `newRoot` slots whose
-  root is not yet known, it first sends `commitRoot` through the executor and waits for it; a
-  root a note overtook releases those slots (`root_changed`) and holds back commits for an hour.
+  batch; this is checked again before each transaction. Before all of that, at each block, the
+  engine sends `commitRoot` through the executor for every root that queued `newRoot` slots were
+  proved against and the pool does not know yet, once per root (saved on its slots, so a restart
+  neither loses nor repeats it; sent again only if it stays unmined for 60 seconds while the
+  executor is free). Such a slot joins no batch until its root is known; one whose root a note
+  overtook before the commit landed is released (`root_changed`). The commit is within the
+  executor's gas price cap and its per-transaction and daily budgets, and waits while another
+  executor transaction is unmined. The slot's quote priced it; a slot that never settles leaves
+  it unpaid, and the log says so (`batch slot finished` with its `rootCommit`).
   It runs `seal-stark aggregate --slots 16 --key root16.key --threads N --out DIR` at the lowest
   CPU and I/O priority (`nice` 19, `ionice` idle, `oom_score_adj` 1000 on Linux), killed after
   `batch.aggregateTimeoutSeconds`. Meanwhile the engine keeps expiring and resolving queued

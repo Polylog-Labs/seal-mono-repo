@@ -2,11 +2,16 @@
 //! batch only while its live slots' fees cover the whole route with the margin at the start price
 //! (`pricing`).
 //!
+//! A slot proved against the pool's current, uncommitted root (`newRoot`) needs that root known
+//! to the pool when its batch settles, and only the current root can be committed: the next note
+//! to land would strand it. So as soon as such a slot is admitted, and again at each block until
+//! the pool knows its root, the engine commits that root through the executor (`commit_roots`),
+//! once per root, and the slot joins no batch until the pool knows it. The slot's quote priced that commit; a slot that never settles leaves it
+//! unpaid, within the executor's per-transaction and daily budgets.
+//!
 //! A batch goes through its stages, each saved before the next begins, so a restart resumes it:
-//! the commit of its slots' root when a `newRoot` slot needs one (only for a batch already chosen,
-//! so a slot that never settles never costs a commit), aggregation (`seal-stark aggregate`; a
-//! failure returns its slots to the queue, except a slot whose proof no longer checks out), and
-//! settlement, one transaction at a time. Before each of the four transactions the engine checks
+//! aggregation (`seal-stark aggregate`; a failure returns its slots to the queue, except a slot
+//! whose proof no longer checks out), and settlement, one transaction at a time. Before each of the four transactions the engine checks
 //! again which slots are still live and pay out, what their fees are worth at the latest block,
 //! simulates the transaction, and signs it with a fee cap no higher than the price at which those
 //! fees still pay for what is left. The first transaction needs the whole route covered with the
@@ -49,8 +54,10 @@ const BUMP_SECONDS: u64 = 3 * BLOCK_SECONDS;
 const CANCEL_SECONDS: u64 = 50 * BLOCK_SECONDS;
 /// How long settled and finished slots stay in `/relay/status` after a restart.
 const STATUS_SECONDS: u64 = 7 * 86400;
-/// How long slots that need a root commit wait after a commit was lost to a note landing first.
-const COMMIT_COOLDOWN_SECONDS: u64 = 3600;
+/// How long a root commit may stay unmined before another is sent for the same root. The
+/// executor sends nothing while one of its transactions is unmined, so a second goes out only once
+/// the first was dropped.
+const COMMIT_RESEND_SECONDS: u64 = 5 * BLOCK_SECONDS;
 /// Failed aggregations a slot whose proof still checks out sits through before it is released.
 const MAX_FAILURES: u32 = 2;
 /// How long after its deadline a slot released from a certified batch is still looked for on
@@ -77,8 +84,6 @@ pub struct Engine<H> {
     pub host: H,
     pub store: Store,
     pub statuses: Statuses,
-    /// When a root commit was last lost to a note landing before it.
-    pub commit_lost_at: Option<u64>,
     pub report: Report,
     /// The 30-day median base fee's buckets (`gas`).
     gas: Mutex<gas::History>,
@@ -88,6 +93,8 @@ pub struct Engine<H> {
     aggregating_since: AtomicU64,
     /// The last aggregation was killed for memory: the next keeps every large layer lazy.
     low_memory: AtomicBool,
+    /// Why the last root commit waited, so the log names each reason once.
+    commit_waits: Mutex<Option<String>>,
 }
 
 fn log(message: &str, fields: serde_json::Value) {
@@ -100,12 +107,12 @@ impl<H: Host> Engine<H> {
             host,
             store,
             statuses,
-            commit_lost_at: None,
             report: Report::new(tokio::sync::RwLock::new(queue::off("starting"))),
             gas: Mutex::default(),
             aggregation_seconds: AtomicU64::new(0),
             aggregating_since: AtomicU64::new(0),
             low_memory: AtomicBool::new(false),
+            commit_waits: Mutex::default(),
         }
     }
 
@@ -165,9 +172,11 @@ impl<H: Host> Engine<H> {
         slot.status = status;
         slot.reason = reason.map(str::to_owned);
         slot.finished_at = Some(self.host.now());
+        // A commit sent for its root is paid for only by a slot of that root that settles.
         log(
             "batch slot finished",
-            json!({"slot":slot.id,"state":status.name(),"reason":reason}),
+            json!({"slot":slot.id,"state":status.name(),"reason":reason,
+                "rootCommit":slot.root_commit.map(|(hash, _)| hash)}),
         );
         self.save(slot).await
     }
@@ -237,6 +246,12 @@ impl<H: Host> Engine<H> {
 
     /// One block's work, then the report `/relay/batch` serves.
     pub async fn tick(&mut self) -> Result<()> {
+        if let Err(error) = self.commit_roots().await {
+            log(
+                "batch root commits wait",
+                json!({"error":error.to_string()}),
+            );
+        }
         let work = match self.store.open_batch().await? {
             Some(batch) => self.advance(batch).await,
             None => self.queue().await,
@@ -294,7 +309,6 @@ impl<H: Host> Engine<H> {
             queued.count += 1;
             queued.value = queued.value.saturating_add(value);
             queued.payout_gas += slot.payout_gas;
-            queued.commit |= slot.commit;
             oldest = Some(oldest.map_or(slot.admitted_at, |at| at.min(slot.admitted_at)));
             next_deadline = Some(next_deadline.map_or(slot.expiry(), |at| at.min(slot.expiry())));
         }
@@ -320,9 +334,6 @@ impl<H: Host> Engine<H> {
             .map(|b| {
                 let blocks = 4u64.saturating_sub(b.step as u64) * BLOCK_SECONDS;
                 let (stage, eta) = match b.stage {
-                    super::Stage::Committing => {
-                        ("committing", BLOCK_SECONDS + aggregation + blocks)
-                    }
                     super::Stage::Aggregating => {
                         let since = match self.aggregating_since.load(Ordering::Relaxed) {
                             0 => now,
@@ -366,9 +377,15 @@ impl<H: Host> Engine<H> {
         Ok(())
     }
 
-    /// While a batch aggregates: queued slots that expired or were spent are finished, and the
-    /// report is rebuilt, each block.
+    /// While a batch aggregates: new slots' roots are committed, queued slots that expired or were
+    /// spent are finished, and the report is rebuilt, each block.
     async fn upkeep(&self, in_batch: &[String]) -> Result<()> {
+        if let Err(error) = self.commit_roots().await {
+            log(
+                "batch root commits wait",
+                json!({"error":error.to_string()}),
+            );
+        }
         let now = self.host.now();
         for mut slot in self.store.live().await? {
             if slot.status != Status::Queued || in_batch.contains(&slot.id) {
@@ -392,10 +409,6 @@ impl<H: Host> Engine<H> {
         self.watch().await?;
         let now = self.host.now();
         let horizon = self.horizon(true, 4);
-        let cooling = self
-            .commit_lost_at
-            .is_some_and(|at| now < at + COMMIT_COOLDOWN_SECONDS);
-        let mut current = None;
         let mut queued = Vec::new();
         for mut slot in self.store.live().await? {
             if slot.status != Status::Queued {
@@ -411,29 +424,9 @@ impl<H: Host> Engine<H> {
             } else if slot.expiry() < now + horizon {
                 self.finish(&mut slot, Status::Released, Some("deadline"))
                     .await?;
-            } else if slot.refund_at <= now {
-                // A `newRoot` slot's root must still be the pool's current one, to be committed
-                // for the batch that takes it.
-                if slot.commit && self.host.known_root(slot.root).await? {
-                    // Committed since, by anyone: it needs no commit of its own.
-                    slot.commit = false;
-                    self.save(&slot).await?;
-                }
-                let commit = slot.commit;
-                if commit {
-                    if current.is_none() {
-                        current = Some(self.host.current_root().await?);
-                    }
-                    if current != Some(slot.root) {
-                        self.finish(&mut slot, Status::Released, Some("root_changed"))
-                            .await?;
-                        continue;
-                    }
-                    if cooling {
-                        continue;
-                    }
-                }
-                queued.push((slot, commit));
+            } else if slot.refund_at <= now && !slot.commit {
+                // A `newRoot` slot waits until its root is known (`commit_roots`).
+                queued.push(slot);
             }
         }
         if queued.len() < pricing::MIN_SLOTS || !self.host.ready() {
@@ -447,34 +440,33 @@ impl<H: Host> Engine<H> {
         // A slot the engine would release within `URGENT_BLOCKS` for its deadline.
         let urgent_by = now + horizon + queue::URGENT_BLOCKS * BLOCK_SECONDS;
         let mut ranked = Vec::new();
-        for (slot, commit) in queued {
+        for slot in queued {
             // A fee that cannot be valued now is not counted on.
             let Ok(value) = self.host.value(&slot).await else {
                 continue;
             };
             let urgent = slot.expiry() < urgent_by;
-            ranked.push((slot, commit, value, urgent));
+            ranked.push((slot, value, urgent));
         }
         // Urgent slots first, soonest deadline first; then what the fees are worth; then first
         // admitted.
         ranked.sort_by(|a, b| {
-            b.3.cmp(&a.3)
+            b.2.cmp(&a.2)
                 .then_with(|| {
-                    if a.3 {
+                    if a.2 {
                         a.0.expiry().cmp(&b.0.expiry())
                     } else {
                         std::cmp::Ordering::Equal
                     }
                 })
-                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| b.1.cmp(&a.1))
                 .then_with(|| (a.0.admitted_at, &a.0.id).cmp(&(b.0.admitted_at, &b.0.id)))
         });
         let candidates: Vec<Candidate> = ranked
             .iter()
-            .map(|(slot, commit, value, _)| Candidate {
+            .map(|(slot, value, _)| Candidate {
                 value: *value,
                 fee_note: slot.fee_note.is_some(),
-                commit: *commit,
                 aave: slot.aave,
                 payout_gas: slot.payout_gas,
             })
@@ -484,7 +476,7 @@ impl<H: Host> Engine<H> {
         let (chosen, reason, margin) =
             match pricing::choose(config, &candidates, price.start, price.claim, margin) {
                 Some(chosen) => {
-                    let urgent = chosen.iter().any(|&i| ranked[i].3);
+                    let urgent = chosen.iter().any(|&i| ranked[i].2);
                     let oldest = chosen
                         .iter()
                         .map(|&i| ranked[i].0.admitted_at)
@@ -504,7 +496,7 @@ impl<H: Host> Engine<H> {
                 }
                 // Not covered with the full margin: a slot about to miss its deadline still
                 // settles if the thinner urgent margin covers its batch.
-                None if ranked.iter().any(|r| r.3) => {
+                None if ranked.iter().any(|r| r.2) => {
                     let urgent_margin = config.batch.urgent_margin_bps;
                     match pricing::choose(
                         config,
@@ -513,7 +505,7 @@ impl<H: Host> Engine<H> {
                         price.claim,
                         urgent_margin,
                     ) {
-                        Some(chosen) if chosen.iter().any(|&i| ranked[i].3) => {
+                        Some(chosen) if chosen.iter().any(|&i| ranked[i].2) => {
                             (chosen, "deadline", urgent_margin)
                         }
                         _ => return Ok(()),
@@ -521,17 +513,14 @@ impl<H: Host> Engine<H> {
                 }
                 None => return Ok(()),
             };
-        let chosen: Vec<(Slot, bool)> = chosen
-            .into_iter()
-            .map(|i| (ranked[i].0.clone(), ranked[i].1))
-            .collect();
+        let chosen: Vec<Slot> = chosen.into_iter().map(|i| ranked[i].0.clone()).collect();
         // A token payout the token refuses (a blacklisted payee, a paused token) would revert the
         // whole batch: such a slot leaves, and the next block chooses again.
         let mut refused = false;
         let mut kept = Vec::new();
-        for (mut slot, commit) in chosen {
+        for mut slot in chosen {
             if self.host.pays(&slot).await? {
-                kept.push((slot, commit));
+                kept.push(slot);
             } else {
                 self.finish(&mut slot, Status::Released, Some("payout_failed"))
                     .await?;
@@ -541,24 +530,15 @@ impl<H: Host> Engine<H> {
         if refused {
             return Ok(());
         }
-        let root = kept
-            .iter()
-            .find(|(_, commit)| *commit)
-            .map(|(slot, _)| slot.root);
-        let mut chosen: Vec<Slot> = kept.into_iter().map(|(slot, _)| slot).collect();
+        let mut chosen = kept;
         let id = batch_id(&chosen);
         let batch = Batch {
             id: id.clone(),
             slots: chosen.iter().map(|slot| slot.id.clone()).collect(),
-            stage: if root.is_some() {
-                Stage::Committing
-            } else {
-                Stage::Aggregating
-            },
+            stage: Stage::Aggregating,
             step: 0,
             gas_used: 0,
             spent_wei: U256::ZERO,
-            commit: root.map(|root| (root, None)),
             settlement: None,
             transactions: Vec::new(),
             calls: Vec::new(),
@@ -575,7 +555,7 @@ impl<H: Host> Engine<H> {
         log(
             "batch started",
             json!({"batch":id,"slots":chosen.len(),"reason":reason,"marginBps":margin,"priceWei":price.price.to_string(),
-                "startPriceWei":price.start.to_string(),"commit":root}),
+                "startPriceWei":price.start.to_string()}),
         );
         self.advance(batch).await
     }
@@ -642,11 +622,6 @@ impl<H: Host> Engine<H> {
         }
         loop {
             match batch.stage {
-                Stage::Committing => {
-                    if !self.commit(&mut batch, &mut slots).await? {
-                        return Ok(());
-                    }
-                }
                 Stage::Aggregating => {
                     let now = self.host.now();
                     let soonest = slots.iter().map(Slot::expiry).min().unwrap_or(0);
@@ -701,86 +676,89 @@ impl<H: Host> Engine<H> {
         }
     }
 
-    /// The commit of the chosen slots' root: sent while it is still the pool's current root, and
-    /// followed until it is known. Whether the batch went on to aggregation.
-    async fn commit(&mut self, batch: &mut Batch, slots: &mut [Slot]) -> Result<bool> {
-        let (root, sent) = batch.commit.context("Committing without a root")?;
-        let landed = match sent {
-            Some(hash) => self.host.receipt(hash).await?,
-            None => None,
-        };
-        if let Some((_, gas, wei)) = landed {
-            batch.gas_used = batch.gas_used.saturating_add(gas);
-            batch.spent_wei = batch.spent_wei.saturating_add(wei);
-        }
-        if self.host.known_root(root).await? {
-            // Committed, by this commit or by anyone's.
-            batch.commit = Some((root, None));
-            batch.stage = Stage::Aggregating;
-            self.store.save_batch(batch).await?;
-            return Ok(true);
-        }
-        let now = self.host.now();
-        let soonest = slots.iter().map(Slot::expiry).min().unwrap_or(0);
-        if landed.is_none() && soonest < now + self.horizon(true, 4) {
-            // No room left to aggregate and settle after it: nothing more is spent on the batch.
-            self.release(batch.clone(), slots, Status::Released, "deadline")
-                .await?;
-            batch.stage = Stage::Done;
-            return Ok(false);
-        }
-        match (sent, landed) {
-            (None, _) => {
-                if self.host.current_root().await? != root {
-                    self.root_changed(batch, slots).await?;
-                    return Ok(false);
-                }
-                match self.host.commit_root().await {
-                    Ok(hash) => {
-                        batch.commit = Some((root, Some(hash)));
-                        self.store.save_batch(batch).await?;
-                        log(
-                            "batch root commit sent",
-                            json!({"batch":batch.id,"root":root,"transactionHash":hash}),
-                        );
-                    }
-                    // The executor is busy or a budget stops it: the next block tries again.
-                    Err(error) => log(
-                        "batch root commit waits",
-                        json!({"batch":batch.id,"error":error.to_string()}),
-                    ),
-                }
-                Ok(false)
+    /// Commits the pool's current root for the queued `newRoot` slots proved against it, once per
+    /// root, as soon as they are admitted: a later note would leave their root uncommittable. A
+    /// root the pool knows (by this commit or anyone's) frees its slots to join a batch; one a note
+    /// overtook before it was committed releases them (`root_changed`). The commit is the
+    /// executor's (`Host::commit_root`), within its gas price cap and per-transaction and daily
+    /// budgets; while those or another unmined transaction of the executor stop it, the next
+    /// block tries again.
+    pub async fn commit_roots(&self) -> Result<()> {
+        let mut roots = std::collections::BTreeMap::<B256, Vec<Slot>>::new();
+        for slot in self.store.live().await? {
+            if slot.commit && slot.status == Status::Queued {
+                roots.entry(slot.root).or_default().push(slot);
             }
-            (Some(_), None) => Ok(false),
-            (Some(hash), Some(_)) => {
-                // Mined, yet the root is not known: a note landed first, so the commit took a
-                // later root. Slots needing a commit wait a while before another is risked.
+        }
+        let mut current = None;
+        for (root, mut slots) in roots {
+            let sent = slots
+                .iter()
+                .filter_map(|slot| slot.root_commit)
+                .max_by_key(|&(_, at)| at);
+            if self.host.known_root(root).await? {
+                for slot in &mut slots {
+                    slot.commit = false;
+                    self.save(slot).await?;
+                }
+                // What the relayer's own commit cost, when it was the one that landed (anyone may
+                // commit the root): the slots' root fees pay it back once one of them settles.
+                let mined = match sent {
+                    Some((hash, _)) => self.host.receipt(hash).await.ok().flatten(),
+                    None => None,
+                };
                 log(
-                    "batch root commit lost",
-                    json!({"batch":batch.id,"root":root,"transactionHash":hash}),
+                    "batch root committed",
+                    json!({"root":root,"slots":slots.len(),"transactionHash":sent.map(|(hash, _)| hash),
+                        "gasUsed":mined.map(|(_, gas, _)| gas),"costWei":mined.map(|(_, _, wei)| wei.to_string())}),
                 );
-                self.commit_lost_at = Some(self.host.now());
-                self.root_changed(batch, slots).await?;
-                Ok(false)
+                continue;
+            }
+            let current = match current {
+                Some(current) => current,
+                None => *current.insert(self.host.current_root().await?),
+            };
+            if current != root {
+                // A note landed before the root was committed: it can never be now.
+                log(
+                    "batch root overtaken",
+                    json!({"root":root,"slots":slots.len(),"transactionHash":sent.map(|(hash, _)| hash)}),
+                );
+                for slot in &mut slots {
+                    self.finish(slot, Status::Released, Some("root_changed"))
+                        .await?;
+                }
+                continue;
+            }
+            let now = self.host.now();
+            if sent.is_some_and(|(_, at)| now < at + COMMIT_RESEND_SECONDS) || !self.host.ready() {
+                continue;
+            }
+            match self.host.commit_root().await {
+                Ok(hash) => {
+                    *self.commit_waits.lock().unwrap() = None;
+                    for slot in &mut slots {
+                        slot.root_commit = Some((hash, now));
+                        self.save(slot).await?;
+                    }
+                    log(
+                        "batch root commit sent",
+                        json!({"root":root,"slots":slots.len(),"transactionHash":hash,"resent":sent.is_some()}),
+                    );
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    let mut waits = self.commit_waits.lock().unwrap();
+                    if waits.as_deref() != Some(error.as_str()) {
+                        log(
+                            "batch root commit waits",
+                            json!({"root":root,"slots":slots.len(),"error":error}),
+                        );
+                        *waits = Some(error);
+                    }
+                }
             }
         }
-    }
-
-    /// The chosen slots' root can no longer be committed: the slots that need it are released, the
-    /// others wait for another batch.
-    async fn root_changed(&self, batch: &mut Batch, slots: &mut [Slot]) -> Result<()> {
-        let mut rest = Vec::new();
-        for slot in slots.iter_mut() {
-            if slot.commit && !self.host.known_root(slot.root).await? {
-                self.finish(slot, Status::Released, Some("root_changed"))
-                    .await?;
-            } else {
-                rest.push(slot.clone());
-            }
-        }
-        self.requeue(batch.clone(), &mut rest).await?;
-        batch.stage = Stage::Done;
         Ok(())
     }
 
@@ -866,9 +844,8 @@ impl<H: Host> Engine<H> {
 
     /// Gas the batch still needs: the route for its slots less what its mined transactions used.
     fn remaining(&self, batch: &Batch, slots: &[Slot]) -> u64 {
-        let commits = u64::from(slots.iter().any(|slot| slot.commit));
         let payouts = slots.iter().map(|slot| slot.payout_gas).sum();
-        pricing::route_gas(self.host.config(), slots.len() as u64, commits, payouts)
+        pricing::route_gas(self.host.config(), slots.len() as u64, payouts)
             .saturating_sub(batch.gas_used)
     }
 
@@ -903,7 +880,7 @@ impl<H: Host> Engine<H> {
             .unwrap_or(self.host.config().batch.margin_bps);
         let claim = price.claim;
         Ok(if batch.step == 0 {
-            // A root commit sent for the batch is spent already: it counts with the margin.
+            // Whatever the batch has spent already counts with the margin.
             let cost =
                 pricing::cost(remaining, price.start, notes, claim).saturating_add(batch.spent_wei);
             let spent =

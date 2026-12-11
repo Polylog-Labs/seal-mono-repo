@@ -1,5 +1,5 @@
-//! The batch route's rules: its price, the settle rule, admission's refusals, a batch's life
-//! through its root commit, aggregation and its four transactions, a restart in the middle, the
+//! The batch route's rules: its price, the settle rule, admission's refusals, the commit of a
+//! `newRoot` slot's root at admission, a batch's life through aggregation and its four transactions, a restart in the middle, the
 //! abort when its fees stop covering it, and settlements read from the chain whoever sent them.
 
 use super::{
@@ -54,7 +54,7 @@ fn start(price: U256) -> U256 {
 /// full batch at the start price with the margin, as `pricing::slot_cost` and the quote's markup
 /// make it (no fee-note claim here).
 fn quoted_value(c: &Config, price: U256) -> U256 {
-    let full = U256::from(pricing::route_gas(c, BATCH_SLOTS, 1, 0)) * start(price);
+    let full = U256::from(pricing::route_gas(c, BATCH_SLOTS, 0)) * start(price);
     let share = quote::muldiv(full, U256::from(1), U256::from(BATCH_SLOTS), true).unwrap();
     quote::marked_up(share, c.batch.margin_bps, U256::ZERO)
         .unwrap()
@@ -66,7 +66,6 @@ fn candidates(n: usize, value: U256) -> Vec<Candidate> {
         .map(|_| Candidate {
             value,
             fee_note: false,
-            commit: false,
             aave: false,
             payout_gas: 0,
         })
@@ -79,19 +78,16 @@ fn route_gas_is_the_fixed_part_the_slots_their_payouts_and_one_root_commit() {
     let root = c.root_commit_gas().0;
     let fixed = c.batch_fixed_gas();
     assert_eq!(
-        pricing::route_gas(&c, 16, 0, 0),
+        pricing::route_gas(&c, 16, 0),
         fixed + 16 * BATCH_SLOT_GAS + root
     );
     assert_eq!(
-        pricing::route_gas(&c, 3, 1, 500),
+        pricing::route_gas(&c, 3, 500),
         fixed + 3 * BATCH_SLOT_GAS + 500 + root
     );
-    // Several `newRoot` slots of one batch share its one commit.
     let mut slots = candidates(3, U256::from(1));
-    slots[0].commit = true;
-    slots[1].commit = true;
     let value = |price: U256| {
-        U256::from(pricing::route_gas(&c, 3, 1, 0)) * price * U256::from(11) / U256::from(30)
+        U256::from(pricing::route_gas(&c, 3, 0)) * price * U256::from(11) / U256::from(30)
             + U256::from(1)
     };
     for slot in &mut slots {
@@ -185,7 +181,7 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
     let tier = u64::from(relay::DEFAULT_BATCH_TIER);
     assert_eq!(
         q.network_cost.gas,
-        Some(pricing::route_gas(&c, tier, 1, 0).div_ceil(tier))
+        Some(pricing::route_gas(&c, tier, 0).div_ceil(tier))
     );
     // The first window unless the client asks for another.
     let window = relay::BATCH_WINDOWS[0];
@@ -217,7 +213,7 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
     );
     assert_eq!(price, pricing::start_price(next, tip));
     let claim: U256 = q.network_cost.claim_wei.as_ref().unwrap().parse().unwrap();
-    let full = U256::from(pricing::route_gas(&c, tier, 1, 0)) * price;
+    let full = U256::from(pricing::route_gas(&c, tier, 0)) * price;
     let share = quote::muldiv(full, U256::from(1), U256::from(tier), true).unwrap();
     assert_eq!(
         q.network_cost.execution_wei.parse::<U256>().unwrap(),
@@ -540,7 +536,6 @@ fn a_batch_is_never_chosen_unless_its_fees_cover_its_cost_with_the_margin() {
             .map(|_| Candidate {
                 value: U256::from(next() % 10_000_000_000_000_000),
                 fee_note: next() % 2 == 0,
-                commit: next() % 4 == 0,
                 aave: next() % 3 == 0,
                 payout_gas: next() % 400_000,
             })
@@ -556,7 +551,7 @@ fn a_batch_is_never_chosen_unless_its_fees_cover_its_cost_with_the_margin() {
         let notes = chosen.iter().filter(|&&i| slots[i].fee_note).count() as u64;
         let payouts = chosen.iter().map(|&i| slots[i].payout_gas).sum();
         let cost = pricing::cost(
-            pricing::route_gas(&c, chosen.len() as u64, 1, payouts),
+            pricing::route_gas(&c, chosen.len() as u64, payouts),
             price,
             notes,
             claim,
@@ -920,6 +915,8 @@ struct Chain {
     current: B256,
     /// Root commits sent.
     commits: Vec<B256>,
+    /// Of them, those mined: each committed the pool's current root as it was mined.
+    commits_mined: usize,
     /// A note lands before each commit, which then commits a later root.
     commit_loses: bool,
     /// What every slot's fee was worth when its transactions were signed, less what they spent:
@@ -931,6 +928,25 @@ struct Chain {
 struct Fake {
     config: Config,
     chain: Arc<Mutex<Chain>>,
+}
+
+impl Chain {
+    /// While blocks are mined, each root commit sent commits the pool's current root, or a later
+    /// one when a note lands first (`commit_loses`).
+    fn mine_commits(&mut self) {
+        if !self.mine {
+            return;
+        }
+        while self.commits_mined < self.commits.len() {
+            self.commits_mined += 1;
+            if self.commit_loses {
+                self.current = B256::repeat_byte(0x77);
+            } else {
+                let current = self.current;
+                self.unknown.retain(|root| *root != current);
+            }
+        }
+    }
 }
 
 const STEP_GAS: u64 = 4_000_000;
@@ -1179,31 +1195,33 @@ impl Host for Fake {
         Ok(!self.chain.lock().unwrap().bad_proofs.contains(&proof))
     }
     async fn known_root(&self, root: B256) -> anyhow::Result<bool> {
-        Ok(!self.chain.lock().unwrap().unknown.contains(&root))
+        let mut chain = self.chain.lock().unwrap();
+        chain.mine_commits();
+        Ok(!chain.unknown.contains(&root))
     }
     async fn current_root(&self) -> anyhow::Result<B256> {
-        Ok(self.chain.lock().unwrap().current)
+        let mut chain = self.chain.lock().unwrap();
+        chain.mine_commits();
+        Ok(chain.current)
     }
     async fn commit_root(&self) -> anyhow::Result<B256> {
         let mut chain = self.chain.lock().unwrap();
+        // The executor sends nothing while a transaction of its own is unmined.
+        anyhow::ensure!(
+            chain.commits_mined == chain.commits.len(),
+            nonce::Delay("executor_busy")
+        );
         let hash = keccak256(format!("commit{}", chain.commits.len()));
         chain.commits.push(hash);
         Ok(hash)
     }
     async fn receipt(&self, hash: B256) -> anyhow::Result<Option<(bool, u64, U256)>> {
-        let mut chain = self.chain.lock().unwrap();
-        if !chain.mine || !chain.commits.contains(&hash) {
+        let chain = self.chain.lock().unwrap();
+        let Some(i) = chain.commits.iter().position(|sent| *sent == hash) else {
             return Ok(None);
-        }
-        // Mined: it commits the pool's current root, unless a note landed first.
-        if chain.commit_loses {
-            chain.current = B256::repeat_byte(0x77);
-        } else {
-            let current = chain.current;
-            chain.unknown.retain(|root| *root != current);
-        }
+        };
         let wei = U256::from(COMMIT_GAS) * U256::from(chain.price);
-        Ok(Some((true, COMMIT_GAS, wei)))
+        Ok((i < chain.commits_mined).then_some((true, COMMIT_GAS, wei)))
     }
     async fn landed(&self, slot: &Slot) -> anyhow::Result<Option<B256>> {
         Ok(self.chain.lock().unwrap().landed.get(&slot.id).copied())
@@ -1234,6 +1252,7 @@ fn slot_record(c: &Config, i: usize) -> Slot {
         refund_at: 0,
         aave: false,
         commit: false,
+        root_commit: None,
         commitments,
         admitted_block: 1,
         payout_gas: 0,
@@ -1312,7 +1331,6 @@ fn open_batch(slots: &[String], stage: super::Stage, step: usize) -> super::Batc
         step,
         gas_used: 0,
         spent_wei: U256::ZERO,
-        commit: None,
         settlement: None,
         transactions: Vec::new(),
         calls: Vec::new(),
@@ -1846,24 +1864,70 @@ async fn committing(n: usize, commits: usize, price: u64) -> Run {
 }
 
 #[tokio::test]
-async fn a_root_is_committed_only_for_a_batch_that_was_chosen() {
-    // Two slots cannot pay for a batch: no commit is sent for them, however long they wait.
+async fn a_newroot_slots_root_is_committed_at_once_and_once() {
+    // Two slots cannot pay for a batch: their root is committed all the same, once for both.
     let mut r = committing(2, 2, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    let sent = r.slot(0).await.root_commit.unwrap();
+    assert_eq!(r.slot(1).await.root_commit, Some(sent));
+    assert!(r.slot(0).await.commit);
+    // Unmined, it is not sent again.
     for _ in 0..3 {
         r.chain().now += 12;
         r.tick().await;
     }
-    assert!(r.chain().commits.is_empty());
-    assert_eq!(r.status(0).await.0, Status::Queued);
+    assert_eq!(r.chain().commits.len(), 1);
+    r.chain().mine = true;
+    r.tick().await;
+    assert!(!r.slot(0).await.commit && !r.slot(1).await.commit);
+    assert_eq!(r.status(0).await, (Status::Queued, None));
+    for _ in 0..3 {
+        r.chain().now += 12;
+        r.tick().await;
+    }
+    assert_eq!(r.chain().commits.len(), 1);
+    assert_eq!(r.sent(), 0);
+}
 
-    // Sixteen do: one commit, then the batch goes on once its root is known.
+#[tokio::test]
+async fn a_newroot_slot_survives_a_note_landing_after_its_root_was_committed() {
+    // Too few to pay for a batch, they wait while an unrelated note lands.
+    let mut r = committing(2, 2, 2 * GWEI).await;
+    r.tick().await;
+    r.tick().await;
+    r.chain().current = B256::repeat_byte(0x22);
+    for _ in 0..3 {
+        r.chain().now += 12;
+        r.tick().await;
+    }
+    assert_eq!(r.status(0).await, (Status::Queued, None));
+    assert_eq!(r.status(1).await, (Status::Queued, None));
+    assert_eq!(r.chain().commits.len(), 1);
+}
+
+#[tokio::test]
+async fn a_newroot_slot_joins_no_batch_until_its_root_is_known() {
+    // Sixteen pay for a batch; three wait for their root's commit, the others start without them.
     let mut r = committing(16, 3, 2 * GWEI).await;
     r.chain().mine = false;
     r.tick().await;
     assert_eq!(r.chain().commits.len(), 1);
     assert_eq!(r.chain().aggregated, Vec::<usize>::new());
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    // The thirteen without a commit pay for a batch of their own (each slot pays for a full one
+    // of sixteen at the quoted price, the price fell to a twentieth of it).
+    let mut r = committing(16, 3, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.chain().price = GWEI / 10;
     r.tick().await;
-    assert_eq!(r.chain().commits.len(), 1);
+    assert_eq!(r.chain().aggregated, vec![13]);
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    // Once the root is known, all sixteen go in one batch.
+    let mut r = committing(16, 3, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
     r.chain().mine = true;
     r.tick().await;
     assert_eq!(r.chain().aggregated, vec![16]);
@@ -1871,13 +1935,11 @@ async fn a_root_is_committed_only_for_a_batch_that_was_chosen() {
         r.tick().await;
     }
     assert_eq!(r.status(0).await, (Status::Settled, None));
-    let batch = r.store.open_batch().await.unwrap();
-    assert!(batch.is_none());
     assert_eq!(r.chain().commits.len(), 1);
 }
 
 #[tokio::test]
-async fn a_slot_whose_root_can_no_longer_be_committed_is_released() {
+async fn a_slot_whose_root_a_note_overtook_before_its_commit_is_released() {
     let mut r = committing(16, 1, 2 * GWEI).await;
     // A note landed: the pool's current root is another.
     r.chain().current = B256::repeat_byte(0x22);
@@ -1887,7 +1949,7 @@ async fn a_slot_whose_root_can_no_longer_be_committed_is_released() {
         (Status::Released, Some("root_changed".into()))
     );
     assert!(r.chain().commits.is_empty());
-    // A root committed since needs no commit of its own.
+    // A root committed since, by anyone, needs no commit of the relayer's.
     let mut r = committing(16, 1, 2 * GWEI).await;
     r.chain().unknown.clear();
     r.tick().await;
@@ -1897,33 +1959,69 @@ async fn a_slot_whose_root_can_no_longer_be_committed_is_released() {
 }
 
 #[tokio::test]
-async fn a_lost_commit_releases_its_slots_and_holds_back_commits_for_a_while() {
+async fn a_lost_commit_releases_only_the_slots_of_its_root() {
     let mut r = committing(17, 1, 2 * GWEI).await;
     r.chain().commit_loses = true;
     r.tick().await;
     assert_eq!(r.chain().commits.len(), 1);
+    // The others, committed already, made a batch at once.
+    assert_eq!(r.chain().aggregated, vec![16]);
     r.tick().await;
     assert_eq!(
         r.status(0).await,
         (Status::Released, Some("root_changed".into()))
     );
-    // The others wait for a batch of their own, which needs no commit.
-    assert_eq!(r.status(1).await.0, Status::Queued);
-    r.tick().await;
     assert_eq!(r.chain().commits.len(), 1);
-    assert_eq!(r.chain().aggregated, vec![16]);
 }
 
 #[tokio::test]
-async fn while_commits_are_held_back_newroot_slots_wait() {
-    let mut r = committing(16, 16, 2 * GWEI).await;
-    r.engine.commit_lost_at = Some(START - 3000);
-    r.tick().await;
-    assert!(r.chain().commits.is_empty());
-    assert_eq!(r.status(0).await.0, Status::Queued);
-    r.chain().now = START + 601;
+async fn a_commit_the_executor_cannot_send_yet_is_tried_each_block() {
+    let mut r = committing(2, 2, 2 * GWEI).await;
+    // Another transaction of the executor's is unmined.
+    {
+        let mut chain = r.chain();
+        chain.mine = false;
+        chain.commits.push(B256::repeat_byte(0x99));
+    }
     r.tick().await;
     assert_eq!(r.chain().commits.len(), 1);
+    assert_eq!(r.slot(0).await.root_commit, None);
+    r.chain().mine = true;
+    {
+        // Mined: it was not a commit of this root.
+        let mut chain = r.chain();
+        chain.commits_mined = 1;
+    }
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 2);
+    assert!(r.slot(0).await.root_commit.is_some());
+    r.tick().await;
+    assert!(!r.slot(0).await.commit);
+}
+
+#[tokio::test]
+async fn a_commit_dropped_unmined_is_sent_again_and_survives_a_restart() {
+    let mut r = committing(2, 2, 2 * GWEI).await;
+    r.chain().mine = false;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    // The relayer restarts: the slots keep the commit they sent, and it is not sent again.
+    let engine = Engine::new(r.fake.clone(), r.store.clone(), Statuses::default());
+    engine.load().await.unwrap();
+    r.engine = engine;
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    // It was dropped from the mempool: once the executor is free again, a second is sent.
+    {
+        let mut chain = r.chain();
+        chain.commits.clear();
+        chain.now += 61;
+    }
+    r.tick().await;
+    assert_eq!(r.chain().commits.len(), 1);
+    r.chain().mine = true;
+    r.tick().await;
+    assert!(!r.slot(0).await.commit);
 }
 
 // Settlements read from the chain.
@@ -2144,7 +2242,7 @@ async fn a_slot_whose_deadline_leaves_no_time_in_the_queue_is_refused() {
 }
 
 #[tokio::test]
-async fn a_newroot_slot_is_queued_without_any_transaction_sent() {
+async fn a_newroot_slot_is_queued_without_any_transaction_sent_and_wakes_the_engine() {
     let a = admitting(nullifiers_of("transfer")).await;
     a.chain
         .root_unknown
@@ -2186,4 +2284,11 @@ async fn a_newroot_slot_is_queued_without_any_transaction_sent() {
         a.chain.broadcasts.load(std::sync::atomic::Ordering::SeqCst),
         0
     );
+    // The engine is woken to commit its root before the next block.
+    tokio::time::timeout(
+        std::time::Duration::from_millis(10),
+        a.admission.wake.notified(),
+    )
+    .await
+    .expect("the engine is woken");
 }

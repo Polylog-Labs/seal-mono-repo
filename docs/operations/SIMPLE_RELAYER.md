@@ -62,9 +62,11 @@ needs a builder today, and none is configured by default:
 **Roots.** A proof names a root that holds its notes. When the newest committed root
 (`RootCommitted`) holds them, it names that root and its transaction pays no commit. Otherwise it
 names the pool's current root, and the pool commits that root inside the same transaction
-(`transact` and `consolidate` call `commitRoot` when the root is the current one). Nothing waits
-and the relayer sends no transactions of its own for roots: there is no keeper, no timer and no
-root route. A client whose notes are newer than every committed root asks its quote with
+(`transact` and `consolidate` call `commitRoot` when the root is the current one). Nothing waits,
+and there is no keeper, no timer and no root route. The one root transaction the relayer sends
+of its own is for a batch slot over the current root, whose own transaction comes later: it
+commits that root at once, before another note can change it
+([Batch settlement](RELAYER.md#batch-settlement)). A client whose notes are newer than every committed root asks its quote with
 `"newRoot": true`; the quote's one `fee` (and `networkCost.gas`) then also covers `commitRoot`'s
 gas, measured with the 15% allowance (1,182,777 today, at most 1,500,000), at the quote's own
 gas price, markup and conversion. The signed quote says `newRoot`. A current-root proof under a

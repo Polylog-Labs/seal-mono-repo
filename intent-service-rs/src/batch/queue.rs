@@ -57,7 +57,7 @@ pub fn trigger(
 /// claim: its share of a batch of `tier`, marked up.
 pub fn tier_value(config: &Config, tier: u8, price: U256, margin_bps: u64) -> U256 {
     let k = u64::from(tier).clamp(1, BATCH_SLOTS);
-    let gas = pricing::route_gas(config, k, 1, 0).div_ceil(k);
+    let gas = pricing::route_gas(config, k, 0).div_ceil(k);
     marked_up(
         U256::from(gas).saturating_mul(price),
         margin_bps,
@@ -74,18 +74,11 @@ pub struct Queued {
     /// What their fees are worth now.
     pub value: U256,
     pub payout_gas: u64,
-    /// One of them needs the root committed.
-    pub commit: bool,
 }
 
 /// Gas of a batch of the queued slots and `more` slots without payouts.
 fn gas_with(config: &Config, queued: &Queued, more: u64) -> u64 {
-    pricing::route_gas(
-        config,
-        queued.count + more,
-        u64::from(queued.commit),
-        queued.payout_gas,
-    )
+    pricing::route_gas(config, queued.count + more, queued.payout_gas)
 }
 
 /// Whether the queued slots and `more` slots worth `each` cover their batch at `price`.

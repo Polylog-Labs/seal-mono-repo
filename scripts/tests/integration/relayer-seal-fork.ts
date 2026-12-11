@@ -24,10 +24,13 @@
  *     `GET /history/logs` alone: its RPC returns no pool log.
  *  8. Batch slots (route "batch"): the relayer restarts in test-subsidy with an ETH `testFee` that
  *     three slots pay a batch for and two do not. A slot Alice then sends directly is skipped
- *     (spent) and never charged. A withdrawal and a claim wait in the queue through blocks; a
- *     payment makes three, and the relayer aggregates them with `seal-stark aggregate` and settles
- *     them in BatchSettlement's four transactions. Every slot settles, balances and notes follow,
- *     and the relayer's ETH and fee notes cover the gas it spent.
+ *     (spent) and never charged. Carol pays Bob from a note newer than every committed root: her
+ *     slot names the pool's current root, and the relayer commits that root at once. Dave's
+ *     deposit then lands, and her slot still waits in the queue with Alice's withdrawal through
+ *     blocks; Bob's claim makes three, and the relayer aggregates them with `seal-stark aggregate`
+ *     and settles them in BatchSettlement's four transactions. Every slot settles, balances and
+ *     notes follow, and the relayer's ETH and fee notes cover the gas it spent, the root commit
+ *     included.
  *
  * With `--write-gas` (`just measure-gas`) it writes the receipts' gas to config/measured-gas.json.
  * The batch aggregates on this machine with the release `seal-stark` (`just measure-gas` builds it).
@@ -90,6 +93,11 @@ const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 const BOB =
   "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face";
+// BIP-39's published test vectors: public test words.
+const CAROL =
+  "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title";
+const DAVE =
+  "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless";
 
 /** Notes one fee claim merges: one consolidation. */
 const CLAIM_BATCH = 8;
@@ -522,7 +530,8 @@ try {
   assert.ok(batchInfo, "the relayer runs the batch route");
   assert.deepEqual([...batchInfo.operations].sort(), ["transfer", "withdraw"]);
   // Batch transactions come from the relayer's own batch signer, which the executor funds.
-  const batchSigner = getAddress((batchInfo as any).signer);
+  // The SDK reads only what a wallet needs of the section: the signer is in the raw answer.
+  const batchSigner = getAddress((await get("relay/info")).batch.signer);
   assert.notEqual(batchSigner, executor);
   // A batch quote discloses its price, its claim share and its slot's share of a batch of its
   // tier: one answer holds every tier at every wait.
@@ -533,6 +542,18 @@ try {
   ) as any;
   assert.ok(probeQuote, "the default slot is quoted");
   const probe = probeQuote.networkCost;
+  // A slot over the pool's current root pays its commit on top, in the same ratio at any fee.
+  const freshProbe = batchQuote(
+    await client.batchQuotes("transfer", ETH, { newRoot: true }),
+    DEFAULT_BATCH_TIER,
+    DEFAULT_BATCH_WINDOW,
+  ) as any;
+  assert.ok(freshProbe, "the default fresh-root slot is quoted");
+  const probeFee = BigInt(probeQuote.fee);
+  const rootShare = BigInt(freshProbe.fee) - probeFee;
+  assert.ok(rootShare > 0n, "a newRoot slot pays for its root's commit");
+  const withRoot = (fee: bigint) =>
+    fee + (fee * rootShare + probeFee - 1n) / probeFee;
   const tier = BigInt(probeQuote.tier);
   const price = BigInt(probe.gasPriceWei);
   const claimWei = BigInt(probe.claimWei);
@@ -546,11 +567,12 @@ try {
     (((FIXED + PER_SLOT * slots + commitAllowance) * price + notes * claimWei) *
       (10_000n + marginBps)) /
     10_000n;
-  // The batch: a withdrawal (public fee), a claim and a payment (fee notes). Any two of them
-  // fall short of a batch, all three pay for it: the fee sits between the two, in ratio.
+  // The batch: Carol's payment over the pool's current root (a fee note, and its root's commit),
+  // Alice's withdrawal (public fee) and Bob's claim (fee note). The first two fall short of a
+  // batch, all three pay for it: the fee sits between the two, in ratio.
   const PLANNED = 3;
-  const low = needed(3n, 2n) / 3n;
-  const high = needed(2n, 1n) / 2n;
+  const low = (needed(3n, 2n) * probeFee) / (3n * probeFee + rootShare);
+  const high = (needed(2n, 1n) * probeFee) / (2n * probeFee + rootShare);
   assert.ok(low < high, "a fee exists that three slots pay and two do not");
   const testFee = BigInt(Math.floor(Math.sqrt(Number(low) * Number(high))));
   console.log(
@@ -587,11 +609,14 @@ try {
       DEFAULT_BATCH_WINDOW,
     );
     assert.ok(quote, "the default slot is quoted");
-    // A fee note is the fee's shares, one more for rounding; a public fee is the fee itself.
+    // A fee note is the fee's shares, one more for rounding; a public fee is the fee itself. A
+    // slot over the pool's current root adds its commit's share.
+    const base = quote.newRoot ? withRoot(testFee) : testFee;
+    const slack =
+      (quote.feeNote ? 1n : 0n) + (quote.newRoot ? base / 1000n + 2n : 0n);
     assert.ok(
-      BigInt(quote.fee) - testFee <= (quote.feeNote ? 1n : 0n) &&
-        BigInt(quote.fee) >= testFee,
-      `batch fee ${quote.fee}`,
+      BigInt(quote.fee) - base <= slack && base - BigInt(quote.fee) <= slack,
+      `batch fee ${quote.fee}, expected ${base}`,
     );
     quotes.push(quote);
     return {
@@ -637,6 +662,10 @@ try {
     "   the slot sent directly instead: skipped (spent), never charged",
   );
   await commitRoot();
+  // Carol's note, newer than every committed root.
+  const carol = wallet("carol", CAROL);
+  const dave = wallet("dave", DAVE);
+  await carol.deposit(depositor, ETH, parseEther("1"), 1n);
 
   // The batch. Everything the executor spends or earns from here on is the batch's.
   const weth = new Contract(
@@ -650,6 +679,7 @@ try {
   const firstBlock = await rpc.getBlockNumber();
   const aliceBefore = await shares(alice, ETH);
   const bobBefore2 = await shares(bob, ETH);
+  const carolBefore = await shares(carol, ETH);
   const batchTo = "0x00000000000000000000000000000000000b0b03";
   const batchToBefore = await rpc.getBalance(batchTo);
   interface Slot {
@@ -692,42 +722,77 @@ try {
   };
   const withdrawn = parseEther("0.7");
   const batchPay = parseEther("0.8");
-  await queue(
-    "withdraw",
-    alice,
-    (r) => alice.withdraw(undefined, ETH, withdrawn, batchTo, 1n, r),
-    "withdraw",
-  );
-  await queue(
-    "claim",
-    bob,
-    (r) => bob.claim(undefined, toClaim.commitment, r),
-    "transfer",
-  );
-  // Two slots do not pay for a batch: they wait through blocks the engine runs on.
-  const waitFrom = await rpc.getBlockNumber();
-  await until("two more blocks", async () =>
-    (await rpc.getBlockNumber()) >= waitFrom + 2 ? true : undefined,
-  );
-  for (const slot of slots)
-    assert.equal(
-      (await client.status(slot.quoteId)).state,
-      "queued",
-      slot.name,
-    );
-  console.log("   two slots wait: their fees do not pay for a batch");
   let paidInBatch: Awaited<ReturnType<PositionWallet["transfer"]>> | undefined;
+  // Carol's slot proves against the pool's current root, which no one has committed.
+  const freshRoot: string = await poolAs.currentRoot();
+  assert.equal(await poolAs.knownRoot(freshRoot), false);
   await queue(
     "transfer",
-    alice,
+    carol,
     async (r) =>
-      (paidInBatch = await alice.transfer(
+      (paidInBatch = await carol.transfer(
         undefined,
         ETH,
         batchPay,
         bob.paymentAddress(),
         r,
       )),
+    "transfer",
+  );
+  assert.ok(
+    quotes.at(-1)!.newRoot,
+    "Carol's slot names the pool's current root",
+  );
+  // The relayer commits that root at once, so no later note can strand the slot.
+  const committed = await until(
+    "the relayer commits the slot's root",
+    async () => ((await poolAs.knownRoot(freshRoot)) ? true : undefined),
+    60,
+  ).catch(() => false);
+  // Then an unrelated note lands: Dave's deposit moves the pool's current root on.
+  await dave.deposit(depositor, ETH, parseEther("0.1"), 1n);
+  assert.notEqual(await poolAs.currentRoot(), freshRoot);
+  await queue(
+    "withdraw",
+    alice,
+    (r) => alice.withdraw(undefined, ETH, withdrawn, batchTo, 1n, r),
+    "withdraw",
+  );
+  // Two slots do not pay for a batch: they wait through blocks the engine runs on, Carol's too.
+  const waitFrom = await rpc.getBlockNumber();
+  await until("two more blocks", async () =>
+    (await rpc.getBlockNumber()) >= waitFrom + 2 ? true : undefined,
+  );
+  for (const slot of slots) {
+    const status = await client.status(slot.quoteId);
+    assert.equal(
+      status.state,
+      "queued",
+      `${slot.name}: ${JSON.stringify(status)}`,
+    );
+  }
+  assert.ok(committed, "the relayer committed the slot's root");
+  const commits = (
+    await rpc.getLogs({
+      address: pool,
+      topics: [SEAL_POOL.getEvent("RootCommitted")!.topicHash],
+      fromBlock: firstBlock + 1,
+    })
+  ).filter((log) => SEAL_POOL.parseLog(log)!.args.root === freshRoot);
+  assert.equal(commits.length, 1);
+  const commitTx = (await rpc.getTransaction(commits[0].transactionHash))!;
+  assert.equal(getAddress(commitTx.from), executor, "the relayer committed it");
+  assert.equal(
+    SEAL_POOL.parseTransaction({ data: commitTx.data })!.name,
+    "commitRoot",
+  );
+  console.log(
+    "   Carol's root was committed by the relayer at once; after Dave's deposit, two slots wait: their fees do not pay for a batch",
+  );
+  await queue(
+    "claim",
+    bob,
+    (r) => bob.claim(undefined, toClaim.commitment, r),
     "transfer",
   );
   // The relayer's states of every slot at once; then each wallet takes its settled slots in, one
@@ -765,7 +830,7 @@ try {
 
   // The four transactions: both halves of the root proof's inputs, its certification, and the
   // settlement, each from the batch signer to BatchSettlement. The executor sends nothing for
-  // the batch but the batch signer's top-up.
+  // the batch but the batch signer's top-up, and Carol's root commit before it.
   const settlement = getAddress(seal.contracts.batchSettlement);
   const BATCH = new Interface([
     "function authenticateCompact(bool fri, bytes packet)",
@@ -780,7 +845,7 @@ try {
     for (const tx of block.prefetchedTransactions) {
       if (getAddress(tx.from) === batchSigner)
         sent.push((await rpc.getTransactionReceipt(tx.hash))!);
-      else if (getAddress(tx.from) === executor)
+      else if (getAddress(tx.from) === executor && tx.hash !== commitTx.hash)
         assert.equal(getAddress(tx.to!), batchSigner, "only the top-up");
     }
   }
@@ -827,9 +892,10 @@ try {
     batchPayout.args.assets - fee("withdraw"),
     "the withdrawal arrives, less its fee",
   );
+  assert.equal(aliceBefore - (await shares(alice, ETH)), withdrawn);
   assert.equal(
-    aliceBefore - (await shares(alice, ETH)),
-    withdrawn + batchPay + fee("transfer"),
+    carolBefore - (await shares(carol, ETH)),
+    batchPay + fee("transfer"),
   );
   assert.equal(
     (await shares(bob, ETH)) - bobBefore2,

@@ -323,7 +323,7 @@ export interface RelayBatchLive {
     nextDeadline: number | null;
   };
   inFlight: {
-    stage: "committing" | "aggregating" | "settling";
+    stage: "aggregating" | "settling";
     slots: number;
     startedAt: number;
     etaSeconds: number | null;
@@ -423,9 +423,7 @@ export function validateRelayBatchState(value: unknown): RelayBatchState {
     fail();
   if (
     inFlight &&
-    (!["committing", "aggregating", "settling"].includes(
-      inFlight.stage as string,
-    ) ||
+    (!["aggregating", "settling"].includes(inFlight.stage as string) ||
       !count(inFlight.slots, 16) ||
       !count(inFlight.startedAt) ||
       !countOrNull(inFlight.etaSeconds ?? null))
@@ -473,7 +471,7 @@ export function validateRelayBatchState(value: unknown): RelayBatchState {
     },
     inFlight: inFlight
       ? {
-          stage: inFlight.stage as "committing" | "aggregating" | "settling",
+          stage: inFlight.stage as "aggregating" | "settling",
           slots: inFlight.slots as number,
           startedAt: inFlight.startedAt as number,
           etaSeconds: (inFlight.etaSeconds ?? null) as number | null,

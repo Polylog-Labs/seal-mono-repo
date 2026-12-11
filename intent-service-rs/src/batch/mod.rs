@@ -4,8 +4,10 @@
 //! A wallet asks `/relay/quote` with `route: "batch"` for a transfer or a withdrawal, proves a
 //! batch client proof that binds `BATCH_TAG` and the quote's fee and deadline, and sends it to
 //! `/relay/submit` like a direct submission. Admission (`admission`) checks it with
-//! `seal-stark batch-check`, locks its nullifiers and saves it in PostgreSQL as `queued`. At each
-//! block the engine (`engine`) drops slots that can no longer settle and, once the live slots'
+//! `seal-stark batch-check`, locks its nullifiers and saves it in PostgreSQL as `queued`. A slot
+//! proved against the pool's current, uncommitted root (`newRoot`) has that root committed by the
+//! engine at once, before any later note can change it. At each block the engine (`engine`)
+//! drops slots that can no longer settle and, once the live slots'
 //! fees cover the four-transaction route with the margin (`pricing`), aggregates them with
 //! `seal-stark aggregate` and settles them through the executor (`settlement`), checking the fees
 //! still cover what is left before each transaction. `/relay/status/{id}` follows each slot:
@@ -93,9 +95,14 @@ pub struct Slot {
     pub refund_at: u64,
     /// It pays out of an Aave position.
     pub aave: bool,
-    /// Its root was the pool's current root, uncommitted, under a `newRoot` quote: the relayer
-    /// commits it only for a batch it has chosen.
+    /// Its root was the pool's current root, uncommitted, under a `newRoot` quote, and the pool
+    /// does not know it yet: the engine commits it at once (`Engine::commit_roots`) and the slot
+    /// joins no batch until it is known.
     pub commit: bool,
+    /// The `commitRoot` transaction the relayer sent for its root, and when: one per root, shared
+    /// by every slot proved against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_commit: Option<(B256, u64)>,
     /// Its three output commitments (payment, change, fee note): how its settlement is
     /// recognised on chain, whoever sent it.
     #[serde(default)]
@@ -152,15 +159,11 @@ pub struct Batch {
     pub stage: Stage,
     /// The next of the four transactions.
     pub step: usize,
-    /// Gas the mined transactions used, the root commit's included.
+    /// Gas the mined transactions used.
     pub gas_used: u64,
     /// What the mined transactions cost the executor, in wei.
     #[serde(default)]
     pub spent_wei: alloy::primitives::U256,
-    /// The root committed for its slots (`Stage::Committing`), and the commit's transaction once
-    /// sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit: Option<(B256, Option<B256>)>,
     /// `settle`'s receipt, saved before any slot is finished, so a restart finishes them alike.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settlement: Option<Settlement>,
@@ -188,8 +191,6 @@ pub struct Settlement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
-    /// Its slots' root is being committed, before anything else of it is done.
-    Committing,
     Aggregating,
     Settling,
     Done,
@@ -321,6 +322,7 @@ pub async fn start(
         store,
         statuses.clone(),
     );
+    let wake = admission.wake.clone();
     let mut blocks = rpc.blocks();
     tokio::spawn(async move {
         let mut engine = engine;
@@ -331,10 +333,27 @@ pub async fn start(
                     json!({"error":error.to_string()}),
                 );
             }
-            // The next block, or a block's time without one.
-            let block = std::time::Duration::from_secs(engine::BLOCK_SECONDS);
-            if let Ok(Err(_)) = tokio::time::timeout(block, blocks.changed()).await {
-                tokio::time::sleep(block).await;
+            // The next block, or a block's time without one. A `newRoot` slot admitted meanwhile
+            // has its root committed at once: the next note could make it uncommittable.
+            let until =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(engine::BLOCK_SECONDS);
+            loop {
+                tokio::select! {
+                    changed = tokio::time::timeout_at(until, blocks.changed()) => {
+                        if let Ok(Err(_)) = changed {
+                            tokio::time::sleep_until(until).await;
+                        }
+                        break;
+                    }
+                    _ = wake.notified() => {
+                        if let Err(error) = engine.commit_roots().await {
+                            crate::runtime::direct::log(
+                                "batch root commits wait",
+                                json!({"error":error.to_string()}),
+                            );
+                        }
+                    }
+                }
             }
         }
     });
