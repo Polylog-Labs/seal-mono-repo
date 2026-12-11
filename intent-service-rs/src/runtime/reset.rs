@@ -1899,6 +1899,7 @@ mod tests {
                  INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
                    VALUES(repeat('17',32),1,'p','e','settled','{}','','',1);
                  INSERT INTO seal_batch.locks VALUES('k',repeat('17',32));
+                 INSERT INTO seal_batch.gas VALUES(1,'local',1,'100');
                  INSERT INTO seal_batch.batches VALUES('b',1,'p','e',false,'{}',1);
                  INSERT INTO seal_deposit_addresses.sponsored(chain_id,adapter,owner,nonce,id,submission,fee,state,deadline,next_check_at,created_at)
                    VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('13',20),'hex'),'1',decode(repeat('14',32),'hex'),'{}','1','queued',1,1,1);
