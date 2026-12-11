@@ -9,7 +9,7 @@ import {
   getAddress,
   parseEther,
 } from "ethers";
-import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json";
+import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
 import {
   closeReceipt,
   confirmAndFinish,
