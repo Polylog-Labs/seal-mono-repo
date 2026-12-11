@@ -8,15 +8,16 @@ The UI uses the hash-based SealPool's planning budgets from `config/gas-estimate
 
 | Receipt                                               |       Gas | Calldata (bytes) |
 | ----------------------------------------------------- | --------: | ---------------: |
-| Deposit ETH, idle position                            |   121,240 |              164 |
-| Commit a root (the relayer's keeper)                  | 1,028,501 |                4 |
-| Relayed claim: one note, fee note                     | 4,401,727 |           81,412 |
-| Relayed payment: two notes, fee note                  | 4,538,702 |           80,836 |
-| Relayed withdrawal: two notes, public fee             | 4,506,234 |           81,028 |
-| Consolidation of eight notes                          | 4,578,918 |           86,244 |
-| Relayed consolidation: its fee transact and the merge | 9,026,516 |          166,792 |
+| Deposit ETH, idle position                            |   120,868 |              164 |
+| Commit the root over new notes                        | 1,028,479 |                4 |
+| Relayed claim, one note and a fee note                | 4,421,045 |           82,180 |
+| Relayed payment, two notes and a fee note             | 4,558,173 |           81,796 |
+| Relayed withdrawal, two notes and a public fee        | 4,491,603 |           80,452 |
+| Consolidation of eight notes                          | 4,569,784 |           87,556 |
+| Relayed consolidation, fee transaction and merge      | 9,009,116 |          167,624 |
+| Three-member batch, four transactions                 | 15,873,705 |          200,496 |
 
-Measured at fork block 26,600,245. Gas depends on the EVM rules in force, so measurements under different rules are not interchangeable.
+Measured at fork block 26,605,792. Gas depends on the EVM rules in force, so measurements under different rules are not interchangeable.
 
 ### Why a private action costs about 4.4 million gas
 
@@ -35,9 +36,25 @@ The root proof costs more to check than one user proof, so a batch pays off only
 | Quoted cohort of 4, default four-transaction route | 17,072,293 |      4,268,073 | Geth, Osaka |
 | Quoted cohort of 16 ETH withdrawals                | 20,473,047 |      1,279,565 | Geth, Osaka |
 
-For comparison, one relayed direct withdrawal costs 4,506,234 gas, so four direct withdrawals cost about 18.0 million. A cohort of 16 costs each member about 28% of a direct withdrawal, and a cohort of 2 costs each member more than going alone. Under the Amsterdam rules that Sepolia runs, gas is priced differently: four members cost 22,253,151 gas against 20,790,880 for four direct withdrawals, and the cohort pays off from five. Every transaction in these routes stays under Ethereum's 16,777,216-gas transaction cap. A 16-member cohort is too large to verify in one transaction, so the verifier checks its Merkle paths in separate transactions first and then settles. Making the root proof is an operator's job: aggregating eight proofs took 36 to 49 seconds on an Apple M4 Pro with 24 GB, with a peak process footprint of about 22 GB, or 6.8 GB when the prover writes finished layers to temporary files and uses the mimalloc allocator.
+For comparison, one relayed direct withdrawal costs 4,491,603 gas, so four direct withdrawals cost about 18.0 million. A cohort of 16 costs each member about 28% of a direct withdrawal, and a cohort of 2 costs each member more than going alone. Under the Amsterdam rules that Sepolia runs, gas is priced differently: four members cost 22,253,151 gas against 20,790,880 for four direct withdrawals, and the cohort pays off from five. Every transaction in these routes stays under Ethereum's 16,777,216-gas transaction cap. A 16-member cohort is too large to verify in one transaction, so the verifier checks its Merkle paths in separate transactions first and then settles. Making the root proof is an operator's job: aggregating eight proofs took 36 to 49 seconds on an Apple M4 Pro with 24 GB, with a peak process footprint of about 22 GB, or 6.8 GB when the prover writes finished layers to temporary files and uses the mimalloc allocator.
 
 The reference relayer submits one proof per transaction on the direct route. On its batch route it queues transfers and withdrawals and settles up to sixteen in one aggregated proof once their fees pay for it ([Intent service](../../intent-service-rs/README.md#batch-route)). A proof made for a batch uses a different hash inside the proof, so the wallet chooses the route before it proves. The split verification route has not had an independent cryptographic audit.
+
+### Mixed withdrawals through the relayer
+
+At Ethereum block 26,609,704, 28 fresh wallets each withdrew half of a deposit on an Anvil fork. All three batches used the profitable Rust relayer and the pinned browser prover. Each batch redeemed two Aave positions. The pool held zero idle units of each ERC-20 being redeemed. The other positions were idle ETH and WETH, plus WBTC and wstETH at the larger tiers. [Fork receipts](evidence/ethereum-mixed-batches-fork.json)
+
+| Withdrawals | Aave assets | Four settlement transactions | Root commitment | Gas per wallet including root | Combined gas allowance |
+| ----------: | ----------- | ---------------------------: | --------------: | ----------------------------: | ---------------------: |
+|           4 | ETH, USDC   |                   16,544,569 |       1,024,207 |                     4,392,194 |             20,591,080 |
+|           8 | USDT, USDC  |                   17,379,985 |       1,026,343 |                     2,300,791 |             22,507,912 |
+|          16 | USDT, USDC  |                   19,172,071 |       1,024,207 |                     1,262,268 |             25,941,584 |
+
+The gas allowance is the sum of the wallets’ quotes. The root commitment was mined separately before queuing. The largest signed transaction was 80,889 bytes, below 128 KiB. The four transactions authenticated the input and FRI paths, certified the proof and settled the payouts. The test checks the actual recipient balance changes, fee events, remaining shares and both nullifiers per withdrawal.
+
+To repeat the run, set `ETHEREUM_MAINNET_RPC` to an archive endpoint and run `just test-mixed-batches --block 26609704`. Add `--tier 4` for a smaller run. The report is written to `.local/ethereum-mixed-batches/receipts.json`. Fresh wallets and proofs change the exact receipts. All transactions stay on chain 31337. The local base fee is held low to isolate gas usage from the price of joining a batch.
+
+Allow time for retries. On the two-core rehearsal host the first 4- and 8-wallet proof attempts exceeded the 900-second aggregation timeout. The relayer requeued the slots. The successful 8- and 16-wallet runs used a native CPU build of the aggregation CLI. Operators still need to time the release binary under their expected load and measure public inclusion separately.
 
 ## Ethereum launch cost scenarios
 
@@ -68,7 +85,7 @@ A batch divides its cost among the members that actually settle. At the middle p
 | Withdrawal       |  5,500,000 |         98,304 |
 | Consolidation    | 11,000,000 |        196,608 |
 
-The deposit and withdrawal budgets also allow for an Aave position, which was not measured. Swaps have no budget while the market is disabled.
+The direct deposit and withdrawal budgets include an allowance for Aave. A sponsored deposit also pays for the permit and adapter transfers. The direct deposit budget does not cover that route. Swaps are quoted separately.
 
 The relayer prices its quotes from the measurements themselves (see [Intent Service](RELAYER.md#what-the-service-relays)).
 

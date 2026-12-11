@@ -244,6 +244,11 @@ test-sepolia-fork *args: build-sdk build-contracts
 test-relayer-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/relayer-seal-fork.ts "$@"
 
+# Measure mixed withdrawals through the profitable batch route. Requires an Ethereum archive RPC.
+[group('fork')]
+test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
+    {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
+
 # Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
 [group('fork')]
 test-statement-fork *args: build-sdk build-contracts
