@@ -2,7 +2,7 @@
 //!
 //! `scripts/release/manifest.ts` writes the manifest as an envelope, `{manifest, digest,
 //! signatures}`: `digest` is the SHA-256 of the manifest's canonical JSON (sorted keys, no
-//! whitespace), and each signer signs `seal-release-manifest-v1:<digest>`. A release is accepted
+//! whitespace), and each signer signs `seal-release-manifest-v2:<digest>`. A release is accepted
 //! when at least `threshold` of the signers in a policy file signed it and no listed signer's
 //! signature is invalid; signatures from anyone outside the policy are ignored.
 //!
@@ -35,7 +35,7 @@ pub(super) const MANIFEST: &str = "SEAL_RELEASE_MANIFEST";
 const POLICY_FILE: &str = "release-signers.json";
 const MANIFEST_FILE: &str = "release-manifest.json";
 const FORMAT: &str = "seal-release-manifest";
-const SIGNING_DOMAIN: &str = "seal-release-manifest-v1";
+const SIGNING_DOMAIN: &str = "seal-release-manifest-v2";
 /// Release files are a few hundred kilobytes; this bounds one before it is parsed.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -238,7 +238,7 @@ pub(super) fn verify(signed: &SignedRelease, policy: &Policy, cid: &str) -> Resu
     let keys = policy.keys()?;
     let manifest = &signed.manifest;
     ensure!(
-        manifest["format"] == FORMAT && manifest["version"] == 1,
+        manifest["format"] == FORMAT && manifest["version"] == 2,
         "Not a SEAL release manifest"
     );
     ensure!(
@@ -383,6 +383,16 @@ mod tests {
         let v = vectors();
         let release = signed(&v, &[]);
         assert_eq!(digest(&release.manifest).unwrap(), release.digest);
+        let prover = &release.manifest["prover"];
+        let key = include_bytes!(
+            "../../../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key"
+        );
+        assert_eq!(
+            prover["batchRootKey"]["sha256"],
+            hex::encode(Sha256::digest(key))
+        );
+        let release_pin = include_bytes!("../../../../releases/prover/seal-wasm/manifest.json");
+        assert_eq!(prover["sha256"], hex::encode(Sha256::digest(release_pin)));
         assert_eq!(v["message"], signing_message(&release.digest));
         assert_eq!(
             canonical_json(&json!({"b": [1, {"d": null, "c": true}], "a": "é\n", "B": 2})).unwrap(),

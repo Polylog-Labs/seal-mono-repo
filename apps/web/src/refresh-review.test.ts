@@ -9,7 +9,7 @@ it("leads with the withdrawal, and says the note and its fee in USDC, not raw sh
   const copy = refreshCopy({
     what: "withdrawal",
     action: "1,000 USDC",
-    note: positionSharesText(idleUsdc, 1_993_941604n, undefined),
+    note: positionSharesText(idleUsdc, 1_993_941604n, undefined, "nearest"),
     fee: positionSharesText(idleUsdc, 367895n, undefined, "up"),
     notes: 1,
     seenBy: "maker",
@@ -20,11 +20,11 @@ it("leads with the withdrawal, and says the note and its fee in USDC, not raw sh
     "To withdraw 1,000 USDC, first refresh the note it comes from.",
   );
   expect(copy.note).toBe(
-    "A maker saw your 1,993.941604 USDC note in a private quote that didn’t settle. One private step gives it a new identity: still yours, same amount, minus a 0.367895 USDC fee. Next: review your withdrawal of 1,000 USDC.",
+    "A maker saw your 1,993.942 USDC note in a private quote that didn’t settle. One private step gives it a new identity: still yours, same amount, minus a 0.368 USDC fee. Next: review your withdrawal of 1,000 USDC.",
   );
   expect(copy.terms).toEqual([
-    { label: "Note", value: "1,993.941604 USDC" },
-    { label: "Relay fee", value: "0.367895 USDC" },
+    { label: "Note", value: "1,993.942 USDC" },
+    { label: "Relay fee", value: "0.368 USDC" },
     { label: "Next", value: "Review your withdrawal" },
   ]);
   expect(JSON.stringify(copy)).not.toContain("shares");

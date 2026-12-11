@@ -30,13 +30,23 @@ import { layerPoolRpc } from "./fixtures/seal-pool";
 const gasUnits = (6_250_000n * 3000n) / 1_000_000n;
 const quotedUnits = 9_990_000n;
 const netUnits = ((quotedUnits - gasUnits) * 10_000n) / 10_005n;
-const expectedSwap = formatUnits(netUnits, 6);
-const solverGas = formatUnits(gasUnits, 6);
-const protocolFee = formatUnits(quotedUnits - gasUnits - netUnits, 6);
-const leastSwap = formatUnits(
-  (((quotedUnits * 9_990n) / 10_000n - gasUnits) * 10_000n) / 10_005n,
-  6,
-);
+const leastUnits =
+  (((quotedUnits * 9_990n) / 10_000n - gasUnits) * 10_000n) / 10_005n;
+/** USDT units as the app shows a dollar stablecoin: three places, rounded as the row means. */
+const shown = (units: bigint, rounding: "down" | "up" | "nearest") => {
+  const rest = units % 1000n;
+  const up =
+    rest > 0n &&
+    (rounding === "up" || (rounding === "nearest" && rest >= 500n));
+  return formatUnits(units / 1000n + (up ? 1n : 0n), 3).replace(/\.0$/, "");
+};
+// What lands to the nearest, fees up, the minimum down; the exact fee in its tooltip.
+const expectedSwap = shown(netUnits, "nearest");
+const solverGas = shown(gasUnits, "up");
+const protocolFeeUnits = quotedUnits - gasUnits - netUnits;
+const protocolFee = shown(protocolFeeUnits, "up");
+const exactProtocolFee = formatUnits(protocolFeeUnits, 6);
+const leastSwap = shown(leastUnits, "down");
 const coder = AbiCoder.defaultAbiCoder();
 const selector = (signature: string) => id(signature).slice(0, 10);
 const VIEWPORTS = [
@@ -223,7 +233,7 @@ for (const [name, viewport] of VIEWPORTS) {
       .locator(".swap-detail", { hasText: "Protocol fee" })
       .locator("dd")
       .getAttribute("title");
-    expect(feeTitle).toContain(`${protocolFee} USDT, charged in USDT. `);
+    expect(feeTitle).toContain(`${exactProtocolFee} USDT, charged in USDT. `);
     await shot(page, `swap-review-${name}`);
   });
 

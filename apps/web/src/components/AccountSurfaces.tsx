@@ -23,7 +23,12 @@ import { PaymentSoundSetting } from "./PaymentSoundSetting";
 import { AutoCollectSetting } from "./AutoCollectSetting";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
+import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
+
+/** A row's token, when its logo is known: deposits, transfers and payments show it. */
+const rowToken = (asset?: string) =>
+  asset && asset in tokenIcons ? (asset as TokenSymbol) : undefined;
 
 /**
  * The overview's side card: one message at a time, chosen by
@@ -454,6 +459,22 @@ export function ActivityRows({
                   <ArrowLeftRight size={10} strokeWidth={2.6} />
                 </span>
               </span>
+            ) : rowToken(row.asset) ? (
+              // The token's logo, with the action's arrow where a swap has its mark.
+              <span className="activity-icon is-token" aria-hidden="true">
+                <TokenBadge symbol={rowToken(row.asset)!} />
+                <span
+                  className={`activity-swap-mark activity-kind-mark${row.incoming ? " positive" : row.private ? " private" : ""}`}
+                >
+                  {row.incoming ? (
+                    <ArrowDownLeft size={10} strokeWidth={2.6} />
+                  ) : row.private ? (
+                    <Lock size={9} strokeWidth={2.6} />
+                  ) : (
+                    <ArrowUpRight size={10} strokeWidth={2.6} />
+                  )}
+                </span>
+              </span>
             ) : (
               <span
                 className={`activity-icon${row.incoming ? " positive" : row.private ? " private" : ""}`}
@@ -493,7 +514,11 @@ export function ActivityRows({
                 className={`activity-amount${row.incoming ? " positive-text" : ""}${row.concealed ? " is-concealed" : ""}`}
               >
                 {row.amount && <strong>{say(row.amount)}</strong>}
-                {row.asset && <span>{say(row.asset)}</span>}
+                {/* The token again only where the amount doesn't already say it. */}
+                {row.asset &&
+                  !(row.amount ?? "").trim().endsWith(` ${row.asset}`) && (
+                    <span>{say(row.asset)}</span>
+                  )}
               </span>
             )}
             {statuses && (

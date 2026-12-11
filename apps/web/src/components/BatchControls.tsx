@@ -55,7 +55,12 @@ export function feeDisplay(quote: RelayQuote, snapshot: Snapshot): string {
       quote.operation === "withdraw"
         ? BigInt(quote.fee)
         : savedShareDisplayValue(state, BigInt(quote.fee));
-    return `${quote.operation === "withdraw" ? "" : "≈ "}${formatTokenAmount(amount, state.token.decimals, "up")} ${state.token.symbol}`;
+    return `${quote.operation === "withdraw" ? "" : "≈ "}${formatTokenAmount(
+      amount,
+      state.token.decimals,
+      state.token.symbol,
+      "up",
+    )} ${state.token.symbol}`;
   } catch {
     return en("Fee exceeds the pool’s available shares");
   }
@@ -546,6 +551,7 @@ export function BatchControls({
                         amount: formatTokenAmount(
                           BigInt(options.quote.networkCost.usdcAmount),
                           6,
+                          "USDC",
                           "up",
                         ),
                       })}

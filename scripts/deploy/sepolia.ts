@@ -28,6 +28,7 @@ import {
   type SealJournalEntry,
   deploySealPool,
   sealListings,
+  registerTestPositions,
 } from "../lib/seal-deployment.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -406,11 +407,20 @@ try {
         ),
       );
     }
-    const { config, journal: contracts } = await deploySealPool(
+    const {
+      pool,
+      config,
+      journal: contracts,
+    } = await deploySealPool(
       rpc,
       signer,
       root,
-      { listings, aavePool, weth },
+      { poolManager: wallet.address, aavePool, weth },
+      (name, kind, tx) => submit(journal, name, kind, tx),
+    );
+    config.positions = await registerTestPositions(
+      pool,
+      listings,
       (name, kind, tx) => submit(journal, name, kind, tx),
     );
     contracts.unshift(...mocks);

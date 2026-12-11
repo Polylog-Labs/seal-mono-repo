@@ -1,14 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { Provider } from "ethers";
-import type { PositionWallet } from "@seal-pool/sdk/stark";
+import { toBeHex, type Provider } from "ethers";
+import {
+  InsufficientSharesError,
+  type PositionWallet,
+} from "@seal-pool/sdk/stark";
+import { errorText } from "./errors";
 import { SealAccountWallet } from "./seal-account";
+import { FundsTooLowError } from "./seal-errors";
 
 const USDC = "0x" + "11".padStart(64, "0");
 // Equal-amount deposits to one deposit address: one commitment at three leaves.
 const CM = "0x" + "ab".padStart(64, "0");
 const nf = (index: number) => "0x" + index.toString(16).padStart(64, "0");
 
-function account(spent: number[], inFlightNullifiers: string[] = []) {
+function account(
+  spent: number[],
+  inFlightNullifiers: string[] = [],
+  provider = {} as Provider,
+) {
   const held = [0, 1, 2].map((index) => ({
     file: { sk: [1n] },
     position: USDC,
@@ -38,17 +47,37 @@ function account(spent: number[], inFlightNullifiers: string[] = []) {
     : [];
   const view = { time: 1, logs: [] };
   const sdk = {
-    state: { pool: "0xpool", intents: [], legs: [], inFlight, sent: [] },
+    state: {
+      pool: "0x" + "22".repeat(20),
+      intents: [],
+      legs: [],
+      inFlight,
+      sent: [],
+    },
     options: { chainId: 11155111n, positions: [{ id: USDC }] },
     sync: async () => view,
     notes: () => held,
     spendable: () =>
       held.filter((n) => !n.spent && !inFlightNullifiers.includes(n.nf)),
+    // A batched payment of 25 over one 30-share note: its change is 5.
+    inFlightFunds: () =>
+      inFlightNullifiers.length
+        ? [
+            {
+              id: "0x01",
+              operation: "transfer",
+              position: USDC,
+              spends: 30n,
+              change: 5n,
+              batch: true,
+            },
+          ]
+        : [],
+    transfer: async () => {
+      throw new InsufficientSharesError(60n, 70n, USDC);
+    },
   };
-  return new SealAccountWallet(
-    sdk as unknown as PositionWallet,
-    {} as Provider,
-  );
+  return new SealAccountWallet(sdk as unknown as PositionWallet, provider);
 }
 
 describe("notes with one commitment at several leaves", () => {
@@ -60,12 +89,56 @@ describe("notes with one commitment at several leaves", () => {
     expect(wallet.collectable).toHaveLength(2);
   });
 
-  it("reserves only the copy an action in flight spends", async () => {
+  it("leaves out only the copy an action in flight spends: it is on its way out", async () => {
     const wallet = account([], [nf(2)]);
     await wallet.sync();
-    expect(wallet.heldShares(USDC)).toBe(30n);
-    expect(wallet.shares(USDC)).toBe(90n);
+    expect(wallet.heldShares(USDC)).toBe(0n);
+    expect(wallet.shares(USDC)).toBe(60n);
     expect(wallet.collectable).toHaveLength(2);
+    expect(wallet.inFlightFunds).toMatchObject([
+      { position: USDC, spends: 30n, change: 5n, batch: true },
+    ]);
+  });
+});
+
+describe("an action that needs more than is free now", () => {
+  // An idle position: its totals are its share count, one share per unit.
+  const provider = {
+    getBlockNumber: async () => 1,
+    call: async () => toBeHex(1_000n, 32),
+  } as unknown as Provider;
+
+  it("says so in the token, with what the batched payment holds, never in shares", async () => {
+    const wallet = account([], [nf(2)], provider);
+    Object.assign(wallet.options.positions[0], { symbol: "USDC", decimals: 0 });
+    await wallet.sync();
+    const failure = await wallet
+      .transfer(undefined, USDC, 70n, "0xrecipient")
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(FundsTooLowError);
+    expect(errorText(failure)).toBe(
+      "30 USDC is held by a payment waiting in a batch. " +
+        "Its change, 5 USDC, returns when the batch settles. " +
+        "You can spend up to 60 USDC now.",
+    );
+  });
+
+  it("without actions in flight, what it needs and what is free", async () => {
+    const wallet = account([], [], provider);
+    Object.assign(wallet.options.positions[0], { symbol: "USDC", decimals: 0 });
+    await wallet.sync();
+    const failure = await wallet
+      .transfer(undefined, USDC, 70n, "0xrecipient")
+      .catch((error: unknown) => error);
+    expect(errorText(failure)).toBe(
+      "This needs 70 USDC; you can spend up to 90 USDC now.",
+    );
+  });
+
+  it("an SDK count of shares is never shown as it is", () => {
+    expect(errorText(new InsufficientSharesError(698n, 3000n))).toBe(
+      "Your private balance in this position is too low for this amount.",
+    );
   });
 });
 

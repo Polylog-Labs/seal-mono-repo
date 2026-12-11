@@ -125,7 +125,7 @@ export function useSealOwners({
       const position = positions.find((p) => BigInt(p.id) === n.note.asset);
       const amount =
         position &&
-        `${formatSwapAmount(n.note.value, position.decimals + (position.mode === "aave" ? 6 : 0))} ${position.symbol}`;
+        `${formatSwapAmount(n.note.value, position.decimals + (position.mode === "aave" ? 6 : 0), position.symbol, "nearest")} ${position.symbol}`;
       if (position && amount && n.kind !== 2)
         direct.push({ key, symbol: position.symbol as TokenSymbol, amount });
       if (known.has(key)) continue;

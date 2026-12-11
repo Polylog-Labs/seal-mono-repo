@@ -27,6 +27,8 @@ import {
   batchTerm,
   quoteBook,
   readBatchSlots,
+  SEVERAL_HINT,
+  slotHold,
   savingPercent,
   sendNowReview,
   sentNowResult,
@@ -52,7 +54,8 @@ import "../../src/position-app.css";
  * The wallet is a stand-in that keeps its in-flight records in localStorage, as an account keeps
  * them, so a reload follows them again; it follows a slot as the SDK's wallet does
  * (`followBatch`: settled marks it mined, any other end releases it), and sends one now on a
- * fresh direct quote. Synthetic data for browser tests; never imported by the app.
+ * fresh direct quote. `window.fixtureChain` stands in for the sync's reading of the chain.
+ * Synthetic data for browser tests; never imported by the app.
  */
 const RELAYER = "https://intent.sealpool.app";
 const config = {
@@ -145,6 +148,34 @@ const wallet: BatchWaitWallet & {
   },
 };
 
+/**
+ * What the account's sync reads from the chain (`reconcileInFlightRecords`), as the test says it:
+ * a slot's outputs found in the pool (`mined`), or its deadline passed with its notes unspent
+ * (`expired`). The relayer is not asked.
+ */
+(
+  window as unknown as {
+    fixtureChain: (id: string, state: "mined" | "expired") => void;
+  }
+).fixtureChain = (id, state) => {
+  update(id, { state, updatedAt: Date.now() });
+  changed();
+};
+
+/**
+ * What the withdrawal's slot holds while it waits, as the app's review says it (`slotHold`): the
+ * account's one 100 USDC note, whole, until its batch settles; nothing else stays free.
+ */
+const held = (deadline: bigint) =>
+  slotHold({
+    spend: "withdrawal",
+    whole: 100_000000n,
+    change: 100_000000n - AMOUNT,
+    free: 0n,
+    until: until(Number(deadline)),
+    text: usd,
+  });
+
 type Review = ActionReviewDetails & { execute: () => Promise<void> };
 
 function Fixture() {
@@ -220,7 +251,18 @@ function Fixture() {
             terms: [
               { label: t("Relay fee"), value: usd(fee), emphasis: true },
               batchTerm(window),
+              ...held(slot.relay.deadline).terms,
             ],
+            // As the app's batched review says it (`batchOffer`); the Send to several hint the
+            // app gives a single payment's review rides along, so the page shows where it sits.
+            note: (
+              <>
+                {say(held(slot.relay.deadline).note)} {say(SEVERAL_HINT)}{" "}
+                <button type="button" className="text-button">
+                  {t("Send to several")}
+                </button>
+              </>
+            ),
           },
         };
       }),

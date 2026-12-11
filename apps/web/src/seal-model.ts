@@ -9,7 +9,7 @@ import {
   type PoolPosition,
   type PositionWallet,
 } from "@seal-pool/sdk/stark";
-import { formatUnits, parseUnits } from "ethers";
+import { parseUnits } from "ethers";
 import { en } from "../../shared/i18n/core";
 
 export interface PositionBalance {
@@ -138,14 +138,6 @@ export function conversionTarget(
 /** "ETH · Idle", for code; the screens translate it with `positionName`. */
 export const positionLabel = (p: PoolPosition) =>
   `${p.symbol} · ${p.mode === "aave" ? "Aave" : "Idle"}`;
-
-export function formatAmount(value: bigint, decimals: number) {
-  const text = formatUnits(value, decimals);
-  const [whole, fraction = ""] = text.split(".");
-  const kept = fraction.slice(0, 6).replace(/0+$/, "");
-  const grouped = BigInt(whole).toLocaleString("en-US");
-  return kept ? `${grouped}.${kept}` : grouped;
-}
 
 /** An amount typed in the token's units, or an English error. */
 export function parseAmount(text: string, decimals: number): bigint {

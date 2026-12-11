@@ -181,6 +181,7 @@ export function RecoveryFileSteps({
                   if (!live.current.locked) throw failure;
                   setUnrecorded(savedAt);
                 }
+                setStep(1);
               })
             }
           >

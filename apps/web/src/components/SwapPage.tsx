@@ -296,7 +296,12 @@ export function SwapPage({
         assetsOut: quote.assetsOut.toString(),
         at: Date.now(),
         outputValue: units(quote.assetsOut, destinationDecimals),
-        output: formatSwapAmount(quote.assetsOut, destinationDecimals),
+        output: formatSwapAmount(
+          quote.assetsOut,
+          destinationDecimals,
+          destination,
+          "nearest",
+        ),
         simulated: quote.simulated,
       });
     } catch (error) {
@@ -337,7 +342,12 @@ export function SwapPage({
         assetsOut: pickedOffer.assetsOut.toString(),
         at: Date.now(),
         outputValue: units(pickedOffer.assetsOut, destinationDecimals),
-        output: formatSwapAmount(pickedOffer.assetsOut, destinationDecimals),
+        output: formatSwapAmount(
+          pickedOffer.assetsOut,
+          destinationDecimals,
+          destination,
+          "nearest",
+        ),
         simulated: true,
         error: undefined,
       }
@@ -593,7 +603,12 @@ export function SwapPage({
                       {index === 0 ? ` · ${t("Best")}` : ""}
                     </strong>
                     <small>
-                      {formatSwapAmount(offer.assetsOut, destinationDecimals)}{" "}
+                      {formatSwapAmount(
+                        offer.assetsOut,
+                        destinationDecimals,
+                        destination,
+                        "nearest",
+                      )}{" "}
                       {destination} ·{" "}
                       {t("{bps}% over the market swap", {
                         bps: (offer.maker.improvementBps / 100).toFixed(2),

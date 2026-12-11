@@ -120,7 +120,7 @@ describe("what a trade puts in the balance, after every fee", () => {
       );
     });
 
-    it("shows what is received rounded down and fees rounded up, every digit in the tooltip", () => {
+    it("shows what is received to the nearest and fees rounded up, every digit in the tooltip", () => {
       const odd = {
         ...offer,
         buyAssets: 24_999_999_999_999_999n,
@@ -133,7 +133,7 @@ describe("what a trade puts in the balance, after every fee", () => {
       expect(terms[1].title).toMatch(
         /^0\.000000000000000001 WETH, charged in WETH/,
       );
-      expect(terms[2].value).toBe("0.024999 WETH");
+      expect(terms[2].value).toBe("0.025 WETH");
       expect(terms[2].title).toMatch(/^0\.024999999999999998 WETH\. /);
     });
   });
@@ -161,7 +161,7 @@ describe("what a trade puts in the balance, after every fee", () => {
         "Market quote 99.9 DAI",
         "Solver gas −0.25 DAI",
         "Expected 99.65 DAI",
-        "You receive at least 99.4005 DAI",
+        "You receive at least 99.4 DAI",
       ]);
     });
 
@@ -189,10 +189,10 @@ describe("what a trade puts in the balance, after every fee", () => {
       expect(terms).toEqual([
         "Market quote 99.9 DAI",
         "Solver gas −0.25 DAI",
-        `Protocol fee −${formatSwapAmount(quote - gas - opening, 18, "up")} DAI`,
+        `Protocol fee −${formatSwapAmount(quote - gas - opening, 18, "DAI", "up")} DAI`,
         "Relayer fee None",
-        `Expected ${formatSwapAmount(opening, 18)} DAI`,
-        "You receive at least 99.4005 DAI",
+        `Expected ${formatSwapAmount(opening, 18, "DAI", "nearest")} DAI`,
+        "You receive at least 99.4 DAI",
       ]);
     });
 
@@ -215,7 +215,7 @@ describe("what a trade puts in the balance, after every fee", () => {
       const manual = marketReceive({ minimum, feeBps: 0, buy: DAI });
       expect(manual.start).toBe(minimum);
       expect(rows(receiveTerms(manual, DAI))).toEqual([
-        "You receive at least 99.4005 DAI",
+        "You receive at least 99.4 DAI",
       ]);
     });
 
@@ -267,7 +267,7 @@ describe("what a trade puts in the balance, after every fee", () => {
     expect(rows(terms)).toEqual([
       "Market quote 999.37 USDT",
       "Solver gas −0.12 USDT",
-      "Relayer fee 0.278123 USDC · on top of your sale",
+      "Relayer fee 0.279 USDC · on top of your sale",
       "Expected 999.25 USDT",
       "You receive at least 998 USDT",
     ]);
@@ -338,11 +338,12 @@ describe("the received amount, before and after the trade", () => {
     [buyId]: DAI,
   };
   const p = (id: string) => ({ ...tokens[id.toLowerCase()], mode: "idle" });
-  // As PositionApp's Activity format: assets at six places, shares at an idle position's rate.
+  // As PositionApp's Activity format: assets as every amount shows, shares at an idle position's rate.
   const format: DetailFormat = {
-    shares: (id, shares) => positionSharesText(p(id), shares, undefined),
-    assets: (id, units) =>
-      `${formatSwapAmount(units, p(id).decimals)} ${p(id).symbol}`,
+    shares: (id, shares, rounding) =>
+      positionSharesText(p(id), shares, undefined, rounding),
+    assets: (id, units, rounding) =>
+      `${formatSwapAmount(units, p(id).decimals, p(id).symbol, rounding)} ${p(id).symbol}`,
     token: (id) => tokens[id.toLowerCase()],
     shareUnits: (_, shares) => shares / 10n ** 6n,
     position: (id) => p(id).symbol,
@@ -415,13 +416,16 @@ describe("the received amount, before and after the trade", () => {
       expect(BigInt(args.credit)).toBeGreaterThanOrEqual(receive.net);
       expect(BigInt(args.credit)).toBeLessThanOrEqual(receive.expected!);
       expect(swap.bought.text).toBe(
-        `${formatSwapAmount(BigInt(args.credit), 18)} DAI`,
+        `${formatSwapAmount(BigInt(args.credit), 18, "DAI", "nearest")} DAI`,
       );
       // At the opening, exactly the expected amount; once the auction ends, exactly the minimum.
       if (at <= terms.auctionStart)
         expect(swap.bought.text).toBe(reviewed(shown, "Expected"));
-      if (at >= terms.auctionEnd)
-        expect(swap.bought.text).toBe(reviewed(shown, "You receive at least"));
+      // The minimum shows rounded down, what was received to the nearest: never below it.
+      if (at >= terms.auctionEnd) {
+        expect(reviewed(shown, "You receive at least")).toBe("99.4 DAI");
+        expect(swap.bought.text).toBe("99.401 DAI");
+      }
     }
   });
 
@@ -440,7 +444,7 @@ describe("the received amount, before and after the trade", () => {
       buy: DAI,
     });
     const exactly = reviewed(receiveTerms(receive, DAI), "You receive exactly");
-    expect(exactly).toBe("99.690812 DAI");
+    expect(exactly).toBe("99.691 DAI");
     // The leg the maker paid: the note of `buyShares`.
     const leg: OwnLeg = {
       role: "taker",
@@ -458,7 +462,7 @@ describe("the received amount, before and after the trade", () => {
       swapRoute: "rfq",
       token: "USDC",
       detail: "100 USDC",
-      received: `${formatSwapAmount(receive.net, 18)} DAI`,
+      received: `${formatSwapAmount(receive.net, 18, "DAI", "nearest")} DAI`,
       timestamp: format.now,
       txHash: `0x${"dd".repeat(32)}`,
     } as unknown as Activity;

@@ -146,6 +146,49 @@ describe("batched actions in Activity", () => {
     expect(shown.match(/Dismiss/g)).toHaveLength(1);
   });
 
+  it("follow the chain over the relayer: expired once its deadline passed, whatever it last said", () => {
+    const expired = (id: string) => record(id, { state: "expired" });
+    const [queued, lost, checking, skipped] = batchWaitRows(
+      [
+        expired(`0x${"01".repeat(32)}`),
+        expired(`0x${"02".repeat(32)}`),
+        expired(`0x${"03".repeat(32)}`),
+        expired(`0x${"04".repeat(32)}`),
+      ],
+      {},
+      {
+        // Read before the relayer stopped answering, or lost the slot.
+        [`0x${"01".repeat(32)}`]: { wait: "queued" },
+        [`0x${"02".repeat(32)}`]: { wait: "unknown" },
+        [`0x${"03".repeat(32)}`]: { wait: "checking" },
+        // The relayer's own account of how it ended stays.
+        [`0x${"04".repeat(32)}`]: {
+          wait: "skipped",
+          reason: "nullifier spent",
+        },
+      },
+      () => "3:12 PM",
+    );
+    for (const row of [queued, lost, checking]) {
+      expect(row.wait).toBe("expired");
+      expect(row.view.text).toEqual([
+        "No batch formed before its time ran out.",
+        "Nothing was charged, and its funds are free again.",
+      ]);
+      expect(row.view.sendNow).toBe(false);
+      expect(row.view.dismiss).toBe(true);
+    }
+    expect(skipped.wait).toBe("skipped");
+    // Settled once its outputs are in the pool, though the relayer last said it was queued.
+    const [settled] = batchWaitRows(
+      [record(`0x${"05".repeat(32)}`, { state: "mined" })],
+      {},
+      { [`0x${"05".repeat(32)}`]: { wait: "queued" } },
+      () => "3:12 PM",
+    );
+    expect(settled.wait).toBe("settled");
+  });
+
   it("hides amounts with balances, and shows nothing when nothing waits", () => {
     expect(text(waits([record(`0x${"01".repeat(32)}`)], {}, true))).toContain(
       "Withdrawal •••• Waiting for a batch",

@@ -59,7 +59,7 @@ alerts on a non-zero exit can run it:
 ```
 
 The GitHub `External probe` workflow runs on demand from the Actions tab. Repository variables
-set its targets and limits, and it checks the release manifest when that file is in the checkout.
+set its targets and limits. A chain-1 probe requires the release manifest in the checkout. The staging probe checks it when available.
 
 Before mainnet activation, the on-call operator configures a recurring probe on a host independent
 of GitHub, the wallet and the relayer. Use the five-minute cadence above and record the active

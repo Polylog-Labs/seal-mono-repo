@@ -243,8 +243,10 @@ export function DepositAddressProgress({
     state === "received" && status?.state !== "received"
       ? observed
       : status?.amount;
-  const formatAmount = (value: bigint, rounding?: "up") =>
-    `${tokenAmount(value, position.decimals, rounding)} ${tokenName(position)}`;
+  const formatAmount = (
+    value: bigint,
+    rounding: "up" | "nearest" = "nearest",
+  ) => `${tokenAmount(value, position, rounding)} ${tokenName(position)}`;
   const received =
     amount !== undefined && amount > 0n
       ? t("Received {amount}.", { amount: formatAmount(amount) })
@@ -1066,7 +1068,7 @@ export function DepositFromExchange({
                   <Rich
                     text="{amount} {token} at <code>{address}</code>"
                     values={{
-                      amount: tokenAmount(state.amount, position.decimals),
+                      amount: tokenAmount(state.amount, position, "nearest"),
                       token,
                       address: state.address.address,
                     }}

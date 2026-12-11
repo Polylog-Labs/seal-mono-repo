@@ -144,7 +144,7 @@ for (const network of ["ethereum", "base"]) {
     await expect(details).toContainText(/Maximum slippage\s*0\.73%/);
     await expect(details).toContainText("0.25%");
     if (network === "ethereum")
-      await expect(review).toContainText("99.011922 USDT");
+      await expect(review).toContainText("99.011 USDT");
     // The review docks beside the ticket, which stays live.
     await expect(amount).toBeEditable();
     await page.screenshot({ path: info.outputPath(`slippage-${network}.png`) });
@@ -188,7 +188,7 @@ for (const network of ["ethereum", "base"]) {
     await finishPendingQuote(page, swap.reviewPending);
     await expect(confirm).toBeEnabled();
     if (network === "ethereum")
-      await expect(review).toContainText("98.513222 USDT");
+      await expect(review).toContainText("98.513 USDT");
     // An invalid slippage cannot be reviewed.
     await swap.openSettings();
     await slippage.fill("100");
@@ -216,7 +216,7 @@ test("sandbox automatically labels its fallback estimate when the RPC is unavail
   await serveSwapQuotes(page, true);
   const swap = await openSwapTicket(page, "/sandbox");
   await swap.amount.fill("100");
-  await expect(swap.output).toHaveText("99.49005");
+  await expect(swap.output).toHaveText("99.49");
   await swap.reviewButton.click();
   await expect(swap.review).toContainText("Demo estimate · Example prices");
   await expect(swap.review).toContainText("Example price impact");
@@ -247,8 +247,8 @@ test("sandbox falls back eight seconds after its automatic request and re-quotes
   await expect(swap.finding).toBeDisabled();
   await page.clock.runFor(1);
   await expect(swap.confirm).toBeEnabled();
-  await expect(swap.output).toHaveText("99.49005");
-  await expect(swap.review).toContainText("98.763772 USDT");
+  await expect(swap.output).toHaveText("99.49");
+  await expect(swap.review).toContainText("98.763 USDT");
   await expect(swap.review).toContainText(
     "Live quote unavailable. Using example prices",
   );

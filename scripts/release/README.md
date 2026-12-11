@@ -34,17 +34,16 @@ from qualification, with their existing package and format versions.
 | `commit`         | The source commit, and whether the build had uncommitted sources                                                               |
 | `toolchain`      | The pinned Node (`config/node-version`) and Rust (`RELAYER_RUST_VERSION` in the Makefile), and the Node used                   |
 | `site`           | SHA-256 of every site file, the digest of `SHA256SUMS` (as `make site` writes it) and the CID                                  |
-| `deployments`    | Each deployment catalog or configuration in the site: its SHA-256 and the chain, pool and proof manifests each deployment pins |
-| `proofManifests` | SHA-256 of every `proof-manifest.json` the site serves                                                                         |
+| `deployments`    | Each deployment catalog or configuration in the site: its SHA-256 and the chain, pool and contract runtime hashes |
+| `prover` | The pinned browser prover manifest and SHA-256 of the worker, WASM editions and supporting JavaScript                                                                         |
 | `binaries`       | Name, target triple, size and SHA-256 of each CLI and relayer binary                                                           |
 
 Creating a manifest fails when the site contradicts itself: when `SHA256SUMS` or `release.json`
-beside a `make site` output does not match its files, or when a deployment pins a proof manifest
-that the site does not serve at that deployment's bundle path.
+beside a `make site` output does not match its files, or when deployed contracts disagree with the reviewed receipts and relayer pins, or when a browser prover file differs from its release pin.
 
 The file is an envelope: `{ manifest, digest, signatures }`. `digest` is the SHA-256 of the
 manifest's canonical JSON (sorted keys, no whitespace). Each signer signs the message
-`seal-release-manifest-v1:<digest>`, so signatures never change the manifest and can be collected
+`seal-release-manifest-v2:<digest>`, so signatures never change the manifest and can be collected
 in any order.
 
 ## Commands
@@ -64,7 +63,7 @@ node --experimental-strip-types scripts/release/manifest.ts create --site .local
 node --experimental-strip-types scripts/release/manifest.ts digest --manifest .local/release/release-manifest.json
 
 # Add a signature made elsewhere, such as on a hardware wallet:
-#   cast wallet sign --ledger "seal-release-manifest-v1:<digest>"
+#   cast wallet sign --ledger "seal-release-manifest-v2:<digest>"
 node --experimental-strip-types scripts/release/manifest.ts attach --manifest .local/release/release-manifest.json \
   --signer alice --scheme eip191 --signature 0x…
 

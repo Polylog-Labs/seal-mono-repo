@@ -55,7 +55,7 @@ export function tokenPickerList<T extends string>(
         token,
         hidden
           ? "••••"
-          : `${formatTokenNumber(available(token))} ${symbol(token)}`,
+          : `${formatTokenNumber(available(token), symbol(token), "down")} ${symbol(token)}`,
       ]),
     ) as Partial<Record<T, string>>,
     restFrom: owned.length,
