@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { MixedBatch } from "../integration/ethereum-mixed-batches.ts";
 import { pages, unpublished } from "../../../docs/pages.ts";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -224,4 +225,85 @@ test("the UI's gas budgets cover the hash-based pool's measured receipts", () =>
     ["--experimental-strip-types", "scripts/lib/action-gas.ts", "--check"],
     { cwd: root, stdio: "pipe" },
   );
+});
+
+test("mixed withdrawal receipts reconcile with the pinned prover and the relayer's gas allowance", () => {
+  const json = (file: string) =>
+    JSON.parse(readFileSync(resolve(root, file), "utf8"));
+  const report = json(
+    "docs/operations/evidence/ethereum-mixed-batches-fork.json",
+  );
+  assert.equal(report.chainId, 31337);
+  assert.equal(report.fork.chainId, 1);
+  assert.match(report.fork.blockHash, /^0x[0-9a-f]{64}$/);
+  assert.equal(
+    report.sourceDigest,
+    json("config/measured-gas.json").sources.digest,
+  );
+  const recipients = new Set<string>();
+  const nullifiers = new Set<string>();
+  const transactions = new Set<string>();
+  const tiers: number[] = [];
+  const checkHash = (hash: string) => {
+    assert.match(hash, /^0x[0-9a-f]{64}$/);
+    assert.ok(!transactions.has(hash));
+    transactions.add(hash);
+  };
+  for (const batch of report.batches as MixedBatch[]) {
+    tiers.push(batch.tier);
+    checkHash(batch.rootCommit.hash);
+    assert.match(batch.digest, /^0x[0-9a-f]{64}$/);
+    assert.deepEqual(
+      batch.transactions.map((tx) => tx.method),
+      [
+        "authenticateCompact(inputs)",
+        "authenticateCompact(fri)",
+        "certify",
+        "settle",
+      ],
+    );
+    let used = 0;
+    for (const tx of batch.transactions) {
+      assert.ok(tx.gas > 0 && tx.gas <= 16_777_216);
+      assert.ok(tx.signedBytes > tx.calldataBytes && tx.calldataBytes > 0);
+      checkHash(tx.hash);
+      assert.match(tx.blockHash, /^0x[0-9a-f]{64}$/);
+      assert.ok(tx.block > report.fork.blockNumber);
+      assert.ok(tx.signedBytes <= 128 * 1024);
+      used += tx.gas;
+    }
+    assert.equal(batch.gas, used);
+    assert.equal(batch.actions.length, batch.tier);
+    let reserved = 0;
+    const reserves: string[] = [];
+    for (const action of batch.actions) {
+      if (action.mode === "aave") reserves.push(action.symbol);
+      else assert.equal(action.mode, "idle");
+      checkHash(action.deposit);
+      assert.equal(
+        BigInt(action.received) + BigInt(action.fee),
+        BigInt(action.assets),
+      );
+      assert.ok(BigInt(action.received) > 0n && BigInt(action.fee) > 0n);
+      assert.ok(!recipients.has(action.recipient));
+      recipients.add(action.recipient);
+      assert.equal(action.nullifiers.length, 2);
+      for (const nf of action.nullifiers) {
+        assert.match(nf, /^0x[0-9a-f]{64}$/);
+        assert.ok(!nullifiers.has(nf));
+        nullifiers.add(nf);
+      }
+      assert.ok(Number.isSafeInteger(action.quotedGas) && action.quotedGas > 0);
+      reserved += action.quotedGas;
+    }
+    assert.deepEqual(
+      reserves.sort(),
+      batch.tier === 4 ? ["ETH", "USDC"] : ["USDC", "USDT"],
+    );
+    assert.equal(batch.quotedGas, reserved);
+    assert.ok(
+      batch.rootCommit.gas > 0 && used + batch.rootCommit.gas <= reserved,
+    );
+  }
+  assert.deepEqual(tiers, [4, 8, 16]);
 });
