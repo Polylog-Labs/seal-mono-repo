@@ -1,3 +1,4 @@
+import { markBackupRestorePending } from "../../account-auto-backup";
 import { useState } from "react";
 import { Check, KeyRound } from "lucide-react";
 import {
@@ -51,6 +52,7 @@ interface Found {
   id: string;
   backups: { text: string; storedAt: number }[];
   backupNote?: string;
+  retry: boolean;
 }
 
 /**
@@ -107,9 +109,8 @@ export function RestoreAccountFlow({
   const [error, setError] = useState("");
   const [restored, setRestored] = useState<{
     merged: boolean;
-    /** Copies this version couldn't read, left out. */
     skipped: number;
-    copies: number;
+    reasons: string[];
   }>();
   async function act(label: string, action: () => Promise<void>) {
     if (working) return;
@@ -144,20 +145,25 @@ export function RestoreAccountFlow({
                 setWorking(en("Looking for your encrypted backup…"));
                 let backups: Found["backups"] = [];
                 let backupNote: string | undefined;
+                let retry = false;
                 try {
                   const relayers = await backupRelayers(config);
                   const keys = await deriveBackupKeys(root.backupSecret);
-                  backups = await fetchAllBackups(keys, relayers);
-                  if (!backups.length)
+                  const result = await fetchAllBackups(keys, relayers);
+                  backups = result.copies;
+                  retry = result.unavailable.length > 0;
+                  if (!retry && !backups.length)
                     backupNote = en(
-                      "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.",
+                      "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.",
                     );
                 } catch {
-                  backupNote = en(
-                    "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.",
-                  );
+                  retry = true;
                 }
-                setFound({ phrase, id, backups, backupNote });
+                if (retry)
+                  backupNote = en(
+                    "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
+                  );
+                setFound({ phrase, id, backups, backupNote, retry });
                 setTyped("");
                 setStep(1);
               },
@@ -248,17 +254,20 @@ export function RestoreAccountFlow({
                   name: nextAccountName(await listAccountRecords()),
                 },
               );
+              if (found.retry) await markBackupRestorePending(result.session);
               found.phrase = "";
               const newest = Math.max(
                 0,
-                ...found.backups.map((b) => b.storedAt),
+                ...found.backups.flatMap((b, i) =>
+                  result.skippedCopies.has(i) ? [] : [b.storedAt],
+                ),
               );
               if (newest) recordBackup(result.session, newest, "relayer");
               recordPasswordCheck(result.session.address);
               setRestored({
                 merged: result.merged,
                 skipped: result.skipped,
-                copies: files.length + (extra ? 1 : 0),
+                reasons: [...new Set(result.skippedCopies.values())],
               });
               await onRestored(result.session, result.vaultKey, result.device);
               // A weak new password is allowed; SEAL keeps offering to change it.
@@ -326,9 +335,10 @@ export function RestoreAccountFlow({
             <p className="field-note">
               {plural(
                 restored.skipped,
-                "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can.",
-                "# saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.",
-              )}
+                "Skipped one unreadable backup copy.",
+                "Skipped # unreadable backup copies.",
+              )}{" "}
+              {restored.reasons.map((reason) => say(reason)).join(" ")}
             </p>
           )}
           <p>

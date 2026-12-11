@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "コピーを保存しました。別のリレイヤーのバックアップ用ストレージがいっぱいです。",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "リレイヤーのバックアップ用ストレージがいっぱいです。再試行を待つ間に、フォルダーまたはファイルにコピーを保存してください。",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": "この明細書は{0}のものです。アドレスはどのチェーンでも同じで、オラクルはEthereumメインネットにのみあるため、そこで確認しています。",
   "# asset || # assets": {
     "other": "資産 #種類"
@@ -2056,7 +2058,7 @@
   "No approved swap path is available.": "利用できる承認済みのスワップ経路がありません。",
   "No assets deposited yet": "入金された資産はまだありません",
   "No assets deposited yet.": "入金された資産はまだありません。",
-  "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.": "バックアップのコピーは見つかりませんでした。資金はチェーンから戻ります。ほかの人があなたに送った支払いには、その支払いファイルが必要になることがあります。",
+  "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "バックアップが見つかりません。別のリレイヤーを使用した場合は、設定で追加してから再度復元してください。他の人から受け取った支払いには支払いファイルが必要な場合があります。",
   "No backup from this device yet.": "この端末からのバックアップはまだありません。",
   "No batch formed before its time ran out.": "時間切れまでにバッチがまとまりませんでした。",
   "No camera found. Paste the recipient’s address instead.": "カメラが見つかりません。代わりに受取人のアドレスを貼り付けてください。",
@@ -2249,9 +2251,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "プライベートなステップ1回でそれぞれ新しいIDになります。引き続きあなたのもので、額は手数料{fee}を引いた同じ額です。",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "プライベートなステップ1回でそれぞれ新しいIDになります。引き続きあなたのもので、額は同じです。ネットワーク手数料はウォレットがETHで支払います。",
   "One proof": "証明1回",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "other": "保存済みのコピー#件はSEALの以前のバージョンのもので、使われませんでした。リカバリーフレーズとチェーンから戻せるものは戻ります。"
-  },
   "One withdrawal": "1件の出金",
   "Onion address": "onionアドレス",
   "Only 1 other is waiting.": "ほかに待っているのは1件だけです。",
@@ -3177,6 +3176,9 @@
   "Since your last deposit": "最後の入金以降",
   "Size ({asset})": "数量（{asset}）",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "数量は有効数字2桁に切り捨てられるため、正確な金額は共有されません。",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "other": "読み取れないバックアップを#件スキップしました。"
+  },
   "Sold": "売却額",
   "Sold from your Aave earning balance": "Aaveの運用残高から売却",
   "Solver": "ソルバー",
@@ -3592,7 +3594,7 @@
   "The relayer's fee is above your limit": "リレイヤーの手数料が上限を超えています",
   "The relayer's fee quote expires before the trade's deadline": "リレイヤーの手数料の見積もりが、取引の期限より前に切れます",
   "The relayer's quote expires at a time this app didn't ask for. Try again for another relayer.": "リレイヤーの見積もりの有効期限が、このアプリが求めたものと異なります。もう一度試して、別のリレイヤーを使ってください。",
-  "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.": "リレイヤーに接続できませんでした。資金はチェーンから戻ります。バックアップを統合するには、後でもう一度復元してください。",
+  "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.": "一部のバックアップ用リレイヤーを確認できませんでした。アカウントのロック解除中に SEAL が再試行し、復元したコピーを統合します。",
   "The relayer’s order book wasn’t reachable while it was open.": "注文が有効な間、リレイヤーのオーダーブックに接続できませんでした。",
   "The report can show private payments you sent or received. By design, it keeps the other party’s name and address private.": "レポートには、あなたが送ったまたは受け取ったプライベートな支払いを含められます。設計上、相手の名前とアドレスは非公開のままです。",
   "The report contains no spending keys. Recipients cannot use it to spend your assets.": "レポートに支払い鍵は含まれません。受け取った人がこれを使って資産を支払いに使うことはできません。",

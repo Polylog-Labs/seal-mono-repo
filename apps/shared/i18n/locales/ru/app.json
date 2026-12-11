@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Копия сохранена. Хранилище резервных копий другого ретранслятора заполнено.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "Хранилище резервных копий ретранслятора заполнено. Сохраните копию в папку или файл, пока выполняются повторные попытки.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Эта выписка в сети {0}: адреса одинаковы во всех сетях, а оракул есть только в мейннете Ethereum, поэтому они проверяются там.",
   "# asset || # assets": {
     "one": "# актив",
@@ -2213,7 +2215,7 @@
   "No approved swap path is available.": "Нет доступного одобренного пути свопа.",
   "No assets deposited yet": "Активы ещё не внесены",
   "No assets deposited yet.": "Активы ещё не внесены.",
-  "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.": "Резервная копия не найдена. Ваши средства вернутся из блокчейна; для платежей, которые вам отправили другие, могут понадобиться их файлы платежей.",
+  "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "Резервные копии не найдены. Если вы использовали другой ретранслятор, добавьте его в настройках и повторите восстановление. Для входящих платежей могут понадобиться их файлы.",
   "No backup from this device yet.": "С этого устройства резервных копий ещё не было.",
   "No batch formed before its time ran out.": "Батч не собрался, пока не вышло время.",
   "No camera found. Paste the recipient’s address instead.": "Камера не найдена. Вставьте адрес получателя вручную.",
@@ -2409,12 +2411,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Один приватный шаг даёт им новую идентичность: они по-прежнему ваши, сумма та же, минус комиссия {fee}.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Один приватный шаг даёт им новую идентичность: они по-прежнему ваши, сумма та же. Комиссию сети платит ваш кошелёк в ETH.",
   "One proof": "Один пруф",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "# сохранённая копия была создана более ранней версией SEAL и не использована. Слова и блокчейн вернут всё, что можно.",
-    "few": "# сохранённые копии были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно.",
-    "many": "# сохранённых копий были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно.",
-    "other": "# сохранённой копии были созданы более ранней версией SEAL и не использованы. Слова и блокчейн вернут всё, что можно."
-  },
   "One withdrawal": "Один вывод",
   "Onion address": "Onion-адрес",
   "Only 1 other is waiting.": "Ждёт только ещё 1 действие.",
@@ -3373,6 +3369,12 @@
   "Since your last deposit": "С вашего последнего депозита",
   "Size ({asset})": "Размер ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Размеры округляются вниз до двух значащих цифр, поэтому точная сумма не раскрывается.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Пропущена # нечитаемая резервная копия.",
+    "few": "Пропущены # нечитаемые резервные копии.",
+    "many": "Пропущено # нечитаемых резервных копий.",
+    "other": "Пропущено # нечитаемых резервных копий."
+  },
   "Sold": "Продано",
   "Sold from your Aave earning balance": "Продано с вашего доходного баланса в Aave",
   "Solver": "Солвер",
@@ -3791,7 +3793,7 @@
   "The relayer's fee is above your limit": "Комиссия релейера выше вашего предела",
   "The relayer's fee quote expires before the trade's deadline": "Котировка комиссии релейера истекает раньше крайнего срока сделки",
   "The relayer's quote expires at a time this app didn't ask for. Try again for another relayer.": "Котировка релейера истекает не в то время, которое запросило приложение. Попробуйте снова с другим релейером.",
-  "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.": "Не удалось связаться с релейерами. Ваши средства вернутся из блокчейна; повторите восстановление позже, чтобы добавить резервную копию.",
+  "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.": "Не удалось проверить некоторые ретрансляторы резервных копий. Пока аккаунт разблокирован, SEAL повторит попытку и объединит восстановленные копии.",
   "The relayer’s order book wasn’t reachable while it was open.": "Пока он был открыт, книга ордеров релейера была недоступна.",
   "The report can show private payments you sent or received. By design, it keeps the other party’s name and address private.": "Отчёт может показывать приватные платежи, которые вы отправили или получили. По устройству он сохраняет имя и адрес другой стороны приватными.",
   "The report contains no spending keys. Recipients cannot use it to spend your assets.": "В отчёте нет ключей трат. Получатели не могут с его помощью потратить ваши активы.",

@@ -1,10 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
   backupFolder,
-  folderFileName,
   folderPermission,
   forgetBackupFolder,
-  previousFileName,
   rememberBackupFolder,
   writeFolderBackup,
   type BackupFolderHandle,
@@ -57,32 +55,34 @@ function folder(permission: PermissionState = "granted") {
   return handle;
 }
 
-it("rewrites the account file and keeps exactly one previous copy", async () => {
+it("preserves generations from both devices, including older restored history", async () => {
   const handle = folder();
-  await writeFolderBackup(handle, id, "first");
-  expect(handle.files.get(folderFileName(id))).toBe("first");
-  expect(handle.files.has(previousFileName(id))).toBe(false);
-  await writeFolderBackup(handle, id, "second");
-  await writeFolderBackup(handle, id, "third");
-  expect(handle.files.get(folderFileName(id))).toBe("third");
-  expect(handle.files.get(previousFileName(id))).toBe("second");
-  expect(handle.files.size).toBe(2);
-  // Saving the same contents again doesn't lose the previous copy.
-  await writeFolderBackup(handle, id, "third");
-  expect(handle.files.get(previousFileName(id))).toBe("second");
-  expect(folderFileName(id)).toBe("seal-account-abcdef.json");
+  const time = Date.UTC(2026, 0, 3);
+  handle.files.set("seal-account-abcdef.json", "legacy");
+  await writeFolderBackup(handle, id, "desktop", time, "newer");
+  await writeFolderBackup(handle, id, "phone", time, "different");
+  await writeFolderBackup(handle, id, "desktop", time - 86400000, "older");
+  await writeFolderBackup(handle, id, "desktop", time, "newer");
+  expect([...handle.files.values()].sort()).toEqual([
+    "different",
+    "legacy",
+    "newer",
+    "older",
+  ]);
+  expect(
+    [...handle.files.keys()].some((name) => name.includes("phone-2026-01-03")),
+  ).toBe(true);
 });
 
-it("a failed write leaves the last good file in place", async () => {
+it("a failed write leaves earlier generations intact", async () => {
   const handle = folder();
-  await writeFolderBackup(handle, id, "good");
+  await writeFolderBackup(handle, id, "desktop", 10, "good");
   handle.failNextWrite();
-  await expect(writeFolderBackup(handle, id, "new")).rejects.toThrow(
-    "disk full",
-  );
-  expect(handle.files.get(folderFileName(id))).toBe("good");
+  await expect(
+    writeFolderBackup(handle, id, "desktop", 11, "new"),
+  ).rejects.toThrow("disk full");
+  expect([...handle.files.values()]).toEqual(["good"]);
 });
-
 it("asks again for permission only when asked to, from a click", async () => {
   const handle = folder("prompt");
   expect(await folderPermission(handle)).toBe("prompt");

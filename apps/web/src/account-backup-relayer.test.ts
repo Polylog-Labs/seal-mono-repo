@@ -307,7 +307,11 @@ describe("relayer backup", () => {
     const lost = stored.at(-3)!;
     a.slots.delete(await keys.slot(lost));
     b.slots.delete(await keys.slot(lost));
-    const restored = await fetchAllBackups(keys, [a.url, b.url], request);
+    const { copies: restored } = await fetchAllBackups(
+      keys,
+      [a.url, b.url],
+      request,
+    );
     const expected = stored.filter((i) => i !== lost).reverse();
     expect([...new Set(restored.map((r) => r.version))]).toEqual(expected);
     // Every copy found, both of a slot the devices raced for, and each device's newest.
@@ -332,6 +336,31 @@ describe("relayer backup", () => {
       request,
     });
     expect(result.index).toBe(stored.at(-1)! + 1);
+  }, 120_000);
+
+  it("restores the lost phone's copy after 100 laptop uploads", async () => {
+    const keys = await deriveBackupKeys(prf(51));
+    const relayer = new FakeRelayer("https://archive.example");
+    const request = network(relayer);
+    const laptop = memory();
+    const note = JSON.stringify({ received: "phone payment" });
+    await uploadBackup(keys, note, [relayer.url], { store: memory(), request });
+    for (let index = 0; index < 100; index++)
+      await uploadBackup(keys, file(index), [relayer.url], {
+        store: laptop,
+        request,
+      });
+    const { copies: restored } = await fetchAllBackups(
+      keys,
+      [relayer.url],
+      request,
+    );
+    expect(restored.map((copy) => copy.text)).toEqual([
+      file(99),
+      file(98),
+      file(97),
+      note,
+    ]);
   }, 120_000);
 
   it("finds the end of thousands of copies in a few dozen reads, past small holes", async () => {
@@ -372,11 +401,15 @@ describe("relayer backup", () => {
           store,
           request: network(b),
         });
-      const only = await fetchAllBackups(keys, [b.url], network(b));
+      const { copies: only } = await fetchAllBackups(keys, [b.url], network(b));
       expect(only.map((r) => JSON.parse(r.text).n)[0]).toBe(before + 5);
       expect(only).toHaveLength(RETAINED);
       // With both there, copies on either side of the skip are merged.
-      const both = await fetchAllBackups(keys, [a.url, b.url], network(a, b));
+      const { copies: both } = await fetchAllBackups(
+        keys,
+        [a.url, b.url],
+        network(a, b),
+      );
       expect(both.map((r) => JSON.parse(r.text).n)[0]).toBe(before + 5);
       // A device that remembers nothing continues after the newest run.
       const fresh = await uploadBackup(keys, file(99), [b.url], {
@@ -403,7 +436,7 @@ describe("relayer backup", () => {
       const read = new Set<number>();
       const found = await findEnds(async (i) => (read.add(i), held(i)));
       expect(found).toEqual(ends);
-      // A restore then reads at most RUN slots backwards from each end.
+      // Discovery is logarithmic; recovery then walks the authenticated history.
       expect(read.size).toBeLessThan(90);
     }
   });
@@ -472,7 +505,7 @@ describe("relayer backup", () => {
     expect(
       (await uploadBackup(keys, file(3), [a.url], { store, request })).index,
     ).toBe(4);
-  });
+  }, 30_000);
 
   it("refuses a slot filled by someone else's key, and steps past one another device filled", async () => {
     const keys = await deriveBackupKeys(prf(4));
@@ -519,6 +552,81 @@ describe("relayer backup", () => {
     expect(late.log?.pending?.index).toBe(2);
   });
 
+  it("distinguishes full backup storage from a network outage", async () => {
+    const keys = await deriveBackupKeys(prf(76));
+    const a = new FakeRelayer("https://a.example");
+    const b = new FakeRelayer("https://b.example");
+    const send = network(a, b);
+    const request: typeof fetch = (url, init) =>
+      init?.method === "POST" && String(url).startsWith(a.url)
+        ? Promise.resolve(new Response(null, { status: 507 }))
+        : send(url, init);
+    await expect(
+      uploadBackup(keys, file(1), [a.url], { store: memory(), request }),
+    ).rejects.toThrow("backup storage is full");
+    expect(
+      await uploadBackup(keys, file(2), [a.url, b.url], {
+        store: memory(),
+        request,
+      }),
+    ).toMatchObject({ stored: [b.url], missed: [a.url], full: [a.url] });
+  });
+
+  it("restores the first new copy written after a relayer database is lost", async () => {
+    const keys = await deriveBackupKeys(prf(52));
+    const relayer = new FakeRelayer("https://a.example");
+    const store = memory();
+    const local = new Set<string>();
+    const send = network(relayer);
+    const request: typeof fetch = (url, init) => {
+      if (new URL(String(url)).search === "?local") local.add(String(url));
+      return send(url, init);
+    };
+    for (let n = 0; n < 9; n++)
+      await uploadBackup(keys, file(n), [relayer.url], { store, request });
+    relayer.slots.clear();
+    const result = await uploadBackup(keys, file(9), [relayer.url], {
+      store,
+      request,
+    });
+    expect(
+      local.has(`${relayer.url}/archive/backup/${await keys.slot(8)}?local`),
+    ).toBe(true);
+    expect(result.index).toBe(16);
+    const { copies: restored } = await fetchAllBackups(
+      keys,
+      [relayer.url],
+      request,
+    );
+    expect(restored.map((copy) => copy.text)).toEqual([file(9)]);
+  }, 60_000);
+
+  it("keeps the last generations on an archive that can read and erase but cannot accept a replacement", async () => {
+    const keys = await deriveBackupKeys(prf(53));
+    const a = new FakeRelayer("https://a.example");
+    const b = new FakeRelayer("https://b.example");
+    const store = memory();
+    const send = network(a, b);
+    let full = false;
+    const request: typeof fetch = (url, init) =>
+      full &&
+      String(url).startsWith(b.url) &&
+      init?.method === "POST" &&
+      !String(url).endsWith("/erase")
+        ? Promise.resolve(new Response(null, { status: 507 }))
+        : send(url, init);
+    for (let n = 0; n < 7; n++) {
+      full = n >= RETAINED;
+      await uploadBackup(keys, file(n), [a.url, b.url], { store, request });
+    }
+    const { copies: retained } = await fetchAllBackups(keys, [b.url], request);
+    expect(retained.map((copy) => copy.text)).toEqual([
+      file(2),
+      file(1),
+      file(0),
+    ]);
+  }, 60_000);
+
   it("proves an erase only with the words' token", async () => {
     const keys = await deriveBackupKeys(prf(6));
     const a = new FakeRelayer("https://a.example");
@@ -549,15 +657,25 @@ describe("relayer backup", () => {
     expect(await readSlot(a.url, keys, 99, request)).toEqual({
       state: "missing",
     });
-  });
+  }, 30_000);
 
   it("returns nothing when no relayer has a copy, and says so when none answer", async () => {
     const keys = await deriveBackupKeys(prf(8));
     const a = new FakeRelayer("https://a.example");
-    expect(await fetchAllBackups(keys, [a.url], network(a))).toEqual([]);
+    expect(await fetchAllBackups(keys, [a.url], network(a))).toEqual({
+      copies: [],
+      unavailable: [],
+    });
     a.down = true;
-    await expect(fetchAllBackups(keys, [a.url], network(a))).rejects.toThrow(
-      /didn’t answer/,
-    );
+    const b = new FakeRelayer("https://b.example");
+    const send = network(a, b);
+    const request: typeof fetch = (url, init) =>
+      String(url).startsWith(a.url)
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : send(url, init);
+    expect(await fetchAllBackups(keys, [a.url, b.url], request)).toEqual({
+      copies: [],
+      unavailable: [a.url],
+    });
   });
 });

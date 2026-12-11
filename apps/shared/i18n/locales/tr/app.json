@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Bir kopya kaydedildi. Başka bir aktarıcının yedekleme alanı dolu.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "Aktarıcının yedekleme alanı dolu. Yeniden denenirken bir kopyayı klasöre veya dosyaya kaydedin.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Bu beyan {0} ağında: adresler her zincirde aynıdır ve oracle yalnızca Ethereum ana ağındadır; bu yüzden orada kontrol edilirler.",
   "# asset || # assets": {
     "one": "# varlık",
@@ -2108,7 +2110,7 @@
   "No approved swap path is available.": "Onaylı takas yolu yok.",
   "No assets deposited yet": "Henüz varlık yatırılmadı",
   "No assets deposited yet.": "Henüz varlık yatırılmadı.",
-  "No backup copy was found. Your funds come back from the chain; payments others sent you may need their payment files.": "Yedek kopya bulunamadı. Fonlarınız zincirden geri gelir; başkalarının size gönderdiği ödemeler için ödeme dosyaları gerekebilir.",
+  "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "Yedek kopya bulunamadı. Başka bir aktarıcı kullandıysanız Ayarlar bölümünden ekleyip yeniden geri yükleyin. Size gönderilen ödemeler için ödeme dosyaları gerekebilir.",
   "No backup from this device yet.": "Bu cihazdan henüz yedek alınmadı.",
   "No batch formed before its time ran out.": "Süresi dolmadan bir toplu işlem oluşmadı.",
   "No camera found. Paste the recipient’s address instead.": "Kamera bulunamadı. Bunun yerine alıcının adresini yapıştırın.",
@@ -2302,10 +2304,6 @@
   "One private step gives them a new identity: still yours, same amount, minus a {fee} fee.": "Tek bir gizli adım onlara yeni bir kimlik verir: yine sizin, aynı tutar, eksi {fee} ücret.",
   "One private step gives them a new identity: still yours, same amount. Your wallet pays the network fee in ETH.": "Tek bir gizli adım onlara yeni bir kimlik verir: yine sizin, aynı tutar. Ağ ücretini cüzdanınız ETH olarak öder.",
   "One proof": "Tek kanıt",
-  "One saved copy came from an earlier version of SEAL and was left out. The words and the chain bring back what they can. || # saved copies came from an earlier version of SEAL and were left out. The words and the chain bring back what they can.": {
-    "one": "Kayıtlı bir kopya SEAL'in önceki bir sürümünden geliyordu ve dışarıda bırakıldı. Kelimeler ve zincir geri getirebildiğini getirir.",
-    "other": "# kayıtlı kopya SEAL'in önceki bir sürümünden geliyordu ve dışarıda bırakıldı. Kelimeler ve zincir geri getirebildiğini getirir."
-  },
   "One withdrawal": "Tek bir çekim",
   "Onion address": "Onion adresi",
   "Only 1 other is waiting.": "Yalnızca 1 işlem daha bekliyor.",
@@ -3242,6 +3240,10 @@
   "Since your last deposit": "Son yatırmanızdan beri",
   "Size ({asset})": "Büyüklük ({asset})",
   "Sizes are rounded down to two significant figures, so your exact amount isn’t shared.": "Büyüklükler iki anlamlı basamağa aşağı yuvarlanır; böylece tam tutarınız paylaşılmaz.",
+  "Skipped one unreadable backup copy. || Skipped # unreadable backup copies.": {
+    "one": "Okunamayan bir yedek kopya atlandı.",
+    "other": "Okunamayan # yedek kopya atlandı."
+  },
   "Sold": "Satıldı",
   "Sold from your Aave earning balance": "Aave getiri bakiyenizden satıldı",
   "Solver": "Solver",
@@ -3658,7 +3660,7 @@
   "The relayer's fee is above your limit": "Aktarıcının ücreti sınırınızın üzerinde",
   "The relayer's fee quote expires before the trade's deadline": "Aktarıcının ücret teklifinin süresi işlemin son tarihinden önce doluyor",
   "The relayer's quote expires at a time this app didn't ask for. Try again for another relayer.": "Aktarıcının teklifi, bu uygulamanın istemediği bir zamanda sona eriyor. Başka bir aktarıcı için tekrar deneyin.",
-  "The relayers couldn’t be reached. Your funds come back from the chain; restore again later to merge your backup.": "Aktarıcılara ulaşılamadı. Fonlarınız zincirden geri gelir; yedeğinizi birleştirmek için daha sonra yeniden geri yükleyin.",
+  "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.": "Bazı yedekleme aktarıcıları kontrol edilemedi. Hesabınızın kilidi açıkken SEAL yeniden deneyecek ve kurtarılan kopyaları birleştirecek.",
   "The relayer’s order book wasn’t reachable while it was open.": "Açık olduğu sırada aktarıcının emir defterine ulaşılamadı.",
   "The report can show private payments you sent or received. By design, it keeps the other party’s name and address private.": "Rapor, gönderdiğiniz veya aldığınız gizli ödemeleri gösterebilir. Tasarımı gereği karşı tarafın adını ve adresini gizli tutar.",
   "The report contains no spending keys. Recipients cannot use it to spend your assets.": "Rapor harcama anahtarı içermez. Alıcılar raporu varlıklarınızı harcamak için kullanamaz.",

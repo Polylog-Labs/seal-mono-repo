@@ -3,8 +3,8 @@
 # `vercel deploy --prebuilt --prod`. Vercel itself never builds on push (git.deploymentEnabled is
 # false in each site's vercel.json), so pushes cost no Vercel build minutes.
 #
-# The build uses the commit being pushed, checked out in a clean worktree kept in
-# .git/seal-deploy/tree, never this working tree. A failed build or deploy stops the push.
+# Release builds use a commit from the first-parent history of fetched origin/main in
+# .git/seal-deploy/tree. A failed build or deploy stops the push.
 #
 #   SEAL_SKIP_DEPLOY=1 git push   push without deploying (the sites keep their last deployment)
 #   SEAL_DEPLOY_DRY=1 git push    build, but neither deploy nor push
@@ -27,7 +27,9 @@ done
 
 say() { printf 'deploy: %s\n' "$*" >&2; }
 
-if [ "$(git hash-object "$0")" != "$(git rev-parse origin/main:scripts/git-hooks/pre-push)" ]; then
+trusted=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+target=$(git rev-parse --verify --end-of-options "$target^{commit}")
+if [ "$(git hash-object "$0")" != "$(git rev-parse "$trusted:scripts/git-hooks/pre-push")" ]; then
   say "the installed release hook differs from origin/main. Fetch main and install it with just hooks."
   exit 1
 fi
@@ -63,19 +65,18 @@ if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "$node_ma
   PATH="$node_bin:$PATH"
 fi
 
-# Select from the exact pushed commit, even when a different branch is checked out.
-planner="$state/affected.mts"
-has_planner=0
-if git cat-file -e "$target:scripts/ci/affected.ts" 2>/dev/null; then
-  git show "$target:scripts/ci/affected.ts" > "$planner"
-  has_planner=1
-fi
-# Each site has its own last successful deployment. Older targets without a planner build all sites.
+# Plan from the fetched release branch, including when the working tree is a feature branch.
+planner="$batch/affected.mts"
+git show "$trusted:scripts/ci/affected.ts" > "$planner"
+# A rollback with different planning rules rebuilds all sites that have moved since that commit.
+trusted_planner=$(git rev-parse "$trusted:scripts/ci/affected.ts")
+target_planner=$(git rev-parse --verify "$target:scripts/ci/affected.ts" 2>/dev/null || true)
 pending=""
 while read -r name id root site; do
   from=$(cat "$state/$name.sha" 2>/dev/null || true)
   git cat-file -e "$from^{commit}" 2>/dev/null || from=$base
-  if [ "$has_planner" = 1 ] && [ "$from" != "$zero" ] && git cat-file -e "$from^{commit}" 2>/dev/null; then
+  [ "$from" != "$target" ] || continue
+  if [ "$trusted_planner" = "$target_planner" ] && [ "$from" != "$zero" ] && git cat-file -e "$from^{commit}" 2>/dev/null; then
     decision=$(node --experimental-strip-types "$planner" --base "$from" --head "$target" --site "$site")
     case "$decision" in
       skip) continue ;;
@@ -91,6 +92,13 @@ EOF
 if [ -z "$pending" ]; then
   say "no site changed; nothing to deploy"
   exit 0
+fi
+
+# A merged topic's intermediate commits have never been release snapshots. Only first-parent
+# history includes the reviewed merge result and preserves previously released rollback targets.
+if ! git rev-list --first-parent "$trusted" | grep -Fxq "$target"; then
+  say "a site build requires a commit on the first-parent history of fetched origin/main. Merge the PR, fetch main, then run the installed hook for that commit."
+  exit 1
 fi
 
 say "building $(printf '%s' "$pending" | cut -d' ' -f1 | tr '\n' ' ')at $(git rev-parse --short "$target")"
