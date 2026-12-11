@@ -148,11 +148,18 @@ pub async fn quote(
     if let Err(screen) = config.screen_deposit(input.owner) {
         return screened(screen);
     }
-    let Ok(head) = api.rpc.head(config).await else {
+    let Ok(head) = api.rpc.background().head(config).await else {
         return unavailable();
     };
-    let Ok(priced) =
-        deposit::price(config, &api.rpc, &head, asset, config.deposit_gas, "config").await
+    let Ok(priced) = deposit::price(
+        config,
+        &api.rpc.background(),
+        &head,
+        asset,
+        config.deposit_gas,
+        "config",
+    )
+    .await
     else {
         return unavailable();
     };

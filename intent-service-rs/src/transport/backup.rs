@@ -4,7 +4,7 @@
 //!
 //! - `GET  /backup/info` — format, the one bucket size and the peers this relayer reads through.
 //! - `GET  /backup/{id}` — one slot: `stored` (data, signature, erase commitment) or `erased`
-//!   (the token that erased it). A slot this relayer lacks is asked of its peers and kept if it
+//!   (the token that erased it). A slot this relayer lacks is asked of its peers and returned if it
 //!   verifies; `?local` asks this relayer only, as peers do.
 //! - `POST /backup/{id}` — `{data, signature, erase}`, signed by the slot's own key; needs proof
 //!   of work (`x-seal-work`). Slots are written once; the same write again is a retry.
@@ -32,7 +32,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
 };
 
@@ -40,15 +40,23 @@ use std::{
 const COPIES_PER_DAY: u32 = 64;
 /// New copies a day for the Tor clients that share one identity, together.
 const SHARED_COPIES_PER_DAY: u32 = 512;
-/// Clients tracked a day. Past this, a client not seen today is refused.
+/// The most recently active copy quotas retained during the day.
 const MAX_COPY_CLIENTS: usize = 65_536;
 
 /// New copies stored today, per client, so no client fills the store. Kept in memory only, by the
 /// same keyed hash the other limits use.
-#[derive(Default)]
 pub struct CopyQuota {
     day: u64,
-    stored: HashMap<Vec<u8>, u32>,
+    stored: lru::LruCache<Vec<u8>, u32>,
+}
+
+impl Default for CopyQuota {
+    fn default() -> Self {
+        Self {
+            day: 0,
+            stored: lru::LruCache::new(NonZeroUsize::new(MAX_COPY_CLIENTS).unwrap()),
+        }
+    }
 }
 
 impl CopyQuota {
@@ -56,24 +64,34 @@ impl CopyQuota {
     fn take(&mut self, identity: &[u8], shared: bool, time: u64) -> bool {
         let day = time / 86_400;
         if self.day != day {
-            *self = Self {
-                day,
-                stored: HashMap::new(),
-            };
+            self.day = day;
+            self.stored.clear();
         }
         let limit = if shared {
             SHARED_COPIES_PER_DAY
         } else {
             COPIES_PER_DAY
         };
-        if !self.stored.contains_key(identity) && self.stored.len() >= MAX_COPY_CLIENTS {
-            return false;
-        }
-        let count = self.stored.entry(identity.to_vec()).or_insert(0);
+        let count = self.stored.get_or_insert_mut(identity.to_vec(), || 0);
         if *count >= limit {
             return false;
         }
         *count += 1;
+        true
+    }
+    fn reserve(&mut self, client: &Client, time: u64) -> bool {
+        if !self.take(&client.identity, client.onion, time) {
+            return false;
+        }
+        if client.prefixes.iter().any(|(key, factor)| {
+            self.stored.peek(key).copied().unwrap_or(0) >= COPIES_PER_DAY * factor
+        }) {
+            self.refund(&client.identity, time);
+            return false;
+        }
+        for (key, _) in &client.prefixes {
+            *self.stored.get_or_insert_mut(key.clone(), || 0) += 1;
+        }
         true
     }
     /// Gives back a copy that was not stored anew: a retry, or one the store refused.
@@ -171,7 +189,7 @@ async fn slot(
             match if local {
                 None
             } else {
-                read_through(&backups.store, &backups.peers, &id).await
+                read_through(&backups.peers, &id).await
             } {
                 Some(slot) => Json(slot.to_json(&id)).into_response(),
                 None => fail(StatusCode::NOT_FOUND, "No backup here"),
@@ -214,7 +232,7 @@ async fn write(
     };
     let time = now();
     let quota = || backups.quota.lock().expect("quota mutex");
-    if !quota().take(&client.identity, client.onion, time) {
+    if !quota().reserve(&client, time) {
         return fail(
             StatusCode::TOO_MANY_REQUESTS,
             "This client stored as many backups today as it may",
@@ -225,7 +243,11 @@ async fn write(
         .put(&write, Some((&stamp, expiry)), time)
         .await;
     if !matches!(result, Ok(Put::Stored)) {
-        quota().refund(&client.identity, time);
+        let mut quota = quota();
+        quota.refund(&client.identity, time);
+        for (key, _) in &client.prefixes {
+            quota.refund(key, time);
+        }
     }
     if result.is_ok() {
         // The store spent the work; it counts as load like any other admitted write.
@@ -306,7 +328,7 @@ mod tests {
         assert!(quota.take(&one, false, 100 + 86_400));
         // A refund from yesterday does not free today's quota.
         quota.refund(&one, 100);
-        assert_eq!(quota.stored[&one], 1);
+        assert_eq!(*quota.stored.peek(&one).unwrap(), 1);
     }
 
     #[test]

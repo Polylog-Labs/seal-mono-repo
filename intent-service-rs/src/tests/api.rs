@@ -343,17 +343,16 @@ async fn admission_work_admits_one_book_write_and_a_replay_is_refused_like_inval
     let challenge = json_body(challenge).await;
     let work = solve_work(&challenge, "/relay/intents", body.as_bytes());
     // Work for another path or body is no work at all.
-    for (path, other) in [("/relay/quote", body), ("/relay/intents", "{}")] {
+    for (path, other, expected) in [
+        ("/relay/quote", body, StatusCode::BAD_REQUEST),
+        ("/relay/intents", "{}", StatusCode::PRECONDITION_REQUIRED),
+    ] {
         let refused = app
             .clone()
             .oneshot(post(path, other, Some(&work)))
             .await
             .unwrap();
-        assert_eq!(
-            refused.status(),
-            StatusCode::PRECONDITION_REQUIRED,
-            "{path}"
-        );
+        assert_eq!(refused.status(), expected, "{path}");
     }
     let admitted = app
         .clone()
@@ -475,17 +474,9 @@ async fn the_quote_endpoint_refuses_unbounded_timeouts() {
         let body = format!(
             r#"{{"operation":"transfer","feePosition":"{fee_position}","timeoutSeconds":{seconds}}}"#
         );
-        let challenge = json_body(
-            app.clone()
-                .oneshot(request(&body, None, client))
-                .await
-                .unwrap(),
-        )
-        .await;
-        let work = solve_work(&challenge, "/relay/quote", body.as_bytes());
         let answer = app
             .clone()
-            .oneshot(request(&body, Some(&work), client))
+            .oneshot(request(&body, None, client))
             .await
             .unwrap();
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{seconds}");
@@ -540,7 +531,11 @@ async fn the_quote_endpoint_answers_every_batch_slot_at_once() {
             }
             request.body(Body::from(body.clone())).unwrap()
         };
-        let challenge = json_body(app.clone().oneshot(request(None)).await.unwrap()).await;
+        let first = app.clone().oneshot(request(None)).await.unwrap();
+        if first.status() != StatusCode::PRECONDITION_REQUIRED {
+            return (first.status(), json_body(first).await);
+        }
+        let challenge = json_body(first).await;
         let work = solve_work(&challenge, "/relay/quote", body.as_bytes());
         let answer = app.clone().oneshot(request(Some(&work))).await.unwrap();
         (answer.status(), json_body(answer).await)
