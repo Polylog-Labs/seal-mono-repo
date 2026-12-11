@@ -254,16 +254,24 @@ rows, consumes the input trees' siblings in triples, then consumes each FRI
 tree's siblings in order and requires the cursor to reach the end.
 
 From `arklib/`, run
-`lake env lean --run CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal`
-to replay four existing Rust proofs. The checker derives the Fiat–Shamir challenges from
+`lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal`
+to replay four direct Rust proofs and a 16-slot settlement proof. The checker
+derives the Fiat–Shamir challenges from
 public values, proof bytes and the runtime data contract's domain separators.
-It checks field rejection sampling, the 22-bit query grinding witness and all
-seventeen query draws against the saved transcript. It then reconstructs DEEP
+For direct proofs it checks field rejection sampling, the 22-bit query grinding
+witness and all seventeen query draws against the saved transcript. It then reconstructs DEEP
 evaluations, omitted FRI values and the final evaluation using the derived
 challenges. It hashes the resulting leaves using VCVio's Keccak and checks
 all six transact or seven consolidate roots. The build compares the generated
 sorting and Merkle procedures with their source template. A proof relating
 their EVM memory operations to the functional frontier is still required.
+
+For the settlement proof the replay checks the 24-bit grinding witness and
+keeps the 20 raw 32-bit transcript draws. It clears the saved query words in
+both path claims to all ones, reconstructs them from the low 24 bits of the
+draws and compares each entire claim head with its fixture. It runs the
+duplicate-row checks before checking both split paths and the inline path,
+including consumption of the sibling streams.
 
 `SealPool.ShareRows.scheduledConservation` proves that the input shares equal the
 output shares plus the public payout for transact (2 inputs, 3 outputs) and
@@ -377,7 +385,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   consecutive quintics from a fresh first digest and the same refill oracle.
   It adds at most 2^-136 for exhausting 32 words and (3c+3)/2^256 for refill
   inputs that repeat or hit a fixed prior cache of size at most c. The build
-  checks the sampler bodies and draw order against both generated root verifiers.
+  checks the sampler bodies and draw order against the generated 16-slot root verifier.
 * `SealStark.transactBatching` and `SealStark.consolidateBatching` specialize
   ArkLib's Johnson curve theorem to both direct P100T circuits. Transact batches
   498 opening words on 524288 positions with agreement threshold 17295.
@@ -459,7 +467,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   error once. `RootOpenings.settlement` reconstructs one polynomial for every
   opened column on its candidate's agreement set. That polynomial takes all
   claimed out-of-domain values of the column if those points avoid the set.
-  Both root-key tests reconstruct the six power counts from the PCS
+  The root-key tests reconstruct the six power counts from the PCS
   claims and check the heights and agreement thresholds in the theorem.
   The `root_openings` integration test decodes the committed Solidity data
   contracts and checks each matrix, claim, point group and height descriptor
@@ -467,12 +475,12 @@ It pins ArkLib and its dependencies in its Lake manifest.
   verifies the algebra of summing by point, and `next_row_sum` verifies the
   multiplier used to reuse a matrix row for its second opening.
 * `SealStark.RootFri.lift` proves the corresponding bound of 2^-111 per round
-  for the eight rounds shared by the two settlement root keys. It lifts agreement
+  for the eight rounds in the 16-slot settlement key. It lifts agreement
   through the ordinary fold and a lower-height word added with the same challenge.
   `RootFri.root_start`, `root_pair_inverse` and `inverse_table` verify the root
   loop's bit-reversed subgroup indices, disjoint exponent fields and byte-indexed
   inverse-generator lookup in field arithmetic. Rust tests check the Lean arities,
-  degree bounds and thresholds against all three client profiles and both keys.
+  degree bounds and thresholds against the client profiles and the settlement key.
 
 * `SealStark.KeccakSampling.quintic_uniform` counts arbitrary retry prefixes
   for five coordinates from independent words. `packed_lane` proves that the
@@ -483,7 +491,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   Keccak history to one cached statement/node challenge. The probe records
   the open extraction and query-budget premises.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
-  query indices on the two direct profiles and both root keys. It counts the
+  query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
   random-oracle model. `KeccakChallenge.direct_transact` and `direct_consolidate`
   transfer ArkLib's batching guarantee to a fresh Keccak challenge.
@@ -501,10 +509,28 @@ It pins ArkLib and its dependencies in its Lake manifest.
   direct opening simulator. The hypotheses and numerical bounds are in
   SOUNDNESS §4.5 and ZK §5.
 
-* `SealStark.RootQueryRows` links the 22 settlement queries to all eight
+* `SealStark.RootClaimIndices.same_query` proves that both claim heads read
+  the same masked draw at every index. The 640-byte copies begin at byte 96
+  in the input head and byte 256 in the FRI head. The proofs preserve every
+  root and leaf for arbitrary initial query words. `evaluated` supplies both
+  index premises of `RootSplit.EvaluatedClaims` given the duplicate-row checks.
+  The build checks the generated draw loop, memory offsets, copies and path
+  bounds.
+* `SealStark.RootDuplicateRows.evaluated` discharges the remaining duplicate
+  premises from a successful scan over the sorted tags. For the 24 input
+  slots, the low byte selects the original digest and the high bits select
+  the row at each of six heights. The eight FRI rounds use cumulative arity
+  shifts. The build checks the generated sort, scan, digest lookup, all 24
+  `D_SLOT` shifts and the FRI schedule. `inline_rows` and `split_rows` apply
+  the corresponding path theorems. The split conclusion retains the possible
+  hash collision. To review the assumptions, run
+  `lake env lean ../evidence/RootOpeningAxioms.lean` from `arklib/`.
+  The EVM refinement still needs to connect these reads and writes to live
+  memory, including preservation of the indices and the origin of the digests.
+* `SealStark.RootQueryRows` links the 20 settlement queries to all eight
   physical FRI row addresses. The build reads the arity, height and lower-word
-  selectors from both root data contracts and checks both generated `revmax`
-  routines. `deep_row` identifies the lower-height DEEP exponent at each row.
+  selectors from the root data contract and checks the generated `revmax`
+  routine. `deep_row` identifies the lower-height DEEP exponent at each row.
   `binding` reduces conflicting openings in two accepted FRI suffixes to a
   collision on the modeled hash. Its premise starts after the input MMCS proof.
   `RootFoldBytes.binding` extends this to different first-pass butterfly
@@ -539,7 +565,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   test and four-byte tail to a specification over individual residues.
   `profile_opening_bytes` proves that a checked, in-bounds opening has a unique
   twenty-byte encoding. The build checks both transcript scan sites and their
-  offsets and counts in transact, consolidate and both root verifiers.
+  offsets and counts in transact, consolidate and the 16-slot root verifier.
 
 * `SealStark.SaltQueries.direct_leaf_count` counts assignments of hidden salts for
   which adaptive queries to two coupled byte oracles give different views. For

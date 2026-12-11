@@ -58,6 +58,11 @@ def powerRows (consolidate high : Bool) : Nat :=
 /-- Shared query and grinding counts for the two settlement keys. -/
 abbrev rootQueries : Nat := 20
 def rootPowBits : Nat := 24
+
+/-- Word-aligned scratch intervals for transcript queries and their sort permutation. -/
+def rootIndexBase : Nat := 0x2a0
+def rootPermutationBase : Nat := 0x520
+
 def rootQueryOffset : Nat := 25372
 def rootQueryStride : Nat := 2764
 def rootSiblingOffset : Nat := rootQueryOffset + rootQueries * rootQueryStride

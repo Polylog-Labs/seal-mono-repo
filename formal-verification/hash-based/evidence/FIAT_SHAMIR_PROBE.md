@@ -113,5 +113,5 @@ contracts and Forge 1.5.1 on PATH, run
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
 (cd formal-verification/hash-based/arklib && lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
-  lake env lean --run CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
+  lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
 ```
