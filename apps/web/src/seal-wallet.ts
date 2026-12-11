@@ -154,7 +154,13 @@ export async function fundsRelay(
     BigInt(quote.deadline) > chainTime + 960n
   )
     throw new Error("The relayer returned an invalid or expired fee quote.");
-  await checkMainnetFee(config,operation,position,BigInt(quote.fee),newRoot);
+  await checkMainnetFee(
+    config,
+    operation,
+    position,
+    BigInt(quote.fee),
+    newRoot,
+  );
   return reviewedRelay(client, quote);
 }
 
@@ -328,14 +334,13 @@ export async function batchRelays(
       BigInt(quote.deadline) > chainTime + BigInt(window) + 360n
     )
       throw new Error("The relayer returned an invalid or expired fee quote.");
-  // Compare each tier's total charge for filling the batch. All quotes pay in
-  // the same position, so one price and one share-rate read are sufficient.
-  const fullBatch = quotes.reduce((maximum, { quote }) => {
-    if (!quote.tier) throw new Error("Missing batch fee tier.");
-    const charge = BigInt(quote.fee) * BigInt(quote.tier);
-    return charge > maximum ? charge : maximum;
-  }, 0n);
-  await checkMainnetFee(config, "batch", position, fullBatch, newRoot);
+  await checkMainnetFee(
+    config,
+    operation,
+    position,
+    quotes.map(({ quote }) => quote),
+    newRoot,
+  );
   const made = new Map<string, BatchSlotRelay>();
   return {
     route,

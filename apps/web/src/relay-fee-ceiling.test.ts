@@ -35,7 +35,7 @@ it("enforces an exact native ceiling for a background claim, independent of its 
   expect(feeCeilingWei("transfer", 10n, true)).toBeGreaterThan(cap);
 });
 
-it("uses the pool's pinned-block Aave share conversion", async () => {
+it("converts Aave fee notes at the pinned block and checks payout fees in underlying units", async () => {
   const iface = new Interface([
     "function previewDeposit(address,uint256,uint256) view returns(uint256)",
   ]);
@@ -65,11 +65,63 @@ it("uses the pool's pinned-block Aave share conversion", async () => {
   };
   await checkMainnetFee(
     aave,
-    "withdraw",
+    "transfer",
     id,
-    feeCeilingWei("withdraw", 10n) * 3n,
+    feeCeilingWei("transfer", 10n) * 3n,
   );
+  for (const operation of ["withdraw", "convert", "deposit"] as const) {
+    const cap = feeCeilingWei(operation, 10n);
+    await checkMainnetFee(aave, operation, id, cap);
+    await expect(
+      checkMainnetFee(aave, operation, id, cap + 1n),
+    ).rejects.toThrow(/exceeds/);
+  }
   expect(call).toHaveBeenCalledOnce();
+});
+
+it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
+  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  const measured = [
+    [4, 16_269_321n],
+    [8, 17_260_801n],
+    [16, 19_608_000n],
+  ] as const;
+  const quotes = measured.map(([tier, routeGas]) => {
+    const common = ((routeGas + 1_028_479n) * 12n + 9n) / 10n;
+    const slot = (common + BigInt(tier) - 1n) / BigInt(tier);
+    const cap = (slot * 12n * 130n + 99n) / 100n;
+    return { tier, fee: String(cap) };
+  });
+  await checkMainnetFee(config, "withdraw", id, quotes);
+  expect(gas).toHaveBeenCalledTimes(1);
+  for (const quote of quotes) {
+    await expect(
+      checkMainnetFee(config, "withdraw", id, [
+        { ...quote, fee: String(BigInt(quote.fee) + 1n) },
+        ...quotes,
+      ]),
+    ).rejects.toThrow(/exceeds/);
+  }
+});
+
+it("charges token and reserve payout allowances only to the withdrawing slot", () => {
+  const idle = { tier: 16 as const, token: ZeroAddress, mode: "idle" };
+  const token = { ...idle, token: pool };
+  const reserve = { ...token, mode: "aave" };
+  const nativeGas = feeCeilingWei("withdraw", 10n, false, idle);
+  expect(feeCeilingWei("withdraw", 10n, false, token) - nativeGas).toBe(
+    200_000n * 13n,
+  );
+  expect(feeCeilingWei("withdraw", 10n, false, reserve) - nativeGas).toBe(
+    500_000n * 13n,
+  );
+  expect(feeCeilingWei("transfer", 10n, false, reserve)).toBe(
+    feeCeilingWei("transfer", 10n, false, idle),
+  );
+  expect(feeCeilingWei("transfer", 10n, true, reserve)).toBeGreaterThan(
+    feeCeilingWei("transfer", 10n, false, reserve),
+  );
 });
 
 it("rounds a token ceiling in smallest units and rejects a missing price", () => {
