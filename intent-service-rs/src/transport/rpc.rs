@@ -112,6 +112,13 @@ struct FeedRound {
     updated: u64,
 }
 
+/// The composed price and the oldest oracle round used to calculate it.
+#[derive(Clone, Copy)]
+pub struct Valuation {
+    pub value: U256,
+    pub updated: u64,
+}
+
 struct Shared {
     client: reqwest::Client,
     url: String,
@@ -1082,12 +1089,16 @@ impl Rpc {
         Ok(observed)
     }
     pub async fn price(&self, feeds: &[Feed], head: &Head) -> Result<U256> {
+        Ok(self.valuation(feeds, head).await?.value)
+    }
+    pub async fn valuation(&self, feeds: &[Feed], head: &Head) -> Result<Valuation> {
         ensure!(
             !feeds.is_empty() && feeds.len() <= 3,
             "Missing asset valuation"
         );
         let unit = U256::from(10).pow(U256::from(18));
         let mut price = unit;
+        let mut updated = head.timestamp;
         for feed in feeds {
             let round = self.feed_round(feed.address, head).await?;
             ensure!(
@@ -1097,13 +1108,17 @@ impl Rpc {
                     && head.timestamp - round.updated <= feed.max_age_seconds,
                 "Stale asset valuation"
             );
+            updated = updated.min(round.updated);
             price = price
                 .checked_mul(round.value)
                 .ok_or_else(|| anyhow::anyhow!("Price overflow"))?
                 / unit;
         }
         ensure!(!price.is_zero(), "Invalid asset valuation");
-        Ok(price)
+        Ok(Valuation {
+            value: price,
+            updated,
+        })
     }
     /// What `gas` costs at the signing cap: execution, and on Base the L1 data and operator fees.
     pub async fn costs(

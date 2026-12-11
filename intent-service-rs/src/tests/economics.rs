@@ -10,6 +10,65 @@ use deadpool_postgres::{Manager, Pool};
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
+async fn signed_mainnet_quotes_disclose_the_oldest_round_across_all_valuation_feeds() {
+    let current = Feed {
+        address: Address::from_word(U256::from(0x700).into()),
+        decimals: 8,
+        max_age_seconds: 300,
+    };
+    let older = Feed {
+        address: Address::from_word(U256::from(0x701).into()),
+        ..current.clone()
+    };
+    // Each leg in turn has a composite price whose first round predates the second one.
+    for oldest_leg in 0..3 {
+        let feeds = |leg| {
+            if leg == oldest_leg {
+                vec![older.clone(), current.clone()]
+            } else {
+                vec![current.clone()]
+            }
+        };
+        let mut c = config();
+        c.chain_id = 1;
+        c.mode = "profitable".into();
+        c.native_usd = feeds(0);
+        let token = c.assets.values_mut().next().unwrap();
+        token.native_wrapped = false;
+        token.usd = feeds(1);
+        let mut usdc = token.clone();
+        usdc.underlying = crate::domain::treasury::ETHEREUM_USDC;
+        usdc.decimals = 6;
+        usdc.usd = feeds(2);
+        c.assets.insert(usdc.underlying, usdc);
+        let (rpc, _, server) = mock_for(&c).await;
+        let head = rpc.head(&c).await.unwrap();
+        let signed = crate::domain::fee_grid::FeeGrid::default()
+            .direct(
+                &c,
+                &rpc,
+                &QUOTE_KEY,
+                &fee_key(),
+                "withdraw",
+                position(),
+                false,
+                60,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            signed.network_cost.price_source.as_deref(),
+            Some("onchain-feeds")
+        );
+        assert_eq!(
+            signed.network_cost.price_updated_at,
+            Some(head.timestamp - 120)
+        );
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn profitability_includes_current_gas_floor_and_rejects_stale_composite_prices() {
     let c = config();
     let (rpc, state, server) = mock().await;
@@ -77,7 +136,11 @@ async fn profitability_includes_current_gas_floor_and_rejects_stale_composite_pr
     let replaced = worker.rpc.head(&worker.config).await.unwrap();
     assert_eq!(replaced.number, head.number);
     assert_ne!(replaced.hash, head.hash);
-    assert!(worker.rpc.price(&feeds, &replaced).await.is_err());
+    let stale = worker.rpc.price(&feeds, &replaced).await.unwrap_err();
+    assert_eq!(
+        crate::transport::api::quote_failure(&stale).0,
+        "reference_prices_unavailable"
+    );
     assert_eq!(state.oracle_reads.load(Ordering::SeqCst), reads + 2);
     let mut longer_lived = feeds.clone();
     longer_lived[0].max_age_seconds = 2000;
