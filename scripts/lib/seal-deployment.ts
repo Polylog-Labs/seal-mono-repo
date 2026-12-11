@@ -15,7 +15,7 @@ import {
 import { assertLocalRpc } from "./local-funding.ts";
 import { readAtOrAfter, safeProblems } from "./deploy-chain.ts";
 import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
-import { readSealArtifact } from "./seal-artifacts.ts";
+import { readSealCreation, type SealArtifact } from "./seal-artifacts.ts";
 
 /** EIP-170: the largest runtime a contract may have. */
 export const MAX_RUNTIME_BYTES = 24_576;
@@ -103,6 +103,7 @@ export function sealPositions(
 }
 
 type DeploymentOptions = {
+  creationArtifacts?: ReadonlyMap<string, SealArtifact>;
   poolManager: string;
   aavePool?: string;
   weth?: string;
@@ -224,12 +225,11 @@ export async function deploySealPool(
       name,
     );
 
-  async function deploy(
-    name: string,
-    args: unknown[] = [],
-    file = `${name}.sol`,
-  ): Promise<Contract> {
-    const artifact = await readSealArtifact(root, name, file);
+  async function deploy(name: string, args: unknown[] = []): Promise<Contract> {
+    const artifact = options.creationArtifacts
+      ? options.creationArtifacts.get(name)
+      : await readSealCreation(root, name);
+    assert.ok(artifact, `Missing reviewed creation artifact for ${name}`);
     assert.deepEqual(
       Object.keys(artifact.bytecode.linkReferences ?? {}),
       [],
@@ -273,11 +273,7 @@ export async function deploySealPool(
 
   // The hasher, then the verifiers with their data contracts.
   const hasher = await deploy("Poseidon1KB16");
-  const transactData = await deploy(
-    "TransactP100TData",
-    [],
-    "verifiers/generated/TransactP100TData.sol",
-  );
+  const transactData = await deploy("TransactP100TData");
   const transactVerifier = await deploy("TransactVerifierP100T", [
     await at(transactData),
   ]);
@@ -287,11 +283,7 @@ export async function deploySealPool(
     getCreateAddress({ from: await at(transactVerifier), nonce: 1 }),
     "TransactVerifierP100T",
   );
-  const consolidateData = await deploy(
-    "ConsolidateP100TData",
-    [],
-    "verifiers/generated/ConsolidateP100TData.sol",
-  );
+  const consolidateData = await deploy("ConsolidateP100TData");
   const consolidateVerifier = await deploy("ConsolidateVerifierP100T", [
     await at(consolidateData),
   ]);
@@ -303,11 +295,7 @@ export async function deploySealPool(
   async function deployRootVerifier(data: string, verifier: string) {
     const addresses: string[] = [];
     for (const part of [0, 1, 2]) {
-      const contract = await deploy(
-        `${data}${part}`,
-        [],
-        `verifiers/generated/${data}.sol`,
-      );
+      const contract = await deploy(`${data}${part}`);
       addresses.push(await at(contract));
     }
     return deploy(verifier, addresses);
