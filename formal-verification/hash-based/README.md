@@ -8,7 +8,7 @@ assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
 to print the axiom dependencies of the eleven proofs, the combined exit and claim
-results, and four concrete examples. The only dependencies reported are Lean's
+results, four concrete examples and the frontier proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -42,6 +42,7 @@ The model includes the following pool rules.
 |---|---|
 | §0.2 `out`, `compress` | `Block`, `Hash`, `compress` (`Hash.lean`) |
 | §0.3 tree, zero subtrees | `zeroAt`, `nodeAt`, `rootOf`, `TreeBlock` (`Hash.lean`) |
+| §0.3 incremental frontier | `Frontier.fold_root`, `Frontier.insertLeaves_agree` (`Frontier.lean`) |
 | §0.3 membership | `climb`, `MemberPath`; `member_pathOf` (completeness), `member_binding` (`Merkle.lean`) |
 | §0.4 `commitRoot`, known roots | `commit`, `useRoot`, `Step.commitRoot`, `currentRoot`, `initState` |
 | §1.1 tags | `Block` constructors, `Block.tagged`, `CollisionFreeOn` |
@@ -98,8 +99,10 @@ The model assumes the following about the world outside the pool:
 
 ### Abstractions
 
-* The eth2 frontier of `SealPool._insert` is replaced by `rootOf` over all leaves. The proof that
-  the two agree is a TODO.
+* The pool state uses `rootOf` over all leaves. [Frontier.lean](SealPool/Frontier.lean)
+  proves the equivalence of the incremental frontier algorithm and this full tree. The
+  proof treats compression as a function. It does not verify EVM storage layout, the
+  generated Poseidon code or the assembly that calls the path hasher.
 * Lanes are not encoded:
   * a digest or key is one `D`, and a scope is one `Nat`;
   * the canonicity checks (`< p`), the limb split of `ctx`, scope and asset, and the
@@ -148,6 +151,19 @@ Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this 
 
 **Other proved results:**
 * Merkle completeness and binding (`member_pathOf`, `member_binding`).
+* `Frontier.fold_root` computes the same count and root by successive insertions
+  from the empty frontier for every list of at most 2^32 − 1 commitments. No
+  collision-resistance assumption is needed. `Frontier.insertLeaves_agree` also
+  proves agreement on failure at capacity for a sequence of outputs.
+  `Frontier.reachable_root` derives the bound from `Reachable`, including batches
+  with skipped rows, and equates the replayed root to the state's `currentRoot`. The
+  [Foundry comparison](../../seal-pool/packages/contracts/test/seal/SealPoolFrontier.t.sol)
+  checks the real pool's occupied branches, current root and committed roots against
+  a bottom-up rebuild after each of 33 deposits, including repeated commitments.
+  Synthetic frontier states exercise a 31-level carry, the final insertion and
+  rollback of the first two outputs and both nullifiers when a third output
+  exceeds capacity. These tests use the real Poseidon contracts and the pool
+  test suite's mock proof verifier.
 * `SpendBinding.authorizedOpening` binds an enabled input of the spend relation to the
   creator's note at its Merkle index. Under collision resistance on the compared blocks,
   exclusion of the empty leaf, and injective share encoding within range, the position
@@ -592,7 +608,3 @@ deployed tree. The pool model assumes extraction in `Premises.lean`.
 
 The [direct-withdrawal rehearsal](evidence/DIRECT_WITHDRAW.md) records one fork
 execution against the modeled root commitment, nullifier updates, and payout.
-
-## TODO
-
-* Prove that the frontier of `_insert` computes `rootOf`.
