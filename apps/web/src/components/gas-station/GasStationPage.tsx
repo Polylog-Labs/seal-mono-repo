@@ -228,7 +228,7 @@ export interface GasStationViewProps {
   updatedAt?: number;
   refreshing: boolean;
   refresh: () => void;
-  /** Ethereum's gas price beside its 24-hour median: a line when it is over 20% above. */
+  /** Ethereum's next base fee beside its 30-day median (the relayer's): a line when over 20% above. */
   gasLevel?: GasLevel;
 }
 

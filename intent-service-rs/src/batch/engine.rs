@@ -19,10 +19,10 @@
 //! and its fee note and memo are kept.
 
 use super::{
-    Batch, Settlement, Slot, Stage, Status, Statuses,
+    Batch, Settlement, Slot, Stage, Status, Statuses, gas,
     host::{self, Host, Price, Simulated, call},
     pricing::{self, Candidate},
-    settlement,
+    queue, settlement,
     store::Store,
 };
 use crate::{
@@ -35,6 +35,10 @@ use crate::{
 use alloy::primitives::{B256, U256, keccak256};
 use anyhow::{Context, Result};
 use serde_json::json;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 /// What the engine assumes a block takes: Ethereum's slot.
 pub const BLOCK_SECONDS: u64 = 12;
@@ -63,12 +67,27 @@ struct Caps {
     cost: U256,
 }
 
+/// What `GET /relay/batch` answers (`queue::Report`), as the engine last built it.
+pub type Report = std::sync::Arc<tokio::sync::RwLock<serde_json::Value>>;
+
+/// How long an aggregation is assumed to take before one was measured.
+const AGGREGATION_GUESS_SECONDS: u64 = 300;
+
 pub struct Engine<H> {
     pub host: H,
     pub store: Store,
     pub statuses: Statuses,
     /// When a root commit was last lost to a note landing before it.
     pub commit_lost_at: Option<u64>,
+    pub report: Report,
+    /// The 30-day median base fee's buckets (`gas`).
+    gas: Mutex<gas::History>,
+    /// The last aggregation's wall time, in seconds; 0 before one.
+    aggregation_seconds: AtomicU64,
+    /// When the aggregation running now started; 0 when none is.
+    aggregating_since: AtomicU64,
+    /// The last aggregation was killed for memory: the next keeps every large layer lazy.
+    low_memory: AtomicBool,
 }
 
 fn log(message: &str, fields: serde_json::Value) {
@@ -82,6 +101,28 @@ impl<H: Host> Engine<H> {
             store,
             statuses,
             commit_lost_at: None,
+            report: Report::new(tokio::sync::RwLock::new(queue::off("starting"))),
+            gas: Mutex::default(),
+            aggregation_seconds: AtomicU64::new(0),
+            aggregating_since: AtomicU64::new(0),
+            low_memory: AtomicBool::new(false),
+        }
+    }
+
+    /// The network the 30-day median samples: the one fees are quoted at.
+    fn gas_source(&self) -> &'static str {
+        if self.host.config().quotes_mainnet_gas() {
+            "ethereum-mainnet"
+        } else {
+            "chain"
+        }
+    }
+
+    /// Seconds from a batch's start to its settlement, as the forecast assumes.
+    fn aggregation_estimate(&self) -> u64 {
+        match self.aggregation_seconds.load(Ordering::Relaxed) {
+            0 => AGGREGATION_GUESS_SECONDS,
+            seconds => seconds,
         }
     }
 
@@ -89,10 +130,14 @@ impl<H: Host> Engine<H> {
     pub async fn load(&self) -> Result<()> {
         let since = self.host.now().saturating_sub(STATUS_SECONDS);
         let slots = self.store.slots(since).await?;
-        let mut statuses = self.statuses.write().await;
-        for slot in slots {
-            statuses.insert(slot.id.clone(), slot.status_value());
+        {
+            let mut statuses = self.statuses.write().await;
+            for slot in slots {
+                statuses.insert(slot.id.clone(), slot.status_value());
+            }
         }
+        let saved = self.store.gas(self.gas_source(), 0).await?;
+        *self.gas.lock().unwrap() = gas::History::from_saved(saved);
         Ok(())
     }
 
@@ -119,6 +164,7 @@ impl<H: Host> Engine<H> {
     async fn finish(&self, slot: &mut Slot, status: Status, reason: Option<&str>) -> Result<()> {
         slot.status = status;
         slot.reason = reason.map(str::to_owned);
+        slot.finished_at = Some(self.host.now());
         log(
             "batch slot finished",
             json!({"slot":slot.id,"state":status.name(),"reason":reason}),
@@ -189,12 +235,152 @@ impl<H: Host> Engine<H> {
         Ok(())
     }
 
-    /// One block's work.
+    /// One block's work, then the report `/relay/batch` serves.
     pub async fn tick(&mut self) -> Result<()> {
-        match self.store.open_batch().await? {
+        let work = match self.store.open_batch().await? {
             Some(batch) => self.advance(batch).await,
             None => self.queue().await,
+        };
+        if let Err(error) = self.publish().await {
+            log("batch report waits", json!({"error":error.to_string()}));
         }
+        work
+    }
+
+    /// Samples the gas price into the 30-day median (and fills one page of its past), then
+    /// rebuilds the report from the store: the queue, the batch in flight, the last day.
+    pub async fn publish(&self) -> Result<()> {
+        let now = self.host.now();
+        let config = self.host.config();
+        let price = self.host.price().await?;
+        let source = self.gas_source();
+        if price.source == source {
+            let finished = self.gas.lock().unwrap().sample(price.block, price.base_fee);
+            if let Some((bucket, median)) = finished {
+                self.store.save_gas(source, bucket, median).await?;
+            }
+            let page = self.gas.lock().unwrap().next_page();
+            if let Some((newest, count)) = page {
+                match self.host.fee_history(newest, count).await {
+                    Ok((oldest, fees)) => {
+                        let filled = self.gas.lock().unwrap().absorb(oldest, &fees);
+                        for (bucket, median) in filled {
+                            self.store.save_gas(source, bucket, median).await?;
+                        }
+                    }
+                    Err(error) => {
+                        if self.gas.lock().unwrap().page_failed() {
+                            log(
+                                "gas history unavailable",
+                                json!({"source":source,"error":error.to_string()}),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let open = self.store.open_batch().await?;
+        let in_batch: Vec<String> = open.as_ref().map(|b| b.slots.clone()).unwrap_or_default();
+        let mut queued = queue::Queued::default();
+        let mut oldest = None::<u64>;
+        let mut next_deadline = None::<u64>;
+        for slot in self.store.live().await? {
+            if slot.status != Status::Queued || in_batch.contains(&slot.id) || now > slot.expiry() {
+                continue;
+            }
+            let Ok(value) = self.host.value(&slot).await else {
+                continue;
+            };
+            queued.count += 1;
+            queued.value = queued.value.saturating_add(value);
+            queued.payout_gas += slot.payout_gas;
+            queued.commit |= slot.commit;
+            oldest = Some(oldest.map_or(slot.admitted_at, |at| at.min(slot.admitted_at)));
+            next_deadline = Some(next_deadline.map_or(slot.expiry(), |at| at.min(slot.expiry())));
+        }
+        let day = now.saturating_sub(86_400);
+        let recent = self.store.slots(day).await?;
+        let admitted_24h = recent.iter().filter(|s| s.admitted_at >= day).count() as u64;
+        let settled: Vec<&Slot> = recent
+            .iter()
+            .filter(|s| s.status == Status::Settled && s.finished_at.is_some_and(|at| at >= day))
+            .collect();
+        let mut waits: Vec<u64> = settled
+            .iter()
+            .filter_map(|s| s.finished_at.map(|at| at.saturating_sub(s.admitted_at)))
+            .collect();
+        waits.sort_unstable();
+        let mut batches: Vec<&String> = settled.iter().filter_map(|s| s.batch.as_ref()).collect();
+        batches.sort();
+        batches.dedup();
+        let aggregation = self.aggregation_estimate();
+        let in_flight = open
+            .as_ref()
+            .filter(|b| b.stage != super::Stage::Done)
+            .map(|b| {
+                let blocks = 4u64.saturating_sub(b.step as u64) * BLOCK_SECONDS;
+                let (stage, eta) = match b.stage {
+                    super::Stage::Committing => {
+                        ("committing", BLOCK_SECONDS + aggregation + blocks)
+                    }
+                    super::Stage::Aggregating => {
+                        let since = match self.aggregating_since.load(Ordering::Relaxed) {
+                            0 => now,
+                            at => at,
+                        };
+                        (
+                            "aggregating",
+                            aggregation.saturating_sub(now.saturating_sub(since)) + blocks,
+                        )
+                    }
+                    _ => ("settling", blocks),
+                };
+                queue::InFlight {
+                    stage,
+                    slots: b.slots.len(),
+                    started_at: b.started_at,
+                    eta_seconds: eta,
+                }
+            });
+        let measured = self.aggregation_seconds.load(Ordering::Relaxed);
+        let report = queue::Report {
+            block: price.block,
+            now,
+            queued,
+            oldest_admitted: oldest,
+            next_deadline,
+            in_flight,
+            start_price: price.start,
+            base_fee: price.base_fee,
+            median: self.gas.lock().unwrap().median(),
+            gas_source: price.source,
+            admitted_24h,
+            settled_24h: settled.len() as u64,
+            batches_24h: batches.len() as u64,
+            median_wait: (!waits.is_empty()).then(|| waits[(waits.len() - 1) / 2]),
+            last_settled_at: settled.iter().filter_map(|s| s.finished_at).max(),
+            aggregation_seconds: (measured > 0).then_some(measured),
+            settle_seconds: aggregation + 4 * BLOCK_SECONDS,
+        };
+        *self.report.write().await = report.value(config);
+        Ok(())
+    }
+
+    /// While a batch aggregates: queued slots that expired or were spent are finished, and the
+    /// report is rebuilt, each block.
+    async fn upkeep(&self, in_batch: &[String]) -> Result<()> {
+        let now = self.host.now();
+        for mut slot in self.store.live().await? {
+            if slot.status != Status::Queued || in_batch.contains(&slot.id) {
+                continue;
+            }
+            if now > slot.expiry() {
+                self.finish(&mut slot, Status::Expired, None).await?;
+            } else if self.spent(&slot).await? {
+                self.resolve_spent(slot).await?;
+            }
+        }
+        self.publish().await
     }
 
     /// Drops dead slots, and starts a batch once the live ones pay for it.
@@ -253,33 +439,92 @@ impl<H: Host> Engine<H> {
         if queued.len() < pricing::MIN_SLOTS || !self.host.ready() {
             return Ok(());
         }
-        // First admitted first: a short deadline earns no place ahead.
-        queued.sort_by(|(a, _), (b, _)| (a.admitted_at, &a.id).cmp(&(b.admitted_at, &b.id)));
         let price = self.host.price().await?;
         let config = self.host.config();
         if price.price > crate::config::uint(&config.max_fee_per_gas_wei)? {
             return Ok(());
         }
-        let mut candidates = Vec::new();
-        let mut slots = Vec::new();
+        // A slot the engine would release within `URGENT_BLOCKS` for its deadline.
+        let urgent_by = now + horizon + queue::URGENT_BLOCKS * BLOCK_SECONDS;
+        let mut ranked = Vec::new();
         for (slot, commit) in queued {
             // A fee that cannot be valued now is not counted on.
             let Ok(value) = self.host.value(&slot).await else {
                 continue;
             };
-            candidates.push(Candidate {
-                value,
+            let urgent = slot.expiry() < urgent_by;
+            ranked.push((slot, commit, value, urgent));
+        }
+        // Urgent slots first, soonest deadline first; then what the fees are worth; then first
+        // admitted.
+        ranked.sort_by(|a, b| {
+            b.3.cmp(&a.3)
+                .then_with(|| {
+                    if a.3 {
+                        a.0.expiry().cmp(&b.0.expiry())
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| (a.0.admitted_at, &a.0.id).cmp(&(b.0.admitted_at, &b.0.id)))
+        });
+        let candidates: Vec<Candidate> = ranked
+            .iter()
+            .map(|(slot, commit, value, _)| Candidate {
+                value: *value,
                 fee_note: slot.fee_note.is_some(),
-                commit,
+                commit: *commit,
                 aave: slot.aave,
                 payout_gas: slot.payout_gas,
-            });
-            slots.push((slot, commit));
-        }
-        let Some(chosen) = pricing::choose(config, &candidates, price.start, price.claim) else {
-            return Ok(());
-        };
-        let chosen: Vec<(Slot, bool)> = chosen.into_iter().map(|i| slots[i].clone()).collect();
+            })
+            .collect();
+        let newest = ranked.iter().map(|r| r.0.admitted_at).max().unwrap_or(0);
+        let margin = config.batch.margin_bps;
+        let (chosen, reason, margin) =
+            match pricing::choose(config, &candidates, price.start, price.claim, margin) {
+                Some(chosen) => {
+                    let urgent = chosen.iter().any(|&i| ranked[i].3);
+                    let oldest = chosen
+                        .iter()
+                        .map(|&i| ranked[i].0.admitted_at)
+                        .min()
+                        .unwrap_or(now);
+                    let Some(reason) = queue::trigger(
+                        chosen.len(),
+                        urgent,
+                        newest,
+                        oldest,
+                        now,
+                        config.batch.target_wait_seconds,
+                    ) else {
+                        return Ok(());
+                    };
+                    (chosen, reason, margin)
+                }
+                // Not covered with the full margin: a slot about to miss its deadline still
+                // settles if the thinner urgent margin covers its batch.
+                None if ranked.iter().any(|r| r.3) => {
+                    let urgent_margin = config.batch.urgent_margin_bps;
+                    match pricing::choose(
+                        config,
+                        &candidates,
+                        price.start,
+                        price.claim,
+                        urgent_margin,
+                    ) {
+                        Some(chosen) if chosen.iter().any(|&i| ranked[i].3) => {
+                            (chosen, "deadline", urgent_margin)
+                        }
+                        _ => return Ok(()),
+                    }
+                }
+                None => return Ok(()),
+            };
+        let chosen: Vec<(Slot, bool)> = chosen
+            .into_iter()
+            .map(|i| (ranked[i].0.clone(), ranked[i].1))
+            .collect();
         // A token payout the token refuses (a blacklisted payee, a paused token) would revert the
         // whole batch: such a slot leaves, and the next block chooses again.
         let mut refused = false;
@@ -318,6 +563,7 @@ impl<H: Host> Engine<H> {
             transactions: Vec::new(),
             calls: Vec::new(),
             uncovered_since: None,
+            margin_bps: Some(margin),
             started_at: now,
         };
         self.store.save_batch(&batch).await?;
@@ -328,7 +574,7 @@ impl<H: Host> Engine<H> {
         }
         log(
             "batch started",
-            json!({"batch":id,"slots":chosen.len(),"priceWei":price.price.to_string(),
+            json!({"batch":id,"slots":chosen.len(),"reason":reason,"marginBps":margin,"priceWei":price.price.to_string(),
                 "startPriceWei":price.start.to_string(),"commit":root}),
         );
         self.advance(batch).await
@@ -410,13 +656,34 @@ impl<H: Host> Engine<H> {
                             .await;
                     }
                     if batch.calls.is_empty() {
-                        match self.aggregate(&slots).await {
-                            Ok(calls) => batch.calls = calls,
+                        let started = self.host.now();
+                        self.aggregating_since.store(started, Ordering::Relaxed);
+                        let result = self.aggregate_keeping_up(&batch.slots, &slots).await;
+                        self.aggregating_since.store(0, Ordering::Relaxed);
+                        match result {
+                            Ok(calls) => {
+                                let seconds = self.host.now().saturating_sub(started).max(1);
+                                self.aggregation_seconds.store(seconds, Ordering::Relaxed);
+                                self.low_memory.store(false, Ordering::Relaxed);
+                                log(
+                                    "batch aggregated",
+                                    json!({"batch":batch.id,"slots":slots.len(),"seconds":seconds}),
+                                );
+                                batch.calls = calls;
+                            }
                             Err(error) => {
+                                let killed = error.is::<super::prover::Killed>();
                                 log(
                                     "batch aggregation failed",
-                                    json!({"batch":batch.id,"error":error.to_string()}),
+                                    json!({"batch":batch.id,"error":error.to_string(),"killed":killed}),
                                 );
+                                if killed {
+                                    // The machine ran short of memory, not the proofs: the
+                                    // slots wait again, charged nothing, and the next try keeps
+                                    // every large layer lazy.
+                                    self.low_memory.store(true, Ordering::Relaxed);
+                                    return self.requeue(batch, &mut slots).await;
+                                }
                                 return self.failed(batch, slots).await;
                             }
                         }
@@ -540,6 +807,27 @@ impl<H: Host> Engine<H> {
         self.requeue(batch, &mut rest).await
     }
 
+    /// `aggregate`, keeping the queue and the report up to date each block while it runs: the
+    /// prover is a subprocess, so the engine only waits on it.
+    async fn aggregate_keeping_up(
+        &self,
+        in_batch: &[String],
+        slots: &[Slot],
+    ) -> Result<Vec<alloy::primitives::Bytes>> {
+        let aggregation = self.aggregate(slots);
+        tokio::pin!(aggregation);
+        loop {
+            tokio::select! {
+                result = &mut aggregation => return result,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(BLOCK_SECONDS)) => {
+                    if let Err(error) = self.upkeep(in_batch).await {
+                        log("batch upkeep waits", json!({"error":error.to_string()}));
+                    }
+                }
+            }
+        }
+    }
+
     async fn aggregate(&self, slots: &[Slot]) -> Result<Vec<alloy::primitives::Bytes>> {
         let ids: Vec<String> = slots.iter().map(|slot| slot.id.clone()).collect();
         let proofs: Vec<Vec<u8>> = self
@@ -550,7 +838,9 @@ impl<H: Host> Engine<H> {
             .map(|(proof, _)| proof)
             .collect();
         let out = tempfile::tempdir()?;
-        self.host.aggregate(&proofs, out.path()).await?;
+        self.host
+            .aggregate(&proofs, out.path(), self.low_memory.load(Ordering::Relaxed))
+            .await?;
         let sides: Vec<settlement::Side> = slots.iter().map(|slot| slot.side.clone()).collect();
         settlement::calls(out.path(), self.host.config().pool, &sides)
     }
@@ -607,7 +897,10 @@ impl<H: Host> Engine<H> {
         } else {
             self.remaining(batch, slots).max(gas)
         };
-        let margin = self.host.config().batch.margin_bps;
+        // The margin it started with: an urgent batch's thinner one (`queue`).
+        let margin = batch
+            .margin_bps
+            .unwrap_or(self.host.config().batch.margin_bps);
         let claim = price.claim;
         Ok(if batch.step == 0 {
             // A root commit sent for the batch is spent already: it counts with the margin.

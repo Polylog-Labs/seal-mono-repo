@@ -4,8 +4,9 @@ import { t } from "../../../shared/i18n/core";
 import "./gas-level-notice.css";
 
 /**
- * One quiet line when Ethereum's gas is more than 20% above its 24-hour median (`gas-level.ts`):
- * on the review of a relayed action's fee and on the Gas page.
+ * One quiet line when Ethereum's next base fee is more than 20% above its 30-day median, as the
+ * relayer reads both (`gas-level.ts`): on the review of a relayed action's fee and on the Gas
+ * page.
  * Nothing within 20%, or without a median.
  */
 export function GasLevelNotice({ level }: { level?: GasLevel }) {
@@ -16,7 +17,7 @@ export function GasLevelNotice({ level }: { level?: GasLevel }) {
       <TriangleAlert size={14} aria-hidden="true" />
       <span>
         {t(
-          "Gas is high: {percent}% above its 24-hour median ({gwei} gwei vs {median} gwei).",
+          "Gas is high: {percent}% above its 30-day median ({gwei} gwei vs {median} gwei).",
           {
             percent: high.percent,
             gwei: high.gwei,

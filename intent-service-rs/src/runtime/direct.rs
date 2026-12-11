@@ -104,6 +104,8 @@ pub struct Direct {
     load: Arc<std::sync::Mutex<Load>>,
     view: Arc<std::sync::Mutex<View>>,
     transfers: Transfers,
+    /// The batch route's signer (`batch::batch_signer`), while the executor's key is loaded.
+    batch_address: Option<primitives::Address>,
 }
 
 /// The executor as `/relay/metrics` reports it: its nonces, balance, spending and deferred work,
@@ -217,11 +219,9 @@ impl Load {
     fn of(data: &journal::Data) -> Self {
         let day = now() / 86400;
         Self {
+            // The batch route's transaction has its own signer and nonce: it never makes the
+            // executor busy.
             busy: data.nonce_repair.is_some()
-                || data
-                    .batch
-                    .as_ref()
-                    .is_some_and(|batch| batch["mined"].is_null())
                 || data.records.values().any(|record| {
                     record
                         .signed
@@ -343,7 +343,14 @@ impl Direct {
         }));
         view.lock().unwrap().refresh(&journal.data);
         let transfers = Transfers::default();
+        let batch_address = worker
+            .signer
+            .as_ref()
+            .filter(|signer| signer.address() == worker.config.executor)
+            .and_then(|signer| batch::batch_signer(signer).ok())
+            .map(|signer| alloy::signers::Signer::address(&signer));
         let service = Arc::new(Self {
+            batch_address,
             sender,
             sponsored,
             batch,
@@ -363,6 +370,7 @@ impl Direct {
                 statuses,
                 database_ready: false,
                 sponsored: None,
+                batch_topped_up_at: None,
                 transfers,
             };
             let mut tick = time::interval(Duration::from_secs(15));
@@ -540,6 +548,10 @@ impl Direct {
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
+    /// The address the batch route's transactions are sent from.
+    pub fn batch_address(&self) -> Option<primitives::Address> {
+        self.batch_address
+    }
     /// The executor's state as of the engine's last command.
     pub fn load(&self) -> Load {
         *self.load.lock().unwrap()
@@ -701,6 +713,8 @@ struct Engine {
     database_ready: bool,
     /// The nonce and send time of the last sponsored call.
     sponsored: Option<(u64, u64)>,
+    /// When the executor last topped up the batch signer (`batch::top_up`).
+    batch_topped_up_at: Option<u64>,
     transfers: Transfers,
 }
 impl Engine {
@@ -712,13 +726,9 @@ impl Engine {
             .filter(|(id, _)| exclude != Some(id.as_str()))
             .filter_map(|(_, record)| record.signed.as_ref())
             .filter(|signed| signed["nonceConsumed"] != true)
-            .try_fold(
-                quote::add(
-                    gap::reserved(&self.journal.data)?,
-                    gap::batch_reserved(&self.journal.data)?,
-                )?,
-                |sum, signed| quote::add(sum, uint(signed["cost"].as_str().unwrap_or(""))?),
-            )
+            .try_fold(gap::reserved(&self.journal.data)?, |sum, signed| {
+                quote::add(sum, uint(signed["cost"].as_str().unwrap_or(""))?)
+            })
     }
 
     /// One sponsored call, under the same rules as a signed intent: only at the next executable
@@ -1936,6 +1946,7 @@ pub(crate) mod tests {
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             database_ready: false,
             sponsored: None,
+            batch_topped_up_at: None,
             transfers: Transfers::default(),
         };
         (engine, chain, server, root)
@@ -2296,6 +2307,7 @@ pub(crate) mod tests {
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             database_ready: false,
             sponsored: None,
+            batch_topped_up_at: None,
             transfers: Default::default(),
         };
         for invalid in [
@@ -2888,6 +2900,7 @@ mod database_tests {
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             database_ready: false,
             sponsored: None,
+            batch_topped_up_at: None,
             transfers: Default::default(),
         };
         // Above the old one-million budget and within the measured Sepolia envelope.
@@ -2987,6 +3000,7 @@ mod database_tests {
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             database_ready: false,
             sponsored: None,
+            batch_topped_up_at: None,
             transfers: Default::default(),
         };
         let queued = engine.submit(request.clone()).await.unwrap();
@@ -3062,6 +3076,7 @@ mod database_tests {
                 statuses: Arc::new(RwLock::new(BTreeMap::new())),
                 database_ready: false,
                 sponsored: None,
+                batch_topped_up_at: None,
                 transfers: Default::default(),
             };
             let queued = engine.submit(request).await.unwrap();
@@ -3183,6 +3198,7 @@ mod database_tests {
             statuses: Arc::new(RwLock::new(BTreeMap::new())),
             database_ready: false,
             sponsored: None,
+            batch_topped_up_at: None,
             transfers: Default::default(),
         };
         let result = engine.submit(request.clone()).await.unwrap();

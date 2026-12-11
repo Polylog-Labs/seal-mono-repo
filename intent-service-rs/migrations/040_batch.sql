@@ -21,5 +21,10 @@ CREATE TABLE IF NOT EXISTS seal_batch.batches (
 -- One executor settles one batch at a time: a second open batch is refused.
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_batch ON seal_batch.batches
  (chain_id,lower(pool),lower(executor)) WHERE open;
+-- Hourly median base fees (`batch::gas`), by chain and the network fees are quoted at.
+CREATE TABLE IF NOT EXISTS seal_batch.gas (
+ chain_id bigint NOT NULL, source text NOT NULL, bucket bigint NOT NULL,
+ median_wei text NOT NULL CHECK(median_wei ~ '^[0-9]{1,78}$'),
+ PRIMARY KEY(chain_id, source, bucket));
 REVOKE ALL ON ALL TABLES IN SCHEMA seal_batch FROM PUBLIC;
 COMMIT;

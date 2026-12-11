@@ -14,6 +14,8 @@ import { TokenBadge } from "./TokenBadge";
 import { en, say, t } from "../../../shared/i18n/core";
 import { useGasLevel } from "../gas-level";
 import { GasLevelNotice } from "./GasLevelNotice";
+import { SettlementPicker, type SettlementShown } from "./SettlementPicker";
+import type { SettlementOffer } from "../batch-settlement";
 import "./funds-review.css";
 
 /** Text a review keeps in English, in the current language. */
@@ -217,8 +219,13 @@ export interface ActionReviewDetails {
   /** Ways to run the action; the first is the default. */
   choice?: ReviewChoice;
   /**
+   * When a batchable action settles: now, or in a batch slot of a tier and wait
+   * (`SettlementPicker`). Shown instead of `choice`.
+   */
+  settlement?: SettlementOffer;
+  /**
    * A relayer submits the action and its fee pays the gas: the review says when Ethereum's gas is
-   * more than 20% over its 24-hour median (`GasLevelNotice`).
+   * more than 20% over its 30-day median (`GasLevelNotice`).
    */
   relayed?: boolean;
   /** Scope of the withdrawal privacy checks, even when no link was found. */
@@ -314,7 +321,8 @@ export function ActionReview({
     if (choice) choice.onChange?.(choice.options[0].id);
   }, [choice]);
   const way = choice?.options[picked] ?? choice?.options[0];
-  const shown = { ...review, ...way?.review };
+  const [settled, setSettled] = useState<SettlementShown>({});
+  const shown = { ...review, ...way?.review, ...settled.review };
   // A relayed action's review says when gas is high: its fee is priced at the gas price now.
   const gasLevel = useGasLevel(Boolean(review.relayed));
   useEffect(() => {
@@ -355,32 +363,40 @@ export function ActionReview({
       }
       note={shown.note}
       choice={
-        choice && (
-          <>
-            {
-              <fieldset className="review-choice">
-                <legend>{say(choice.legend)}</legend>
-                {choice.options.map((option, index) => (
-                  <label key={option.id} className="review-choice-option">
-                    <input
-                      type="radio"
-                      name={choiceName}
-                      checked={index === picked}
-                      disabled={busy}
-                      onChange={() => {
-                        setPicked(index);
-                        choice.onChange?.(option.id);
-                      }}
-                    />
-                    <span>
-                      <strong>{say(option.label)}</strong>
-                      {option.detail && <small>{say(option.detail)}</small>}
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            }
-          </>
+        review.settlement ? (
+          <SettlementPicker
+            offer={review.settlement}
+            busy={busy}
+            onShown={setSettled}
+          />
+        ) : (
+          choice && (
+            <>
+              {
+                <fieldset className="review-choice">
+                  <legend>{say(choice.legend)}</legend>
+                  {choice.options.map((option, index) => (
+                    <label key={option.id} className="review-choice-option">
+                      <input
+                        type="radio"
+                        name={choiceName}
+                        checked={index === picked}
+                        disabled={busy}
+                        onChange={() => {
+                          setPicked(index);
+                          choice.onChange?.(option.id);
+                        }}
+                      />
+                      <span>
+                        <strong>{say(option.label)}</strong>
+                        {option.detail && <small>{say(option.detail)}</small>}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              }
+            </>
+          )
         )
       }
       progress={
@@ -518,7 +534,11 @@ export function ActionReview({
               <button
                 type="button"
                 className="button primary full-width"
-                disabled={busy || (warnings.length > 0 && !acknowledged)}
+                disabled={
+                  busy ||
+                  Boolean(settled.pending) ||
+                  (warnings.length > 0 && !acknowledged)
+                }
                 onClick={() => {
                   if (warnings.length)
                     void review.recipientCheck

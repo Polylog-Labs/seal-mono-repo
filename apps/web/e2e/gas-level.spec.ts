@@ -21,22 +21,17 @@ const deployment = {
   relayerTransport: "private-queue",
   relayerSubmissionKey: KEY,
 } as unknown as PoolConfig;
-const usdc = mock.walletDeployment.positions.find(
+const usdc = mock.walletDeployment!.positions.find(
   (p) => p.symbol === "USDC" && p.mode === "idle",
 )!;
-const HEAD = 24_000_000;
-const TIP = 1_000_000_000;
-/** The day's base fees, 8.1 gwei: with the 1 gwei tip, a median of 9.1 gwei. */
-const DAY_FEE = 8_100_000_000;
-const HIGH = "Gas is high: 36% above its 24-hour median (12 gwei vs 9.1 gwei).";
+const GWEI = 1_000_000_000n;
+/** The relayer's 30-day median of hourly median base fees: 9.1 gwei. */
+const MEDIAN = 9_100_000_000n;
+const HIGH = "Gas is high: 36% above its 30-day median (12 gwei vs 9.1 gwei).";
 
-/**
- * Ethereum mainnet at `HEAD`: the day's base fees, the next block's `next`, and the recent tip.
- * With `refuse`, it refuses the day's history. Returns the blocks of history it served.
- */
-async function ethereum(page: Page, next: number, refuse = false) {
-  const served = { blocks: 0 };
-  const hex = (value: number) => `0x${value.toString(16)}`;
+/** Ethereum mainnet's next block for the Gas page's own reading; it serves no fee history. */
+async function ethereum(page: Page) {
+  const hex = (value: bigint | number) => `0x${value.toString(16)}`;
   const answer = (call: { id: number; method: string; params: unknown[] }) => {
     const result = (value: unknown) => ({
       jsonrpc: "2.0",
@@ -46,35 +41,18 @@ async function ethereum(page: Page, next: number, refuse = false) {
     if (call.method === "eth_chainId") return result("0x1");
     if (call.method === "eth_getBlockByNumber")
       return result({
-        number: hex(HEAD),
+        number: hex(24_000_000),
         timestamp: hex(Math.floor(Date.now() / 1000)),
+        baseFeePerGas: hex(8n * GWEI),
       });
-    if (call.method === "eth_maxPriorityFeePerGas") return result(hex(TIP));
-    if (call.method === "eth_feeHistory") {
-      const [count, newest, percentiles] = call.params as [
-        string,
-        string,
-        number[],
-      ];
-      const last = newest === "latest" ? HEAD : Number(newest);
-      const blocks = Number(count);
-      if (!percentiles.length) {
-        if (refuse)
-          return { jsonrpc: "2.0", id: call.id, error: { code: -32000 } };
-        served.blocks += blocks;
-      }
-      const oldest = last - blocks + 1;
+    if (call.method === "eth_maxPriorityFeePerGas") return result(hex(GWEI));
+    if (call.method === "eth_feeHistory")
       return result({
-        oldestBlock: hex(oldest),
-        baseFeePerGas: Array.from({ length: blocks + 1 }, (_, i) =>
-          hex(oldest + i > HEAD ? next : DAY_FEE),
-        ),
-        gasUsedRatio: Array(blocks).fill(0.5),
-        ...(percentiles.length
-          ? { reward: Array(blocks).fill([hex(TIP)]) }
-          : {}),
+        oldestBlock: hex(24_000_000),
+        baseFeePerGas: [hex(8n * GWEI), hex(8n * GWEI)],
+        gasUsedRatio: [0.5],
+        reward: [[hex(GWEI)]],
       });
-    }
     return {
       jsonrpc: "2.0",
       id: call.id,
@@ -88,11 +66,29 @@ async function ethereum(page: Page, next: number, refuse = false) {
     });
   });
   await page.route("https://mainnet.base.org/**", (route) => route.abort());
-  return served;
 }
 
-/** A relayer (the wire's info and transfer quote) that quotes transfers. */
-async function relayer(page: Page) {
+/**
+ * A relayer (the wire's info and transfer quote) that quotes transfers and reports its gas at
+ * `GET /relay/batch`: the next base fee `base` against its 30-day median, or, with `median`
+ * null, no median yet. With `off`, its batch route is off, which reports no gas; with `down`,
+ * the read fails. Returns how often it was read.
+ */
+async function relayer(
+  page: Page,
+  {
+    base = 9n * GWEI,
+    median = MEDIAN as bigint | null,
+    down = false,
+    off = false,
+  }: {
+    base?: bigint;
+    median?: bigint | null;
+    down?: boolean;
+    off?: boolean;
+  } = {},
+) {
+  const reads = { batch: 0 };
   const common = {
     chainId: String(mock.chainId),
     pool: mock.pool,
@@ -102,6 +98,52 @@ async function relayer(page: Page) {
     const path = new URL(route.request().url()).pathname;
     if (path === "/relay/info")
       return route.fulfill({ json: { ...relayInfo.body, ...common } });
+    if (path === "/relay/batch") {
+      reads.batch++;
+      if (down) return route.fulfill({ status: 503, json: {} });
+      if (off)
+        return route.fulfill({ json: { enabled: false, reason: "off" } });
+      const now = Math.floor(Date.now() / 1000);
+      return route.fulfill({
+        json: {
+          enabled: true,
+          operations: ["transfer", "withdraw"],
+          slots: 16,
+          tiers: [4, 8, 16],
+          defaultTier: 8,
+          windows: [3600, 14400, 43200],
+          marginBps: 1000,
+          block: 100,
+          updatedAt: now,
+          queue: {
+            queued: 0,
+            oldestWaitSeconds: null,
+            coverageBps: 0,
+            triggerGasPriceWei: null,
+            toFill: { "4": 4, "8": 8, "16": 16 },
+            nextDeadline: null,
+          },
+          inFlight: null,
+          gas: {
+            priceWei: String(base + base / 8n + GWEI),
+            baseFeeWei: String(base),
+            median30dWei: median === null ? null : String(median),
+            hours: median === null ? 0 : 720,
+            since: median === null ? null : now - 2592000,
+            source: "ethereum-mainnet",
+          },
+          forecast: [],
+          history: {
+            admitted24h: 0,
+            settled24h: 0,
+            batches24h: 0,
+            medianWaitSeconds: null,
+            lastSettledAt: null,
+            aggregationSeconds: null,
+          },
+        },
+      });
+    }
     if (path !== "/relay/quote") return route.fulfill({ status: 404 });
     const body = route.request().postDataJSON();
     return route.fulfill({
@@ -115,11 +157,12 @@ async function relayer(page: Page) {
       },
     });
   });
+  return reads;
 }
 
 /** An account holding 25 USDC, on the Transfers page, with a review of a 10 USDC transfer open. */
 async function reviewTransfer(page: Page) {
-  await relayer(page);
+  await ethereum(page);
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
       json: { quotes: { USDC: { usd: 1, updatedAt: Date.now() } } },
@@ -170,7 +213,7 @@ async function reviewTransfer(page: Page) {
 }
 
 async function gasPage(page: Page) {
-  await relayer(page);
+  await ethereum(page);
   await installPool(page, deployment);
   await page.goto("/");
   await page
@@ -188,36 +231,37 @@ async function gasPage(page: Page) {
 
 const shots = process.env.SEAL_GAS_LEVEL_SHOTS;
 
-test("a relayed review says when gas is more than 20% over its median", async ({
+test("a relayed review says when gas is more than 20% over the relayer's 30-day median", async ({
   page,
 }) => {
   test.setTimeout(180_000);
-  // Next base fee 11.4 gwei: 12.4 gwei with the tip.
-  const served = await ethereum(page, 11_400_000_000);
+  // Next base fee 12.4 gwei against a 9.1 gwei median.
+  const reads = await relayer(page, { base: 12_400_000_000n });
   const terms = await reviewTransfer(page);
   const note = terms.getByRole("note").filter({ hasText: "Gas is high" });
   await expect(note).toHaveText(HIGH);
-  // The day, read once in chunks, is kept for the next read.
-  expect(served.blocks).toBe(7200);
-  const cached = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem("seal:gas-median:v1:1") ?? "null"),
-  );
-  expect(cached?.fees).toHaveLength(7200);
+  expect(reads.batch).toBeGreaterThan(0);
+  // The browser keeps no fee history of its own.
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith("seal:gas")),
+    ),
+  ).toEqual([]);
   if (shots) await page.screenshot({ path: `${shots}/review-gas-high.png` });
 });
 
 test("nothing is said within 20% of the median", async ({ page }) => {
   test.setTimeout(180_000);
-  // 10.92 gwei with the tip: exactly 120% of 9.1.
-  const served = await ethereum(page, 9_920_000_000);
+  // 10.92 gwei: exactly 120% of 9.1.
+  const reads = await relayer(page, { base: 10_920_000_000n });
   const terms = await reviewTransfer(page);
-  await expect.poll(() => served.blocks).toBe(7200);
+  await expect.poll(() => reads.batch).toBeGreaterThan(0);
   await expect(terms).toContainText("Relay fee");
   await expect(page.locator(".gas-level-notice")).toHaveCount(0);
 });
 
 test("the Gas page says so too", async ({ page }) => {
-  await ethereum(page, 11_400_000_000);
+  await relayer(page, { base: 12_400_000_000n });
   await gasPage(page);
   await expect(
     page.getByRole("note").filter({ hasText: "Gas is high" }),
@@ -225,10 +269,29 @@ test("the Gas page says so too", async ({ page }) => {
   if (shots) await page.screenshot({ path: `${shots}/gas-page-high.png` });
 });
 
-test("nothing is said when the RPC gives no history", async ({ page }) => {
-  await ethereum(page, 11_400_000_000, true);
+test("nothing is said when the relayer has no median yet", async ({ page }) => {
+  const reads = await relayer(page, { base: 50n * GWEI, median: null });
   await gasPage(page);
   // The page's own reading still shows the price.
   await expect(page.getByText("Base fee · next block")).toBeVisible();
+  await expect.poll(() => reads.batch).toBeGreaterThan(0);
+  await expect(page.locator(".gas-level-notice")).toHaveCount(0);
+});
+
+test("nothing is said when the relayer's batch route is off", async ({
+  page,
+}) => {
+  const reads = await relayer(page, { base: 50n * GWEI, off: true });
+  await gasPage(page);
+  await expect(page.getByText("Base fee · next block")).toBeVisible();
+  await expect.poll(() => reads.batch).toBeGreaterThan(0);
+  await expect(page.locator(".gas-level-notice")).toHaveCount(0);
+});
+
+test("nothing is said when the relayer doesn't answer", async ({ page }) => {
+  const reads = await relayer(page, { down: true });
+  await gasPage(page);
+  await expect(page.getByText("Base fee · next block")).toBeVisible();
+  await expect.poll(() => reads.batch).toBeGreaterThan(0);
   await expect(page.locator(".gas-level-notice")).toHaveCount(0);
 });

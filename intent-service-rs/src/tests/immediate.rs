@@ -122,6 +122,7 @@ async fn a_new_root_quote_prices_the_commit_in_its_one_fee_and_its_gas() {
         None,
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();
@@ -135,6 +136,7 @@ async fn a_new_root_quote_prices_the_commit_in_its_one_fee_and_its_gas() {
         None,
         true,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();

@@ -180,6 +180,7 @@ impl Vectors {
             fee_note: note,
             new_root: false,
             route: relay::Route::Direct,
+            tier: None,
             deadline: (NOW + TIMEOUT).to_string(),
             size_class: relay::class_of(operation, relay::Route::Direct),
             transport: "private-queue".into(),
@@ -530,6 +531,7 @@ fn fixtures() -> BTreeMap<String, Value> {
             timeout_seconds: Some(TIMEOUT),
             new_root: quote.new_root,
             route: quote.route,
+            tier: quote.tier,
         };
         out.insert(
             format!("quote-{name}"),

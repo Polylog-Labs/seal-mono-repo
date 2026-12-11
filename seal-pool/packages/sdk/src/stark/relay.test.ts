@@ -7,8 +7,10 @@ import {
   RETRY_AFTER_LIMIT_SECONDS,
   RelayerError,
   isFinalBatchSlot,
+  readRelayBatchInfo,
   relayBatches,
   relayClient,
+  validateRelayBatchState,
   retryAfterSeconds,
   retryingFetch,
 } from "./relay.js";
@@ -348,14 +350,15 @@ describe("a relay client on the batch route", () => {
       pool: POOL,
       fetch: request,
     });
-  const batchQuote = (route?: "batch") => ({
+  const batchQuote = (route?: "batch", tier: number | null = 8) => ({
     ...quoteOf(false),
     deadline: "1800003000",
     sizeClass: 196608,
     ...(route ? { route } : {}),
+    ...(route && tier !== null ? { tier } : {}),
   });
 
-  it("asks with route batch and no timeout, and requotes on the same route", async () => {
+  it("asks with route batch, the default tier and wait, and requotes on the same route", async () => {
     const { request, calls } = scripted([
       () => ok(batchQuote("batch")),
       () => ok({ ...batchQuote("batch"), newRoot: true }),
@@ -366,6 +369,8 @@ describe("a relay client on the batch route", () => {
     );
     expect(relay).toMatchObject({
       route: "batch",
+      tier: 8,
+      timeoutSeconds: 3600,
       quoteId: "ab".repeat(32),
       deadline: 1_800_003_000n,
     });
@@ -374,12 +379,80 @@ describe("a relay client on the batch route", () => {
       operation: "transfer",
       feePosition: FEE_POSITION,
       route: "batch",
+      tier: 8,
+      timeoutSeconds: 3600,
     });
     await relay.requote!(true);
     expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
       route: "batch",
+      tier: 8,
+      timeoutSeconds: 3600,
       newRoot: true,
     });
+  });
+
+  it("asks for the tier and wait chosen, keeps them on a requote, and waits an hour at most over the current root", async () => {
+    const { request, calls } = scripted([
+      () => ok(batchQuote("batch", 16)),
+      () => ok({ ...batchQuote("batch", 16), newRoot: true }),
+    ]);
+    const relayer = client(request);
+    const relay = relayer.relay(
+      await relayer.quote("transfer", FEE_POSITION, {
+        route: "batch",
+        tier: 16,
+        timeoutSeconds: 43200,
+      }),
+      { timeoutSeconds: 43200 },
+    );
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+      tier: 16,
+      timeoutSeconds: 43200,
+    });
+    expect(relay).toMatchObject({ tier: 16, timeoutSeconds: 43200 });
+    const again = await relay.requote!(true);
+    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+      route: "batch",
+      tier: 16,
+      timeoutSeconds: 3600,
+      newRoot: true,
+    });
+    expect(again.timeoutSeconds).toBe(3600);
+  });
+
+  it("refuses a batch quote for another tier, and a tier or wait it doesn't offer", async () => {
+    for (const answer of [batchQuote("batch", 4), batchQuote("batch", null)]) {
+      const { request } = scripted([() => ok(answer)]);
+      await expect(
+        client(request).quote("transfer", FEE_POSITION, {
+          route: "batch",
+          tier: 8,
+        }),
+      ).rejects.toThrow("The relayer quoted another action");
+    }
+    const { request: direct } = scripted([
+      () => ok({ ...quoteOf(false), tier: 8 }),
+    ]);
+    await expect(
+      client(direct).quote("transfer", FEE_POSITION),
+    ).rejects.toThrow("The relayer quoted another action");
+    const { request, calls } = scripted([]);
+    await expect(
+      client(request).quote("transfer", FEE_POSITION, {
+        route: "batch",
+        tier: 2 as never,
+      }),
+    ).rejects.toThrow("Ask for a batch tier of 4, 8 or 16");
+    await expect(
+      client(request).quote("transfer", FEE_POSITION, {
+        route: "batch",
+        timeoutSeconds: 600 as never,
+      }),
+    ).rejects.toThrow("a wait of 1, 4 or 12 hours");
+    await expect(
+      client(request).quote("transfer", FEE_POSITION, { tier: 8 }),
+    ).rejects.toThrow("Only a batch quote has a tier and a wait");
+    expect(calls).toHaveLength(0);
   });
 
   it("never sends a route for a direct quote", async () => {
@@ -413,13 +486,44 @@ describe("a relay client on the batch route", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("reads the batch capability from /relay/info", () => {
+  it("reads the batch capability from /relay/info", async () => {
     const batch = {
       slots: 16,
-      quoteSeconds: 3600,
-      margin: 0.1,
       operations: ["transfer", "withdraw"],
+      tiers: [4, 8, 16],
+      defaultTier: 8,
+      windows: [3600, 14400, 43200],
     };
+    expect(readRelayBatchInfo(batch)).toEqual(batch);
+    // The batch signer's address is the relayer's own business: read past, not kept.
+    expect(
+      readRelayBatchInfo({
+        ...batch,
+        signer: "0x00000000000000000000000000000000000000c4",
+      }),
+    ).toEqual(batch);
+    for (const broken of [
+      { ...batch, tiers: [8, 4] },
+      { ...batch, tiers: [3, 8] },
+      { ...batch, tiers: [] },
+      { ...batch, defaultTier: 16, tiers: [4, 8] },
+      { ...batch, windows: [600] },
+      { ...batch, windows: undefined },
+      { ...batch, operations: ["consolidate"] },
+      { ...batch, slots: 17 },
+      "yes",
+    ])
+      expect(readRelayBatchInfo(broken)).toBeUndefined();
+    // A section that doesn't hold together offers no batch route, and the rest still reads.
+    const { request } = scripted([
+      () => ok({ ...info, batch }),
+      () => ok({ ...info, batch: { ...batch, defaultTier: 2 } }),
+    ]);
+    const relayer = client(request);
+    expect((await relayer.info()).batch).toEqual(batch);
+    const without = await relayer.info();
+    expect(without.batch).toBeUndefined();
+    expect(without.relayer).toBe(info.relayer);
     expect(relayBatches({ batch } as never, "withdraw")).toBe(true);
     expect(relayBatches({ batch } as never, "consolidate")).toBe(false);
     expect(
@@ -538,5 +642,159 @@ describe("a batch submission", () => {
         },
       ]),
     ).toThrow("The proof is too large to relay");
+  });
+});
+
+describe("the relayer's batch queue (GET /relay/batch)", () => {
+  const live = () => ({
+    enabled: true,
+    operations: ["transfer", "withdraw"],
+    slots: 16,
+    tiers: [4, 8, 16],
+    defaultTier: 8,
+    windows: [3600, 14400, 43200],
+    marginBps: 1000,
+    block: 123,
+    updatedAt: 1765500000,
+    queue: {
+      queued: 5,
+      oldestWaitSeconds: 1840,
+      coverageBps: 6200,
+      triggerGasPriceWei: "123",
+      toFill: { "4": 0, "8": 3, "16": 11 },
+      nextDeadline: 1765503600,
+    },
+    inFlight: null,
+    gas: {
+      priceWei: "2000000000",
+      baseFeeWei: "1500000000",
+      median30dWei: "1800000000",
+      hours: 712,
+      since: 1762900000,
+      source: "ethereum-mainnet",
+    },
+    forecast: [
+      { tier: 8, window: 43200, etaSeconds: 5400, probability: 0.82 },
+      { tier: 16, window: 3600, etaSeconds: null, probability: 0 },
+    ],
+    history: {
+      admitted24h: 14,
+      settled24h: 11,
+      batches24h: 2,
+      medianWaitSeconds: 2100,
+      lastSettledAt: 1765490000,
+      aggregationSeconds: 212,
+    },
+  });
+
+  it("reads a live queue, its wei amounts as bigints", () => {
+    const state = validateRelayBatchState(live());
+    expect(state.enabled).toBe(true);
+    if (!state.enabled) return;
+    expect(state.queue).toEqual({
+      queued: 5,
+      oldestWaitSeconds: 1840,
+      coverageBps: 6200,
+      triggerGasPriceWei: 123n,
+      toFill: { 4: 0, 8: 3, 16: 11 },
+      nextDeadline: 1765503600,
+    });
+    expect(state.gas.median30dWei).toBe(1_800_000_000n);
+    expect(state.forecast[1]).toEqual({
+      tier: 16,
+      window: 3600,
+      etaSeconds: null,
+      probability: 0,
+    });
+    const empty = validateRelayBatchState({
+      ...live(),
+      queue: {
+        queued: 0,
+        oldestWaitSeconds: null,
+        coverageBps: 0,
+        triggerGasPriceWei: null,
+        toFill: { "4": 4, "8": null, "16": null },
+        nextDeadline: null,
+      },
+      inFlight: {
+        stage: "aggregating",
+        slots: 9,
+        startedAt: 1765499000,
+        etaSeconds: 240,
+      },
+      gas: { ...live().gas, median30dWei: null, hours: 0, since: null },
+    });
+    expect(empty.enabled && empty.inFlight?.stage).toBe("aggregating");
+    expect(empty.enabled && empty.gas.median30dWei).toBeNull();
+  });
+
+  it("reads a route that is off with only its reason and gas", () => {
+    expect(validateRelayBatchState({ enabled: false, reason: "off" })).toEqual({
+      enabled: false,
+      reason: "off",
+    });
+    expect(
+      validateRelayBatchState({ enabled: false, gas: live().gas }),
+    ).toMatchObject({ enabled: false, gas: { priceWei: 2_000_000_000n } });
+  });
+
+  it("refuses a state that doesn't hold together", () => {
+    const broken: unknown[] = [
+      null,
+      [],
+      { enabled: "yes" },
+      { enabled: false, reason: 3 },
+      { enabled: false, gas: { priceWei: 1 } },
+      { ...live(), tiers: [4, 8, 12] },
+      { ...live(), defaultTier: 32 },
+      { ...live(), windows: [] },
+      { ...live(), marginBps: -1 },
+      { ...live(), block: 1.5 },
+      { ...live(), queue: { ...live().queue, queued: -1 } },
+      { ...live(), queue: { ...live().queue, coverageBps: "6200" } },
+      { ...live(), queue: { ...live().queue, triggerGasPriceWei: "0x7b" } },
+      { ...live(), queue: { ...live().queue, toFill: { "8": -2 } } },
+      { ...live(), inFlight: { stage: "waiting", slots: 1, startedAt: 1 } },
+      { ...live(), inFlight: { stage: "settling", slots: 17, startedAt: 1 } },
+      { ...live(), gas: { ...live().gas, priceWei: "1e9" } },
+      { ...live(), gas: { ...live().gas, source: "oracle" } },
+      {
+        ...live(),
+        forecast: [{ tier: 8, window: 3600, etaSeconds: 1, probability: 1.2 }],
+      },
+      {
+        ...live(),
+        forecast: [{ tier: 2, window: 3600, etaSeconds: 1, probability: 0.5 }],
+      },
+      {
+        ...live(),
+        forecast: [{ tier: 8, window: 600, etaSeconds: 1, probability: 0.5 }],
+      },
+      { ...live(), forecast: {} },
+      { ...live(), history: { ...live().history, batches24h: null } },
+      { ...live(), queue: undefined },
+    ];
+    for (const value of broken)
+      expect(() => validateRelayBatchState(value)).toThrow(
+        /Invalid relayer batch (state|gas)/,
+      );
+  });
+
+  it("is read from the relayer and checked", async () => {
+    const { request, calls } = scripted([
+      () => ok(live()),
+      () => ok({ ...live(), forecast: [{ tier: 8 }] }),
+    ]);
+    const relayer = relayClient({
+      url: "http://relayer.test/",
+      chainId: CHAIN,
+      pool: POOL,
+      fetch: request,
+    });
+    expect((await relayer.batch()).enabled).toBe(true);
+    expect(calls[0].url).toBe("http://relayer.test/relay/batch");
+    await expect(relayer.batch()).rejects.toThrow(
+      "Invalid relayer batch state.",
+    );
   });
 });

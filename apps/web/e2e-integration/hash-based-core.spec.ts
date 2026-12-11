@@ -163,8 +163,8 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     await bob.page
       .getByRole("button", { name: "Close dialog", exact: true })
       .click();
-    // A hash-based payment address: `pk ‖ viewing key`, in hex.
-    expect(bobAddress).toMatch(/^0x[0-9a-f]{2496}$/);
+    // A SEAL address: `SEAL_` and its letters-only checksummed encoding.
+    expect(bobAddress).toMatch(/^SEAL_[A-Za-z]+$/);
     await send(alice.page, "ETH", "0.25", bobAddress);
     await confirmAndFinish(
       alice.page,

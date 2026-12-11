@@ -228,6 +228,7 @@ async fn run() -> anyhow::Result<()> {
                         input.fee_position,
                         input.new_root,
                         domain::relay::Route::Direct,
+                        crate::domain::relay::DEFAULT_BATCH_TIER,
                     )
                     .await?,
                 )?

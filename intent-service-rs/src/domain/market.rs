@@ -243,6 +243,7 @@ pub async fn issue_request(
     fee_position: B256,
     new_root: bool,
     route: super::relay::Route,
+    tier: u8,
 ) -> Result<Quote> {
     let token = config
         .positions
@@ -273,6 +274,7 @@ pub async fn issue_request(
             Some(conversion),
             new_root,
             route,
+            tier,
         )
         .await
         .context("network cost unavailable");
@@ -306,6 +308,7 @@ pub async fn issue_request(
             }),
             new_root,
             route,
+            tier,
         )
         .await;
     }
@@ -319,6 +322,7 @@ pub async fn issue_request(
         None,
         new_root,
         route,
+        tier,
     )
     .await
 }

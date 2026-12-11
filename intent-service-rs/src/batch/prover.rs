@@ -1,7 +1,10 @@
 //! The `seal-stark` subprocesses of the batch route: `batch-check` at admission and `aggregate`
-//! before settlement. Each runs with a deadline and is killed past it; on Linux it runs with
+//! before settlement. Each runs with a deadline and is killed past it. On Linux each runs with
 //! `oom_score_adj` 1000, so when the box runs short of memory the kernel kills the aggregation and
-//! not the service.
+//! not the service, and `aggregate` runs at the lowest CPU and I/O priority (`nice 19`,
+//! `ionice -c3` where installed), so the service, its database and direct sends come first while
+//! it proves. An aggregation the kernel killed reports `Killed`: the engine tries again with
+//! every large layer lazy (`SEAL_LAZY_LDE_LAYERS=all`) and charges the slots nothing for it.
 
 use crate::config::Config;
 use alloy::primitives::{Address, B256};
@@ -53,13 +56,31 @@ impl Terms {
     }
 }
 
-fn command(config: &Config) -> Command {
+/// An aggregation the kernel killed (`SIGKILL`): the machine ran short of memory, not the proofs.
+#[derive(Debug)]
+pub struct Killed;
+impl std::fmt::Display for Killed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("seal-stark was killed (out of memory)")
+    }
+}
+impl std::error::Error for Killed {}
+
+/// The `seal-stark` command; `background` runs it at the lowest CPU and I/O priority.
+fn command(config: &Config, background: bool) -> Command {
     let binary = config.batch.seal_stark();
-    let mut command = if cfg!(target_os = "linux") {
+    let mut command = if cfg!(unix) {
+        let priority = if background {
+            "renice -n 19 -p $$ >/dev/null 2>&1; command -v ionice >/dev/null 2>&1 && ionice -c3 -p $$ >/dev/null 2>&1; "
+        } else {
+            ""
+        };
         let mut command = Command::new("/bin/sh");
         command
             .arg("-c")
-            .arg("echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec \"$@\"")
+            .arg(format!(
+                "echo 1000 > /proc/self/oom_score_adj 2>/dev/null; {priority}exec \"$@\""
+            ))
             .arg("seal-stark")
             .arg(binary);
         command
@@ -77,6 +98,10 @@ async fn run(mut command: Command, seconds: u64, what: &str) -> Result<String> {
     let output = tokio::time::timeout(Duration::from_secs(seconds), command.output())
         .await
         .with_context(|| format!("{what} timed out after {seconds} s"))??;
+    #[cfg(unix)]
+    if std::os::unix::process::ExitStatusExt::signal(&output.status) == Some(9) {
+        return Err(Killed.into());
+    }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last = stderr.lines().last().unwrap_or("").trim().to_owned();
@@ -88,7 +113,7 @@ async fn run(mut command: Command, seconds: u64, what: &str) -> Result<String> {
 /// Checks a batch client proof at `proof` against `terms` and the batch tag, and returns its two
 /// nullifiers.
 pub async fn check(config: &Config, proof: &Path, terms: &Terms) -> Result<[B256; 2]> {
-    let mut command = command(config);
+    let mut command = command(config, false);
     command
         .arg("batch-check")
         .arg("--proof")
@@ -125,10 +150,19 @@ pub async fn check(config: &Config, proof: &Path, terms: &Terms) -> Result<[B256
     Ok([words[0], words[1]])
 }
 
-/// Aggregates the client proofs `files`, in slot order, into the settlement package in `out`.
-pub async fn aggregate(config: &Config, files: &[std::path::PathBuf], out: &Path) -> Result<()> {
+/// Aggregates the client proofs `files`, in slot order, into the settlement package in `out`;
+/// with `low_memory` every large layer keeps its low-degree extensions lazily.
+pub async fn aggregate(
+    config: &Config,
+    files: &[std::path::PathBuf],
+    out: &Path,
+    low_memory: bool,
+) -> Result<()> {
     let key = config.batch.root_key();
-    let mut command = command(config);
+    let mut command = command(config, true);
+    if low_memory {
+        command.env("SEAL_LAZY_LDE_LAYERS", "all");
+    }
     command
         .arg("aggregate")
         .args(["--slots", "16"])

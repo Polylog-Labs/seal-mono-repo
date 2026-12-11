@@ -221,15 +221,6 @@ export function validateConfig(value: unknown): Config {
     throw new Error("Invalid pinned fork configuration.");
   if (config.local && !isLocalConfig(config))
     throw new Error("Invalid local network configuration.");
-  // The batch route needs the pool's batch settlement, deployed only on local forks for now.
-  if (
-    config.batchRoute !== undefined &&
-    (config.batchRoute !== true ||
-      !config.local ||
-      !config.relayerUrl ||
-      !nativeListing)
-  )
-    throw new Error("Invalid batch settlement configuration.");
   if (config.rpcPolicy) {
     validateRpcPolicy(config.rpcPolicy);
     if (!config.local && config.rpcPolicy.maxHeadAgeSeconds === 0)
@@ -423,6 +414,7 @@ function validateSealPool(config: Config) {
     seal.convertAdapter,
     seal.routeSolver,
     seal.depositAddressFactory,
+    seal.batchSettlement,
   ].filter((value) => value !== undefined);
   if (
     adapters.some(

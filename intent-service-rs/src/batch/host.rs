@@ -14,7 +14,7 @@ use crate::{
 };
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolCall;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 alloy::sol! {
     function transfer(address to, uint256 amount) returns (bool);
@@ -27,13 +27,20 @@ use std::{path::Path, sync::Arc};
 pub struct Price {
     /// The next block's base fee plus the tip: what a transaction pays if mined next.
     pub price: U256,
-    /// What a batch must pay for itself at to start (`pricing::start_price`).
+    /// What a batch must pay for itself at to start (`pricing::start_price`), at the gas price
+    /// fees are quoted at (Ethereum mainnet's on a Sepolia test-subsidy relayer).
     pub start: U256,
     /// Twice the next base fee plus the tip, within the policy's cap.
     pub max_fee: U256,
     pub priority: U256,
-    /// One fee note's share of the claim that later spends it, at `price`.
+    /// One fee note's share of the claim that later spends it, at the quoted price.
     pub claim: U256,
+    /// The block fees are priced at (Ethereum mainnet's on a Sepolia test-subsidy relayer), and
+    /// its next base fee: what the 30-day median (`gas`) samples.
+    pub block: u64,
+    pub base_fee: U256,
+    /// `ethereum-mainnet` or `chain`.
+    pub source: &'static str,
 }
 
 /// A simulated call's outcome.
@@ -57,10 +64,15 @@ pub trait Host {
     /// Whether the token a slot pays out in would take the transfer to its recipient: a refused
     /// ERC-20 transfer reverts the whole batch (an ETH payout that fails is credited instead).
     async fn pays(&self, slot: &Slot) -> Result<bool>;
-    /// Whether the executor may send a transaction now: signing on, nothing else of it unmined.
+    /// Whether the batch signer may send a transaction now: signing on, its key loaded.
     fn ready(&self) -> bool;
     async fn transaction(&self, command: BatchCommand) -> Result<BatchSent>;
-    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> Result<()>;
+    /// Aggregates `proofs` into `out`; with `low_memory` the prover keeps every large layer
+    /// lazily (after an aggregation the kernel killed).
+    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path, low_memory: bool) -> Result<()>;
+    /// `count` base fees ending at block `newest` of the network fees are priced at, and the
+    /// block of the first: a page of `eth_feeHistory`.
+    async fn fee_history(&self, newest: u64, count: u64) -> Result<(u64, Vec<U256>)>;
     /// Whether `seal-stark batch-check` still accepts a slot's proof under its terms.
     async fn check(&self, slot: &Slot, proof: &[u8]) -> Result<bool>;
     async fn known_root(&self, root: B256) -> Result<bool>;
@@ -116,17 +128,39 @@ impl Host for Live {
     async fn price(&self) -> Result<Price> {
         let head = self.head().await?;
         let price = quote::add(head.next_base_fee, head.priority)?;
-        let start = super::pricing::start_price(head.next_base_fee, head.priority);
+        // Fees are judged at the price they were quoted at: Ethereum mainnet's on Sepolia in
+        // test-subsidy mode (`quote::fee_price`), so its batches form as they would on mainnet.
+        let mainnet = if self.config.quotes_mainnet_gas() {
+            self.rpc.mainnet_gas().await
+        } else {
+            None
+        };
+        let (gas, block, source) = match mainnet {
+            Some(reading) => (reading.price, reading.block, "ethereum-mainnet"),
+            None => (quote::gas_price(&head), head.number, "chain"),
+        };
+        let start = super::pricing::start_price(gas.next_base_fee, gas.priority);
         let cap = crate::config::uint(&self.config.max_fee_per_gas_wei)?;
-        let claim = quote::network_cost(&self.config, &self.rpc, &head, price, "transfer", 1, 0)
-            .await?
-            .claim_wei;
+        let claim = quote::network_cost(
+            &self.config,
+            &self.rpc,
+            &head,
+            gas.price()?,
+            "transfer",
+            1,
+            0,
+        )
+        .await?
+        .claim_wei;
         Ok(Price {
             price,
             start,
             max_fee: head.max_fee.min(cap),
             priority: head.priority,
             claim,
+            block,
+            base_fee: gas.next_base_fee,
+            source,
         })
     }
     async fn spent(&self, nullifier: B256) -> Result<bool> {
@@ -145,7 +179,9 @@ impl Host for Live {
     }
     async fn simulate(&self, to: Address, data: &Bytes) -> Result<Simulated> {
         let head = self.head().await?;
-        let tx = json!({"from":self.config.executor,"to":to,"data":data,"value":"0x0",
+        // From the batch signer, which sends it.
+        let from = self.direct.batch_address().unwrap_or(self.config.executor);
+        let tx = json!({"from":from,"to":to,"data":data,"value":"0x0",
             "gas":format!("0x{:x}", worker::MAX_TRANSACTION_GAS)});
         match self.rpc.request("eth_call", json!([tx, head.at()])).await {
             Ok(_) => {}
@@ -197,13 +233,17 @@ impl Host for Live {
             Err(error) => Err(error),
         }
     }
+    /// The batch signer sends on its own nonce: the executor's other transactions never hold it
+    /// up, nor it them.
     fn ready(&self) -> bool {
-        !self.config.pause_signing && self.config.mode != "simulate" && !self.direct.load().busy
+        !self.config.pause_signing
+            && self.config.mode != "simulate"
+            && self.direct.batch_address().is_some()
     }
     async fn transaction(&self, command: BatchCommand) -> Result<BatchSent> {
         self.direct.batch(command).await
     }
-    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> Result<()> {
+    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path, low_memory: bool) -> Result<()> {
         let inputs = tempfile::tempdir()?;
         let mut files = Vec::with_capacity(proofs.len());
         for (i, proof) in proofs.iter().enumerate() {
@@ -214,7 +254,34 @@ impl Host for Live {
         if !self.config.batch.root_key().is_file() {
             bail!("root16.key is missing");
         }
-        super::prover::aggregate(&self.config, &files, out).await
+        super::prover::aggregate(&self.config, &files, out, low_memory).await
+    }
+    async fn fee_history(&self, newest: u64, count: u64) -> Result<(u64, Vec<U256>)> {
+        let params = json!([format!("0x{count:x}"), format!("0x{newest:x}"), []]);
+        let history = if self.config.quotes_mainnet_gas() {
+            self.rpc
+                .mainnet_request("eth_feeHistory", params)
+                .await
+                .context("No mainnet endpoint served the fee history")?
+        } else {
+            self.rpc
+                .background()
+                .request("eth_feeHistory", params)
+                .await?
+        };
+        let oldest = rpc::number(&history["oldestBlock"])?;
+        let fees = history["baseFeePerGas"]
+            .as_array()
+            .context("Fee history without base fees")?
+            .iter()
+            .take(count as usize)
+            .map(rpc::quantity)
+            .collect::<Result<Vec<_>>>()?;
+        anyhow::ensure!(
+            fees.len() as u64 == count && oldest + count == newest + 1,
+            "Fee history of another range"
+        );
+        Ok((oldest, fees))
     }
     async fn check(&self, slot: &Slot, proof: &[u8]) -> Result<bool> {
         let Some(values) = super::admission::proof_values(proof)

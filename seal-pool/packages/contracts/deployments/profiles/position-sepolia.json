@@ -1,10 +1,10 @@
 {
   "chainId": 11155111,
   "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+  "weth": "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c",
   "mockAave": {
     "addressesProvider": "0x012bAC54348C0E635dCAc9D5FB99f06F24136C9A",
-    "faucet": "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D",
-    "wethBuffer": "0.1"
+    "faucet": "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D"
   },
   "solver": {
     "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
@@ -42,14 +42,6 @@
       "stablecoin": true,
       "modes": ["idle", "aave"],
       "aprBps": 500
-    },
-    {
-      "symbol": "WETH",
-      "address": "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c",
-      "decimals": 18,
-      "stablecoin": false,
-      "modes": ["idle", "aave"],
-      "aprBps": 200
     },
     {
       "symbol": "DAI",

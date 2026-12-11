@@ -37,6 +37,7 @@ pub struct Memory {
     pub slots: std::collections::BTreeMap<String, (Slot, Vec<u8>, Vec<u8>)>,
     pub locks: std::collections::BTreeMap<B256, String>,
     pub batches: std::collections::BTreeMap<String, (bool, Batch)>,
+    pub gas: std::collections::BTreeMap<(String, u64), alloy::primitives::U256>,
 }
 
 fn lock_key(pool: &str, nullifier: &B256) -> String {
@@ -389,6 +390,73 @@ impl Store {
                     .insert(batch.id.clone(), (open, batch.clone()));
                 Ok(())
             }
+        }
+    }
+
+    /// Saves the median base fee of `bucket` (`batch::gas`) for `source`.
+    pub async fn save_gas(
+        &self,
+        source: &str,
+        bucket: u64,
+        median: alloy::primitives::U256,
+    ) -> Result<()> {
+        match self {
+            Self::Postgres { scope, .. } => {
+                self.client()
+                    .await?
+                    .execute(
+                        "INSERT INTO seal_batch.gas(chain_id,source,bucket,median_wei) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                        &[&scope.chain_id, &source, &(bucket as i64), &median.to_string()],
+                    )
+                    .await?;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Memory(memory) => {
+                memory
+                    .lock()
+                    .unwrap()
+                    .gas
+                    .entry((source.to_owned(), bucket))
+                    .or_insert(median);
+                Ok(())
+            }
+        }
+    }
+
+    /// The saved median base fees of `source` from `since` (a bucket) on.
+    pub async fn gas(
+        &self,
+        source: &str,
+        since: u64,
+    ) -> Result<std::collections::BTreeMap<u64, alloy::primitives::U256>> {
+        match self {
+            Self::Postgres { scope, .. } => {
+                let rows = self
+                    .client()
+                    .await?
+                    .query(
+                        "SELECT bucket,median_wei FROM seal_batch.gas WHERE chain_id=$1 AND source=$2 AND bucket>=$3",
+                        &[&scope.chain_id, &source, &(since as i64)],
+                    )
+                    .await?;
+                rows.iter()
+                    .map(|row| {
+                        let bucket: i64 = row.get(0);
+                        let median: String = row.get(1);
+                        Ok((u64::try_from(bucket)?, median.parse()?))
+                    })
+                    .collect()
+            }
+            #[cfg(test)]
+            Self::Memory(memory) => Ok(memory
+                .lock()
+                .unwrap()
+                .gas
+                .iter()
+                .filter(|((s, bucket), _)| s == source && *bucket >= since)
+                .map(|((_, bucket), median)| (*bucket, *median))
+                .collect()),
         }
     }
 }

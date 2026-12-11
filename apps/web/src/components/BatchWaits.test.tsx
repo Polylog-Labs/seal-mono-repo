@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InFlightRecord } from "@seal-pool/sdk/stark";
 import { activate } from "../../../shared/i18n/core";
 import ru from "../../../shared/i18n/locales/ru/app.json" with { type: "json" };
-import { batchTerm, settlementChoice } from "../batch-settlement";
+import type { SettlementOffer } from "../batch-settlement";
 import { batchWaitRows } from "../use-batch-waits";
 import { BatchWaits } from "./BatchWaits";
 import { ActionReview } from "./FundsReview";
@@ -57,7 +57,26 @@ const waits = (
   );
 
 describe("the review of a batchable action", () => {
-  const review = (choice?: ReturnType<typeof settlementChoice>) =>
+  const offer = (): SettlementOffer => ({
+    direct: {
+      fee: "0.40 USDC",
+      review: { terms: [{ label: "Relay fee", value: "0.40 USDC" }] },
+    },
+    tiers: [4, 8, 16],
+    windows: [3600, 14400, 43200],
+    defaultTier: 8,
+    relayer: {} as never,
+    quote: async (tier, window) => ({
+      tier,
+      window,
+      fee: "0.06 USDC",
+      saving: 85,
+      deadline: 1_700_003_600,
+      review: { amount: "9.94 USDC" },
+    }),
+    onChange: () => {},
+  });
+  const review = (settlement?: SettlementOffer) =>
     renderToStaticMarkup(
       <ActionReview
         review={{
@@ -70,47 +89,27 @@ describe("the review of a batchable action", () => {
           note: "",
           terms: [{ label: "Relay fee", value: "0.40 USDC" }],
           relayed: true,
-          choice,
+          settlement,
         }}
         busy={false}
         confirm={() => {}}
       />,
     );
 
-  it("offers its own transaction first and the batch beside it, each with its fee", () => {
-    const html = review(
-      settlementChoice({
-        direct: {
-          fee: "0.40 USDC",
-          review: { terms: [{ label: "Relay fee", value: "0.40 USDC" }] },
-        },
-        batch: {
-          fee: "0.06 USDC",
-          seconds: 3600,
-          review: {
-            amount: "9.94 USDC",
-            terms: [
-              { label: "Relay fee", value: "0.06 USDC" },
-              batchTerm(3600),
-            ],
-          },
-        },
-        onChange: () => {},
-      }),
-    );
+  it("offers its own transaction first and the batch beside it", () => {
+    const html = review(offer());
     const shown = text(html);
     expect(html.match(/type="radio"/g)).toHaveLength(2);
     expect(shown).toContain("When it settles");
     expect(shown).toContain(
       "Send now 0.40 USDC fee · settles in about a minute",
     );
-    expect(shown).toContain(
-      "Batched 0.06 USDC fee · cheaper, settles with other actions within 60 min",
-    );
+    // The batch's fee comes from its own quote, asked once the review shows.
+    expect(shown).toContain("Batched Getting fee…");
     // The default is its own transaction: its amount and terms show first.
     expect(html.indexOf('checked=""')).toBeLessThan(html.indexOf("Batched"));
     expect(shown).toContain("9.60 USDC");
-    expect(shown).not.toContain("Within 60 min, in a batch");
+    expect(shown).not.toContain("How long it may wait");
   });
 
   it("offers nothing more where the batch route isn't offered", () => {
@@ -166,5 +165,80 @@ describe("batched actions in Activity", () => {
     } finally {
       activate("en");
     }
+  });
+});
+
+describe("a waiting slot's queue", () => {
+  const live = {
+    enabled: true,
+    operations: ["transfer", "withdraw"],
+    slots: 16,
+    tiers: [4, 8, 16],
+    defaultTier: 8,
+    windows: [3600, 14400, 43200],
+    marginBps: 1000,
+    block: 1,
+    updatedAt: 1,
+    queue: {
+      queued: 5,
+      oldestWaitSeconds: 600,
+      coverageBps: 6200,
+      triggerGasPriceWei: 8_400_000_000n,
+      toFill: { 4: 0, 8: 3, 16: 11 },
+      nextDeadline: 2,
+    },
+    inFlight: null,
+    gas: {
+      priceWei: 1n,
+      baseFeeWei: 1n,
+      median30dWei: null,
+      hours: 0,
+      since: null,
+      source: "ethereum-mainnet",
+    },
+    forecast: [{ tier: 8, window: 3600, etaSeconds: 1500, probability: 0.7 }],
+    history: {
+      admitted24h: 0,
+      settled24h: 0,
+      batches24h: 0,
+      medianWaitSeconds: null,
+      lastSettledAt: null,
+      aggregationSeconds: null,
+    },
+  } as const;
+  const shown = (wait?: "aggregating") =>
+    renderToStaticMarkup(
+      <BatchWaits
+        rows={batchWaitRows(
+          [record(`0x${"01".repeat(32)}`, { deadline: 4_000_000_000n })],
+          {
+            [`0x${"01".repeat(32)}`]: { ...label, tier: 8, window: 3600 },
+          },
+          wait ? { [`0x${"01".repeat(32)}`]: { wait } } : {},
+          () => "3:12 PM",
+        )}
+        busy={false}
+        queue={live as never}
+        sendNow={() => {}}
+        dismiss={() => {}}
+      />,
+    );
+
+  it("shows how much of the batch is covered, who waits, its trigger gas and its ETA", () => {
+    const html = shown();
+    expect(html).toContain('role="meter"');
+    expect(html).toContain('aria-valuenow="62"');
+    expect(html).toContain("width:62%");
+    const said = text(html);
+    expect(said).toContain("62% covered");
+    expect(said).toContain("5 waiting");
+    expect(said).toContain("starts at 8.4 gwei or less");
+    expect(said).toContain("likely in about 25 min");
+    expect(said).toMatch(/\d+ h left/);
+    expect(said).toContain("Send now");
+  });
+
+  it("shows no queue once its batch is under way", () => {
+    expect(shown("aggregating")).not.toContain('role="meter"');
   });
 });

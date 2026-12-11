@@ -10,13 +10,16 @@
 //! `seal-stark aggregate` and settles them through the executor (`settlement`), checking the fees
 //! still cover what is left before each transaction. `/relay/status/{id}` follows each slot:
 //! `queued`, `aggregating`, `settling`, then `settled`, `skipped` (with its reason), `released`
-//! or `expired`.
+//! or `expired`. `GET /relay/batch` reports the queue as a whole (`queue`): how full it is, the
+//! batch in flight, the gas price against its 30-day median (`gas`), and each tier's outlook.
 
 pub mod admission;
 pub mod engine;
+pub mod gas;
 pub mod host;
 pub mod pricing;
 pub mod prover;
+pub mod queue;
 pub mod settlement;
 pub mod store;
 #[cfg(test)]
@@ -118,6 +121,9 @@ pub struct Slot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_hash: Option<B256>,
     pub admitted_at: u64,
+    /// When it settled, was skipped, released or expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
 }
 impl Slot {
     pub fn expiry(&self) -> u64 {
@@ -166,6 +172,10 @@ pub struct Batch {
     /// When its fees first stopped covering what is left, if they do not now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncovered_since: Option<u64>,
+    /// The margin its fees had to cover it with to start: `batch.marginBps`, or
+    /// `batch.urgentMarginBps` for one started to save a slot from its deadline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_bps: Option<u64>,
     pub started_at: u64,
 }
 /// A mined `settle`: its hash and its receipt's logs.
@@ -193,23 +203,44 @@ pub type Statuses = Arc<RwLock<BTreeMap<String, Value>>>;
 pub struct Route {
     pub statuses: Statuses,
     pub admission: admission::Admission,
+    /// What `GET /relay/batch` answers (`queue`), rebuilt by the engine each block.
+    pub report: engine::Report,
+    /// The address batch transactions are sent from (`runtime::direct::batch::batch_signer`).
+    pub signer: Option<alloy::primitives::Address>,
 }
 impl Route {
     /// `/relay/info`'s `batch`.
-    pub fn info(config: &crate::config::Config) -> Value {
-        json!({
+    pub fn info(&self, config: &crate::config::Config) -> Value {
+        info(config, self.signer)
+    }
+    pub async fn status(&self, capability: &str) -> Option<Value> {
+        let id = crate::storage::journal::id(capability).ok()?;
+        self.statuses.read().await.get(&id).cloned()
+    }
+}
+
+/// `/relay/info`'s `batch` for a relayer whose batch transactions come from `signer`.
+pub fn info(config: &crate::config::Config, signer: Option<alloy::primitives::Address>) -> Value {
+    json!({
+            "signer": signer,
             "slots": crate::config::BATCH_SLOTS,
             "quoteSeconds": config.batch.quote_seconds,
             // In basis points: 1000 is 10%.
             "margin": config.batch.margin_bps,
             "marginBps": config.batch.margin_bps,
             "operations": crate::domain::relay::BATCH_OPERATIONS,
-        })
-    }
-    pub async fn status(&self, capability: &str) -> Option<Value> {
-        let id = crate::storage::journal::id(capability).ok()?;
-        self.statuses.read().await.get(&id).cloned()
-    }
+            "tiers": crate::domain::relay::BATCH_TIERS,
+            "defaultTier": crate::domain::relay::DEFAULT_BATCH_TIER,
+            "windows": windows(config),
+    })
+}
+
+/// The wait windows this relayer offers (`relay::BATCH_WINDOWS` within `batch.quoteSeconds`).
+pub fn windows(config: &crate::config::Config) -> Vec<u64> {
+    crate::domain::relay::BATCH_WINDOWS
+        .into_iter()
+        .filter(|&seconds| seconds <= config.batch.quote_seconds)
+        .collect()
 }
 
 /// Why the batch route is off, or `None` when it can run: a `batchSettlement` that the pool names
@@ -269,6 +300,7 @@ pub async fn start(
     }
     let store = store::Store::postgres(db, config);
     let statuses = Statuses::default();
+    let signer = direct.batch_address();
     let engine = engine::Engine::new(
         host::Live {
             config: config.clone(),
@@ -279,6 +311,7 @@ pub async fn start(
         statuses.clone(),
     );
     engine.load().await?;
+    let report = engine.report.clone();
     let admission = admission::Admission::new(
         config.clone(),
         rpc.clone(),
@@ -312,5 +345,7 @@ pub async fn start(
     Ok(Some(Arc::new(Route {
         statuses,
         admission,
+        report,
+        signer,
     })))
 }

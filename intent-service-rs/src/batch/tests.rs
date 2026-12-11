@@ -102,7 +102,8 @@ fn route_gas_is_the_fixed_part_the_slots_their_payouts_and_one_root_commit() {
         &[0, 1, 2],
         &slots,
         U256::from(GWEI),
-        U256::ZERO
+        U256::ZERO,
+        c.batch.margin_bps
     ));
 }
 
@@ -159,7 +160,7 @@ fn a_batch_starts_one_block_of_base_fee_rise_above_the_next_block() {
 }
 
 #[tokio::test]
-async fn a_batch_quote_charges_a_sixteenth_of_a_full_batch_with_the_margin() {
+async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin() {
     let c = config();
     let (rpc, _chain, _server) = support::mock_for(&c).await;
     let q = Quote::issue_priced(
@@ -172,6 +173,7 @@ async fn a_batch_quote_charges_a_sixteenth_of_a_full_batch_with_the_margin() {
         None,
         false,
         Route::Batch,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();
@@ -179,13 +181,17 @@ async fn a_batch_quote_charges_a_sixteenth_of_a_full_batch_with_the_margin() {
     assert_eq!(q.size_class, relay::CLASS_BYTES[1]);
     assert_eq!(q.network_cost.pricing, quote::BATCH_PRICING);
     assert_eq!(q.network_cost.service_markup_bps, c.batch.margin_bps);
+    assert_eq!(q.tier, Some(relay::DEFAULT_BATCH_TIER));
+    let tier = u64::from(relay::DEFAULT_BATCH_TIER);
     assert_eq!(
         q.network_cost.gas,
-        Some(pricing::route_gas(&c, 16, 1, 0).div_ceil(16))
+        Some(pricing::route_gas(&c, tier, 1, 0).div_ceil(tier))
     );
+    // The first window unless the client asks for another.
+    let window = relay::BATCH_WINDOWS[0];
     let deadline: u64 = q.deadline.parse().unwrap();
     let now = crate::transport::rpc::now();
-    assert!((now + c.batch.quote_seconds - 5..=now + c.batch.quote_seconds).contains(&deadline));
+    assert!((now + window - 5..=now + window).contains(&deadline));
     // The share of the full batch, rounded up, plus the fee note's claim share, at the start price.
     let next: U256 = q
         .network_cost
@@ -211,13 +217,85 @@ async fn a_batch_quote_charges_a_sixteenth_of_a_full_batch_with_the_margin() {
     );
     assert_eq!(price, pricing::start_price(next, tip));
     let claim: U256 = q.network_cost.claim_wei.as_ref().unwrap().parse().unwrap();
-    let full = U256::from(pricing::route_gas(&c, 16, 1, 0)) * price;
-    let share = quote::muldiv(full, U256::from(1), U256::from(16), true).unwrap();
+    let full = U256::from(pricing::route_gas(&c, tier, 1, 0)) * price;
+    let share = quote::muldiv(full, U256::from(1), U256::from(tier), true).unwrap();
     assert_eq!(
         q.network_cost.execution_wei.parse::<U256>().unwrap(),
         share + claim
     );
     q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+}
+
+#[tokio::test]
+async fn tier_sixteen_quotes_the_lowest_fee_and_tier_four_the_highest() {
+    let c = config();
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let mut fees = Vec::new();
+    for tier in relay::BATCH_TIERS {
+        let q = Quote::issue_priced(
+            &c,
+            &rpc,
+            &support::QUOTE_KEY,
+            &support::fee_key(),
+            "withdraw",
+            support::position(),
+            None,
+            false,
+            Route::Batch,
+            tier,
+        )
+        .await
+        .unwrap();
+        assert_eq!(q.tier, Some(tier));
+        // The test relayer charges a fixed fee; the network cost it discloses is the tier's.
+        fees.push(q.network_cost.execution_wei.parse::<U256>().unwrap());
+    }
+    assert!(fees[0] > fees[1] && fees[1] > fees[2], "{fees:?}");
+    // A tier outside the three is refused.
+    assert!(
+        Quote::issue_priced(
+            &c,
+            &rpc,
+            &support::QUOTE_KEY,
+            &support::fee_key(),
+            "withdraw",
+            support::position(),
+            None,
+            false,
+            Route::Batch,
+            12,
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_batch_quote_lasts_one_of_its_windows() {
+    let c = config();
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let mut q = Quote::issue_priced(
+        &c,
+        &rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        "transfer",
+        support::position(),
+        None,
+        false,
+        Route::Batch,
+        relay::DEFAULT_BATCH_TIER,
+    )
+    .await
+    .unwrap();
+    for window in relay::BATCH_WINDOWS {
+        q.set_batch_timeout(&c, window, &support::QUOTE_KEY)
+            .unwrap();
+        q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+    }
+    for odd in [1, 600, 7200, 86_400] {
+        assert!(q.set_batch_timeout(&c, odd, &support::QUOTE_KEY).is_err());
+    }
 }
 
 #[tokio::test]
@@ -237,6 +315,7 @@ async fn only_transfers_and_withdrawals_are_batched_and_only_where_batches_settl
                 None,
                 false,
                 Route::Batch,
+                crate::domain::relay::DEFAULT_BATCH_TIER,
             )
             .await
         }
@@ -262,13 +341,26 @@ fn sixteen_slots_settle_at_the_price_they_were_quoted_at() {
     let c = config();
     let price = U256::from(2 * GWEI);
     let value = quoted_value(&c, price);
-    let chosen = pricing::choose(&c, &candidates(16, value), start(price), U256::ZERO).unwrap();
+    let chosen = pricing::choose(
+        &c,
+        &candidates(16, value),
+        start(price),
+        U256::ZERO,
+        c.batch.margin_bps,
+    )
+    .unwrap();
     assert_eq!(chosen.len(), 16);
     // A seventeenth waits for the next batch.
     assert_eq!(
-        pricing::choose(&c, &candidates(17, value), start(price), U256::ZERO)
-            .unwrap()
-            .len(),
+        pricing::choose(
+            &c,
+            &candidates(17, value),
+            start(price),
+            U256::ZERO,
+            c.batch.margin_bps
+        )
+        .unwrap()
+        .len(),
         16
     );
 }
@@ -279,7 +371,16 @@ fn fewer_slots_settle_only_once_gas_is_cheap_enough_to_cover_them() {
     let quoted = U256::from(2 * GWEI);
     let value = quoted_value(&c, quoted);
     for n in 1..16 {
-        assert!(pricing::choose(&c, &candidates(n, value), start(quoted), U256::ZERO).is_none());
+        assert!(
+            pricing::choose(
+                &c,
+                &candidates(n, value),
+                start(quoted),
+                U256::ZERO,
+                c.batch.margin_bps
+            )
+            .is_none()
+        );
     }
     // At a tenth of the price four slots' fees pay for a batch of four.
     assert_eq!(
@@ -287,7 +388,8 @@ fn fewer_slots_settle_only_once_gas_is_cheap_enough_to_cover_them() {
             &c,
             &candidates(4, value),
             quoted / U256::from(10),
-            U256::ZERO
+            U256::ZERO,
+            c.batch.margin_bps
         )
         .unwrap()
         .len(),
@@ -299,7 +401,8 @@ fn fewer_slots_settle_only_once_gas_is_cheap_enough_to_cover_them() {
             &c,
             &candidates(1, value * U256::from(100)),
             quoted,
-            U256::ZERO
+            U256::ZERO,
+            c.batch.margin_bps
         ),
         Some(vec![0])
     );
@@ -328,7 +431,7 @@ fn a_batch_is_never_chosen_unless_its_fees_cover_its_cost_with_the_margin() {
                 payout_gas: next() % 400_000,
             })
             .collect();
-        let Some(chosen) = pricing::choose(&c, &slots, price, claim) else {
+        let Some(chosen) = pricing::choose(&c, &slots, price, claim, c.batch.margin_bps) else {
             continue;
         };
         assert!(chosen.len() >= pricing::MIN_SLOTS && chosen.len() <= 16);
@@ -356,7 +459,7 @@ fn a_batch_takes_at_most_two_aave_payouts() {
     for slot in &mut slots[..3] {
         slot.aave = true;
     }
-    let chosen = pricing::choose(&c, &slots, price, U256::ZERO).unwrap();
+    let chosen = pricing::choose(&c, &slots, price, U256::ZERO, c.batch.margin_bps).unwrap();
     assert_eq!(chosen, vec![0, 1, 3, 4]);
 }
 
@@ -456,6 +559,7 @@ async fn batch_quote(a: &Admitting, operation: &str) -> Quote {
         None,
         false,
         Route::Batch,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap()
@@ -673,6 +777,10 @@ struct Chain {
     /// Slots whose payout the token refuses.
     refused: Vec<String>,
     aggregate_fails: bool,
+    /// The kernel kills the next aggregation for memory.
+    aggregate_killed: bool,
+    /// Whether each aggregation was asked to keep every large layer lazy.
+    low_memory: Vec<bool>,
     /// Proofs `batch-check` now refuses.
     bad_proofs: Vec<String>,
     mine: bool,
@@ -751,6 +859,9 @@ impl Host for Fake {
             max_fee: price * U256::from(2),
             priority: U256::from(1),
             claim: U256::ZERO,
+            block: 0,
+            base_fee: price - U256::from(1),
+            source: "chain",
         })
     }
     async fn spent(&self, nullifier: B256) -> anyhow::Result<bool> {
@@ -905,10 +1016,22 @@ impl Host for Fake {
             }
         })
     }
-    async fn aggregate(&self, proofs: &[Vec<u8>], out: &Path) -> anyhow::Result<()> {
+    async fn fee_history(&self, _newest: u64, _count: u64) -> anyhow::Result<(u64, Vec<U256>)> {
+        anyhow::bail!("No fee history")
+    }
+    async fn aggregate(
+        &self,
+        proofs: &[Vec<u8>],
+        out: &Path,
+        low_memory: bool,
+    ) -> anyhow::Result<()> {
         let n = proofs.len();
         {
             let mut chain = self.chain.lock().unwrap();
+            chain.low_memory.push(low_memory);
+            if std::mem::take(&mut chain.aggregate_killed) {
+                return Err(super::prover::Killed.into());
+            }
             chain.aggregated.push(n);
             anyhow::ensure!(
                 !chain.aggregate_fails,
@@ -1014,6 +1137,7 @@ fn slot_record(c: &Config, i: usize) -> Slot {
         batch: None,
         transaction_hash: None,
         admitted_at: START + i as u64,
+        finished_at: None,
     }
 }
 
@@ -1028,7 +1152,8 @@ async fn run_with(n: usize, price: u64, change: impl Fn(&mut Slot)) -> Run {
     let fake = Fake {
         config: c.clone(),
         chain: Arc::new(Mutex::new(Chain {
-            now: START,
+            // The queue has been quiet since the last slot joined (`queue::QUIET_SECONDS`).
+            now: START + n as u64 + super::queue::QUIET_SECONDS,
             price,
             mine: true,
             current: ROOT,
@@ -1078,6 +1203,7 @@ fn open_batch(slots: &[String], stage: super::Stage, step: usize) -> super::Batc
         transactions: Vec::new(),
         calls: Vec::new(),
         uncovered_since: None,
+        margin_bps: None,
         started_at: START,
     }
 }
@@ -1192,6 +1318,84 @@ async fn too_few_slots_wait_until_gas_is_cheap_enough() {
     r.tick().await;
     assert_eq!(r.fake.chain.lock().unwrap().aggregated, vec![4]);
     assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_covered_batch_waits_two_quiet_blocks_for_a_wallet_s_other_slots() {
+    let mut r = run(4, 2 * GWEI).await;
+    // Cheap enough that four slots cover their batch, but the fourth joined just now.
+    r.chain().price = 2 * GWEI / 10;
+    r.chain().now = START + 3;
+    r.tick().await;
+    assert!(r.chain().aggregated.is_empty());
+    assert_eq!(r.status(0).await.0, Status::Queued);
+    r.chain().now = START + 3 + super::queue::QUIET_SECONDS;
+    r.tick().await;
+    assert_eq!(r.chain().aggregated, vec![4]);
+}
+
+#[tokio::test]
+async fn a_slot_about_to_miss_its_deadline_settles_at_the_thinner_urgent_margin() {
+    let mut r = run(16, 2 * GWEI).await;
+    // Gas 5% above the quote: the fees no longer cover the full 10% margin, but do the 2%.
+    r.chain().price = 2 * GWEI * 105 / 100;
+    r.tick().await;
+    assert!(r.chain().aggregated.is_empty());
+    // Two blocks before the first slot would be released for its deadline.
+    let horizon = r.fake.config.batch.choice_seconds();
+    r.chain().now = START + 3600 - horizon - 10;
+    r.tick().await;
+    assert_eq!(r.chain().aggregated, vec![16]);
+    let batch = r.store.open_batch().await.unwrap().unwrap();
+    assert_eq!(
+        batch.margin_bps,
+        Some(r.fake.config.batch.urgent_margin_bps)
+    );
+    // Its first transaction is signed under that margin.
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn an_aggregation_killed_for_memory_charges_no_failure_and_retries_lazily() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.chain().aggregate_killed = true;
+    r.tick().await;
+    for i in 0..16 {
+        assert_eq!(r.status(i).await.0, Status::Queued);
+        assert_eq!(r.slot(i).await.failures, 0);
+    }
+    r.tick().await;
+    assert_eq!(r.chain().low_memory, vec![false, true]);
+    assert_eq!(r.chain().aggregated, vec![16]);
+    assert_eq!(r.sent(), 1);
+}
+
+#[tokio::test]
+async fn the_report_gives_the_queue_its_cover_and_each_tier_s_outlook() {
+    let mut r = run(4, 2 * GWEI).await;
+    r.tick().await;
+    let report = r.engine.report.read().await.clone();
+    assert_eq!(report["enabled"], true);
+    assert_eq!(report["queue"]["queued"], 4);
+    let cover = report["queue"]["coverageBps"].as_u64().unwrap();
+    assert!((1..10_000).contains(&cover), "{cover}");
+    assert!(report["queue"]["triggerGasPriceWei"].is_string());
+    assert_eq!(report["queue"]["nextDeadline"], START + 3600);
+    assert_eq!(report["inFlight"], Value::Null);
+    assert_eq!(report["history"]["admitted24h"], 4);
+    assert_eq!(
+        report["forecast"].as_array().unwrap().len(),
+        relay::BATCH_TIERS.len() * relay::BATCH_WINDOWS.len()
+    );
+    assert_eq!(report["gas"]["source"], "chain");
+    // A full queue reports the batch in flight once it starts.
+    let mut full = run(16, 2 * GWEI).await;
+    full.chain().mine = false;
+    full.tick().await;
+    let report = full.engine.report.read().await.clone();
+    assert_eq!(report["inFlight"]["stage"], "settling");
+    assert_eq!(report["inFlight"]["slots"], 16);
+    assert_eq!(report["queue"]["queued"], 0);
 }
 
 #[tokio::test]
@@ -1371,7 +1575,12 @@ fn compact_packs_repeated_columns_into_one_digest() {
 #[tokio::test]
 async fn info_advertises_the_batch_route() {
     let c = config();
-    let info = super::Route::info(&c);
+    let signer = Address::with_last_byte(0x5b);
+    let info = super::info(&c, Some(signer));
+    assert_eq!(info["signer"], json!(signer));
+    assert_eq!(info["tiers"], json!([4, 8, 16]));
+    assert_eq!(info["defaultTier"], 8);
+    assert_eq!(info["windows"], json!([3600, 14400, 43200]));
     assert_eq!(info["slots"], 16);
     assert_eq!(info["quoteSeconds"], c.batch.quote_seconds);
     assert_eq!(info["margin"], 1000);
@@ -1739,7 +1948,8 @@ async fn a_first_transaction_stuck_below_the_price_is_cancelled_and_its_slots_wa
         (chain.bumps, chain.cancels)
     };
     assert_eq!((bumps, cancels), (0, 0));
-    r.chain().now = START + 600;
+    // Ten minutes after it was signed.
+    r.chain().now = START + 16 + super::queue::QUIET_SECONDS + 600;
     r.tick().await;
     assert_eq!(r.chain().cancels, 1);
     r.chain().mine = true;
@@ -1847,6 +2057,7 @@ async fn a_newroot_slot_is_queued_without_any_transaction_sent() {
         None,
         true,
         Route::Batch,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();

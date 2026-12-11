@@ -1,7 +1,10 @@
-//! The batch route's transactions (`crate::batch`), signed by the direct engine: one at a time, at
-//! the next executable nonce, under the caps the batch engine checked its fees cover, and saved in
-//! the journal before they are broadcast. A replacement keeps the nonce, target, data and gas
-//! limit, and raises both fee caps by at least 12.5%, as an intent's does (`nonce::plan`).
+//! The batch route's transactions (`crate::batch`), signed by the direct engine with the batch
+//! signer (`batch_signer`), a key derived from the executor's: one at a time, at the batch
+//! signer's next nonce, under the caps the batch engine checked its fees cover, and saved in the
+//! journal before they are broadcast. Its own nonce means a batch transaction waiting to be mined
+//! never holds up a direct one. When its balance is short, the executor tops it up with one
+//! sponsored transfer and the batch waits for it. A replacement keeps the nonce, target, data and
+//! gas limit, and raises both fee caps by at least 12.5%, as an intent's does (`nonce::plan`).
 
 use super::super::super::{
     config::uint,
@@ -17,12 +20,43 @@ use alloy::{
     consensus::{SignableTransaction, Transaction, TxEip1559},
     eips::Encodable2718,
     primitives::{B256, Bytes, TxKind, U256, keccak256},
-    signers::SignerSync,
+    signers::{SignerSync, local::Secp256k1Signer},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
+/// The domain the batch signer's key is derived under.
+const BATCH_SIGNER_DOMAIN: &[u8] = b"seal/batch-signer/v1";
+/// How long a top-up of the batch signer is waited for before another is sent: five blocks. A
+/// second top-up sent while the first is still unmined only leaves more of the relayer's ETH with
+/// its own batch signer.
+const TOP_UP_SECONDS: u64 = 60;
+/// A top-up sends this many times what the transaction that needed it may cost, so a batch's
+/// four transactions rarely need more than one.
+const TOP_UP_MULTIPLE: u64 = 6;
+
+/// The batch route's signer: `keccak256(BATCH_SIGNER_DOMAIN ‖ executor key)`. It needs no
+/// configuration, and its nonce is its own, so the executor's direct transactions never wait
+/// behind a batch's.
+pub fn batch_signer(executor: &Secp256k1Signer) -> Result<Secp256k1Signer> {
+    let mut input = BATCH_SIGNER_DOMAIN.to_vec();
+    input.extend_from_slice(executor.to_bytes().as_slice());
+    Secp256k1Signer::from_slice(keccak256(&input).as_slice()).context("Invalid batch signer key")
+}
+
 impl Engine {
+    /// The batch signer of this executor, while signing is on.
+    fn batch_key(&self) -> Result<Secp256k1Signer> {
+        let config = &self.worker.config;
+        let signer = self
+            .worker
+            .signer
+            .as_ref()
+            .filter(|signer| signer.address() == config.executor)
+            .ok_or(nonce::Delay("signing_paused"))?;
+        batch_signer(signer)
+    }
+
     pub(super) async fn batch(&mut self, command: BatchCommand) -> Result<BatchSent> {
         match command {
             BatchCommand::Send(call) => self.batch_send(call).await,
@@ -64,7 +98,12 @@ impl Engine {
     /// The transaction's worst cost at `max_fee`, after the signing checks every executor
     /// transaction passes: signing on, the fee cap within policy, and the transaction, daily and
     /// balance budgets with `reserved` (what the replaced transaction already holds) counted once.
-    async fn batch_budget(&self, gas: u64, max_fee: U256, reserved: U256) -> Result<(U256, U256)> {
+    async fn batch_budget(
+        &mut self,
+        gas: u64,
+        max_fee: U256,
+        reserved: U256,
+    ) -> Result<(U256, U256)> {
         let config = &self.worker.config;
         let rpc = &self.worker.rpc;
         ensure!(
@@ -98,25 +137,47 @@ impl Engine {
             quote::add(daily, extra)? <= uint(&config.daily_budget_wei)?,
             nonce::Delay("daily_budget")
         );
+        let address = self.batch_key()?.address();
         let balance = rpc::quantity(
-            &rpc.request("eth_getBalance", json!([config.executor, "pending"]))
+            &rpc.request("eth_getBalance", json!([address, "pending"]))
                 .await?,
         )?;
-        ensure!(
-            balance >= quote::add(self.outstanding_wei(None)?, extra)?,
-            nonce::Delay("insufficient_balance")
-        );
+        // A replacement's balance already holds what the replaced one reserved.
+        if balance < cost {
+            self.top_up(address, cost).await?;
+            return Err(nonce::Delay("batch_signer_funding").into());
+        }
         Ok((cost, extra))
+    }
+
+    /// Sends the batch signer `TOP_UP_MULTIPLE` times `cost` from the executor, unless a top-up
+    /// sent less than `TOP_UP_SECONDS` ago may still land.
+    async fn top_up(&mut self, address: alloy::primitives::Address, cost: U256) -> Result<()> {
+        if self
+            .batch_topped_up_at
+            .is_some_and(|at| now() < at + TOP_UP_SECONDS)
+        {
+            return Ok(());
+        }
+        let value = cost.saturating_mul(U256::from(TOP_UP_MULTIPLE));
+        let hash = self
+            .sponsor(super::Sponsored {
+                to: address,
+                value,
+                input: Bytes::new(),
+            })
+            .await?;
+        self.batch_topped_up_at = Some(now());
+        log(
+            "batch signer topped up",
+            json!({"batchSigner":address,"valueWei":value.to_string(),"transactionHash":hash}),
+        );
+        Ok(())
     }
 
     fn batch_sign(&self, call: &BatchCall, nonce: u64) -> Result<(Vec<u8>, B256)> {
         let config = &self.worker.config;
-        let signer = self
-            .worker
-            .signer
-            .as_ref()
-            .filter(|signer| signer.address() == config.executor)
-            .ok_or(nonce::Delay("signing_paused"))?;
+        let signer = self.batch_key()?;
         ensure!(
             call.priority <= call.max_fee && call.gas <= worker::MAX_TRANSACTION_GAS,
             "Invalid batch transaction"
@@ -138,15 +199,12 @@ impl Engine {
     }
 
     /// Commits `saved` as the batch transaction, charging `extra` to today's budget.
-    fn batch_commit(&mut self, saved: Value, extra: U256, next_nonce: Option<u64>) -> Result<()> {
+    fn batch_commit(&mut self, saved: Value, extra: U256) -> Result<()> {
         let day = (now() / 86400).to_string();
         let mut next = self.journal.data.clone();
         let daily = uint(next.budgets.get(&day).map(String::as_str).unwrap_or("0"))?;
         next.budgets
             .insert(day, quote::add(daily, extra)?.to_string());
-        if let Some(nonce) = next_nonce {
-            next.next_nonce = nonce;
-        }
         next.batch = Some(saved);
         self.journal
             .commit(next)
@@ -158,22 +216,18 @@ impl Engine {
             self.journal.data.batch.is_none(),
             nonce::Delay("batch_in_flight")
         );
-        let config = &self.worker.config;
+        let address = self.batch_key()?.address();
         let rpc = &self.worker.rpc;
         let count = |tag: Value| async move {
             rpc::number(
-                &rpc.request("eth_getTransactionCount", json!([config.executor, tag]))
+                &rpc.request("eth_getTransactionCount", json!([address, tag]))
                     .await?,
             )
         };
         let latest = count(json!("latest")).await?;
         let pending = count(json!("pending")).await?;
-        ensure!(
-            self.journal.data.next_nonce <= latest
-                && pending == latest
-                && self.journal.data.nonce_repair.is_none(),
-            nonce::Delay("executor_busy")
-        );
+        // Only the batch route signs with this key: anything else pending is a lost journal.
+        ensure!(pending == latest, nonce::Delay("batch_signer_busy"));
         let (cost, _) = self
             .batch_budget(call.gas, call.max_fee, U256::ZERO)
             .await?;
@@ -183,7 +237,7 @@ impl Engine {
         let saved = json!({"raw":raw,"hash":hash,"nonce":latest,"cost":cost.to_string(),
             "signedAt":signed_at,"gas":call.gas,"maxFee":call.max_fee.to_string(),
             "priority":call.priority.to_string(),"previousRaw":[]});
-        self.batch_commit(saved, cost, Some(latest + 1))?;
+        self.batch_commit(saved, cost)?;
         let _ = submitter::send(&self.worker.config, &self.worker.rpc, &raw).await;
         log(
             "batch transaction sent",
@@ -199,7 +253,7 @@ impl Engine {
     }
 
     /// Replaces the pending transaction at its nonce with both caps raised: the same call, or with
-    /// `cancel` a zero-value transfer to the executor.
+    /// `cancel` a zero-value transfer from the batch signer to itself.
     async fn batch_bump(
         &mut self,
         max_fee: U256,
@@ -222,7 +276,7 @@ impl Engine {
         let to = tx.to().context("Invalid batch transaction")?;
         let call = if cancel {
             BatchCall {
-                to: self.worker.config.executor,
+                to: self.batch_key()?.address(),
                 input: Bytes::new(),
                 gas: BATCH_CANCEL_GAS,
                 max_fee,
@@ -261,7 +315,7 @@ impl Engine {
         if cancel {
             next["cancel"] = json!(true);
         }
-        self.batch_commit(next, extra, None)?;
+        self.batch_commit(next, extra)?;
         let _ = submitter::send(&self.worker.config, &self.worker.rpc, &raw).await;
         log(
             if cancel {
@@ -329,12 +383,10 @@ impl Engine {
             .context("Invalid batch transaction")?;
         let mut next = saved.clone();
         if result.is_none() && !unconfirmed {
+            let address = self.batch_key()?.address();
             let latest = rpc::number(
-                &rpc.request(
-                    "eth_getTransactionCount",
-                    json!([config.executor, "latest"]),
-                )
-                .await?,
+                &rpc.request("eth_getTransactionCount", json!([address, "latest"]))
+                    .await?,
             )?;
             if latest > nonce {
                 match saved["takenAt"].as_u64() {
@@ -383,4 +435,19 @@ fn mined(value: &Value) -> Option<BatchSent> {
         input: serde_json::from_value(value["input"].clone()).unwrap_or_default(),
         fee_wei: uint(value["feeWei"].as_str().unwrap_or("0")).unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_batch_signer_is_its_own_key_derived_from_the_executor_s() {
+        let executor = Secp256k1Signer::random();
+        let batch = batch_signer(&executor).unwrap();
+        assert_ne!(batch.address(), executor.address());
+        assert_eq!(batch_signer(&executor).unwrap().address(), batch.address());
+        let other = Secp256k1Signer::random();
+        assert_ne!(batch_signer(&other).unwrap().address(), batch.address());
+    }
 }

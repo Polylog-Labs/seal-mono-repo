@@ -192,6 +192,7 @@ async fn each_action_is_priced_at_its_measured_gas_and_the_next_base_fee() {
             None,
             false,
             crate::domain::relay::Route::Direct,
+            crate::domain::relay::DEFAULT_BATCH_TIER,
         )
         .await
         .unwrap();
@@ -280,6 +281,7 @@ async fn worked_example_a_transfer_at_twenty_gwei_with_eth_at_three_thousand_dol
         Some(conversion(3000, 3000)),
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();
@@ -310,6 +312,7 @@ async fn worked_example_a_transfer_at_twenty_gwei_with_eth_at_three_thousand_dol
         Some(conversion(3000, 1)),
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();
@@ -348,6 +351,7 @@ async fn token_amounts_round_up_to_the_token_decimals() {
             Some(conversion(3000, token_usd)),
             false,
             crate::domain::relay::Route::Direct,
+            crate::domain::relay::DEFAULT_BATCH_TIER,
         )
         .await
         .unwrap();
@@ -372,6 +376,7 @@ async fn token_amounts_round_up_to_the_token_decimals() {
         None,
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();

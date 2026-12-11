@@ -1,4 +1,9 @@
-import type { BatchSlotState, InFlightRecord } from "@seal-pool/sdk/stark";
+import type {
+  BatchSlotState,
+  BatchTier,
+  BatchWindow,
+  InFlightRecord,
+} from "@seal-pool/sdk/stark";
 import { en } from "../../shared/i18n/core";
 import type { Activity, Config, TokenSymbol } from "./types";
 import type { ReviewChoice } from "./components/FundsReview";
@@ -7,67 +12,151 @@ import type { ReviewChoice } from "./components/FundsReview";
  * The relayer's batch route, as the app offers it (docs/hash-based/SPEC.md §B). A payment, a
  * link's claim or cancel, a collect, a reclaim or a withdrawal may wait in the relayer's queue
  * until enough of them pay for a batch together, for a lower fee than its own transaction. The
- * review offers it beside the direct route only where the deployment has batch settlement
- * (`Config.batchRoute`) and the relayer lists the action under `batch` in `/relay/info`
- * (`batchRelay` in seal-wallet.ts). Once queued, the action waits (`useBatchWaits`) until the
- * relayer settles it, or drops it unsettled, never charging it; "Send now" proves it again on the
- * direct route. Pure, apart from the types it names.
+ * review offers it beside the direct route (`SettlementOffer`) only where the deployment names
+ * its batch settlement contract (`sealPool.batchSettlement`) and the relayer lists the action
+ * under `batch` in `/relay/info` (`batchRelay` in seal-wallet.ts). A slot picks how long it may
+ * wait (`BATCH_WINDOWS`: 1, 4 or 12 hours) and its fee tier (`BATCH_TIERS`: its share of a batch
+ * of 4, 8 or 16), each tier's fee from its own quote. Once queued, the action waits
+ * (`useBatchWaits`) until the relayer settles it, or drops it unsettled, never charging it; "Send
+ * now" proves it again on the direct route. Pure, apart from the types it names.
  */
 
-/** Whether this deployment has the pool's batch settlement: local forks only, for now. */
+/**
+ * Whether this deployment settles batches: its pool section names the `BatchSettlement` contract
+ * the relayer's batch route settles through. Never in a preview, nor without a relayer.
+ */
 export const batchRouteOffered = (
-  config: Pick<Config, "batchRoute" | "preview">,
-) => config.batchRoute === true && !config.preview;
+  config: Pick<Config, "sealPool" | "preview" | "relayerUrl">,
+) =>
+  Boolean(config.sealPool?.batchSettlement && config.relayerUrl) &&
+  !config.preview;
 
 /** How long a slot may wait for its batch, in whole minutes: "within 60 min". */
 export const batchMinutes = (seconds: number) =>
   Math.max(1, Math.ceil(seconds / 60));
+
+/** A wait as the review says it: "1 hour", "4 hours", "12 hours". */
+export const windowText = (window: BatchWindow) =>
+  window === 3600
+    ? en("1 hour")
+    : window === 14400
+      ? en("4 hours")
+      : en("12 hours");
+/** A wait's short name, on its button: "1 h". */
+export const windowShort = (window: BatchWindow) =>
+  window === 3600 ? en("1 h") : window === 14400 ? en("4 h") : en("12 h");
+
+/** A duration, roughly: "25 min", "2 h". */
+export function aboutText(seconds: number) {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 90) return en`${minutes} min`;
+  return en`${Math.round(minutes / 60)} h`;
+}
 
 /** What a batched action's wait says, on hover of its "Settles" row and in its review. */
 export const BATCH_TIP = en(
   "The relayer settles batched actions together once their fees cover the batch’s gas, so each pays less. Until then its funds stay held. If no batch forms in time, nothing is charged and the funds are free again.",
 );
 
-type ChoiceReview = NonNullable<ReviewChoice["options"][number]["review"]>;
+/**
+ * The fee tiers as the review names them, under "Cheaper if you can wait": Standard (8, the
+ * default), Saver (16, the cheapest per slot, waiting for the most others) and Group (4, which
+ * settles soonest: for several of one's own sends, which together fill it).
+ */
+export const TIER_NAMES: Record<BatchTier, { label: string; detail: string }> =
+  {
+    8: { label: en("Standard"), detail: en("Shares a batch of 8") },
+    16: {
+      label: en("Saver"),
+      detail: en("Cheapest: shares a batch of 16, so it may wait longer"),
+    },
+    4: {
+      label: en("Group"),
+      detail: en("Shares a batch of 4: for several of your own sends"),
+    },
+  };
+/** The order the review lists the tiers in: the default, the cheapest, then Group. */
+export const TIER_ORDER: readonly BatchTier[] = [8, 16, 4];
+
+export type ChoiceReview = NonNullable<
+  ReviewChoice["options"][number]["review"]
+>;
+
+/** One batch slot quoted for the review: its tier and wait, its own fee and what it changes. */
+export interface BatchQuoteView {
+  tier: BatchTier;
+  window: BatchWindow;
+  /** Its fee, as the review shows it. */
+  fee: string;
+  /** The whole percent it saves on the direct fee: 0 or less when it saves nothing. */
+  saving: number;
+  /** Unix seconds: its deadline, the latest it settles. */
+  deadline: number;
+  review: ChoiceReview;
+}
+
+/** The whole percent `batch` saves on `direct`, rounded down: 0 or less when it saves nothing. */
+export function savingPercent(direct: bigint, batch: bigint) {
+  if (direct <= 0n) return 0;
+  return Number(((direct - batch) * 100n) / direct);
+}
 
 /**
- * The review's choice of route: its own transaction now (the default, first), or a batch slot,
- * each with its fee from its own quote and when it settles. `onChange` is told whether the batch
- * is picked.
+ * The review's choice of when an action settles (`SettlementPicker`): its own transaction now,
+ * or a batch slot of a tier and wait, each fee from its own quote (`quote`, made when the slot is
+ * picked or shown). `onChange` is told the slot picked, or undefined for its own transaction.
  */
-export function settlementChoice({
-  direct,
-  batch,
-  onChange,
-}: {
+export interface SettlementOffer {
   direct: { fee: string; review: ChoiceReview };
-  batch: { fee: string; seconds: number; review: ChoiceReview };
-  onChange: (batched: boolean) => void;
-}): ReviewChoice {
-  return {
-    legend: en("When it settles"),
-    options: [
-      {
-        id: "direct",
-        label: en("Send now"),
-        detail: en`${direct.fee} fee · settles in about a minute`,
-        review: direct.review,
-      },
-      {
-        id: "batch",
-        label: en("Batched"),
-        detail: en`${batch.fee} fee · cheaper, settles with other actions within ${batchMinutes(batch.seconds)} min`,
-        review: batch.review,
-      },
-    ],
-    onChange: (id) => onChange(id === "batch"),
+  /** The relayer's tiers and waits (`/relay/info`), and the waits this action may take. */
+  tiers: readonly BatchTier[];
+  windows: readonly BatchWindow[];
+  defaultTier: BatchTier;
+  /**
+   * Its notes are newer than every committed root: the slot names the pool's current root, which
+   * stays good only until the next leaf lands, so it may wait an hour at most.
+   */
+  freshRoot?: boolean;
+  /** The deployment whose relayer's queue (`GET /relay/batch`) the choice reads. */
+  relayer: Pick<Config, "chainId" | "relayerUrl" | "sealPool" | "preview">;
+  quote(tier: BatchTier, window: BatchWindow): Promise<BatchQuoteView>;
+  onChange(slot: BatchQuoteView | undefined): void;
+  /** A deadline (Unix seconds) as the review says it: "9:40 PM". */
+  until?: (deadline: number) => string;
+}
+
+/** The waits an action may take: an hour at most over the pool's current root. */
+export const slotWindows = (
+  windows: readonly BatchWindow[],
+  freshRoot: boolean,
+): BatchWindow[] => windows.filter((window) => !freshRoot || window === 3600);
+
+/**
+ * `quote`, asked at most once per tier and wait: the review shows each tier's fee at the wait
+ * picked, and a quote is remade only after it fails.
+ */
+export function quoteBook(
+  quote: (tier: BatchTier, window: BatchWindow) => Promise<BatchQuoteView>,
+) {
+  const asked = new Map<string, Promise<BatchQuoteView>>();
+  return (tier: BatchTier, window: BatchWindow) => {
+    const key = `${tier}:${window}`;
+    let found = asked.get(key);
+    if (!found) {
+      found = quote(tier, window).catch((error: unknown) => {
+        asked.delete(key);
+        throw error;
+      });
+      asked.set(key, found);
+    }
+    return found;
   };
 }
 
 /** The batched route's "Settles" row, with why on hover. */
-export const batchTerm = (seconds: number) => ({
+export const batchTerm = (window: BatchWindow) => ({
   label: en("Settles"),
-  value: en`Within ${batchMinutes(seconds)} min, in a batch`,
+  value: en`Within ${windowText(window)}, in a batch`,
   title: BATCH_TIP,
 });
 
@@ -121,6 +210,9 @@ export interface BatchSlotLabel {
   queuedAt: number;
   /** Unix seconds: after this its slot can no longer settle (the batch quote's deadline). */
   deadline: number;
+  /** Its fee tier and wait, for its queue's forecast; absent from labels saved before tiers. */
+  tier?: BatchTier;
+  window?: BatchWindow;
   /**
    * The activity entry it records once it settles. Without an id, the settling transaction's
    * hash names it.
@@ -155,7 +247,9 @@ export function readBatchSlots(value: unknown): Record<string, BatchSlotLabel> {
       typeof label.token !== "string" ||
       !Number.isFinite(label.queuedAt) ||
       !Number.isSafeInteger(label.deadline) ||
-      ![undefined, true].includes(label.sentNow as never)
+      ![undefined, true].includes(label.sentNow as never) ||
+      ![undefined, 4, 8, 16].includes(label.tier as never) ||
+      ![undefined, 3600, 14400, 43200].includes(label.window as never)
     )
       continue;
     const entry = label.entry;

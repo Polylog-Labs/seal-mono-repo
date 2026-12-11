@@ -162,6 +162,36 @@ impl Reference {
     }
 }
 
+impl Reference {
+    /// `method` on the first endpoint that answers it, from the one that answered last, each
+    /// checked to be chain 1. For reads nothing waits on: the history `batch::gas` fills.
+    pub async fn request(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let first = self.state.lock().await.first;
+        let endpoints = self.endpoints();
+        for offset in 0..endpoints.len() {
+            let endpoint = &endpoints[(first + offset) % endpoints.len()];
+            if !endpoint.verified.load(Ordering::Relaxed) {
+                match endpoint.rpc.request("eth_chainId", json!([])).await {
+                    Ok(id) if number(&id).ok() == Some(1) => {
+                        endpoint.verified.store(true, Ordering::Relaxed)
+                    }
+                    _ => continue,
+                }
+            }
+            if let Ok(Ok(answer)) =
+                tokio::time::timeout(DEADLINE, endpoint.rpc.request(method, params.clone())).await
+            {
+                return Some(answer);
+            }
+        }
+        None
+    }
+}
+
 /// One endpoint's reading: its chain once, then its head and the fee history ending there.
 async fn read_one(endpoint: &Endpoint) -> Result<Reading> {
     let rpc = &endpoint.rpc;

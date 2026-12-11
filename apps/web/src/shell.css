@@ -893,6 +893,28 @@ button.balance-locked:hover {
   margin: 0;
   font-size: 13px;
 }
+.activity-batch-queue {
+  display: grid;
+  gap: 6px;
+}
+.activity-batch-queue small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.activity-batch-coverage {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+.activity-batch-coverage span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+  transition: width 0.3s ease;
+}
 .activity-batch-actions {
   display: flex;
   flex-wrap: wrap;

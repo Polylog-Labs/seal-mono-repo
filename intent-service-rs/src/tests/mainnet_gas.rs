@@ -126,6 +126,7 @@ async fn sepolia_quotes_mainnet_gas_at_mainnet_prices_and_signs_at_its_own() {
         Some(conversion()),
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();
@@ -184,6 +185,7 @@ async fn without_a_mainnet_endpoint_sepolia_quotes_its_own_price_and_says_so() {
         Some(conversion()),
         false,
         crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
     )
     .await
     .unwrap();

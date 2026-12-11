@@ -292,6 +292,116 @@
   font-size: 12px;
   line-height: 1.45;
 }
+/* When a batchable action settles (SettlementPicker): its wait and fee tier under Batched. */
+.review-batch-options {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.review-batch-heading {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-batch-windows,
+.review-batch-tiers {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.review-batch-segments {
+  display: flex;
+  gap: 6px;
+}
+.review-batch-segment {
+  position: relative;
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.review-batch-segment:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.review-batch-segment input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.review-batch-segment:has(input:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.review-batch-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.review-batch-tier {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.review-batch-tier:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.review-batch-tier:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.review-batch-tier input {
+  margin: 2px 0 0;
+  accent-color: var(--blue);
+}
+.review-batch-tier > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.review-batch-tier strong {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+.review-batch-tier small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.review-batch-cheapest {
+  font-style: normal;
+  color: var(--green);
+}
+.review-batch-fee {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.review-batch-advice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.review-batch-advice.is-batch strong {
+  color: var(--green);
+}
 .review-note-tip {
   display: inline-flex;
   vertical-align: -2px;

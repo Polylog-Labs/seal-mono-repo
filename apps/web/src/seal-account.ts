@@ -440,6 +440,22 @@ export class SealAccountWallet {
       .reduce((sum, n) => sum + n.shares, 0n);
   }
 
+  /**
+   * The free notes of `position` as of the last sync, each with whether a committed root holds
+   * it: a spend of one that none holds names the pool's current root (`newRoot`).
+   */
+  freeNotes(position: string) {
+    const id = BigInt(position);
+    return this.collectable
+      .filter((n) => n.note.asset === id)
+      .map((n) => ({
+        cm: n.cm,
+        shares: n.note.value,
+        index: n.index,
+        committed: Boolean(this.view?.committedRoot(n.index + 1)),
+      }));
+  }
+
   /** Spendable shares of `position` as of the last sync. */
   shares(position: string) {
     const id = BigInt(position);
@@ -474,15 +490,24 @@ export class SealAccountWallet {
   ) {
     return this.after(this.sdk.transfer(signer, position, shares, to, relay));
   }
+  /** `notes`: its one or two inputs by commitment (`groupPlan`), else they are picked. */
   directSend(
     signer: Signer | undefined,
     position: string,
     shares: bigint,
     recipient: string,
     relay?: PositionActionRelay,
+    notes?: readonly string[],
   ) {
     return this.after(
-      this.sdk.directSend(signer, position, shares, recipient, relay),
+      this.sdk.directSend(
+        signer,
+        position,
+        shares,
+        recipient,
+        relay,
+        notes ? { notes: notes.map(hex32) } : {},
+      ),
     );
   }
   split(

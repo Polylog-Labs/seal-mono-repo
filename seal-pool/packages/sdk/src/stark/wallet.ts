@@ -108,7 +108,12 @@ import {
   type RelayStatus,
   RelayerError,
 } from "./relay.js";
-import { relayPaysPublicFee } from "./relayEnvelope.js";
+import {
+  FRESH_ROOT_BATCH_WINDOW,
+  relayPaysPublicFee,
+  type BatchTier,
+  type BatchWindow,
+} from "./relayEnvelope.js";
 import { rfqLegData, rfqTradeHash, type RfqLeg, type RfqTerms } from "./rfq.js";
 import type {
   BatchSlotResult,
@@ -353,6 +358,9 @@ export interface BatchSlotQueued {
   deadline: bigint;
   /** The relayer's status when it accepted the slot (`queued`). */
   status?: RelayStatus;
+  /** Its fee tier and how long it may wait, as its quote was asked. */
+  tier?: BatchTier;
+  window?: BatchWindow;
 }
 
 export interface ConsolidationResult {
@@ -394,6 +402,8 @@ export class NeedsConsolidationError extends Error {
  * first and left that root behind (`UnknownRoot`), before the error is the caller's.
  */
 export const STALE_ROOT_RETRIES = 2;
+/** How far a batch quote's deadline may run past the synced head's hour, over the current root. */
+const FRESH_ROOT_SLACK = 600n;
 /** The longest an order waits for the root it asked to commit to show in the pool's logs. */
 export const COMMIT_WAIT_SECONDS = 120;
 
@@ -1205,6 +1215,17 @@ export class PositionWallet {
         throw new Error(
           "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
         );
+      // A slot naming the current root settles only while no leaf lands before its batch commits
+      // it: it may not wait longer than an hour (the relayer's clock may run a little ahead).
+      if (
+        batch &&
+        root.fresh &&
+        relay!.deadline >
+          BigInt(view.time) + BigInt(FRESH_ROOT_BATCH_WINDOW) + FRESH_ROOT_SLACK
+      )
+        throw new Error(
+          "These notes are newer than every committed root, so the batch can wait at most an hour for them: choose 1 hour.",
+        );
       const witness: TransactWitness = {
         chainId: Number(this.chainId),
         pool: this.poolAddress,
@@ -1382,6 +1403,10 @@ export class PositionWallet {
             quoteId: options.relay.quoteId,
             deadline: options.deadline,
             ...(sent?.status ? { status: sent.status } : {}),
+            ...(options.relay.tier ? { tier: options.relay.tier } : {}),
+            ...(options.relay.timeoutSeconds
+              ? { window: options.relay.timeoutSeconds }
+              : {}),
           },
         };
       this.progress("confirming");
@@ -1748,6 +1773,7 @@ export class PositionWallet {
   /**
    * Withdraws `shares` of `position` to `recipient`. A relayed withdrawal pays the relayer's public
    * fee out of the shares. `minAssets` bounds the payout (Aave positions convert at payout).
+   * `notes` names its one or two inputs by commitment (`partitionInputs`), else they are picked.
    */
   async withdraw(
     signer: Signer | undefined,
@@ -1756,6 +1782,7 @@ export class PositionWallet {
     recipient: string,
     minAssets: bigint,
     relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
   ): Promise<SpendResult> {
     return this.exclusive(async () => {
       if (shares <= 0n) throw new Error("Withdraw a positive number of shares");
@@ -1768,6 +1795,7 @@ export class PositionWallet {
         signer,
         relay,
         steps,
+        notes,
       );
       const { view, inputs } = found;
       relay = found.relay;
@@ -1799,7 +1827,8 @@ export class PositionWallet {
   /**
    * Pays `shares` of `position` as a pending note (§1.7): to a SEAL address's key, which the
    * receiver claims and the sender may reclaim after seven days, or to a payment link (`"link"`),
-   * a one-time key whose file the holder imports and claims. Returns the payment file.
+   * a one-time key whose file the holder imports and claims. Returns the payment file. `notes`
+   * names its one or two inputs by commitment (`partitionInputs`), else they are picked.
    */
   async transfer(
     signer: Signer | undefined,
@@ -1807,6 +1836,7 @@ export class PositionWallet {
     shares: bigint,
     to: PositionTransferRecipient,
     relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
   ) {
     return this.exclusive(async () => {
       if (shares <= 0n) throw new Error("Pay a positive number of shares");
@@ -1819,6 +1849,7 @@ export class PositionWallet {
         signer,
         relay,
         steps,
+        notes,
       );
       const { view, inputs } = found;
       relay = found.relay;
@@ -1898,7 +1929,8 @@ export class PositionWallet {
    * commitments. Its memo (role 6), sealed to the address's viewing key, carries the note and the
    * blind, so the receiver finds it in the memo store and spends it with no claim; the file carries
    * the same for delivery by hand. It cannot be reclaimed. The sender knows the note's opening but
-   * not its nullifier, which needs the receiver's `sk`.
+   * not its nullifier, which needs the receiver's `sk`. `notes` names its one or two inputs by
+   * commitment (`partitionInputs`), else they are picked.
    */
   async directSend(
     signer: Signer | undefined,
@@ -1906,6 +1938,7 @@ export class PositionWallet {
     shares: bigint,
     to: PositionPaymentRecipient,
     relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
   ) {
     return this.exclusive(async () => {
       if (shares <= 0n) throw new Error("Pay a positive number of shares");
@@ -1919,6 +1952,7 @@ export class PositionWallet {
         signer,
         relay,
         steps,
+        notes,
       );
       const { view, inputs } = found;
       relay = found.relay;

@@ -153,10 +153,8 @@ export function relayerConfig(deployment, keys) {
       depositAddressFactory: seal.depositAddressFactory,
     }),
     ...(seal.rfqAdapter && { rfq: { adapter: seal.rfqAdapter } }),
-    // The batch route runs where the deployment names its BatchSettlement; Sepolia has none.
-    ...(seal.batchSettlement && !sepolia
-      ? { batchSettlement: seal.batchSettlement }
-      : {}),
+    // The batch route runs where the deployment names its BatchSettlement.
+    ...(seal.batchSettlement ? { batchSettlement: seal.batchSettlement } : {}),
     ...(seal.deploymentBlock ? { deploymentBlock: seal.deploymentBlock } : {}),
     executor: keys.executor,
     submissionKey: keys.submissionKey,

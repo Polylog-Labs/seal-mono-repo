@@ -43,6 +43,15 @@ pub const OPERATIONS: [&str; 4] = ["withdraw", "transfer", "consolidate", "conve
 /// Operations the batch route takes: one transact each, a payment, a claim, a refund or a
 /// withdrawal. Swaps, orders, RFQ trades, adapter calls, conversions and consolidations go direct.
 pub const BATCH_OPERATIONS: [&str; 2] = ["transfer", "withdraw"];
+/// The batch fee tiers: a slot of tier `k` pays its share of a `k`-slot batch, so a batch of its
+/// tier covers itself at the price it was quoted at. 16 is the cheapest per slot and waits for the
+/// most company; 4 suits one wallet's several actions, which settle together at once.
+pub const BATCH_TIERS: [u8; 3] = [4, 8, 16];
+/// The tier a batch quote is priced at when the request names none.
+pub const DEFAULT_BATCH_TIER: u8 = 8;
+/// How long a batch slot may wait, in seconds: the deadlines a batch quote offers, the first the
+/// default. Only these, so a slot's deadline says nothing more about its sender.
+pub const BATCH_WINDOWS: [u64; 3] = [3600, 14400, 43200];
 /// A batch client proof's `actionHash` (`SealPool.BATCH_TAG`): `"seal/batch"` left-aligned in a
 /// `bytes32`, zero padded. A proof that binds it settles only in a batch, never directly.
 pub const BATCH_TAG: B256 = {
@@ -161,6 +170,10 @@ pub struct QuoteRequest {
     /// `direct` when absent. `batch` is quoted only for `BATCH_OPERATIONS`.
     #[serde(default, skip_serializing_if = "Route::is_direct")]
     pub route: Route,
+    /// The batch route's fee tier (`BATCH_TIERS`), `DEFAULT_BATCH_TIER` when absent; refused on
+    /// the direct route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
 }
 
 /// The fee note a quote asks for: output 2 of the paying transact proof (SPEC §2.1), a note of
@@ -198,6 +211,9 @@ pub struct Quote {
     /// `batch` for a slot of the batch route; absent for the direct route.
     #[serde(default, skip_serializing_if = "Route::is_direct")]
     pub route: Route,
+    /// A batch slot's fee tier (`BATCH_TIERS`): its fee is its share of a batch of this many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
     /// Unix seconds: the quote's end, and the `expiry` every action of the submission binds.
     pub deadline: String,
     /// The plaintext size class of the submission.

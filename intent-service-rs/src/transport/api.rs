@@ -1085,15 +1085,21 @@ async fn quote(
         return refuse(WireError::UnsupportedOperation);
     }
     if batch
-        && input
-            .timeout_seconds
-            .is_some_and(|seconds| !(1..=api.config.batch.quote_seconds).contains(&seconds))
+        && input.timeout_seconds.is_some_and(|seconds| {
+            !relay::BATCH_WINDOWS.contains(&seconds) || seconds > api.config.batch.quote_seconds
+        })
     {
         return fail(
             StatusCode::BAD_REQUEST,
-            "A batch quote lasts at most batch.quoteSeconds",
+            "A batch quote lasts one of the windows /relay/info lists",
         );
     }
+    let tier = match (batch, input.tier) {
+        (true, None) => relay::DEFAULT_BATCH_TIER,
+        (true, Some(tier)) if relay::BATCH_TIERS.contains(&tier) => tier,
+        (false, None) => relay::DEFAULT_BATCH_TIER,
+        _ => return fail(StatusCode::BAD_REQUEST, "Invalid batch tier"),
+    };
     if !batch
         && input
             .timeout_seconds
@@ -1116,12 +1122,13 @@ async fn quote(
         input.fee_position,
         input.new_root,
         input.route,
+        tier,
     )
     .await
     {
         Ok(mut q) => {
             let timed = if batch {
-                // A batch quote lasts `batch.quoteSeconds` unless the client asks for less.
+                // A batch quote lasts its first window unless the client asks for another.
                 match input.timeout_seconds {
                     Some(seconds) => q.set_batch_timeout(&api.config, seconds, &api.quote_key),
                     None => Ok(()),
@@ -1153,6 +1160,19 @@ async fn quote(
             fail(StatusCode::UNPROCESSABLE_ENTITY, &message)
         }
     }
+}
+/// `GET /relay/batch`: the batch queue as the engine last reported it (`batch::queue`), or that
+/// the route is off. Public, from memory, cached for half a block.
+async fn batch_queue(State(api): State<Arc<Api>>) -> Response {
+    let value = match &api.batch {
+        Some(route) => route.report.read().await.clone(),
+        None => crate::batch::queue::off("off"),
+    };
+    (
+        [(axum::http::header::CACHE_CONTROL, "public, max-age=6")],
+        Json(value),
+    )
+        .into_response()
 }
 async fn submit(
     State(api): State<Arc<Api>>,
@@ -1300,8 +1320,8 @@ async fn info(State(api): State<Arc<Api>>) -> Json<Value> {
         "quoteSigner": api.quote_signer(),
     });
     // Where batches settle: the route a quote may ask for with `route: "batch"`.
-    if api.batch.is_some() {
-        info["batch"] = crate::batch::Route::info(config);
+    if let Some(route) = &api.batch {
+        info["batch"] = route.info(config);
     }
     Json(info)
 }
@@ -1324,6 +1344,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/relay/quote", post(quote))
         .route("/relay/submit", post(submit))
         .route("/relay/status/{id}", get(status))
+        .route("/relay/batch", get(batch_queue))
         // Market routes: each answers that it is not offered while its configuration is absent.
         .route(
             "/relay/deposit-addresses",

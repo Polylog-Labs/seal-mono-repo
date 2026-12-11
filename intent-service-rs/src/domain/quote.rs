@@ -776,7 +776,8 @@ impl Quote {
         self.signature = sign(secret, &self.signing_bytes()?)?;
         Ok(())
     }
-    /// Sets a batch quote's deadline `seconds` from now: 1 to `batch.quoteSeconds`.
+    /// Sets a batch quote's deadline `seconds` from now: one of `BATCH_WINDOWS`, within
+    /// `batch.quoteSeconds`.
     pub fn set_batch_timeout(
         &mut self,
         config: &Config,
@@ -784,8 +785,10 @@ impl Quote {
         secret: &[u8],
     ) -> Result<()> {
         ensure!(
-            self.route == Route::Batch && (1..=config.batch.quote_seconds).contains(&seconds),
-            "A batch quote lasts at most batch.quoteSeconds"
+            self.route == Route::Batch
+                && super::relay::BATCH_WINDOWS.contains(&seconds)
+                && seconds <= config.batch.quote_seconds,
+            "A batch quote lasts one of its windows, within batch.quoteSeconds"
         );
         self.deadline = (now() + seconds).to_string();
         self.signature = sign(secret, &self.signing_bytes()?)?;
@@ -809,6 +812,7 @@ impl Quote {
             None,
             false,
             Route::Direct,
+            crate::domain::relay::DEFAULT_BATCH_TIER,
         )
         .await
     }
@@ -825,10 +829,11 @@ impl Quote {
     /// commits it inline: the fee also covers `commitRoot`'s gas (`Config::root_commit_gas`) at the
     /// same price and markup, and `networkCost.gas` includes it. Without, it prices no commit.
     ///
-    /// On the batch `route` a slot's fee is its share of a full batch
-    /// (`batch::pricing`): `ceil(cost(16) / 16)` and the fee note's claim share, with the batch
-    /// margin (`batch.marginBps`) in place of the markup and no profit floor, converted to the fee
-    /// unit as a direct fee is. Its deadline is `batch.quoteSeconds` away.
+    /// On the batch `route` a slot's fee is its share of a batch of `tier` slots
+    /// (`batch::pricing`): `ceil(cost(tier) / tier)`, its own payout and the fee note's claim
+    /// share, with the batch margin (`batch.marginBps`) in place of the markup and no profit
+    /// floor, converted to the fee unit as a direct fee is. Its deadline is the first of
+    /// `BATCH_WINDOWS` away; `set_batch_timeout` picks another. `tier` is ignored off it.
     #[allow(clippy::too_many_arguments)]
     pub async fn issue_priced(
         config: &Config,
@@ -840,6 +845,7 @@ impl Quote {
         conversion: Option<Conversion>,
         new_root: bool,
         route: Route,
+        tier: u8,
     ) -> Result<Self> {
         let operation = super::relay::operation(operation).map_err(anyhow::Error::from)?;
         if route == Route::Batch
@@ -848,6 +854,10 @@ impl Quote {
         {
             anyhow::bail!(super::relay::WireError::UnsupportedOperation);
         }
+        ensure!(
+            super::relay::BATCH_TIERS.contains(&tier),
+            "Unsupported batch tier"
+        );
         let position = config
             .positions
             .iter()
@@ -882,9 +892,10 @@ impl Quote {
         };
         let price_headroom_bps = fee_price.headroom_bps()?;
         let (gas, gas_source, cost, markup, floor) = if batch {
-            let (gas, cost) =
-                crate::batch::pricing::slot_cost(config, rpc, &head, price, operation, position)
-                    .await?;
+            let (gas, cost) = crate::batch::pricing::slot_cost(
+                config, rpc, &head, price, operation, position, tier,
+            )
+            .await?;
             (
                 gas,
                 GasSource::Measured,
@@ -976,9 +987,10 @@ impl Quote {
             fee_note,
             new_root,
             route,
+            tier: batch.then_some(tier),
             deadline: (now()
                 + if batch {
-                    config.batch.quote_seconds
+                    super::relay::BATCH_WINDOWS[0].min(config.batch.quote_seconds)
                 } else {
                     quote_seconds(config, operation)
                 })

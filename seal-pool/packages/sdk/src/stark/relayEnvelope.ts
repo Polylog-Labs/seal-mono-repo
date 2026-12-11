@@ -52,6 +52,28 @@ export const RELAY_BATCH_OPERATIONS: readonly RelayOperation[] = [
   "withdraw",
 ];
 /**
+ * The batch route's fee tiers: a slot pays its share of a batch of `tier` slots, so a larger tier
+ * is cheaper per slot and waits for more others (16 is the cheapest). 8 is the default.
+ */
+export const BATCH_TIERS = [4, 8, 16] as const;
+export type BatchTier = (typeof BATCH_TIERS)[number];
+export const DEFAULT_BATCH_TIER: BatchTier = 8;
+/** How long a batch slot may wait for its batch, in seconds (its deadline): 1 h, 4 h or 12 h. */
+export const BATCH_WINDOWS = [3600, 14400, 43200] as const;
+export type BatchWindow = (typeof BATCH_WINDOWS)[number];
+export const DEFAULT_BATCH_WINDOW: BatchWindow = 3600;
+/**
+ * The longest a slot over notes no committed root holds may wait: its proof names the pool's
+ * current root, which the relayer commits when its batch starts, and any leaf landing first
+ * leaves that root behind for good.
+ */
+export const FRESH_ROOT_BATCH_WINDOW: BatchWindow = 3600;
+export const isBatchTier = (value: unknown): value is BatchTier =>
+  (BATCH_TIERS as readonly unknown[]).includes(value);
+export const isBatchWindow = (value: unknown): value is BatchWindow =>
+  (BATCH_WINDOWS as readonly unknown[]).includes(value);
+
+/**
  * The action hash every batch slot binds: `"seal/batch"` left-aligned in the word, zero padded
  * (`SealPool.BATCH_TAG`, `seal_core::domains::BATCH_TAG`).
  */
@@ -107,6 +129,8 @@ export interface RelayQuote {
   deadline: string;
   /** `batch` for a slot of the relayer's batch; absent (or `direct`) for one transaction. */
   route?: RelayRoute;
+  /** A batch quote's fee tier, as asked (`BATCH_TIERS`); absent on the direct route. */
+  tier?: BatchTier;
   sizeClass: RelaySizeClass;
   transport: "private-queue";
   submissionKey: string;

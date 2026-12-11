@@ -518,9 +518,16 @@ try {
   const batchInfo = (await client.info()).batch;
   assert.ok(batchInfo, "the relayer runs the batch route");
   assert.deepEqual([...batchInfo.operations].sort(), ["transfer", "withdraw"]);
-  // A batch quote discloses its price, its claim share and its slot's share of a full batch.
-  const probe = (await client.quote("transfer", ETH, { route: "batch" }))
-    .networkCost as any;
+  // Batch transactions come from the relayer's own batch signer, which the executor funds.
+  const batchSigner = getAddress((batchInfo as any).signer);
+  assert.notEqual(batchSigner, executor);
+  // A batch quote discloses its price, its claim share and its slot's share of a batch of its
+  // tier (8 unless asked).
+  const probeQuote = (await client.quote("transfer", ETH, {
+    route: "batch",
+  })) as any;
+  const probe = probeQuote.networkCost;
+  const tier = BigInt(probeQuote.tier);
   const price = BigInt(probe.gasPriceWei);
   const claimWei = BigInt(probe.claimWei);
   const marginBps = BigInt(probe.serviceMarkupBps);
@@ -528,7 +535,7 @@ try {
   // root-commit allowance at the price, plus each fee note's claim share, with the margin.
   const FIXED = 15_960_000n;
   const PER_SLOT = 279_208n;
-  const commitAllowance = BigInt(probe.gas) * 16n - FIXED - 16n * PER_SLOT;
+  const commitAllowance = BigInt(probe.gas) * tier - FIXED - tier * PER_SLOT;
   const needed = (slots: bigint, notes: bigint) =>
     (((FIXED + PER_SLOT * slots + commitAllowance) * price + notes * claimWei) *
       (10_000n + marginBps)) /
@@ -629,7 +636,8 @@ try {
     ["function balanceOf(address) view returns (uint256)"],
     rpc,
   );
-  const executorEth = await rpc.getBalance(executor);
+  const executorEth =
+    (await rpc.getBalance(executor)) + (await rpc.getBalance(batchSigner));
   const executorWeth: bigint = await weth.balanceOf(executor);
   const firstBlock = await rpc.getBlockNumber();
   const aliceBefore = await shares(alice, ETH);
@@ -748,7 +756,8 @@ try {
   );
 
   // The four transactions: both halves of the root proof's inputs, its certification, and the
-  // settlement, each from the executor to BatchSettlement.
+  // settlement, each from the batch signer to BatchSettlement. The executor sends nothing for
+  // the batch but the batch signer's top-up.
   const settlement = getAddress(seal.contracts.batchSettlement);
   const BATCH = new Interface([
     "function authenticateCompact(bool fri, bytes packet)",
@@ -760,9 +769,12 @@ try {
   const sent: TransactionReceipt[] = [];
   for (let n = firstBlock + 1; n <= settleReceipt.blockNumber; n++) {
     const block = (await rpc.getBlock(n, true))!;
-    for (const tx of block.prefetchedTransactions)
-      if (getAddress(tx.from) === executor)
+    for (const tx of block.prefetchedTransactions) {
+      if (getAddress(tx.from) === batchSigner)
         sent.push((await rpc.getTransactionReceipt(tx.hash))!);
+      else if (getAddress(tx.from) === executor)
+        assert.equal(getAddress(tx.to!), batchSigner, "only the top-up");
+    }
   }
   const methods = await Promise.all(
     sent.map(async (r) => {
@@ -831,7 +843,10 @@ try {
 
   // The relayer's result over the batch: its ETH (gas spent, the withdrawal's fee earned) and
   // the fee notes it now holds, less the claim share each costs to spend.
-  const executorEthChange = (await rpc.getBalance(executor)) - executorEth;
+  const executorEthChange =
+    (await rpc.getBalance(executor)) +
+    (await rpc.getBalance(batchSigner)) -
+    executorEth;
   const executorWethChange =
     ((await weth.balanceOf(executor)) as bigint) - executorWeth;
   const feeNotes = 2n;

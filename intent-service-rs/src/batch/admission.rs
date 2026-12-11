@@ -50,7 +50,15 @@ pub struct Admission {
     pub fee_key: FeeKey,
     pub store: Store,
     pub statuses: Statuses,
+    /// `seal-stark batch-check` runs at most `CHECKS` at a time: a flood of batch submissions
+    /// waits, then is refused, and never takes the cores direct sends need.
+    checks: tokio::sync::Semaphore,
 }
+
+/// Batch proofs checked at once.
+const CHECKS: usize = 2;
+/// How long a batch submission waits for a check before it is refused as over capacity.
+const CHECK_WAIT_SECONDS: u64 = 10;
 
 /// A refusal the API answers as a direct submission's.
 fn refuse(error: AdmissionError) -> anyhow::Error {
@@ -92,6 +100,7 @@ impl Admission {
             fee_key,
             store,
             statuses,
+            checks: tokio::sync::Semaphore::new(CHECKS),
         }
     }
 
@@ -177,6 +186,13 @@ impl Admission {
         };
         let file = tempfile::NamedTempFile::new()?;
         std::fs::write(file.path(), proof)?;
+        let _check = tokio::time::timeout(
+            std::time::Duration::from_secs(CHECK_WAIT_SECONDS),
+            self.checks.acquire(),
+        )
+        .await
+        .map_err(|_| refuse(AdmissionError::Capacity))?
+        .map_err(|_| refuse(AdmissionError::Capacity))?;
         let nullifiers = prover::check(config, file.path(), &terms)
             .await
             .map_err(|error| {
@@ -282,6 +298,7 @@ impl Admission {
             batch: None,
             transaction_hash: None,
             admitted_at: now,
+            finished_at: None,
         };
         ensure!(
             !self.store.reserved(&nullifiers).await?,

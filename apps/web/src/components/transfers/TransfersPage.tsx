@@ -133,6 +133,7 @@ export function TransfersPage({
   amountProblem,
   note,
   funds,
+  several,
   onSend,
 }: {
   tokens: readonly TokenSymbol[];
@@ -186,6 +187,19 @@ export function TransfersPage({
   amountProblem?: (symbol: TokenSymbol, amount: string) => string | undefined;
   /** The line under the button. */
   note?: ReactNode;
+  /**
+   * Several direct payments in one batch, where the batch route is offered: shown in place of the
+   * form, starting from the asset, position, recipient and amount entered; `close` goes back.
+   */
+  several?: (
+    start: {
+      symbol: TokenSymbol;
+      position?: string;
+      to: string;
+      amount: string;
+    },
+    close: () => void,
+  ) => ReactNode;
   /** `position`: the one the send pays from, when `funds` named it. */
   onSend: (
     symbol: TokenSymbol,
@@ -204,6 +218,8 @@ export function TransfersPage({
   const named = [...known, ...yours];
   const setDock = usePageDock();
   const [tab, setTab] = useState<"send" | "receive">("send");
+  /** Sending to several in one batch (`several`), in place of the form. */
+  const [group, setGroup] = useState(false);
   /**
    * The asset picker lists the assets held, by value, as the swap ticket's does (token-picker.ts),
    * and names what each can send now: its positions' free funds (orders hold the rest), or the
@@ -342,7 +358,17 @@ export function TransfersPage({
               className="shield-card"
               animateHeight
             >
-              {tab === "send" ? (
+              {tab === "send" && group && several && symbol ? (
+                several(
+                  {
+                    symbol,
+                    position: from?.id,
+                    to: byLink || addressError ? "" : to,
+                    amount,
+                  },
+                  () => setGroup(false),
+                )
+              ) : tab === "send" ? (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -365,105 +391,7 @@ export function TransfersPage({
                       alt=""
                     />
                   </div>
-                  <div className="shield-amount">
-                    <div className="shield-amount-label">
-                      <label htmlFor="transfer-amount">{t("Amount")}</label>
-                      {locked ? (
-                        <span className="shield-max transfer-locked">
-                          <Lock size={12} aria-hidden="true" />{" "}
-                          {t("Private balance locked")}
-                        </span>
-                      ) : (
-                        symbol && (
-                          <button
-                            type="button"
-                            className="shield-max"
-                            disabled={disabled || !available}
-                            onClick={() =>
-                              available &&
-                              setAmount(maxInputNumber(available, 8))
-                            }
-                          >
-                            <Rich
-                              text="Private: <amount>{amount}</amount>"
-                              values={{
-                                amount: formatAssetUnits(
-                                  available ?? 0,
-                                  symbol,
-                                ),
-                              }}
-                              tags={{
-                                amount: (text) => (
-                                  <FinancialValue
-                                    hidden={hideBalance}
-                                    available={available !== undefined}
-                                  >
-                                    {text}
-                                  </FinancialValue>
-                                ),
-                              }}
-                            />
-                          </button>
-                        )
-                      )}
-                    </div>
-                    <div className="shield-amount-row">
-                      <input
-                        id="transfer-amount"
-                        ref={amountField}
-                        inputMode="decimal"
-                        autoComplete="off"
-                        placeholder="0"
-                        value={amount}
-                        disabled={disabled || !symbol}
-                        onChange={(event) =>
-                          setAmount(normalizeAmountInput(event.target.value))
-                        }
-                      />
-                      {symbol ? (
-                        <TokenSelect
-                          label={t("Transfer asset")}
-                          value={symbol}
-                          options={fundedOptions}
-                          balances={pickerBalances}
-                          onChange={(next) =>
-                            setEntry({ symbol: next, amount: "" })
-                          }
-                          disabled={disabled}
-                        />
-                      ) : (
-                        <span className="transfer-no-assets">
-                          {t("No funded assets")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  {symbol &&
-                    token &&
-                    from &&
-                    token.positions.some(
-                      (p) => p.id !== from.id && p.total > 0n,
-                    ) && (
-                      <div className="shield-route shield-from">
-                        <span>{t("From")}</span>
-                        <FundsFrom
-                          label={t("Send from")}
-                          positions={token.positions}
-                          chosen={from.id}
-                          amount={(units) =>
-                            hideBalance
-                              ? "••••"
-                              : formatAssetUnits(
-                                  Number(maxInputNumber(inTokens(units), 8)) ||
-                                    0,
-                                  symbol,
-                                )
-                          }
-                          onChoose={(p) => setPicked(p.id)}
-                          disabled={disabled}
-                        />
-                      </div>
-                    )}
+                  {/* To whom first, then the asset and amount. */}
                   {sendMode && (
                     <div
                       className="transfer-mode"
@@ -639,6 +567,105 @@ export function TransfersPage({
                       )}
                     </div>
                   )}
+                  <div className="shield-amount">
+                    <div className="shield-amount-label">
+                      <label htmlFor="transfer-amount">{t("Amount")}</label>
+                      {locked ? (
+                        <span className="shield-max transfer-locked">
+                          <Lock size={12} aria-hidden="true" />{" "}
+                          {t("Private balance locked")}
+                        </span>
+                      ) : (
+                        symbol && (
+                          <button
+                            type="button"
+                            className="shield-max"
+                            disabled={disabled || !available}
+                            onClick={() =>
+                              available &&
+                              setAmount(maxInputNumber(available, 8))
+                            }
+                          >
+                            <Rich
+                              text="Private: <amount>{amount}</amount>"
+                              values={{
+                                amount: formatAssetUnits(
+                                  available ?? 0,
+                                  symbol,
+                                ),
+                              }}
+                              tags={{
+                                amount: (text) => (
+                                  <FinancialValue
+                                    hidden={hideBalance}
+                                    available={available !== undefined}
+                                  >
+                                    {text}
+                                  </FinancialValue>
+                                ),
+                              }}
+                            />
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <div className="shield-amount-row">
+                      <input
+                        id="transfer-amount"
+                        ref={amountField}
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="0"
+                        value={amount}
+                        disabled={disabled || !symbol}
+                        onChange={(event) =>
+                          setAmount(normalizeAmountInput(event.target.value))
+                        }
+                      />
+                      {symbol ? (
+                        <TokenSelect
+                          label={t("Transfer asset")}
+                          value={symbol}
+                          options={fundedOptions}
+                          balances={pickerBalances}
+                          onChange={(next) =>
+                            setEntry({ symbol: next, amount: "" })
+                          }
+                          disabled={disabled}
+                        />
+                      ) : (
+                        <span className="transfer-no-assets">
+                          {t("No funded assets")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {symbol &&
+                    token &&
+                    from &&
+                    token.positions.some(
+                      (p) => p.id !== from.id && p.total > 0n,
+                    ) && (
+                      <div className="shield-route shield-from">
+                        <span>{t("From")}</span>
+                        <FundsFrom
+                          label={t("Send from")}
+                          positions={token.positions}
+                          chosen={from.id}
+                          amount={(units) =>
+                            hideBalance
+                              ? "••••"
+                              : formatAssetUnits(
+                                  Number(maxInputNumber(inTokens(units), 8)) ||
+                                    0,
+                                  symbol,
+                                )
+                          }
+                          onChoose={(p) => setPicked(p.id)}
+                          disabled={disabled}
+                        />
+                      </div>
+                    )}
                   {symbol && sendOptions?.(byLink ? "" : to, symbol)}
                   {!locked && submission}
                   {(tooMuch || limit) && !locked && (
@@ -661,6 +688,16 @@ export function TransfersPage({
                         : t("Review transfer")}{" "}
                     <span aria-hidden="true">→</span>
                   </button>
+                  {several && symbol && !byLink && !locked && (
+                    <button
+                      type="button"
+                      className="text-button transfer-several"
+                      disabled={disabled}
+                      onClick={() => setGroup(true)}
+                    >
+                      {t("Send to several in one batch")}
+                    </button>
+                  )}
                   <p className="shield-note">
                     {note ??
                       t(

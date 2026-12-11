@@ -2,6 +2,8 @@ import React, { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BATCH_TAG,
+  type BatchTier,
+  type BatchWindow,
   type InFlightRecord,
   type PositionActionRelay,
   type RelayStatus,
@@ -11,17 +13,25 @@ import { testXWingKey } from "../../test-support/xwing-key";
 import { ActionReview } from "../../src/components/FundsReview";
 import { BatchWaits } from "../../src/components/BatchWaits";
 import { AccountNotification } from "../../src/components/AccountNotification";
-import { batchFollower, batchRelay, fundsRelay } from "../../src/seal-wallet";
+import {
+  batchFollower,
+  batchRelay,
+  batchRoute,
+  fundsRelay,
+} from "../../src/seal-wallet";
+import { useRelayBatch } from "../../src/relay-batch";
 import { useBatchWaits, type BatchWaitWallet } from "../../src/use-batch-waits";
 import {
   batchQueuedResult,
   batchSettledNotice,
   batchTerm,
+  quoteBook,
   readBatchSlots,
+  savingPercent,
   sendNowReview,
   sentNowResult,
-  settlementChoice,
   type BatchSlotLabel,
+  type SettlementOffer,
 } from "../../src/batch-settlement";
 import { say, t } from "../../../shared/i18n/core";
 import type { ActionReviewDetails } from "../../src/components/FundsReview";
@@ -36,7 +46,7 @@ import "../../src/position-app.css";
 /**
  * A withdrawal of 25 USDC reviewed with the batch route beside its own transaction, queued in a
  * batch and followed in Activity, through the app's own quotes (`fundsRelay`, `batchRelay`),
- * review (`ActionReview`, `settlementChoice`), follower (`useBatchWaits`, `batchFollower`) and
+ * review (`ActionReview`, `SettlementPicker`, the queue it reads at `GET /relay/batch`), follower (`useBatchWaits`, `batchFollower`) and
  * list (`BatchWaits`). The relayer is whatever the test routes `https://intent.sealpool.app` to.
  * The wallet is a stand-in that keeps its in-flight records in localStorage, as an account keeps
  * them, so a reload follows them again; it follows a slot as the SDK's wallet does
@@ -49,7 +59,10 @@ const config = {
   relayerUrl: RELAYER,
   relayerTransport: "private-queue",
   relayerSubmissionKey: testXWingKey("49"),
-  batchRoute: true,
+  sealPool: {
+    ...mock.sealPool,
+    batchSettlement: "0x00000000000000000000000000000000000000b5",
+  },
 } as unknown as Config;
 const usdc = config.sealPool!.positions.find(
   (p) => p.symbol === "USDC" && p.mode === "idle",
@@ -161,42 +174,60 @@ function Fixture() {
     },
     ended: () => render((n) => n + 1),
   });
+  // Read every second here, where the app reads every 30 s, so the test needn't wait.
+  const queue = useRelayBatch(
+    config,
+    1_000,
+    rows.some((row) => ["waiting", "queued", "checking"].includes(row.wait)),
+  );
 
   const withdraw = async () => {
     setResult(undefined);
-    const [direct, batched] = await Promise.all([
+    const [direct, route] = await Promise.all([
       fundsRelay(config, "withdraw", usdc.id, now()),
-      batchRelay(config, "withdraw", usdc.id, now()),
+      batchRoute(config, "withdraw"),
     ]);
     const directFee = direct.publicFee ?? 0n;
     const directTerms = [
       { label: t("Relay fee"), value: usd(directFee), emphasis: true },
     ];
     let relay = direct;
-    const choice =
-      batched && (batched.relay.publicFee ?? 0n) < directFee
-        ? settlementChoice({
-            direct: { fee: usd(directFee), review: { terms: directTerms } },
-            batch: {
-              fee: usd(batched.relay.publicFee ?? 0n),
-              seconds: batched.seconds,
-              review: {
-                amount: usd(AMOUNT - (batched.relay.publicFee ?? 0n)),
-                terms: [
-                  {
-                    label: t("Relay fee"),
-                    value: usd(batched.relay.publicFee ?? 0n),
-                    emphasis: true,
-                  },
-                  batchTerm(batched.seconds),
-                ],
-              },
-            },
-            onChange: (batch) => {
-              relay = batch ? batched.relay : direct;
-            },
-          })
-        : undefined;
+    const slots = new Map<string, PositionActionRelay>();
+    const settlement: SettlementOffer | undefined = route && {
+      direct: { fee: usd(directFee), review: { terms: directTerms } },
+      tiers: route.tiers,
+      windows: route.windows,
+      defaultTier: route.defaultTier,
+      relayer: config,
+      until,
+      quote: quoteBook(async (tier: BatchTier, window: BatchWindow) => {
+        const slot = await batchRelay(config, "withdraw", usdc.id, now(), {
+          tier,
+          window,
+          route,
+        });
+        if (!slot) throw new Error("No batch route");
+        const fee = slot.relay.publicFee ?? 0n;
+        slots.set(`${tier}:${window}`, slot.relay);
+        return {
+          tier,
+          window,
+          fee: usd(fee),
+          saving: savingPercent(directFee, fee),
+          deadline: Number(slot.relay.deadline),
+          review: {
+            amount: usd(AMOUNT - fee),
+            terms: [
+              { label: t("Relay fee"), value: usd(fee), emphasis: true },
+              batchTerm(window),
+            ],
+          },
+        };
+      }),
+      onChange: (slot) => {
+        relay = (slot && slots.get(`${slot.tier}:${slot.window}`)) ?? direct;
+      },
+    };
     setReview({
       title: t("Review withdrawal"),
       symbol: "USDC" as TokenSymbol,
@@ -207,7 +238,7 @@ function Fixture() {
       note: "",
       terms: directTerms,
       relayed: true,
-      choice,
+      settlement,
       execute: async () => {
         if (relay.route === "batch") {
           const sent = await relay.submit("withdraw", proof(relay, true), memo);
@@ -238,6 +269,8 @@ function Fixture() {
               token: "USDC",
               queuedAt: Date.now(),
               deadline: Number(relay.deadline),
+              tier: relay.tier,
+              window: relay.timeoutSeconds as BatchWindow,
             },
           });
           if (!sent?.status) throw new Error("The relayer didn’t queue it");
@@ -333,6 +366,7 @@ function Fixture() {
             rows={rows}
             busy={busy}
             hidden={false}
+            queue={queue}
             sendNow={sendNow}
             dismiss={dismiss}
           />

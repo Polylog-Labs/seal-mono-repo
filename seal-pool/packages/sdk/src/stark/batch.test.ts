@@ -367,3 +367,73 @@ describe("two batch slots of one wallet", () => {
     ).resolves.toMatchObject({ transactionHash: "0xd1" });
   });
 });
+
+describe("the root a batch slot names", () => {
+  /** 64 deposits, with roots committed over the first `committed` counts of them, in order. */
+  const rooted = (committed: number[]) =>
+    new PoolView({ number: 7, hash: "0x07", timestamp: 1_000 }, [
+      ...Array.from(
+        { length: 64 },
+        (_, i): PoolEvent => ({
+          event: "Deposit",
+          positionId: USDC.id,
+          cm: hex(0x1000 + i),
+          leaf: i,
+          amount: "1",
+          shares: "1",
+          hint: hex(0),
+          block: 1,
+          index: i,
+          tx: "0x",
+        }),
+      ),
+      ...committed.map(
+        (leaves, i): PoolEvent => ({
+          event: "RootCommitted",
+          root: hex(leaves === 64 ? 1 : 0x100 + i),
+          leaves,
+          block: 2 + i,
+          index: 0,
+          tx: "0x",
+        }),
+      ),
+    ]);
+
+  it("is the newest committed root holding its notes, never the current one", async () => {
+    const { w, internals, prove } = wallet();
+    const view = rooted([32, 64]);
+    w.sync = async () => view;
+    const currentRoot = vi.fn(async () => hex(9));
+    internals.pool = { ...(internals.pool as object), currentRoot };
+    // Its 12-hour quote is fine: the root is committed, so nothing has to land first.
+    await w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, {
+      ...relayOf("batch", 5n),
+      deadline: 1_000n + 43_200n,
+    });
+    expect(prove.mock.calls[0][0]).toBe("batch");
+    expect(currentRoot).not.toHaveBeenCalled();
+    // The prover named the newest root (hex(1), over all 64 leaves): the wallet checks it.
+    expect(prove.mock.calls[0][1]).toMatchObject({
+      leaves: view.witnessLeaves(64),
+    });
+  });
+
+  it("waits an hour at most when only the pool's current root holds its notes", async () => {
+    const { w, internals, prove } = wallet();
+    w.sync = async () => rooted([32]);
+    void internals;
+    const fresh = { ...relayOf("batch", 5n), newRoot: true };
+    await expect(
+      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, {
+        ...fresh,
+        deadline: 1_000n + 14_400n,
+      }),
+    ).rejects.toThrow("the batch can wait at most an hour for them");
+    expect(prove).not.toHaveBeenCalled();
+    await w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, {
+      ...fresh,
+      deadline: 1_000n + 3_600n,
+    });
+    expect(prove.mock.calls[0][0]).toBe("batch");
+  });
+});

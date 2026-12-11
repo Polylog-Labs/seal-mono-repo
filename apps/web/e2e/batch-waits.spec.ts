@@ -7,21 +7,96 @@ import withdrawQuote from "../../../scripts/tests/fixtures/relayer-wire/hash-bas
 /**
  * A withdrawal settled in a batch, under a mocked relayer, through the app's own quotes, review,
  * follower and Activity list (fixtures/batch-waits.tsx): the review offers the batch beside the
- * action's own transaction with both fees; once queued it waits in Activity, a reload follows it
- * again, and it is recorded only once it has settled. One the relayer releases says nothing was
- * charged, and Send now sends it on a fresh direct quote for the normal fee.
+ * action's own transaction, each tier and wait with its own quote, and recommends one from the
+ * relayer's queue (`GET /relay/batch`); once queued it waits in Activity with the queue's
+ * coverage, a reload follows it again, and it is recorded only once it has settled. One the
+ * relayer releases says nothing was charged, and Send now sends it on a fresh direct quote for
+ * the normal fee.
  */
 const RELAYER = "https://intent.sealpool.app";
 const SETTLED = `0x${"5e".repeat(32)}`;
 const SENT = `0x${"d1".repeat(32)}`;
 const DIRECT_FEE = 400_000n; // 0.40 USDC
-const BATCH_FEE = 60_000n; // 0.06 USDC
+/** Each tier's fee: Saver (16) the cheapest, Group (4) the dearest. */
+const TIER_FEE: Record<number, bigint> = {
+  4: 160_000n, // 0.16 USDC
+  8: 60_000n, // 0.06 USDC
+  16: 40_000n, // 0.04 USDC
+};
+const GWEI = 1_000_000_000;
+
+/** The relayer's queue (`GET /relay/batch`): who waits, its gas against its median, its odds. */
+function batchState({
+  queued = 0,
+  coverageBps = 0,
+  baseGwei = 10,
+  probability = 0.2,
+}: {
+  queued?: number;
+  coverageBps?: number;
+  baseGwei?: number;
+  probability?: number;
+} = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    enabled: true,
+    operations: ["transfer", "withdraw"],
+    slots: 16,
+    tiers: [4, 8, 16],
+    defaultTier: 8,
+    windows: [3600, 14400, 43200],
+    marginBps: 1000,
+    block: 100,
+    updatedAt: now,
+    queue: {
+      queued,
+      oldestWaitSeconds: queued ? 900 : null,
+      coverageBps,
+      triggerGasPriceWei: String(8.4 * GWEI),
+      toFill: { "4": 0, "8": 3, "16": 11 },
+      nextDeadline: queued ? now + 2700 : null,
+    },
+    inFlight: null,
+    gas: {
+      priceWei: String((baseGwei * 1.125 + 1) * GWEI),
+      baseFeeWei: String(baseGwei * GWEI),
+      median30dWei: String(10 * GWEI),
+      hours: 720,
+      since: now - 30 * 86400,
+      source: "ethereum-mainnet",
+    },
+    forecast: [4, 8, 16].flatMap((tier) =>
+      [3600, 14400, 43200].map((window) => ({
+        tier,
+        window,
+        etaSeconds: tier * 300,
+        probability,
+      })),
+    ),
+    history: {
+      admitted24h: 40,
+      settled24h: 36,
+      batches24h: 4,
+      medianWaitSeconds: 2400,
+      lastSettledAt: now - 3600,
+      aggregationSeconds: 240,
+    },
+  };
+}
 
 async function relayer(page: Page) {
   const state = {
-    quotes: [] as { id: string; route: string }[],
+    quotes: [] as {
+      id: string;
+      route: string;
+      tier?: number;
+      timeoutSeconds?: number;
+    }[],
     submitted: [] as string[],
     slots: new Map<string, { state: string; reason?: string }>(),
+    /** What `GET /relay/batch` says now: no one waiting and gas at its median, unless set. */
+    queue: batchState(),
+    queueReads: 0,
   };
   const common = {
     chainId: String(mock.chainId),
@@ -37,13 +112,18 @@ async function relayer(page: Page) {
           ...relayInfo.body,
           ...common,
           batch: {
-            slots: 4,
-            quoteSeconds: 3600,
-            margin: 1,
+            slots: 16,
             operations: ["transfer", "withdraw"],
+            tiers: [4, 8, 16],
+            defaultTier: 8,
+            windows: [3600, 14400, 43200],
           },
         },
       });
+    if (path === "/relay/batch") {
+      state.queueReads++;
+      return route.fulfill({ json: state.queue });
+    }
     if (path === "/relay/quote") {
       const body = request.postDataJSON();
       const batch = body.route === "batch";
@@ -51,18 +131,26 @@ async function relayer(page: Page) {
         64,
         "0",
       );
-      state.quotes.push({ id, route: batch ? "batch" : "direct" });
+      state.quotes.push({
+        id,
+        route: batch ? "batch" : "direct",
+        ...(batch
+          ? { tier: body.tier, timeoutSeconds: body.timeoutSeconds }
+          : {}),
+      });
       return route.fulfill({
         json: {
           ...withdrawQuote.body,
           ...common,
           id,
           feePosition: body.feePosition,
-          fee: (batch ? BATCH_FEE : DIRECT_FEE).toString(),
+          fee: (batch ? TIER_FEE[body.tier] : DIRECT_FEE).toString(),
           deadline: String(
-            Math.floor(Date.now() / 1000) + (batch ? 3600 : 600),
+            Math.floor(Date.now() / 1000) + (batch ? body.timeoutSeconds : 600),
           ),
-          ...(batch ? { route: "batch", sizeClass: 196608 } : {}),
+          ...(batch
+            ? { route: "batch", tier: body.tier, sizeClass: 196608 }
+            : {}),
         },
       });
     }
@@ -109,23 +197,25 @@ const review = (page: Page) =>
   page.getByRole("complementary", { name: "Transaction review" });
 const wait = (page: Page) => page.locator("ul.activity-batch-waits > li");
 
-async function queue(page: Page) {
+const choice = (page: Page) =>
+  page.getByRole("group", { name: "When it settles" });
+const advice = (page: Page) => choice(page).locator(".review-batch-advice");
+const tiers = (page: Page) =>
+  choice(page).getByRole("radiogroup", { name: "Cheaper if you can wait" });
+const windows = (page: Page) =>
+  choice(page).getByRole("radiogroup", { name: "How long it may wait" });
+
+/** Opens the review, which recommends sending now while no one waits. */
+async function open(page: Page) {
   await page.getByRole("button", { name: "Withdraw 25 USDC" }).click();
-  const choice = page.getByRole("group", { name: "When it settles" });
-  await expect(choice).toBeVisible();
-  const direct = choice.getByRole("radio", { name: /Send now/ });
-  const batched = choice.getByRole("radio", { name: /Batched/ });
-  await expect(direct).toBeChecked();
-  await expect(choice).toContainText(
+  await expect(choice(page)).toBeVisible();
+  await expect(choice(page)).toContainText(
     "0.40 USDC fee · settles in about a minute",
   );
-  await expect(choice).toContainText(
-    "0.06 USDC fee · cheaper, settles with other actions within 60 min",
-  );
-  await expect(review(page)).toContainText("0.40 USDC");
-  await batched.check();
-  await expect(review(page)).toContainText("Within 60 min, in a batch");
-  await expect(page.locator(".review-amount strong")).toHaveText("24.94 USDC");
+}
+
+async function confirmQueued(page: Page, amount: string) {
+  await expect(page.locator(".review-amount strong")).toHaveText(amount);
   await page.getByRole("button", { name: /^Confirm/ }).click();
   const result = page.getByTestId("result");
   await expect(result).toContainText("Waiting in a batch");
@@ -135,13 +225,52 @@ async function queue(page: Page) {
   );
   await expect(wait(page)).toHaveCount(1);
   await expect(wait(page)).toContainText("Withdrawal");
-  await expect(wait(page)).toContainText("24.94 USDC");
+  await expect(wait(page)).toContainText(amount);
   await expect(wait(page)).toContainText("Waiting for a batch");
   await expect(
     wait(page).getByRole("button", { name: "Send now" }),
   ).toBeVisible();
   // Not in Activity until it has settled.
   await expect(page.getByTestId("activity").locator("li")).toHaveCount(0);
+}
+
+async function queue(page: Page) {
+  await open(page);
+  const direct = choice(page).getByRole("radio", { name: /^Send now/ });
+  const batched = choice(page).getByRole("radio", { name: /^Batched/ });
+  await expect(direct).toBeChecked();
+  await expect(advice(page)).toHaveAttribute("data-advice", "quiet");
+  await expect(advice(page)).toHaveText(
+    "Recommended: Send now No one else is waiting. A batch may not form in time; sending now costs 0.40 USDC.",
+  );
+  await expect(choice(page)).toContainText(
+    /0\.06 USDC fee · settles with other actions by \d{1,2}:\d{2} [AP]M/,
+  );
+  await expect(review(page)).toContainText("0.40 USDC");
+  await batched.check();
+  // Each tier its own fee, quoted at the wait picked; Saver the cheapest.
+  await expect(tiers(page).locator('[data-tier="8"]')).toContainText(
+    "Standard",
+  );
+  await expect(tiers(page).locator('[data-tier="8"]')).toContainText(
+    "0.06 USDC · saves 85%",
+  );
+  await expect(tiers(page).locator('[data-tier="16"]')).toContainText("Saver");
+  await expect(tiers(page).locator('[data-tier="16"]')).toContainText(
+    "Cheapest",
+  );
+  await expect(tiers(page).locator('[data-tier="16"]')).toContainText(
+    "0.04 USDC · saves 90%",
+  );
+  await expect(tiers(page).locator('[data-tier="4"]')).toContainText(
+    "0.16 USDC · saves 60%",
+  );
+  await expect(
+    tiers(page).getByRole("radio", { name: /Standard/ }),
+  ).toBeChecked();
+  await expect(windows(page).getByRole("radio", { name: "1 h" })).toBeChecked();
+  await expect(review(page)).toContainText("Within 1 hour, in a batch");
+  await confirmQueued(page, "24.94 USDC");
 }
 
 test.beforeEach(async ({ page }) => {
@@ -161,6 +290,18 @@ test("a batched withdrawal waits in Activity, across a reload, until its batch s
   await queue(page);
   const [slot] = relay.submitted;
   expect(slot.startsWith("b")).toBe(true);
+
+  // While it waits, its card shows the relayer's queue.
+  relay.queue = batchState({ queued: 3, coverageBps: 4200 });
+  await expect(wait(page).getByRole("meter")).toHaveAttribute(
+    "aria-valuenow",
+    "42",
+  );
+  await expect(wait(page)).toContainText("42% covered");
+  await expect(wait(page)).toContainText("3 waiting");
+  await expect(wait(page)).toContainText("starts at 8.4 gwei or less");
+  await expect(wait(page)).toContainText("likely in about 40 min");
+  await expect(wait(page)).toContainText(/\d+ min left/);
 
   // Followed again after a reload: the wait is the account's.
   await page.reload();
@@ -244,4 +385,69 @@ test("a released batched withdrawal charged nothing, and Send now sends it for t
   const entry = page.getByTestId("activity").locator("li");
   await expect(entry).toHaveCount(1);
   await expect(entry).toHaveAttribute("data-hash", SENT);
+});
+
+test("the review recommends a batch the queue will likely fill, at the tier and wait picked", async ({
+  page,
+}) => {
+  const relay = await relayer(page);
+  relay.queue = batchState({ queued: 6, coverageBps: 7000, probability: 0.8 });
+  await page.goto("/e2e/fixtures/batch-waits.html");
+  await open(page);
+  // Picked for the person until they pick a way themselves.
+  await expect(
+    choice(page).getByRole("radio", { name: /^Batched/ }),
+  ).toBeChecked();
+  await expect(advice(page)).toHaveAttribute("data-advice", "likely");
+  await expect(advice(page)).toContainText(
+    "Recommended: Batched 6 others are waiting.",
+  );
+  await expect(advice(page)).toContainText(
+    /Likely included within about 40 min \(by \d{1,2}:\d{2} [AP]M at the latest\)\. Save about 85%\./,
+  );
+
+  // A longer wait is quoted again, tier by tier.
+  await windows(page).getByText("4 h").click();
+  await expect(tiers(page).locator('[data-tier="16"]')).toContainText(
+    "0.04 USDC · saves 90%",
+  );
+  await tiers(page).getByText("Saver").click();
+  await expect(review(page)).toContainText("Within 4 hours, in a batch");
+  await expect(
+    choice(page).getByRole("radio", { name: /^Batched/ }),
+  ).toBeChecked();
+  const batchQuotes = relay.quotes.filter((q) => q.route === "batch");
+  expect(
+    batchQuotes.some((q) => q.tier === 16 && q.timeoutSeconds === 14400),
+  ).toBe(true);
+  await confirmQueued(page, "24.96 USDC");
+  // The slot sent is the one picked: Saver, waiting up to 4 hours.
+  const sent = relay.quotes.find((q) => q.id === relay.submitted[0])!;
+  expect(sent).toMatchObject({ tier: 16, timeoutSeconds: 14400 });
+});
+
+test("the review says gas is high but still recommends sending now while no batch is likely", async ({
+  page,
+}) => {
+  const relay = await relayer(page);
+  relay.queue = batchState({ queued: 1, coverageBps: 1500, baseGwei: 13 });
+  await page.goto("/e2e/fixtures/batch-waits.html");
+  await open(page);
+  await expect(advice(page)).toHaveAttribute("data-advice", "gas-high");
+  await expect(advice(page)).toHaveText(
+    "Recommended: Send now Only 1 other is waiting. Gas is 30% above its 30-day median, so waiting may find a cheaper batch. A batch may not form in time; sending now costs 0.40 USDC.",
+  );
+  await expect(
+    choice(page).getByRole("radio", { name: /^Send now/ }),
+  ).toBeChecked();
+  // The queue is read again while the review is open (every 12 s): a queue that fills changes it.
+  const reads = relay.queueReads;
+  relay.queue = batchState({ queued: 5, coverageBps: 6000, baseGwei: 13 });
+  await expect(advice(page)).toHaveAttribute("data-advice", "likely", {
+    timeout: 20_000,
+  });
+  expect(relay.queueReads).toBeGreaterThan(reads);
+  await expect(
+    choice(page).getByRole("radio", { name: /^Batched/ }),
+  ).toBeChecked();
 });

@@ -45,7 +45,7 @@ test("the global switch keeps MetaMask connected for a sponsored Shield deposit"
   await nav.getByRole("button", { name: "Shield", exact: true }).click();
   const card = page.locator(".shield-card");
   await expect(card.locator(".shield-balance")).toHaveText(
-    "Wallet: 31,000 USDC",
+    /^Wallet: (?:\$31,000\.00|31,000 USDC)$/,
   );
   await card.getByRole("textbox", { name: "Amount" }).fill("30000");
   await card.getByRole("button", { name: "Deposit", exact: true }).click();
@@ -202,7 +202,9 @@ test("Shield offers wallet confirmation when the relayer declines deposit sponso
     route.request().method() === "POST"
       ? route.fulfill({
           status: 422,
-          headers: { "access-control-allow-origin": new URL(page.url()).origin },
+          headers: {
+            "access-control-allow-origin": new URL(page.url()).origin,
+          },
           json: { error: "unsupported_position" },
         })
       : route.continue(),
@@ -212,7 +214,7 @@ test("Shield offers wallet confirmation when the relayer declines deposit sponso
     .getByRole("button", { name: "Shield", exact: true })
     .click();
   const card = page.locator(".shield-card");
-  await expect(card).toContainText("Wallet: 1,000 USDC");
+  await expect(card).toContainText(/Wallet: (?:\$1,000\.00|1,000 USDC)/);
   await card.getByRole("textbox", { name: "Amount", exact: true }).fill("100");
   const quote = page.waitForResponse(
     (response) =>
@@ -231,7 +233,9 @@ test("Shield offers wallet confirmation when the relayer declines deposit sponso
   expect(chain.sent).toHaveLength(0);
   await review.getByRole("button", { name: "Confirm deposit" }).click();
   await expect(panel).toContainText("Deposit complete", { timeout: 90_000 });
-  expect(await token("USDC").balanceOf(wallet.address)).toBe(parseUnits("900", 6));
+  expect(await token("USDC").balanceOf(wallet.address)).toBe(
+    parseUnits("900", 6),
+  );
 });
 
 test("WETH without an allowance explains why the relayer cannot sponsor it", async ({
@@ -439,7 +443,7 @@ test("Shield shows balances in the asset list and below the selected asset", asy
   const amount = page.locator(".shield-amount");
   const selected = amount.locator(".shield-balance");
   const asset = amount.getByRole("button", { name: "Shield asset" });
-  await expect(selected).toHaveText("Wallet: 123 USDC");
+  await expect(selected).toHaveText(/^Wallet: (?:\$123\.00|123 USDC)$/);
   await asset.click();
   const list = page.getByRole("listbox", { name: "Shield asset" });
   const entry = (symbol: string) =>
@@ -519,7 +523,7 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   });
   await expect(localWallet).toBeVisible();
   await expect(card.locator(".shield-balance")).toHaveText(
-    /Wallet: [\d,.]+ USDC/,
+    /Wallet: (?:\$[\d,.]+|[\d,.]+ USDC)/,
   );
   await card.getByRole("button", { name: "Deposit", exact: true }).click();
   const review = shieldDock.getByRole("dialog", { name: "Review deposit" });

@@ -37,6 +37,9 @@ intent-toolchain: intent-host
 # Two compiler jobs hold two crates in memory at once. A host with one CPU gains nothing from the
 # second, and one with less than 2 GB of memory cannot spare it, so they build with one.
 INTENT_BUILD_JOBS ?= $(shell { [ "$$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" -lt 2 ] || awk '/^MemTotal:/ { exit $$2 >= 2097152 }' /proc/meminfo 2>/dev/null; } && echo 1 || echo 2)
+# The prover's largest crate alone takes about 2.6 GB to compile and two jobs about 3 GB, so a
+# host with less than 6 GB of memory builds it with one.
+STARK_BUILD_JOBS ?= $(shell { [ "$(INTENT_BUILD_JOBS)" -lt 2 ] || awk '/^MemTotal:/ { exit $$2 >= 6291456 }' /proc/meminfo 2>/dev/null; } && echo 1 || echo 2)
 
 intent-build: intent-toolchain
 	"$(RUSTUP)" run $(INTENT_RUST_VERSION) cargo build --release --locked --manifest-path intent-service-rs/Cargo.toml --bin seal-intent-service -j $(INTENT_BUILD_JOBS)
@@ -61,10 +64,11 @@ seal-cli: intent-toolchain
 	-"$(RUSTUP)" run $(INTENT_RUST_VERSION) cargo build --release --locked --manifest-path seal-cli/Cargo.toml -j $(INTENT_BUILD_JOBS)
 
 # `seal-stark`, the batch prover the relayer aggregates batch slots with (16 proofs in one
-# root proof). It keeps its large arrays in files under /var/tmp, so an 8 GB host can run it. A
-# build that fails leaves the relayer running without batch settlement.
+# root proof). It keeps its large arrays in files under /var/tmp, so a 2 vCPU, 4 GB host can run
+# it (about 2.9 GB at its peak). A build that fails leaves the relayer running without batch
+# settlement.
 seal-stark: intent-toolchain
-	-"$(RUSTUP)" run $(INTENT_RUST_VERSION) cargo build --release --locked --manifest-path crates/Cargo.toml -p seal-stark-cli -j $(INTENT_BUILD_JOBS)
+	-"$(RUSTUP)" run $(INTENT_RUST_VERSION) cargo build --release --locked --manifest-path crates/Cargo.toml -p seal-stark-cli -j $(STARK_BUILD_JOBS)
 
 # Runs as the owner of INTENT_ENV_FILE when started as root. A saved INTENT_RUNNER is not used.
 run: intent-build seal-cli seal-stark

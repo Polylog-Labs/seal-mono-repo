@@ -21,6 +21,8 @@ import {
   type PositionActionRelay,
   type Prove,
   type RelayQuote,
+  type BatchTier,
+  type BatchWindow,
   type StarkHelpers,
   type TransactionProgress,
 } from "@seal-pool/sdk/stark";
@@ -210,41 +212,39 @@ export function followedRelay(
 
 /**
  * A reviewed relay, each submission followed on the action's steps (`followedRelay`). Quoted
- * again (`requote`) when the wallet finds its notes need the inline commit priced in.
+ * again (`requote`) when the wallet finds its notes need the inline commit priced in: a batch slot
+ * stays a batch slot of the same tier, waiting no longer than it may over the current root.
  */
 export function reviewedRelay(
   client: ReturnType<typeof relayClient>,
   quote: RelayQuote,
+  timeoutSeconds?: BatchWindow,
 ): PositionActionRelay {
-  const relay = client.relay(quote);
-  return {
-    ...followedRelay(relay, quote.id),
+  const reviewed = (relay: PositionActionRelay): PositionActionRelay => ({
+    ...followedRelay(relay, relay.quoteId ?? quote.id),
     next: undefined,
-    // Quoted again on the same route: a batch slot stays a batch slot.
-    requote: async (newRoot) =>
-      reviewedRelay(
-        client,
-        await client.quote(quote.operation, quote.feePosition, {
-          newRoot,
-          route: quote.route ?? "direct",
-        }),
-      ),
-  };
+    requote: async (newRoot) => reviewed(await relay.requote!(newRoot)),
+  });
+  return reviewed(client.relay(quote, { timeoutSeconds }));
+}
+
+/** The relayer's batch route as `/relay/info` lists it, for an action it batches. */
+export interface BatchRoute {
+  tiers: BatchTier[];
+  defaultTier: BatchTier;
+  windows: BatchWindow[];
 }
 
 /**
- * The relayer's batch quote for an action, beside its direct one (`fundsRelay`): only where the
- * deployment has batch settlement (`batchRouteOffered`) and `/relay/info` lists `operation` under
- * `batch` (`relayBatches`). Undefined otherwise, so the review shows the direct route alone.
- * `seconds` is how long the slot may wait for its batch (`info.batch.quoteSeconds`).
+ * Whether the deployment's relayer batches `operation`: only where the deployment names its batch
+ * settlement (`batchRouteOffered`) and `/relay/info` lists `operation` under `batch`
+ * (`relayBatches`), with the tiers and waits it quotes. Undefined otherwise, so the review shows
+ * the direct route alone.
  */
-export async function batchRelay(
+export async function batchRoute(
   config: Config,
   operation: "transfer" | "withdraw",
-  position: string,
-  chainTime: bigint,
-  newRoot = false,
-): Promise<{ relay: PositionActionRelay; seconds: number } | undefined> {
+): Promise<BatchRoute | undefined> {
   if (
     !batchRouteOffered(config) ||
     !config.sealPool ||
@@ -252,36 +252,83 @@ export async function batchRelay(
     !config.relayerSubmissionKey
   )
     return undefined;
-  const client = relayClient({
-    url: config.relayerUrl,
-    chainId: BigInt(config.chainId),
-    pool: config.sealPool.pool,
-  });
-  const info = await client.info();
+  const info = await batchClient(config).info();
   if (
     info.submissionKey !== config.relayerSubmissionKey ||
     !info.batch ||
     !relayBatches(info, operation)
   )
     return undefined;
-  const seconds = info.batch.quoteSeconds;
+  return {
+    tiers: info.batch.tiers,
+    defaultTier: info.batch.defaultTier,
+    windows: info.batch.windows,
+  };
+}
+
+const batchClient = (config: Config) =>
+  relayClient({
+    url: config.relayerUrl!,
+    chainId: BigInt(config.chainId),
+    pool: config.sealPool!.pool,
+  });
+
+/**
+ * The relayer's batch quote for an action at fee `tier`, waiting at most `window` seconds, beside
+ * its direct one (`fundsRelay`): only where the relayer batches it (`batchRoute`), else undefined.
+ * The quote must be the relayer's, for that tier, ending within the wait asked.
+ */
+export async function batchRelay(
+  config: Config,
+  operation: "transfer" | "withdraw",
+  position: string,
+  chainTime: bigint,
+  {
+    newRoot = false,
+    tier,
+    window,
+    route: known,
+  }: {
+    newRoot?: boolean;
+    tier?: BatchTier;
+    window?: BatchWindow;
+    /** The route as `batchRoute` read it just now, so it isn't read again. */
+    route?: BatchRoute;
+  } = {},
+): Promise<
+  | { relay: PositionActionRelay; tier: BatchTier; window: BatchWindow }
+  | undefined
+> {
+  const route = known ?? (await batchRoute(config, operation));
+  if (!route) return undefined;
+  const slotTier = tier ?? route.defaultTier;
+  const wait = window ?? route.windows[0];
+  if (!route.tiers.includes(slotTier) || !route.windows.includes(wait))
+    throw new Error("The relayer doesn’t offer this batch tier or wait.");
+  const client = batchClient(config);
+  const info = await client.info();
   const quote = await client.quote(operation, position, {
     newRoot,
     route: "batch",
+    tier: slotTier,
+    timeoutSeconds: wait,
   });
   if (
-    !Number.isSafeInteger(seconds) ||
-    seconds <= 0 ||
     quote.route !== "batch" ||
+    quote.tier !== slotTier ||
     quote.transport !== "private-queue" ||
     quote.submissionKey !== info.submissionKey ||
     quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
     BigInt(quote.fee) < 0n ||
     BigInt(quote.deadline) <= chainTime ||
-    BigInt(quote.deadline) > chainTime + BigInt(seconds) + 360n
+    BigInt(quote.deadline) > chainTime + BigInt(wait) + 360n
   )
     throw new Error("The relayer returned an invalid or expired fee quote.");
-  return { relay: reviewedRelay(client, quote), seconds };
+  return {
+    relay: reviewedRelay(client, quote, wait),
+    tier: slotTier,
+    window: wait,
+  };
 }
 
 /** The deployment's relayer, for following its batch slots (`SealAccountWallet.followBatch`). */

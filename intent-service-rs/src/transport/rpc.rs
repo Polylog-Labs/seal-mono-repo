@@ -607,6 +607,10 @@ impl Rpc {
     pub async fn mainnet_gas(&self) -> Option<reference_gas::Reading> {
         self.shared.mainnet.read().await
     }
+    /// One request to the mainnet gas endpoints (`reference_gas`), the first that answers it.
+    pub async fn mainnet_request(&self, method: &str, params: Value) -> Option<Value> {
+        self.shared.mainnet.request(method, params).await
+    }
     /// The same client, for reads nothing waits on: they yield to foreground requests.
     pub fn background(&self) -> Self {
         Self {

@@ -241,6 +241,7 @@ async fn quotes_sign_usdc_conversion_and_the_configured_markup() {
             }),
             false,
             crate::domain::relay::Route::Direct,
+            crate::domain::relay::DEFAULT_BATCH_TIER,
         )
         .await
         .unwrap();

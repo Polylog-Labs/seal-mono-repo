@@ -17,6 +17,7 @@ import {
   InsufficientSharesError,
   consolidationSteps,
   namedNotes,
+  partitionInputs,
   pickInputs,
   planSpend,
 } from "./planner.js";
@@ -494,5 +495,57 @@ describe("the relayer's wire contract (#558)", () => {
     const memo = coverMemo(keys.viewing.publicKey);
     expect((memo.length - 2) / 2).toBe(1502);
     expect(openNoteMemo(keys.viewing, 1n, ZeroAddress, memo)).toBeUndefined();
+  });
+});
+
+describe("partitionInputs", () => {
+  const n = (index: number, shares: bigint) => ({ index, shares });
+  const picked = (out: ReturnType<typeof partitionInputs>) =>
+    out.spends.map((s) => [s.index, s.inputs.map((x) => x.index)]);
+
+  it("gives each spend its own one or two notes, the tightest fit first", () => {
+    const notes = [n(0, 100n), n(1, 40n), n(2, 30n), n(3, 25n), n(4, 60n)];
+    const out = partitionInputs(notes, [50n, 30n, 90n, 20n]);
+    // 50: the 60 alone; 30: the 30; 90: the 100; 20: the 25.
+    expect(picked(out)).toEqual([
+      [0, [4]],
+      [1, [2]],
+      [2, [0]],
+      [3, [3]],
+    ]);
+    expect(out.unfit).toEqual([]);
+    const used = out.spends.flatMap((s) => s.inputs);
+    expect(new Set(used).size).toBe(used.length);
+  });
+
+  it("pairs two notes when none holds a spend alone, and says which spends don't fit", () => {
+    const notes = [n(0, 30n), n(1, 30n), n(2, 25n), n(3, 10n)];
+    const out = partitionInputs(notes, [50n, 30n, 30n, 5n]);
+    // 50: 30 + 25 is the tightest pair; 30: the other 30; 30: only the 10 is left; 5: the 10.
+    expect(picked(out)).toEqual([
+      [0, [0, 2]],
+      [1, [1]],
+      [3, [3]],
+    ]);
+    expect(out.unfit).toEqual([2]);
+  });
+
+  it("never spends more than two notes, nor a note twice", () => {
+    const notes = [n(0, 10n), n(1, 10n), n(2, 10n)];
+    const out = partitionInputs(notes, [25n, 10n]);
+    expect(out.unfit).toEqual([0]);
+    expect(picked(out)).toEqual([[1, [0]]]);
+  });
+
+  it("takes preferred notes first when they hold the spend", () => {
+    const notes = [n(0, 50n), n(5, 50n), n(6, 80n)];
+    const committed = (x: { index: number }) => x.index < 5;
+    const out = partitionInputs(notes, [40n, 40n, 40n], committed);
+    expect(picked(out)).toEqual([
+      [0, [0]],
+      [1, [5]],
+      [2, [6]],
+    ]);
+    expect(() => partitionInputs(notes, [0n])).toThrow(RangeError);
   });
 });

@@ -33,6 +33,12 @@ export interface SealPoolDeployment {
   convertAdapter?: string;
   routeSolver?: string;
   depositAddressFactory?: string;
+  /**
+   * `BatchSettlement`, the pool's batch verifier (its `rootVerifier`): where a deployment names
+   * it, its relayer's batch route settles through it, and reviews offer that route
+   * (`batchRouteOffered`) wherever `/relay/info` lists the action under `batch`.
+   */
+  batchSettlement?: string;
   /** Registered positions: `token | mode << 160`, ETH as the zero address. */
   positions: import("@seal-pool/sdk/stark").PoolPosition[];
 }
@@ -113,12 +119,6 @@ export interface Config {
   relayerDiscoverKey?: boolean;
   /** Pin the worker's encryption key independently of the API's quote response. */
   relayerSubmissionKey?: string;
-  /**
-   * The deployment has the pool's batch settlement (`BatchSettlement`): its reviews offer the
-   * relayer's batch route beside the direct one wherever `/relay/info` lists the action under
-   * `batch` (`batch-settlement.ts`). Local deployments only; Sepolia is not redeployed with it.
-   */
-  batchRoute?: true;
   depositAdapter?: string;
   tokens: TokenConfig[];
   accounts?: string[];

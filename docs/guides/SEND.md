@@ -60,6 +60,12 @@ Choose **As a link** instead of **To an address** when the person you're paying 
 
 Opening a link shows **Claim a payment** with the amount. Without an account, choose **Create an account to claim**; the link waits in that browser tab while you set up. Then **Claim to my balance** spends the payment with the link's keys straight into your balance. The intent service pays the gas and takes its fee from the payment; without it, connect a wallet. If someone claimed it first, or the sender cancelled it, the panel says so.
 
+### Send to several in one batch
+
+Where the deployment settles batches, **Send to several in one batch** under the card pays up to 16 SEAL addresses at once, each a direct payment with its relay fee on top. Each payment waits in the relayer's batch as its own slot, so it needs one or two notes of its own: a slot can't spend another's change before that one settles. The review says how many fit your free notes, for example "3 of 4 fit", and sends those; send the rest after they settle, when their change is free again. Pick how long they may wait and their tier under **Cheaper if you can wait**, as for one batched payment; a group of 4 or more starts on **Group** (a batch of 4) while fewer than 4 others wait. Notes that no committed root holds yet keep the group to an hour.
+
+Each payment is proved on your device and queued one after another, and each row shows how far it got. One that fails doesn't stop the others: **Try again** queues it again, or **Send now** sends it in its own transaction for the normal fee. Queued payments wait in Activity until their batch settles, and nothing is charged for one that doesn't.
+
 ## Receive and use funds
 
 Payments arrive by themselves through the relayer. While SEAL is open, a payment shows within about a minute of being mined: reclaimable payments in **Your transfers** as **Available**, direct payments already in your balance. A payment sent while SEAL was closed shows the next time you open it.

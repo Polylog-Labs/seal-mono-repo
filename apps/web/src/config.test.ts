@@ -16,6 +16,7 @@ import sepolia from "../test-support/sepolia-config.json";
 import type { Config } from "./types";
 import { networkName } from "./network";
 import { testXWingKey } from "../test-support/xwing-key";
+import { batchRouteOffered } from "./batch-settlement";
 
 it("the interaction-suite Sepolia fixture is a complete SealPool deployment", () => {
   const config = validateConfig(sepolia);
@@ -728,7 +729,7 @@ it("reads the fork's native ETH positions without a separate asset list", () => 
   ).toThrow();
 });
 
-it("offers the batch route only where a local deployment says so, with its relayer", () => {
+it("offers the batch route where the deployment names its batch settlement, with its relayer", () => {
   const pool = "0x0000000000000000000000000000000000000001";
   const position = {
     id: `0x${"0".repeat(64)}`,
@@ -757,19 +758,25 @@ it("offers the batch route only where a local deployment says so, with its relay
       positions: [position],
     },
   };
-  expect(validateConfig({ ...fork, batchRoute: true }).batchRoute).toBe(true);
-  expect(validateConfig(fork).batchRoute).toBeUndefined();
-  for (const broken of [
-    { ...fork, batchRoute: false },
-    { ...fork, batchRoute: "yes" },
-    { ...fork, batchRoute: true, relayerUrl: undefined },
-  ])
-    expect(() => validateConfig(broken)).toThrow(
-      "Invalid batch settlement configuration.",
-    );
-  // Sepolia is not redeployed with batch settlement: its configuration can't turn it on.
-  expect(() => validateConfig({ ...sepolia, batchRoute: true })).toThrow(
-    "Invalid batch settlement configuration.",
-  );
-  expect((sepolia as Partial<Config>).batchRoute).toBeUndefined();
+  const settlement = "0x00000000000000000000000000000000000000b5";
+  const settled = {
+    ...fork,
+    sealPool: { ...fork.sealPool, batchSettlement: settlement },
+  };
+  const read = validateConfig(settled);
+  expect(read.sealPool?.batchSettlement).toBe(settlement);
+  expect(batchRouteOffered(read)).toBe(true);
+  expect(batchRouteOffered(validateConfig(fork))).toBe(false);
+  expect(batchRouteOffered({ ...read, relayerUrl: undefined })).toBe(false);
+  expect(batchRouteOffered({ ...read, preview: true })).toBe(false);
+  for (const batchSettlement of ["0x12", `0x${"0".repeat(40)}`, pool, 7])
+    expect(() =>
+      validateConfig({
+        ...fork,
+        sealPool: { ...fork.sealPool, batchSettlement },
+      }),
+    ).toThrow("Invalid hash-based pool deployment.");
+  // Sepolia's configuration names none until its pool is deployed again with it.
+  expect(validateConfig(sepolia).sealPool?.batchSettlement).toBeUndefined();
+  expect(batchRouteOffered(validateConfig(sepolia))).toBe(false);
 });

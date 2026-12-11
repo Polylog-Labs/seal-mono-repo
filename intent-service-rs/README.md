@@ -233,24 +233,34 @@ Database integration checks require a disposable database. Protocol identifiers 
 
 Where the deployment has a `BatchSettlement` (`batchSettlement` in the configuration, which the
 pool must name as its `rootVerifier`), the service also keeps a queue of batch slots and settles
-them sixteen at a time, only once their fees pay for the batch. Sepolia has none, so it runs the
-direct route only. `/relay/info` advertises the route under `batch`
-(`{"slots":16,"quoteSeconds":3600,"margin":1000,"marginBps":1000,"operations":["transfer","withdraw"]}`,
+them up to sixteen at a time, only once their fees pay for the batch. `/relay/info` advertises
+the route under `batch`
+(`{"signer":"0x…","slots":16,"quoteSeconds":43200,"margin":1000,"marginBps":1000,"operations":["transfer","withdraw"],"tiers":[4,8,16],"defaultTier":8,"windows":[3600,14400,43200]}`,
 the margin in basis points) only when it runs: `batchSettlement` set, `seal-stark` and
-`root16.key` on disk, and signing on.
+`root16.key` on disk, and signing on. `signer` is the batch signer, the key batch transactions
+are sent from: `keccak256("seal/batch-signer/v1" ‖ executor key)`, on its own nonce, so a
+pending batch transaction never holds up a direct send. The executor keeps it funded, sending it
+six times a batch's worst-case cost whenever it holds less than one (at most once a minute).
 
 - **Quote.** `POST /relay/quote` with `"route":"batch"` for `transfer` or `withdraw` (any other
-  operation is `unsupported_operation`). The fee is a slot's share of a full batch,
-  `ceil(cost(16) / 16)`, plus its own payout's gas (200,000 for an ERC-20 withdrawal, 300,000
+  operation is `unsupported_operation`), and optionally `"tier"`: 4, 8 or 16, the batch size the
+  slot pays its share of (default 8; any other value, or a tier on the direct route, is 400
+  `Invalid batch tier`). The fee is the slot's share of a batch of its tier,
+  `ceil(cost(tier) / tier)`, so tier 16 is the cheapest and tier 4 the most likely to settle
+  soon, plus its own payout's gas (200,000 for an ERC-20 withdrawal, 300,000
   more out of Aave) and its fee note's claim share, with `batch.marginBps` on top and no profit
   floor, converted as a direct fee is. It is priced at the start price, the next block's base fee
   raised by 12.5% plus the tip, which `networkCost.gasPriceWei` reports. `cost(n)` is the gas of
   the four-transaction route: the measured `batch` row (`config/measured-gas.json`) less
   `279,208` per row, with the 15% measured-gas allowance (without a measurement `15,960,000`),
   plus `279,208 · n` and one `commitRoot` allowance. `newRoot` adds the root commit as on the
-  direct route. The quote carries `"route":"batch"` and `"sizeClass":196608`,
-  `networkCost.pricing` is `batch-share-plus-margin`, and its deadline is `batch.quoteSeconds`
-  away (default 3600; `timeoutSeconds` may shorten it).
+  direct route. The quote carries `"route":"batch"`, its `"tier"` (signed with the rest) and
+  `"sizeClass":196608`, `networkCost.pricing` is `batch-share-plus-margin`, and its deadline is
+  the first wait window away. `timeoutSeconds` picks another: 3600, 14400 or 43200 (1 h, 4 h,
+  12 h), within `batch.quoteSeconds`; anything else is 400. A Sepolia relayer in `test-subsidy`
+  prices batch slots, as it does direct sends, at Ethereum mainnet's gas
+  (`transport::reference_gas`), and judges a batch's cover at that price too, so a queue there
+  behaves as one on mainnet would; it signs at Sepolia's own fee caps.
 - **Submit.** The same sealed envelope as a direct submission, one `transact` action whose
   `actionHash` is the batch tag (`"seal/batch"`, left-aligned) and whose `proof` attachment is the
   postcard `ClientProof` (about 95 KB, at most 120,000 bytes). Admission opens and checks it as
@@ -263,7 +273,7 @@ the margin in basis points) only when it runs: `batchSettlement` set, `seal-star
   away (the longest aggregation, four blocks and five minutes in the queue). The answer is 202
   with the slot's status.
 - **Status.** `GET /relay/status/{quote id}` answers `{"state","route":"batch","deadline",
-  "reason"?,"transactionHash"?}`; `state` is `queued`, `aggregating`, `settling`, `settled`
+"reason"?,"transactionHash"?}`; `state` is `queued`, `aggregating`, `settling`, `settled`
   (`transactionHash` is the transaction that settled it, whoever sent it), `skipped` (the pool
   skipped it: `spent`, `expired`, `aave_unavailable`, `refund_early`, `unknown_root`; it was not
   charged), `released` (`deadline`, `root_changed`, `invalid_proof`, `aggregation_failed`,
@@ -272,20 +282,43 @@ the margin in basis points) only when it runs: `batchSettlement` set, `seal-star
   can still be settled by anyone holding that batch until its notes are spent or its deadline
   passes; the engine watches it and answers `settled` if it lands. Proving again on the direct
   route spends the same notes, so only one of the two lands.
-- **Settling.** At each block the engine drops slots that can no longer settle, then takes up to
-  sixteen queued slots, first admitted first, at most two paying out of Aave, and starts a batch
-  only when their fees, valued as a direct fee is, cover `cost(n)` with the margin at the start
-  price. Sixteen slots do at the price they were quoted at; fewer (down to one) only once gas is
-  cheaper. A slot whose token payout the token would refuse (an `eth_call` of `transfer` from the
+- **Queue.** `GET /relay/batch` answers, from memory and rebuilt each block, the whole queue:
+  `{"enabled","operations","slots","tiers","defaultTier","windows","marginBps","block","updatedAt",
+"queue":{"queued","oldestWaitSeconds","coverageBps","triggerGasPriceWei","toFill":{"4","8","16"},"nextDeadline"},
+"inFlight":{"stage","slots","since","etaSeconds"}|null,
+"gas":{"priceWei","baseFeeWei","median30dWei","hours","since","source"},
+"forecast":[{"tier","window","etaSeconds","probability"}],
+"history":{"admitted24h","settled24h","batches24h","medianWaitSeconds","lastSettledAt","aggregationSeconds"}}`.
+  `coverageBps` is how much of the next batch the queued fees pay for at the current price,
+  `triggerGasPriceWei` the price at which they would pay for all of it, `toFill` how many more
+  slots of each tier would. `gas.median30dWei` is the median of the last 30 days' hourly median
+  base fees (of mainnet on a Sepolia `test-subsidy` relayer, `source` `mainnet`), backfilled from
+  `eth_feeHistory` and kept in `seal_batch.gas`; `hours` says how much of the 30 days it has. A
+  `forecast` entry is the chance that a slot of that tier, sent now, settles within that window,
+  counting arrivals at the last day's rate. With the route off it answers
+  `{"enabled":false,"reason"}`.
+- **Settling.** At each block the engine drops slots that can no longer settle, then ranks the
+  queued slots (one whose deadline is within the start horizon first, by deadline; then by fee
+  value; then first admitted), takes up to sixteen, at most two paying out of Aave, and starts a
+  batch when their fees, valued as a direct fee is, cover `cost(n)` with the margin at the start
+  price and either the batch is full, a slot would otherwise miss its deadline, no slot joined
+  for two blocks (so a wallet's several sends go into one batch), or the oldest has waited
+  `batch.targetWaitSeconds`. If only `batch.urgentMarginBps` is covered, it starts only to save a
+  slot about to miss its deadline, and that batch's fee caps are held to the thinner margin. A slot whose token payout the token would refuse (an `eth_call` of `transfer` from the
   pool to its recipient) is released first, since a refused ERC-20 transfer reverts the whole
   batch; this is checked again before each transaction. If the batch holds `newRoot` slots whose
   root is not yet known, it first sends `commitRoot` through the executor and waits for it; a
   root a note overtook releases those slots (`root_changed`) and holds back commits for an hour.
-  It runs `seal-stark aggregate --slots 16 --key root16.key --threads N --out DIR` (with
-  `oom_score_adj` 1000 on Linux, killed after `batch.aggregateTimeoutSeconds`; a failure returns
-  the slots to the queue, releasing any whose proof `batch-check` now refuses, and any after two
-  failures), then sends `authenticateCompact` twice, `certify` and `settle` to the
-  `BatchSettlement` through the executor's signer, nonces and journal. Before each it checks
+  It runs `seal-stark aggregate --slots 16 --key root16.key --threads N --out DIR` at the lowest
+  CPU and I/O priority (`nice` 19, `ionice` idle, `oom_score_adj` 1000 on Linux), killed after
+  `batch.aggregateTimeoutSeconds`. Meanwhile the engine keeps expiring and resolving queued
+  slots and reporting the queue, and direct sends go on as before. A failure returns the slots
+  to the queue, releasing any whose proof `batch-check` now refuses, and any after two failures;
+  an aggregation the kernel killed for memory counts against no slot and is retried with every
+  large layer recomputed (`SEAL_LAZY_LDE_LAYERS=all`). `batch-check` runs at most two at a time;
+  a third submission waits up to ten seconds, then gets 503. The engine then sends
+  `authenticateCompact` twice, `certify` and `settle` to the `BatchSettlement` from the batch
+  signer, through its own nonces and the journal. Before each it checks
   again which slots are still live, simulates the transaction, and signs it with a fee cap at
   which what the batch has spent (from the receipts) and may still spend stays within the live
   fees (the first with the margin at the start price, `settle` by its own simulated gas); a fee
@@ -295,22 +328,25 @@ the margin in basis points) only when it runs: `batchSettlement` set, `seal-star
   only when its calldata is that step's and it has `confirmations` blocks; a nonce another
   transaction took counts only after two blocks without a receipt. A first transaction stuck
   below the price for ten minutes, or one whose slots' deadlines passed, is replaced at its nonce
-  by a zero-value transfer to the executor. Which slots settled is read from the chain: a slot
+  by a zero-value transfer from the batch signer to itself. Which slots settled is read from the chain: a slot
   whose notes were spent into its own outputs (`SealPool.Transact` with its nullifiers and
   commitments) settled, whoever sent the transaction, and its fee note and memo are kept;
   `settle`'s receipt is saved before any slot is finished. Slots, their proofs and memos, and the
   batch in flight are kept in PostgreSQL (`seal_batch`, at most one open batch per executor), so a
-  restart resumes them. The route runs only on Ethereum mainnet and local forks (chain ids 1,
-  31337, 31338, 31339); elsewhere `/relay/info` leaves it out (`chain_unsupported` in the log).
+  restart resumes them. The route runs only on Ethereum mainnet, Sepolia and local forks (chain
+  ids 1, 11155111, 31337, 31338, 31339); elsewhere `/relay/info` leaves it out
+  (`chain_unsupported` in the log).
 
 `batch` in the configuration (all optional):
 
-| Key                        | Default | Meaning |
-| -------------------------- | ------- | ------- |
-| `marginBps`                | 1000    | What a batch must earn over its cost, in basis points. |
-| `quoteSeconds`             | 3600    | How long a batch quote, and so its slot, lasts: up to 86,400, and at least `aggregateTimeoutSeconds` + 468 (the admission horizon and two minutes to prove). |
-| `threads`                  | 2       | `seal-stark aggregate --threads`. |
-| `sealStark`                | `SEAL_STARK_BIN`, else `crates/target/release/seal-stark` | The prover binary. |
-| `rootKey`                  | `SEAL_BATCH_ROOT_KEY`, else `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` | The 16-slot root key the deployed verifier was generated from. |
-| `scratch`                  | the prover's own | `seal-stark aggregate --scratch` (a directory, or `off`). |
-| `aggregateTimeoutSeconds`  | 900     | When an aggregation is stopped. |
+| Key                       | Default                                                                                        | Meaning                                                                                                                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marginBps`               | 1000                                                                                           | What a batch must earn over its cost, in basis points.                                                                                                                      |
+| `quoteSeconds`            | 43200                                                                                          | The longest wait window offered: windows past it are left out. Up to 86,400, and at least `aggregateTimeoutSeconds` + 468 (the admission horizon and two minutes to prove). |
+| `targetWaitSeconds`       | 1200                                                                                           | A covered batch starts once its oldest slot has waited this long, full or not: 60 to 43,200.                                                                                |
+| `urgentMarginBps`         | 200                                                                                            | The thinner margin at which a batch still starts to save a slot about to miss its deadline: at most `marginBps`.                                                            |
+| `threads`                 | the machine's cores                                                                            | `seal-stark aggregate --threads`, 1 to 64. The prover runs at the lowest priority, so all cores cost direct sends nothing.                                                  |
+| `sealStark`               | `SEAL_STARK_BIN`, else `crates/target/release/seal-stark`                                      | The prover binary.                                                                                                                                                          |
+| `rootKey`                 | `SEAL_BATCH_ROOT_KEY`, else `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` | The 16-slot root key the deployed verifier was generated from.                                                                                                              |
+| `scratch`                 | the prover's own                                                                               | `seal-stark aggregate --scratch` (a directory, or `off`).                                                                                                                   |
+| `aggregateTimeoutSeconds` | 900                                                                                            | When an aggregation is stopped.                                                                                                                                             |

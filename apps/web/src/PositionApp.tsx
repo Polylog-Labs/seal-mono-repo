@@ -317,9 +317,12 @@ import {
 } from "ethers";
 import type { PoolPosition } from "./types";
 import {
+  FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
   relayOperation as relayOperationOf,
   type BatchSlotQueued,
+  type BatchTier,
+  type BatchWindow,
   type IntentRequest,
   type PositionActionRelay,
   type RelayStatus,
@@ -333,10 +336,16 @@ import {
 import {
   batchFollower,
   batchRelay,
+  batchRoute,
   createSealAccount,
   fundsRelay,
   memoStoreFor,
+  type BatchRoute,
 } from "./seal-wallet";
+import {
+  GroupSend,
+  type GroupSendHost,
+} from "./components/transfers/GroupSend";
 import {
   BATCH_LINK_NOTICE,
   batchActionTitle,
@@ -344,12 +353,21 @@ import {
   batchRouteOffered,
   batchTerm,
   batchSettledNotice,
+  quoteBook,
+  savingPercent,
   sendNowReview,
   sentNowResult,
-  settlementChoice,
+  slotWindows,
+  type BatchQuoteView,
   type BatchSlotLabel,
+  type ChoiceReview,
+  type SettlementOffer,
 } from "./batch-settlement";
 import { useBatchWaits, type BatchWaitRow } from "./use-batch-waits";
+import { useRelayBatch } from "./relay-batch";
+
+/** How often Activity reads the relayer's queue again while a slot waits for its batch. */
+const BATCH_QUEUE_MS = 30_000;
 import { BatchWaits } from "./components/BatchWaits";
 import {
   depositSponsorshipUnavailable,
@@ -2747,7 +2765,7 @@ export function PositionApp({
       // A payment or withdrawal is also quoted on the batch route, where it is offered.
       const batchBeside =
         relayOperation === "transfer" || relayOperation === "withdraw"
-          ? besideSync(() => batchQuote(relayOperation, source))
+          ? besideSync(() => batchGate(relayOperation, source))
           : undefined;
       // Whether a relayer's book lists orders, asked beside the sync too.
       const listedBeside =
@@ -3495,32 +3513,17 @@ export function PositionApp({
         );
         const actionSigner = () => (relay ? undefined : signer());
         const feeShares = relay?.fee?.shares ?? 0n;
-        // The batch route beside the direct one: offered only when its relayer quotes it for less,
-        // with the inline commit priced in as the direct quote has it.
-        const quotedBatch =
-          relay && batchBeside ? await batchBeside() : undefined;
-        const batchRelayed =
-          quotedBatch &&
-          (await newRootRelay(quotedBatch.relay, source, shares).catch(
-            () => undefined,
-          ));
-        const batched =
-          relay &&
-          batchRelayed &&
-          (operation === "withdraw"
-            ? (batchRelayed.publicFee ?? 0n) < (relay.publicFee ?? 0n)
-            : (batchRelayed.fee?.shares ?? 0n) < feeShares)
-            ? {
-                relay: batchRelayed,
-                seconds: quotedBatch.seconds,
-                feeShares: batchRelayed.fee?.shares ?? 0n,
-                publicFee: batchRelayed.publicFee ?? 0n,
-              }
+        // The batch route beside the direct one (`batchOffer`): offered only when its default slot
+        // costs less, with the inline commit priced in as the direct quote has it.
+        const gate =
+          relay && batchBeside
+            ? await gateFor(await batchBeside(), shares)
             : undefined;
-        /** The way picked in the review: its own transaction (the default) or a batch slot. */
-        const way = { batch: false };
-        const chosenRelay = () =>
-          way.batch && batched ? batched.relay : relay;
+        /** The way picked in the review: a batch slot (`batchOffer`), or its own transaction. */
+        const way: {
+          slot?: () => { relay: PositionActionRelay; use: unknown } | undefined;
+        } = {};
+        const chosenRelay = () => way.slot?.()?.relay ?? relay;
         if (
           operation === "send" &&
           sendAs === "link" &&
@@ -3559,16 +3562,6 @@ export function PositionApp({
                 requested: shares,
                 available,
                 relayFee: feeShares,
-                claimFee: claimFee ?? 0n,
-              })
-            : undefined;
-        // On the batch route its lower fee leaves the plan as it is, or a Max payment carries more.
-        const batchPlan =
-          sendPlan && batched
-            ? paymentPlan({
-                requested: shares,
-                available,
-                relayFee: batched.feeShares,
                 claimFee: claimFee ?? 0n,
               })
             : undefined;
@@ -3633,41 +3626,39 @@ export function PositionApp({
               value: en("SealPool"),
             },
           ];
-          const batchFeeText =
-            batched &&
-            `${reviewedAmount(batched.publicFee, selected.decimals, "up")} ${selected.symbol}`;
-          const batchWithdrawn =
-            batched &&
-            reviewAmount(
-              assets - batched.publicFee,
-              selected.decimals,
-              selected.symbol,
-            );
-          const withdrawChoice =
-            batched && batchFeeText && batchWithdrawn
-              ? settlementChoice({
-                  direct: {
-                    fee: relayTerm.value,
-                    review: { terms: withdrawTerms() },
-                  },
-                  batch: {
-                    fee: batchFeeText,
-                    seconds: batched.seconds,
-                    review: {
-                      amount: batchWithdrawn.text,
-                      amountTitle: en`${batchWithdrawn.title ?? batchWithdrawn.text} · ${amount} ${selected.symbol} shares`,
-                      terms: withdrawTerms(
-                        batched.publicFee,
-                        { label: en("Relay fee"), value: batchFeeText },
-                        batchTerm(batched.seconds),
-                      ),
-                    },
-                  },
-                  onChange: (batch) => {
-                    way.batch = batch;
-                  },
-                })
-              : undefined;
+          // Each batch slot pays its own fee out of the payout: what arrives follows it.
+          const withdrawSettlement = await batchOffer({
+            gate,
+            direct: {
+              fee: relayTerm.value,
+              units: fee,
+              review: { terms: withdrawTerms() },
+            },
+            slot: async (slotRelay, window) => {
+              const slotFee = slotRelay.publicFee ?? 0n;
+              const feeText = `${reviewedAmount(slotFee, selected.decimals, "up")} ${selected.symbol}`;
+              const arrives = reviewAmount(
+                assets - slotFee,
+                selected.decimals,
+                selected.symbol,
+              );
+              return {
+                fee: feeText,
+                units: slotFee,
+                review: {
+                  amount: arrives.text,
+                  amountTitle: en`${arrives.title ?? arrives.text} · ${amount} ${selected.symbol} shares`,
+                  terms: withdrawTerms(
+                    slotFee,
+                    { label: en("Relay fee"), value: feeText },
+                    batchTerm(window),
+                  ),
+                },
+                use: arrives.text,
+              };
+            },
+          });
+          way.slot = withdrawSettlement?.chosen;
           setReview({
             ...reviewFields(
               en("Review withdrawal"),
@@ -3698,7 +3689,7 @@ export function PositionApp({
               }),
             ),
             terms: withdrawTerms(),
-            choice: withdrawChoice,
+            settlement: withdrawSettlement?.offer,
             execute: async () => {
               const sent = await wallet.withdraw(
                 await actionSigner(),
@@ -3710,7 +3701,10 @@ export function PositionApp({
               );
               // Queued for a batch: it settles later, its activity entry with it.
               return sent.batch
-                ? { batch: sent.batch, display: batchWithdrawn?.text }
+                ? {
+                    batch: sent.batch,
+                    display: way.slot?.()?.use as string | undefined,
+                  }
                 : sent;
             },
           });
@@ -3726,6 +3720,32 @@ export function PositionApp({
           const expiryProblem = linkExpiryError(linkMinutes);
           if (expiryProblem) throw new Error(expiryProblem);
           const expiresAt = linkExpiry(linkMinutes);
+          const linkSettlement = await batchOffer({
+            gate,
+            direct: {
+              fee: relayTerm.value,
+              units: feeShares,
+              review: { terms: linkTerms() },
+            },
+            slot: async (slotRelay, window) => {
+              const slotFee = slotRelay.fee?.shares ?? 0n;
+              return {
+                fee: selectedShares(slotFee, "up"),
+                units: slotFee,
+                review: {
+                  terms: linkTerms(
+                    {
+                      label: en("Relay fee"),
+                      value: selectedShares(slotFee, "up"),
+                    },
+                    batchTerm(window),
+                  ),
+                },
+                use: undefined,
+              };
+            },
+          });
+          way.slot = linkSettlement?.chosen;
           setReview({
             ...reviewFields(
               en("Review payment link"),
@@ -3744,30 +3764,7 @@ export function PositionApp({
               "Anyone with the link can claim it. You can cancel it until then, and SEAL won’t claim it after it expires. Unclaimed after 7 days, you can also reclaim it.",
             ),
             terms: linkTerms(),
-            choice:
-              batched &&
-              settlementChoice({
-                direct: {
-                  fee: relayTerm.value,
-                  review: { terms: linkTerms() },
-                },
-                batch: {
-                  fee: selectedShares(batched.feeShares, "up"),
-                  seconds: batched.seconds,
-                  review: {
-                    terms: linkTerms(
-                      {
-                        label: en("Relay fee"),
-                        value: selectedShares(batched.feeShares, "up"),
-                      },
-                      batchTerm(batched.seconds),
-                    ),
-                  },
-                },
-                onChange: (batch) => {
-                  way.batch = batch;
-                },
-              }),
+            settlement: linkSettlement?.offer,
             execute: async () => {
               const sent = await wallet.transfer(
                 await actionSigner(),
@@ -3866,34 +3863,37 @@ export function PositionApp({
             },
             { label: en("Proof"), value: en("Generated on this device") },
           ];
-          const batchRoute =
-            batched && batchPlan && !("max" in batchPlan)
-              ? { plan: batchPlan, receive: await receiveOf(batchPlan) }
-              : undefined;
-          const paymentChoice =
-            batched && batchRoute
-              ? settlementChoice({
-                  direct: {
-                    fee: unit(await shown(feeShares), "up"),
-                    review: { terms: await termsAt() },
-                  },
-                  batch: {
-                    fee: unit(await shown(batched.feeShares), "up"),
-                    seconds: batched.seconds,
-                    review: {
-                      amount: heroOf(batchRoute.plan, batchRoute.receive),
-                      terms: await termsAt(
-                        batchRoute.plan,
-                        batched.feeShares,
-                        batchTerm(batched.seconds),
-                      ),
-                    },
-                  },
-                  onChange: (batch) => {
-                    way.batch = batch;
-                  },
-                })
-              : undefined;
+          // On a batch slot its lower fee leaves the plan as it is, or a Max payment carries more.
+          const paymentSettlement = await batchOffer({
+            gate,
+            direct: {
+              fee: unit(await shown(feeShares), "up"),
+              units: feeShares,
+              review: { terms: await termsAt() },
+            },
+            slot: async (slotRelay, window) => {
+              const slotFee = slotRelay.fee?.shares ?? 0n;
+              const slotPlan = paymentPlan({
+                requested: shares,
+                available,
+                relayFee: slotFee,
+                claimFee: claimFee ?? 0n,
+              });
+              if ("max" in slotPlan)
+                throw new Error("The payment doesn’t fit this batch slot.");
+              const slotReceive = await receiveOf(slotPlan);
+              return {
+                fee: unit(await shown(slotFee), "up"),
+                units: slotFee,
+                review: {
+                  amount: heroOf(slotPlan, slotReceive),
+                  terms: await termsAt(slotPlan, slotFee, batchTerm(window)),
+                },
+                use: { plan: slotPlan, receive: slotReceive },
+              };
+            },
+          });
+          way.slot = paymentSettlement?.chosen;
           setReview({
             ...reviewFields(
               direct
@@ -3950,13 +3950,15 @@ export function PositionApp({
                   "You get a link to send them; they open it to claim. If they don’t claim it within 7 days, you can take it back.",
                 ),
             terms: await termsAt(),
-            choice: paymentChoice,
+            settlement: paymentSettlement?.offer,
             proofNote:
               typeof claimFee === "bigint" ? CLAIM_FEE_NOTE : undefined,
             execute: async () => {
-              const paying = chosenRelay();
-              const route =
-                way.batch && batchRoute ? batchRoute : { plan, receive };
+              const picked = way.slot?.();
+              const paying = picked?.relay ?? relay;
+              const route = (picked?.use as
+                | { plan: Plan; receive: bigint }
+                | undefined) ?? { plan, receive };
               const sent = direct
                 ? await wallet.directSend(
                     await actionSigner(),
@@ -5199,25 +5201,129 @@ export function PositionApp({
       ? relay.requote(true)
       : relay;
   /**
-   * The relayer's batch quote for a relayed spend, beside its direct one, when the deployment and
-   * its relayer offer the batch route (`batchRelay`); undefined otherwise, or if it fails.
+   * The relayer's batch route for a relayed spend, where the deployment and its relayer offer it,
+   * with its default slot quoted now (`batchRelay`: the relayer's default tier, the shortest
+   * wait). `newRoot`: the spend names the pool's current root, so the slot may wait an hour at
+   * most. Undefined otherwise, or if it fails.
    */
-  const batchQuote = (
+  const batchGate = async (
     operation: "transfer" | "withdraw",
     position: string,
     newRoot = false,
-  ) =>
-    wallet &&
-    batchRouteOffered(config) &&
-    (operation === "withdraw" ? canRelayWithdraw : relaySpends)
-      ? batchRelay(
+  ) => {
+    if (
+      !wallet ||
+      !batchRouteOffered(config) ||
+      !(operation === "withdraw" ? canRelayWithdraw : relaySpends)
+    )
+      return undefined;
+    try {
+      const route = await batchRoute(config, operation);
+      const windows = route && slotWindows(route.windows, newRoot);
+      if (!route || !windows?.length) return undefined;
+      const quoted = await batchRelay(
+        config,
+        operation,
+        position,
+        wallet.chainTime,
+        { newRoot, tier: route.defaultTier, window: windows[0], route },
+      );
+      return quoted && { ...quoted, route, operation, position, newRoot };
+    } catch {
+      return undefined;
+    }
+  };
+  type BatchGate = NonNullable<Awaited<ReturnType<typeof batchGate>>>;
+  /**
+   * `gate` for a spend of `shares` of its position: quoted again with the inline commit priced
+   * in, and its wait an hour at most, when the spend names the pool's current root
+   * (`commitsRoot`), as its direct quote is (`newRootRelay`).
+   */
+  const gateFor = async (gate: BatchGate | undefined, shares: bigint) => {
+    if (!gate || gate.newRoot || !wallet?.commitsRoot(gate.position, shares))
+      return gate;
+    const relay = await gate.relay.requote?.(true).catch(() => undefined);
+    return (
+      relay && {
+        ...gate,
+        relay,
+        window: FRESH_ROOT_BATCH_WINDOW,
+        newRoot: true,
+      }
+    );
+  };
+  /**
+   * The review's "When it settles" (`SettlementOffer`) for a relayed spend, from its batch route
+   * (`gate`): each slot quoted as it is shown, `slot` saying what it changes in the review, its
+   * fee set against the direct one's `units`. Undefined when the default slot saves nothing.
+   * `chosen` is the slot picked, with its relay and what `slot` made of it, when one is.
+   */
+  const batchOffer = async <T,>({
+    gate,
+    direct,
+    slot,
+  }: {
+    gate: BatchGate | undefined;
+    direct: { fee: string; units: bigint; review: ChoiceReview };
+    slot: (
+      relay: PositionActionRelay,
+      window: BatchWindow,
+    ) => Promise<{ fee: string; units: bigint; review: ChoiceReview; use: T }>;
+  }) => {
+    if (!gate || !wallet) return undefined;
+    const made = new Map<string, { relay: PositionActionRelay; use: T }>();
+    const key = (tier: BatchTier, window: BatchWindow) => `${tier}:${window}`;
+    const view = async (
+      relay: PositionActionRelay,
+      tier: BatchTier,
+      window: BatchWindow,
+    ): Promise<BatchQuoteView> => {
+      const shown = await slot(relay, window);
+      made.set(key(tier, window), { relay, use: shown.use });
+      return {
+        tier,
+        window,
+        fee: shown.fee,
+        saving: savingPercent(direct.units, shown.units),
+        deadline: Number(relay.deadline),
+        review: shown.review,
+      };
+    };
+    const first = await view(gate.relay, gate.tier, gate.window).catch(
+      () => undefined,
+    );
+    if (!first || first.saving <= 0) return undefined;
+    let picked: BatchQuoteView | undefined;
+    const offer: SettlementOffer = {
+      direct: { fee: direct.fee, review: direct.review },
+      tiers: gate.route.tiers,
+      windows: gate.route.windows,
+      defaultTier: gate.route.defaultTier,
+      freshRoot: gate.newRoot,
+      relayer: config,
+      until: batchUntil,
+      quote: quoteBook(async (tier, window) => {
+        if (tier === gate.tier && window === gate.window) return first;
+        const quoted = await batchRelay(
           config,
-          operation,
-          position,
+          gate.operation,
+          gate.position,
           wallet.chainTime,
-          newRoot,
-        ).catch(() => undefined)
-      : Promise.resolve(undefined);
+          { newRoot: gate.newRoot, tier, window, route: gate.route },
+        );
+        if (!quoted) throw new Error("The relayer no longer batches this.");
+        return view(quoted.relay, tier, window);
+      }),
+      onChange: (shown) => {
+        picked = shown;
+      },
+    };
+    return {
+      offer,
+      chosen: () =>
+        picked ? made.get(key(picked.tier, picked.window)) : undefined,
+    };
+  };
   /** A batch slot's deadline (Unix seconds) as its wait says it: "3:12 PM". */
   const batchUntil = (deadline: number) =>
     new Date(deadline * 1000).toLocaleTimeString(dateLocale(), {
@@ -5240,6 +5346,8 @@ export function PositionApp({
           ...label,
           queuedAt: Date.now(),
           deadline: Number(queued.deadline),
+          ...(queued.tier ? { tier: queued.tier } : {}),
+          ...(queued.window ? { window: queued.window } : {}),
         },
       };
       await saveVault(session).catch(() => {});
@@ -5249,10 +5357,166 @@ export function PositionApp({
       result: batchQueuedResult(batchUntil(Number(queued.deadline))),
     };
   };
+  /** The batch route for payments, where it is offered: what "Send to several" sends on. */
+  const [groupRoute, setGroupRoute] = useState<BatchRoute>();
+  useEffect(() => {
+    if (!session || !relaySpends || !batchRouteOffered(config)) {
+      setGroupRoute(undefined);
+      return;
+    }
+    let alive = true;
+    void batchRoute(config, "transfer")
+      .catch(() => undefined)
+      .then((route) => {
+        if (alive) setGroupRoute(route);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [session, relaySpends, config]);
   /**
-   * `shown` with the batch route offered beside its direct one (`settlementChoice`), when it is a
-   * relayed spend the batch route may take (`batchable`) and the relayer quotes it for less: both
-   * fees from quotes made now. Otherwise `shown` as it is.
+   * "Send to several" (`GroupSend`) from `position`: direct payments, each its own batch slot with
+   * its own notes, through the relayer. A queued one waits in Activity as one payment does, and
+   * one sent now is recorded at once.
+   */
+  const groupHost = (
+    symbol: TokenSymbol,
+    position: string | undefined,
+  ): GroupSendHost | undefined => {
+    const from =
+      positions.find((p) => p.id === position) ?? sourceFor(symbol, "0");
+    if (!groupRoute || !wallet || !from) return undefined;
+    const pos = from.id;
+    const decimals = from.decimals;
+    const feeOf = async (shares: bigint) => ({
+      shares,
+      text: `${reviewedAmount(await previewRedeem(wallet, pos, shares), decimals, "up")} ${symbol}`,
+    });
+    const shown = (amount: string) =>
+      `${reviewedAmount(parseUnits(amount, decimals), decimals)} ${symbol}`;
+    const entryOf = (row: { to: string; amount: string }) => ({
+      kind: "send" as const,
+      token: symbol,
+      amount: parseUnits(row.amount, decimals).toString(),
+      detail: shown(row.amount),
+      recipient: canonicalContactAddress(row.to, config.chainId),
+    });
+    const pay = (to: string) => {
+      if (isSandboxAddress(to)) throw new Error(SANDBOX_ADDRESS_PROBLEM);
+      return paymentAddress(parsePaymentAddress(to));
+    };
+    const record = async (
+      hash: string,
+      row: { to: string; amount: string },
+    ) => {
+      if (!session) return;
+      session.vault.activity.unshift({
+        id: hash || crypto.randomUUID(),
+        ...entryOf(row),
+        timestamp: Date.now(),
+        txHash: hash,
+      });
+      await saveVault(session).catch(() => {});
+    };
+    return {
+      symbol,
+      tiers: groupRoute.tiers,
+      windows: groupRoute.windows,
+      defaultTier: groupRoute.defaultTier,
+      relayer: config,
+      known,
+      validate: (to) =>
+        contactAddressProblem(to, config.chainId) ?? sandboxAddressProblem(to),
+      prepare: async (amounts) => {
+        await wallet.sync();
+        const shares = await Promise.all(
+          amounts.map((amount) =>
+            previewWithdraw(wallet, pos, parseUnits(amount, decimals)),
+          ),
+        );
+        return { notes: wallet.freeNotes(pos), shares };
+      },
+      direct: async () =>
+        feeOf(
+          (await fundsRelay(config, "transfer", pos, wallet.chainTime)).fee
+            ?.shares ?? 0n,
+        ),
+      quote: async (tier, window, fresh) => {
+        const quoted = await batchRelay(
+          config,
+          "transfer",
+          pos,
+          wallet.chainTime,
+          {
+            newRoot: fresh,
+            tier,
+            window: fresh ? FRESH_ROOT_BATCH_WINDOW : window,
+            route: groupRoute,
+          },
+        );
+        if (!quoted) throw new Error("The relayer no longer batches this.");
+        return feeOf(quoted.relay.fee?.shares ?? 0n);
+      },
+      send: async (row, slot, tier, window) => {
+        const to = pay(row.to);
+        const quoted = await batchRelay(
+          config,
+          "transfer",
+          pos,
+          wallet.chainTime,
+          {
+            newRoot: slot.fresh,
+            tier,
+            window: slot.fresh ? FRESH_ROOT_BATCH_WINDOW : window,
+            route: groupRoute,
+          },
+        );
+        if (!quoted) throw new Error("The relayer no longer batches this.");
+        const sent = await wallet.directSend(
+          undefined,
+          pos,
+          row.shares,
+          to,
+          quoted.relay,
+          slot.notes,
+        );
+        if (!sent.batch) {
+          await record(sent.transactionHash ?? "", row);
+          return { deadline: Number(quoted.relay.deadline) };
+        }
+        await queueBatch(sent.batch, {
+          title: en("Direct payment"),
+          amount: shown(row.amount),
+          token: symbol,
+          entry: entryOf(row),
+        });
+        return { deadline: Number(sent.batch.deadline) };
+      },
+      sendNow: async (row) => {
+        const to = pay(row.to);
+        const relay = await fundsRelay(
+          config,
+          "transfer",
+          pos,
+          wallet.chainTime,
+        );
+        const sent = await wallet.directSend(
+          undefined,
+          pos,
+          row.shares,
+          to,
+          relay,
+        );
+        playPaymentSound("sent");
+        await record(sent.transactionHash ?? "", row);
+      },
+      until: batchUntil,
+    };
+  };
+  /**
+   * `shown` with "When it settles" (`batchOffer`), when it is a relayed spend the batch route may
+   * take (`batchable`) and the relayer's default slot costs less than its own transaction: each
+   * fee from a quote made now. Otherwise `shown` as it is.
    */
   const offerBatch = async (
     shown: NonNullable<typeof review>,
@@ -5265,47 +5529,50 @@ export function PositionApp({
       !batchRouteOffered(config)
     )
       return shown;
-    const [direct, batch] = await Promise.all([
+    const [direct, gate] = await Promise.all([
       spendRelay("transfer", batchable.position, batchable.newRoot).catch(
         () => undefined,
       ),
-      batchQuote("transfer", batchable.position, batchable.newRoot),
+      batchGate("transfer", batchable.position, batchable.newRoot),
     ]);
     const directFee = direct?.fee?.shares;
-    const batchFee = batch?.relay.fee?.shares;
-    if (
-      !batch ||
-      directFee === undefined ||
-      batchFee === undefined ||
-      batchFee >= directFee
-    )
-      return shown;
+    if (directFee === undefined) return shown;
     const position = positions.find((p) => p.id === batchable.position);
     const feeText = (shares: bigint) =>
       (position &&
         positionSharesText(position, shares, balances[position.id], "up")) ??
       shares.toString();
-    const way = { batch: false };
+    const batched = await batchOffer({
+      gate,
+      direct: {
+        fee: feeText(directFee),
+        units: directFee,
+        review: { terms: shown.terms },
+      },
+      slot: async (relay, window) => {
+        const fee = relay.fee?.shares ?? 0n;
+        return {
+          fee: feeText(fee),
+          units: fee,
+          review: {
+            terms: [
+              { label: en("Relay fee"), value: feeText(fee) },
+              batchTerm(window),
+            ],
+          },
+          use: undefined,
+        };
+      },
+    });
+    if (!batched) return shown;
     const direct_ = shown.execute;
     return {
       ...shown,
-      choice: settlementChoice({
-        direct: { fee: feeText(directFee), review: { terms: shown.terms } },
-        batch: {
-          fee: feeText(batchFee),
-          seconds: batch.seconds,
-          review: {
-            terms: [
-              { label: en("Relay fee"), value: feeText(batchFee) },
-              batchTerm(batch.seconds),
-            ],
-          },
-        },
-        onChange: (batched) => {
-          way.batch = batched;
-        },
-      }),
-      execute: () => (way.batch ? batchable.execute(batch.relay) : direct_()),
+      settlement: batched.offer,
+      execute: () => {
+        const slot = batched.chosen();
+        return slot ? batchable.execute(slot.relay) : direct_();
+      },
     };
   };
   /**
@@ -5365,6 +5632,14 @@ export function PositionApp({
       if (wallet && session) void showBalances(wallet, session).catch(() => {});
     },
   });
+  // The relayer's queue, read every 30 s while a slot waits for its batch, for its card.
+  const batchQueue = useRelayBatch(
+    config,
+    BATCH_QUEUE_MS,
+    batchWaits.some((row) =>
+      ["waiting", "queued", "checking"].includes(row.wait),
+    ),
+  );
   useEffect(() => {
     // Labels of records the wallet no longer keeps are dropped.
     if (!wallet || !session || session.locked || !session.vault.batchSlots)
@@ -5912,7 +6187,7 @@ export function PositionApp({
         collect || pairing ? quoteNow("transfer") : Promise.resolve(undefined),
         // A collect's claims may also wait for the relayer's batch, where it is offered.
         collect && relayed && feeAt && onePosition
-          ? batchQuote("transfer", feeAt, claimsCommit)
+          ? batchGate("transfer", feeAt, claimsCommit)
           : Promise.resolve(undefined),
       ]);
       const mergeFee = mergeRelay?.fee?.shares;
@@ -5951,39 +6226,58 @@ export function PositionApp({
                 : en`${shown}`,
           }
         : spendTerm(relayed);
-      // Offered only when the batch quote is the lower fee.
-      const batchFee = batchClaim?.relay.fee?.shares;
-      const batchShown =
-        batchFee !== undefined &&
-        transferFee !== undefined &&
-        batchFee < transferFee &&
-        feeText(batchFee);
-      const way = { batch: false };
-      const collectChoice =
-        collect && batchClaim && batchShown && shown
-          ? settlementChoice({
-              direct: { fee: shown, review: { terms: [feeTerm] } },
-              batch: {
-                fee: batchShown,
-                seconds: batchClaim.seconds,
-                review: {
-                  terms: [
-                    {
-                      label: en("Relay fee"),
-                      value: en`${batchShown} per payment, quoted again for each`,
-                    },
-                    batchTerm(batchClaim.seconds),
-                  ],
-                },
+      // Offered only when the batch quote is the lower fee: each claim is a slot of the tier and
+      // wait picked.
+      const collectSettlement =
+        collect && shown && transferFee !== undefined && feeText(transferFee)
+          ? await batchOffer({
+              gate: batchClaim,
+              direct: {
+                fee: shown,
+                units: transferFee,
+                review: { terms: [feeTerm] },
               },
-              onChange: (batch) => {
-                way.batch = batch;
+              slot: async (slotRelay, window) => {
+                const slotFee = slotRelay.fee?.shares ?? 0n;
+                const slotShown = feeText(slotFee) ?? slotFee.toString();
+                return {
+                  fee: slotShown,
+                  units: slotFee,
+                  review: {
+                    terms: [
+                      {
+                        label: en("Relay fee"),
+                        value: en`${slotShown} per payment, quoted again for each`,
+                      },
+                      batchTerm(window),
+                    ],
+                  },
+                  use: undefined,
+                };
               },
             })
           : undefined;
-      /** A claim's batch slot, quoted again as it runs, and refused if its fee more than doubled. */
-      const batchSlot = async (at: string, newRoot: boolean) => {
-        const quoted = await batchQuote("transfer", at, newRoot);
+      /**
+       * A claim's batch slot at the tier and wait picked (`picked`, the reviewed slot), quoted
+       * again as it runs, and refused if its fee more than doubled.
+       */
+      const batchSlot = async (
+        at: string,
+        newRoot: boolean,
+        picked: PositionActionRelay,
+      ) => {
+        const batchFee = picked.fee?.shares;
+        const quoted = await batchRelay(
+          config,
+          "transfer",
+          at,
+          wallet.chainTime,
+          {
+            newRoot,
+            tier: picked.tier,
+            window: newRoot ? FRESH_ROOT_BATCH_WINDOW : picked.timeoutSeconds,
+          },
+        ).catch(() => undefined);
         if (!quoted)
           throw new Error(
             "The relayer no longer offers to batch this payment. Review again to collect it now.",
@@ -6047,7 +6341,7 @@ export function PositionApp({
           },
         ],
         terms: [feeTerm],
-        choice: collectChoice,
+        settlement: collectSettlement?.offer,
         note: (
           <Live
             text={() =>
@@ -6075,11 +6369,12 @@ export function PositionApp({
             for (const payment of [...claims].sort((a, b) => b.index - a.index)) {
               const at = positionOf(payment.note.asset);
               const fresh = wallet.claimCommitsRoot(payment);
-              if (way.batch && at) {
+              const picked = collectSettlement?.chosen()?.relay;
+              if (picked && at) {
                 // Each claim is its own slot in the relayer's batch; its entry waits for it.
                 const out = await claimReceived(
                   payment,
-                  await batchSlot(at, fresh),
+                  await batchSlot(at, fresh, picked),
                 );
                 const held = positions.find((p) => p.id === at);
                 if (out.batch && held)
@@ -7543,6 +7838,7 @@ export function PositionApp({
               rows={batchWaits}
               busy={busy}
               hidden={hidden}
+              queue={batchQueue}
               sendNow={sendBatchNow}
               dismiss={dismissBatch}
             />
@@ -9029,6 +9325,22 @@ export function PositionApp({
               )
             }
             funds={fundsBySymbol}
+            several={
+              groupRoute && wallet
+                ? (start, close) => {
+                    const host = groupHost(start.symbol, start.position);
+                    return host ? (
+                      <GroupSend
+                        key={`${start.symbol}:${start.position ?? ""}`}
+                        host={host}
+                        start={start}
+                        disabled={busy || accountBusy}
+                        close={close}
+                      />
+                    ) : undefined;
+                  }
+                : undefined
+            }
             onSend={(symbol, value, to, position) => {
               const from =
                 positions.find((p) => p.id === position) ??

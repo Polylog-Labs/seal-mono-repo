@@ -261,7 +261,6 @@ export function cliDeployment(config: any) {
     relayerTransport,
     relayerDiscoverKey,
     transferDelivery,
-    batchRoute,
     ...rest
   } = config;
   return rest;
@@ -540,9 +539,6 @@ export async function startForkEnvironment(
     Object.assign(config, service.config, {
       relayerSubmissionKey: service.runtime.submissionKey,
       relayerDiscoverKey: false,
-      // The fork deploys the pool's BatchSettlement: its reviews offer the relayer's batch route
-      // wherever /relay/info lists it. Sepolia's configuration never sets this.
-      batchRoute: true,
     });
     await writeFile(
       join(directory, "config.json"),

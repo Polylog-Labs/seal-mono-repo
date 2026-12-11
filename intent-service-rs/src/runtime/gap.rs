@@ -28,16 +28,6 @@ pub(super) fn reserved(data: &Data) -> Result<U256> {
         .transpose()
         .map(Option::unwrap_or_default)
 }
-/// What the batch route's unmined transaction may still spend.
-pub(super) fn batch_reserved(data: &Data) -> Result<U256> {
-    data.batch
-        .as_ref()
-        .filter(|batch| batch["mined"].is_null())
-        .map(|batch| uint(batch["cost"].as_str().unwrap_or("")))
-        .transpose()
-        .map(Option::unwrap_or_default)
-}
-
 pub(super) async fn plan(worker: &Worker, data: &Data) -> Result<Option<Plan>> {
     if data.next_nonce == 0 && data.nonce_repair.is_none() {
         return Ok(None);
@@ -68,18 +58,6 @@ pub(super) async fn plan(worker: &Worker, data: &Data) -> Result<Option<Plan>> {
         if signed["nonceConsumed"] != true {
             outstanding = add(outstanding, uint(signed["cost"].as_str().unwrap_or(""))?)?;
         }
-    }
-    // The batch route's transaction holds its nonce like a signed intent.
-    outstanding = add(outstanding, batch_reserved(data)?)?;
-    if let Some(batch) = &data.batch {
-        let tx = nonce::decode(batch["raw"].as_str().unwrap_or(""))?;
-        ensure!(
-            tx.chain_id() == Some(config.chain_id)
-                && tx.recover_signer()? == config.executor
-                && batch["nonce"].as_u64() == Some(tx.nonce()),
-            Delay("invalid_saved_nonce")
-        );
-        occupied.insert(tx.nonce());
     }
     if data.nonce_repair.is_none() && (latest >= data.next_nonce || occupied.contains(&latest)) {
         return Ok(None);

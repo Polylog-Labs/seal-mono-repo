@@ -24,9 +24,7 @@ import {
   Interface,
   JsonRpcProvider,
   Wallet,
-  ZeroAddress,
   dataSlice,
-  formatEther,
   formatUnits,
   parseEther,
   parseUnits,
@@ -173,28 +171,32 @@ try {
       console.log(`   ${kind} proof: ${(proof.ms / 1000).toFixed(1)} s`),
   });
   const signer = await rpc.getSigner(alice);
-  const usdc = profile.assets.find((a) => a.symbol === "USDC");
-  const USDC_AAVE = positionId(usdc.address, "aave");
-  const ETH_AAVE = positionId(ZeroAddress, "aave");
+  // Only faucet-mintable tokens are listed on Sepolia: ETH is idle only, and no WETH.
+  const tokenOf = (symbol: string) =>
+    profile.assets.find((a) => a.symbol === symbol);
   const deposits = [
-    {
-      id: USDC_AAVE,
-      symbol: "USDC",
-      decimals: 6,
-      amount: parseUnits("1000", 6),
-    },
-    { id: ETH_AAVE, symbol: "ETH", decimals: 18, amount: parseEther("1") },
-  ];
+    { symbol: "USDC", amount: parseUnits("1000", 6) },
+    { symbol: "DAI", amount: parseUnits("1000", 18) },
+  ].map(({ symbol, amount }) => {
+    const token = tokenOf(symbol);
+    return {
+      id: positionId(token.address, "aave"),
+      symbol,
+      token: token.address as string,
+      decimals: token.decimals as number,
+      amount,
+    };
+  });
 
-  console.log("\n== 1. deposits into Aave: 1,000 USDC and 1 ETH");
+  console.log("\n== 1. deposits into Aave: 1,000 USDC and 1,000 DAI");
   // Aave's Sepolia faucet mints to anyone.
-  await (
-    await new Contract(
-      profile.mockAave.faucet,
-      ["function mint(address,address,uint256) returns (uint256)"],
-      signer,
-    ).mint(usdc.address, alice, parseUnits("1000", 6))
-  ).wait();
+  const faucet = new Contract(
+    profile.mockAave.faucet,
+    ["function mint(address,address,uint256) returns (uint256)"],
+    signer,
+  );
+  for (const d of deposits)
+    await (await faucet.mint(d.token, alice, d.amount)).wait();
   for (const d of deposits) {
     const out = await wallet.deposit(signer, d.id, d.amount, 1n);
     assert.ok(out.shares > 0n);
@@ -217,7 +219,7 @@ try {
   );
   const aprs = new Map<string, number>();
   for (const d of deposits) {
-    const asset = d.symbol === "ETH" ? seal.weth : usdc.address;
+    const asset = d.token;
     const data = await rpc.call({
       to: web.aavePool,
       data: RESERVE.encodeFunctionData("getReserveData", [asset]),
@@ -265,15 +267,12 @@ try {
   for (const d of deposits) {
     const to = Wallet.createRandom().address;
     await wallet.withdraw(signer, d.id, held.get(d.id)!, to, d.amount + 1n);
-    const received =
-      d.symbol === "ETH"
-        ? await rpc.getBalance(to)
-        : ((await new Contract(usdc.address, ERC20, rpc).balanceOf(
-            to,
-          )) as bigint);
+    const received = (await new Contract(d.token, ERC20, rpc).balanceOf(
+      to,
+    )) as bigint;
     assert.ok(received >= after.get(d.id)!, `${d.symbol} paid in full`);
     console.log(
-      `   ${d.symbol}: ${d.symbol === "ETH" ? formatEther(received) : formatUnits(received, 6)} received for ${formatUnits(d.amount, d.decimals)} deposited`,
+      `   ${d.symbol}: ${formatUnits(received, d.decimals)} received for ${formatUnits(d.amount, d.decimals)} deposited`,
     );
   }
   console.log(`\nRun files: ${run}`);

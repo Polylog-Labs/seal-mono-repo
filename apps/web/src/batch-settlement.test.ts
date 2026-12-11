@@ -2,14 +2,20 @@ import { describe, expect, it } from "vitest";
 import type { InFlightRecord } from "@seal-pool/sdk/stark";
 import {
   BATCH_TIP,
+  TIER_NAMES,
+  TIER_ORDER,
+  aboutText,
   batchMinutes,
   batchQueuedResult,
   batchRouteOffered,
   batchTerm,
   batchWaitView,
+  quoteBook,
   readBatchSlots,
-  settlementChoice,
+  savingPercent,
   skipReasonText,
+  slotWindows,
+  windowShort,
   type BatchWait,
 } from "./batch-settlement";
 import { batchWaitRows, shownBatchRecords } from "./use-batch-waits";
@@ -27,55 +33,89 @@ const label = {
 };
 
 describe("where the batch route is offered", () => {
-  it("only on a deployment that has batch settlement, never in a preview", () => {
-    expect(batchRouteOffered({ batchRoute: true })).toBe(true);
-    expect(batchRouteOffered({})).toBe(false);
-    expect(batchRouteOffered({ batchRoute: true, preview: true })).toBe(false);
+  const sealPool = {
+    batchSettlement: "0x00000000000000000000000000000000000000b5",
+  } as never;
+  const relayerUrl = "https://intent.sealpool.app";
+  it("only where the deployment names its batch settlement and a relayer, never in a preview", () => {
+    expect(batchRouteOffered({ sealPool, relayerUrl })).toBe(true);
+    expect(batchRouteOffered({ sealPool })).toBe(false);
+    expect(batchRouteOffered({ sealPool: {} as never, relayerUrl })).toBe(
+      false,
+    );
+    expect(batchRouteOffered({ relayerUrl })).toBe(false);
+    expect(batchRouteOffered({ sealPool, relayerUrl, preview: true })).toBe(
+      false,
+    );
   });
 });
 
-describe("the review's choice of route", () => {
-  it("defaults to the action's own transaction, and offers the batch with its fee and wait", () => {
-    const picked: boolean[] = [];
-    const choice = settlementChoice({
-      direct: { fee: "0.40 USDC", review: { terms: [] } },
-      batch: {
-        fee: "0.06 USDC",
-        seconds: 3600,
-        review: { terms: [batchTerm(3600)], amount: "9.94 USDC" },
-      },
-      onChange: (batched) => picked.push(batched),
-    });
-    expect(choice.options.map((option) => option.id)).toEqual([
-      "direct",
-      "batch",
-    ]);
-    expect(choice.options[0].label).toBe("Send now");
-    expect(choice.options[0].detail).toBe(
-      "0.40 USDC fee · settles in about a minute",
-    );
-    expect(choice.options[1].label).toBe("Batched");
-    expect(choice.options[1].detail).toBe(
-      "0.06 USDC fee · cheaper, settles with other actions within 60 min",
-    );
-    expect(choice.options[1].review?.amount).toBe("9.94 USDC");
-    choice.onChange?.("batch");
-    choice.onChange?.("direct");
-    expect(picked).toEqual([true, false]);
-  });
-
-  it("says when a batched action settles, with why on hover", () => {
+describe("the review's batch slots", () => {
+  it("say when a batched action settles, with why on hover", () => {
     expect(batchTerm(3600)).toEqual({
       label: "Settles",
-      value: "Within 60 min, in a batch",
+      value: "Within 1 hour, in a batch",
       title: BATCH_TIP,
     });
+    expect(batchTerm(14400).value).toBe("Within 4 hours, in a batch");
+    expect(batchTerm(43200).value).toBe("Within 12 hours, in a batch");
+    expect(windowShort(14400)).toBe("4 h");
     expect(batchMinutes(1800)).toBe(30);
     expect(batchMinutes(61)).toBe(2);
     expect(batchMinutes(0)).toBe(1);
+    expect(aboutText(1500)).toBe("25 min");
+    expect(aboutText(20)).toBe("1 min");
+    expect(aboutText(7200)).toBe("2 h");
   });
 
-  it("never calls a queued action complete on its receipt", () => {
+  it("wait an hour at most over the pool's current root", () => {
+    expect(slotWindows([3600, 14400, 43200], false)).toEqual([
+      3600, 14400, 43200,
+    ]);
+    expect(slotWindows([3600, 14400, 43200], true)).toEqual([3600]);
+    expect(slotWindows([14400, 43200], true)).toEqual([]);
+  });
+
+  it("name the tiers, the default first and the cheapest next", () => {
+    expect(TIER_ORDER).toEqual([8, 16, 4]);
+    expect(TIER_NAMES[8].label).toBe("Standard");
+    expect(TIER_NAMES[16].label).toBe("Saver");
+    expect(TIER_NAMES[16].detail).toMatch(/^Cheapest/);
+    expect(TIER_NAMES[4].label).toBe("Group");
+  });
+
+  it("save a whole percent of the direct fee, or nothing", () => {
+    expect(savingPercent(400_000n, 60_000n)).toBe(85);
+    expect(savingPercent(400_000n, 400_000n)).toBe(0);
+    expect(savingPercent(400_000n, 500_000n)).toBe(-25);
+    expect(savingPercent(0n, 1n)).toBe(0);
+  });
+
+  it("are quoted once per tier and wait, and again only after a quote fails", async () => {
+    let calls = 0;
+    const quote = quoteBook(async (tier, window) => {
+      calls++;
+      if (tier === 4 && calls === 4) throw new Error("busy");
+      return {
+        tier,
+        window,
+        fee: `${tier}`,
+        saving: 50,
+        deadline: 1,
+        review: {},
+      };
+    });
+    await quote(8, 3600);
+    await quote(8, 3600);
+    await quote(16, 3600);
+    await quote(8, 14400);
+    expect(calls).toBe(3);
+    await expect(quote(4, 3600)).rejects.toThrow("busy");
+    await expect(quote(4, 3600)).resolves.toMatchObject({ tier: 4 });
+    expect(calls).toBe(5);
+  });
+
+  it("never call a queued action complete on its receipt", () => {
     const [title, label, text] = batchQueuedResult("3:12 PM");
     expect(title).toBe("Waiting in a batch");
     expect(label).toBe("Queued");
@@ -219,8 +259,21 @@ describe("this device's batch labels", () => {
       [`0x${"01".repeat(32)}`]: { ...label, deadline: "soon" },
       [`0x${"02".repeat(32)}`]: { ...label, entry: { ...entry, kind: "mint" } },
       [`0x${"03".repeat(32)}`]: { ...label, sentNow: false },
+      [`0x${"04".repeat(32)}`]: { ...label, tier: 16, window: 43200 },
+      [`0x${"05".repeat(32)}`]: { ...label, tier: 2 },
+      [`0x${"06".repeat(32)}`]: { ...label, window: 600 },
     });
-    expect(Object.keys(read)).toEqual([ID, `0x${"cd".repeat(32)}`]);
+    // Labels saved before tiers (main's, without `tier` and `window`) still read, as they were.
+    expect(Object.keys(read)).toEqual([
+      ID,
+      `0x${"cd".repeat(32)}`,
+      `0x${"04".repeat(32)}`,
+    ]);
+    expect(read[`0x${"cd".repeat(32)}`]).toEqual({ ...label, sentNow: true });
+    expect(read[`0x${"04".repeat(32)}`]).toMatchObject({
+      tier: 16,
+      window: 43200,
+    });
     expect(read[ID].entry).toEqual(entry);
     expect(readBatchSlots("nothing")).toEqual({});
     expect(readBatchSlots([label])).toEqual({});

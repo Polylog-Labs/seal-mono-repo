@@ -123,3 +123,59 @@ export function consolidationSteps(count: number): number {
   }
   return steps;
 }
+
+/** One spend's place in `partitionInputs`: the request it serves, and its own notes. */
+export interface PartitionedSpend<T extends Spendable> {
+  /** Its index in the amounts asked for. */
+  index: number;
+  inputs: T[];
+}
+
+/**
+ * Inputs for several spends that wait together, such as batch slots queued at once: each spend
+ * takes one or two notes of its own (`MAX_TRANSACT_INPUTS`), never one another spend takes,
+ * because no spend can use another's change before that one settles. In the order asked, each
+ * takes the tightest fit left: the smallest note holding its amount alone, else the two whose sum
+ * holds it with the least left over; among notes `preferred` (such as those under a committed
+ * root) first, when they can hold it. A spend no notes left can hold is `unfit`: the caller sends
+ * it on its own now, or after the others settle. Nothing is consolidated.
+ */
+export function partitionInputs<T extends Spendable>(
+  notes: readonly T[],
+  amounts: readonly bigint[],
+  preferred: (note: T) => boolean = () => true,
+): { spends: PartitionedSpend<T>[]; unfit: number[] } {
+  let left = notes.filter((n) => n.shares > 0n);
+  const spends: PartitionedSpend<T>[] = [];
+  const unfit: number[] = [];
+  const tightest = (from: readonly T[], amount: bigint): T[] | undefined => {
+    let single: T | undefined;
+    for (const n of from)
+      if (
+        n.shares >= amount &&
+        (!single ||
+          n.shares < single.shares ||
+          (n.shares === single.shares && n.index < single.index))
+      )
+        single = n;
+    if (single) return [single];
+    let pair: [T, T] | undefined;
+    for (let i = 0; i < from.length; i++)
+      for (let j = i + 1; j < from.length; j++) {
+        const sum = from[i].shares + from[j].shares;
+        if (sum >= amount && (!pair || sum < pair[0].shares + pair[1].shares))
+          pair = [from[i], from[j]];
+      }
+    return pair && bySize(pair);
+  };
+  amounts.forEach((amount, index) => {
+    if (amount <= 0n)
+      throw new RangeError("Each spend needs a positive amount");
+    const inputs =
+      tightest(left.filter(preferred), amount) ?? tightest(left, amount);
+    if (!inputs) return void unfit.push(index);
+    spends.push({ index, inputs });
+    left = left.filter((n) => !inputs.includes(n));
+  });
+  return { spends, unfit };
+}

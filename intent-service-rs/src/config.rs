@@ -169,8 +169,10 @@ pub const BATCH_TOKEN_PAYOUT_GAS: u64 = 200_000;
 /// more than an idle payout on the direct route, measured), with headroom.
 pub const BATCH_AAVE_PAYOUT_GAS: u64 = 300_000;
 /// Chains the batch route runs on: Ethereum, whose 12-second slots and gas alone the engine and
-/// its pricing assume, and the local Anvil chains that fork it.
-pub const BATCH_CHAINS: [u64; 4] = [1, 31337, 31338, 31339];
+/// its pricing assume; Sepolia, which has the same slots and whose test-subsidy relayer prices
+/// and judges batches at Ethereum's gas (`Config::quotes_mainnet_gas`); and the local Anvil
+/// chains that fork them.
+pub const BATCH_CHAINS: [u64; 5] = [1, 11155111, 31337, 31338, 31339];
 
 /// How this relayer runs the batch route, `batch` in the configuration; every setting has a
 /// default. The route is on only where the deployment names its `BatchSettlement`
@@ -182,9 +184,10 @@ pub struct Batch {
     /// full batch plus this, and a batch settles only while its live fees cover its cost plus
     /// this. 1000 is 10%.
     pub margin_bps: u64,
-    /// How long a batch quote lasts, and so how long its slot may wait for a batch.
+    /// The longest a batch quote may last, and so its slot wait for a batch: the windows
+    /// (`relay::BATCH_WINDOWS`) above it are not offered.
     pub quote_seconds: u64,
-    /// Threads `seal-stark aggregate` proves with.
+    /// Threads `seal-stark aggregate` proves with. Default: the machine's cores.
     pub threads: u32,
     /// The `seal-stark` binary. Default: `SEAL_STARK_BIN`, else `crates/target/release/seal-stark`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -200,17 +203,29 @@ pub struct Batch {
     /// Seconds an aggregation may take before it is stopped. A slot joins a batch only while its
     /// deadline leaves this and four blocks, so no aggregation can outlast a slot it holds.
     pub aggregate_timeout_seconds: u64,
+    /// How long a covered batch's oldest slot waits for company while slots keep arriving
+    /// (`batch::queue::trigger`).
+    pub target_wait_seconds: u64,
+    /// The margin enough for a batch that holds a slot about to miss its deadline: the relayer
+    /// settles it at this thinner profit rather than release it. At most `marginBps`.
+    pub urgent_margin_bps: u64,
 }
 impl Default for Batch {
     fn default() -> Self {
         Self {
             margin_bps: 1000,
-            quote_seconds: 3600,
-            threads: 2,
+            quote_seconds: 43200,
+            // `seal-stark aggregate` runs at the lowest CPU priority (`batch::prover`), so it may
+            // take every core: the service still comes first.
+            threads: std::thread::available_parallelism()
+                .map_or(2, |n| n.get() as u32)
+                .clamp(1, 64),
             seal_stark: None,
             root_key: None,
             scratch: None,
             aggregate_timeout_seconds: 900,
+            target_wait_seconds: 1200,
+            urgent_margin_bps: 200,
         }
     }
 }
@@ -234,8 +249,10 @@ impl Batch {
                 && (600..=86_400).contains(&self.quote_seconds)
                 && (1..=64).contains(&self.threads)
                 && (60..=3_600).contains(&self.aggregate_timeout_seconds)
-                && self.admission_seconds() + 120 <= self.quote_seconds,
-            "Invalid batch: marginBps at most 10000, quoteSeconds 600 to 86400, threads 1 to 64, aggregateTimeoutSeconds 60 to 3600, and quoteSeconds at least aggregateTimeoutSeconds plus 468 (four blocks, five minutes' wait and two minutes to prove)."
+                && self.admission_seconds() + 120 <= self.quote_seconds
+                && (60..=43_200).contains(&self.target_wait_seconds)
+                && self.urgent_margin_bps <= self.margin_bps,
+            "Invalid batch: marginBps at most 10000, quoteSeconds 600 to 86400, threads 1 to 64, aggregateTimeoutSeconds 60 to 3600, quoteSeconds at least aggregateTimeoutSeconds plus 468 (four blocks, five minutes' wait and two minutes to prove), targetWaitSeconds 60 to 43200, and urgentMarginBps at most marginBps."
         );
         Ok(())
     }

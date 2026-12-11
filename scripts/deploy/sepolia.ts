@@ -12,7 +12,6 @@ import {
   formatEther,
   getCreateAddress,
   keccak256,
-  parseEther,
   parseUnits,
 } from "ethers";
 import {
@@ -105,12 +104,19 @@ try {
     block.baseFee + priorityFeePerGas <= maxFeePerGas,
     "Sepolia fees exceed the deployment fee cap",
   );
-  const weth = profile.assets.find((asset) => asset.symbol === "WETH").address;
+  // The pool's wrapped-native token. No Sepolia position holds it: only faucet-mintable tokens
+  // are listed, and ETH is idle only, so the deployment never puts ETH or WETH anywhere.
+  const weth = profile.weth;
+  assert.ok(
+    !profile.assets.some(
+      (asset) => asset.address.toLowerCase() === weth.toLowerCase(),
+    ),
+    "List only faucet-mintable tokens on Sepolia, never WETH",
+  );
   const listings = sealListings(profile.assets, weth);
   // Aave's own Sepolia reserves are over their supply caps or pay nothing, so the pool lends
   // to a mock market (test/mocks/SepoliaAaveV3.sol) that pays each reserve's `aprBps`.
   const { addressesProvider, faucet } = profile.mockAave;
-  const wethBuffer = parseEther(profile.mockAave.wethBuffer);
   const reserves = profile.assets.filter((asset) =>
     asset.modes.includes("aave"),
   );
@@ -222,26 +228,24 @@ try {
       "The Sepolia mocks have no build. Run just build-contracts.",
     );
   // Creations without a pin are estimated, within one transaction's cap each: the RFQ
-  // calldata transport, the mock market and its aTokens. The calls: registrations, the
-  // reserve listings and the WETH buffer (a wrap and a transfer).
+  // calldata transport, the mock market and its aTokens. The calls: registrations and the
+  // reserve listings.
   const gasBudget =
     Object.values(creationPins).reduce(
       (total, pin) => total + BigInt(pin.gasLimit),
       0n,
     ) +
-    BigInt(
-      listings.flatMap((asset) => asset.modes).length + reserves.length + 2,
-    ) *
+    BigInt(listings.flatMap((asset) => asset.modes).length + reserves.length) *
       500_000n +
     BigInt(2 + reserves.length) * 16_777_216n;
-  const maximumWei = gasBudget * maxFeePerGas + wethBuffer;
+  const maximumWei = gasBudget * maxFeePerGas;
   const balance = await rpc.getBalance(wallet.address);
   assert.ok(
     balance >= maximumWei,
     `The deployer must have at least ${formatEther(maximumWei)} Sepolia ETH`,
   );
   console.log(
-    `Sepolia preflight passed at block ${block.number}. Spend cap ${formatEther(maximumWei)} ETH, ${formatEther(wethBuffer)} of it the WETH buffer.`,
+    `Sepolia preflight passed at block ${block.number}. Spend cap ${formatEther(maximumWei)} ETH, all of it gas.`,
   );
 
   if (values.broadcast) {
@@ -258,7 +262,6 @@ try {
         mockAave: {
           addressesProvider,
           faucet,
-          wethBuffer,
           reserves: reserves.map(({ address, aprBps }) => ({
             address,
             aprBps,
@@ -403,28 +406,6 @@ try {
         ),
       );
     }
-    // The faucet does not mint WETH: its interest comes from this buffer in its aToken.
-    const wethToken = new Contract(
-      weth,
-      [
-        "function deposit() payable",
-        "function transfer(address to, uint256 amount) returns (bool)",
-      ],
-      signer,
-    );
-    await submit(
-      journal,
-      "WETH buffer wrap",
-      "call",
-      await wethToken.deposit.populateTransaction({ value: wethBuffer }),
-    );
-    const aWeth = (await aave.getReserveData(weth)).aTokenAddress;
-    await submit(
-      journal,
-      "WETH buffer",
-      "call",
-      await wethToken.transfer.populateTransaction(aWeth, wethBuffer),
-    );
     const { config, journal: contracts } = await deploySealPool(
       rpc,
       signer,

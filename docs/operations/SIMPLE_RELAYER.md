@@ -182,6 +182,15 @@ A relayer, with its Tor and IPFS mirror, runs on a small VPS. The minimum is
 1 vCPU, 1 GB of memory and 25 GB of disk, such as the smallest DigitalOcean
 droplet with Ubuntu. Nothing else needs to run on it.
 
+**With batch settlement.** A relayer that also settles batches
+([Batch route](../../intent-service-rs/README.md#batch-route)) needs 2 vCPU and
+4 GB. Aggregating sixteen slots took 169 seconds and peaked at 2.5 GB on a
+2 vCPU, 4 GiB machine (86 seconds and 4.3 GB on 4 vCPU and 8 GiB). The prover runs
+at the lowest CPU and I/O priority and is the first process the kernel kills for
+memory, so direct sends, quotes and status pages keep their speed while it runs;
+an aggregation killed for memory is retried with every large layer recomputed
+instead of kept. On 1 vCPU and 1 GB the relayer runs the direct route only.
+
 **Memory while running.** Measured over half an hour, with the mirror on, a site
 the size of the app (264 files, 117 MB) pinned and status pages read every ten
 seconds:

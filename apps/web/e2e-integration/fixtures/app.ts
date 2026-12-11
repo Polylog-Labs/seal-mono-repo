@@ -5,7 +5,10 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { createAccount, openOverviewDeposit } from "../../e2e/fixtures/account-setup";
+import {
+  createAccount,
+  openOverviewDeposit,
+} from "../../e2e/fixtures/account-setup";
 import { chainWallet } from "./chain-wallet";
 import { environment, fundedWallet, positions } from "./environment";
 
@@ -50,7 +53,8 @@ export function watchProblems(page: Page) {
       (response.status() === 404 && path.startsWith("/archive/backup/")) ||
       // RFQ legs can commit a cover memo without publishing it. Their owner recovers
       // the received note from the precommitment and the settlement event.
-      (response.status() === 404 && response.request().method() === "GET" &&
+      (response.status() === 404 &&
+        response.request().method() === "GET" &&
         /^\/memos\/0x[0-9a-f]{64}$/i.test(path)) ||
       (response.status() === 404 &&
         response.request().method() === "GET" &&
@@ -173,16 +177,20 @@ export async function confirmAndFinish(
   const review = dock(page).getByRole("dialog", { name: title });
   await reviewOrRefusal(page, review);
   // The acknowledgements a review asks for ("I checked the whole address…", "I understand what
-  // this can link"), as a person ticks them after reading.
-  for (const box of await review.getByRole("checkbox", { name: /^I / }).all())
-    await box.check();
-  // The review's own button, or (on the Swap page) the ticket's main button beside the review.
+  // this can link"), ticked as a person does after reading. One can appear once the review's
+  // quote arrives, so they are ticked until the confirm button is enabled.
   const inReview = review.getByRole("button", { name: confirm });
-  await (
-    (await inReview.count())
-      ? inReview
-      : page.getByRole("button", { name: confirm }).first()
-  ).click();
+  const button = (await inReview.count())
+    ? inReview
+    : // On the Swap page, the ticket's main button beside the review.
+      page.getByRole("button", { name: confirm }).first();
+  const acknowledgements = review.getByRole("checkbox", { name: /^I / });
+  await expect(async () => {
+    for (const box of await acknowledgements.all())
+      if (!(await box.isChecked())) await box.check();
+    await expect(button).toBeEnabled({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  await button.click();
   const submit = page.getByRole("button", {
     name: /^(Submit intent for execution|Publish order|Submit with wallet)$/,
   });
