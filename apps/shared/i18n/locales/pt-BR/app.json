@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Uma cópia foi salva. O armazenamento de backups de outro relayer está cheio.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "O armazenamento de backups do relayer está cheio. Salve uma cópia em uma pasta ou arquivo enquanto ele tenta novamente.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Esta declaração está na {0}: os endereços são os mesmos em todas as redes, e o oráculo fica apenas na mainnet da Ethereum, então eles são verificados lá.",
   "# asset || # assets": {
     "one": "# ativo",

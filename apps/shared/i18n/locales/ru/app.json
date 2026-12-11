@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Копия сохранена. Хранилище резервных копий другого ретранслятора заполнено.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "Хранилище резервных копий ретранслятора заполнено. Сохраните копию в папку или файл, пока выполняются повторные попытки.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Эта выписка в сети {0}: адреса одинаковы во всех сетях, а оракул есть только в мейннете Ethereum, поэтому они проверяются там.",
   "# asset || # assets": {
     "one": "# актив",

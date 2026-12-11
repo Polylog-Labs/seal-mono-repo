@@ -1,3 +1,4 @@
+import { en } from "../../shared/i18n/core";
 import { admittedFetch } from "@seal-pool/sdk";
 import {
   BACKUP_FORMAT,
@@ -364,11 +365,21 @@ export interface UploadResult {
   stored: string[];
   /** Relayers that couldn't take it now. */
   missed: string[];
+  full?: string[];
   /** The copy stored was a write signed earlier, not this file: upload again. */
   stale: boolean;
 }
 
-type Outcome = "stored" | "taken" | "failed";
+export class BackupStoreFullError extends Error {
+  constructor() {
+    super(
+      en(
+        "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.",
+      ),
+    );
+  }
+}
+type Outcome = "stored" | "taken" | "full" | "failed";
 async function postWrite(
   relayer: string,
   write: SignedWrite,
@@ -387,6 +398,7 @@ async function postWrite(
       },
     );
     if (response.ok) return "stored";
+    if (response.status === 507) return "full";
     return response.status === 409 ? "taken" : "failed";
   } catch {
     signal?.throwIfAborted();
@@ -524,6 +536,7 @@ export async function uploadBackup(
           : postWrite(relayer, write, request, signal),
       ),
     );
+    const full = relayers.filter((_, i) => outcomes[i] === "full");
     const stored = relayers.filter((_, i) => outcomes[i] === "stored");
     // A pending non-anchor write may predate a database loss. Its key remains
     // spent. If no target could receive it, make the next write discoverable.
@@ -583,6 +596,7 @@ export async function uploadBackup(
         index: write.index,
         stored,
         missed: relayers.filter((relayer) => !stored.includes(relayer)),
+        ...(full.length ? { full } : {}),
         stale: !fresh,
       };
     }
@@ -593,6 +607,7 @@ export async function uploadBackup(
         taken.map((relayer) => readSlot(relayer, keys, write.index, request)),
       )
     ).some(present);
+    if (!used && full.length) throw new BackupStoreFullError();
     if (!used) throw new Error("No relayer stored the backup.");
     // Another device wrote this slot: continue after its copies.
     delete log.pending;

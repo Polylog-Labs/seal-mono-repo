@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "コピーを保存しました。別のリレイヤーのバックアップ用ストレージがいっぱいです。",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "リレイヤーのバックアップ用ストレージがいっぱいです。再試行を待つ間に、フォルダーまたはファイルにコピーを保存してください。",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": "この明細書は{0}のものです。アドレスはどのチェーンでも同じで、オラクルはEthereumメインネットにのみあるため、そこで確認しています。",
   "# asset || # assets": {
     "other": "資産 #種類"

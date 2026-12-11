@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "已保存一份副本。另一个中继器的备份存储空间已满。",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "中继器的备份存储空间已满。等待重试时，请将副本保存到文件夹或文件。",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": "此对账单在 {0} 上：地址在每条链上相同，而预言机只在以太坊主网上，因此在那里核查。",
   "# asset || # assets": {
     "other": "# 种资产"

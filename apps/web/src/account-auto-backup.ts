@@ -8,6 +8,7 @@ import {
 } from "./account-backup-status";
 import { backupKeys, onBackupKeysChanged } from "./account-backup-keys";
 import {
+  BackupStoreFullError,
   backupLogKey,
   backupRelayers,
   backupTargets,
@@ -56,6 +57,7 @@ export type RelayerStatus =
       state: "saved";
       stored: number;
       missed: number;
+      full?: number;
       /** How much of the backup's fixed size the last copy filled, 0 to 1. */
       filled?: number;
     }
@@ -208,7 +210,7 @@ persistListeners.add((granted) => {
 });
 
 const errorMessage = (error: unknown) =>
-  error instanceof BackupTooLargeError
+  error instanceof BackupTooLargeError || error instanceof BackupStoreFullError
     ? error.message
     : en("Couldn’t reach the relayer. It will try again shortly.");
 
@@ -337,6 +339,7 @@ export function startAutoBackup(
           state: "saved",
           stored: result!.stored.length,
           missed: result!.missed.length,
+          full: result!.full?.length,
           filled,
         },
       });

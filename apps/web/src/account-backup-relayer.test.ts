@@ -552,6 +552,26 @@ describe("relayer backup", () => {
     expect(late.log?.pending?.index).toBe(2);
   });
 
+  it("distinguishes full backup storage from a network outage", async () => {
+    const keys = await deriveBackupKeys(prf(76));
+    const a = new FakeRelayer("https://a.example");
+    const b = new FakeRelayer("https://b.example");
+    const send = network(a, b);
+    const request: typeof fetch = (url, init) =>
+      init?.method === "POST" && String(url).startsWith(a.url)
+        ? Promise.resolve(new Response(null, { status: 507 }))
+        : send(url, init);
+    await expect(
+      uploadBackup(keys, file(1), [a.url], { store: memory(), request }),
+    ).rejects.toThrow("backup storage is full");
+    expect(
+      await uploadBackup(keys, file(2), [a.url, b.url], {
+        store: memory(),
+        request,
+      }),
+    ).toMatchObject({ stored: [b.url], missed: [a.url], full: [a.url] });
+  });
+
   it("restores the first new copy written after a relayer database is lost", async () => {
     const keys = await deriveBackupKeys(prf(52));
     const relayer = new FakeRelayer("https://a.example");

@@ -1,4 +1,6 @@
 {
+  "A copy was saved. Another relayer’s backup storage is full.": "Bir kopya kaydedildi. Başka bir aktarıcının yedekleme alanı dolu.",
+  "The relayer’s backup storage is full. Save a copy to a folder or file while it retries.": "Aktarıcının yedekleme alanı dolu. Yeniden denenirken bir kopyayı klasöre veya dosyaya kaydedin.",
   " This statement is on {0}: addresses are the same on every chain, and the oracle is on Ethereum mainnet only, so they are checked there.": " Bu beyan {0} ağında: adresler her zincirde aynıdır ve oracle yalnızca Ethereum ana ağındadır; bu yüzden orada kontrol edilirler.",
   "# asset || # assets": {
     "one": "# varlık",
