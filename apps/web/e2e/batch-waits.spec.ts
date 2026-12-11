@@ -107,6 +107,9 @@ async function relayer(page: Page) {
     /** What `GET /relay/batch` says now: no one waiting and gas at its median, unless set. */
     queue: batchState(),
     queueReads: 0,
+    /** The slot status stops answering (503). */
+    down: false,
+    statusReads: 0,
   };
   const common = {
     chainId: String(mock.chainId),
@@ -188,6 +191,12 @@ async function relayer(page: Page) {
       });
     }
     if (path.startsWith("/relay/status/")) {
+      state.statusReads++;
+      if (state.down)
+        return route.fulfill({
+          status: 503,
+          json: { error: "Service unavailable" },
+        });
       const id = decodeURIComponent(path.slice("/relay/status/".length));
       const slot = state.slots.get(id);
       if (slot)
@@ -264,6 +273,32 @@ async function queue(page: Page) {
     /0\.06 USDC fee · settles with other actions by \d{1,2}:\d{2} [AP]M/,
   );
   await expect(review(page)).toContainText("0.40 USDC");
+  // Sent now, it holds nothing past its minute: the review says nothing of a hold.
+  await expect(review(page)).not.toContainText("Held until it settles");
+  await batched.check();
+  // Batched, it holds its whole note until its batch settles, as the swap says an order's.
+  await expect(review(page)).toContainText("Held until it settles");
+  await expect(review(page)).toContainText(
+    "100.00 USDC · 75.00 USDC returns after",
+  );
+  await expect(review(page)).toContainText(/Still spendable\s*0\.00 USDC/);
+  await expect(page.locator(".funds-review")).toContainText(
+    /This withdrawal holds 100\.00 USDC of your balance until its batch settles or times out \(\d{1,2}:\d{2} [AP]M\); 75\.00 USDC of it comes back then\./,
+  );
+  // Beside it, the way to queue several payments in one batch.
+  await expect(page.locator(".funds-review")).toContainText(
+    "Paying several people? Send to several queues them in one batch.",
+  );
+  await expect(
+    page.locator(".funds-review").getByRole("button", {
+      name: "Send to several",
+    }),
+  ).toBeEnabled();
+  await direct.check();
+  await expect(review(page)).not.toContainText("Held until it settles");
+  await expect(page.locator(".funds-review")).not.toContainText(
+    "Paying several people?",
+  );
   await batched.check();
   // Each tier its own fee, quoted at the wait picked; Saver the cheapest.
   await expect(tiers(page).locator('[data-tier="8"]')).toContainText(
@@ -410,6 +445,85 @@ test("a released batched withdrawal charged nothing, and Send now sends it for t
   const entry = page.getByTestId("activity").locator("li");
   await expect(entry).toHaveCount(1);
   await expect(entry).toHaveAttribute("data-hash", SENT);
+});
+
+/** The one batched action's in-flight record id, as the account keeps it. */
+const recordId = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        JSON.parse(localStorage.getItem("fixture:inflight")!) as {
+          id: string;
+        }[]
+      )[0].id,
+  );
+/** What the sync reads from the chain for it (`fixtureChain`). */
+const chain = (page: Page, id: string, state: "mined" | "expired") =>
+  page.evaluate(
+    ([id, state]) =>
+      (
+        window as unknown as {
+          fixtureChain: (id: string, state: string) => void;
+        }
+      ).fixtureChain(id, state),
+    [id, state] as const,
+  );
+/** The relayer is asked nothing more about its slot. */
+async function notFollowed(relay: { statusReads: number }) {
+  const reads = relay.statusReads;
+  await new Promise((done) => setTimeout(done, 1_500));
+  expect(relay.statusReads).toBe(reads);
+}
+
+test("a batched withdrawal the relayer stops reporting on expires as the chain says, its funds free again", async ({
+  page,
+}) => {
+  const relay = await relayer(page);
+  await page.goto("/e2e/fixtures/batch-waits.html");
+  await queue(page);
+  // The relayer said it was queued, then stops answering.
+  await expect.poll(() => relay.statusReads).toBeGreaterThan(0);
+  relay.down = true;
+  const id = await recordId(page);
+  await expect(wait(page)).toContainText("Waiting for a batch");
+  // The sync finds its deadline passed with its notes unspent.
+  await chain(page, id, "expired");
+  await expect(wait(page)).toContainText("Not settled");
+  await expect(wait(page)).toContainText(
+    "No batch formed before its time ran out.",
+  );
+  await expect(wait(page)).toContainText(
+    "Nothing was charged, and its funds are free again.",
+  );
+  await expect(
+    wait(page).getByRole("button", { name: "Send now" }),
+  ).toHaveCount(0);
+  await expect(
+    wait(page).getByRole("button", { name: "Dismiss" }),
+  ).toBeVisible();
+  await notFollowed(relay);
+  await expect(page.getByTestId("activity").locator("li")).toHaveCount(0);
+});
+
+test("a batched withdrawal the relayer stops reporting on settles as the chain says", async ({
+  page,
+}) => {
+  const relay = await relayer(page);
+  await page.goto("/e2e/fixtures/batch-waits.html");
+  await queue(page);
+  await expect.poll(() => relay.statusReads).toBeGreaterThan(0);
+  relay.down = true;
+  const id = await recordId(page);
+  // The sync finds its outputs in the pool and its notes spent.
+  await chain(page, id, "mined");
+  await expect(
+    page.getByRole("status").filter({ hasText: "settled with its batch" }),
+  ).toContainText("Withdrawal settled with its batch: 24.94 USDC.");
+  await expect(wait(page)).toHaveCount(0);
+  await expect(page.getByTestId("activity").locator("li")).toHaveText(
+    "Withdrawal 24.94 USDC",
+  );
+  await notFollowed(relay);
 });
 
 test("the review recommends a batch the queue will likely fill, at the tier and wait picked", async ({

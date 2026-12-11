@@ -66,6 +66,8 @@ import {
   isFinalInFlight,
   reconcileInFlightRecords,
   reservedByInFlight,
+  holdsNotes,
+  inFlightOwnNotes,
   sentTransactionHash,
   upsertInFlight,
   type InFlightOperation,
@@ -92,7 +94,12 @@ import {
   wordKeys,
   type WordKeys,
 } from "./memo.js";
-import { pickInputs, MAX_CONSOLIDATE_INPUTS, namedNotes } from "./planner.js";
+import {
+  InsufficientSharesError,
+  pickInputs,
+  MAX_CONSOLIDATE_INPUTS,
+  namedNotes,
+} from "./planner.js";
 import {
   otherMode,
   positionHex,
@@ -256,6 +263,20 @@ export interface HeldNote {
   spent: boolean;
   kind: HeldKind;
   source: "words" | "link" | StoredNote["source"] | "sent";
+}
+
+/** What one action in flight does to the balance of its position (`inFlightFunds`), in shares. */
+export interface InFlightFunds {
+  /** The in-flight record. */
+  id: string;
+  operation: InFlightOperation;
+  position: string;
+  /** The account's ordinary notes it spends: on their way out, spendable by nothing else. */
+  spends: bigint;
+  /** The notes it makes for the account itself, not yet in the pool: its change. */
+  change: bigint;
+  /** A batch slot waiting for its batch, where the others are on the direct route. */
+  batch: boolean;
 }
 
 /**
@@ -630,6 +651,7 @@ export class PositionWallet {
         chainTime: this.chainTime,
         spent: (nf) => view.isSpent(nf),
         inserted: (cm) => view.indexOf(cm) !== undefined,
+        spentBy: (nf) => view.spentBy(nf),
       }) || changed;
     if (changed) await this.save();
     return view;
@@ -877,6 +899,16 @@ export class PositionWallet {
     return { nfs, inFlight };
   }
 
+  /** An unspent, non-empty ordinary note of this account's own key. */
+  private ownNote(n: HeldNote) {
+    return (
+      n.kind === "note" &&
+      !n.spent &&
+      n.shares > 0n &&
+      n.file.sk.every((x, i) => x === this.sk[i])
+    );
+  }
+
   /** Unspent, unreserved ordinary notes of `position`, largest first. */
   spendable(view: PoolView, position: string): HeldNote[] {
     const id = BigInt(position);
@@ -885,10 +917,7 @@ export class PositionWallet {
       .filter(
         (n) =>
           BigInt(n.position) === id &&
-          n.kind === "note" &&
-          !n.spent &&
-          n.shares > 0n &&
-          n.file.sk.every((x, i) => x === this.sk[i]) &&
+          this.ownNote(n) &&
           !nfs.has(n.nf) &&
           !inFlight.has(n.nf),
       )
@@ -902,17 +931,33 @@ export class PositionWallet {
   }
 
   /**
-   * `pickInputs` over `notes`, from those a committed root already holds when they are enough:
-   * a proof over them names the newest committed root, and its transaction pays no commit.
+   * `pickInputs` over `notes` of `position`, from those a committed root already holds when they
+   * are enough: a proof over them names the newest committed root, and its transaction pays no
+   * commit. Too few free shares throw `InsufficientSharesError` naming the position.
    */
-  private pick(view: PoolView, notes: HeldNote[], shares: bigint) {
+  private pick(
+    view: PoolView,
+    position: string,
+    notes: HeldNote[],
+    shares: bigint,
+  ) {
     const leaves = view.roots.at(-1)?.leaves ?? 0;
     const held = notes.filter((n) => n.index < leaves);
     if (held.length < notes.length && sumShares(held) >= shares) {
       const picked = pickInputs(held, shares);
       if (picked) return picked;
     }
-    return pickInputs(notes, shares);
+    try {
+      return pickInputs(notes, shares);
+    } catch (error) {
+      if (error instanceof InsufficientSharesError)
+        throw new InsufficientSharesError(
+          error.available,
+          error.wanted,
+          positionHex(position),
+        );
+      throw error;
+    }
   }
 
   /**
@@ -930,12 +975,46 @@ export class PositionWallet {
     try {
       inputs = named
         ? namedNotes(notes, named)
-        : this.pick(view, notes, shares);
+        : this.pick(view, position, notes, shares);
     } catch {
       return false;
     }
     if (!inputs?.length) return true;
     return !view.committedRoot(Math.max(...inputs.map((n) => n.index)) + 1);
+  }
+
+  /**
+   * What each action in flight does to the balance while it holds its notes (`holdsNotes`): the
+   * account's ordinary notes it spends (`spends`, in shares), on their way out and no longer
+   * spendable, and the notes it makes for the account itself (`change`, `inFlightOwnNotes`),
+   * counted in their place until it lands or ends. Only actions that spend ordinary notes of the
+   * account: a claim's or a reclaim's note is in no balance until it lands. An output already in
+   * the pool is counted there, not here. Read from `view`, a sync's.
+   */
+  inFlightFunds(view: PoolView): InFlightFunds[] {
+    const chainTime = BigInt(view.time);
+    const own = this.notes(view).filter((n) => this.ownNote(n));
+    const out: InFlightFunds[] = [];
+    for (const record of this.state.inFlight) {
+      if (!holdsNotes(record, chainTime)) continue;
+      const nullifiers = new Set(record.nullifiers.map(lower));
+      const inputs = own.filter((n) => nullifiers.has(n.nf));
+      if (!inputs.length) continue;
+      const change = inFlightOwnNotes(record).filter(
+        (n) =>
+          BigInt(n.position) === BigInt(inputs[0].position) &&
+          view.indexOf(n.cm) === undefined,
+      );
+      out.push({
+        id: record.id,
+        operation: record.operation,
+        position: inputs[0].position,
+        spends: sumShares(inputs),
+        change: change.reduce((sum, n) => sum + n.shares, 0n),
+        batch: record.route === "batch",
+      });
+    }
+    return out;
   }
 
   /** Spendable shares per listed position. */
@@ -1035,7 +1114,8 @@ export class PositionWallet {
         signal,
       );
       const found = next?.committedRoot(index + 1);
-      if (next && found) return { view: next, root: { ...found, fresh: false } };
+      if (next && found)
+        return { view: next, root: { ...found, fresh: false } };
       if (Date.now() - started >= COMMIT_WAIT_SECONDS * 1000) {
         if (failed) throw failed;
         throw new Error(
@@ -1495,7 +1575,8 @@ export class PositionWallet {
           const fee = relay.fee!.shares;
           const others = this.spendable(view, merged[0].position)
             .filter(
-              (n) => !merged.some((m) => m.index === n.index) && n.shares >= fee,
+              (n) =>
+                !merged.some((m) => m.index === n.index) && n.shares >= fee,
             )
             .sort((a, b) =>
               a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : 0,
@@ -1631,7 +1712,7 @@ export class PositionWallet {
           );
       } else {
         const notes = this.spendable(view, position);
-        inputs = this.pick(view, notes, shares);
+        inputs = this.pick(view, position, notes, shares);
         if (!inputs) {
           if (relay && !relay.next) throw new NeedsConsolidationError(position);
           const eight = notes.slice(0, MAX_CONSOLIDATE_INPUTS);
@@ -2238,7 +2319,12 @@ export class PositionWallet {
     const notes = this.spendable(view, request.sellPosition);
     const choose = (extra: bigint) => {
       if (!request.notes)
-        return this.pick(view, notes, request.sellShares + extra);
+        return this.pick(
+          view,
+          request.sellPosition,
+          notes,
+          request.sellShares + extra,
+        );
       const named = namedNotes(notes, request.notes);
       if (sumShares(named) < request.sellShares + extra)
         throw new Error("The named notes don't hold the order and its fee");
@@ -2546,7 +2632,7 @@ export class PositionWallet {
       const notes = this.spendable(view, request.pay.position);
       const inputs = request.notes
         ? namedNotes(notes, request.notes)
-        : this.pick(view, notes, request.pay.shares);
+        : this.pick(view, request.pay.position, notes, request.pay.shares);
       if (!inputs) throw new NeedsConsolidationError(request.pay.position);
       const out = await this.spend({
         view,
@@ -2851,7 +2937,12 @@ export class PositionWallet {
         throw new Error("Send now goes on the direct route");
       let view = await this.sync();
       const record = this.state.inFlight.find((r) => r.id === id);
-      if (!record || record.route !== "batch" || !record.resend || !record.request)
+      if (
+        !record ||
+        record.route !== "batch" ||
+        !record.resend ||
+        !record.request
+      )
         throw new Error("This action is not waiting in a batch");
       if (isFinalInFlight(record.state))
         throw new Error("This action has already ended");
@@ -2866,7 +2957,8 @@ export class PositionWallet {
       if (!refund) relay = (await this.relayFor(view, inputs, relay))!;
       const witness = { ...record.resend.witness };
       if (relayPaysPublicFee(relayOperation(record.operation))) {
-        if (relay.publicFee !== undefined) witness.fee = relay.publicFee.toString();
+        if (relay.publicFee !== undefined)
+          witness.fee = relay.publicFee.toString();
         else delete witness.fee;
       }
       const out = await this.spend({

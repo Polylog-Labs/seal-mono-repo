@@ -39,13 +39,14 @@ import {
 } from "../../shield-guidance";
 import { InfoTooltip } from "../InfoTooltip";
 import { inputNumber, maxInputNumber } from "../trade/order-book";
-import { formatUnits, parseUnits } from "ethers";
+import { formatUnits } from "ethers";
 import {
   freeFunds,
   fundsName,
   fundsShortfall,
   shortfallCopy,
   spendFrom,
+  typedUnits,
   type FundsRemedy,
   type PositionFunds,
 } from "../../position-funds";
@@ -82,19 +83,6 @@ export function useShieldDepositFocus() {
     }
   }
   return { focusDeposit, showDeposit };
-}
-
-/** A typed amount in token units, extra decimals cut; zero when it isn't a number. */
-function typedUnits(text: string, decimals: number) {
-  const [whole = "", fraction = ""] = text.split(".");
-  try {
-    return parseUnits(
-      `${whole || "0"}.${fraction.slice(0, decimals) || "0"}`,
-      decimals,
-    );
-  } catch {
-    return 0n;
-  }
 }
 
 /** How private a withdrawal now would be. Advice only: it never holds a withdrawal back. */
@@ -208,6 +196,8 @@ export function ShieldPage({
   onDeposit,
   onWithdraw,
   onCancelOrder,
+  onActivity,
+  onSendNow,
   depositAddress,
 }: {
   focusDeposit?: Ref<() => void>;
@@ -265,6 +255,10 @@ export function ShieldPage({
   ) => void;
   /** Opens an open order's cancellation. */
   onCancelOrder?: (id: string) => void;
+  /** Opens Activity, where a payment waiting for its batch can be sent now. */
+  onActivity?: () => void;
+  /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
+  onSendNow?: (id: string) => void;
   /**
    * The asset's deposit address (`DepositFromExchange`),
    * or why this deployment can't give one. Offered beside the wallet deposit when given.
@@ -410,9 +404,13 @@ export function ShieldPage({
       named: shown,
       now,
       cancel: Boolean(onCancelOrder),
+      sendNow: Boolean(onSendNow),
+      activity: Boolean(onActivity),
     });
   const remedy = (way: FundsRemedy) => {
     if (way.kind === "cancel") return onCancelOrder?.(way.order);
+    if (way.kind === "activity") return onActivity?.();
+    if (way.kind === "sendNow") return onSendNow?.(way.id);
     setPicked((current) => ({ ...current, [symbol]: way.position }));
     if (way.amount !== undefined)
       setAmount(maxInputNumber(inTokens(way.amount), 8));
@@ -437,7 +435,7 @@ export function ShieldPage({
       : action === "withdraw" && hideBalance
         ? "••••"
         : action === "deposit" && walletEth && asset === "WETH"
-          ? `${formatTokenNumber(amount)} ETH`
+          ? `${formatTokenNumber(amount, "ETH", "down")} ETH`
           : // Stablecoins as money, "$25.00"; any other token in its units.
             formatAssetUnits(amount, asset);
   const pickerBalances = Object.fromEntries(

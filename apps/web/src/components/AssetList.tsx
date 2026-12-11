@@ -21,6 +21,28 @@ export interface AssetDisplay {
   idle?: number;
   /** Every unit is earning: the badge carries a sprout. */
   earning?: boolean;
+  /**
+   * Units an action in flight spends beyond its change: no longer in `balance`, shown beside it as
+   * pending until it settles, or comes back if it doesn't.
+   */
+  pending?: number;
+}
+
+/** What an asset's pending amount means, on hover. */
+const PENDING_TIP = en(
+  "On its way out with an action that hasn’t settled yet, so it’s no longer in this balance. Its change is. If the action doesn’t settle, it comes back.",
+);
+
+/** An asset's pending amount, under its balance. */
+function Pending({ asset, hidden }: { asset: AssetDisplay; hidden: boolean }) {
+  if (!asset.pending) return null;
+  return (
+    <small className="asset-pending" title={say(PENDING_TIP)}>
+      {t("{amount} pending", {
+        amount: hidden ? "••••" : formatAssetUnits(asset.pending, asset.symbol),
+      })}
+    </small>
+  );
 }
 export function AssetList({
   assets,
@@ -66,7 +88,7 @@ export function AssetList({
   table?: boolean;
 }) {
   const visibleAssets = holdingsOnly
-    ? assets.filter(({ balance }) => balance > 0)
+    ? assets.filter(({ balance, pending }) => balance > 0 || (pending ?? 0) > 0)
     : assets;
   return (
     <section
@@ -158,6 +180,7 @@ export function AssetList({
                     {hidden
                       ? "••••"
                       : formatAssetUnits(asset.balance, asset.symbol)}
+                    <Pending asset={asset} hidden={hidden} />
                   </td>
                   <td className="asset-table-number">
                     <FinancialValue loading={asset.rate === "Loading…"}>
@@ -270,6 +293,7 @@ export function AssetList({
                       ? "••••"
                       : formatAssetUnits(asset.balance, asset.symbol)}
                   </strong>
+                  <Pending asset={asset} hidden={hidden} />
                   <span>
                     <FinancialValue loading={asset.rate === "Loading…"}>
                       {say(asset.rate)}

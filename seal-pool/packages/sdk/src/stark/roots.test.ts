@@ -3,10 +3,11 @@
 // relayer's simulation refuses it (`UnknownRoot`) and the wallet proves again. A refund needs an
 // old committed root; an order filled later commits one first.
 import { describe, expect, it, vi } from "vitest";
-import { JsonRpcProvider } from "ethers";
+import { JsonRpcProvider, toBeHex } from "ethers";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
+import { InsufficientSharesError } from "./planner.js";
 import {
   PositionWallet,
   RefundNotReadyError,
@@ -86,7 +87,10 @@ function wallet(views: PoolView[], prove = vi.fn()) {
     rootTime: async (root: string) => rootTimes.get(root) ?? 0n,
   };
   const internals = w as unknown as {
-    rootNow(view: PoolView, index: number): Promise<{ root: string; leaves: number; fresh: boolean }>;
+    rootNow(
+      view: PoolView,
+      index: number,
+    ): Promise<{ root: string; leaves: number; fresh: boolean }>;
     refundRoot(view: PoolView, index: number): Promise<{ root: string }>;
     rootCommitted(
       view: PoolView,
@@ -138,19 +142,21 @@ describe("the root a proof names", () => {
     const first = pool(64, 59);
     // A deposit lands before the relayer simulates: the proof's root is left behind.
     const later = pool(65, 59);
-    const prove = vi.fn(async (_kind: string, witness: { leaves: string[] }) => {
-      const count = witness.leaves[0].split(" ").length - 1;
-      return {
-        result: {
-          root: currentOf(count),
-          nf: [hex(0xf000 + 61), hex(0xe000)],
-          cm: [hex(0xa000 + count), hex(0xa100), hex(0xa200)],
-          expiry: "2000",
-          calldata: "0x",
-        },
-        ms: 1,
-      };
-    });
+    const prove = vi.fn(
+      async (_kind: string, witness: { leaves: string[] }) => {
+        const count = witness.leaves[0].split(" ").length - 1;
+        return {
+          result: {
+            root: currentOf(count),
+            nf: [hex(0xf000 + 61), hex(0xe000)],
+            cm: [hex(0xa000 + count), hex(0xa100), hex(0xa200)],
+            expiry: "2000",
+            calldata: "0x",
+          },
+          ms: 1,
+        };
+      },
+    );
     const { w, internals } = wallet([first, first, later, later], prove);
     internals.spendable = () => [note(61, 100n)];
     internals.landed = async () => later;
@@ -209,12 +215,18 @@ describe("the root a proof names", () => {
       requote,
     });
     expect(requote).toHaveBeenCalledWith(true);
-    expect((prove.mock.calls as unknown[][])[0][1]).toMatchObject({ feeShares: "8" });
+    expect((prove.mock.calls as unknown[][])[0][1]).toMatchObject({
+      feeShares: "8",
+    });
   });
 
   it("tells a stale root from other refusals", () => {
-    expect(staleRoot(new RelayerError(422, "simulation_failed", "UnknownRoot"))).toBe(true);
-    expect(staleRoot(new RelayerError(422, "simulation_failed", "AlreadySpent"))).toBe(false);
+    expect(
+      staleRoot(new RelayerError(422, "simulation_failed", "UnknownRoot")),
+    ).toBe(true);
+    expect(
+      staleRoot(new RelayerError(422, "simulation_failed", "AlreadySpent")),
+    ).toBe(false);
     // A signer's estimate carries the decoded revert.
     expect(staleRoot({ revert: { name: "UnknownRoot" } })).toBe(true);
     expect(staleRoot(new Error("insufficient funds"))).toBe(false);
@@ -231,14 +243,21 @@ describe("refunds and orders", () => {
       availableAt: 100n + 604_800n,
       started: true,
     });
-    const late = new PoolView({ number: 7, hash: "0x07", timestamp: 700_000 }, view.logs);
-    await expect(internals.refundRoot(late, 60)).resolves.toMatchObject({ root: hex(2) });
+    const late = new PoolView(
+      { number: 7, hash: "0x07", timestamp: 700_000 },
+      view.logs,
+    );
+    await expect(internals.refundRoot(late, 60)).resolves.toMatchObject({
+      root: hex(2),
+    });
   });
 
   it("a refund whose note no committed root holds has not started its seven days", async () => {
     const view = pool(64, 59);
     const { internals } = wallet([view]);
-    const failure = await internals.refundRoot(view, 61).catch((e: unknown) => e);
+    const failure = await internals
+      .refundRoot(view, 61)
+      .catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(RefundNotReadyError);
     expect(failure).toMatchObject({ started: false });
   });
@@ -259,9 +278,30 @@ describe("picking notes", () => {
   const pick = (view: PoolView, notes: HeldNote[], shares: bigint) =>
     (
       wallet([pool(0)]).w as unknown as {
-        pick(view: PoolView, notes: HeldNote[], shares: bigint): HeldNote[];
+        pick(
+          view: PoolView,
+          position: string,
+          notes: HeldNote[],
+          shares: bigint,
+        ): HeldNote[];
       }
-    ).pick(view, notes, shares);
+    ).pick(view, USDC.id, notes, shares);
+
+  it("too few free shares name the position, for the app to say it in the token", () => {
+    const failure = (() => {
+      try {
+        pick(pool(0, 59), [note(12, 30n)], 31n);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(failure).toBeInstanceOf(InsufficientSharesError);
+    expect(failure).toMatchObject({
+      available: 30n,
+      wanted: 31n,
+      position: toBeHex(BigInt(USDC.id), 32),
+    });
+  });
 
   it("prefers notes a committed root holds when they are enough", () => {
     // 61 is the fresh change of a payment, not committed yet; 12 and 40 are.

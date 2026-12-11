@@ -118,17 +118,17 @@ export function exchangeDepositFeeText(
   position: Pick<PoolPosition, "symbol" | "decimals">,
 ) {
   return t("up to {amount} {token}, and at most {percent}% of the deposit", {
-    amount: tokenAmount(fees.maxFee, position.decimals, "up"),
+    amount: tokenAmount(fees.maxFee, position, "up"),
     token: tokenName(position),
     percent: fees.maxFeeBps / 100,
   });
 }
-/** A token amount as every one shows (`token-amount.ts`): down, unless it is a fee. */
+/** A position's token amount as every one shows (`token-amount.ts`), rounded `rounding`. */
 export const tokenAmount = (
   value: bigint,
-  decimals: number,
-  rounding?: AmountRounding,
-) => formatTokenAmount(value, decimals, rounding);
+  position: Pick<PoolPosition, "symbol" | "decimals">,
+  rounding: AmountRounding,
+) => formatTokenAmount(value, position.decimals, position.symbol, rounding);
 /** The sweep accepts the asset named by the position. */
 export const tokenName = (position: Pick<PoolPosition, "symbol">) =>
   position.symbol;
@@ -856,10 +856,13 @@ export function depositSweepText(
   position: Pick<PoolPosition, "symbol" | "decimals">,
 ) {
   const token = tokenName(position);
-  const amount = (value: bigint | undefined, rounding?: AmountRounding) =>
+  const amount = (
+    value: bigint | undefined,
+    rounding: AmountRounding = "nearest",
+  ) =>
     value === undefined
       ? ""
-      : `${tokenAmount(value, position.decimals, rounding)} ${token}`;
+      : `${tokenAmount(value, position, rounding)} ${token}`;
   const received = status.amount
     ? t("Received {amount}.", { amount: amount(status.amount) }) + " "
     : "";

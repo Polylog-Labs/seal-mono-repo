@@ -170,7 +170,7 @@ export function CombineNotesCard({
                 amount={(assets) =>
                   hidden
                     ? "••••"
-                    : `${formatTokenNumber(Number(formatUnits(assets, row.decimals)))} ${row.symbol}`
+                    : `${formatTokenNumber(Number(formatUnits(assets, row.decimals)), row.symbol, "down")} ${row.symbol}`
                 }
                 action={
                   row.combine &&

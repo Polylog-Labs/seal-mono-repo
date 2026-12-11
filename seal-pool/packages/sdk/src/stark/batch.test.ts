@@ -12,7 +12,11 @@ import {
   isBatchable,
   type HeldNote,
 } from "./wallet.js";
-import { reservedByInFlight } from "./inFlight.js";
+import {
+  inFlightOwnNotes,
+  reconcileInFlightRecords,
+  reservedByInFlight,
+} from "./inFlight.js";
 import { loadNodeProver } from "./testProver.js";
 
 const h = await loadNodeProver();
@@ -280,6 +284,116 @@ describe("a withdrawal on the batch route", () => {
     expect(
       reservedByInFlight(internals.state.inFlight as never, 1000n).size,
     ).toBe(0);
+  });
+});
+
+describe("a batch slot's funds while it waits", () => {
+  /** A prover whose slot pays `change` back to the account as output 1. */
+  const withChange = (change: bigint) =>
+    vi.fn(async (kind: string, witness: { fee?: string }) => {
+      const out = await prover()(kind, witness);
+      return {
+        ...out,
+        result: {
+          ...out.result,
+          changeNote: {
+            sk: [],
+            blind: [],
+            position: USDC.id,
+            shares: change.toString(),
+            cm: hex(0xa100),
+          },
+        },
+      };
+    });
+  const own = (w: PositionWallet) => (w as unknown as { sk: number[] }).sk;
+
+  it("counts its change in place of the note it spends, until the chain ends it", async () => {
+    const { w, internals } = wallet(
+      withChange(55n) as unknown as ReturnType<typeof prover>,
+    );
+    const held = { ...note(61, 100n), file: { sk: own(w) } } as HeldNote;
+    internals.spendable = () => [held];
+    internals.notes = () => [held];
+    const out = await w.withdraw(
+      undefined,
+      USDC.id,
+      40n,
+      RECIPIENT,
+      0n,
+      relayOf("batch", 5n),
+    );
+    const [record] = w.inFlight();
+    expect(inFlightOwnNotes(record)).toEqual([
+      { position: USDC.id, shares: 55n, cm: hex(0xa100) },
+    ]);
+    const view = pool(64);
+    expect(w.inFlightFunds(view)).toEqual([
+      {
+        id: out.batch!.inFlightId,
+        operation: "withdraw",
+        position: USDC.id,
+        spends: 100n,
+        change: 55n,
+        batch: true,
+      },
+    ]);
+    // Released by the relayer: its note is free again, and its change no longer counts.
+    const state = internals.state as unknown as {
+      inFlight: Parameters<typeof reconcileInFlightRecords>[0];
+    };
+    state.inFlight![0].released = true;
+    expect(w.inFlightFunds(view)).toEqual([]);
+    delete state.inFlight![0].released;
+    // Past its deadline with its note unspent, the sync ends it: the same.
+    reconcileInFlightRecords(state.inFlight, {
+      chainTime: 2001n,
+      spent: () => false,
+      inserted: () => false,
+    });
+    expect(state.inFlight![0].state).toBe("expired");
+    expect(w.inFlightFunds(view)).toEqual([]);
+  });
+
+  it("names the transaction that settled it, from the pool's logs", () => {
+    const view = new PoolView({ number: 9, hash: "0x09", timestamp: 1_000 }, [
+      {
+        event: "Transact",
+        nf: [hex(0xf001), hex(0xe001)],
+        cm: [hex(0xa000), hex(0xa100), hex(0xa200)],
+        firstIndex: 0,
+        memoHash: hex(0),
+        hint: hex(0),
+        block: 8,
+        index: 0,
+        tx: hex(0xbb),
+      },
+    ]);
+    const records = [
+      {
+        id: hex(1),
+        operation: "withdraw" as const,
+        state: "submitted" as const,
+        createdAt: 1,
+        updatedAt: 1,
+        deadline: 2000n,
+        nullifiers: [hex(0xf001), hex(0xe001)],
+        commitments: [hex(0xa000), hex(0xa100), hex(0xa200)],
+        notes: [],
+        via: "relayer" as const,
+        route: "batch" as const,
+      },
+    ];
+    reconcileInFlightRecords(records, {
+      chainTime: 1000n,
+      spent: (nf) => view.isSpent(nf),
+      inserted: (cm) => view.indexOf(cm) !== undefined,
+      spentBy: (nf) => view.spentBy(nf),
+    });
+    expect(records[0]).toMatchObject({
+      state: "mined",
+      transactionHash: hex(0xbb),
+    });
   });
 });
 

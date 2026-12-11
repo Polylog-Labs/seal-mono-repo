@@ -5,6 +5,7 @@ import type {
   InFlightRecord,
 } from "@seal-pool/sdk/stark";
 import { en } from "../../shared/i18n/core";
+import type { AmountRounding } from "./token-amount";
 import type { Activity, Config, TokenSymbol } from "./types";
 import type { ReviewChoice } from "./components/FundsReview";
 
@@ -444,3 +445,55 @@ export function batchWaitView(
       };
   }
 }
+
+/** What a batched spend is, for the sentence that says what it holds. */
+export type HoldingSpend = "payment" | "link" | "withdrawal";
+
+/**
+ * What a batch slot holds of the balance while it waits, as the swap's review says an order's
+ * (`orderPreparation`'s `held`): a slot spends whole notes, so it holds their total (`whole`)
+ * until its batch settles or times out, by `until`, and its change (`whole` less the amount and
+ * the fee) comes back then. `free` is what stays spendable meanwhile. Token units, formatted by
+ * `text`: what it holds and returns to the nearest, what stays spendable down.
+ */
+export function slotHold({
+  spend,
+  whole,
+  change,
+  free,
+  until,
+  text,
+}: {
+  spend: HoldingSpend;
+  whole: bigint;
+  change: bigint;
+  free: bigint;
+  until: string;
+  text: (units: bigint, rounding: AmountRounding) => string;
+}): { terms: { label: string; value: string }[]; note: string } {
+  const held = text(whole, "nearest");
+  const back = text(change, "nearest");
+  return {
+    terms: [
+      {
+        label: en("Held until it settles"),
+        value: en`${held} · ${back} returns after`,
+      },
+      {
+        label: en("Still spendable"),
+        value: text(free > 0n ? free : 0n, "down"),
+      },
+    ],
+    note:
+      spend === "payment"
+        ? en`This payment holds ${held} of your balance until its batch settles or times out (${until}); ${back} of it comes back then.`
+        : spend === "link"
+          ? en`This payment link holds ${held} of your balance until its batch settles or times out (${until}); ${back} of it comes back then.`
+          : en`This withdrawal holds ${held} of your balance until its batch settles or times out (${until}); ${back} of it comes back then.`,
+  };
+}
+
+/** Said on a single payment's batched review, beside the way to Send to several. */
+export const SEVERAL_HINT = en(
+  "Paying several people? Send to several queues them in one batch.",
+);

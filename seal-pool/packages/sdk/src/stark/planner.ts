@@ -44,11 +44,17 @@ export function bySize<T extends Spendable>(notes: readonly T[]): T[] {
   );
 }
 
+/**
+ * The free notes of a position hold fewer shares than an action spends: `available` against
+ * `wanted`, in shares of `position` (named by the wallet, which knows it). Its message is for logs;
+ * an app says it in the position's token.
+ */
 export class InsufficientSharesError extends Error {
   override name = "InsufficientSharesError";
   constructor(
     readonly available: bigint,
     readonly wanted: bigint,
+    readonly position?: string,
   ) {
     super(
       `This position holds ${available} spendable shares, fewer than ${wanted}`,

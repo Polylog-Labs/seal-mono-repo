@@ -5,6 +5,7 @@ import sepolia from "../../test-support/sepolia-config.json";
 import { validateConfig } from "../config";
 import { PositionFundsEntry, type FundsAction } from "./PositionFundsEntry";
 import { ActionReview, PendingValue } from "./FundsReview";
+import { NOTHING_IN_FLIGHT } from "../position-funds";
 
 const config = validateConfig(sepolia);
 const position = config.walletDeployment!.positions[0];
@@ -71,6 +72,7 @@ describe("a send the panel's position can't cover", () => {
       total: usdc(idleUnits),
       held: 0n,
       orders: [],
+      inFlight: NOTHING_IN_FLIGHT,
     },
     {
       id: aave.id,
@@ -78,6 +80,7 @@ describe("a send the panel's position can't cover", () => {
       total: usdc(aaveUnits),
       held: 0n,
       orders: [],
+      inFlight: NOTHING_IN_FLIGHT,
     },
   ];
   /** A payment request's send of `amount` USDC from `from`, as the app renders it. */
@@ -98,14 +101,14 @@ describe("a send the panel's position can't cover", () => {
 
   it("held only in Aave, on Idle: names Aave, with a switch", () => {
     const html = send(idle, funds(0, 45115.937338));
-    expect(html).toContain("Your Aave position has 45,115.937338 USDC.");
+    expect(html).toContain("Your Aave position has 45,115.937 USDC.");
     expect(html).toContain("Switch to Aave");
     expect(html).not.toContain(exceeds);
   });
 
   it("held only in Idle, on Aave: names Idle", () => {
     const html = send(aave, funds(45115.937338, 0));
-    expect(html).toContain("Your Idle position has 45,115.937338 USDC.");
+    expect(html).toContain("Your Idle position has 45,115.937 USDC.");
     expect(html).toContain("Switch to Idle");
     expect(html).not.toContain(exceeds);
   });
@@ -123,7 +126,8 @@ describe("a send the panel's position can't cover", () => {
     const html = send(aave, funds(0, 45115.937338));
     expect(html).not.toContain("funds-shortfall");
     expect(html).not.toContain(exceeds);
-    expect(html).toContain("45,115.937338");
+    // The available balance, down to a stablecoin's three places.
+    expect(html).toContain("45,115.937<");
   });
 
   it("more than the asset holds: exceeds the balance", () => {

@@ -9,6 +9,7 @@ import type {
   PoolEventKeys,
 } from "./activity-detail";
 import { stableCentsText } from "./assets";
+import type { AmountRounding } from "./token-amount";
 import type { Activity } from "./types";
 
 /**
@@ -223,11 +224,12 @@ function units(
   format: DetailFormat,
   position: string,
   amount: bigint,
+  rounding: AmountRounding,
 ): SwapSide {
   const token = format.token?.(position);
   return {
     symbol: token?.symbol,
-    text: format.assets(position, amount),
+    text: format.assets(position, amount, rounding),
     value: tokens(amount, token?.decimals),
   };
 }
@@ -247,7 +249,7 @@ function shares(
     text:
       format.shareUnits && value === undefined
         ? undefined
-        : format.shares(position, amount),
+        : format.shares(position, amount, "nearest"),
     value: tokens(value, token?.decimals),
   };
 }
@@ -275,13 +277,17 @@ export function intentSwap(
     state === "filled" ? intentFill(intent, keys, format) : undefined;
   const sold =
     fill?.sellAmount !== undefined
-      ? units(format, terms.sellPosition, fill.sellAmount)
+      ? units(format, terms.sellPosition, fill.sellAmount, "nearest")
       : record?.detail
         ? recorded(record)
         : shares(format, terms.sellPosition, terms.sellShares);
-  const floor = units(format, terms.buyPosition, terms.endAmount);
+  // A floor: never shown above it.
+  const floor = units(format, terms.buyPosition, terms.endAmount, "down");
   const bought: Swap["bought"] = fill
-    ? { ...units(format, terms.buyPosition, fill.credit), state: "received" }
+    ? {
+        ...units(format, terms.buyPosition, fill.credit, "nearest"),
+        state: "received",
+      }
     : state === "filled"
       ? { symbol: floor.symbol, state: "unknown" }
       : { ...floor, state: "minimum" };

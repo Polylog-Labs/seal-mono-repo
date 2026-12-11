@@ -4,7 +4,7 @@ import type { ReviewStep } from "./components/ReviewSteps";
 import type { ActionReviewDetails } from "./components/FundsReview";
 import { intentAmountAt } from "./use-intent-book";
 import { stepDurationText } from "./rfq-progress";
-import { tokenAmountText } from "./token-amount";
+import { tokenAmountText, type AmountRounding } from "./token-amount";
 
 /**
  * A market swap after Submit, step by step, as a deposit's stages are listed: its proof, its
@@ -171,8 +171,8 @@ export function marketSwapSteps(
   const phase = marketSwapPhase(swap, now);
   const active = ACTIVE[phase];
   const { terms, buy, sell } = swap;
-  const amount = (value: bigint) =>
-    tokenAmountText(value, buy.decimals, buy.symbol);
+  const amount = (value: bigint, rounding: AmountRounding) =>
+    tokenAmountText(value, buy.decimals, buy.symbol, rounding);
   const auctionEnd = Number(terms.auctionEnd) * 1000;
   const auctionStart = Number(terms.auctionStart) * 1000;
   const expiresAt = Number(terms.expiresAt) * 1000;
@@ -186,10 +186,13 @@ export function marketSwapSteps(
         ? t("Now {amount} · {countdown} → minimum", {
             amount: amount(
               intentAmountAt(terms, BigInt(Math.floor(now / 1000))),
+              "nearest",
             ),
             countdown: countdownText(auctionEnd - now),
           })
-        : t("At your minimum, {amount}", { amount: amount(terms.endAmount) });
+        : t("At your minimum, {amount}", {
+            amount: amount(terms.endAmount, "down"),
+          });
     // Filled before the price reached the minimum: nothing more to say here.
     return fill !== undefined && fill < auctionEnd
       ? undefined
@@ -230,7 +233,9 @@ export function marketSwapSteps(
     phase === "filled"
       ? t("Updating your balance")
       : phase === "settled" && swap.fill?.received !== undefined
-        ? t("Received {amount}", { amount: amount(swap.fill.received) })
+        ? t("Received {amount}", {
+            amount: amount(swap.fill.received, "nearest"),
+          })
         : undefined,
   ];
   return {

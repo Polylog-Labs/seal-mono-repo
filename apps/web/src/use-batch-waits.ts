@@ -44,11 +44,14 @@ const RETRY_MS = 30_000;
 /**
  * The account's batched actions (`route: "batch"` in-flight records) and where each stands, each
  * followed at the relayer (`followBatch`) from the moment it is queued, and again after a reload:
- * the records are the account's, so a wait survives it. A settled one is reported once to
- * `settled`, whether it settled while followed or while SEAL was closed; one that ended
- * unsettled (skipped, released, expired) to `ended`. One ended unsettled stays listed while this
- * device keeps its label (`labels`), so its outcome is said until the person clears it; one sent
- * now (`sentNow`) is no longer listed.
+ * the records are the account's, so a wait survives it. The chain decides over the relayer: a
+ * record the sync found settled (its outputs in the pool) or expired (its deadline passed with
+ * its notes unspent) is final whatever the relayer said last or can't say now, and is no longer
+ * followed. A settled one is reported once to `settled`, whether it settled while followed, while
+ * the relayer couldn't be read, or while SEAL was closed; one that ended unsettled (skipped,
+ * released, expired) once to `ended`. One ended unsettled stays listed while this device keeps
+ * its label (`labels`), so its outcome is said until the person clears it; one sent now
+ * (`sentNow`) is no longer listed.
  */
 export function useBatchWaits({
   wallet,
@@ -65,7 +68,8 @@ export function useBatchWaits({
   /** The slot's deadline (Unix seconds) as the wait says it: "3:12 PM". */
   until: (deadline: number) => string;
   settled: (id: string, status?: RelayStatus) => void;
-  ended: (id: string, status: RelayStatus) => void;
+  /** Its notes are free again: the relayer dropped it (`status`), or its deadline passed. */
+  ended: (id: string, status?: RelayStatus) => void;
 }): BatchWaitRow[] {
   const [statuses, setStatuses] = useState<
     Record<string, { wait: BatchWait; reason?: string }>
@@ -76,6 +80,8 @@ export function useBatchWaits({
   const retryAt = useRef(new Map<string, number>());
   const callbacks = useRef({ settled, ended });
   callbacks.current = { settled, ended };
+  const saved = useRef(labels);
+  saved.current = labels;
 
   const shown = shownBatchRecords(wallet?.inFlight() ?? [], labels);
   const key = shown
@@ -95,16 +101,20 @@ export function useBatchWaits({
 
   useEffect(() => {
     if (!wallet) return;
+    const live = new Set<string>();
     for (const record of shown) {
       const { id } = record;
-      // Settled while SEAL was closed: the sync found its outputs.
-      if (record.state === "mined") {
+      // Final on chain: the sync found its outputs (settled, perhaps while SEAL was closed or the
+      // relayer couldn't be read), or its deadline passed with its notes unspent (expired).
+      if (isFinalInFlight(record.state)) {
         if (!reported.current.has(id)) {
           reported.current.add(id);
-          callbacks.current.settled(id);
+          if (record.state === "mined") callbacks.current.settled(id);
+          else callbacks.current.ended(id);
         }
         continue;
       }
+      live.add(id);
       const known = statuses[id]?.wait;
       // Followed until final, and once after a reload for one already released, to say how it
       // ended. A status that couldn't be read is asked again after a while.
@@ -124,18 +134,18 @@ export function useBatchWaits({
       following.current.set(id, controller);
       const set = (wait: BatchWait, reason?: string) =>
         setStatuses((all) => ({ ...all, [id]: { wait, reason } }));
-      void wallet
-        .followBatch(id, relayer(), {
-          signal: controller.signal,
-          onStatus: (status) => set(status.state as BatchWait, status.reason),
-        })
+      void followBatchSlot(wallet, id, relayer(), {
+        signal: controller.signal,
+        queued: () => saved.current[id] !== undefined,
+        onStatus: (status) => set(status.state as BatchWait, status.reason),
+      })
         .then((status) => {
           if (controller.signal.aborted) return;
           set(status.state as BatchWait, status.reason);
-          if (status.state === "settled") {
-            reported.current.add(id);
-            callbacks.current.settled(id, status);
-          } else callbacks.current.ended(id, status);
+          if (reported.current.has(id)) return;
+          reported.current.add(id);
+          if (status.state === "settled") callbacks.current.settled(id, status);
+          else callbacks.current.ended(id, status);
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -150,9 +160,89 @@ export function useBatchWaits({
             following.current.delete(id);
         });
     }
+    // One the chain decided, or no longer listed, is followed no more.
+    for (const [id, controller] of following.current)
+      if (!live.has(id)) {
+        controller.abort();
+        following.current.delete(id);
+      }
   }, [wallet, relayer, key, tick, statuses]);
 
   return batchWaitRows(shown, labels, statuses, until);
+}
+
+/** How long a follow that read `unknown` too early waits before it follows again. */
+export const REFOLLOW_MS = 5_000;
+
+/** Why a follow that read `unknown` too early stopped (`followBatchSlot`). */
+const EARLY = new Error("Followed again: the relayer had not listed it yet");
+
+/** Resolves after `ms`, or rejects with the signal's reason once it aborts. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * Follows a batch slot (`wallet.followBatch`) until the relayer says it is final, reporting each
+ * state its wait shows to `onStatus`. The relayer says `unknown` of a slot it hasn't admitted
+ * yet, as while this device still submits it: it no longer lists one only after it said a slot
+ * state of it, or once this device saved its label (`queued`, when the relayer queued it).
+ * An `unknown` read before either is not shown, and the slot is followed again after
+ * `refollowMs`: a follow reports a state only when it changes, so it would never read that
+ * `unknown` again once the label is saved, nor say "Not found" of a slot the relayer forgot.
+ */
+export async function followBatchSlot(
+  wallet: Pick<BatchWaitWallet, "followBatch">,
+  id: string,
+  relay: { followBatch(...args: never[]): Promise<RelayStatus> },
+  {
+    signal,
+    queued,
+    onStatus,
+    refollowMs = REFOLLOW_MS,
+  }: {
+    signal: AbortSignal;
+    queued: () => boolean;
+    onStatus: (status: RelayStatus) => void;
+    refollowMs?: number;
+  },
+): Promise<RelayStatus> {
+  let listed = false;
+  for (;;) {
+    signal.throwIfAborted();
+    const early = new AbortController();
+    const stop = () => early.abort(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await wallet.followBatch(id, relay, {
+        signal: early.signal,
+        onStatus: (status) => {
+          if (status.state === "unknown" && !listed && !queued()) {
+            early.abort(EARLY);
+            return;
+          }
+          if (status.state !== "unknown") listed = true;
+          onStatus(status);
+        },
+      });
+    } catch (error) {
+      if (signal.aborted || early.signal.reason !== EARLY) throw error;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+    await pause(refollowMs, signal);
+  }
 }
 
 const open = (record: InFlightRecord) =>
@@ -175,9 +265,14 @@ export function shownBatchRecords(
   );
 }
 
+/** The relayer's own word that a slot ended unsettled, with its reason. */
+const DROPPED: readonly BatchWait[] = ["skipped", "released", "expired"];
+
 /**
- * Each listed action's wait: the relayer's last status for it, else what its record says (its
- * outputs found in the pool, its deadline passed, or released), else waiting.
+ * Each listed action's wait. Settled once its outputs are in the pool, and expired once its
+ * deadline passed with its notes unspent, whatever the relayer last said or can't say now
+ * (keeping the relayer's own account of how it ended, when it gave one). Otherwise the relayer's
+ * last status for it, else what its record says (released), else waiting.
  */
 export function batchWaitRows(
   records: readonly InFlightRecord[],
@@ -190,12 +285,10 @@ export function batchWaitRows(
     const wait: BatchWait =
       record.state === "mined"
         ? "settled"
-        : (status?.wait ??
-          (record.state === "expired"
-            ? "expired"
-            : record.released
-              ? "released"
-              : "waiting"));
+        : record.state === "expired" &&
+            !(status && DROPPED.includes(status.wait))
+          ? "expired"
+          : (status?.wait ?? (record.released ? "released" : "waiting"));
     const deadline = until(Number(record.deadline));
     const view = batchWaitView(wait, {
       reason: status?.reason,

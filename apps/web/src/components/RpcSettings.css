@@ -8,12 +8,14 @@
   display: block;
   margin: 18px 0 8px;
 }
+/* The field keeps a usable width: a long button label beside it wraps to the next line. */
 .rpc-url-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .rpc-url-row input {
-  flex: 1;
+  flex: 1 1 8rem;
   min-width: 0;
   width: 100%;
   padding: 12px;

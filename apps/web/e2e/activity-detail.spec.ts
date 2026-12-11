@@ -262,3 +262,24 @@ test("every kind of detail fits a phone and stays narrow on a wide screen", asyn
     /^0x0+d01$/,
   );
 });
+
+test("a deposit or transfer shows its token's logo with the action's arrow, and names the token once", async ({
+  page,
+}) => {
+  await page.goto(fixture("mine"));
+  const deposit = row(page, "Deposit").first();
+  await expect(
+    deposit.locator(".activity-icon.is-token .asset-logo img"),
+  ).toBeVisible();
+  await expect(
+    deposit.locator(".activity-icon.is-token .activity-kind-mark.positive"),
+  ).toBeVisible();
+  const amount = deposit.locator(".activity-amount");
+  await expect(amount.locator("strong")).toContainText("USDC");
+  // The amount says the token: no second line repeating it.
+  await expect(amount.locator(":scope > span")).toHaveCount(0);
+  const sent = row(page, "Private transfer").first();
+  await expect(
+    sent.locator(".activity-icon.is-token .asset-logo"),
+  ).toBeVisible();
+});
