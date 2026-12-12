@@ -1,4 +1,4 @@
-import SealStark.AlphaSimulator
+import SealStark.IdealCache
 
 namespace SealStark.FirstAlphaBridge
 
@@ -75,5 +75,23 @@ namespace SealStark.FirstAlphaBridge
 #print axioms Online.refill_saved
 #print axioms Online.prefix_charged
 #print axioms Online.either_order
+#print axioms Online.evaluate_support
+#print axioms Online.evaluate_coins
+#print axioms Online.experiment
+#print axioms Online.lookup_local
+#print axioms Online.prefix_route
+#print axioms Online.typed_route
+#print axioms Online.cached
+#print axioms Online.fresh
+#print axioms Online.dispatch_agrees
+#print axioms Online.typed_agrees
+#print axioms Online.forward_agrees
+#print axioms Online.raw_agrees
+#print axioms Online.step_agrees
+#print axioms Online.adaptive_agrees
+#print axioms Online.ideal_reachable
+#print axioms Online.fresh_cost
+#print axioms Online.exact_repeat
+#print axioms Online.client_output
 
 end SealStark.FirstAlphaBridge

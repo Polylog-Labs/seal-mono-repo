@@ -221,9 +221,22 @@ or a typed completion. `adaptive` and `reachable` prove that all later
 requests preserve earlier entries and retain at most `Q · (2 + extra)`
 refill keys after `Q` public calls. Every stored first digest still
 replays to the stored quintic, final digest and unused word count under
-any further extension. These support statements concern the simulator's
-tables. They do not compare output distributions or identify the joint
-law with the lazy public oracles.
+any further extension.
+
+[IdealCache](../arklib/SealStark/IdealCache.lean) relates these entries
+to the actual ideal oracle. `experiment` projects the client result out
+of the joint execution with both caches. `ideal_reachable` proves that
+after any supported history, a typed key is in the public cache exactly
+when the simulator has an entry with that same quintic. `client_output`
+gives a replay witness for every cached quintic, for every possible
+output of the original ideal game.
+
+`exact_repeat` returns the cached quintic and suffix or the saved first
+digest, leaving both caches untouched. For a fresh prefix, `fresh_cost`
+bounds the distance from the fixed-cache sampler to this same ideal
+dispatch by `2^-126 + (2n + 1)/2^256` for at most `n` prior refill keys.
+The continuation can inspect both caches. This still requires a comparison
+with the actual lazy digest oracle and composition across adaptive calls.
 
 Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
 the target permits at most `Q` ideal quintic queries, including any made
@@ -271,7 +284,7 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake build SealStark.AlphaSimulator && \
+(cd formal-verification/hash-based/arklib && lake build SealStark.IdealCache && \
   lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
