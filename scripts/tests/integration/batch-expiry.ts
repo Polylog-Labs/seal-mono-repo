@@ -8,6 +8,8 @@ import {
   Wallet,
   ZeroAddress,
   getAddress,
+  id,
+  isError,
   keccak256,
   type TransactionResponse,
 } from "ethers";
@@ -16,6 +18,7 @@ import { devKey } from "../../lib/position-fork.ts";
 
 interface Withdrawal {
   token: string;
+  positionId: string;
   recipient: string;
   nullifiers: readonly string[];
   fee: bigint;
@@ -35,21 +38,13 @@ interface Certified {
   slots: Withdrawal[];
 }
 
-async function redeem(
-  { pool, executor, settlement, digest, slots }: Certified,
+async function observe(
+  { pool, executor, slots }: Certified,
   rpc: JsonRpcProvider,
-  sender: Wallet,
-  timestamp: bigint,
-  expired: number,
+  blockTag: number,
 ) {
-  assert.ok(settlement.to);
-  const forkBlock = await rpc.getBlockNumber();
   const contract = new Contract(pool, SEAL_POOL, rpc);
-  const balances = async (
-    account: string,
-    token: string,
-    blockTag: number,
-  ): Promise<bigint> =>
+  const balance = async (account: string, token: string): Promise<bigint> =>
     token === ZeroAddress
       ? rpc.getBalance(account, blockTag)
       : new Contract(
@@ -57,9 +52,77 @@ async function redeem(
           ["function balanceOf(address) view returns(uint256)"],
           rpc,
         ).balanceOf(account, { blockTag });
-  const spent = (nf: string, blockTag: number): Promise<boolean> =>
-    contract.nullifierSpent(nf, { blockTag });
+  const withdrawals = await Promise.all(
+    slots.map(async ({ positionId, recipient, token, nullifiers }) => ({
+      recipient,
+      positionId,
+      balance: String(await balance(recipient, token)),
+      totalShares: String(await contract.totalShares(positionId, { blockTag })),
+      spent: await Promise.all(
+        nullifiers.map(
+          (nf): Promise<boolean> => contract.nullifierSpent(nf, { blockTag }),
+        ),
+      ),
+    })),
+  );
+  const executorBalances: Record<string, string> = {};
+  for (const token of new Set(slots.map((s) => s.token))) {
+    executorBalances[token] = String(await balance(executor, token));
+  }
+  return { withdrawals, executorBalances };
+}
 
+// Exercise the failed call before certification with the very same settlement.
+// Its sender is distinct from the executor, so gas cannot obscure the fee delta.
+async function beforeCertification(
+  input: Certified,
+  rpc: JsonRpcProvider,
+  sender: Wallet,
+) {
+  const { to, data } = input.settlement;
+  assert.ok(to);
+  const start = await rpc.getBlockNumber();
+  const before = await observe(input, rpc, start);
+  await assert.rejects(
+    rpc.call({ from: sender.address, to, data }),
+    (error: unknown) =>
+      isError(error, "CALL_EXCEPTION") &&
+      error.data === id("InvalidProof()").slice(0, 10),
+  );
+  const sent = await sender.sendTransaction({
+    to,
+    data,
+    gasLimit: 16_777_216n,
+  });
+  const receipt = await rpc.waitForTransaction(sent.hash, 1, 30_000);
+  assert.ok(receipt && receipt.status === 0 && receipt.gasUsed > 0n);
+  assert.equal(receipt.blockNumber, start + 1);
+  assert.equal(receipt.logs.length, 0);
+  const after = await observe(input, rpc, receipt.blockNumber);
+  assert.deepEqual(after, before);
+  return {
+    hash: sent.hash,
+    blockHash: receipt.blockHash,
+    status: receipt.status,
+    gas: Number(receipt.gasUsed),
+    reason: "InvalidProof",
+    before,
+    after,
+  };
+}
+
+async function redeem(
+  input: Certified,
+  rpc: JsonRpcProvider,
+  sender: Wallet,
+  timestamp: bigint,
+  expired: number,
+) {
+  const { pool, executor, settlement, digest, slots } = input;
+  assert.ok(settlement.to);
+  const forkBlock = await rpc.getBlockNumber();
+  const contract = new Contract(pool, SEAL_POOL, rpc);
+  const before = await observe(input, rpc, forkBlock);
   assert.ok(timestamp <= BigInt(Number.MAX_SAFE_INTEGER));
   await rpc.send("evm_setNextBlockTimestamp", [Number(timestamp)]);
   const sent = await sender.sendTransaction({
@@ -94,16 +157,21 @@ async function redeem(
   const payouts = events.filter((e) => e?.name === "Payout");
   assert.equal(payouts.length, slots.length - expired);
   const fees = new Map<string, bigint>();
-  for (const { recipient, token, shares, fee, nullifiers, expiry } of slots) {
+  const after = await observe(input, rpc, block);
+  for (const [
+    index,
+    { recipient, token, shares, fee, expiry },
+  ] of slots.entries()) {
     const settled = expiry >= timestamp;
-    assert.equal(nullifiers.length, 2);
-    for (const nf of nullifiers) {
-      assert.equal(await spent(nf, forkBlock), false);
-      assert.equal(await spent(nf, block), settled);
-    }
-    const delta =
-      (await balances(recipient, token, block)) -
-      (await balances(recipient, token, forkBlock));
+    const pre = before.withdrawals[index];
+    const post = after.withdrawals[index];
+    assert.deepEqual(pre.spent, [false, false]);
+    assert.deepEqual(post.spent, [settled, settled]);
+    assert.equal(
+      BigInt(pre.totalShares) - BigInt(post.totalShares),
+      settled ? shares : 0n,
+    );
+    const delta = BigInt(post.balance) - BigInt(pre.balance);
     const payout = payouts.find((e) => e?.args.recipient === recipient);
     if (settled) {
       assert.ok(payout && delta > 0n);
@@ -119,8 +187,8 @@ async function redeem(
   }
   for (const [token, expected] of fees) {
     const charged =
-      (await balances(executor, token, block)) -
-      (await balances(executor, token, forkBlock));
+      BigInt(after.executorBalances[token]) -
+      BigInt(before.executorBalances[token]);
     assert.equal(charged, expected, "Only settled rows pay the executor");
   }
   return {
@@ -132,9 +200,8 @@ async function redeem(
     settled: payouts.length,
     skipped: skipped.length,
     skippedIndex: expired ? Number(skipped[0]!.args.slot) : null,
-    executorFees: Object.fromEntries(
-      Array.from(fees, ([token, fee]) => [token, String(fee)]),
-    ),
+    before,
+    after,
   };
 }
 
@@ -169,6 +236,8 @@ export async function checkBatchExpiry(input: Certified) {
       rpc,
     );
     assert.equal(await route.certified(input.digest), false);
+    const reverted = await beforeCertification(input, rpc, sender);
+    assert.equal(await route.certified(input.digest), false);
     for (const data of proofs) {
       const tx = await sender.sendTransaction({
         to: settlement.to,
@@ -187,9 +256,11 @@ export async function checkBatchExpiry(input: Certified) {
     assert.equal((await rpc.getBlock("latest"))?.hash, certified.hash);
     const afterExpiry = await redeem(input, rpc, sender, deadlines[0] + 1n, 1);
     assert.notEqual(atExpiry.blockHash, afterExpiry.blockHash);
+    assert.deepEqual(atExpiry.before, afterExpiry.before);
     return {
       calldataHash: keccak256(settlement.data),
       certifiedBlockHash: certified.hash,
+      reverted,
       atExpiry,
       afterExpiry,
     };

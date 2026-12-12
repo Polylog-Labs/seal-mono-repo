@@ -385,6 +385,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
       assert.ok(tx && tx.to === getAddress(batchSettlement));
       const call = settlement.parseTransaction({ data: tx.data });
       assert.ok(call && call.name === "settle");
+      assert.equal(call.args.proof, "0x");
       const ordered = Array.from(
         call.args.slots as readonly { recipient: string; expiry: bigint }[],
         (row) => {
@@ -393,6 +394,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
           assert.equal(row.expiry, BigInt(slot.quote.deadline));
           return {
             token: slot.position.token,
+            positionId: String(slot.position.id),
             recipient: slot.recipient,
             nullifiers: slot.nullifiers,
             shares: slot.shares,
