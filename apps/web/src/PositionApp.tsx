@@ -33,6 +33,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
 import {
@@ -898,6 +899,7 @@ export function PositionApp({
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef(false);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
+  const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [requestError, setError] = useState<string | { sync: string }>("");
@@ -1611,11 +1613,11 @@ export function PositionApp({
     if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
     void refresh(wallet, session).catch(() => {});
   }, [page, wallet, session]);
-  /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
-  function refreshQuietly() {
+  /** Buttons and pull-to-refresh keep saved figures visible until the next sync finishes. */
+  async function refreshQuietly() {
     if (refreshing || working.current) return;
     setRefreshing(true);
-    void (pendingSync.current ?? refresh())
+    await (pendingSync.current ?? refresh())
       .catch((failure) => {
         if (
           mount.current &&
@@ -9178,6 +9180,7 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      onRefresh={session ? refreshQuietly : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
@@ -9237,6 +9240,18 @@ export function PositionApp({
           <>
             <AccountOverview
               balance={accountBalance}
+              quickActions={
+                <QuickActions
+                  disabled={busy}
+                  onAction={(action) => {
+                    if (action !== "deposit") quickPages.go(action);
+                    else if (access.session || access.state === "opening-local")
+                      showDeposit(() => navigate("shield"));
+                    // An account comes first: create or unlock one, and the deposit follows.
+                    else openAction("deposit");
+                  }}
+                />
+              }
               welcome={statusCard}
               orders={
                 intentsAvailable && (session || ordersLoading)
@@ -9562,6 +9577,7 @@ export function PositionApp({
         )}
         {page === "shield" && (
           <ShieldPage
+            initialAction={quickPages.shieldAction}
             focusDeposit={focusDeposit}
             tokens={privateTokens}
             shielded={balancesShown ? shieldedBalances : {}}
@@ -9638,6 +9654,7 @@ export function PositionApp({
         {page === "notes" && (
           <TransfersPage
             key={session?.storageKey ?? "closed"}
+            initialTab={quickPages.transfersTab}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}

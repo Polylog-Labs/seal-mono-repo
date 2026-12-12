@@ -240,6 +240,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* Суммы со знаком * это доли пула в доходной позиции (Aave), показанные в единицах актива; то, на что их можно обменять, растёт вместе с доходом позиции.",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* Внутри пула платежи и балансы хранятся как доли хранилища каждого актива. Они показаны в единицах актива; сколько за них выплатят, зависит от состояния хранилища в тот момент.",
+  "+{amount} a day": "+{amount} в день",
   ", done": ", готово",
   ", failed": ", ошибка",
   ", in progress": ", выполняется",
@@ -5220,6 +5221,8 @@
   "{percent}% · saved": "{percent}% · сохранено",
   "{position} notes": "Ноты {position}",
   "{position}: one note, the same total.": "{position}: одна нота, та же сумма.",
+  "{rate} APY": "{rate} APY",
+  "{rate} testnet APY": "{rate} APY в тестнете",
   "{reason}. No estimate is shown.": "{reason}. Оценка не показана.",
   "{received} {symbol} from {maker}": "{received} {symbol} от {maker}",
   "{seconds} s": "{seconds} с",
@@ -5245,6 +5248,7 @@
   "· {amount} in orders": "· {amount} в ордерах",
   "· {held} in orders": "· {held} в ордерах",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "«Сейчас» читается из оракула в мейннете Ethereum в момент проверки. После создания выписки список может измениться.",
+  "•••• a day": "•••• в день",
   "≈ {amount} USDC equivalent": "≈ {amount} в USDC",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ проверено ончейн · ✕ не прошло · · подписанное заявление владельца, которое блокчейн показать не может (например, какую из его нот потратил вывод)."
 }

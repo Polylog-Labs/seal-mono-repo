@@ -9,3 +9,10 @@
 .sandbox-rate-notice > .public-rate-status {
   margin: 0;
 }
+/* A phone's Overview has no rates notice: rates retry by themselves, and a saved rate is marked
+   in the assets' APY column. */
+@media (max-width: 760px) {
+  .sandbox-rate-notice {
+    display: none;
+  }
+}

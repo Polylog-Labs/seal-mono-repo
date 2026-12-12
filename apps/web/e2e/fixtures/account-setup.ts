@@ -235,13 +235,33 @@ export async function openOverviewDeposit(page: Page) {
   return panel;
 }
 
+/**
+ * A position's own Deposit or Withdraw: its row's button, or on a phone, where a row is one
+ * button, what the row opens: the asset's panel (the sandbox), or the account's Withdraw.
+ */
+export async function openAssetAction(
+  page: Page,
+  symbol: string,
+  action: "Deposit" | "Withdraw",
+) {
+  const row = page.getByTestId(`asset-${symbol}`).first();
+  const own = row.getByRole("button", {
+    name: `${action} ${symbol}`,
+    exact: true,
+  });
+  if (await own.isVisible()) return own.click();
+  await row.getByRole("button", { name: new RegExp(`^${symbol}`) }).click();
+  const panel = page.getByRole("dialog", { name: symbol, exact: true });
+  const opened = page.getByRole("dialog", { name: action, exact: true });
+  await expect(panel.or(opened).first()).toBeVisible();
+  if (await panel.isVisible())
+    await panel.getByRole("button", { name: action, exact: true }).click();
+}
+
 /** Opens the sandbox's detailed deposit panel from its USDC position. */
 export async function openSandboxDeposit(page: Page) {
   await openPage(page, "Overview");
-  await page
-    .getByTestId("asset-USDC")
-    .getByRole("button", { name: "Deposit USDC", exact: true })
-    .click();
+  await openAssetAction(page, "USDC", "Deposit");
   const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
   await expect(panel).toBeVisible();
   return panel;

@@ -6,6 +6,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "../components/AccountSurfaces";
+import { QuickActions, useQuickActionPages } from "../components/QuickActions";
 import { DemoLimitOrders, DemoLimitOrderDialog } from "./DemoLimitOrders";
 import { readLandingDraft } from "../landing-draft";
 import {
@@ -354,6 +355,7 @@ export default function PreviewApp({
   const [swapDraft, setSwapDraft] = useState<SwapDraft>();
   const demoOrdersPanel = useRef<HTMLElement>(null);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
+  const quickPages = useQuickActionPages(page, navigate);
   const actionDrafts = useRef<Partial<Record<AccountAction, DemoDraft>>>({});
   const rememberedSwapDraft = useRef<SwapDraft | undefined>(undefined);
   const open = useCallback(
@@ -638,6 +640,7 @@ export default function PreviewApp({
           : accountPrincipal
       }
       paused={demoSync.syncing}
+      loading={demoSync.loading}
       interactiveHighlight={page === "overview"}
       apr={apr}
       netApy={accountPortfolio?.apy}
@@ -699,6 +702,7 @@ export default function PreviewApp({
         config={config}
         page={page}
         onNavigate={navigate}
+        onRefresh={demoSync.resync}
         onNavigateIntent={(next) => {
           const pane =
             next === "swap"
@@ -826,6 +830,19 @@ export default function PreviewApp({
         {page === "overview" && (
           <AccountOverview
             balance={accountBalanceCard}
+            quickActions={
+              <QuickActions
+                disabled={proving.running}
+                onAction={(action) => {
+                  if (action === "deposit")
+                    showDeposit(() => {
+                      if (!swapPanel) setDialog(undefined);
+                      navigate("shield");
+                    });
+                  else quickPages.go(action);
+                }}
+              />
+            }
             welcome={
               <AccountWelcome
                 badge={incoming.length ? t("TRY IT OUT") : t("PRIVATE SAVINGS")}
@@ -878,6 +895,7 @@ export default function PreviewApp({
                 holdingsOnly
                 compact
                 hidden={hidden}
+                loading={demoSync.loading}
                 rateSource={config.chainName}
                 demo
                 onEarn={(symbol) =>
@@ -928,6 +946,7 @@ export default function PreviewApp({
         )}
         {page === "shield" && (
           <ShieldPage
+            initialAction={quickPages.shieldAction}
             focusDeposit={focusDeposit}
             tokens={demoTokens.map((token) => token.symbol)}
             shielded={Object.fromEntries(
@@ -986,6 +1005,7 @@ export default function PreviewApp({
         )}
         {page === "notes" && (
           <PreviewTransfers
+            initialTab={quickPages.transfersTab}
             chainId={config.chainId}
             account={account}
             tokens={demoTokens.map((token) => token.symbol)}

@@ -70,11 +70,7 @@ async function shot(page: Page, name: string) {
 async function openActivity(page: Page) {
   const mobile = page.getByRole("navigation", { name: "Mobile navigation" });
   if (await mobile.isVisible()) {
-    await mobile.getByRole("button", { name: "More", exact: true }).click();
-    await page
-      .locator(".mobile-more-pages")
-      .getByRole("button", { name: "Activity" })
-      .click();
+    await mobile.getByRole("button", { name: "Activity", exact: true }).click();
   } else
     await page
       .getByRole("button", { name: "Activity", exact: true })
