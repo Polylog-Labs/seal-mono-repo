@@ -44,10 +44,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import { tmpdir } from "node:os";
+import { rehearsalFork } from "../../lib/rehearsal-fork.ts";
 import {
   Contract,
   Interface,
@@ -89,9 +91,26 @@ import {
 } from "../../lib/position-fork.ts";
 
 const root = process.cwd();
-const directory = resolve(root, ".local/relayer-seal-fork");
-const writeGas = process.argv.includes("--write-gas");
-const directExpiry = process.argv.includes("--direct-expiry");
+const { values } = parseArgs({
+  options: {
+    rehearsal: { type: "string" },
+    "write-gas": { type: "boolean" },
+    "direct-expiry": { type: "boolean" },
+  },
+});
+const writeGas = values["write-gas"] ?? false;
+const directExpiry = values["direct-expiry"] ?? false;
+assert.ok(
+  values.rehearsal === undefined || !writeGas,
+  "The rehearsal cannot overwrite gas measurements",
+);
+const rehearsal =
+  values.rehearsal === undefined
+    ? undefined
+    : await rehearsalFork(resolve(values.rehearsal));
+const directory = rehearsal
+  ? await mkdtemp(join(tmpdir(), "seal-relayer-rehearsal-"))
+  : resolve(root, ".local/relayer-seal-fork");
 assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
 const exec = promisify(execFile);
 // seal-core's SDK vector accounts (crates/seal-core/testdata/sdk-vectors.json): public test words.
@@ -122,6 +141,7 @@ async function loadProver(): Promise<Prover> {
 
 const say = (text: string) => console.log(`\n== ${text}`);
 const env = await startForkEnvironment(directory, {
+  rehearsal,
   web: false,
   maker: "off",
   // While it measures, the relayer quotes from its `actionGas` budgets.

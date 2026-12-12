@@ -35,6 +35,8 @@
  * Upstream RPC: `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's `publicRpc`.
  */
 import assert from "node:assert/strict";
+import { parseArgs } from "node:util";
+import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -113,6 +115,7 @@ const ERC20 = ["function balanceOf(address) view returns (uint256)"];
 
 type Prover = StarkHelpers & {
   proveTransact(witness: string): unknown;
+  proveBatch(witness: string): unknown;
   proveConsolidate(witness: string): unknown;
 };
 async function loadProver(): Promise<Prover> {
@@ -128,14 +131,21 @@ const profile = JSON.parse(
     "utf8",
   ),
 );
+const { values } = parseArgs({ options: { rehearsal: { type: "string" } } });
+const rehearsal =
+  values.rehearsal === undefined
+    ? undefined
+    : await rehearsalFork(resolve(values.rehearsal));
 const upstream = process.env.ETHEREUM_MAINNET_RPC ?? profile.publicRpc;
 const source = new JsonRpcProvider(upstream, 1, {
   staticNetwork: true,
   batchMaxCount: 1,
 });
-const forkBlock = process.env.STARK_SDK_FORK_BLOCK
-  ? Number(process.env.STARK_SDK_FORK_BLOCK)
-  : (await source.getBlockNumber()) - 2;
+const forkBlock =
+  rehearsal?.origin.number ??
+  (process.env.STARK_SDK_FORK_BLOCK
+    ? Number(process.env.STARK_SDK_FORK_BLOCK)
+    : (await source.getBlockNumber()) - 2);
 assert.ok(Number.isSafeInteger(forkBlock) && forkBlock > 0);
 const forkHeader = await source.getBlock(forkBlock);
 assert.ok(forkHeader?.hash, "fork block has a hash");
@@ -165,6 +175,7 @@ try {
   console.log(
     `Anvil ${anvil.version} forked block ${forkBlock} from ${redactUrl(upstream)}`,
   );
+  const verified = rehearsal && (await rehearsalPool(rehearsal, rpc));
   // Public test keys carry EIP-7702 delegations on mainnet; here they are plain, funded EOAs.
   const keys = [0, 1, 2].map((i) => new Wallet(devKey(i)).address);
   for (const address of keys) {
@@ -174,29 +185,36 @@ try {
       toQuantity(parseEther("10000")),
     ]);
   }
-  const assets = await Promise.all(
-    FORK_ASSETS.filter((a) => a.symbol === "USDC" || a.symbol === "WETH").map(
-      async (asset) => ({
-        symbol: asset.symbol,
-        address: asset.address,
-        decimals: asset.decimals,
-        modes: (await aaveReserve(rpc, MAINNET.aavePool, asset.address)).live
-          ? (["idle", "aave"] as const)
-          : (["idle"] as const),
-      }),
-    ),
-  );
-  const { contracts, config } = await deployLocalSealPool(rpc, root, {
-    listings: sealListings(assets, MAINNET.weth),
-    aavePool: MAINNET.aavePool,
-    weth: MAINNET.weth,
-  });
+  async function deployFixture() {
+    const assets = await Promise.all(
+      FORK_ASSETS.filter((a) => a.symbol === "USDC" || a.symbol === "WETH").map(
+        async (asset) => ({
+          symbol: asset.symbol,
+          address: asset.address,
+          decimals: asset.decimals,
+          modes: (await aaveReserve(rpc, MAINNET.aavePool, asset.address)).live
+            ? (["idle", "aave"] as const)
+            : (["idle"] as const),
+        }),
+      ),
+    );
+    return deployLocalSealPool(rpc, root, {
+      listings: sealListings(assets, MAINNET.weth),
+      aavePool: MAINNET.aavePool,
+      weth: MAINNET.weth,
+    });
+  }
+  const { contracts, config } = verified ?? (await deployFixture());
   const ids = new Set(config.positions.map((p) => p.id));
   const ETH = positionId(ZeroAddress, "idle");
   const ETH_AAVE = positionId(ZeroAddress, "aave");
   const USDC_IDLE = positionId(USDC, "idle");
   const USDC_AAVE = positionId(USDC, "aave");
   const aave = ids.has(ETH_AAVE) && ids.has(USDC_AAVE);
+  // Ethereum lists only Aave USDC. ETH has both modes for the conversion check.
+  if (rehearsal)
+    assert.ok(aave && ids.has(ETH), "Missing Ethereum launch position");
+  const usdcPosition = rehearsal ? USDC_AAVE : USDC_IDLE;
   console.log(
     `Positions: ${config.positions.map((p) => `${p.symbol} ${p.mode}`).join(", ")}`,
   );
@@ -240,9 +258,11 @@ try {
 
   say("1. deposits: ETH and USDC, idle and Aave");
   await fundLocalToken(rpc, anvil.url, USDC, keys[1], parseUnits("100000", 6));
-  const depositPositions = aave
-    ? [ETH, ETH_AAVE, USDC_IDLE, USDC_AAVE]
-    : [ETH, USDC_IDLE];
+  const depositPositions = rehearsal
+    ? [ETH, ETH_AAVE, USDC_AAVE]
+    : aave
+      ? [ETH, ETH_AAVE, USDC_IDLE, USDC_AAVE]
+      : [ETH, USDC_IDLE];
   for (const id of depositPositions) {
     const amount =
       id === ETH || id === ETH_AAVE ? parseEther("1") : parseUnits("1000", 6);
@@ -395,7 +415,7 @@ try {
   say("4. direct payment to Bob's SEAL address, found through the memo store");
   const direct = await alice.directSend(
     aliceSigner,
-    USDC_IDLE,
+    usdcPosition,
     12_345n,
     bob.paymentAddress(),
   );
@@ -404,7 +424,7 @@ try {
     bob.state.notes.some((n) => n.cm === direct.commitment),
     "Bob found it by its memo",
   );
-  assert.equal(await shares(bob, USDC_IDLE), 12_345n);
+  assert.equal(await shares(bob, usdcPosition), 12_345n);
 
   if (aave) {
     say("5. reclaim after seven days");
@@ -436,15 +456,15 @@ try {
 
   say("6. automatic consolidation");
   for (let i = 0; i < 3; i++)
-    await alice.deposit(aliceSigner, USDC_IDLE, parseUnits("100", 6), 1n);
+    await alice.deposit(aliceSigner, usdcPosition, parseUnits("100", 6), 1n);
   const view = await alice.sync();
-  const notes = alice.spendable(view, USDC_IDLE);
-  assert.ok(notes.length >= 4, "four USDC idle notes");
+  const notes = alice.spendable(view, usdcPosition);
+  assert.ok(notes.length >= 4, "four USDC notes");
   const want = notes[0].shares + notes[1].shares + 1n;
   const held6 = await usdc.balanceOf(keys[0]);
   const merged = await alice.withdraw(
     aliceSigner,
-    USDC_IDLE,
+    usdcPosition,
     want,
     keys[0],
     1n,
@@ -453,13 +473,14 @@ try {
   assert.ok((await usdc.balanceOf(keys[0])) > held6);
 
   if (aave) {
-    say("7. convert USDC idle to Aave");
-    const idle = await shares(alice, USDC_IDLE);
-    const aaveBefore = await shares(alice, USDC_AAVE);
-    await alice.convert(aliceSigner, USDC_IDLE, USDC_AAVE, idle / 2n, 1n);
-    assert.equal(await shares(alice, USDC_IDLE), idle - idle / 2n);
+    const [from, to] = rehearsal ? [ETH, ETH_AAVE] : [USDC_IDLE, USDC_AAVE];
+    say(`7. convert ${rehearsal ? "ETH" : "USDC"} idle to Aave`);
+    const idle = await shares(alice, from);
+    const aaveBefore = await shares(alice, to);
+    await alice.convert(aliceSigner, from, to, idle / 2n, 1n);
+    assert.equal(await shares(alice, from), idle - idle / 2n);
     assert.ok(
-      (await shares(alice, USDC_AAVE)) > aaveBefore,
+      (await shares(alice, to)) > aaveBefore,
       "the converted note is Alice's",
     );
   }
@@ -496,7 +517,7 @@ try {
   const now = BigInt((await rpc.getBlock("latest"))!.timestamp);
   const request = {
     sellPosition: ETH,
-    buyPosition: USDC_IDLE,
+    buyPosition: usdcPosition,
     sellShares: 50_000_000n,
     startAmount: 2_000_000n,
     endAmount: 1_000_000n,
@@ -536,7 +557,7 @@ try {
   );
   const sponsored: DepositRequest = {
     owner: keys[1],
-    position: USDC_IDLE,
+    position: usdcPosition,
     amount: "1000000",
     precommitment: `0x${"11".repeat(32)}`,
     minShares: "1",
@@ -560,7 +581,7 @@ try {
     chainId: BigInt(FORK_CHAIN_ID),
     pool: contracts.pool,
     factory: contracts.depositAddressFactory,
-    position: USDC_IDLE,
+    position: usdcPosition,
     index: 0,
     fees: { maxFee: 1_000_000n, maxFeeBps: 50 },
   });
