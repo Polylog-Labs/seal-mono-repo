@@ -4,6 +4,8 @@ This checkout supports a local mainnet fork through `just dev-fork`. The hosted 
 
 For rehearsal, run the [fork wallet tests](../../scripts/tests/integration/stark-sdk-fork.ts) and [relayer settlement tests](../../scripts/tests/integration/relayer-seal-fork.ts) against the deployment being evaluated. Record its chain ID, pool, verifier and adapter addresses, runtime hashes, deployment block, and settlement receipts before publishing a network configuration.
 
+Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.

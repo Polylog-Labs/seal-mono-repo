@@ -307,3 +307,97 @@ test("mixed withdrawal receipts reconcile with the pinned prover and the relayer
   }
   assert.deepEqual(tiers, [4, 8, 16]);
 });
+
+test("one expired batch slot keeps its funds and pays no executor fee", () => {
+  const json = (file: string) =>
+    JSON.parse(readFileSync(resolve(root, file), "utf8"));
+  const report = json(
+    "docs/operations/evidence/ethereum-batch-expiry-fork.json",
+  );
+  assert.equal(report.chainId, 31337);
+  assert.equal(report.fork.chainId, 1);
+  assert.equal(
+    report.sourceDigest,
+    json("config/measured-gas.json").sources.digest,
+  );
+  const hash = /^0x[0-9a-f]{64}$/;
+  assert.match(report.fork.blockHash, hash);
+  assert.equal(report.batches.length, 1);
+  const batch: MixedBatch = report.batches[0];
+  assert.equal(batch.tier, 4);
+  assert.match(batch.digest, hash);
+  assert.equal(batch.actions.length, 4);
+  const nullifiers = batch.actions.flatMap((a) => a.nullifiers);
+  assert.equal(nullifiers.length, 8);
+  assert.equal(new Set(nullifiers).size, 8);
+  for (const nf of nullifiers) assert.match(nf, hash);
+  const check = batch.expiryCheck;
+  assert.ok(check);
+  const { reverted, atExpiry, afterExpiry, certification, slots } = check;
+  assert.match(check.calldataHash, hash);
+  assert.equal(reverted.status, 0);
+  assert.equal(reverted.reason, "InvalidProof");
+  assert.ok(reverted.gas > 0);
+  assert.deepEqual(reverted.before, reverted.after);
+  assert.equal(certification.length, 3);
+  assert.equal(new Set(certification.map((tx) => tx.hash)).size, 3);
+  for (const tx of certification) {
+    assert.ok(tx.gas > 0 && tx.gas <= 16_777_216);
+    assert.match(tx.hash, hash);
+    assert.match(tx.calldataHash, hash);
+    assert.match(tx.blockHash, hash);
+  }
+  assert.equal(certification.at(-1)?.blockHash, check.certifiedBlockHash);
+  assert.equal(atExpiry.block, certification[2].block + 1);
+  assert.equal(atExpiry.block, afterExpiry.block);
+  assert.notEqual(atExpiry.blockHash, afterExpiry.blockHash);
+  assert.deepEqual(atExpiry.before, reverted.after);
+  assert.deepEqual(atExpiry.before, afterExpiry.before);
+  assert.equal(slots.length, 4);
+  assert.equal(new Set(slots.map((s) => s.recipient)).size, 4);
+  const earliest = Math.min(...slots.map((s) => s.expiry));
+  assert.equal(slots.filter((s) => s.expiry === earliest).length, 1);
+  assert.equal(atExpiry.timestamp, earliest);
+  assert.equal(afterExpiry.timestamp, earliest + 1);
+  for (const receipt of [atExpiry, afterExpiry]) {
+    const { before, after, timestamp } = receipt;
+    const skipped = slots.findIndex((slot) => slot.expiry < timestamp);
+    assert.equal(receipt.skippedIndex, skipped < 0 ? null : skipped);
+    assert.equal(receipt.skipped, skipped < 0 ? 0 : 1);
+    assert.equal(receipt.settled, 4 - receipt.skipped);
+    assert.ok(receipt.gas > 0 && receipt.gas <= 16_777_216);
+    assert.equal(before.withdrawals.length, 4);
+    assert.equal(after.withdrawals.length, 4);
+    const fees = new Map<string, bigint>();
+    for (const [index, slot] of slots.entries()) {
+      const action = batch.actions.find((a) => a.recipient === slot.recipient);
+      assert.ok(action && BigInt(action.fee) > 0n && BigInt(action.shares) > 0n);
+      const pre = before.withdrawals[index];
+      const post = after.withdrawals[index];
+      assert.equal(pre.recipient, slot.recipient);
+      assert.equal(post.recipient, slot.recipient);
+      assert.equal(pre.positionId, post.positionId);
+      assert.deepEqual(pre.spent, [false, false]);
+      const paid = index !== skipped;
+      assert.deepEqual(post.spent, [paid, paid]);
+      assert.equal(
+        BigInt(pre.totalShares) - BigInt(post.totalShares),
+        paid ? BigInt(action.shares) : 0n,
+      );
+      if (paid) assert.ok(BigInt(post.balance) > BigInt(pre.balance));
+      else assert.deepEqual(post, pre);
+      fees.set(
+        slot.token,
+        (fees.get(slot.token) ?? 0n) + (paid ? BigInt(action.fee) : 0n),
+      );
+    }
+    assert.equal(fees.size, 3);
+    for (const [token, due] of fees) {
+      assert.equal(
+        BigInt(after.executorBalances[token]) -
+          BigInt(before.executorBalances[token]),
+        due,
+      );
+    }
+  }
+});

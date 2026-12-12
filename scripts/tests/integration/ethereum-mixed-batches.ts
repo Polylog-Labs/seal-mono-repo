@@ -37,6 +37,7 @@ import {
   measuredGasSourceFiles,
 } from "../../lib/measured-gas-sources.ts";
 import { devKey, startForkEnvironment } from "../../lib/position-fork.ts";
+import { checkBatchExpiry } from "./batch-expiry.ts";
 
 const settlement = new Interface(batchAbi);
 type Fork = Awaited<ReturnType<typeof startForkEnvironment>>;
@@ -72,6 +73,7 @@ export interface MixedBatch {
   digest: string;
   gas: number;
   quotedGas: number;
+  expiryCheck?: Awaited<ReturnType<typeof checkBatchExpiry>>;
   transactions: SettlementReceipt[];
   actions: {
     symbol: string;
@@ -231,13 +233,16 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
     // Stabilize only the local base fee so the initial tier still covers the batch after queuing.
     await rpc.send("anvil_setNextBlockBaseFeePerGas", ["0x1"]);
     await rpc.send("evm_mine", []);
+    const beforeQueue = expiry ? await rpc.send("evm_snapshot", []) : undefined;
     const slots: Queued[] = [];
     for (const { wallet, position, deposit } of holders) {
       const recipient = Wallet.createRandom().address;
+      // Give just one holder the one-hour deadline for the expiry rehearsal.
+      const window = expiry && slots.length > 0 ? 14_400 : DEFAULT_BATCH_WINDOW;
       const quote = batchQuote(
         await client.batchQuotes("withdraw", position.id),
         tier,
-        DEFAULT_BATCH_WINDOW,
+        window,
       );
       assert.ok(quote && !quote.newRoot && quote.tier === tier);
       const shares = deposit.shares / 2n;
@@ -247,7 +252,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
         shares,
         recipient,
         1n,
-        client.relay(quote),
+        client.relay(quote, { timeoutSeconds: window }),
       );
       assert.equal(sent.proof.method, "batch");
       assert.equal(sent.batch?.quoteId, quote.id);
@@ -374,8 +379,58 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
       gas + Number(root.gasUsed) <= quotedGas,
       "The quoted gas must cover the batch and root commit",
     );
+    let expiryCheck;
+    if (expiry) {
+      const tx = await rpc.getTransaction(hash);
+      assert.ok(tx && tx.to === getAddress(batchSettlement));
+      const call = settlement.parseTransaction({ data: tx.data });
+      assert.ok(call && call.name === "settle");
+      assert.equal(call.args.proof, "0x");
+      const ordered = Array.from(
+        call.args.slots as readonly { recipient: string; expiry: bigint }[],
+        (row) => {
+          const slot = slots.find((s) => s.recipient === row.recipient);
+          assert.ok(slot);
+          assert.equal(row.expiry, BigInt(slot.quote.deadline));
+          return {
+            token: slot.position.token,
+            positionId: String(slot.position.id),
+            recipient: slot.recipient,
+            nullifiers: slot.nullifiers,
+            shares: slot.shares,
+            fee: BigInt(slot.quote.fee),
+            expiry: row.expiry,
+          };
+        },
+      );
+      assert.equal(new Set(ordered.map((s) => s.recipient)).size, tier);
+      const proofs = await Promise.all(
+        transactions.slice(0, -1).map(async ({ hash }) => {
+          const signed = await rpc.getTransaction(hash);
+          assert.ok(signed && signed.to === tx.to);
+          return signed.data;
+        }),
+      );
+      // This is the last operation on this disposable fork. Stop the single
+      // signer before returning to the deposited, unspent state.
+      await service.stop();
+      expiryCheck = await checkBatchExpiry({
+        beforeQueue,
+        proofs,
+        rpcUrl: env.stack.rpcUrl,
+        pool,
+        executor,
+        settlement: tx,
+        digest: batch.args.digest,
+        slots: ordered,
+      });
+      console.log(
+        "Expiry boundary passed, four payouts at expiry, three one second later",
+      );
+    }
     batches.push({
       tier,
+      expiryCheck,
       rootCommit: { hash: root.hash, gas: Number(root.gasUsed) },
       digest: batch.args.digest,
       gas,
@@ -414,11 +469,19 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
 }
 
 const {
-  values: { tier, block },
+  values: { tier, block, expiry },
 } = parseArgs({
-  options: { tier: { type: "string" }, block: { type: "string" } },
+  options: {
+    tier: { type: "string" },
+    block: { type: "string" },
+    expiry: { type: "boolean", default: false },
+  },
 });
-const tiers = tier === undefined ? BATCH_TIERS : [Number(tier)];
+assert.ok(
+  !expiry || tier === undefined || tier === "4",
+  "Use --expiry with tier 4",
+);
+const tiers = expiry ? [4] : tier === undefined ? BATCH_TIERS : [Number(tier)];
 assert.ok(tiers.every(isBatchTier), "Use --tier 4, 8 or 16");
 const upstream = process.env.ETHEREUM_MAINNET_RPC;
 assert.ok(upstream, "Set ETHEREUM_MAINNET_RPC to an Ethereum archive RPC.");
@@ -441,7 +504,11 @@ try {
   });
   try {
     assert.equal(env.stack.forkHash, fork.hash);
-    await measure(env, tiers, resolve(directory, "receipts.json"));
+    await measure(
+      env,
+      tiers,
+      resolve(directory, expiry ? "expiry-receipts.json" : "receipts.json"),
+    );
   } finally {
     await env.stop();
   }
