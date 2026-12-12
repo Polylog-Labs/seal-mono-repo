@@ -203,14 +203,27 @@ impl FeeGrid {
         Ok(price)
     }
 
-    /// The newest snapshot, or one read now when it is older than `SNAPSHOT_SECONDS`.
+    /// Public book and deposit pricing share the grid's read. Never use this
+    /// in the executor, which obtains its own head and checks canonicality.
+    pub(crate) async fn admission_head(&self, config: &Config, rpc: &Rpc) -> Result<Head> {
+        let snapshot = self.snapshot(config, rpc).await?;
+        ensure!(rpc.still_current(&snapshot.head), "Stale admission head");
+        Ok(snapshot.head.clone())
+    }
+
+    /// The newest snapshot, or one read now when a new block arrived or it expired.
     async fn snapshot(&self, config: &Config, rpc: &Rpc) -> Result<Arc<Snapshot>> {
         let fresh = || {
             self.snapshot
                 .lock()
                 .expect("fee grid")
                 .clone()
-                .filter(|snapshot| snapshot.read.elapsed().as_secs() < SNAPSHOT_SECONDS)
+                .filter(|snapshot| {
+                    snapshot.read.elapsed().as_secs() < SNAPSHOT_SECONDS
+                        && now().saturating_sub(snapshot.head.timestamp)
+                            <= config.max_block_age_seconds
+                        && rpc.still_current(&snapshot.head)
+                })
         };
         if let Some(snapshot) = fresh() {
             return Ok(snapshot);
@@ -354,6 +367,39 @@ mod tests {
 
     /// Once a price is made from a snapshot, a request for it reads nothing from the chain: it
     /// only issues its own quote of it.
+    #[tokio::test]
+    async fn admission_shares_a_head_until_a_block_announcement_or_replacement() {
+        let c = config();
+        let (rpc, chain, server) = support::mock_for(&c).await;
+        let grid = FeeGrid::default();
+        let public = rpc.background();
+        chain.latency_ms.store(1, Ordering::SeqCst);
+        let first = grid.admission_head(&c, &public).await.unwrap();
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        for _ in 0..20 {
+            assert_eq!(
+                grid.admission_head(&c, &public).await.unwrap().hash,
+                first.hash
+            );
+        }
+        assert_eq!(chain.measured_calls.swap(0, Ordering::SeqCst), 0);
+        chain.block_number.store(first.number + 1, Ordering::SeqCst);
+        rpc.saw_block(first.number + 1);
+        let updated = grid.admission_head(&c, &public).await.unwrap();
+        assert_eq!(updated.number, first.number + 1);
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        chain.reorg.store(true, Ordering::SeqCst);
+        // A foreground check must see the replacement without waiting for the grid.
+        let foreground = rpc.head(&c).await.unwrap();
+        assert_eq!(foreground.number, updated.number);
+        assert_ne!(foreground.hash, updated.hash);
+        assert_eq!(
+            grid.admission_head(&c, &public).await.unwrap().hash,
+            foreground.hash
+        );
+        server.abort();
+    }
+
     #[tokio::test]
     async fn a_price_asked_again_costs_no_call() {
         let c = config();

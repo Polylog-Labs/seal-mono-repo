@@ -1,7 +1,7 @@
 use super::super::{
     config::{Config, Feed, uint},
     crypto,
-    domain::quote,
+    domain::{auction::validateCall, quote},
 };
 use super::{metrics::METRICS, reference_gas};
 use alloy::{
@@ -119,6 +119,30 @@ pub struct Valuation {
     pub updated: u64,
 }
 
+// A busy block normally has far fewer unique requests than this. Once full,
+// existing keys continue to share answers and new keys run without retention.
+const MAX_BLOCK_CHECKS: usize = 512;
+type Validation = std::result::Result<B256, &'static str>;
+type ValidationCell = Arc<tokio::sync::OnceCell<Validation>>;
+type SimulationKey = (Address, Address, u64, B256);
+
+#[derive(Default)]
+struct AtBlock<K, V> {
+    number: u64,
+    hash: String,
+    entries: BTreeMap<K, V>,
+}
+impl<K: Ord, V> AtBlock<K, V> {
+    fn at(&mut self, head: &Head) -> &mut BTreeMap<K, V> {
+        if self.number != head.number || self.hash != head.hash {
+            self.number = head.number;
+            self.entries.clear();
+            self.hash.clone_from(&head.hash);
+        }
+        &mut self.entries
+    }
+}
+
 struct Shared {
     client: reqwest::Client,
     url: String,
@@ -137,7 +161,10 @@ struct Shared {
     /// The newest block number seen, by a head read or the block watch.
     blocks: watch::Sender<u64>,
     /// The newest head read's block number and timestamp.
-    last_head: Mutex<Option<(u64, u64)>>,
+    last_head: Mutex<Option<(u64, u64, String)>>,
+    /// Store only validation IDs, known revert names and input digests. Do not retain proofs.
+    validations: Mutex<AtBlock<(Address, B256), ValidationCell>>,
+    failed_simulations: Mutex<AtBlock<SimulationKey, &'static str>>,
     /// The `eth_getLogs` span this endpoint accepts, learned from its refusals.
     log_span: Mutex<LogSpan>,
     /// Ethereum mainnet's gas price, which Sepolia test-subsidy fees are quoted at
@@ -480,6 +507,11 @@ impl Display for SimulationRevert {
     }
 }
 impl Error for SimulationRevert {}
+
+fn known_revert(error: &anyhow::Error) -> Option<&'static str> {
+    let reason = error.downcast_ref::<SimulationRevert>()?.0;
+    (reason != "ContractReverted").then_some(reason)
+}
 /// The known contract error a revert names (`errors::name`), else `ContractReverted`. Arbitrary
 /// revert bytes and provider text are never exposed.
 fn revert_reason(error: &Value) -> &'static str {
@@ -617,6 +649,8 @@ impl Rpc {
                 feed_rounds: Mutex::new(BTreeMap::new()),
                 blocks: watch::channel(0).0,
                 last_head: Mutex::new(None),
+                validations: Mutex::default(),
+                failed_simulations: Mutex::default(),
                 log_span: Mutex::new(LogSpan::default()),
                 mainnet,
             }),
@@ -648,7 +682,24 @@ impl Rpc {
     }
     /// The newest head read: its block number and timestamp.
     pub fn last_head(&self) -> Option<(u64, u64)> {
-        *self.shared.last_head.lock().expect("head mutex")
+        self.shared
+            .last_head
+            .lock()
+            .expect("head mutex")
+            .as_ref()
+            .map(|(height, timestamp, _)| (*height, *timestamp))
+    }
+    /// A block announcement or an observed replacement at the same height
+    /// invalidates a public snapshot, even before the background refresh.
+    pub(crate) fn still_current(&self, head: &Head) -> bool {
+        *self.shared.blocks.borrow() <= head.number
+            && self
+                .shared
+                .last_head
+                .lock()
+                .expect("head mutex")
+                .as_ref()
+                .is_some_and(|(height, _, hash)| *height == head.number && *hash == head.hash)
     }
     pub(crate) fn saw_block(&self, number: u64) {
         self.shared.blocks.send_if_modified(|newest| {
@@ -921,6 +972,39 @@ impl Rpc {
                 .ok_or_else(|| anyhow::anyhow!("Invalid call result"))?,
         )?)?)
     }
+    /// Share one hash-pinned validation across local and peer publications.
+    /// The complete ABI input binds both nullifiers, terms and proof. A failure
+    /// on one input must not suppress another proof that mentions the same note.
+    pub(crate) async fn validate_intent(
+        &self,
+        adapter: Address,
+        call: validateCall,
+        head: &Head,
+    ) -> Result<B256> {
+        let key = (adapter, keccak256(call.abi_encode()));
+        let slot = {
+            let mut cache = self.shared.validations.lock().expect("intent validations");
+            let entries = cache.at(head);
+            if entries.len() < MAX_BLOCK_CHECKS {
+                entries.entry(key).or_default().clone()
+            } else {
+                entries.get(&key).cloned().unwrap_or_default()
+            }
+        };
+        let outcome = slot
+            .get_or_try_init(|| async {
+                match self.call(adapter, call, head).await {
+                    Ok(validated) => Ok(Ok(validated.id)),
+                    Err(error) => match known_revert(&error) {
+                        Some(name) => Ok(Err(name)),
+                        None => Err(error),
+                    },
+                }
+            })
+            .await?;
+        (*outcome).map_err(|reason| SimulationRevert(reason).into())
+    }
+
     pub async fn head(&self, config: &Config) -> Result<Head> {
         // The chain and the pool's registered positions cannot change under a deployment: a
         // confirmation holds for a while, so a head read is two calls, not one per position.
@@ -1039,9 +1123,11 @@ impl Rpc {
             );
         }
         if let Ok(mut last) = self.shared.last_head.lock()
-            && last.is_none_or(|(number, _)| number <= head.number)
+            && last
+                .as_ref()
+                .is_none_or(|(number, _, _)| *number <= head.number)
         {
-            *last = Some((head.number, head.timestamp));
+            *last = Some((head.number, head.timestamp, head.hash.clone()));
         }
         Ok(head)
     }
@@ -1203,6 +1289,20 @@ impl Rpc {
             .ok_or_else(|| anyhow::anyhow!("Missing gas cap"))?;
         let tx = json!({"from": config.executor, "to": to, "data":data, "value":"0x0", "gas":format!("0x{gas:x}")});
         self.canonical(head).await?;
+        // A prior hash-pinned eth_call revert is sufficient to refuse this
+        // exact request. Estimates and access lists use a block number, so
+        // their failures never populate the cache. Always simulate success anew.
+        let key = (config.executor, to, gas, keccak256(data));
+        if let Some(&name) = self
+            .shared
+            .failed_simulations
+            .lock()
+            .expect("failed simulations")
+            .at(head)
+            .get(&key)
+        {
+            return Err(SimulationRevert(name).into());
+        }
         // The three reads are independent, so they run at once. The call binds the block by hash;
         // estimates and access lists take a number, and the canonical checks bind them.
         let (called, estimated, listed) = tokio::join!(
@@ -1210,7 +1310,20 @@ impl Rpc {
             self.request("eth_estimateGas", json!([tx, head.tag()])),
             self.request("eth_createAccessList", json!([tx, head.tag()])),
         );
-        called?;
+        if let Err(error) = called {
+            if let Some(name) = known_revert(&error) {
+                let mut cache = self
+                    .shared
+                    .failed_simulations
+                    .lock()
+                    .expect("failed simulations");
+                let entries = cache.at(head);
+                if entries.len() < MAX_BLOCK_CHECKS {
+                    entries.insert(key, name);
+                }
+            }
+            return Err(error);
+        }
         let estimate = number(&estimated?)?;
         // The gas the call uses, as a receipt and the measured gas count it. A node without
         // `eth_createAccessList` leaves the estimate, which only makes the fee check stricter.
@@ -1393,6 +1506,7 @@ mod tests {
     enum Reply {
         Result(Value),
         Error(i64, &'static str),
+        Revert(&'static str),
         Status(u16),
         Stall,
     }
@@ -1409,6 +1523,9 @@ mod tests {
                 Reply::Result(result) => {
                     Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
                 }
+                Reply::Revert(data) => Json(json!({"jsonrpc":"2.0","id":id,
+                    "error":{"code":3,"data":data,"message":"execution reverted"}}))
+                .into_response(),
                 Reply::Error(code, message) => {
                     Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
                         .into_response()
@@ -1476,6 +1593,129 @@ mod tests {
             -32005,
             "query returned more than 10000 results"
         ));
+    }
+
+    #[tokio::test]
+    async fn validation_shares_a_real_intent_but_never_another_call_or_block() {
+        let real = crate::domain::auction::tests::real();
+        let checked = real
+            .wire
+            .check(real.chain_id, real.pool, real.adapter, real.now)
+            .unwrap()
+            .verified()
+            .unwrap();
+        let call = validateCall {
+            intent: checked.intent,
+        };
+        let id = checked.id;
+        let script = Arc::new(Script::default());
+        let valid = || Reply::Result(json!(format!("{id:#x}{}", "00".repeat(64))));
+        script.replies.lock().unwrap().extend([
+            Reply::Revert("0x09bde339"),
+            valid(),
+            valid(),
+            // The replacement block initially has an unavailable backend,
+            // an unclassified revert and a malformed reply. All must retry.
+            Reply::Error(-32602, "invalid argument"),
+            Reply::Error(3, "execution reverted"),
+            Reply::Result(json!("0x")),
+            valid(),
+        ]);
+        let (url, server) = serve(script.clone()).await;
+        let rpc = client(url, RPC_DEADLINE).background();
+        let h = head();
+        let mut jobs = tokio::task::JoinSet::new();
+        for _ in 0..12 {
+            let (rpc, call, h) = (rpc.clone(), call.clone(), h.clone());
+            let adapter = real.adapter;
+            jobs.spawn(async move {
+                let err = rpc.validate_intent(adapter, call, &h).await.unwrap_err();
+                assert_eq!(known_revert(&err), Some("InvalidProof"));
+            });
+        }
+        while let Some(job) = jobs.join_next().await {
+            job.unwrap();
+        }
+        assert_eq!(script.seen.lock().unwrap().len(), 1);
+        // Change the bytes while keeping the same public values and nullifiers.
+        let mut different = call.clone();
+        different.intent.proof = Bytes::from_static(&[1, 2, 3]);
+        assert_eq!(
+            rpc.validate_intent(real.adapter, different, &h)
+                .await
+                .unwrap(),
+            id
+        );
+        assert_eq!(
+            rpc.validate_intent(Address::repeat_byte(0x37), call.clone(), &h)
+                .await
+                .unwrap(),
+            id
+        );
+        assert_eq!(script.seen.lock().unwrap().len(), 3);
+        let replacement = Head {
+            hash: format!("0x{}", "cd".repeat(32)),
+            ..h
+        };
+        for _ in 0..3 {
+            assert!(
+                rpc.validate_intent(real.adapter, call.clone(), &replacement)
+                    .await
+                    .is_err()
+            );
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                rpc.validate_intent(real.adapter, call.clone(), &replacement)
+                    .await
+                    .unwrap(),
+                id
+            );
+        }
+        let seen = script.seen.lock().unwrap();
+        assert_eq!(seen.len(), 7);
+        assert!(seen[3..].iter().all(|r| r["params"][1] == replacement.at()));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn simulation_keeps_only_a_named_revert_and_still_checks_canonicality() {
+        use crate::tests::support;
+        let c = support::config();
+        let (rpc, state, server) = support::mock_for(&c).await;
+        let h = rpc.head(&c).await.unwrap();
+        let data = Bytes::from_static(&[2]);
+        state.latency_ms.store(1, Ordering::SeqCst);
+        state.revert.store(true, Ordering::SeqCst);
+        let calls = || state.measured_calls.swap(0, Ordering::SeqCst);
+        let first = rpc.simulate(&c, c.pool, &data, &h, 1).await.unwrap_err();
+        assert_eq!(known_revert(&first), Some("InvalidProof"));
+        assert_eq!(calls(), 4);
+        let again = rpc.simulate(&c, c.pool, &data, &h, 1).await.unwrap_err();
+        assert_eq!(known_revert(&again), Some("InvalidProof"));
+        assert_eq!(calls(), 1, "only the canonical hash read remains");
+        state.revert.store(false, Ordering::SeqCst);
+        for _ in 0..2 {
+            rpc.simulate(&c, c.pool, &data, &h, 2).await.unwrap();
+            assert_eq!(
+                calls(),
+                5,
+                "a different gas cap and successful simulations must read again"
+            );
+        }
+        rpc.simulate(&c, c.pool, &Bytes::from_static(&[3]), &h, 1)
+            .await
+            .unwrap();
+        assert_eq!(calls(), 5);
+        state.reorg.store(true, Ordering::SeqCst);
+        let replaced = rpc.simulate(&c, c.pool, &data, &h, 1).await.unwrap_err();
+        assert!(replaced.to_string().contains("Validation block changed"));
+        assert_eq!(calls(), 1);
+        let new = rpc.head(&c).await.unwrap();
+        assert_eq!(new.number, h.number);
+        assert_ne!(new.hash, h.hash);
+        rpc.simulate(&c, c.pool, &data, &new, 1).await.unwrap();
+        server.abort();
     }
 
     #[tokio::test]
