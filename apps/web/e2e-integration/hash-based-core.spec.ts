@@ -53,6 +53,7 @@ const POOL = new Contract(
     "function nullifierSpent(bytes32) view returns (bool)",
     "event Transact(bytes32 indexed nf0,bytes32 indexed nf1,bytes32 cm0,bytes32 cm1,bytes32 cm2,uint256 firstIndex,bytes32 memoHash,bytes32 hint)",
     "function commitRoot() returns (bytes32)",
+    "event Payout(uint256 indexed positionId,uint256 shares,uint256 assets,address recipient,address relayer,uint256 fee)",
   ],
   rpc,
 );
@@ -343,6 +344,71 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     expect(restoredProblems, "Restored account's browser").toEqual([]);
   } finally {
     for (const context of contexts) await context.close();
+  }
+});
+
+test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
+  browser,
+}) => {
+  const alice = await person(browser, { USDC: "1000" });
+  try {
+    const position = positionOf("USDC", "aave");
+    const usdc = new Contract(
+      position.token,
+      [
+        "function balanceOf(address) view returns(uint256)",
+        "event Transfer(address indexed from,address indexed to,uint256 value)",
+      ],
+      rpc,
+    );
+    await walletDeposit(alice.page, "USDC", "500", "aave");
+    await refreshUntil(alice.page, "USDC");
+    const before = BigInt(await usdc.balanceOf(alice.wallet.address));
+    const block = await rpc.getBlockNumber();
+    await alice.page
+      .getByRole("button", { name: "Withdraw USDC", exact: true })
+      .click();
+    const withdraw = dock(alice.page).getByRole("dialog", { name: "Withdraw" });
+    await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("100");
+    await withdraw.getByRole("button", { name: /^To / }).click();
+    await withdraw.getByRole("option", { name: /Test wallet/ }).click();
+    await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
+    await confirmAndFinish(
+      alice.page,
+      "Review withdrawal",
+      "Confirm withdrawal",
+      "Withdrawal complete",
+    );
+    const payouts = await POOL.queryFilter(
+      POOL.filters.Payout(position.id),
+      block,
+    );
+    const payout = payouts.find(
+      (event) =>
+        POOL.interface.parseLog(event)?.args.recipient === alice.wallet.address,
+    );
+    expect(payout).toBeDefined();
+    const { assets, fee, relayer } = POOL.interface.parseLog(payout!)!.args;
+    expect(fee).toBeGreaterThan(0n);
+    expect(assets).toBeGreaterThan(fee);
+    expect(BigInt(await usdc.balanceOf(alice.wallet.address)) - before).toBe(
+      assets - fee,
+    );
+    const receipt = await payout!.getTransactionReceipt();
+    expect(receipt.status).toBe(1);
+    expect(receipt.from.toLowerCase()).toBe(environment.executor.toLowerCase());
+    const payments = await usdc.queryFilter(
+      usdc.filters.Transfer(seal.pool, relayer),
+      receipt.blockNumber,
+      receipt.blockNumber,
+    );
+    expect(
+      payments
+        .filter((event) => event.transactionHash === receipt.hash)
+        .map((event) => usdc.interface.parseLog(event)!.args.value),
+    ).toEqual([fee]);
+  } finally {
+    await alice.context.close();
   }
 });
 

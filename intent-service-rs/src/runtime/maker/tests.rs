@@ -10,6 +10,30 @@ const SELL: u64 = 0xc1;
 const BUY: u64 = 0xc2;
 const START: u64 = 1_800_000_000;
 
+#[test]
+fn enabled_maker_defaults_fit_the_wallet_limit_for_a_real_two_proof_settlement() {
+    let gas: GasPricing = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+    // The local two-proof receipt at Ethereum fork block 26,610,259 used 10,035,827 gas.
+    let price = U256::from(1_000_000_124u64);
+    let market = GasMarket {
+        price_wei: Some(price),
+        eth_usd: U256::from(1_500),
+        token_usd: U256::from(1_500),
+        token_decimals: 18,
+    };
+    let fee = gas_cost(&gas, &market, U256::from(gas.settle_gas)).unwrap();
+    let measured = U256::from(10_035_827u64) * price;
+    let budgets: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../config/gas-estimates.json")).unwrap();
+    let transfer = U256::from(budgets["gas"]["transfer"].as_u64().unwrap());
+    let ceiling = transfer * U256::from(2) * price * U256::from(13) / U256::from(10);
+    assert!(fee >= measured, "a standard quote must cover the receipt");
+    assert!(
+        fee <= ceiling,
+        "default network fee {fee} exceeds {ceiling}"
+    );
+}
+
 /// A wallet of six notes of 1,000 shares of the position the maker pays.
 struct FakeWallet {
     /// Each quote's terms, as the test hands them over: the leg binds them.

@@ -298,6 +298,7 @@ export type DarkPoolMiss =
   | "large"
   /** Makers were asked; none answered before the timeout. */
   | "unanswered"
+  | "networkFee"
   | "unreachable"
   | "fee"
   | "price"
@@ -452,6 +453,10 @@ export function darkPoolText(why: DarkPoolMiss): string {
       return en(
         "Insufficient maker liquidity for this size. Try a smaller amount, or use Swap.",
       );
+    case "networkFee":
+      return en(
+        "The quoted network fee didn’t pass the wallet’s checks. Ask again, or use Swap.",
+      );
     case "unreachable":
       return en("Makers couldn’t be reached. Ask again, or use Swap.");
     case "fee":
@@ -474,6 +479,7 @@ export function darkPoolText(why: DarkPoolMiss): string {
 /** Misses that asking again may change. */
 export const ASK_AGAIN: ReadonlySet<DarkPoolMiss> = new Set([
   "unanswered",
+  "networkFee",
   "unreachable",
   "fee",
   "price",

@@ -67,10 +67,7 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
       transactionsSince(
         fromBlock,
         (tx) =>
-          tx.to?.toLowerCase() ===
-          (
-            config.sealPool.rfqAdapter!
-          ).toLowerCase(),
+          tx.to?.toLowerCase() === config.sealPool.rfqAdapter!.toLowerCase(),
       ),
     (txs) => txs.length > 0,
     300,
@@ -169,4 +166,45 @@ test("private quote: WBTC settles into wstETH through the funded maker", async (
     /[1-9][\d.]* wstETH/,
   );
   expect(problems).toEqual([]);
+});
+
+test("private quote: a refused network fee is distinguished from insufficient liquidity", async ({
+  page,
+  context,
+}) => {
+  test.skip(
+    !environment.maker || config.fork?.chainId !== 1,
+    "This exercises Ethereum fee review on the local fork.",
+  );
+  await openFundedAccount(page, context, {
+    tokens: { USDC: "6000" },
+    eth: "1",
+  });
+  await walletDeposit(page, "USDC", "5000");
+  // Preserve the real maker's offer, apart from its disclosed network charge.
+  // The quote must be discarded before the wallet offers to prove a leg.
+  let quoted = false;
+  await page.route("**/relay/rfq/quote", async (route) => {
+    const response = await route.fetch();
+    // The SDK must solve the relayer's admission challenge before the maker
+    // returns a quote. Only modify the successful reply to the stamped request.
+    if (response.status() === 428) return route.fulfill({ response });
+    expect(response.status()).toBe(200);
+    const quote = await response.json();
+    expect(quote.costs.networkShares).toMatch(/^\d+$/);
+    quote.costs.networkShares = quote.buyShares;
+    quoted = true;
+    await route.fulfill({ response, json: quote });
+  });
+  const swap = await openSwap(page, "Private quotes", "USDC", "WETH");
+  await swap.getByRole("textbox", { name: "Swap amount" }).fill("5000");
+  await swap.getByRole("button", { name: "Get best quote" }).click();
+  await expect(swap.getByRole("alert")).toContainText(
+    "The quoted network fee didn’t pass the wallet’s checks.",
+    { timeout: 120_000 },
+  );
+  expect(quoted).toBe(true);
+  await expect(swap.getByRole("button", { name: "Accept quote" })).toHaveCount(
+    0,
+  );
 });
