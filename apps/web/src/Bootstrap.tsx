@@ -1,6 +1,7 @@
 import {
   Component,
   lazy,
+  startTransition,
   Suspense,
   useEffect,
   useCallback,
@@ -177,6 +178,9 @@ export function Bootstrap() {
     const timeout = setTimeout(() => controller.abort(), 12000);
     let active = true;
     setError("");
+    // Keep the first LoadingApp mounted while the selected app's import
+    // suspends. A fresh Suspense fallback would restart its 300 ms delay.
+    const openApp = (next: Config) => startTransition(() => setConfig(next));
     const sandboxCatalog = loadSandboxCatalog(controller.signal);
     void Promise.all([
       // Catalog metadata is local. Discover only the real deployment the user
@@ -208,7 +212,7 @@ export function Bootstrap() {
             accountCatalog.current = accounts;
             setCatalog(accounts);
             setSandbox(false);
-            setConfig(withCustomRpc(ready));
+            openApp(withCustomRpc(ready));
             // Opened while the relayer was down or restarting: keep asking for its key, so its
             // sponsored deposits and relayed actions turn on once it answers.
             if (!selected.preview && !ready.relayerSubmissionKey) {
@@ -216,7 +220,7 @@ export function Bootstrap() {
               void keepDiscovering(
                 withCustomRelayer(selected),
                 () => active && epoch === transition.current,
-                (next) => setConfig(withCustomRpc(next)),
+                (next) => openApp(withCustomRpc(next)),
               );
             }
             if (!selected.preview) {
@@ -259,7 +263,7 @@ export function Bootstrap() {
             );
           }
           setSandbox(true);
-          setConfig(selectDeployment(demos));
+          openApp(selectDeployment(demos));
         }
       })
       .catch((failure: unknown) => {
