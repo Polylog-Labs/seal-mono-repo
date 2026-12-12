@@ -5,6 +5,7 @@
  * build-std), so the app ships these committed files.
  *
  *   --write   rebuild both builds (scripts/hash-based/wasm.sh) and pin them (`just build-stark-prover`)
+ *   --compare rebuild and compare the served files without changing the release
  *   --check   check the pinned files against the manifest, and the manifest against the sources
  *
  * `installStarkProver` copies the pinned files into the app's public/prover/ (the web build's
@@ -30,7 +31,13 @@ const SERVED =
  * What the WASM is compiled from: the crates it links (seal-agg for batch slots), the patches of
  * the vendored Plonky3 crates it links, the toolchain and the build script.
  */
-const SOURCE_CRATES = ["seal-air", "seal-core", "seal-client", "seal-agg", "seal-wasm"];
+const SOURCE_CRATES = [
+  "seal-air",
+  "seal-core",
+  "seal-client",
+  "seal-agg",
+  "seal-wasm",
+];
 const SOURCE_FILES = [
   "crates/Cargo.toml",
   "crates/Cargo.lock",
@@ -139,7 +146,12 @@ function version(command: string, args: string[]) {
     .trim();
 }
 
-async function write() {
+async function build(compare: boolean) {
+  const expected = compare ? await checkedStarkProver() : null;
+  if (expected) {
+    assert.equal(version("rustc", ["--version"]), expected.toolchain);
+    assert.equal(version("wasm-pack", ["--version"]), expected.wasmPack);
+  }
   const home = homedir();
   const remap = [
     [root.replace(/\/$/, ""), "/seal"],
@@ -152,7 +164,7 @@ async function write() {
     env: { ...process.env, SEAL_WASM_RUSTFLAGS: remap.join(" ") },
   });
   const pinned: Record<string, StarkProverFile> = {};
-  await rm(starkProverRelease, { recursive: true, force: true });
+  if (!compare) await rm(starkProverRelease, { recursive: true, force: true });
   for (const build of BUILDS)
     for (const file of await files(join(built, build))) {
       if (!SERVED.test(file)) continue;
@@ -163,10 +175,21 @@ async function write() {
         `${build}/${file} embeds the builder's home directory`,
       );
       const path = `${build}/${file}`;
+      pinned[path] = { bytes: bytes.length, sha256: sha(bytes) };
+      if (compare) continue;
       await mkdir(dirname(join(starkProverRelease, path)), { recursive: true });
       await writeFile(join(starkProverRelease, path), bytes);
-      pinned[path] = { bytes: bytes.length, sha256: sha(bytes) };
     }
+  if (expected) {
+    assert.deepEqual(
+      pinned,
+      expected.files,
+      "Rebuilt browser prover differs from release",
+    );
+    await checkedStarkProver();
+    console.log("Rebuilt browser prover matches all pinned files");
+    return;
+  }
   const rustc = version("rustc", ["-vV"]);
   const manifest: StarkProverManifest = {
     format: FORMAT,
@@ -195,10 +218,10 @@ if (
 ) {
   const [mode, ...extra] = process.argv.slice(2);
   assert.ok(
-    ["--write", "--check"].includes(mode) && !extra.length,
-    "Use --write or --check for the STARK prover",
+    ["--write", "--check", "--compare"].includes(mode) && !extra.length,
+    "Use --write, --compare or --check for the STARK prover",
   );
-  if (mode === "--write") await write();
+  if (mode !== "--check") await build(mode === "--compare");
   else {
     const manifest = await checkedStarkProver();
     console.log(
