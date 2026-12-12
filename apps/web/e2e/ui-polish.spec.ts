@@ -586,7 +586,9 @@ test("only a completed pull refreshes the phone Overview", async ({ page }) => {
   const card = page.locator(".overview-top > .balance-card");
   await expect(card).toBeVisible();
   await expect(card.locator(".balance-sync")).toHaveCount(0);
-  const height = async () => (await card.boundingBox())!.height;
+  // Pull translates the whole page. Measure the card before that transform.
+  const height = () =>
+    card.evaluate((element) => getComputedStyle(element).height);
   const settled = await height();
   const pull = (end: "touchend" | "touchcancel") =>
     card.evaluate((target, type) => {
