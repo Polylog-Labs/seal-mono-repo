@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures/test";
+import { expect, test, type Page } from "./fixtures/test";
 import { id, toBeHex } from "ethers";
 import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json" with { type: "json" };
 import mock from "../test-support/fork-deployment.ts";
@@ -115,9 +115,7 @@ test("a new relayer count wakes an idle account without polling its RPC for logs
   expect(reads).toBe(0);
 });
 
-test("while an account syncs, a pulsing dot under the balance says so, and a steady one once it has", async ({
-  page,
-}) => {
+async function installFundedAccount(page: Page) {
   const usdc = mock.walletDeployment.positions.find(
     (p) => p.symbol === "USDC" && p.mode === "idle",
   )!;
@@ -139,7 +137,13 @@ test("while an account syncs, a pulsing dot under the balance says so, and a ste
     },
     { config: { ...mock, rpcUrl }, position: usdc.id },
   );
-  const chain = await fundedSealPool(page, mock, BigInt(commitment));
+  return fundedSealPool(page, mock, BigInt(commitment));
+}
+
+test("while an account syncs, a pulsing dot under the balance says so, and a steady one once it has", async ({
+  page,
+}) => {
+  const chain = await installFundedAccount(page);
   const badge = page.getByTestId("balance-sync");
   const dot = badge.locator(".sync-dot");
   const pulse = () => dot.evaluate((el) => getComputedStyle(el).animationName);
@@ -212,6 +216,82 @@ test("while an account syncs, a pulsing dot under the balance says so, and a ste
   expect(style.animationName).toBe("none");
   // Green, and painted: the status page's own dots once left it without a colour.
   expect(style.backgroundColor).toBe("rgb(40, 188, 155)");
+});
+
+for (const retry of ["manual", "background"]) {
+  test(`a ${retry} sync replaces the saved balance and clears its old RPC warning`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await installFundedAccount(page);
+    await page.reload();
+    await unlockAccount(page, FIXTURE_PASSWORD);
+    const balance = page.getByTestId("private-balance");
+    const status = page.locator(".balance-card .earning-status");
+    await expect(balance).toHaveText(/^\$25\.00/);
+    await expect(status).toContainText("Private balance");
+
+    let offline = true;
+    await page.route(rpcUrl, (route) => {
+      const requests = [route.request().postDataJSON()].flat();
+      if (offline && requests.some((q) => q.method === "eth_getLogs"))
+        return route.abort("timedout");
+      return route.fallback();
+    });
+    await page.reload();
+    await expect(status).toContainText("Saved balance");
+    const warning = page.getByText(/RPC connection timed out/i);
+    await expect(warning).toBeVisible();
+    await expect(page.getByTestId("balance-sync")).toHaveCount(0);
+    await expect(balance).toHaveText(/^\$25\.00/);
+    offline = false;
+    if (retry === "manual")
+      await page
+        .getByRole("button", { name: "Refresh balances", exact: true })
+        .click();
+    else await page.clock.fastForward(16_000);
+    await expect(status).toContainText("Private balance");
+    await expect(warning).toHaveCount(0);
+  });
+}
+
+test("a balance refresh leaves a separate wallet timeout visible", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "ethereum", {
+      value: {
+        isMetaMask: true,
+        async request({ method }: { method: string }) {
+          if (method === "eth_accounts") return [];
+          if (method === "eth_chainId") return "0xaa36a7";
+          throw new Error("RPC connection timed out");
+        },
+        on() {},
+        removeListener() {},
+      },
+    });
+  });
+  await installPool(page, mock);
+  await createAccount(page);
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Connect wallet" })
+    .click();
+  const warning = page.getByText(/RPC connection timed out/i);
+  await expect(warning).toBeVisible();
+  const refresh = page.getByRole("button", { name: "Refresh balances" });
+  const logs = page.waitForResponse(
+    (response) =>
+      response.url() === rpcUrl &&
+      [response.request().postDataJSON()]
+        .flat()
+        .some((q) => q.method === "eth_getLogs"),
+  );
+  await refresh.click();
+  await logs;
+  await expect(refresh).toBeEnabled();
+  await expect(warning).toBeVisible();
 });
 
 test("the top bar works while an account opens in this tab, and its highlight follows the page", async ({

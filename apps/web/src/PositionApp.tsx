@@ -885,7 +885,20 @@ export function PositionApp({
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
-    [error, setError] = useState("");
+    [requestError, setError] = useState<string | { sync: string }>("");
+  // A read and a submitted transaction can report the same RPC timeout. A
+  // successful balance check resolves only the warning from the read.
+  const error =
+    typeof requestError === "string" ? requestError : requestError.sync;
+  function showSyncError(failure: unknown) {
+    const sync = errorText(failure);
+    setError((previous) =>
+      typeof previous === "string" && previous ? previous : { sync },
+    );
+  }
+  function clearSyncError() {
+    setError((previous) => (typeof previous === "string" ? previous : ""));
+  }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
   const [busyNavigable, setBusyNavigable] = useState(false);
   const { balances: walletBalances, status: walletBalanceStatus } =
@@ -1434,6 +1447,8 @@ export function PositionApp({
       }
     }
     await showBalances(client, owner, client.view);
+    if (owner && !owner.locked && syncAttempt.current === owner)
+      clearSyncError();
   }
   /** The balances `client` holds after its sync. The totals they were valued at are kept for the
    * next unlock's saved balance. */
@@ -1585,7 +1600,13 @@ export function PositionApp({
     setRefreshing(true);
     void (pendingSync.current ?? refresh())
       .catch((failure) => {
-        if (mount.current) setError(errorText(failure));
+        if (
+          mount.current &&
+          session &&
+          !session.locked &&
+          syncAttempt.current === session
+        )
+          showSyncError(failure);
       })
       .finally(() => {
         if (mount.current) setRefreshing(false);
@@ -1792,6 +1813,7 @@ export function PositionApp({
   }
   useEffect(() => {
     const next = access.session;
+    if (syncAttempt.current !== next) clearSyncError();
     if (!next) {
       syncAttempt.current = null;
       setActiveAccount(undefined);
@@ -1817,6 +1839,7 @@ export function PositionApp({
       setUnsentOrders({});
     }
     syncAttempt.current = next;
+    setAccountSyncedAt(0);
     setBalances({});
     setInFlightFunds({});
     setBalancesKnown(false);
@@ -1826,7 +1849,8 @@ export function PositionApp({
     pendingSync.current = task;
     void task
       .catch((failure) => {
-        if (mount.current && !next.locked) setError(errorText(failure));
+        if (mount.current && !next.locked && syncAttempt.current === next)
+          showSyncError(failure);
       })
       .finally(() => {
         if (pendingSync.current === task) pendingSync.current = undefined;
@@ -7501,7 +7525,7 @@ export function PositionApp({
       // While it syncs, or its valuation refreshes, the badge under the balance says so; this
       // line names what is shown.
       sync={
-        valuationRefreshing
+        valuationRefreshing && accountSyncedAt
           ? "syncing"
           : balanceSync({
               open: Boolean(access.session),
