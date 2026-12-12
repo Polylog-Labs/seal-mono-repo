@@ -58,3 +58,13 @@ generate-verifiers:
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- vectors
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-domains
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sdk-vectors
+
+# Build all three pinned Linux release binaries in .local/release-native.
+[group('release')]
+build-release-native:
+    @{{node}} scripts/build/release-native.ts
+
+# Compare this checkout's release bytes and build record with a second builder's native.json.
+[group('release')]
+compare-release-native other:
+    @{{node}} scripts/build/release-native.ts --compare "$1"
