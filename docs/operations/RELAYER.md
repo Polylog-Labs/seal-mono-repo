@@ -74,6 +74,33 @@ A quote has no separate price lifetime: its deadline is the intent's execution d
 
 Every relayed quote lasts at most **600 seconds**, the default. `POST /relay/quote` accepts an optional `timeoutSeconds` from 24 to 600. The relayer requires two full slots before signing or resending a direct action. Signed transactions remain monitored for receipts as their deadlines approach. The deadline is covered by the quote's EIP-712 signature and bound into the execution action, and `/relay/info` reports `defaultTimeoutSeconds` and `maxTimeoutSeconds`. A quote is priced at the current gas, read once a block in the background for every quote of that block, so a longer one could be spent when gas is dearer. Contracts reject deadline zero, so it must never be sent as an execution deadline. A small execution fee to cover gas applies. Review the current quote before authorizing the intent.
 
+### Wallet fee limits on Ethereum
+
+The wallet checks the offered charge against its own gas and price reads. On Ethereum and
+Ethereum forks this applies to direct and batch quotes, automatic collection, replacement
+quotes that include a new root, sponsored deposits and the maker's disclosed RFQ network
+charge. A wallet limit is separate from the relayer's own signing and profit checks.
+
+The candidate uses a 30% maximum service markup on the wallet's gas allowance and no
+additional fixed profit allowance. That ceiling is a proposed launch setting. The release
+owner still needs to approve the fee policy. The wallet uses the current base fee with
+one block of headroom, plus the priority fee. Batch quotes allow a second block of base
+fee growth. For a sponsored deposit the allowance covers 800,000 gas, including permit
+and adapter work. The expected charge uses the normal gas price. The signed maximum
+can cover twice the next base fee plus one priority fee. Both charges must fit.
+
+For a two-proof RFQ the wallet uses two transfer budgets. The [maker](../guides/MAKER.md#gas)
+defaults to 11,200,000 gas and a 10% markup when gas pricing is enabled. An operator
+can override either value. A quote with a missing or excessive network charge stays
+out of the review screen. Other makers’ valid quotes remain eligible.
+
+For token fees the wallet reads the relevant Ethereum price feeds at one block and
+requires fresh rounds. Withdrawals, conversions and sponsored deposits pay in underlying
+units. Transfers, consolidations and the RFQ network charge use position shares.
+For an Aave fee in shares the wallet applies the pool's `previewDeposit` at that block.
+A batch slot pays a share of its tier's measured route and one common root allowance,
+plus its own fee-note or payout work. The same limit applies to every wait for a tier.
+
 ### Batch settlement
 
 A wallet may ask `/relay/quote` with `"route":"batch"` for a transfer or a withdrawal (payments, claims, reclaims, collects and withdrawals; never a swap or a combine). One answer holds a quote for every tier at every wait, and the wallet submits the one picked. The relayer queues the slot and settles it with others in one aggregated proof, only once their fees pay for the batch. The wallet picks a tier, 4, 8 or 16 (8 by default), and a wait window, 1 h, 4 h or 12 h. A slot's fee is its share of a batch of its tier, `ceil(cost(tier) / tier)`, so tier 16 is the cheapest, plus what its own payout adds (200,000 gas for an ERC-20 withdrawal, 300,000 more out of Aave), its fee note's claim share and `batch.marginBps` (default 1000, which is 10%), at the start price: the next block's base fee raised by 12.5%, one block of its fastest rise, plus the tip. `cost(n)` is the four-transaction route's gas: the measured `batch` row of `config/measured-gas.json` less its rows, with the 15% measured-gas allowance (else 15,960,000), plus `279,208 · n` and one `commitRoot` allowance. A batch quote lasts its window. A Sepolia `test-subsidy` relayer prices and judges batches at Ethereum mainnet's gas, as it does direct sends. `GET /relay/batch` reports the queue: how many slots wait, how much of the next batch their fees cover, the gas price against its 30-day median, the batch in flight, and for each tier and window the chance a slot sent now settles in time. Wire, statuses and settings: [Batch route](../../intent-service-rs/README.md#batch-route).
