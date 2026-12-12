@@ -101,6 +101,74 @@ describe("notes with one commitment at several leaves", () => {
   });
 });
 
+describe("a direct payment this account sent", () => {
+  const PAID = "0x" + "cd".padStart(64, "0");
+  async function delivery(
+    record?: {
+      state: string;
+      route?: "batch";
+      released?: true;
+    },
+    inPool = false,
+  ) {
+    const sdk = {
+      state: {
+        pool: "0x" + "22".repeat(20),
+        intents: [],
+        legs: [],
+        inFlight: record
+          ? [
+              {
+                ...record,
+                deadline: 10n ** 12n,
+                commitments: [PAID],
+                nullifiers: [],
+                notes: [],
+              },
+            ]
+          : [],
+        sent: [{ kind: "direct", position: USDC, shares: "5", cm: PAID }],
+      },
+      options: { chainId: 11155111n, positions: [{ id: USDC }] },
+      sync: async () => ({
+        time: 1,
+        logs: [],
+        indexOf: (cm: string) => (inPool && cm === PAID ? 3 : undefined),
+      }),
+      notes: () => [],
+      spendable: () => [],
+      inFlightFunds: () => [],
+      paymentFile: () => ({}),
+    };
+    const wallet = new SealAccountWallet(
+      sdk as unknown as PositionWallet,
+      {} as Provider,
+    );
+    await wallet.sync();
+    return wallet.directs[0].delivery;
+  }
+
+  it("is final only once its output is in the pool", async () => {
+    expect(await delivery({ state: "submitted", route: "batch" })).toBe(
+      "batch",
+    );
+    expect(await delivery({ state: "submitted" })).toBe("sending");
+    expect(await delivery({ state: "submitted", route: "batch" }, true)).toBe(
+      "final",
+    );
+    // Its record is dropped 30 days after it settled.
+    expect(await delivery(undefined, true)).toBe("final");
+  });
+
+  it("is not sent when its batch dropped it or its deadline passed", async () => {
+    expect(
+      await delivery({ state: "submitted", route: "batch", released: true }),
+    ).toBe("unsent");
+    expect(await delivery({ state: "expired", route: "batch" })).toBe("unsent");
+    expect(await delivery()).toBe("unsent");
+  });
+});
+
 describe("an action that needs more than is free now", () => {
   // An idle position: its totals are its share count, one share per unit.
   const provider = {
