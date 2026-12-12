@@ -35,8 +35,7 @@ pub trait Child: Sized + 'static {
     /// lifetime, so it lives in a static.
     fn rec_air() -> &'static RecAir<Self::Air>;
 
-    /// A ZK client proof of `w` under `cfg` (trace with `cfg.p.log_blowup + 1` extra capacity
-    /// bits, as the LDE needs).
+    /// A ZK client proof of `w` under `cfg`.
     fn prove(cfg: &InnerCfg, w: &Self::Witness) -> ClientProof<Self>;
 
     /// Native verification of a client proof under `cfg`.
@@ -113,7 +112,11 @@ impl Child for Transact {
         let a = TransactAir::new();
         let pv = transact::public_values(w);
         debug_assert_eq!(pv.len(), Self::SLOT_PV);
-        let trace = transact::generate_trace(&a, w, cfg.p.log_blowup + 1);
+        let trace = transact::generate_trace(
+            &a,
+            w,
+            seal_core::config::trace_capacity_bits(cfg.p.log_blowup),
+        );
         let proof = stark_prove(cfg, &a, trace, &pv).expect("honest witness proves");
         ClientProof::new(proof, pv)
     }

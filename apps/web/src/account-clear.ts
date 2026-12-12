@@ -1,4 +1,5 @@
 import { deleteAccountStorage, readAccountStorage } from "./account-storage";
+import type { RemovalVerification } from "./account-removal";
 import { forgetBackupFolder } from "./account-folder-backup";
 import { forgetDeviceUnlocks } from "./device-unlock";
 
@@ -101,7 +102,10 @@ export async function accountOpenSomewhere(id: string) {
  * account's 24 recovery words bring it back on any device. The account must be locked everywhere
  * first; an account open in another tab is refused.
  */
-export async function removeAccountFromDevice(id: string) {
+export async function removeAccountFromDevice(
+  id: string,
+  verification: RemovalVerification,
+) {
   if (!/^0x[\da-f]{40}$/i.test(id)) throw new Error("Choose an account.");
   if (await accountOpenSomewhere(id))
     throw new Error(
@@ -115,6 +119,7 @@ export async function removeAccountFromDevice(id: string) {
       text ? JSON.parse(text)?.passkey?.credentialId : undefined,
     )
     .catch(() => undefined);
+  await verification.consume(id);
   await deleteAccountStorage(names);
   // Loaded on demand: the entry chunk reaches no account code (entry-imports.test.ts).
   if (typeof passkey === "string")
@@ -183,7 +188,8 @@ export function forgetRetiredKeys() {
  * already on relayers or in a folder stay where they are; without one of them (or a file) and the
  * password nothing can open the account again.
  */
-export async function clearAccountData() {
+export async function clearAccountData(verification: RemovalVerification) {
+  await verification.consume("all");
   // Loaded on demand: main.tsx imports this file for forgetRetiredKeys, and a static import would
   // pull the account code into the entry chunk (see stale-release.ts).
   await (await import("./account-session")).clearUnlockSession();

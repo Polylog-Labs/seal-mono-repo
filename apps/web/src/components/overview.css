@@ -1,0 +1,190 @@
+/* On desktop the two cards share a grid row. The syncing message takes the
+   same space as the Activity link that replaces it. */
+@media (min-width: 761px) {
+  .overview-top .peace-text .welcome-syncing {
+    margin-top: 14px;
+    min-height: 40px;
+  }
+}
+
+/* The Overview's layout on a phone, for the account (AccountOverview) and the landing
+   (OverviewHome): the balance card, the action tiles, the welcome card, the assets as a token
+   list, then the other sections. Each part's own look is in its component's stylesheet. */
+
+@media (max-width: 760px) {
+  .app-shell main:has(> .overview-top) {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .app-shell main:has(> .overview-top) > * {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+  /* Assets come straight after the tiles, as a wallet's token list does; orders follow them. */
+  .app-shell main > .overview-orders,
+  .app-shell main > .overview-orders ~ :not(.overview-assets) {
+    order: 1;
+  }
+  /* The balance card comes first on a phone: the account notice above it ("Real account",
+     Try sandbox) repeats the card's "Connect your wallet" and the welcome card's sandbox link. */
+  .app-shell main > .overview-access {
+    display: none;
+  }
+  .overview-top {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin: 0;
+  }
+
+  /* The welcome card: the seal beside a few words, not a poster. */
+  .overview-top > .peace-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px;
+    align-items: center;
+    gap: 12px;
+    min-height: 0;
+    padding: 18px 16px 18px 20px;
+    border-radius: 24px;
+    border: 1px solid var(--border);
+    box-shadow: none;
+  }
+  .overview-top > .peace-card::after {
+    display: none;
+  }
+  .overview-top > .peace-card .peace-text,
+  .overview-top > .peace-card .peace-text h2,
+  .overview-top > .peace-card .peace-text p {
+    width: auto;
+    max-width: none;
+    padding: 0;
+  }
+  .overview-top > .peace-card .peace-text .tag {
+    display: none;
+  }
+  .overview-top > .peace-card .peace-text h2 {
+    margin: 0 0 6px;
+    font-family: var(--sans);
+    font-size: 19px;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  :root .overview-top > .peace-card .peace-text p {
+    display: block;
+    margin: 0 0 12px;
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .overview-top > .peace-card .peace-text .text-button {
+    font-size: 15px;
+    font-weight: 650;
+  }
+  :root .overview-top > .peace-card .privacy-mascot {
+    position: static;
+    width: 84px;
+    max-width: none;
+    height: 84px;
+    object-fit: contain;
+    margin: 0;
+    align-self: center;
+    transform: none;
+  }
+  .overview-top > .peace-card .peace-dismiss {
+    top: 8px;
+    right: 8px;
+  }
+
+  /* Assets: a flat list of tokens. A row opens the asset; the tiles above do the rest, so a row
+     has no buttons, and the leaf on the logo says it earns. */
+  .app-shell .overview-assets > * {
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  .app-shell .overview-assets .panel-heading h2,
+  .app-shell .overview-assets h2 {
+    font-size: 20px;
+  }
+  .app-shell .overview-assets .asset-table-actions,
+  .app-shell .overview-assets .asset-table td:last-child,
+  .app-shell
+    .overview-assets
+    .asset-table
+    td:nth-child(4):not(:has(.earn-yield-nudge)) {
+    display: none;
+  }
+  /* Funds that aren't earning yet keep their nudge, under the APY: the one action a row shows. */
+  .app-shell .overview-assets .asset-table td:nth-child(4) {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+  .app-shell .overview-assets .asset-table tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-bottom: 0;
+  }
+  .app-shell .overview-assets .asset-table td:first-child {
+    grid-row: 1 / span 2;
+  }
+  .app-shell .overview-assets .asset-table td:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .app-shell .overview-assets .asset-table td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    font-size: 15px;
+    color: var(--green);
+  }
+  .app-shell .overview-assets .asset-table .token-badge {
+    width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+  }
+  .app-shell .overview-assets .asset-table-name {
+    gap: 14px;
+  }
+  .app-shell .overview-assets .asset-table-name strong {
+    font-size: 17px;
+  }
+  .app-shell .overview-assets .asset-table-name small {
+    font-size: 15px;
+    color: var(--muted);
+  }
+
+  /* The footnotes under the list repeat the card's "Demo" and the rate source. */
+  .app-shell .overview-assets .asset-footer {
+    display: none;
+  }
+
+  /* Sections below the list: one card style, and an empty state that's a line, not a page. */
+  .app-shell
+    main:has(> .overview-top)
+    :is(.orders-panel, .account-activity-panel, .positions-section) {
+    border-radius: 24px;
+  }
+  .app-shell .orders-empty {
+    padding: 18px 16px 20px;
+    gap: 0;
+  }
+  .app-shell .orders-empty > strong {
+    font-size: 16px;
+  }
+  .app-shell .orders-empty > span {
+    display: none;
+  }
+  .app-shell .account-activity-panel .panel-heading h2 {
+    font-size: 20px;
+  }
+}

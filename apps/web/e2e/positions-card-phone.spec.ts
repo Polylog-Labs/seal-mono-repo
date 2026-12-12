@@ -27,32 +27,27 @@ test("on a phone the Overview's positions card grows with its rows; nothing spil
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
   const card = page.locator(".overview-assets > .assets-panel");
-  await expect(
-    card.getByRole("button", { name: /^Withdraw/ }).first(),
-  ).toBeVisible();
+  // On a phone a row is one button (its asset's panel has the actions).
+  await expect(card.getByTestId("asset-USDC")).toBeVisible();
   const fit = await card.evaluate((element) => {
     const box = element.getBoundingClientRect();
-    const buttons = [...element.querySelectorAll("button")]
-      .filter((button) => /^(Deposit|Withdraw)/.test(button.textContent ?? ""))
-      .map((button) => button.getBoundingClientRect().bottom);
-    const footer = element
-      .querySelector(".asset-footer")!
+    const rows = [...element.querySelectorAll("tbody tr")].map(
+      (row) => row.getBoundingClientRect().bottom,
+    );
+    // A phone's list has no footer (its notes repeat the balance card's): the card ends with
+    // its last row. A fixed height (440px on phones) once let three rows spill out.
+    const list = element
+      .querySelector(".asset-list-scroll")!
       .getBoundingClientRect();
     return {
       cardBottom: box.bottom,
-      lowestButton: Math.max(...buttons),
-      footerBottom: footer.bottom,
-      // Sized to its content, the footer follows the list directly. A fixed height (440px on
-      // phones) left a gap above the footer with one row and let three rows spill out.
-      gap:
-        footer.top -
-        element.querySelector(".asset-list-scroll")!.getBoundingClientRect()
-          .bottom,
+      lowestRow: Math.max(...rows),
+      gap: box.bottom - list.bottom,
       overflow: element.scrollHeight - element.clientHeight,
     };
   });
-  expect(fit.lowestButton).toBeLessThanOrEqual(fit.cardBottom);
-  expect(fit.footerBottom).toBeLessThanOrEqual(fit.cardBottom);
+  expect(fit.lowestRow).toBeLessThanOrEqual(fit.cardBottom);
   expect(fit.overflow).toBeLessThanOrEqual(1);
+  expect(fit.gap).toBeGreaterThanOrEqual(0);
   expect(fit.gap).toBeLessThanOrEqual(2);
 });

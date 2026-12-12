@@ -33,6 +33,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
 import {
@@ -286,7 +287,8 @@ import {
 import { BalanceCard } from "./components/BalanceCard";
 import { GrowthPanel } from "./components/GrowthPanel";
 import { usePositionMarkets } from "./use-position-markets";
-import { useUsdPrices, valuePortfolio } from "./prices";
+import { useUsdPrices } from "./prices";
+import { PoolBalanceCard } from "./components/PoolBalanceCard";
 import { useWalletBalances } from "./use-wallet-balances";
 import { useWalletNetworkSwitch } from "./use-wallet-network-switch";
 import {
@@ -898,6 +900,7 @@ export function PositionApp({
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef(false);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
+  const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [requestError, setError] = useState<string | { sync: string }>("");
@@ -1611,11 +1614,11 @@ export function PositionApp({
     if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
     void refresh(wallet, session).catch(() => {});
   }, [page, wallet, session]);
-  /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
-  function refreshQuietly() {
+  /** Buttons and pull-to-refresh keep saved figures visible until the next sync finishes. */
+  async function refreshQuietly() {
     if (refreshing || working.current) return;
     setRefreshing(true);
-    void (pendingSync.current ?? refresh())
+    await (pendingSync.current ?? refresh())
       .catch((failure) => {
         if (
           mount.current &&
@@ -7344,20 +7347,6 @@ export function PositionApp({
       )}
     </section>
   );
-  /** The pool's total: shown only from current quotes ("—" otherwise). */
-  const pooled = valuePortfolio(
-    positions.map((position) => ({
-      token: {
-        symbol: position.symbol as TokenSymbol,
-        decimals: position.decimals,
-        mode: position.mode,
-      },
-      balance: markets.vaults[position.id]?.assets ?? 0n,
-      apr: markets.vaults[position.id]?.apr ?? null,
-      feeBPS: markets.vaults[position.id]?.feeBPS ?? 0,
-    })),
-    prices,
-  );
   /** Whose valuation it is: the open account on this deployment. */
   const valuationAccount = session
     ? `${config.chainId}:${config.deploymentId}:${session.storageKey}`
@@ -7442,9 +7431,6 @@ export function PositionApp({
       )?.valueUsd,
     })),
   );
-  const inventoryReady = positions.every(
-    (p) => markets.vaults[p.id]?.assets !== undefined,
-  );
   /** The card's figures: the live total, or the last known balance while it refreshes. */
   const accountFigures = balanceCardValuation(held, {
     open: !!session,
@@ -7476,7 +7462,7 @@ export function PositionApp({
   // Aged or missing quotes and rates are asked for again by the time they age, then on a
   // bounded backoff while they stay so; meanwhile the card shows its estimate.
   useRefreshWhenStale(
-    valuationEnabled && balancesShown ? held.staleAt : undefined,
+    viewingPortfolio && balancesShown ? held.staleAt : undefined,
     refreshValuation,
   );
   const excludedNote = held.excluded.length
@@ -7544,8 +7530,7 @@ export function PositionApp({
         "# supported assets",
         "# supported assets",
       )}
-      // While it syncs, or its valuation refreshes, the badge under the balance says so; this
-      // line names what is shown.
+      // The badge shows sync and valuation refreshes. The status line names the figure.
       sync={
         valuationRefreshing && accountSyncedAt
           ? "syncing"
@@ -9178,15 +9163,16 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      onRefresh={session ? refreshQuietly : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
-      depositLabel={
+      depositAction={
         access.session || access.state === "opening-local"
-          ? t("Deposit")
+          ? "deposit"
           : access.accounts.length > 0
-            ? t("Unlock")
-            : t("Create account")
+            ? "unlock"
+            : "create"
       }
       onDeposit={
         busy
@@ -9237,6 +9223,18 @@ export function PositionApp({
           <>
             <AccountOverview
               balance={accountBalance}
+              quickActions={
+                <QuickActions
+                  disabled={busy}
+                  onAction={(action) => {
+                    if (action !== "deposit") quickPages.go(action);
+                    else if (access.session || access.state === "opening-local")
+                      showDeposit(() => navigate("shield"));
+                    // An account comes first: create or unlock one, and the deposit follows.
+                    else openAction("deposit");
+                  }}
+                />
+              }
               welcome={statusCard}
               orders={
                 intentsAvailable && (session || ordersLoading)
@@ -9562,6 +9560,7 @@ export function PositionApp({
         )}
         {page === "shield" && (
           <ShieldPage
+            initialAction={quickPages.shieldAction}
             focusDeposit={focusDeposit}
             tokens={privateTokens}
             shielded={balancesShown ? shieldedBalances : {}}
@@ -9638,6 +9637,7 @@ export function PositionApp({
         {page === "notes" && (
           <TransfersPage
             key={session?.storageKey ?? "closed"}
+            initialTab={quickPages.transfersTab}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}
@@ -9858,32 +9858,12 @@ export function PositionApp({
         {page === "pool" && (
           <PoolOverview
             balance={
-              <BalanceCard
-                pool
-                interactiveHighlight
-                testnet={
-                  ![1, 8453].includes(config.fork?.chainId ?? config.chainId)
-                }
-                balance={pooled.totalUsd}
-                balanceLabel={t("Vault assets · Reference USD")}
-                apr={
-                  inventoryReady && pooled.ratesComplete
-                    ? pooled.weightedApr
-                    : undefined
-                }
-                holdingsKey={config.pool}
-                fetchedAt={markets.fetchedAt}
-                assetLabel={plural(
-                  config.tokens.length,
-                  "# assets",
-                  "# assets",
-                )}
-                status={t("{network} · Live vault balances", {
-                  network: say(networkName(config)),
-                })}
-                valuationComplete={pooled.complete}
-                unavailable={!inventoryReady}
-                loading={markets.loading && !inventoryReady}
+              <PoolBalanceCard
+                key={config.deploymentId}
+                config={config}
+                markets={markets}
+                prices={prices}
+                refreshPrices={refreshPrices}
               />
             }
             caption={t("Vault balances")}
@@ -9979,7 +9959,7 @@ export function PositionApp({
             <RpcSettings config={config} locked={busy} />
             {accountSettings}
             <ClearAccountData
-              hasAccounts={access.accounts.length > 0 || !!access.session}
+              accounts={access.accounts}
               saveBackup={
                 access.session?.vault.access
                   ? () => downloadAccountFile(access.session!)

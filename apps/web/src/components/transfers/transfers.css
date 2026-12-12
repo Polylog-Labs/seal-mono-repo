@@ -626,92 +626,29 @@
   }
 }
 
-/* Send to several: rows of recipient and amount, then each row's own progress. */
+/* Fit longer amounts beside the token without shrinking the field or zooming on focus. */
+.send-value {
+  flex: 1;
+  min-width: 0;
+  min-height: 47px;
+  display: flex;
+  align-items: center;
+  container-type: inline-size;
+}
+.send-value input {
+  --amount-size: clamp(16px, 150cqi / var(--digits), 36px);
+  font-variant-numeric: tabular-nums;
+}
 .transfer-several {
   justify-self: center;
   margin-top: 4px;
 }
-.group-send {
-  display: grid;
-  gap: 12px;
-}
-.group-send-rows,
-.group-review-rows {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.group-send-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 112px auto;
-  gap: 6px;
-  align-items: center;
-}
-.group-send-row .transfer-error {
-  grid-column: 1 / -1;
-}
-.group-send-amount {
-  min-width: 0;
-  text-align: right;
-}
-.group-send-add {
-  justify-self: start;
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-}
-.group-review-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 10px;
-  align-items: center;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.group-review-row > strong {
-  font-variant-numeric: tabular-nums;
-}
-.group-row-status,
-.group-row-actions {
-  grid-column: 1 / -1;
-  color: var(--muted);
-}
-.group-review-row.is-failed .group-row-status,
-.group-review-row.is-unfit .group-row-status {
-  color: var(--danger-text);
-}
-.group-review-row.is-queued .group-row-status,
-.group-review-row.is-sent .group-row-status {
-  color: var(--green);
-}
-.group-row-actions {
-  display: flex;
-  gap: 12px;
-}
-.group-fit {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--surface-soft);
-  font-size: 13px;
-}
-.group-terms {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  font-size: 13px;
-}
-.group-terms > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-.group-terms dt {
-  color: var(--muted);
-}
-.group-terms dd {
-  margin: 0;
+@media (max-width: 760px) {
+  .transfer-address {
+    font-size: 16px;
+  }
+  .transfer-several,
+  .transfer-recipient-chosen .text-button {
+    min-height: 44px;
+  }
 }

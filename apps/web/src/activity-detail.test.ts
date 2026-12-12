@@ -641,6 +641,8 @@ describe("what an operation was", () => {
       expect(detail).toMatchObject({
         title: "Payment received",
         status: { label: "Complete" },
+        summary:
+          "Someone paid you privately. Only you and the sender can see how much you received.",
       });
       expect(rowsOf(detail)).toEqual({ Received: "25 USDC", At: "Address 2" });
     }

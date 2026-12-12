@@ -40,6 +40,7 @@ import { RATE_FRESH_AGE, RATE_SAVED_AGE } from "./preview/rate-cache";
 import { apyFromApr } from "./math";
 import { sandboxPathForChain } from "./network";
 import { useDeployments } from "./deployment-context";
+import "./components/overview.css";
 const ConnectDialog = lazy(() => import("./components/ConnectWalletDialog"));
 
 export default function OverviewHome({

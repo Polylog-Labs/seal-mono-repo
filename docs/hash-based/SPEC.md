@@ -2639,13 +2639,14 @@ account's key, §4.14).
 
 ### 7.4 Randomness and zero knowledge
 
-* Unchanged from §0.7: masks and salts from `Profile::config`, and blindings, dummy
-  nullifiers and consolidation slots from `rand::make_rng`.
+* As in §0.7, the browser draws fresh mask and salt generators with `rand::make_rng`
+  for every direct proof and batch slot. It uses independent randomness for blindings,
+  dummy nullifiers and consolidation slots.
 * With `words`, the output blindings and `rho` derive from the words and the first nullifier
   (§1.2), and the deposit nonce of `depositNote` comes from `rand::make_rng`. Masks, salts,
   dummy `rho` and slot order stay OS randomness; nothing the proof hides is derived.
 * On `wasm32-unknown-unknown` both read `getrandom` with the `wasm_js` backend, which is
-  `crypto.getRandomValues` (browsers and Node ≥ 19). No seeded path exists in `seal-wasm`
+  `crypto.getRandomValues` (browsers and Node ≥ 19). The browser exports accept no seed
   (`scripts/hash-based/audit.sh`).
 * The prover checks every proof with Plonky3's verifier and the flat EVM verifier before
   returning it.
@@ -2659,10 +2660,17 @@ account's key, §4.14).
   `crossOriginIsolated` is true (the page is served with `Cross-Origin-Opener-Policy:
   same-origin` and `Cross-Origin-Embedder-Policy: require-corp`); otherwise it loads `pkg`, which
   has no rayon and needs no `SharedArrayBuffer`.
-* Both packages prove the same statement with the same randomness source (§7.4); only the
-  scheduling differs.
+* Both packages prove the same statement with the same randomness source (§7.4).
+  The WASM exports `proveTransact`, `proveBatch` and `proveConsolidate` take an optional
+  second argument, `compact`, which defaults to false. The wallet enables it on iPhones
+  and iPads, including on one thread. This mode recomputes large masked tables and the
+  lowest three Merkle layers during opening (vendor/PATCHES.md §5). It preserves the
+  witness format, proof parameters and verification rules. For threaded proofs the
+  wallet requests a shared maximum of 512 MiB for a transfer, swap or batch slot and
+  1 GiB for a consolidation on these devices.
 
-Apple M4 Pro, headless (Playwright 1.65.2), proving in the page's Web Worker
+Baseline measurements before compact mode on an Apple M4 Pro, headless (Playwright 1.65.2),
+proving in the page's Web Worker
 (`scripts/hash-based/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
 WASM linear memory after the proof (it never shrinks; all threads share it).
 
@@ -2673,16 +2681,28 @@ WASM linear memory after the proof (it never shrinks; all threads share it).
 | WebKit 27.2 (8 threads; Playwright's, not Safari) | 1.2–1.3 s, 834 MiB | 2.0–2.4 s, 1667 MiB | 5.9–7.6 s, 818 MiB | 13.4 s, 1630 MiB |
 | Node 22 (`scripts/hash-based/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
 
+The baseline modules occupied 1.3 MB on one thread and 1.6 MB with threads.
 For current module sizes and digests see `releases/prover/seal-wasm/manifest.json`.
 Native multi-threaded proving took 0.1–0.5 s and about 0.9 s (§2.8, §6.8).
 In this benchmark Forge measured 2.90M gas for transfer verification and 2.89M
 for consolidation verification. On Anvil, `SealPool.transact` used 4.26–4.39M gas
 and `consolidate` used 4.39–4.44M.
 
+With compact mode, the pinned WASM files are 2.54 MB on one thread and 2.99 MB with
+threads. In Playwright 1.63 WebKit on an Apple M2 Pro with an iPhone Home Screen profile,
+consecutive transfers and swaps used about 326 MiB of WASM memory each on four threads,
+down from 858 MiB on the preceding release. A single-threaded transfer used 304 MiB.
+These measurements cover the proof heap. Total memory use and the point at which iOS
+restarts a page depend on the device and the rest of the app.
+
 ### 7.6 Tests
 
 Run these commands at the repository root with the pinned toolchain.
 
+* `just test-stark-prover` checks consecutive sends and swaps, cancellation, worker lifetime,
+  and memory limits with and without shared memory.
+* `(cd crates && cargo test --locked --release -p seal-wasm --test compact)` compares the encoded
+  proofs from both modes with identical test randomness and grinding disabled.
 * `just check-stark-prover` checks the shipped files and their source manifest.
   `just test-release-prover` also generates fresh proofs in Node using the pinned
   single-threaded package.

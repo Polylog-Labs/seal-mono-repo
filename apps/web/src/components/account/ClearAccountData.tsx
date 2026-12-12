@@ -1,21 +1,21 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { clearAccountData } from "../../account-clear";
+import type { SavedAccount } from "../../account-profile";
 import { RemovalConfirm } from "./RemovalConfirm";
 import { t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
 import "./clear-account.css";
 
 /**
- * Settings: remove every account from this browser. It asks for the recovery
- * words first, in place (no dialog), because clearing without them loses the funds.
+ * Settings: verify access to every account and confirm the backups in place.
  */
 export function ClearAccountData({
-  hasAccounts,
+  accounts,
   saveBackup,
   lock,
 }: {
-  hasAccounts: boolean;
+  accounts: readonly SavedAccount[];
   /** Present while an account is open, so its account file can be saved first. */
   saveBackup?: () => Promise<void>;
   lock: () => Promise<void>;
@@ -38,19 +38,21 @@ export function ClearAccountData({
             )}
           </p>
         </div>
-        {!open && (
+        {(!open || !accounts.length) && (
           <button
             type="button"
             className="button secondary clear-account-start"
-            disabled={!hasAccounts}
+            disabled={!accounts.length}
             onClick={() => setOpen(true)}
           >
             <Trash2 size={15} aria-hidden="true" /> {t("Clear account data")}
           </button>
         )}
       </div>
-      {open && (
+      {open && !!accounts.length && (
         <RemovalConfirm
+          key={accounts.map(({ id }) => id).join(":")}
+          accounts={accounts}
           label={t("Confirm clearing")}
           warning={
             <Rich
@@ -64,12 +66,12 @@ export function ClearAccountData({
           saveBackup={saveBackup}
           confirm={t("Clear account data")}
           working={t("Clearing…")}
-          onConfirm={() =>
-            lock()
-              .catch(() => undefined)
-              .then(clearAccountData)
-              .then(() => location.reload())
-          }
+          onConfirm={async (verification) => {
+            await verification.requireCurrent("all");
+            await lock();
+            await clearAccountData(verification);
+            location.reload();
+          }}
           onCancel={() => setOpen(false)}
         />
       )}

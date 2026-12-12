@@ -353,15 +353,22 @@ for (const width of [1440, 390]) {
       fullPage: true,
     });
     release();
-    await expect(
-      page.getByRole("button", { name: "Retry rates" }),
-    ).toBeEnabled();
+    // A phone's Overview has no rates notice; its rates retry by themselves.
+    const notice = width > 760;
+    if (notice)
+      await expect(
+        page.getByRole("button", { name: "Retry rates" }),
+      ).toBeEnabled();
     await expect(page.getByTestId("private-balance")).toContainText(
       "$31,415.92",
     );
     await expect(card).toContainText("3.14%");
     failed = false;
-    await page.getByRole("button", { name: "Retry rates" }).click();
+    if (notice) await page.getByRole("button", { name: "Retry rates" }).click();
+    else
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
     await expect(card).toContainText("4.60%");
     await expect(card).not.toContainText("Example rate");
     // The table's APY column (asset, balance, APY, yield, actions).

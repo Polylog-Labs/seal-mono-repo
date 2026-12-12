@@ -7,6 +7,7 @@ import {
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
 import { accountKeyCache, scopeAccountKeyCache } from "./account-key-cache";
+import { RemovalVerification } from "./account-removal";
 import {
   adoptDeviceKey,
   changePassword,
@@ -586,6 +587,23 @@ describe("passkey unlock", () => {
     return record?.passkey ? passkeyVaultKey(id, record.passkey) : null;
   }
 
+  it("requires a fresh passkey for removal and refuses a disabled wrap", async () => {
+    const passkeys = fakePasskeys();
+    const { session, account } = await create();
+    await turnOn(session, account.device);
+    const passkey = (await readAccessRecord(account.id))!.passkey!;
+    const check = new RemovalVerification([account.id]);
+    passkeys.cancelNext = true;
+    await expect(check.verify({ passkey })).rejects.toBeInstanceOf(
+      PasskeyCancelledError,
+    );
+    await expect(check.requireCurrent(account.id)).rejects.toThrow();
+    await check.verify({ passkey });
+    await check.requireCurrent(account.id);
+    await disablePasskeyUnlock(account.id);
+    await expect(check.requireCurrent(account.id)).rejects.toThrow("changed");
+  });
+
   it("a record from before passkey unlock reads as is, with passkey unlock off", async () => {
     const { account } = await create();
     expect((await readAccessRecord(account.id))?.passkey).toBeUndefined();
@@ -790,6 +808,44 @@ describe("one device password for every account", () => {
     const account = await prepareNewAccount(config, device, { cost });
     return { account, session: track(await finishNewAccount(account)) };
   }
+
+  it("clears only the verified accounts even if the directory or password changes", async () => {
+    const { account, session } = await create();
+    const added = await second(account.device);
+    const both = new RemovalVerification([account.id, added.account.id]);
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await expect(both.verify({ password: "wrong" })).rejects.toBeInstanceOf(
+      WrongPasswordError,
+    );
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await both.verify({ password });
+    expect(both.next).toBeUndefined();
+    await both.requireCurrent("all");
+
+    const single = new RemovalVerification([account.id]);
+    await single.verify({ password });
+    await single.requireCurrent(account.id);
+    await expect(single.requireCurrent(added.account.id)).rejects.toThrow();
+    await expect(single.requireCurrent("all")).rejects.toThrow();
+
+    // An account added elsewhere while an earlier confirmation was open.
+    await second(account.device);
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await changePassword(session, { password }, "different password", { cost });
+    await expect(single.requireCurrent(account.id)).rejects.toThrow("changed");
+  });
+
+  it("requires a separate check for an older account with its own password", async () => {
+    const first = await create();
+    const other = await second("a separate device password");
+    const check = new RemovalVerification([first.account.id, other.account.id]);
+    await check.verify({ password });
+    expect(check.next).toBe(other.account.id);
+    await expect(check.requireCurrent("all")).rejects.toThrow();
+    await check.verify({ password: "a separate device password" });
+    await check.consume("all");
+    await expect(check.consume("all")).rejects.toThrow();
+  });
 
   it("wraps new and restored accounts under the device key, so one unlock opens them all", async () => {
     const first = await create();

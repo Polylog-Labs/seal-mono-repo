@@ -1,14 +1,6 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
-  Camera,
   Clock3,
   Download,
   FileKey2,
@@ -22,7 +14,6 @@ import { illustrations } from "../../../../shared/illustrations";
 import type { TokenSymbol } from "../../types";
 import { formatAssetUnits } from "../../assets";
 import { tokenPickerList } from "../../token-picker";
-import { normalizeAmountInput } from "../../math";
 import { maxInputNumber } from "../trade/order-book";
 import { TokenSelect } from "../TokenSelect";
 import { TokenBadge } from "../TokenBadge";
@@ -30,8 +21,6 @@ import { FinancialValue } from "../FinancialValue";
 import { AddressAvatar } from "../AddressAvatar";
 import { useCardHighlight } from "../../use-card-highlight";
 import { usePageDock } from "../../dock";
-import { pasteText } from "../../clipboard";
-import { scanAddress } from "../../address-link";
 import { otherAccounts, useSavedAccounts } from "../../saved-accounts";
 import { AccountAvatar } from "../account/AccountAvatar";
 import {
@@ -49,10 +38,7 @@ import {
   TransferAddressBook,
   type TransferAddressBookData,
 } from "./TransferAddressBook";
-
-/** The camera scanner, loaded only when someone opens it (it brings the QR decoder). */
-const AddressScanner = lazy(() => import("../AddressScanner"));
-
+import { RecipientAddress, SendAmount, SendHeading } from "./SendFields";
 import {
   SealAddressChip,
   addressName,
@@ -128,6 +114,7 @@ export type RecipientField =
  * explainer, as on the Shield page whose layout this shares.
  */
 export function TransfersPage({
+  initialTab = "send",
   tokens,
   balances,
   balancesLoaded = false,
@@ -158,6 +145,8 @@ export function TransfersPage({
   onSendNow,
   onSend,
 }: {
+  /** The tab it opens on: the phone's Send and Receive tiles open their own. */
+  initialTab?: "send" | "receive";
   tokens: readonly TokenSymbol[];
   /** Private balance per asset, in units. */
   balances: Partial<Record<TokenSymbol, number>>;
@@ -247,7 +236,7 @@ export function TransfersPage({
       : otherAccounts(directory.accounts, directory.open);
   const named = [...known, ...yours];
   const setDock = usePageDock();
-  const [tab, setTab] = useState<"send" | "receive">("send");
+  const [tab, setTab] = useState<"send" | "receive">(initialTab);
   /**
    * Sending to several in one batch (`several`), in place of the form: what it opened with. Kept
    * while it is open: queuing its payments changes the funds the form would pick next.
@@ -385,9 +374,6 @@ export function TransfersPage({
     // Only a review's ask opens it, with what the card holds then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [severalAsked]);
-  const [pasteProblem, setPasteProblem] = useState("");
-  /** The camera is open to scan the recipient's QR code. */
-  const [scanning, setScanning] = useState(false);
   const limit = symbol && amount ? amountProblem?.(symbol, amount) : undefined;
   const ready =
     Boolean(symbol) &&
@@ -396,16 +382,6 @@ export function TransfersPage({
     !limit &&
     !disabled &&
     (byLink || (Boolean(to) && !addressError));
-  /** A pasted or picked address: links and QR text become the bare address. */
-  const takeAddress = (text: string) => {
-    setPasteProblem("");
-    try {
-      setTo(scanAddress(text));
-    } catch (error) {
-      setTo(text.trim());
-      setPasteProblem((error as Error).message);
-    }
-  };
   const count = (status: TransferStatus) =>
     transfers.filter((transfer) => transfer.status === status).length;
   const steps = (
@@ -466,20 +442,9 @@ export function TransfersPage({
                       onSend(symbol, amount, byLink ? "" : to, from?.id);
                   }}
                 >
-                  <div className="shield-card-heading">
-                    <div>
-                      <h3>{t("Send privately")}</h3>
-                      <p>
-                        {t("Nobody outside sees who paid whom, or how much.")}
-                      </p>
-                    </div>
-                    <img
-                      src={illustrations.transfer}
-                      width="72"
-                      height="52"
-                      alt=""
-                    />
-                  </div>
+                  <SendHeading title={t("Send privately")}>
+                    {t("Nobody outside sees who paid whom, or how much.")}
+                  </SendHeading>
                   {/* To whom first, then the asset and amount. */}
                   {sendMode && (
                     <div
@@ -528,105 +493,17 @@ export function TransfersPage({
                             </button>
                           ))}
                         </div>
-                      ) : to && !addressError ? (
-                        // A valid address reads as a person, not a string.
-                        <div className="transfer-recipient-chosen">
-                          <SealAddressChip
-                            address={to}
-                            name={addressName(to, named)}
-                          />
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={disabled}
-                            aria-label={t("Change recipient")}
-                            onClick={() => {
-                              setTo("");
-                              setPasteProblem("");
-                            }}
-                          >
-                            {t("Change")}
-                          </button>
-                        </div>
                       ) : (
                         <>
-                          <div className="transfer-recipient-entry">
-                            <input
-                              className="transfer-address"
-                              aria-labelledby="transfer-recipient-label"
-                              placeholder={say(recipientField.placeholder)}
-                              spellCheck={false}
-                              autoComplete="off"
-                              value={to}
-                              disabled={disabled}
-                              aria-invalid={Boolean(addressError)}
-                              aria-describedby={
-                                addressError
-                                  ? "transfer-recipient-error"
-                                  : undefined
-                              }
-                              onPaste={(event) => {
-                                event.preventDefault();
-                                takeAddress(
-                                  event.clipboardData.getData("text/plain"),
-                                );
-                              }}
-                              onChange={(event) => {
-                                setPasteProblem("");
-                                setTo(event.target.value.trim());
-                              }}
-                            />
-                            <button
-                              type="button"
-                              className="button secondary"
-                              disabled={disabled}
-                              onClick={() =>
-                                void pasteText()
-                                  .then(takeAddress)
-                                  .catch((error) =>
-                                    setPasteProblem((error as Error).message),
-                                  )
-                              }
-                            >
-                              {t("Paste")}
-                            </button>
-                            <button
-                              type="button"
-                              className="button secondary icon-only"
-                              disabled={disabled}
-                              aria-label={t("Scan SEAL address QR code")}
-                              title={t("Scan a QR code")}
-                              onClick={() => setScanning(true)}
-                            >
-                              <Camera size={18} aria-hidden="true" />
-                            </button>
-                          </div>
-                          {scanning && !disabled && (
-                            <Suspense
-                              fallback={
-                                <p className="fine-print">
-                                  {t("Opening camera…")}
-                                </p>
-                              }
-                            >
-                              <AddressScanner
-                                close={() => setScanning(false)}
-                                onScan={(address) => {
-                                  setScanning(false);
-                                  takeAddress(address);
-                                }}
-                              />
-                            </Suspense>
-                          )}
-                          {(addressError || pasteProblem) && (
-                            <small
-                              id="transfer-recipient-error"
-                              className="transfer-error"
-                              role="alert"
-                            >
-                              {say(addressError || pasteProblem)}
-                            </small>
-                          )}
+                          <RecipientAddress
+                            labelledBy="transfer-recipient-label"
+                            placeholder={say(recipientField.placeholder)}
+                            value={to}
+                            error={addressError}
+                            known={named}
+                            disabled={disabled}
+                            onChange={setTo}
+                          />
                           {!to && yours.length > 0 && (
                             <div
                               className="transfer-contacts transfer-accounts"
@@ -656,10 +533,15 @@ export function TransfersPage({
                       )}
                     </div>
                   )}
-                  <div className="shield-amount">
-                    <div className="shield-amount-label">
-                      <label htmlFor="transfer-amount">{t("Amount")}</label>
-                      {locked ? (
+                  <SendAmount
+                    id="transfer-amount"
+                    inputRef={amountField}
+                    label={t("Amount")}
+                    value={amount}
+                    disabled={disabled || !symbol}
+                    onChange={setAmount}
+                    balance={
+                      locked ? (
                         <span className="shield-max transfer-locked">
                           <Lock size={12} aria-hidden="true" />{" "}
                           {t("Private balance locked")}
@@ -696,39 +578,26 @@ export function TransfersPage({
                             />
                           </button>
                         )
-                      )}
-                    </div>
-                    <div className="shield-amount-row">
-                      <input
-                        id="transfer-amount"
-                        ref={amountField}
-                        inputMode="decimal"
-                        autoComplete="off"
-                        placeholder="0"
-                        value={amount}
-                        disabled={disabled || !symbol}
-                        onChange={(event) =>
-                          setAmount(normalizeAmountInput(event.target.value))
+                      )
+                    }
+                  >
+                    {symbol ? (
+                      <TokenSelect
+                        label={t("Transfer asset")}
+                        value={symbol}
+                        options={fundedOptions}
+                        balances={pickerBalances}
+                        onChange={(next) =>
+                          setEntry({ symbol: next, amount: "" })
                         }
+                        disabled={disabled}
                       />
-                      {symbol ? (
-                        <TokenSelect
-                          label={t("Transfer asset")}
-                          value={symbol}
-                          options={fundedOptions}
-                          balances={pickerBalances}
-                          onChange={(next) =>
-                            setEntry({ symbol: next, amount: "" })
-                          }
-                          disabled={disabled}
-                        />
-                      ) : (
-                        <span className="transfer-no-assets">
-                          {t("No funded assets")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                    ) : (
+                      <span className="transfer-no-assets">
+                        {t("No funded assets")}
+                      </span>
+                    )}
+                  </SendAmount>
                   {symbol &&
                     token &&
                     from &&
@@ -930,7 +799,7 @@ export function TransfersPage({
           {...addressBook}
           disabled={disabled}
           onSelect={(address) => {
-            takeAddress(address);
+            setTo(address);
             setTab("send");
             sendMode?.onChange("address");
             requestAnimationFrame(() => {

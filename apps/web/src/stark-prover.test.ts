@@ -9,6 +9,7 @@ type Message = {
   threads?: number;
   kind?: string;
   maxPages?: number;
+  compact?: boolean;
 };
 class FakeWorker {
   static created: FakeWorker[] = [];
@@ -170,6 +171,7 @@ it("a warm worker loads ahead and the next proof runs on it", async () => {
   );
   expect(FakeWorker.created).toHaveLength(1);
   expect(warm.messages.map(({ type }) => type)).toEqual(["load", "prove"]);
+  expect(warm.messages[1].compact).toBe(false);
   expect(warm.terminated).toBe(true);
   expect(proof).toMatchObject({ threads: 8, build: "pkg-threads" });
   expect(proof.singleThreadReason).toBeUndefined();
@@ -184,6 +186,61 @@ it("a warm worker loads ahead and the next proof runs on it", async () => {
   expect(FakeWorker.created).toHaveLength(2);
   release();
   again();
+});
+
+it("on iPhone consecutive proofs each use a compact worker, even across idle time", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", {
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    hardwareConcurrency: 6,
+    standalone: true,
+  });
+  const { proveTransact, warmStarkProver, sharedMemoryPages } = await prover();
+  const release = warmStarkProver();
+  expect(FakeWorker.created).toHaveLength(0);
+  for (const count of [1, 2]) {
+    const proof = proveTransact("{}");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(proof).resolves.toMatchObject({ threads: 4 });
+    expect(FakeWorker.created).toHaveLength(count);
+    const worker = FakeWorker.created[count - 1];
+    expect(worker.messages[0]).toMatchObject({
+      type: "load",
+      maxPages: 8_192,
+    });
+    expect(worker.messages[1]).toMatchObject({ type: "prove", compact: true });
+    expect(worker.terminated).toBe(true);
+  }
+  release();
+  expect(sharedMemoryPages("batch")).toBe(8_192);
+  expect(sharedMemoryPages("consolidate")).toBe(16_384);
+  expect(stored.has("seal:prover-shared-memory")).toBe(false);
+});
+
+it("keeps compact mode on iPad when shared memory is unavailable", async () => {
+  page({ isolated: false });
+  vi.stubGlobal("navigator", { platform: "MacIntel", maxTouchPoints: 5 });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { proveTransact } = await prover();
+  await expect(proveTransact("{}")).resolves.toMatchObject({ threads: 1 });
+  expect(FakeWorker.created[0].messages[1]).toMatchObject({
+    type: "prove",
+    compact: true,
+  });
+});
+
+it("counts the time before the first paint as proving and never allocates a cancelled worker", async () => {
+  const { proveTransact } = await prover();
+  const { proofRunning } = await import("./proof-activity");
+  const controller = new AbortController();
+  const proof = proveTransact("{}", undefined, controller.signal);
+  const busy = proofRunning();
+  controller.abort();
+  await expect(proof).rejects.toMatchObject({ name: "AbortError" });
+  expect(busy).toBe(true);
+  expect(proofRunning()).toBe(false);
+  expect(FakeWorker.created).toHaveLength(0);
 });
 
 it("the last page to let go terminates the unused warm worker after a grace", async () => {
@@ -441,7 +498,7 @@ it("asks for at most 2 GiB of shared memory, and 1 GiB for a transact where 2 Gi
 
 it("a refused shared memory retries smaller, then on one thread, and is remembered", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  // iOS's Home Screen app: no shared reservation of 2 GiB; 1 GiB is granted.
+  // A standard worker where the browser grants only 1 GiB.
   FakeWorker.behave = reservesAtMost(16_384);
   const { proveConsolidate, proveTransact, starkProverThreading } =
     await prover();

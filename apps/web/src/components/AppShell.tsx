@@ -1,3 +1,4 @@
+import { PHONE_QUERY } from "../../../shared/use-phone-layout";
 import {
   startTransition,
   useOptimistic,
@@ -18,6 +19,7 @@ import { NetworkMenu } from "../NetworkMenu";
 import { SealMascot } from "../SealMascot";
 import { navigation, type Page } from "./navigation";
 import { MobileNavigation } from "./MobileNavigation";
+import { PullToRefresh } from "./PullToRefresh";
 import { LanguageMenu } from "./LanguageMenu";
 import { NavMenu } from "./NavMenu";
 import { fitNav, fullNav, sameFit, type NavFit } from "./nav-fit";
@@ -30,6 +32,7 @@ import { selectedAccount } from "../account-access";
 import { useUnlockTarget } from "../saved-accounts";
 import { BootScreen } from "./BootScreen";
 import { en, plural, say, t } from "../../../shared/i18n/core";
+import "./app-shell.css";
 export function AppShell({
   config,
   page,
@@ -37,7 +40,7 @@ export function AppShell({
   navigationLocked = false,
   onNavigateIntent,
   onDeposit,
-  depositLabel = en("Deposit"),
+  depositAction = "deposit",
   celebration = 0,
   incoming = 0,
   walletButton,
@@ -45,6 +48,7 @@ export function AppShell({
   sandbox = Boolean(config.preview),
   pages,
   held = false,
+  onRefresh,
   children,
 }: {
   config: Config;
@@ -56,7 +60,7 @@ export function AppShell({
   /** Opens the funds panel (deposit, withdraw, send). */
   onDeposit?: () => void;
   /** The top navigation's main button: "Deposit", or the account step that comes before it. */
-  depositLabel?: string;
+  depositAction?: "deposit" | "unlock" | "create";
   celebration?: number;
   incoming?: number;
   walletButton: ReactNode;
@@ -64,6 +68,8 @@ export function AppShell({
   notifications?: ReactNode;
   sandbox?: boolean;
   pages?: readonly Page[];
+  /** Syncs the account again: a pull down on a phone's Overview (PullToRefresh). */
+  onRefresh?: () => Promise<unknown>;
   /** Under the boot screen ("Entering the private pool…"): laid out and loading, but not shown
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
@@ -80,7 +86,13 @@ export function AppShell({
   const unlockTarget = useUnlockTarget(
     lastOpened?.kind === "private" ? lastOpened.address : undefined,
   );
-  const unlocks = depositLabel === "Unlock" ? unlockTarget : undefined;
+  const unlocks = depositAction === "unlock" ? unlockTarget : undefined;
+  const depositLabel =
+    depositAction === "unlock"
+      ? t("Unlock")
+      : depositAction === "create"
+        ? t("Create account")
+        : t("Deposit");
   const scrollPositions = useRef(new Map<Page, number>());
   const activePage = useRef(page);
   const restoringScroll = useRef(false);
@@ -309,7 +321,7 @@ export function AppShell({
               <button
                 type="button"
                 className="topnav-deposit"
-                aria-label={say(depositLabel)}
+                aria-label={depositLabel}
                 aria-description={
                   unlocks && t("Unlock {account}", { account: unlocks.label })
                 }
@@ -323,18 +335,21 @@ export function AppShell({
               >
                 {unlocks ? (
                   <AccountAvatar account={unlocks} size={22} lock />
-                ) : depositLabel === "Unlock" ? (
+                ) : depositAction === "unlock" ? (
                   <LockKeyhole size={16} aria-hidden="true" />
                 ) : (
                   <Plus size={16} aria-hidden="true" />
                 )}
-                <span>{say(depositLabel)}</span>
+                <span>{depositLabel}</span>
               </button>
             )}
             {walletButton}
           </div>
         </header>
         <div className="app-body">
+          {page === "overview" && onRefresh && (
+            <PullToRefresh onRefresh={onRefresh} />
+          )}
           <main id="main-content" aria-busy={navigating}>
             {!online && (
               <div className="connection-notice" role="status">
@@ -432,7 +447,6 @@ const OPENING: Record<Page, string> = {
   status: en("Opening status…"),
   relayers: en("Opening relayers…"),
 };
-const MOBILE = "(max-width: 760px)";
 const DOCS = "https://docs.sealpool.app/";
 /**
  * Pages always in the top bar's "More ⌄" on wide screens (and in the bottom
@@ -468,7 +482,7 @@ function useNavFit(
     const header = bar.current;
     const copy = measure.current;
     if (!header || !copy) return;
-    const media = window.matchMedia(MOBILE);
+    const media = window.matchMedia(PHONE_QUERY);
     const update = () => {
       const actions = header.querySelector<HTMLElement>(".topbar-actions");
       const brand = header.querySelector<HTMLElement>(".brand");
