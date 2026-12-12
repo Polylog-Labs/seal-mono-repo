@@ -18,6 +18,12 @@ import {
   token,
 } from "./fixtures/environment";
 
+function depositAdapter() {
+  const address = config.sealPool.depositAdapter;
+  if (!address) throw new Error("Missing deposit adapter on the fork");
+  return new Contract(address, DEPOSIT_ADAPTER, rpc);
+}
+
 test("the global switch keeps MetaMask connected for a sponsored Shield deposit", async ({
   page,
   context,
@@ -114,11 +120,7 @@ test("the funded local wallet deposits ETH and sponsors USDC with MetaMask on an
   await expect(review).toContainText("Intent service fee");
   await review.getByRole("button", { name: "Sign and deposit" }).click();
   await expect(dock(page)).toContainText("Deposit complete");
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   const deposits = await adapter.queryFilter(
     adapter.filters.SponsoredDeposit(owner),
     initialBlock,
@@ -144,11 +146,7 @@ test("the hash-based relayer sponsors a USDC deposit from a zero-ETH wallet", as
   const initialBlock = await rpc.getBlockNumber();
   const usdc = token("USDC");
   const amount = parseUnits("100", 6);
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   expect(await rpc.getBalance(wallet.address)).toBe(0n);
 
   const panel = await openDeposit(page, "USDC");
@@ -408,9 +406,10 @@ for (const asset of ["ETH", "USDC"] as const) {
     expect(BigInt(swept.fee)).toBeLessThan(amount);
     const receipt = await rpc.getTransactionReceipt(swept.transactionHash);
     expect(receipt?.status).toBe(1);
-    expect(receipt?.to?.toLowerCase()).toBe(
-      config.sealPool.depositAddressFactory.toLowerCase(),
-    );
+    const factory = config.sealPool.depositAddressFactory;
+    if (!factory)
+      throw new Error("Missing deposit address factory on the fork");
+    expect(receipt?.to?.toLowerCase()).toBe(factory.toLowerCase());
     await expect(state("swept")).toContainText("credited", {
       timeout: 35_000,
     });
@@ -504,23 +503,40 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   const topDeposit = page.locator(".topnav-deposit");
   const card = page.locator(".shield-card");
   const shieldDock = page.locator("aside.shield-dock");
-  const pulsing = () =>
-    page
-      .locator(".shield-account")
-      .evaluate((node) =>
-        node
-          .getAnimations()
-          .some((animation) => animation.playState === "running"),
-      );
-  for (const name of ["Overview", "Swap", /^(Shielded transfers|Transfers)$/]) {
-    await nav.getByRole("button", { name, exact: true }).click();
-    await topDeposit.click();
+  async function showDeposit() {
+    // Observe the short pulse during the click. A busy browser can finish the
+    // animation before Playwright returns from the tab assertion.
+    const before = await page.evaluate(() => performance.now());
+    await Promise.all([
+      page.waitForFunction(
+        (start) =>
+          document
+            .querySelector(".shield-account")
+            ?.getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" &&
+                typeof animation.startTime === "number" &&
+                animation.startTime >= start &&
+                animation.effect instanceof KeyframeEffect &&
+                animation.effect
+                  .getKeyframes()
+                  .some((key) => key.boxShadow !== undefined),
+            ),
+        before,
+        { timeout: 30_000 },
+      ),
+      topDeposit.click(),
+    ]);
     await expect(card.getByRole("tab", { name: "Deposit" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect.poll(pulsing).toBe(true);
     await expect(shieldDock.getByRole("dialog")).toHaveCount(0);
+  }
+  for (const name of ["Overview", "Swap", /^(Shielded transfers|Transfers)$/]) {
+    await nav.getByRole("button", { name, exact: true }).click();
+    await showDeposit();
   }
   const amount = card.getByRole("textbox", { name: "Amount" });
   await amount.fill("100");
@@ -529,14 +545,8 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   );
 
   await card.getByRole("tab", { name: "Withdraw" }).click();
-  await topDeposit.click();
-  await expect(card.getByRole("tab", { name: "Deposit" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect.poll(pulsing).toBe(true);
+  await showDeposit();
   await expect(amount).toHaveValue("100");
-  await expect(shieldDock.getByRole("dialog")).toHaveCount(0);
 
   const owner = config.accounts[0];
   const nonce = await rpc.getTransactionCount(owner);
@@ -558,11 +568,7 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   await expect(shieldDock).toContainText("Deposit complete", {
     timeout: 90_000,
   });
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   const [deposit] = await adapter.queryFilter(
     adapter.filters.SponsoredDeposit(owner),
     block,
