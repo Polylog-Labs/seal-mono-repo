@@ -1,6 +1,8 @@
 import SealStark.IdealCache
 import SealStark.LazyDraw
 import SealStark.DigestExperiment
+import SealStark.DigestState
+import SealStark.AdaptiveChallenge
 
 namespace SealStark.FirstAlphaBridge
 
@@ -164,5 +166,41 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.DigestExperiment.installed_project
 #print axioms SealStark.DigestExperiment.unchanged
 #print axioms SealStark.DigestExperiment.cached_joint
+#print axioms SealStark.DigestExperiment.Ready.mono
+#print axioms SealStark.DigestExperiment.empty_related
+#print axioms SealStark.DigestExperiment.wire_injective
+#print axioms SealStark.DigestExperiment.separate
+#print axioms SealStark.DigestExperiment.prefix_injective
+#print axioms SealStark.DigestExperiment.write_grows
+#print axioms SealStark.DigestExperiment.reserve_keys
+#print axioms SealStark.DigestExperiment.Related.forward
+#print axioms SealStark.DigestExperiment.Related.short
+#print axioms SealStark.DigestExperiment.Related.unseen
+#print axioms SealStark.DigestExperiment.Related.recorded
+#print axioms SealStark.DigestExperiment.Related.new_key
+#print axioms SealStark.DigestExperiment.Related.dispatch_step
+#print axioms SealStark.DigestExperiment.ideal_pure
+#print axioms SealStark.DigestExperiment.ideal_step
+#print axioms SealStark.DigestExperiment.ideal_coins
+#print axioms SealStark.DigestExperiment.ideal_raw
+#print axioms SealStark.DigestExperiment.ideal_prefix
+#print axioms SealStark.DigestExperiment.ideal_typed
+#print axioms SealStark.DigestExperiment.Related.ideal_hit
+#print axioms SealStark.DigestExperiment.Related.ideal_miss
+#print axioms SealStark.DigestExperiment.Related.reserved
+#print axioms SealStark.DigestExperiment.Related.ordinary
+#print axioms SealStark.DigestExperiment.cost_nonneg
+#print axioms SealStark.DigestExperiment.cost_mono
+#print axioms SealStark.DigestExperiment.Related.joint_le
+#print axioms SealStark.DigestExperiment.Related.projected
+#print axioms SealStark.DigestExperiment.Related.raw_step
+#print axioms SealStark.DigestExperiment.Related.typed_step
+#print axioms SealStark.DigestExperiment.adaptive_from
+#print axioms SealStark.DigestExperiment.distance
+#print axioms SealStark.DigestExperiment.bridge
+#print axioms SealStark.DigestExperiment.bounded_distance
+#print axioms SealStark.DigestExperiment.event_bound
+#print axioms SealStark.DigestExperiment.probe_count
+#print axioms SealStark.DigestExperiment.probe_distance
 
 end SealStark.FirstAlphaBridge

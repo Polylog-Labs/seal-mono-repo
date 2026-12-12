@@ -322,11 +322,15 @@ MMCS injections, and composition with the split-path entry points.
 
 The [direct P100T transcript probe](../../formal-verification/hash-based/evidence/FIAT_SHAMIR_PROBE.md)
 maps the withdrawal fixture to the typed challenge keys required by ArkLib's
-Fiat–Shamir transfer theorem. Its first open step is the alpha draw, where the
-raw Keccak digest remains observable and feeds later transcript inputs. The
-existing sampling and fixed-prefix bounds apply to their stated experiments.
-The probe leaves the shared-oracle simulation, charged query bound and
-round-by-round extraction open.
+Fiat–Shamir transfer theorem. For the first withdrawal challenge and a
+bounded sampler with fuel f ≥ 3, Lean compares the classical lazy digest
+oracle with one online simulator using cached uniform quintics. For Q
+adaptive public calls, including raw prefix and refill queries, the
+simulator makes at most Q quintic queries. The client output distributions
+have total variation distance at most Q·(2^-126 + (2fQ + 1)/2^256).
+The proof uses information-theoretic conditional sampling. The verifier
+loop, the next typed challenge (`zeta`), the shared query budget across
+rounds and round-by-round extraction remain open.
 
 After the last fold, a word that is doomed agrees with the code on fewer than A of the n
 positions, so a fraction below a. Each of the s query indices then lands in its agreement set

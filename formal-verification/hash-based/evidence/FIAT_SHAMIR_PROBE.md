@@ -22,7 +22,7 @@ ambient oracle world.
 | --- | --- |
 | `Nonempty world.State` | Open for the release instantiation. An empty cache supplies a state once the concrete world is defined. |
 | Typed challenge keys and cached completion | Established in upstream Lean for its abstract protocol and keyed oracle. The release instantiation remains open. |
-| Concrete byte-to-key correspondence and shared history | The first alpha key has an exact decoder and a shared digest cache. For a fresh prefix, conditional sampling preserves the reply and all retained answers under later extensions. The adaptive simulation remains open. |
+| Concrete byte-to-key correspondence and shared history | Lean proves adaptive simulation of the bounded withdrawal alpha draw, including raw calls and shared refills. The next unmatched typed challenge is `zeta`. |
 | `h` (round-by-round knowledge soundness with the source verifier and output relation) | Open. The local field, agreement and fixed-prefix lemmas lack the full RBR extractor required here. |
 | `decode` and `hrel` (valid compiled output witnesses decode to valid source witnesses at acceptance) | Open. The production acceptance and serialized proof path have not been refined to the theorem's witness and relation. |
 | `hcounts` (every keyed query is counted) | Established as an abstract requirement. Open for the release reduction, which must account for raw-prefix queries, refills and grinding under one adversary budget. |
@@ -35,13 +35,12 @@ ambient oracle world.
 Offsets are half-open ranges of the decoded proof bytes. `D` denotes the
 last digest output by `t_flush`. `K(stmt, node)` denotes the *proposed*
 typed query for a challenge node. The boundaries and outputs below are
-established by the fixture replays. The keyed paths, distributions and
-accounting for the raw oracle are open.
+established by the fixture replays. The first withdrawal challenge has a bounded adaptive comparison. The remaining rounds still require keyed paths, distributions and query accounting.
 
 | Operation in order | Verifier read or raw Keccak input | Candidate correspondence |
 | --- | --- | --- |
 | Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | `FirstAlphaBridge.recognizes` identifies the exact statement and trace commitment bytes for a given seed. `AlphaPrefix.projected_query` preserves the digest and the projected cache. |
-| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | `ChallengeView.direct` simulates the raw view for one fixed fresh draw. The adaptive bridge to `K(stmt, alpha node)` remains open. |
+| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | `DigestExperiment.bridge` proves the adaptive comparison for the typed withdrawal key with a bounded sampler, including the observable digest and refills. |
 | Absorb quotient and randomizer roots, draw `zeta` | `D` plus proof `[32,96)`, 96 bytes total. Draw a quintic. | One typed `K(stmt, zeta node)` after the trace, quotient and randomizer commitments. Requires consistency of the prior digest and challenge-dependent commitments. |
 | Absorb PCS seed and OOD openings, draw `alphaPcs` | `D`, 364 PCS seed bytes, proof `[96,10376)`, 10,676 bytes total. Draw a quintic. | One typed `K(stmt, PCS node)` extending the path with the claimed openings. Requires the canonical openings and the history bridge for adaptive openings. The OOD contract check itself makes no transcript draw. |
 | Absorb FRI seed and first FRI commitment, draw `beta0` | `D`, 220 FRI seed bytes, proof `[10376,10408)`, 284 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 0)` after the first FRI root. Requires the fresh-draw bridge with the earlier transcript state. |
@@ -149,8 +148,8 @@ uses the uniform preimage law to recover the full view.
 This is an information-theoretic simulator. Enumerating the preimage is
 infeasible. The result concerns a single fresh prefix and the 32-byte
 inputs, with the cache fixed before sampling. It cannot resample a table
-already observed during an adaptive sequence. A shared simulation for
-multiple prefixes, and the cost of later transcript rounds, remain open.
+already observed during an adaptive sequence. The simulator below retains
+the consumed answers and preserves previous reservations.
 
 ## Keeping the queries that determined a reply
 
@@ -178,7 +177,7 @@ The result bounds the number of keys whose answers must be retained.
 Conditional sampling still uses a full finite table. The lazy-oracle
 comparison below accounts for which cells become visible.
 
-## First missing bridge
+## Adaptive simulation of the first withdrawal challenge
 
 The first `t_flush` hashes the 604-byte input for alpha. The upstream
 oracle answers the alpha key with a quintic. The real byte oracle answers
@@ -187,7 +186,7 @@ by the adversary and is retained as the next transcript prefix. Equating
 the marginal distribution of the five field coordinates would leave those
 raw observations and continuation state unaccounted for.
 
-The [typed target](../arklib/SealStark/FirstAlphaBridge.lean) defines the open proposition
+The [typed target](../arklib/SealStark/FirstAlphaBridge.lean) defines the proposition
 `SealStark.FirstAlphaBridge.Obligation seeds extra`. In `runReal` the
 withdrawal client uses one initially empty, lazy digest oracle. Queries
 on byte strings share the sampler's first digest and refill answers.
@@ -206,8 +205,8 @@ reply projects to a uniform quintic for any simulator, including one
 that makes further calls before returning the digest. These checks keep
 a simulator that simply returns `true` from satisfying the target.
 
-[Online.simulator](../arklib/SealStark/AlphaSimulator.lean) now satisfies the
-query-budget part of this target. A raw withdrawal prefix first asks for
+[Online.simulator](../arklib/SealStark/AlphaSimulator.lean) satisfies the
+query and distribution bounds. A raw withdrawal prefix first asks for
 the quintic at its exact key. A typed call uses the mandatory query for that
 key. Both use one table of sampled entries. The simulator forwards unrelated
 raw requests and reserves raw 32-byte answers for later refills. The
@@ -265,31 +264,58 @@ cache. Intermediate cache contents really can differ.
 observation. Given matching caches at a fresh key, `fresh_joint` bounds
 its distance to the corresponding ideal dispatch, including the rebuilt
 digest cache. Given a saved trace at a repeated key, `cached_joint` gives
-exact equality. The remaining work is to preserve these premises across
-arbitrary client histories and compose the per-call bounds.
+exact equality.
 
-Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
-the target permits at most `Q` ideal quintic queries, including any made
-while answering raw calls. The proposed total variation bound on the
-same client's output in the two experiments is
+[DigestState](../arklib/SealStark/DigestState.lean) relates the real lazy
+cache to the simulator tables and the public ideal cache. Every installed
+key has a replayable trace in the real cache. A 32-byte input can have
+a reserved answer even if the simulator has never forwarded it. A missing
+reservation implies that this input has no forwarded answer. The relation
+holds initially and after every reachable ideal dispatch, including a
+fresh conditional sample.
+
+[AdaptiveChallenge](../arklib/SealStark/AdaptiveChallenge.lean) proves
+`DigestExperiment.bridge` for the unchanged `FirstAlphaBridge.Obligation`.
+The proof uses the same `Online.simulator` at every budget. At a fresh
+key, it compares the two observations before changing the continuation.
+It then averages the continuation bound over the outputs of the ideal
+dispatch. Repeated keys and ordinary raw queries add zero distance.
+Private coins can select the next action without consuming a public call.
+
+For fuel `f = 3 + extra` and a client making at most `Q` public calls,
+the simulator makes at most `Q` ideal quintic queries, including those
+made to answer raw calls. The total variation distance between the two
+client output distributions is at most
 
 ```
 Q · (2^-126 + (2 f Q + 1) / 2^256).
 ```
 
-`allowance_small` checks the arithmetic of this target. For example, the
-expression is less than `2^-61` when both `f` and `Q` are at most `2^64`.
-These are illustrative limits. The existence of a simulator achieving
-both bounds is still open. No security level for the release follows
-from this calculation. The probe introduces no axiom.
+`event_bound` transfers any event on that output with the same additive
+loss. `bounded_distance` gives a loss below `2^-61` for the illustrative
+limits `f, Q ≤ 2^64`. The concrete `probe` uses the raw prefix answer
+to choose a 32-byte query and then requests the typed challenge. It
+returns both digests and the complete reply. `probe_count` proves that
+three public calls suffice and two do not. `probe_distance` gives a
+distance below `2^-124` for this client with fuel three.
+
+## Remaining transcript obligations
+
+This is a classical random-oracle result for the bounded first withdrawal
+challenge. The simulator uses information-theoretic conditional sampling.
+An efficient extractor needs a resource bound. Connecting the bounded
+draw to every accepted execution of the verifier's rejection loop also
+remains open. The next unmatched typed challenge is `zeta`. Its key
+depends on the trace, quotient and randomizer commitments, and the raw
+96-byte input includes the digest from the first challenge.
 
 `KeccakChallenge.challenge_bound` assumes a fresh first digest and a
 fixed prior cache of 32-byte inputs. Its single-draw exceptional-set cost
 includes `2^-126 + (2c+1)/2^256` for `c` prior cached refill inputs.
 `NonceSearch.fixed_prefix` fixes the prefix and candidate sets before the
 nonce and refill tables. Those results apply to their stated experiments.
-They do not establish the adaptive joint simulation or the RBR extraction
-hypotheses for this verifier.
+The reduction still needs an adaptive argument for the remaining rounds
+and the RBR extraction hypotheses for this verifier.
 
 The `(Q + k) * e` transfer therefore has no instantiated bound here.
 The 101.4895- and 101.3716-bit figures are modeled interactive eight- and
@@ -314,7 +340,7 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake build SealStark.DigestExperiment && \
+(cd formal-verification/hash-based/arklib && lake build SealStark.AdaptiveChallenge && \
   lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)

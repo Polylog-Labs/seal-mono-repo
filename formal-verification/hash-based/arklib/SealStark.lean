@@ -26,6 +26,8 @@ import SealStark.RefillTrace
 import SealStark.IdealCache
 import SealStark.LazyDraw
 import SealStark.DigestExperiment
+import SealStark.DigestState
+import SealStark.AdaptiveChallenge
 import SealStark.LeafDisclosure
 import SealStark.PowerTables
 import SealStark.CompressedQueries
