@@ -144,6 +144,7 @@ const say = (text: string) => console.log(`\n== ${text}`);
 const env = await startForkEnvironment(directory, {
   rehearsal,
   web: false,
+  fundTokens: false,
   maker: "off",
   // While it measures, the relayer quotes from its `actionGas` budgets.
   measuredGas: !writeGas,

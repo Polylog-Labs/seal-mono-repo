@@ -124,6 +124,8 @@ export interface ForkOptions {
   webPort?: number;
   /** Skip the web app (headless tests). */
   web?: boolean;
+  /** Set to false for ETH-only tests to skip ERC-20 balance setup. */
+  fundTokens?: boolean;
   /**
    * Quote from config/measured-gas.json (the default), or from `actionGas` alone while
    * `just measure-gas` measures (`SEAL_MEASURED_GAS=off`).
@@ -487,9 +489,8 @@ export async function startForkEnvironment(
     const sealPool = verified ?? (await deployFixture());
     const poolAddress = sealPool.contracts.pool;
     const positions = sealPool.config.positions;
-    // The headless settlement rehearsal deposits only ETH. Leave the
-    // snapshot's ERC-20 balances untouched and avoid unrelated archive reads.
-    if (!rehearsal) {
+    // Never change token balances on a restored rehearsal.
+    if (!rehearsal && options.fundTokens !== false) {
       const fund = tokenFunder(rpc);
       const funded = [...ROLES.web, ROLES.maker, ...ROLES.free];
       // The first account finds each token's balance slot; the rest reuse it.
