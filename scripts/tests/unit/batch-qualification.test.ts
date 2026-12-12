@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { batchRehearsal, batchTiming } from "../../lib/batch-qualification.ts";
+
+const windows = [3600, 14400, 43200];
+const transactions = Array.from({ length: 4 }, (_, i) => ({
+  hash: `tx${i}`,
+  block: 100 + i,
+  signedBytes: 128 * 1024 + i,
+}));
+function log() {
+  const rows: string[] = ["private startup output"];
+  function record(event: string, details: unknown, time = 100) {
+    rows.push(JSON.stringify({ event, time, details }));
+  }
+  record("batch route ready", {
+    aggregateTimeoutSeconds: 1800,
+    choiceSeconds: 1848,
+    admissionSeconds: 2148,
+    minimumWindowSeconds: 2268,
+    threads: 4,
+    windows,
+  });
+  record("batch started", { batch: "older" });
+  record("batch settled", { transactionHash: "prior" });
+  record("batch started", {
+    batch: "retry",
+    oldestQueueSeconds: 24,
+    shortestDeadlineSeconds: 3600,
+  });
+  record("batch prover steps", {
+    finished: false,
+    steps: ["scratch: /private/run"],
+  });
+  record("batch started", {
+    batch: "paid",
+    oldestQueueSeconds: 61,
+    shortestDeadlineSeconds: 3400,
+  });
+  record("batch prover steps", {
+    finished: true,
+    steps: [
+      "scratch: /private/run",
+      "[agg] Setup Level(1) node=0 seconds=5.210 VmHWM: 200 kB VmRSS: 180 kB",
+      "[agg] Prove Root node=0 seconds=122.900 VmHWM: 400 kB VmRSS: 250 kB",
+    ],
+  });
+  record("batch aggregated", { batch: "paid", seconds: 133 });
+  for (const { hash, block } of transactions) {
+    record("batch transaction sent", {
+      transactionHash: "dropped",
+      signedAt: 1,
+    });
+    record("batch transaction replaced", {
+      transactionHash: hash,
+      signedAt: 10,
+    });
+    record("batch receipt observed", { transactionHash: hash, block }, 23);
+  }
+  record("batch settled", { transactionHash: "tx3" });
+  return rows.join("\n");
+}
+test("reports retries, peak memory so far, headroom and all four observed receipts", () => {
+  const result = batchTiming(log(), transactions, windows);
+  assert.deepEqual(
+    result.trace.map((t) => t.finished),
+    [false, true],
+  );
+  assert.equal(result.trace[1].steps[1].highWaterKiB, 400);
+  assert.equal(result.trace[1].oldestQueueSeconds, 61);
+  assert.equal(result.timeoutMarginSeconds, 1667);
+  assert.ok(!JSON.stringify(result).includes("private"));
+  assert.deepEqual(
+    result.receipts.map((tx) => tx.over128KiB),
+    [false, true, true, true],
+  );
+  assert.deepEqual(
+    result.receipts.map((tx) => tx.signedToObservedSeconds),
+    [13, 13, 13, 13],
+  );
+});
+test("evidence fails on stale margins, incompatible waits, missing proof or unmatched receipts", () => {
+  for (const changed of [
+    log().replace("2148", "1248"),
+    log().replace("3400", "1000"),
+    log().replace("Prove Root", "Prove Wrap"),
+    log().replace("batch receipt observed", "batch delayed"),
+    log().replace('"block":100', '"block":101'),
+    log().replace("VmHWM", "unknown"),
+    log().replaceAll("tx3", "old"),
+  ])
+    assert.throws(() => batchTiming(changed, transactions, windows));
+  assert.throws(() => batchTiming(log(), transactions, [14400]));
+});
+test("service defaults stay implicit, explicit timing settings have the relayer's bounds", () => {
+  const defaults = batchRehearsal("dir").batch;
+  assert.equal(defaults.threads, undefined);
+  assert.equal(defaults.aggregateTimeoutSeconds, undefined);
+  const explicit = batchRehearsal("dir", "4", "3600", "off").batch;
+  assert.equal(explicit.threads, 4);
+  assert.equal(explicit.scratch, "off");
+  assert.equal(explicit.aggregateTimeoutSeconds, 3600);
+  for (const v of ["-1", "0", "65", "0.5", "NaN"])
+    assert.throws(() => batchRehearsal("dir", v));
+  for (const v of ["0", "59", "3601", "60.5"])
+    assert.throws(() => batchRehearsal("dir", "4", v));
+});

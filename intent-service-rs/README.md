@@ -247,7 +247,7 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   operation is `unsupported_operation`) answers every slot at once:
   `{"quotes":[{"window":3600,"quote":{…}},…]}`, a quote for each tier (4, 8 and 16, the batch
   size the slot pays its share of) at each wait window `/relay/info` lists (3600, 14400 and
-  43200: 1 h, 4 h and 12 h, within `batch.quoteSeconds`), tier by tier, windows ascending. Each
+  43200, or 1 h, 4 h and 12 h, subject to the limits below), tier by tier, windows ascending. Each
   is a quote of its own, with its own id and fee note, so each serves one submission; the
   client submits the one picked. The request names no `tier` or `timeoutSeconds`: one that does
   is 400. The fee is the slot's share of a batch of its tier,
@@ -356,11 +356,23 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
 | `quoteSeconds`            | 43200                                                                                          | The longest wait window offered: windows past it are left out. Up to 86,400, and at least `aggregateTimeoutSeconds` + 468 (the admission horizon and two minutes to prove). |
 | `targetWaitSeconds`       | 1200                                                                                           | A covered batch starts once its oldest slot has waited this long, full or not: 60 to 43,200.                                                                                |
 | `urgentMarginBps`         | 200                                                                                            | The thinner margin at which a batch still starts to save a slot about to miss its deadline: at most `marginBps`.                                                            |
-| `threads`                 | the machine's cores                                                                            | `seal-stark aggregate --threads`, 1 to 64. The prover runs at the lowest priority, so all cores cost direct sends nothing.                                                  |
+| `threads`                 | the machine's cores                                                                            | `seal-stark aggregate --threads`, 1 to 64. The prover runs at low priority. Check direct send latency under load.                                                  |
 | `sealStark`               | `SEAL_STARK_BIN`, else `crates/target/release/seal-stark`                                      | The prover binary.                                                                                                                                                          |
 | `rootKey`                 | `SEAL_BATCH_ROOT_KEY`, else `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` | The 16-slot root key the deployed verifier was generated from.                                                                                                              |
 | `scratch`                 | the prover's own                                                                               | `seal-stark aggregate --scratch` (a directory, or `off`).                                                                                                                   |
 | `aggregateTimeoutSeconds` | 1800                                                                                           | When an aggregation is stopped. The log's `batch prover steps` has what it finished.                                                                                        |
+
+A quoted window must be at least `aggregateTimeoutSeconds + 468` and at most
+`batch.quoteSeconds`. The default 1,800-second timeout fits every standard window.
+Above 3,132 seconds the one-hour window disappears. A wallet that needs that window
+to commit a fresh root cannot use this batch route. When no window fits, new batch
+quotes stop while existing slots can still resolve.
+
+An upgrade keeps explicit saved batch settings. When a setting is absent, the running
+binary supplies its default. Inspect the `batch route ready` startup log for the effective
+timeout, thread count, selection and admission margins and offered windows. Use the
+[release host procedure](../docs/operations/COSTS.md#historical-proving-times-and-the-release-host)
+to measure queue, proof and receipt times before enabling the route.
 
 ### Ethereum transaction submission
 

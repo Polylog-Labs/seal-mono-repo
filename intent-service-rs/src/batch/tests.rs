@@ -266,6 +266,31 @@ async fn tier_sixteen_quotes_the_lowest_fee_and_tier_four_the_highest() {
     );
 }
 
+#[test]
+fn upgraded_and_new_batch_settings_offer_only_feasible_windows() {
+    let mut c = config();
+    for (saved, timeout) in [
+        (json!({}), 1800),
+        (json!({"aggregateTimeoutSeconds":900}), 900),
+    ] {
+        c.batch = serde_json::from_value(saved).unwrap();
+        assert_eq!(c.batch.aggregate_timeout_seconds, timeout);
+        assert_eq!(c.batch.choice_seconds(), timeout + 48);
+        assert_eq!(c.batch.admission_seconds(), timeout + 348);
+        assert_eq!(c.batch.minimum_window_seconds(), timeout + 468);
+        assert_eq!(super::windows(&c), relay::BATCH_WINDOWS);
+    }
+    c.batch.aggregate_timeout_seconds = 3132;
+    assert_eq!(super::windows(&c), relay::BATCH_WINDOWS);
+    c.batch.aggregate_timeout_seconds += 1;
+    assert_eq!(super::windows(&c), [14400, 43200]);
+    c.batch.aggregate_timeout_seconds = 3600;
+    c.batch.quote_seconds = 14400;
+    assert_eq!(super::info(&c, None)["windows"], json!([14400]));
+    c.batch.quote_seconds -= 1;
+    assert!(super::windows(&c).is_empty());
+}
+
 #[tokio::test]
 async fn a_batch_quote_lasts_one_of_its_windows() {
     let c = config();
@@ -309,6 +334,16 @@ async fn a_batch_quote_lasts_one_of_its_windows() {
                 .is_err()
         );
     }
+    let mut slow = c.clone();
+    slow.batch.aggregate_timeout_seconds = 3600;
+    assert!(
+        q.for_window(&slow, &support::fee_key(), 3600, &support::QUOTE_KEY)
+            .is_err()
+    );
+    assert!(
+        q.for_window(&slow, &support::fee_key(), 14400, &support::QUOTE_KEY)
+            .is_ok()
+    );
     let mut direct = q.clone();
     direct.route = Route::Direct;
     assert!(

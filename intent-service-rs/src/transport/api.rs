@@ -1237,9 +1237,10 @@ async fn quote(
             .await
         {
             Ok(quotes) => {
+                let first_window = quotes.first().map(|slot| slot.window);
                 let fees = quotes
                     .iter()
-                    .filter(|slot| slot.window == relay::BATCH_WINDOWS[0])
+                    .filter(|slot| Some(slot.window) == first_window)
                     .map(|slot| json!({"tier":slot.quote.tier,"fee":slot.quote.fee}))
                     .collect::<Vec<_>>();
                 direct::log(

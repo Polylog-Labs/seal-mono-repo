@@ -20,6 +20,7 @@ import {
 } from "ethers";
 import { redactUrl, resolveAnvil, startAnvil } from "./deploy-chain.ts";
 import { repositoryRoot } from "./intent-service-binary.ts";
+import type { BatchRehearsal } from "./batch-qualification.ts";
 import { freePort } from "./local-postgres.ts";
 import { startPositionWeb } from "./position-environment.ts";
 import { deployLocalSealPool, sealListings } from "./seal-deployment.ts";
@@ -106,6 +107,8 @@ export interface ForkOptions {
   maker?: MakerMode;
   /** Clone this verified deployment on a private child fork for settlement tests. */
   rehearsal?: RehearsalFork;
+  /** Exercise specified service and prover binaries in a local timing run. */
+  batchRehearsal?: BatchRehearsal;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
   /**
@@ -282,7 +285,14 @@ export async function startForkEnvironment(
   directory: string,
   options: ForkOptions = {},
 ) {
-  const { rehearsal } = options;
+  const { rehearsal, batchRehearsal } = options;
+  if (
+    batchRehearsal &&
+    (rehearsal || options.maker !== "off" || options.web !== false)
+  )
+    throw new Error(
+      "Use dedicated batch binaries only on the headless mixed batch fork",
+    );
   const chainId = options.chainId ?? FORK_CHAIN_ID;
   if (
     rehearsal &&
@@ -544,6 +554,7 @@ export async function startForkEnvironment(
       port: relayerPort,
       fork: {
         executorKey: Wallet.createRandom().privateKey,
+        serviceBinary: batchRehearsal?.service,
         executorWei: parseEther("100"),
         env: {
           ...(options.measuredGas === false
@@ -553,6 +564,7 @@ export async function startForkEnvironment(
           ...(maker ? { SEAL_MAKER_CONFIG: maker.file } : {}),
         },
         configure: (runtime) => {
+          if (batchRehearsal) runtime.batch = batchRehearsal.batch;
           runtime.intentAdapter = config.sealPool.intentAdapter;
           runtime.depositAdapter = config.sealPool.depositAdapter;
           runtime.depositAddressFactory = config.sealPool.depositAddressFactory;

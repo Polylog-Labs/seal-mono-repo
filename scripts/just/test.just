@@ -22,7 +22,7 @@ typecheck-web *args:
 # Repository, CI planner, frontend policy, mirror, probe, release manifest, testnet and relayer-wire tests.
 [group('test')]
 test-repository *args: build-sdk
-    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
+    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/batch-qualification.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
 
 # Deployment journal, solver custody and listing code-hash tests.
 [group('test')]
@@ -248,6 +248,11 @@ test-relayer-fork *args: build-sdk build-contracts
 [group('fork')]
 test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
     {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
+
+# Use the exact service and prover files in a directory, without rebuilding either.
+[group('fork')]
+qualify-mixed-batches binaries *args: build-sdk build-contracts check-stark-prover
+    {{node}} scripts/tests/integration/ethereum-mixed-batches.ts --binaries "$@"
 
 # Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
 [group('fork')]

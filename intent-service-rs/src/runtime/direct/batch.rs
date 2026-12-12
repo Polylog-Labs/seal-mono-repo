@@ -241,7 +241,7 @@ impl Engine {
         let _ = submitter::send(&self.worker.config, &self.worker.rpc, &raw).await;
         log(
             "batch transaction sent",
-            json!({"target":call.to,"transactionHash":hash,"nonce":latest,"gas":call.gas,"maxFeePerGas":call.max_fee.to_string()}),
+            json!({"target":call.to,"transactionHash":hash,"nonce":latest,"gas":call.gas,"maxFeePerGas":call.max_fee.to_string(),"signedAt":signed_at}),
         );
         Ok(BatchSent::Pending {
             hash,
@@ -323,7 +323,7 @@ impl Engine {
             } else {
                 "batch transaction replaced"
             },
-            json!({"transactionHash":hash,"nonce":tx.nonce(),"maxFeePerGas":max_fee.to_string()}),
+            json!({"transactionHash":hash,"nonce":tx.nonce(),"maxFeePerGas":max_fee.to_string(),"signedAt":signed_at}),
         );
         Ok(BatchSent::Pending {
             hash,
@@ -370,6 +370,10 @@ impl Engine {
             }
             let tx = nonce::decode(candidate)?;
             let gas_used = rpc::number(&receipt["gasUsed"])?;
+            log(
+                "batch receipt observed",
+                json!({"transactionHash":hash,"block":block,"head":head}),
+            );
             let price = rpc::quantity(&receipt["effectiveGasPrice"]).unwrap_or(U256::ZERO);
             result = Some(
                 json!({"hash":hash,"success":rpc::number(&receipt["status"])? == 1,

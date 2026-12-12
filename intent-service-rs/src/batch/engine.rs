@@ -555,7 +555,9 @@ impl<H: Host> Engine<H> {
         log(
             "batch started",
             json!({"batch":id,"slots":chosen.len(),"reason":reason,"marginBps":margin,"priceWei":price.price.to_string(),
-                "startPriceWei":price.start.to_string()}),
+                "startPriceWei":price.start.to_string(),
+                "oldestQueueSeconds":chosen.iter().map(|slot| now.saturating_sub(slot.admitted_at)).max(),
+                "shortestDeadlineSeconds":chosen.iter().map(|slot| slot.expiry().saturating_sub(now)).min()}),
         );
         // The batch runs to its end within this tick: say it is in flight before it aggregates,
         // so `/relay/batch` shows it (its slots, its ETA) while it does.
@@ -655,7 +657,8 @@ impl<H: Host> Engine<H> {
                                 let killed = error.is::<super::prover::Killed>();
                                 log(
                                     "batch aggregation failed",
-                                    json!({"batch":batch.id,"error":error.to_string(),"killed":killed}),
+                                    json!({"batch":batch.id,"error":error.to_string(),"killed":killed,
+                                        "seconds":self.host.now().saturating_sub(started)}),
                                 );
                                 if killed {
                                     // The machine ran short of memory, not the proofs: the

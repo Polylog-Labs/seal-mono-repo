@@ -6,6 +6,8 @@ use super::super::{
 };
 use super::market::{self, Conversion};
 use alloy::primitives::U256;
+#[cfg(test)]
+use anyhow::Context;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -799,7 +801,7 @@ impl Quote {
         self.issued(fee_key, now() + seconds, secret)
     }
     /// The batch slot of this price whose deadline is `seconds` from now: one of `BATCH_WINDOWS`,
-    /// within `batch.quoteSeconds`. A quote of its own (`issued`).
+    /// with enough time for a proof and admission. A quote of its own (`issued`).
     pub fn for_window(
         &self,
         config: &Config,
@@ -808,10 +810,8 @@ impl Quote {
         secret: &[u8],
     ) -> Result<Self> {
         ensure!(
-            self.route == Route::Batch
-                && super::relay::BATCH_WINDOWS.contains(&seconds)
-                && seconds <= config.batch.quote_seconds,
-            "A batch quote lasts one of its windows, within batch.quoteSeconds"
+            self.route == Route::Batch && crate::batch::windows(config).contains(&seconds),
+            "A batch quote must use an offered window"
         );
         self.issued(fee_key, now() + seconds, secret)
     }
@@ -894,7 +894,9 @@ impl Quote {
             .price(config, rpc, conversion.as_ref(), new_root, tier)
             .await?;
         let seconds = if route == Route::Batch {
-            super::relay::BATCH_WINDOWS[0].min(config.batch.quote_seconds)
+            *crate::batch::windows(config)
+                .first()
+                .context("No batch window")?
         } else {
             quote_seconds(config, operation)
         };
