@@ -1,3 +1,4 @@
+import stableProfile from "../../config/maker.usdc-usdt.ethereum.json" with { type: "json" };
 import { rehearsalPool, type RehearsalFork } from "./rehearsal-fork.ts";
 import { ethereumRelayOracles } from "./ethereum-relay-oracles.ts";
 /** Deploy SealPool, fund local accounts and start the Rust relayer on an Anvil mainnet fork. */
@@ -104,6 +105,8 @@ export type MakerMode = "live" | "paper" | "off";
 
 export interface ForkOptions {
   maker?: MakerMode;
+  /** Rehearse the Ethereum stablecoin profile with local wallets and Aave deposits. */
+  stableMaker?: boolean;
   /** Clone this verified deployment on a private child fork for settlement tests. */
   rehearsal?: RehearsalFork;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
@@ -532,6 +535,7 @@ export async function startForkEnvironment(
     const relayerPort = await freePort();
     const maker = await prepareMaker(directory, {
       mode: options.maker ?? "live",
+      stableMaker: options.stableMaker,
       config,
       step,
       sealBuild,
@@ -561,7 +565,7 @@ export async function startForkEnvironment(
             contract: config.sealPool.routeSolver,
             swapRouter: MAINNET.swapRouter02,
             quoter: MAINNET.quoterV2,
-            via: [MAINNET.weth, FORK_ASSETS[0].address],
+            via: [MAINNET.weth, FORK_ASSETS[0].address, FORK_ASSETS[1].address],
             pollSeconds: 5,
             maxFeePerGasWei: "100000000000",
           };
@@ -623,6 +627,7 @@ export async function startForkEnvironment(
       accounts: Object.fromEntries(accounts.map((a, i) => [i, a])),
       maker: maker && {
         mode: maker.mode,
+        stable: Boolean(options.stableMaker),
         address: maker.address,
         status: maker.status,
       },
@@ -721,6 +726,7 @@ async function prepareMaker(
   directory: string,
   context: {
     mode: MakerMode;
+    stableMaker?: boolean;
     config: any;
     step: (line: string) => void;
     sealBuild: Promise<unknown>;
@@ -741,7 +747,17 @@ async function prepareMaker(
     "--words-out",
     join(folder, "maker-words.txt"),
   ]);
-  const { inventory, pairs, prices, gas } = forkMakerMarkets(config);
+  const markets = forkMakerMarkets(config);
+  const inventory = context.stableMaker
+    ? stableProfile.paperInventory.map(({ position: id }) => {
+        const position = config.sealPool.positions.find(
+          (p: { id: string }) => BigInt(p.id) === BigInt(id),
+        );
+        if (!position || position.mode !== "aave" || position.decimals !== 6)
+          throw new Error("Missing Ethereum stablecoin position");
+        return { position, amount: parseUnits("100000", position.decimals) };
+      })
+    : markets.inventory;
   if (mode === "live") {
     // In four notes per position: a live quote holds the smallest note that covers it, whole, and
     // live quotes may hold at most half of a position's note shares, so a maker with one note
@@ -771,6 +787,30 @@ async function prepareMaker(
     file,
     JSON.stringify(
       {
+        ...(context.stableMaker
+          ? stableProfile
+          : {
+              spreadBps: 30,
+              minEdgeBps: 2,
+              gas: markets.gas,
+              minShares: "1",
+              maxShares: (10n ** 30n).toString(),
+              // A taker refuses a settlement deadline more than three minutes away
+              // (`RFQ_MAX_SETTLE_SECONDS`), and the maker refuses to start with one.
+              quoteValiditySecs: 120,
+              deadlineSecs: 180,
+              pairs: markets.pairs,
+              prices: markets.prices,
+              ...(mode === "paper"
+                ? {
+                    paperInventory: inventory.map(({ position, amount }) => ({
+                      position: position.id,
+                      shares: amount.toString(),
+                    })),
+                  }
+                : {}),
+            }),
+        // All endpoints, keys, inventory and proving paths are local to this fork.
         paper: mode === "paper",
         rpcUrl: config.rpcUrl,
         status: `127.0.0.1:${statusPort}`,
@@ -778,24 +818,6 @@ async function prepareMaker(
         deployment: account.deployment,
         db: account.db,
         keyFile: account.key,
-        spreadBps: 30,
-        gas,
-        minShares: "1",
-        maxShares: (10n ** 30n).toString(),
-        // A taker refuses a settlement deadline more than three minutes away
-        // (`RFQ_MAX_SETTLE_SECONDS`), and the maker refuses to start with one.
-        quoteValiditySecs: 120,
-        deadlineSecs: 180,
-        pairs,
-        prices,
-        ...(mode === "paper"
-          ? {
-              paperInventory: inventory.map(({ position, amount }) => ({
-                position: position.id,
-                shares: amount.toString(),
-              })),
-            }
-          : {}),
       },
       null,
       2,

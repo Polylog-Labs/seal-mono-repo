@@ -15,7 +15,8 @@ export const environment = JSON.parse(
   relayerUrl: string;
   executor: string;
   routeSolver: string;
-  maker?: { mode: string };
+  forkBlock: number;
+  maker?: { mode: string; stable?: boolean; status: string };
   rpcUrl: string;
   config: {
     accounts: string[];

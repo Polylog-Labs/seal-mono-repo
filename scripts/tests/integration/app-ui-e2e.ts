@@ -16,6 +16,7 @@ const args = process.argv.slice(2);
 const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
+const stableMaker = args.includes("--stable-maker");
 const builderFallback = args.includes("--builder-fallback");
 const playwrightArgs = args.filter(
   (arg) =>
@@ -24,8 +25,10 @@ const playwrightArgs = args.filter(
       "--restore-db",
       "--failover-rpc",
       "--builder-fallback",
+      "--stable-maker",
     ].includes(arg),
 );
+if (stableMaker && !serve) playwrightArgs.push("stable-market.spec.ts");
 if (builderFallback && (serve || restore || failover || playwrightArgs.length))
   throw new Error(
     "Run --builder-fallback alone to exercise the two-proof RFQ.",
@@ -74,6 +77,7 @@ const environment = await startForkEnvironment(directory, {
   upstream,
   // The upstream is an archive endpoint: market quotes read it at the fork block, not Anvil.
   marketRpc: upstream,
+  stableMaker,
   block,
 });
 const { config, service, stack } = environment;

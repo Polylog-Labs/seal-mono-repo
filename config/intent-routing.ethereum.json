@@ -1,0 +1,66 @@
+{
+  "router": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+  "quoter": "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
+  "via": [
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+  ],
+  "fees": [100, 500, 3000, 10000],
+  "baseGas": 6400000,
+  "v3Gas": 100000,
+  "hopGas": 75000,
+  "stableGas": 135000,
+  "cryptoGas": 200000,
+  "curve": [
+    {
+      "address": "0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7",
+      "codeHash": "0x954a1e212c557c85043985931498ffa3e2fcbe7dfe9cd61513f36eb47d6f4dfc",
+      "coins": [
+        "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+      ],
+      "stable": true
+    },
+    {
+      "address": "0x4f493B7dE8aAC7d55F71853688b1F7C8F0243C85",
+      "codeHash": "0x5f0f1709fa823592ad75b27e32af00a8715d620dcb269be7c26fd5c873c1ce0e",
+      "coins": [
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+      ],
+      "stable": true
+    },
+    {
+      "address": "0x7F86Bf177Dd4F3494b841a37e810A34dD56c829B",
+      "codeHash": "0xffceb70c60b48d7d02df8305161e44ec2454c1bc23fabc528e9a9ec71e4e7806",
+      "coins": [
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+      ],
+      "stable": false
+    },
+    {
+      "address": "0xf5f5B97624542D72A9E06f04804Bf81baA15e2B4",
+      "codeHash": "0xe5a06bd0c8f12bc66b551b99a34cdd7d2a286a53b778244c930a8f6db01fef40",
+      "coins": [
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+      ],
+      "stable": false
+    },
+    {
+      "address": "0xD51a44d3FaE010294C616388b506AcdA1bfAAE46",
+      "codeHash": "0x9cb858c1d8e8ab8ba7dc273f146d428965b0ca686d05fb02cb4ffc62149ec928",
+      "coins": [
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+      ],
+      "stable": false
+    }
+  ]
+}

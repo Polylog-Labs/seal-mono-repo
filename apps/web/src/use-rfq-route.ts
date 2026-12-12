@@ -33,6 +33,7 @@ import {
   updateRfqProgress,
   useRfqProgress,
 } from "./rfq-progress";
+import { quoteIntent } from "./ethereum-intent-routing";
 import { quoteBestOutput, swapQuoter } from "./position-swap-quote";
 import { sealMarketClient } from "./seal-market";
 import { accountRpc } from "./rpc";
@@ -70,12 +71,14 @@ function marketQuote(
   const read = async () => {
     const fork = config.local ? config.fork : undefined;
     if (!fork?.marketRpcUrl)
-      return quoteBestOutput(
+      // Compare gross output before the separately disclosed network charge.
+      return quoteIntent(
         accountRpc(config),
         quoter,
         sell,
         buy,
         asked.assets,
+        () => 0n,
       );
     const request = new FetchRequest(fork.marketRpcUrl);
     request.timeout = RFQ_QUOTE_TIMEOUT_MS;

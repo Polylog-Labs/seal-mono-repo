@@ -136,6 +136,20 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     if config.chain_id == 1 {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
+        if let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
+            && !endpoint.is_empty()
+        {
+            ensure!(
+                !run.rehearsal(),
+                "Use a local solver configuration for rehearsals"
+            );
+            ensure!(
+                env::var(super::solver::KEY).is_ok_and(|key| !key.is_empty()),
+                "Ethereum routing needs a separate SEAL_SOLVER_PRIVATE_KEY"
+            );
+            bind_ethereum_solver(&mut config, seal_pool(&run.deployment)?, endpoint)?;
+            config.validate()?;
+        }
         if run.rehearsal() {
             let info = rpc.request("anvil_nodeInfo", json!([])).await?;
             let anchor = run.deployment["fork"]["blockNumber"]
@@ -503,6 +517,29 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
         json!({"stage":"complete","abandoned":abandoned}),
     );
     drop(lock);
+    Ok(())
+}
+
+/// Apply the opt-in profile only in memory, so the endpoint stays in the
+/// private environment and removing the opt-in disables the filler on restart.
+fn bind_ethereum_solver(config: &mut Config, seal: &Value, endpoint: String) -> Result<()> {
+    ensure!(
+        config.chain_id == 1 && config.solver.is_none(),
+        "Use either explicit solver settings or SEAL_SOLVER_PRIVATE_RPC_URL on Ethereum"
+    );
+    let contract = serde_json::from_value::<Address>(seal["routeSolver"].clone())?;
+    let adapter = serde_json::from_value::<Address>(seal["intentAdapter"].clone())?;
+    ensure!(
+        config.intent_adapter == Some(adapter)
+            && config.code_hashes.contains_key(&adapter)
+            && config.code_hashes.contains_key(&contract),
+        "The selected deployment must pin the intent adapter and route solver"
+    );
+    config.solver = Some(super::solver::ethereum_defaults(
+        contract,
+        config.max_fee_per_gas_wei.clone(),
+        endpoint,
+    ));
     Ok(())
 }
 
@@ -2099,6 +2136,32 @@ mod tests {
     use super::{requested_subsidy, *};
     use alloy::primitives::Address;
     use std::{env, ffi::OsStr};
+
+    #[test]
+    fn default_ethereum_solver_requires_both_pins_and_preserves_explicit_settings() {
+        let mut config = support::config();
+        let adapter = Address::repeat_byte(1);
+        let contract = Address::repeat_byte(2);
+        let seal = json!({"intentAdapter":adapter, "routeSolver":contract});
+        let bind =
+            |c: &mut Config| bind_ethereum_solver(c, &seal, "https://private.example".into());
+        config.chain_id = 1;
+        config.intent_adapter = Some(adapter);
+        config.code_hashes.insert(adapter, "a".into());
+        assert!(bind(&mut config).is_err());
+        config.code_hashes.insert(contract, "b".into());
+        bind(&mut config).unwrap();
+        let solver = config.solver.as_ref().unwrap();
+        assert_eq!(solver.contract, contract);
+        assert_eq!(solver.fee_tiers, [100, 500, 3000, 10000]);
+        assert_eq!(solver.via.len(), 3);
+        assert_eq!(solver.max_fee_per_gas_wei, config.max_fee_per_gas_wei);
+        assert!(solver.min_gas_margin_bps > 0);
+        assert!(bind(&mut config).is_err());
+        config.chain_id = 11155111;
+        config.solver = None;
+        assert!(bind(&mut config).is_err());
+    }
 
     /// A missing seed also points at `make reset`, which an environment from before X-Wing needs.
     /// Another missing key does not.

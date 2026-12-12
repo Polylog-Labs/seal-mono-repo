@@ -29,6 +29,21 @@ seal-cli/target/release/seal --config deployment.json --db wallet.json --key-fil
 
 `deployment.json` is `{"chainId": …, "sealPool": {"pool": "0x…", "fromBlock": …, "rfqAdapter": "0x…"}}`. The account is 24 recovery words, like any SEAL account: `seal account new` prints them once; write them down. A deposit is public, like every [deposit](DEPOSIT.md); to keep the source of your inventory private, pay the account from another SEAL account instead. Deposit inventory as several notes: an open quote holds whole notes until it expires.
 
+## Ethereum USDC and USDT
+
+Use [the stablecoin maker profile](../../config/maker.usdc-usdt.ethereum.json) for both directions between the Ethereum launch pool's USDC and USDT Aave positions. It pays from private inventory. It needs no DEX account or API key. The [public filler](../operations/SIMPLE_RELAYER.md#solver) is a separate role and can run on the same relayer.
+
+1. Rehearse with a recent Ethereum archive endpoint in `SEAL_FORK_RPC_URL`. From the repository root run `just full-e2e-test --stable-maker`. This creates disposable wallets on a local fork, deposits both Aave positions and exercises both private directions and public fills. Use a recent block so the price feeds pass the same freshness checks as on Ethereum.
+2. For Ethereum, use the reviewed chain-1 deployment and matching runtime pins. Copy `config/maker.usdc-usdt.ethereum.json` outside the checkout. Set its absolute paths for the CLI, deployment, wallet and key. Restrict access to the operator. Set `SEAL_MAKER_CONFIG` to the copy in the relayer's private environment. Leave `paper` true and run `make run`. Check `/relay/rfq/makers` for both pairs and `http://127.0.0.1:9137/maker/status` for inventory and refusals. A paper quote cannot settle.
+3. Set the exposure limits to your own capital. Amounts are **shares**. Initially one whole six-decimal stablecoin corresponds to about 10¹² Aave shares. Check current conversions with `previewDeposit` and `previewRedeem`. The example quotes about 1,000 to 25,000 tokens against a paper balance of 100,000 per asset. It limits each position to about 150,000, payouts to 100,000 per UTC day and 50,000 per hour. The live profile saves daily and rolling counters before submission. Run one maker per wallet.
+4. For live trading, verify the executor can submit a two-proof settlement in one transaction and has sufficient ETH and budget. Fund both positions in multiple notes using the CLI above. A quote can use at most two notes and all open quotes together can hold half the inventory. Set `paper` to false only in your private copy, restart and verify the actual balances. Start with small exposure. For a planned stop, let outstanding trades finish, remove the profile from the environment and restart the Ethereum relayer.
+
+With `rails.persistLimits` enabled, keep `wallet.json.rfq-limits` and its `.lock` file beside the private wallet and include both in protected backups. The ledger records payout amounts, positions and times for limit enforcement. Submitted trades consume capacity even if settlement fails or the result is unknown. A second writer, invalid ledger, missing ledger with an existing lock file or deployment mismatch prevents startup. A failed write pauses the maker before submission. Reconcile any pending trades against receipts before restarting. Restore matching state if needed. Paper mode keeps counters in memory.
+
+The profile subtracts five basis points from a live Uniswap V3 quote and charges settlement gas separately. For a reference payout of 10,000 USDT the spread is 5 USDT. At acceptance and again after proving, the latest reference less the payout and freshly estimated network cost must leave at least two basis points. The two-basis-point last look also applies. The profile refuses an oracle deviation from one USD above 50 basis points for either asset, a pool mid outside 35 basis points of the oracle ratio, stale feeds, gas above 30 gwei or a quoted network charge above 30 basis points.
+
+This is a target margin. Gas can change before inclusion. Failed transactions, rebalancing, Aave share movements and inventory losses can consume the spread. Record the actual receipt cost and the cost to replace paid inventory alongside the quoted costs in local fill history. Replenishment is manual.
+
 ## Set it up
 
 Write the maker's configuration, JSON (a `.json` file) or TOML, and name it with `SEAL_MAKER_CONFIG` in the relayer's `.env`, then start the relayer with `make run`. A maker that cannot start leaves the relayer running, and the RFQ routes answer `503 rfq_unavailable`.
@@ -63,20 +78,21 @@ The maker starts **on paper** (`paper`, true by default): it quotes and records 
 | `quoteValiditySecs` | 20 | How long a quote can be accepted (1 to 300). |
 | `deadlineSecs` | 90 | When its trade must settle, at least `quoteValiditySecs + settleMarginSecs` and at most 600. |
 | `settleMarginSecs` | 45 | Time to prove and settle: an acceptance leaving less before the deadline is refused. |
+| `minEdgeBps` | 0 | Minimum spread retained after fresh settlement costs at acceptance and again before submission. Set at or below `spreadBps`. |
 | `lastLookBps` | 10 | How much worse for you the price may be at acceptance than at the quote. |
 | `maxConcurrentLegs` | 2 | Trades proving or settling at once. |
 
 A Sepolia relayer needs none of this for test USDC and test USDT: `make run` creates and runs [its own maker](../operations/SIMPLE_RELAYER.md#a-maker-on-sepolia) from the test tokens its executor holds.
 
-`/maker/status` and the `maker` entry of `/relay/health` report quotes, fills, inventory, precommitments made ahead, refusals and whether the kill switch has halted it (`halted`). A quote never waits for `seal`: the maker reads its wallet (`seal balance`) every 30 seconds and after each trade, and makes precommitments ahead, four for each position it receives.
+The loopback `/maker/status` reports quotes, fills and their quoted costs, inventory, precommitments, refusals and any halt. Public `/relay/health` includes maker readiness and counts. The built-in Sepolia maker also reports its test inventory. A quote never waits for `seal`: the maker reads its wallet (`seal balance`) every 30 seconds and after each trade, and makes precommitments ahead, four for each position it receives.
 
 ## Pricing and limits
 
 Requests are exact-in: the taker names how many shares she sells, and the maker answers with how many it pays.
 
-- **Reference price.** `prices.source` is `uniswap` (a QuoterV2 quote for the request's size in the `poolFee` pool, checked against the Chainlink `feeds` within `toleranceBps`, answers no older than `maxAgeSecs`), `binance` (Binance spot; each feed names its `binance` symbol in USDT terms, `USDT` itself being 1) or `fixed` (a rate per pair). The pool's ETH is priced as `weth`.
+- **Reference price.** `prices.source` is `uniswap` (the best QuoterV2 output at the requested size over `feeTiers` and optional `via` routes, falling back to the configured tier when the list is empty, checked against the Chainlink `feeds` within `toleranceBps`, answers no older than `maxAgeSecs`), `binance` (Binance spot; each feed names its `binance` symbol in USDT terms, `USDT` itself being 1) or `fixed` (a rate per pair). The pool's ETH is priced as `weth`.
 - **Your price.** A quote pays the reference amount less `spreadBps`, and with `gas` less the settlement's gas in the paid position's shares.
-- **The last look.** At acceptance the maker prices the trade again, with the same spread and gas, and refuses (`price_moved`) when the quote pays more than `lastLookBps` above that.
+- **The last look.** At acceptance the maker prices the trade again, with the same spread and updated gas, and refuses (`price_moved`) when the quote pays more than `lastLookBps` above that.
 - **Expiry.** A quote is accepted by `validUntil` or not at all (`quote_expired`); the legs bind the trade's `deadline` as their expiry, and the adapter refuses a pair after it.
 - **Inventory.** Each quote holds the smallest one or two of your notes that cover it, and its leg spends exactly those, so two quotes never count the same note. Open quotes may hold at most `rails.maxQuotedShareBps` (5000) of a position's notes.
 - **Rails**, under `rails`: `maxPosition` (the most shares of a position held after a fill), `dailyVolume` (the most paid out per UTC day), `maxOpenQuotes` (16), and the kill switch: once what a position paid out within `killSwitchWindowSecs` (3600) reaches its `maxWindowNotional`, quoting and filling stop for `killSwitchPauseSecs` (600).

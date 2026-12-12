@@ -2,8 +2,8 @@
 //!
 //! Each tick walks the book, oldest first, and plans each intent's fill: the sold tokens the
 //! pool redeems for it, what the auction pulls for it, read from the adapter with its fill fee,
-//! and the swap that pays for it. With a quoter the swap goes through the route that returns the
-//! most: a pool of each configured fee tier, directly or through one `via` token. Each fill is
+//! and the swap that pays for it. Ethereum ERC-20 orders compare direct and two-hop
+//! Uniswap V3 routes, pinned Curve pools and disjoint two-leg splits. Each fill is
 //! simulated alone and kept only when what it leaves the solver covers its gas, converted to the
 //! bought token at the oracle prices, and its purchase is worth at least the configured minimum.
 //! Every swap carries that floor as its `amountOutMinimum`, so a price moved against the fill, by
@@ -30,6 +30,9 @@
 //! signs the executor's nonces from its journal, and a second sender would invalidate them.
 
 use futures_util::{StreamExt, TryStreamExt, stream};
+mod ethereum;
+pub(crate) use ethereum::ethereum_defaults;
+
 use std::{
     collections::{HashMap, HashSet},
     result::Result as StdResult,
@@ -214,6 +217,7 @@ pub(crate) struct Quoted {
 struct Answers {
     block_hash: String,
     quotes: HashMap<QuoteKey, Option<(U256, U256)>>,
+    curve: HashMap<Address, bool>,
     native: Option<Option<U256>>,
     tokens: HashMap<Address, Option<U256>>,
 }
@@ -278,6 +282,15 @@ fn verdict(owed: U256, gas_cost: U256, delivered: Delivered) -> Result<Verdict> 
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MarketQuote {
+    pub output: U256,
+    pub gas: Option<u64>,
+    route: Option<ethereum::Route>,
+    fee: U24,
+    via: Option<Via>,
+}
+
 /// An intent's fill before it is simulated: the intent, the swap that pays for it (its minimum
 /// what the auction pulls), what the auction pulls, what it delivers, and how its gas converts to
 /// the bought token (`None` only on a chain where fills may go unpriced).
@@ -286,9 +299,20 @@ struct Planned {
     venue: Venue,
     nullifiers: [B256; 2],
     swap: Swap,
+    route: Option<ethereum::Route>,
+    candidates: Vec<MarketQuote>,
     owed: U256,
     delivered: Delivered,
     pricing: Option<Pricing>,
+}
+
+impl Planned {
+    fn encode(&self) -> Result<Bytes> {
+        match self.route {
+            Some(route) => route.fill(self.venue, &self.intent, self.swap.minimum),
+            None => Ok(solver::fill(&self.venue, &self.intent, &self.swap)),
+        }
+    }
 }
 
 struct Solver {
@@ -518,6 +542,46 @@ impl Routes {
             }
         }
         Ok(best.map(|(route, _)| route))
+    }
+
+    /// Only public intents use the expanded venue set. RFQ mid-price checks
+    /// need a single V3 path and continue to use best_route.
+    pub(crate) async fn market_quotes(
+        &mut self,
+        sell: Address,
+        buy: Address,
+        amount: U256,
+        cost: Option<(U256, Pricing)>,
+        head: &Head,
+    ) -> Result<Vec<MarketQuote>> {
+        if self.ethereum_market(sell, buy)
+            && let Ok(paths) = self.market_paths(sell, buy, amount, cost, head).await
+            && !paths.is_empty()
+        {
+            return Ok(paths
+                .into_iter()
+                .map(|route| MarketQuote {
+                    output: route.output(),
+                    gas: Some(route.gas()),
+                    route: Some(route),
+                    fee: self.pool_fee,
+                    via: None,
+                })
+                .collect());
+        }
+        // Providers without Multicall3 can still quote and execute V3.
+        Ok(self
+            .best_route(sell, buy, amount, cost, head)
+            .await?
+            .into_iter()
+            .map(|q| MarketQuote {
+                output: q.output,
+                gas: None,
+                route: None,
+                fee: q.fee,
+                via: q.via,
+            })
+            .collect())
     }
 
     /// The tier a swap goes through without a quoter.
@@ -904,7 +968,7 @@ impl Solver {
                 );
                 continue;
             }
-            let data = solver::fill(&planned.venue, &planned.intent, &planned.swap);
+            let data = planned.encode()?;
             let Some(sent) = self.send(planned.venue.solver, data, GAS_CAP, head).await? else {
                 // It succeeded moments ago: the market or the note moved. Set aside for a while.
                 self.penalize(open.id, &planned.nullifiers);
@@ -939,7 +1003,56 @@ impl Solver {
         let Some(mut planned) = self.plan(open, head).await? else {
             return Ok(None);
         };
-        let now = head.timestamp;
+        let candidates = std::mem::take(&mut planned.candidates);
+        if candidates.is_empty() {
+            return match self.price_candidate(head, probe, &mut planned).await? {
+                Ok((estimate, _)) => Ok(Some((planned, estimate))),
+                Err((reason, details)) => {
+                    self.skip(open, reason, details, head.timestamp);
+                    Ok(None)
+                }
+            };
+        }
+        let mut winner = None;
+        let mut skipped = None;
+        for quote in candidates {
+            planned.swap.minimum = planned.owed;
+            planned.swap.fee = quote.fee;
+            planned.swap.via = quote.via;
+            planned.route = quote.route;
+            planned.delivered = Delivered::Quoted(quote.output);
+            match self.price_candidate(head, probe, &mut planned).await? {
+                Ok((estimate, cost)) => {
+                    let net = quote.output.saturating_sub(cost);
+                    if winner.as_ref().is_none_or(|(best, _, _, _)| net > *best) {
+                        winner = Some((net, estimate, quote, planned.swap.clone()));
+                    }
+                }
+                Err(why) => {
+                    skipped.get_or_insert(why);
+                }
+            }
+        }
+        if winner.is_none()
+            && let Some((reason, details)) = skipped
+        {
+            self.skip(open, reason, details, head.timestamp);
+        }
+        Ok(winner.map(|(_, estimate, quote, swap)| {
+            planned.delivered = Delivered::Quoted(quote.output);
+            planned.route = quote.route;
+            planned.swap = swap;
+            (planned, estimate)
+        }))
+    }
+
+    /// Transport errors abort this pass. A rejected route only rules out that candidate.
+    async fn price_candidate(
+        &mut self,
+        head: &Head,
+        probe: u64,
+        planned: &mut Planned,
+    ) -> Result<StdResult<(u64, U256), (&'static str, Value)>> {
         let amounts = |key: &str, value: U256, floor: U256| json!({key:value.to_string(),"floor":floor.to_string()});
         // Below what the auction pulls, nothing needs simulating.
         if let Delivered::Exact(amount) | Delivered::Quoted(amount) = planned.delivered
@@ -950,28 +1063,20 @@ impl Solver {
             } else {
                 "quoted"
             };
-            self.skip(
-                open,
-                "below_auction",
-                amounts(key, amount, planned.owed),
-                now,
-            );
-            return Ok(None);
+            return Ok(Err(("below_auction", amounts(key, amount, planned.owed))));
         }
-        let data = solver::fill(&planned.venue, &planned.intent, &planned.swap);
+        let data = planned.encode()?;
         let estimate = match self
             .attempt(planned.venue.solver, &data, probe.max(GAS_CAP), head)
             .await?
         {
             Ok(estimate) => estimate,
             Err(error) => {
-                self.skip(open, "reverts", json!({ "error": error }), now);
-                return Ok(None);
+                return Ok(Err(("reverts", json!({ "error": error }))));
             }
         };
         if estimate > GAS_CAP {
-            self.skip(open, "gas", json!({"gas":estimate,"cap":GAS_CAP}), now);
-            return Ok(None);
+            return Ok(Err(("gas", json!({"gas":estimate,"cap":GAS_CAP}))));
         }
         let gas_cost = match planned.pricing {
             Some(pricing) => {
@@ -998,8 +1103,7 @@ impl Solver {
                 solver::gas_in_token(with_margin, pricing.native, pricing.token, pricing.decimals)?
             }
             None if self.min_gas_margin_bps > 0 => {
-                self.skip(open, "unpriced", json!({}), now);
-                return Ok(None);
+                return Ok(Err(("unpriced", json!({}))));
             }
             None => U256::ZERO,
         };
@@ -1012,25 +1116,23 @@ impl Solver {
                     Delivered::Unquoted => ("quoted", U256::ZERO),
                 };
                 let floor = planned.owed.saturating_add(gas_cost);
-                self.skip(open, "gas_cost", amounts(key, value, floor), now);
-                return Ok(None);
+                return Ok(Err(("gas_cost", amounts(key, value, floor))));
             }
         };
         if !matches!(planned.delivered, Delivered::Exact(_)) {
             planned.swap.minimum = floor;
         }
         // Unquoted, only the swap itself can say whether it returns the floor.
-        if check {
-            let data = solver::fill(&planned.venue, &planned.intent, &planned.swap);
+        if check || planned.route.is_some() {
+            let data = planned.encode()?;
             if !self
                 .succeeds(planned.venue.solver, &data, GAS_CAP, head)
                 .await?
             {
-                self.skip(open, "gas_cost", json!({"floor":floor.to_string()}), now);
-                return Ok(None);
+                return Ok(Err(("gas_cost", json!({"floor":floor.to_string()}))));
             }
         }
-        Ok(Some((planned, estimate)))
+        Ok(Ok((estimate, gas_cost)))
     }
 
     /// Says why `open` is left unfilled on this pass: `solver_fill_skipped` with the intent, the
@@ -1275,6 +1377,7 @@ impl Solver {
         let routes = self.routes.for_pair(sell, buy);
         let venue = routes.venue;
         let (mut fee, mut via) = (routes.unquoted(), None);
+        let mut candidates = Vec::new();
         let delivered = if venue.pooled(sell) == venue.pooled(buy) {
             // One token, or ETH and WETH: exactly the redeemed amount.
             Delivered::Exact(amount)
@@ -1282,7 +1385,8 @@ impl Solver {
             let cost = pricing
                 .map(|pricing| gas_price.map(|price| (price, pricing)))
                 .transpose()?;
-            let Some(best) = routes.best_route(sell, buy, amount, cost, head).await? else {
+            candidates = routes.market_quotes(sell, buy, amount, cost, head).await?;
+            let Some(best) = candidates.first() else {
                 let pair = json!({"sell":sell,"buy":buy,"amount":amount.to_string()});
                 self.skip(open, "no_route", pair, now);
                 return Ok(None);
@@ -1295,6 +1399,8 @@ impl Solver {
         let exact = matches!(delivered, Delivered::Exact(_));
         Ok(Some(Planned {
             intent: checked.intent,
+            route: None,
+            candidates,
             venue,
             nullifiers,
             swap: Swap {
