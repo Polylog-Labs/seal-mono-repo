@@ -77,8 +77,35 @@ one recognized reply and the whole projected cache to a lazy typed
 **digest** query, including a hit on an earlier raw request. For a draw
 with fuel `f`, `raw_cost` bounds raw calls by `f` and `typed_cost`
 bounds recognized calls by one, even if every candidate is rejected.
-These bounds apply to the finite sampler. A full reduction still needs
-a cost for the adversary's own traffic and a bound on exhaustion.
+
+## Mixed requests on a single digest oracle
+
+[DigestRoute](../arklib/SealStark/DigestRoute.lean) fixes one seed per
+direct profile. The routing function sends every recognized raw input to
+the same slot as its typed key. Other inputs keep their original bytes as
+keys. `restore` recovers the initial byte table, `no_copy` rules out a
+second raw entry for a recognized key, and `update` preserves the
+partition after each new answer.
+
+`mixed` proves equality of the output and final cache distributions
+after this change of keys. The client can choose its next action after
+any answer, interleave private coins, and ask raw queries before and
+after either direct request. Each direct call runs `TraceAlpha.draw`
+with a fixed fuel limit `f`, returning the five coefficients, last digest
+and number of words left, or explicit exhaustion. The table may already
+contain answers, including refill inputs.
+
+For at most `Q` public requests, `typed_bound` charges at most `Q`
+recognized digest calls across both profiles. `digest_bound` charges at
+most `Q * max 1 f` digest calls including refills. Both count hits.
+`needs_one` rules out a zero bound for a direct call with positive fuel.
+`stage_cost` includes all the internal nodes of the actual direct trace
+tree and still charges at most one recognized digest. The tree bound
+starts from supplied leaf labels.
+
+The results model a shared random function with digest-valued replies.
+They leave the probability of fuel exhaustion, simulation from an ideal
+quintic oracle and the cost of later transcript rounds open.
 
 ## First missing bridge
 
@@ -99,8 +126,9 @@ statement/node key. The simulator must expose a consistent last digest and
 unconsumed word count, and must answer arbitrary raw queries before and
 after adaptive alpha keys. Its cost bound counts the resulting typed alpha
 queries, and its error bounds the Boolean observation difference in the
-direction needed by a forgery reduction. Neither the simulator nor cost
-and error bounds are established here. The proposition introduces no axiom.
+direction needed by a forgery reduction. The routing lemma above charges
+digest calls. The ideal simulator, its quintic query bound and its
+distinguishing error remain open. The proposition introduces no axiom.
 
 `KeccakChallenge.challenge_bound` assumes a fresh first digest and a
 fixed prior cache of 32-byte inputs. Its single-draw exceptional-set cost

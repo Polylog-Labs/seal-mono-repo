@@ -1,5 +1,5 @@
 import SealStark.NonceSearch
-import SealStark.AlphaPrefix
+import SealStark.DigestRoute
 
 namespace SealStark.FirstAlphaBridge
 
@@ -60,6 +60,16 @@ theorem recognizes (seed : TraceAlpha.Seed) (bs : List UInt8) (k : AlphaKey) :
 #print axioms SealStark.AlphaPrefix.projected_query
 #print axioms SealStark.AlphaPrefix.raw_cost
 #print axioms SealStark.AlphaPrefix.typed_cost
+#print axioms SealStark.DigestRoute.restore
+#print axioms SealStark.DigestRoute.no_copy
+#print axioms SealStark.DigestRoute.update
+#print axioms SealStark.DigestRoute.adaptive
+#print axioms SealStark.DigestRoute.adaptive_coins
+#print axioms SealStark.DigestRoute.mixed
+#print axioms SealStark.DigestRoute.typed_bound
+#print axioms SealStark.DigestRoute.digest_bound
+#print axioms SealStark.DigestRoute.needs_one
+#print axioms SealStark.DigestRoute.stage_cost
 #print axioms recognizes
 
 private def isPublic : RealAPI.Domain → Bool

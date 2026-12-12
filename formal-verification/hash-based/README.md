@@ -596,8 +596,12 @@ It pins ArkLib and its dependencies in its Lake manifest.
   fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
   first challenge for fresh, distinct leaf keys in a shared random oracle.
   `TraceAlpha.fresh_stage` delays installing those keys until after the
-  challenge, preserving the continuation and final cache. Joint simulation
-  of adaptive openings without the private keys remains open.
+  challenge, preserving the continuation and final cache. `DigestRoute.mixed`
+  interleaves adaptive raw calls, private coins and both bounded direct
+  samplers. For `Q` public requests it proves at most `Q` recognized
+  first-digest calls and `Q * max 1 fuel` total digest calls. Joint
+  simulation of adaptive openings without the private keys and the
+  replacement of typed digests by ideal quintics remain open.
 * `AdaptiveFri.simulates` couples the whole initial client FRI polynomial,
   early trace/chunk/randomizer openings and later queried residues when the
   row selector sees that polynomial. `ClientFriWord.schedule` includes current
