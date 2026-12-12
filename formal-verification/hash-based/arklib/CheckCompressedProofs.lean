@@ -4,7 +4,7 @@ import SealStark.KAbsorb
 import SealStark.PackedSettlementDecode
 import SealStark.CompressedQueries
 import SealStark.QuotientVerifier
-import SealStark.RootSplit
+import SealStark.RootDuplicateRows
 
 /-! Replay all compressed authentication from genuine Rust proof fixtures
 using VCVio's executable EVM Keccak. Recompute challenges from public inputs,
@@ -81,13 +81,13 @@ private def extension : Replay Ext5 := do
   let coords ← (Array.range 5).mapM fun _ => lane
   return Ext.ofFn (P := ext5Params) fun j => coords[j.val]!
 
-private def sampleQueries (pow : Array UInt8) (bits count logLde : Nat) : Replay (Array Nat) := do
+private def sampleQueryWords (pow : Array UInt8) (bits count : Nat) : Replay (Array Nat) := do
   if (← get).wordsLeft = 0 then flush
   let rawPow := pow.foldr (fun b n => 256*n+b.toNat) 0
   if pow.size != 4 || rawPow ≥ fieldSize then throw "noncanonical grinding witness"
   observe pow
   if (← word) % 2^bits != 0 then throw "query grinding check failed"
-  (Array.range count).mapM fun _ => do return (← word) % 2^logLde
+  (Array.range count).mapM fun _ => word
 
 private structure Challenges where
   alpha : Ext5
@@ -117,7 +117,8 @@ private def derive (c : Bool) (cd : Array UInt8) (pv : Array Nat) : Replay Chall
     observe (cd.extract (commits+32*r) (commits+32*(r+1)))
     extension
   observe (cd.extract terminal (terminal+20))
-  let indices ← sampleQueries (cd.extract (terminal+20) (terminal+24)) 22 17 (directLeaves c).logLde
+  let draws ← sampleQueryWords (cd.extract (terminal+20) (terminal+24)) 22 17
+  let indices := draws.map (· % 2^(directLeaves c).logLde)
   return ⟨alpha,zeta,alphaPcs,betas,indices⟩
 
 private def fieldAt (cd : Array UInt8) (off : Nat) : KoalaBear.Field :=
@@ -293,7 +294,7 @@ private def rootDomainSeeds : Except String (Array UInt8 × Array UInt8 × Array
   return (← seed "D_SEED_B", ← seed "D_SEED_P", ← seed "D_SEED_F")
 
 private def deriveRoot (cd prep : Array UInt8) (pv : Array Nat) :
-    Replay (Ext5 × Ext5 × Challenges) := do
+    Replay (Ext5 × Ext5 × Challenges × RootQueryRows.Draws) := do
   let (seedB, seedP, seedF) ← liftM rootDomainSeeds
   let layout := Profile.root16.layout
   let opened := layout.start + 20*layout.terminals
@@ -318,8 +319,12 @@ private def deriveRoot (cd prep : Array UInt8) (pv : Array Nat) :
     extension
   let pow := layout.finalAt + 20*layout.finalCount
   observe (cd.extract layout.finalAt pow)
-  let queries ← sampleQueries (cd.extract pow (pow+4)) rootPowBits rootQueries 24
-  return (lookupAlpha, lookupBeta, ⟨alpha,zeta,alphaPcs,betas,queries⟩)
+  let words ← sampleQueryWords (cd.extract pow (pow+4)) rootPowBits rootQueries
+  unless words.size == rootQueries && words.all (· < 2^32) do
+    throw "invalid root transcript draw count or width"
+  let draws : RootQueryRows.Draws := fun q => Fin.ofNat _ words[q.val]!
+  let indices := words.map (· % 2^24)
+  return (lookupAlpha, lookupBeta, ⟨alpha,zeta,alphaPcs,betas,indices⟩, draws)
 
 private def readRootClaim (fri : Bool) (file : System.FilePath) :
     IO (RootSplit.Head fri × List Digest) := do
@@ -331,6 +336,14 @@ private def readRootClaim (fri : Bool) (file : System.FilePath) :
   let siblings := List.ofFn fun i : Fin ((bytes.size-headEnd)/32) =>
     digestAt bytes (headEnd+32*i.val)
   return (head, siblings)
+
+/-- Replace every saved query word with an out-of-range value so the
+stage-6 byte comparison cannot succeed by reusing the prover's data. -/
+private def clearQueries {fri : Bool} (head : RootSplit.Head fri) : RootSplit.Head fri :=
+  Vector.ofFn fun i =>
+    if RootSplit.rootCount fri ≤ i.val ∧ i.val < RootSplit.rootCount fri + rootQueries then
+      Vector.replicate 32 0xff
+    else head[i.val]
 
 /-- Replay both authenticated 16-slot path segments and their concatenation
 using the current key's immutable preprocessed root. -/
@@ -355,7 +368,16 @@ private def checkRootPaths (dir : System.FilePath) (obj : Json) (limbs : Array N
     | throw (IO.userError "invalid input query words")
   let some friIndices := RootSplit.indices fri
     | throw (IO.userError "invalid FRI query words")
-  let (lookupAlpha, lookupBeta, tr) ← IO.ofExcept ((deriveRoot prefixBytes prep limbs).run' ⟨#[],0⟩)
+  let (lookupAlpha, lookupBeta, tr, draws) ← IO.ofExcept
+    ((deriveRoot prefixBytes prep limbs).run' ⟨#[],0⟩)
+  -- Rebuild both byte intervals from the raw Keccak words, independently of
+  -- the path checker's decoder and the prover's saved indices.
+  let cleared : RootSplit.Heads := ⟨clearQueries inputs, clearQueries fri⟩
+  let rebuilt := RootClaimIndices.emit draws cleared
+  unless rebuilt.input == inputs && rebuilt.fri == fri do
+    throw (IO.userError "16-slot stage-6 query bytes differ from the path claim heads")
+  unless RootDuplicateRows.allDups (RootClaimIndices.masked draws) cleared do
+    throw (IO.userError "16-slot duplicate query digests differ")
   for (name,value) in [("lookupAlpha",lookupAlpha),("lookupBeta",lookupBeta),
       ("alpha",tr.alpha),("zeta",tr.zeta),("alphaPcs",tr.alphaPcs)] do
     unless value = (← IO.ofExcept (challenge obj name)) do
