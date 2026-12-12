@@ -792,6 +792,20 @@ Submitting an already priced direct spend, status polls and local storage
 do not use those credits. The RPC scheduler reserves capacity for signing,
 broadcast and recovery across all clients.
 
+Book publication, market pricing and deposit quotes share the fee grid's
+observed head. A newer block announcement, an observed replacement at the
+same height or an expired snapshot forces another read. Cancellation and
+the signing engine still read their own heads.
+
+The relayer shares one adapter validation per block hash, adapter and exact
+encoded intent, including the proof and both nullifiers. Local proof and
+storage checks still apply. A transaction simulation can reuse a named
+contract revert from the same block hash, executor, target, calldata and gas
+cap. The engine still checks canonicality before refusing it and re-simulates
+every success. RPC errors, unrecognized reverts and failures of estimates
+or access lists are retried. Each cache keeps up to 512 entries for one
+block in memory. Further keys run without retention.
+
 A client waits 2 seconds between two quotes and 15 seconds between two writes of
 another kind, such as two submissions;
 sooner, it is told 429 `Intent service cooldown` with `Retry-After`. Tor clients,

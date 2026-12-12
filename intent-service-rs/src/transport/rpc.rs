@@ -1695,6 +1695,20 @@ mod tests {
         assert_eq!(known_revert(&again), Some("InvalidProof"));
         assert_eq!(calls(), 1, "only the canonical hash read remains");
         state.revert.store(false, Ordering::SeqCst);
+        let mut other = c.clone();
+        other.executor = Address::repeat_byte(0x93);
+        assert_ne!(other.executor, c.executor);
+        rpc.simulate(&other, c.pool, &data, &h, 1).await.unwrap();
+        assert_eq!(calls(), 5, "independent executor");
+        // A provider problem must leave the replacement request retryable.
+        let fresh = Bytes::from_static(&[4]);
+        state.simulation_unavailable.store(true, Ordering::SeqCst);
+        let transient = rpc.simulate(&c, c.pool, &fresh, &h, 1).await.unwrap_err();
+        assert_eq!(known_revert(&transient), None);
+        state.simulation_unavailable.store(false, Ordering::SeqCst);
+        calls();
+        rpc.simulate(&c, c.pool, &fresh, &h, 1).await.unwrap();
+        assert_eq!(calls(), 5);
         for _ in 0..2 {
             rpc.simulate(&c, c.pool, &data, &h, 2).await.unwrap();
             assert_eq!(
