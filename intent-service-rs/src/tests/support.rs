@@ -80,7 +80,7 @@ pub(crate) fn solve_work(challenge: &Value, path: &str, body: &[u8]) -> String {
         })
         .unwrap()
 }
-pub(super) fn authenticate(q: &mut Quote) {
+pub(crate) fn authenticate(q: &mut Quote) {
     q.signature = crate::domain::quote::sign(&QUOTE_KEY, &q.signing_bytes().unwrap()).unwrap();
 }
 
@@ -230,7 +230,7 @@ pub(crate) struct MockChain {
     pub(super) position_tokens: Mutex<BTreeMap<primitives::Address, primitives::Address>>,
     pub(crate) timestamp: u64,
     /// Headers for tests advancing the head while older blocks remain queryable.
-    pub(crate) headers: Mutex<BTreeMap<String, (u64, String)>>,
+    headers: Mutex<BTreeMap<String, (u64, String)>>,
     pub(super) stale: AtomicBool,
     pub(super) oracle_reads: AtomicUsize,
     pub(crate) confirmed: AtomicBool,
@@ -258,6 +258,18 @@ pub(crate) struct MockChain {
     /// Nullifiers `nullifierSpent` answers true for.
     pub(crate) spent: Mutex<std::collections::BTreeSet<B256>>,
 }
+
+impl MockChain {
+    pub(crate) fn head_at(&self, number: u64, timestamp: u64) {
+        let hash = format!("0x{number:064x}");
+        self.headers
+            .lock()
+            .unwrap()
+            .insert(format!("0x{number:x}"), (timestamp, hash));
+        self.block_number.store(number, Ordering::SeqCst);
+    }
+}
+
 /// The answer to a call of one of the pool's views (`SealPool`), as a word in hex.
 fn pool_view(state: &MockChain, data: &str) -> Option<String> {
     let data = crypto::decode(data).ok()?;

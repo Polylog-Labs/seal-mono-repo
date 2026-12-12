@@ -537,8 +537,7 @@ mod tests {
         // Local time alone still allows execution at either block.
         let end = now() + 42;
         quote.deadline = end.to_string();
-        quote.signature =
-            crate::domain::quote::sign(&worker.quote_key, &quote.signing_bytes().unwrap()).unwrap();
+        support::authenticate(&mut quote);
         let payload = support::payload(config, &quote);
         let evaluate = async || {
             worker::evaluate_direct(
@@ -564,23 +563,14 @@ mod tests {
             cost: signed["cost"].as_str().unwrap().into(),
             priced_gas: signed["pricedGas"].as_u64(),
         };
-        let head_at = |number, timestamp| {
-            let hash = format!("0x{number:064x}");
-            chain
-                .headers
-                .lock()
-                .unwrap()
-                .insert(format!("0x{number:x}"), (timestamp, hash));
-            chain.block_number.store(number, Ordering::SeqCst);
-        };
-        head_at(101, end - 24);
+        chain.head_at(101, end - 24);
         let sent = worker::recover_direct(config, rpc, saved(), &worker.quote_key)
             .await
             .unwrap();
         assert_eq!(sent["state"], "broadcast");
         assert_eq!(sent["hash"], signed["hash"]);
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
-        head_at(102, end - 12);
+        chain.head_at(102, end - 12);
         assert!(quote.has_direct_window(now()).unwrap());
         let admission = evaluate().await;
         assert_eq!(admission["state"], "rejected");

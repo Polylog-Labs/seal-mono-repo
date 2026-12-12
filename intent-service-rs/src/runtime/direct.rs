@@ -2006,6 +2006,49 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn one_slot_left_refuses_fresh_intents_and_retires_deferred_ones() {
+        let pool = db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require").unwrap();
+        let (mut engine, chain, server, root) = engine_fixture(support::config(), pool).await;
+        let config = &engine.worker.config;
+        let rpc = &engine.worker.rpc;
+        let mut queued = support::quote(config, rpc, "transfer").await;
+        let mut fresh = support::quote(config, rpc, "transfer").await;
+        assert_ne!(queued.id, fresh.id);
+        let end = now() + 42;
+        for q in [&mut queued, &mut fresh] {
+            q.deadline = end.to_string();
+            support::authenticate(q);
+        }
+        let request = support::payload(config, &queued);
+        let retry = support::payload(config, &fresh);
+        let id = journal::id(&queued.id).unwrap();
+        chain.head_at(101, end - 24);
+        chain.pending_nonce.store(1, Ordering::SeqCst);
+        let saved = engine.submit(request.clone()).await.unwrap();
+        assert_eq!(saved["reason"], "executor_nonce_gap");
+        assert!(!engine.journal.data.records[&id].nullifiers.is_empty());
+
+        chain.pending_nonce.store(0, Ordering::SeqCst);
+        chain.head_at(102, end - 12);
+        assert!(fresh.has_direct_window(now()).unwrap());
+        // A new request must not receive an acceptance receipt or consume a
+        // journal slot when the chain is ahead of the local clock.
+        let error = engine.submit(retry).await.unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&AdmissionError::Invalid));
+        assert_eq!(engine.journal.data.records.len(), 1);
+        // The earlier request did get a receipt. Retain its terminal outcome.
+        let status = engine.submit(request.clone()).await.unwrap();
+        assert_eq!(status["state"], "rejected");
+        assert_eq!(status["error"], "expired");
+        assert_eq!(engine.submit(request).await.unwrap(), status);
+        let entry = &engine.journal.data.records[&id];
+        assert!(entry.nullifiers.is_empty() && entry.request.is_none() && entry.signed.is_none());
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
+        server.abort();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_new_block_reevaluates_deferred_work_before_the_next_tick() {
         let pool = db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require").unwrap();
         let (engine, chain, server, root) = engine_fixture(support::config(), pool).await;
