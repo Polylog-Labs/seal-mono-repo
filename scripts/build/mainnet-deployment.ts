@@ -20,6 +20,7 @@ import {
 import type { SealPosition } from "../lib/seal-deployment.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
+import { sha256Hex } from "../lib/deploy-plan.ts";
 import { connect, isLoopback } from "../lib/deploy-chain.ts";
 
 type DeploymentRpc = ContractRunner & {
@@ -61,8 +62,12 @@ export async function verifyMainnetDeployment(
   provider: (url: string) => DeploymentRpc = connect,
   rehearsal = false,
 ) {
-  const read = async (file: string) =>
-    JSON.parse(await readFile(join(directory, file), "utf8"));
+  const records: Record<string, string> = {};
+  const read = async (file: string) => {
+    const bytes = await readFile(join(directory, file));
+    records[file] = sha256Hex(bytes);
+    return JSON.parse(bytes.toString());
+  };
   const [wallet, pins, receipts] = await Promise.all([
     read("mainnet-config.json"),
     read("relayer-pins.json"),
@@ -121,11 +126,11 @@ export async function verifyMainnetDeployment(
       );
     runtime.set(address, contract.codeHash);
   }
-  const contracts = new Map<string, { name: string }>();
+  const contracts = new Map<string, { name: string; creationTx: string }>();
   for (const contract of receipts.contracts) {
     const address = getAddress(contract.address);
     assert.ok(!contracts.has(address), "Duplicate deployed contract address");
-    contracts.set(address, { name: contract.name });
+    contracts.set(address, { name: contract.name, creationTx: contract.hash });
   }
   verifyDeploymentRoles(wallet.sealPool, contracts);
   const release = receipts.release;
@@ -180,6 +185,7 @@ export async function verifyMainnetDeployment(
       1n,
       "RPC is on the wrong chain",
     );
+    let fork: { number: number; hash: string } | null = null;
     if (rehearsal) {
       const client = String(await rpc.send("web3_clientVersion", []));
       assert.match(client, /anvil/i);
@@ -196,6 +202,9 @@ export async function verifyMainnetDeployment(
         wallet.fork.blockHash.toLowerCase(),
         "Fork anchor mismatch",
       );
+      assert.ok(forkBlock?.hash);
+      assert.equal(forkBlock.number, wallet.fork.blockNumber);
+      fork = { number: forkBlock.number, hash: forkBlock.hash };
     }
     const creations = new Map<string, string>();
     for (const tx of receipts.transactions) {
@@ -273,6 +282,30 @@ export async function verifyMainnetDeployment(
       checkpoint.hash.toLowerCase(),
       "Deployment checkpoint mismatch",
     );
+    assert.ok(block?.hash);
+    // Select only public fields from the records and RPC. Never carry forward
+    // the wallet's endpoints, the private journal or the provider's fork URL.
+    return {
+      chainId: 1,
+      pool,
+      fork,
+      verifiedAt: { number: head.number, hash: head.hash },
+      checkpoint: { number: block.number, hash: block.hash },
+      poolManager: manager,
+      positions,
+      intentFillFeeBps: 0,
+      commit: release.commit as string,
+      planSha256: release.planSha256 as string,
+      target: release.target as string,
+      records: Object.fromEntries(Object.entries(records).sort()),
+      contracts: [...runtime]
+        .map(([address, codeHash]) => ({
+          address,
+          codeHash,
+          ...contracts.get(address),
+        }))
+        .sort((a, b) => (a.address < b.address ? -1 : 1)),
+    };
   } finally {
     rpc.destroy();
   }

@@ -1,7 +1,6 @@
 /** The Ethereum deployment journal is private. Only the completed public files belong in config/ethereum. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +28,10 @@ import {
   checkSavedDeployment,
   lockDeploymentRun,
 } from "../lib/deploy-journal.ts";
-import { readEthereumCreations } from "../lib/ethereum-creations.ts";
+import {
+  ethereumPlanSha256,
+  readEthereumCreations,
+} from "../lib/ethereum-creations.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import {
   ethereumLaunchPositions,
@@ -74,10 +76,7 @@ const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const commit = git("rev-parse", "HEAD");
 const creationArtifacts = await readEthereumCreations(root);
-const fingerprint = createHash("sha256")
-  .update(commit)
-  .update(JSON.stringify(profile))
-  .digest("hex");
+const fingerprint = ethereumPlanSha256(commit);
 const rpc = connect(endpoint);
 let lock: Awaited<ReturnType<typeof lockDeploymentRun>> | undefined;
 try {

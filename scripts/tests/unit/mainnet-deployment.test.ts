@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,7 +15,22 @@ import {
   ethereumWeth,
 } from "../../lib/ethereum-listings.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
-import { readEthereumCreations } from "../../lib/ethereum-creations.ts";
+import {
+  ethereumPlanSha256,
+  readEthereumCreations,
+} from "../../lib/ethereum-creations.ts";
+import {
+  ethereumForkManifest,
+  forkSource,
+} from "../../release/ethereum-fork.ts";
+import {
+  catalogDeployments,
+  main as releaseCommand,
+  verifyRelease,
+  type SignedRelease,
+} from "../../release/manifest.ts";
+import { sha256Hex } from "../../lib/deploy-plan.ts";
+import { starkProverVersion } from "../../build/stark-prover-version.ts";
 
 // Use real constructor/child relationships and named addresses from the recorded Sepolia
 // rehearsal. The provider and runtime bytes here are synthetic and report chain ID 1.
@@ -193,6 +208,173 @@ test("joins the deployment record to successful creation receipts and latest Eth
     })),
     /checkpoint mismatch/,
   );
+});
+
+async function localDeployment() {
+  const run = await mkdtemp(join(directory, "fork-"));
+  const fork = {
+    chainId: 1,
+    blockNumber: transactions[0].block - 1,
+    blockHash,
+  };
+  const config = {
+    ...wallet,
+    local: true,
+    rpcUrl: "http://127.0.0.1:18545",
+    fork,
+  };
+  const commit = "a".repeat(40);
+  const receipt = {
+    ...release,
+    commit,
+    planSha256: ethereumPlanSha256(commit),
+    target: "fork-" + fork.blockHash,
+  };
+  for (const [name, value] of Object.entries({
+    "mainnet-config": config,
+    "relayer-pins": record,
+    "deployment-receipts": {
+      ...record,
+      transactions,
+      contracts,
+      release: receipt,
+    },
+  }))
+    await writeFile(join(run, name + ".json"), JSON.stringify(value));
+  const provider = {
+    ...rpc,
+    async send(method: string) {
+      if (method === "web3_clientVersion") return "anvil/v1.5.1";
+      if (method === "anvil_nodeInfo")
+        return {
+          forkConfig: {
+            forkBlockNumber: fork.blockNumber,
+            forkUrl: "private-upstream",
+          },
+        };
+      assert.equal(method, "eth_chainId");
+      return "0x1";
+    },
+  };
+  const source = { commit, sourceTree: "b".repeat(40) };
+  return { run, fork, config, source, provider };
+}
+
+test("a local chain-ID-1 catalog requires the original fork and cannot select a live release", async () => {
+  const { run, fork, config, provider } = await localDeployment();
+  await assert.rejects(
+    verifyMainnetDeployment(run, () => provider),
+    /live or rehearsal/,
+  );
+  await assert.rejects(catalogDeployments(config), /public release deployment/);
+  await assert.rejects(
+    verifyMainnetDeployment(
+      run,
+      () => ({
+        ...provider,
+        getBlock: async (tag) =>
+          tag === fork.blockNumber
+            ? { number: tag, hash: "0x" + "91".repeat(32) }
+            : rpc.getBlock(tag),
+      }),
+      true,
+    ),
+    /Fork anchor mismatch/,
+  );
+  assert.throws(() => forkSource(() => " M scripts/file.ts"), /clean checkout/);
+});
+
+test("fork evidence binds deployed code, checksummed site, prover, records and named builds to one checkout", async () => {
+  const { run, fork, source, provider } = await localDeployment();
+  const deployed = await verifyMainnetDeployment(run, () => provider, true);
+  const site = join(run, "dist");
+  const prefix = join(site, "prover", starkProverVersion());
+  await cp(
+    new URL("../../../releases/prover/seal-wasm/", import.meta.url),
+    prefix,
+    { recursive: true },
+  );
+  await writeFile(join(prefix, "stark-prover.js"), "// bundled worker");
+  await writeFile(join(site, "index.html"), "<html></html>");
+  const config = join(site, "mainnet-config.json");
+  await cp(join(run, "mainnet-config.json"), config);
+  const binary = join(run, "seal");
+  await writeFile(binary, "test binary");
+  const input = "seal:x86_64-unknown-linux-gnu=" + binary;
+  const report = await ethereumForkManifest(site, source, deployed, [input]);
+  assert.equal(report.format, "seal-ethereum-fork-evidence");
+  assert.equal(report.commit, source.commit);
+  assert.equal(report.sourceTree, source.sourceTree);
+  assert.deepEqual(report.deployment.fork, {
+    number: fork.blockNumber,
+    hash: blockHash,
+  });
+  assert.deepEqual(report.deployment.verifiedAt, {
+    number: height,
+    hash: blockHash,
+  });
+  assert.deepEqual(report.deployment.positions, positions);
+  assert.equal(report.deployment.poolManager, getAddress(release.poolManager));
+  assert.equal(report.deployment.intentFillFeeBps, 0);
+  assert.equal(report.deployment.contracts.length, contracts.length);
+  for (const row of report.deployment.contracts) {
+    assert.equal(row.codeHash, keccak256(codes.get(row.address)!));
+    assert.ok(row.name && row.creationTx && blocks.has(row.creationTx));
+  }
+  for (const name of [
+    "mainnet-config.json",
+    "deployment-receipts.json",
+    "relayer-pins.json",
+  ])
+    assert.equal(
+      report.deployment.records[name],
+      sha256Hex(await readFile(join(run, name))),
+    );
+  assert.equal(
+    report.site.files["mainnet-config.json"],
+    report.deployment.records["mainnet-config.json"],
+  );
+  assert.equal(report.prover?.sha256, report.site.files[report.prover!.path]);
+  assert.equal(report.binaries[0].sha256, sha256Hex("test binary"));
+  assert.deepEqual(report.missingBinaries, [
+    "seal-intent-service",
+    "seal-stark",
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /private-upstream|127\.0\.0\.1|rpcUrl|deployment-journal/,
+  );
+
+  const path = join(run, "evidence.json");
+  await writeFile(path, JSON.stringify(report));
+  for (const command of ["digest", "attach", "sign"]) {
+    await assert.rejects(
+      releaseCommand([command, "--manifest", path, "--signer", "fixture"]),
+      /Expected a SEAL v2 release manifest/,
+    );
+  }
+  assert.deepEqual(
+    (await verifyRelease({ manifest: report } as unknown as SignedRelease))
+      .problems,
+    ["Not a SEAL release manifest"],
+  );
+
+  const make = (override: Partial<typeof deployed>, binaries = [input]) =>
+    ethereumForkManifest(site, source, { ...deployed, ...override }, binaries);
+  await assert.rejects(make({ fork: null }), /local Ethereum fork/);
+  await assert.rejects(make({ target: "ethereum" }), /Wrong fork target/);
+  await assert.rejects(
+    make({ commit: "c".repeat(40) }),
+    /Wrong deployment commit/,
+  );
+  await assert.rejects(
+    make({ planSha256: "0".repeat(64) }),
+    /Wrong Ethereum deployment profile/,
+  );
+  await assert.rejects(make({}, [input, input]), /Duplicate binary/);
+  await assert.rejects(make({}, ["seal=" + binary]), /NAME:TARGET/);
+  await writeFile(config, JSON.stringify(wallet));
+  await assert.rejects(make({}), /differs from verified fork/);
 });
 
 test("substituting a different pinned verifier is rejected before contacting Ethereum", async () => {

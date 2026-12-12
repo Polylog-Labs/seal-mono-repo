@@ -1,3 +1,4 @@
+import type { Connect, Plugin } from "vite";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
@@ -47,8 +48,27 @@ export const FRONTEND_SECURITY_HEADERS = {
     "camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
 };
 
+type Endpoints = {
+  kind?: undefined;
+  chainId?: number;
+  pool?: string;
+  local?: boolean;
+  preview?: boolean;
+  fork?: { chainId: number };
+  rpcUrl?: string;
+  rpcFallbacks?: string[];
+  archiveUrl?: string;
+  archiveReplicas?: string[];
+  relayerUrl?: string;
+  relayers?: string[];
+  relayerSubmissionKey?: string;
+};
+type Catalog =
+  | Endpoints
+  | { kind: "seal-deployments"; deployments: Endpoints[] };
+
 export function frontendPolicy(
-  configurations,
+  configurations: Catalog[],
   {
     development = false,
     rehearsal = false,
@@ -69,9 +89,12 @@ export function frontendPolicy(
   const relay = hostedRelayerSettings(relayer);
   if (relay) {
     bindHostedRelayer(
-      configurations.flatMap((c) =>
-        c.kind === "seal-deployments" ? c.deployments : [c],
-      ),
+      configurations
+        .flatMap((c) => (c.kind === "seal-deployments" ? c.deployments : [c]))
+        .filter(
+          (c): c is Endpoints & { chainId: number; pool: string } =>
+            typeof c.chainId === "number" && typeof c.pool === "string",
+        ),
       relayer,
     );
     connect.add(relay.url);
@@ -87,7 +110,7 @@ export function frontendPolicy(
         ...(config.archiveReplicas ?? []),
         config.relayerUrl,
         ...(config.relayers ?? []),
-      ].filter(Boolean)) {
+      ].filter((value): value is string => Boolean(value))) {
         const url = new URL(endpoint);
         if (
           !["http:", "https:"].includes(url.protocol) ||
@@ -160,7 +183,10 @@ export function frontendPolicy(
   };
 }
 
-function securityHeaders(policy) {
+function securityHeaders(policy: {
+  worker: string;
+  header: string;
+}): Connect.NextHandleFunction {
   return (request, response, next) => {
     for (const [name, value] of Object.entries(FRONTEND_SECURITY_HEADERS))
       response.setHeader(name, value);
@@ -178,8 +204,14 @@ export function frontendPolicyPlugin({
   development,
   previewServer = false,
   testnetConfig,
+}: {
+  appRoot: string;
+  env: Record<string, string | undefined>;
+  development: boolean;
+  previewServer?: boolean;
+  testnetConfig?: string;
 }) {
-  let policy;
+  let policy: ReturnType<typeof frontendPolicy>;
   return {
     name: "seal-frontend-policy",
     async configResolved() {
@@ -210,7 +242,13 @@ export function frontendPolicyPlugin({
       try {
         config = JSON.parse(await readFile(file, "utf8"));
       } catch (error) {
-        if (!env.VITE_CONFIG_URL && development && error.code === "ENOENT")
+        if (
+          !env.VITE_CONFIG_URL &&
+          development &&
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
           config = preview;
         else throw error;
       }
@@ -281,5 +319,5 @@ export function frontendPolicyPlugin({
           ) + "\n",
       });
     },
-  };
+  } satisfies Plugin;
 }
