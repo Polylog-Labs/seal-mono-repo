@@ -204,7 +204,23 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
 
 private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO Unit := do
   let normalized := String.intercalate " " ((sol.splitToList Char.isWhitespace).filter (!·.isEmpty))
+  let linearTerm := String.intercalate " " [
+    "even := add(even, mul(c, and(x, LIN_EVEN)))",
+    "odd := add(odd, mul(c, and(x, LIN_ODD)))",
+    "last := add(last, mul(c, shr(204, x)))"]
+  unless (normalized.splitOn linearTerm).length == 3 do
+    throw (IO.userError s!"{stem}: expected both OP_LIN term accumulations")
   let sites := [
+    "uint256 internal constant LIN_EVEN = 0x0001ffffffffffffc0000000000007ffffffffffff;",
+    "uint256 internal constant LIN_ODD = 0xffffffffffffe0000000000003ffffffffffff8000000000000;",
+    "uint256 internal constant LIN_MASK = 0x3fffffffffffffffffffffffff;",
+    String.intercalate " " [
+      "let v := mod(and(even, LIN_MASK), P)",
+      "v := or(v, shl(51, mod(and(shr(51, odd), LIN_MASK), P)))",
+      "v := or(v, shl(102, mod(shr(102, even), P)))",
+      "v := or(v, shl(153, mod(shr(153, odd), P)))",
+      "v := or(v, shl(204, mod(last, P)))",
+      "mstore(vp(and(shr(40, w), 0xffff)), v)"],
     "function store_wide5(p, e) { let l0 := and(e, 0x7ffffffffffff) let l1 := and(shr(51, e), 0x7ffffffffffff) let l2 := and(shr(102, e), 0x7ffffffffffff) let l3 := and(shr(153, e), 0x7ffffffffffff) let l4 := shr(204, e) for { let end := add(p, 320) } lt(p, end) { p := add(p, 64) } { mstore(p, or(or(l0, shl(85, l1)), shl(170, l2))) mstore(add(p, 32), or(l3, shl(85, l4))) let t := l4 l4 := l3 l3 := l2 l2 := addmod(l1, sub(P, t), P) l1 := l0 l0 := t } }",
     "let b := mload(add(M_BETA, shl(5, r))) let la := tab(D_ARITY, r) for { let l := 0 } lt(l, la) { l := add(l, 1) } { store_wide5(add(M_BW, mul(320, add(mul(3, r), l))), b) b := ef_sqr(b) }",
     "let f := to_monty(mload(M_RO))",

@@ -32,8 +32,8 @@
     "gasLimit": 14438165
   },
   "RootVerifierTransact16P100": {
-    "creationSha256": "b4d50df3421c513a7d6ea3faf25cb756d68e51fd424f1eb508eb3c4e64ff18e5",
-    "gasLimit": 37176913
+    "creationSha256": "ed31010bad7f0a284ed579a50f151e9a8f898f5a2ca07b36790ca8346e539db1",
+    "gasLimit": 37143546
   },
   "BatchSettlement": {
     "creationSha256": "f5c016a537e06069137cdfa4daffc744d1329a8d641157140f8aa17982ac691a",

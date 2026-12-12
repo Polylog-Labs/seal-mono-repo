@@ -18,3 +18,7 @@ import SealStark.PackedProduct
 #print axioms SealStark.PackedProduct.periodic_lane
 #print axioms SealStark.PackedProduct.fused_lane
 #print axioms SealStark.PackedProduct.periodic_block
+#print axioms SealStark.PackedProduct.linear_masks
+#print axioms SealStark.PackedProduct.linear_sum_bound
+#print axioms SealStark.PackedProduct.linear_lanes
+#print axioms SealStark.PackedProduct.linear_result

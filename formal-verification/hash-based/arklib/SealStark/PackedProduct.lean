@@ -510,4 +510,83 @@ theorem fused_lane (a b : ℕ) :
 theorem periodic_block (y low high acc : Ext5) :
     (low + y^16 * high) + y^32 * acc = low + y^16 * (high + y^16 * acc) := by ring
 
+/-- OP_LIN selects alternate coefficients without moving them to 85-bit lanes. -/
+theorem linear_masks (x : BitVec 256) :
+    x &&& 0x0001ffffffffffffc0000000000007ffffffffffff =
+      (x &&& 0x7ffffffffffff) ||| (((x >>> 102) &&& 0x7ffffffffffff) <<< 102) ∧
+    x &&& 0xffffffffffffe0000000000003ffffffffffff8000000000000 =
+      (((x >>> 51) &&& 0x7ffffffffffff) <<< 51) ||| (((x >>> 153) &&& 0x7ffffffffffff) <<< 153) := by
+  have shift (n : Nat) (m : BitVec 256) :
+      ((x >>> n &&& m) <<< n) = (x &&& (m <<< n)) := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    by_cases lt : i < n
+    · simp [hi, lt]
+    · simp [hi, lt, Nat.add_sub_of_le (Nat.le_of_not_gt lt)]
+  constructor
+  · rw [shift, ← BitVec.and_or_distrib_left]
+    rfl
+  · rw [shift, shift, ← BitVec.and_or_distrib_left]
+    rfl
+
+/-- OP_LIN rounds the 16-bit term count up to an even length. The bound
+also covers every prefix of a padded sum. -/
+theorem linear_sum_bound {n : ℕ} (hn : n ≤ 2^16) (c : Fin n → Fin (2^32))
+    (x : Fin n → Fin (2^51)) :
+    (∑ i, (c i).val * (x i).val) < 2^99 := by
+  calc
+    _ ≤ ∑ _ : Fin n, (2^32 - 1 : ℕ) * (2^51 - 1) := by
+      apply Finset.sum_le_sum
+      intro i _
+      exact Nat.mul_le_mul (Nat.le_sub_one_of_lt (c i).isLt) (Nat.le_sub_one_of_lt (x i).isLt)
+    _ = n * ((2^32 - 1) * (2^51 - 1)) := by simp
+    _ ≤ 2^16 * ((2^32 - 1) * (2^51 - 1)) := Nat.mul_le_mul_right _ hn
+    _ < 2^99 := by decide
+
+/-- The three packed dot products fit in EVM words. Decoding before reduction
+recovers all five ordinary dot products. -/
+theorem linear_lanes {n : ℕ} (hn : n ≤ 2^16) (c : Fin n → Fin (2^32))
+    (x : Fin 5 → Fin n → Fin (2^51)) :
+    let s := fun j => ∑ i, (c i).val * (x j i).val
+    let even := ∑ i, (c i).val * ((x 0 i).val + (x 2 i).val * 2^102)
+    let odd := ∑ i, (c i).val * ((x 1 i).val * 2^51 + (x 3 i).val * 2^153)
+    even < 2^256 ∧ odd < 2^256 ∧ s 4 < 2^256 ∧
+    (even &&& (2^102 - 1)) = s 0 ∧ ((odd >>> 51) &&& (2^102 - 1)) = s 1 ∧
+    even >>> 102 = s 2 ∧ odd >>> 153 = s 3 := by
+  have h := fun j => linear_sum_bound hn c (x j)
+  have h0 := h 0
+  have h1 := h 1
+  have h2 := h 2
+  have h3 := h 3
+  have h4 := h 4
+  simp only [Nat.mul_add, ← Nat.mul_assoc, Finset.sum_add_distrib, ← Finset.sum_mul,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow]
+  omega
+
+/-- Reduce and pack the three OP_LIN accumulators into the five 51-bit lanes
+written to the destination word. -/
+def linearReduce (e o z : YulWord.Word) :=
+  let mask : YulWord.Word := 0x3fffffffffffffffffffffffff
+  packWords (remP (e &&& mask)) (remP ((o >>> 51) &&& mask))
+    (remP (e >>> 102)) (remP (o >>> 153)) (remP z)
+
+theorem linear_result {n : ℕ} (hn : n ≤ 2^16) (c : Fin n → Fin (2^32))
+    (x : Fin 5 → Fin n → Fin (2^51)) :
+    let s := fun j => ∑ i, (c i).val * (x j i).val
+    let e := ∑ i, (c i).val * ((x 0 i).val + (x 2 i).val * 2^102)
+    let o := ∑ i, (c i).val * ((x 1 i).val * 2^51 + (x 3 i).val * 2^153)
+    linearReduce (word e) (word o) (word (s 4)) = word (pack (fun j => lane (s j))) := by
+  intro s e o
+  obtain ⟨he, ho, hz, h0, h1, h2, h3⟩ := linear_lanes hn c x
+  have bound (j : Fin 5) : s j < 2^256 :=
+    (linear_sum_bound hn c (x j)).trans (by decide)
+  have mask (a : ℕ) :
+      word a &&& (0x3fffffffffffffffffffffffff : YulWord.Word) = word (a &&& (2^102-1)) := by
+    exact (BitVec.ofNat_and (w := 256) (x := a) (y := 2^102-1)).symm
+  unfold linearReduce
+  dsimp only
+  rw [word_shr ho, word_shr he, word_shr ho, mask, mask, h0, h1, h2, h3,
+    reduce_word (bound 0), reduce_word (bound 1), reduce_word (bound 2),
+    reduce_word (bound 3), reduce_word hz, pack_words]
+
 end SealStark.PackedProduct

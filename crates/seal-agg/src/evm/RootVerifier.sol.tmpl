@@ -36,6 +36,10 @@ __ROOT_ENTRY__
     uint256 internal constant EF_PL = 0x7f00000100000fe00000200001fc00000400003f800000800007f000001;
     uint256 internal constant EF_OFF = 0x1f8080007f0000008;
     uint256 internal constant P3 = 0x17d000003;
+    // OP_LIN masks for 51-bit lanes (0, 2), (1, 3) and one 102-bit sum.
+    uint256 internal constant LIN_EVEN = 0x0001ffffffffffffc0000000000007ffffffffffff;
+    uint256 internal constant LIN_ODD = 0xffffffffffffe0000000000003ffffffffffff8000000000000;
+    uint256 internal constant LIN_MASK = 0x3fffffffffffffffffffffffff;
     uint256 internal constant EF_M204 = 0xfffffffffffffffffffffffffffffffffffffffffffffffffff;
 
     function _verify(bytes calldata proof, uint256[16] calldata st, uint256 stage) internal view {
@@ -578,29 +582,39 @@ __EF_MUL__
             // The table programs (seal_agg::evm::compile): 8-byte instructions
             // op | dst | a | b on the word array V. FOLD accumulates a·b. LIN dst, n is followed
             // by ceil(n/2) words of two terms (slot:16 | coefficient index:16); it accumulates
-            // V[slot]·c lazily in the wide 85-bit-lane form and reduces once into dst.
+            // V[slot]·c in three words and reduces all five coefficients once into dst.
             function interp(p, end) -> acc {
                 for { } lt(p, end) { p := add(p, 8) } {
                     let w := shr(192, mload(p))
                     switch shr(56, w)
                     case 9 {
-                        let A := 0
-                        let B := 0
+                        // OP_LIN. Keep coefficients 0/2 and 1/3 in place, 102 bits apart.
+                        // The fifth coefficient has its own accumulator. Even with padding
+                        // there are at most 2^16 terms. A u32 times a 51-bit lane sums to
+                        // less than 2^99, so no lane can carry or wrap (153 + 99 < 256).
+                        let even := 0
+                        let odd := 0
+                        let last := 0
                         let e := add(p, shl(3, add(1, shr(1, add(and(shr(24, w), 0xffff), 1)))))
                         for { p := add(p, 8) } lt(p, e) { p := add(p, 8) } {
                             let t := shr(192, mload(p))
                             let x := mload(vp(shr(48, t)))
                             let c := shr(224, mload(add(add(M_DATA, D_COEF), shl(2, and(shr(32, t), 0xffff)))))
-                            A := add(A, mul(c, or(or(and(x, 0x7ffffffffffff), shl(34, and(x, 0x3ffffffffffff8000000000000))), shl(68, and(x, 0x1ffffffffffffc0000000000000000000000000)))))
-                            x := shr(153, x)
-                            B := add(B, mul(c, or(and(x, 0x7ffffffffffff), shl(34, and(x, 0x3ffffffffffff8000000000000)))))
+                            even := add(even, mul(c, and(x, LIN_EVEN)))
+                            odd := add(odd, mul(c, and(x, LIN_ODD)))
+                            last := add(last, mul(c, shr(204, x)))
                             x := mload(vp(and(shr(16, t), 0xffff)))
                             c := shr(224, mload(add(add(M_DATA, D_COEF), shl(2, and(t, 0xffff)))))
-                            A := add(A, mul(c, or(or(and(x, 0x7ffffffffffff), shl(34, and(x, 0x3ffffffffffff8000000000000))), shl(68, and(x, 0x1ffffffffffffc0000000000000000000000000)))))
-                            x := shr(153, x)
-                            B := add(B, mul(c, or(and(x, 0x7ffffffffffff), shl(34, and(x, 0x3ffffffffffff8000000000000)))))
+                            even := add(even, mul(c, and(x, LIN_EVEN)))
+                            odd := add(odd, mul(c, and(x, LIN_ODD)))
+                            last := add(last, mul(c, shr(204, x)))
                         }
-                        mstore(vp(and(shr(40, w), 0xffff)), wide_red(A, B))
+                        let v := mod(and(even, LIN_MASK), P)
+                        v := or(v, shl(51, mod(and(shr(51, odd), LIN_MASK), P)))
+                        v := or(v, shl(102, mod(shr(102, even), P)))
+                        v := or(v, shl(153, mod(shr(153, odd), P)))
+                        v := or(v, shl(204, mod(last, P)))
+                        mstore(vp(and(shr(40, w), 0xffff)), v)
                         p := sub(p, 8)
                     }
                     case 3 {
