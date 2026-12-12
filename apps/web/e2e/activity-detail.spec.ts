@@ -78,6 +78,17 @@ for (const [name, viewport] of [
       page,
       "Private transfer",
       async (panel) => {
+        const header = row(page, "Private transfer");
+        const separator = await header.evaluate(
+          (button) => getComputedStyle(button.parentElement!).borderBottom,
+        );
+        await expect(header).toHaveCSS("border-bottom", separator);
+        await expect(header).toHaveCSS("border-bottom-width", "1px");
+        await expect(panel).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        const body = (await panel.locator(".activity-detail").boundingBox())!;
+        const inset = body.x - (await panel.boundingBox())!.x;
+        expect(inset).toBeGreaterThanOrEqual(6);
+        expect(inset).toBeLessThanOrEqual(12);
         await expect(
           panel.getByRole("heading", { name: "Reclaimable send" }),
         ).toBeVisible();
