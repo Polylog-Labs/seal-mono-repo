@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import {
   batchHost,
   batchRehearsal,
   batchTiming,
   checkSettlementBinaries,
+  takeAppBinaries,
 } from "../../lib/batch-qualification.ts";
 
 test(
@@ -26,6 +28,24 @@ test(
     assert.equal(host.scratch, null);
   },
 );
+
+test("the app uses one release directory and preserves browser arguments", () => {
+  const args = [
+    "--restore-db",
+    "--binaries",
+    "build dir",
+    "--grep",
+    "withdrawal",
+  ];
+  assert.deepEqual(takeAppBinaries(args), {
+    cli: resolve("build dir/seal"),
+    service: resolve("build dir/seal-intent-service"),
+  });
+  assert.deepEqual(args, ["--restore-db", "--grep", "withdrawal"]);
+  assert.equal(takeAppBinaries(args), undefined);
+  for (const rest of [[], ["--builder-fallback"], ["a", "--binaries", "b"]])
+    assert.throws(() => takeAppBinaries(["--binaries", ...rest]), /DIR once/);
+});
 
 test("a settlement rehearsal uses the recorded service and prover from this checkout", () => {
   const files = {

@@ -24,6 +24,7 @@ import {
   batchArtifacts,
   batchRehearsal,
   checkSettlementBinaries,
+  type AppBinaries,
   type BatchRehearsal,
 } from "./batch-qualification.ts";
 import { freePort } from "./local-postgres.ts";
@@ -116,6 +117,8 @@ export interface ForkOptions {
   rehearsalBinaries?: string;
   /** Exercise specified service and prover binaries in a local timing run. */
   batchRehearsal?: BatchRehearsal;
+  /** Wallet and relayer for a separate app fork with a live maker. */
+  appBinaries?: AppBinaries;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
   /**
@@ -216,15 +219,16 @@ export async function aaveReserve(
   };
 }
 
+const defaultCli = resolve(repositoryRoot, "seal-cli/target/release/seal");
+
 /** Runs `seal --json` for one account and returns its `data`. */
 export async function sealCli(
-  account: { key: string; db: string; deployment: string },
+  account: { key: string; db: string; deployment: string; cli?: string },
   args: string[],
   timeout = 600_000,
 ) {
-  const cli = resolve(repositoryRoot, "seal-cli/target/release/seal");
   const result = await exec(
-    cli,
+    account.cli ?? defaultCli,
     [
       "--json",
       "--config",
@@ -292,7 +296,15 @@ export async function startForkEnvironment(
   directory: string,
   options: ForkOptions = {},
 ) {
-  const { rehearsal } = options;
+  const { rehearsal, appBinaries } = options;
+  if (
+    appBinaries &&
+    (options.web === false ||
+      options.maker === "off" ||
+      rehearsal ||
+      options.batchRehearsal)
+  )
+    throw new Error("Use wallet binaries on the app fork only");
   if (
     options.batchRehearsal &&
     (rehearsal || options.maker !== "off" || options.web !== false)
@@ -342,7 +354,7 @@ export async function startForkEnvironment(
     `Upstream ${redactUrl(upstream)} (${options.upstream ? "--upstream" : process.env.ETHEREUM_MAINNET_RPC ? "ETHEREUM_MAINNET_RPC" : "profile publicRpc"})`,
   );
   const sealBuild =
-    options.maker === "off"
+    appBinaries || options.maker === "off"
       ? Promise.resolve()
       : exec(
           "cargo",
@@ -556,6 +568,7 @@ export async function startForkEnvironment(
       mode: options.maker ?? "live",
       config,
       step,
+      cli: appBinaries?.cli ?? defaultCli,
       sealBuild,
     });
     const feeds = ethereumRelayOracles(7 * 86_400);
@@ -565,7 +578,7 @@ export async function startForkEnvironment(
       port: relayerPort,
       fork: {
         executorKey: Wallet.createRandom().privateKey,
-        serviceBinary: binaries?.service,
+        serviceBinary: appBinaries?.service ?? binaries?.service,
         executorWei: parseEther("100"),
         env: {
           ...(options.measuredGas === false
@@ -746,16 +759,18 @@ async function prepareMaker(
     mode: MakerMode;
     config: any;
     step: (line: string) => void;
+    cli: string;
     sealBuild: Promise<unknown>;
   },
 ) {
-  const { mode, config, step } = context;
+  const { mode, config, step, cli } = context;
   if (mode === "off") return undefined;
-  const cli = resolve(repositoryRoot, "seal-cli/target/release/seal");
-  // The maker proves through `seal`, the command line wallet, built in release.
   await context.sealBuild;
   const folder = join(directory, "maker");
-  const account = await sealAccount(folder, ROLES.maker, cliDeployment(config));
+  const account = {
+    ...(await sealAccount(folder, ROLES.maker, cliDeployment(config))),
+    cli,
+  };
   // The wallet holds one account, created from fresh words beside its database; every later
   // `seal` command and the maker runtime open it from that database.
   await sealCli(account, [

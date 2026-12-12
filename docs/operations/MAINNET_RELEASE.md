@@ -137,6 +137,17 @@ The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `PO
 
 Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
 
+#### Exercise the maker and recovery on a separate app fork
+
+Set `dir` to the directory containing the reviewed `seal` and `seal-intent-service` executables. Each command deploys a fresh local fixture. Compare the commit and SHA-256 values on the `APP_BINARIES` line with the release record. The launcher rechecks both files when the test finishes. Without `--binaries`, it compiles the CLI in release mode and the relayer in debug mode.
+
+```sh
+just full-e2e-test --binaries "$dir" --builder-fallback
+just full-e2e-test --binaries "$dir" --restore-db --failover-rpc hash-based-core.spec.ts hash-based-deposit.spec.ts
+```
+
+The local builder test checks resubmission across endpoints. Measure inclusion with the selected public network operators separately.
+
 #### Rebuild and compare the L1 verifiers
 
 From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.

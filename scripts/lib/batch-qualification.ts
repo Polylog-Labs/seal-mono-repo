@@ -53,17 +53,50 @@ export function batchRehearsal(
   };
 }
 
-export async function batchArtifacts({ service, batch }: BatchRehearsal) {
+function rehearsalCommit() {
   const git = (...args: string[]) =>
     execFileSync("git", args, { encoding: "utf8" }).trim();
   assert.equal(git("status", "--porcelain"), "", "Qualify a clean checkout");
-  const hash = async (path: string) => {
-    const bytes = await readFile(path);
-    assert.ok(bytes.length, "Empty rehearsal input");
-    return createHash("sha256").update(bytes).digest("hex");
-  };
+  return git("rev-parse", "HEAD");
+}
+
+async function hash(path: string) {
+  const bytes = await readFile(path);
+  assert.ok(bytes.length, "Empty rehearsal input");
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export type AppBinaries = { cli: string; service: string };
+
+/** Remove our option before the wallet launcher forwards the remaining arguments to Playwright. */
+export function takeAppBinaries(args: string[]): AppBinaries | undefined {
+  const i = args.indexOf("--binaries");
+  if (i < 0) return;
+  const dir = args[i + 1];
+  assert.ok(
+    dir && !dir.startsWith("-") && args.lastIndexOf("--binaries") === i,
+    "Supply --binaries DIR once",
+  );
+  args.splice(i, 2);
   return {
-    commit: git("rev-parse", "HEAD"),
+    cli: resolve(dir, "seal"),
+    service: resolve(dir, "seal-intent-service"),
+  };
+}
+
+export async function appArtifacts({ cli, service }: AppBinaries) {
+  return {
+    commit: rehearsalCommit(),
+    sha256: {
+      seal: await hash(cli),
+      "seal-intent-service": await hash(service),
+    },
+  };
+}
+
+export async function batchArtifacts({ service, batch }: BatchRehearsal) {
+  return {
+    commit: rehearsalCommit(),
     sha256: {
       "seal-intent-service": await hash(service),
       "seal-stark": await hash(batch.sealStark),
