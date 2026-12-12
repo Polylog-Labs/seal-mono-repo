@@ -186,6 +186,7 @@ import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
   orderNotes,
+  quoteSplit,
   spendNotes,
   splitFeeHold,
   splitsFirst,
@@ -5376,9 +5377,8 @@ export function PositionApp({
     >(),
   );
   /**
-   * What the relayer takes for a swap of `assets` of `id`, as its review will price it: a split's
-   * fee when the note is split first, else the root it commits now when the notes aren't in a
-   * committed root, else nothing. Unknown (no quote): undefined.
+   * The split fee shown in the swap ticket. A swap without a split pays
+   * no relay fee. An unavailable quote leaves the estimate unknown.
    */
   const swapRelayFee = async (
     id: string,
@@ -5396,11 +5396,7 @@ export function PositionApp({
     if (fee === undefined) return undefined;
     return { amount: (fee * entry.assets + entry.shares - 1n) / entry.shares };
   };
-  /**
-   * A split picks its own inputs for the sale plus the relay fee. The order
-   * then sells its new note. Check the root again with the fee included.
-   * Only an estimate may reuse a quote. Review asks for a fresh one.
-   */
+  /** Only an estimate may reuse a quote. Review asks for a fresh one. */
   const splitQuote = async (id: string, shares: bigint, estimate = false) => {
     if (!wallet) return undefined;
     const quote = (newRoot: boolean) => {
@@ -5411,13 +5407,7 @@ export function PositionApp({
       if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
       return relay;
     };
-    const newRoot = wallet.commitsRoot(id, shares);
-    const relay = await quote(newRoot);
-    return !newRoot &&
-      relay?.fee &&
-      wallet.commitsRoot(id, shares + relay.fee.shares)
-      ? quote(true)
-      : relay;
+    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`

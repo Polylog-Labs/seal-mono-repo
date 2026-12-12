@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   oneProofAmount,
   orderNotes,
+  quoteSplit,
   spendNotes,
   splitFeeHold,
   splitsFirst,
@@ -16,6 +17,32 @@ const note = (index: number, shares: bigint, committed = true) => ({
 });
 
 describe("order notes", () => {
+  it("prices an inline commit when the split fee crosses the committed balance", async () => {
+    const quote = vi.fn(async (newRoot: boolean) => ({
+      executor: "0x" + "12".repeat(20),
+      deadline: 500n,
+      newRoot,
+      fee: { precommitment: "0x" + "ab".repeat(32), shares: newRoot ? 5n : 2n },
+      submit: async () => {},
+    }));
+    const commits = (amount: bigint) => amount > 100n;
+    const relay = await quoteSplit(99n, commits, quote);
+    expect(quote.mock.calls).toEqual([[false], [true]]);
+    expect(relay?.fee?.shares).toBe(5n);
+
+    quote.mockClear();
+    await quoteSplit(98n, commits, quote);
+    await quoteSplit(101n, commits, quote);
+    expect(quote.mock.calls).toEqual([[false], [true]]);
+
+    // A refused second quote cannot leave the cheaper one in the review.
+    expect(
+      await quoteSplit(99n, commits, async (root) =>
+        root ? undefined : quote(false),
+      ),
+    ).toBeUndefined();
+  });
+
   it("offers a paid split only when it frees funds or must refresh the notes", () => {
     const free = [note(1, 103n)];
     const plan = { held: 103n };
@@ -174,6 +201,20 @@ describe("one proof instead of two", () => {
     // Within 1% of the pair already: one proof. Beyond the pair: nothing covers it.
     expect(suggest(notes, 1095)).toBeUndefined();
     expect(suggest(notes, 1200)).toBeUndefined();
+  });
+
+  it("offers the committed pair before a larger note outside the root", () => {
+    const notes = [
+      note(1, shares(600)),
+      note(2, shares(500)),
+      note(3, shares(2000), false),
+    ];
+    // The review chooses the two committed inputs up to their combined value.
+    const near = suggest(notes, 1200);
+    expect(near).toBe(usdc(1099.89));
+    expect(orderNotes(notes, near! * 1_000_000n)?.leaves).toEqual([1n, 2n]);
+    expect(suggest(notes, 1200, { exposed: new Set([2n]) })).toBe(usdc(599.94));
+    expect(suggest(notes, 1000, { minimum: usdc(700) })).toBe(usdc(1090.38));
   });
 
   it("suggests nothing under the pair's minimum order", () => {

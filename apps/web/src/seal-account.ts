@@ -456,7 +456,6 @@ export class SealAccountWallet {
     };
   }
 
-  /** Notes an open intent or a live RFQ leg holds, by position. */
   /**
    * Whether spending `shares` of `position` (or the `named` notes, by commitment) commits the
    * pool's current root inline: its relayer quote then prices that in (`newRoot`).
@@ -468,6 +467,7 @@ export class SealAccountWallet {
   claimCommitsRoot(note: AccountNote) {
     return Boolean(this.view && !this.view.committedRoot(note.index + 1));
   }
+  /** Notes an open intent or a live RFQ leg holds, by position. */
   heldShares(position: string) {
     const id = BigInt(position);
     return (this.view ? this.sdk.notes(this.view) : [])
