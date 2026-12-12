@@ -109,10 +109,8 @@ for (const [name, viewport] of [
     await expect(page.locator(".overview-top")).toBeVisible();
     const mobile = page.getByRole("navigation", { name: "Mobile navigation" });
     if (await mobile.isVisible()) {
-      await mobile.getByRole("button", { name: "More", exact: true }).click();
-      await page
-        .locator(".mobile-more-pages")
-        .getByRole("button", { name: "Activity" })
+      await mobile
+        .getByRole("button", { name: "Activity", exact: true })
         .click();
     } else
       await page

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 // Sandbox display values only. Never import into live account accounting.
 
@@ -33,9 +33,11 @@ function saveSeenAt(scope: string) {
  * `seenAt` is when the balance was last on screen here (undefined on a first visit).
  */
 export function useDemoSync(scope: string, ratesLoading: boolean) {
-  const [startedAt] = useState(() => Date.now());
+  const [startedAt, setStartedAt] = useState(() => Date.now());
   const [seenAt] = useState(() => readSeenAt(scope, startedAt));
   const [synced, setSynced] = useState(false);
+  // A sync asked for (a pull on the Overview): the figures go back to their loading state.
+  const [forced, setForced] = useState(false);
   useEffect(() => {
     if (synced || ratesLoading) return;
     const timer = setTimeout(
@@ -60,5 +62,19 @@ export function useDemoSync(scope: string, ratesLoading: boolean) {
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [scope, synced]);
-  return { syncing: !synced, seenAt };
+  /** Syncs again, as a visit does, with the figures loading until it ends. */
+  const resync = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        setForced(true);
+        setSynced(false);
+        setStartedAt(Date.now());
+        setTimeout(resolve, DEMO_SYNC_MS);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (synced) setForced(false);
+  }, [synced]);
+  return { syncing: !synced, loading: forced && !synced, seenAt, resync };
 }

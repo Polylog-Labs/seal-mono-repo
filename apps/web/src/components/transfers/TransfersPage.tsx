@@ -128,6 +128,7 @@ export type RecipientField =
  * explainer, as on the Shield page whose layout this shares.
  */
 export function TransfersPage({
+  initialTab = "send",
   tokens,
   balances,
   balancesLoaded = false,
@@ -158,6 +159,8 @@ export function TransfersPage({
   onSendNow,
   onSend,
 }: {
+  /** The tab it opens on: the phone's Send and Receive tiles open their own. */
+  initialTab?: "send" | "receive";
   tokens: readonly TokenSymbol[];
   /** Private balance per asset, in units. */
   balances: Partial<Record<TokenSymbol, number>>;
@@ -247,7 +250,7 @@ export function TransfersPage({
       : otherAccounts(directory.accounts, directory.open);
   const named = [...known, ...yours];
   const setDock = usePageDock();
-  const [tab, setTab] = useState<"send" | "receive">("send");
+  const [tab, setTab] = useState<"send" | "receive">(initialTab);
   /**
    * Sending to several in one batch (`several`), in place of the form: what it opened with. Kept
    * while it is open: queuing its payments changes the funds the form would pick next.

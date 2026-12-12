@@ -1,0 +1,109 @@
+/* The balance card on a phone's Overview: the figure and three pills (APY, a day's yield, the
+   account) in place of the labelled figures below it. The waves stay. */
+
+.balance-summary {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  /* The balance: the card and its waves, with the figure as the one big thing on it. */
+  .overview-top > .balance-card {
+    min-height: 0;
+    padding: 20px 18px 20px;
+    border-radius: 28px;
+  }
+  .overview-top > .balance-card .card-top {
+    margin-bottom: 22px;
+  }
+  .overview-top > .balance-card .card-top h2 {
+    font-size: 18px;
+  }
+  .overview-top > .balance-card .card-top span {
+    font-size: 14px;
+  }
+  .overview-top > .balance-card .balance-label,
+  .overview-top > .balance-card .balance-card-spacer,
+  .overview-top > .balance-card .estimated-label {
+    display: none;
+  }
+  .overview-top > .balance-card .earning-status {
+    flex-wrap: nowrap;
+    margin-top: 6px;
+    font-size: 15px;
+  }
+  .overview-top > .balance-card.has-summary .balance-card-bottom,
+  .overview-top > .balance-card.has-summary .yield-disclosure {
+    display: none;
+  }
+  /* The figure's skeleton takes the figure's height, not its own taller one: loading never
+     changes the card's size. */
+  .overview-top > .balance-card .balance-figure > .balance-loading {
+    min-height: 65px;
+  }
+  /* While it syncs, the badge floats at the figure's right edge, over the card, so the card keeps
+     its height: nothing below moves when syncing starts or ends. */
+  .overview-top > .balance-card .balance-figure {
+    position: relative;
+  }
+  .overview-top > .balance-card .balance-figure > .balance-sync {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 1px);
+    margin: 0;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .overview-top > .balance-card .balance-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 18px 0 0;
+  }
+  .balance-summary > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid #ffffff1f;
+    background: #ffffff12;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    color: #eef4ff;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .balance-summary > span:first-child {
+    color: #8ff0cf;
+    border-color: #5ac5a740;
+    background: #5ac5a71f;
+  }
+  .balance-summary > span > svg {
+    flex: none;
+  }
+  /* Still loading: the pills hold their places, as the figure's skeleton does. */
+  .balance-summary > span.is-loading {
+    width: 104px;
+    color: transparent;
+    border-color: transparent;
+    background: #ffffff14;
+    animation: balance-summary-pulse 1.4s ease-in-out infinite;
+  }
+  .balance-summary > span.is-loading + span.is-loading {
+    width: 92px;
+  }
+}
+
+@keyframes balance-summary-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .balance-summary > span.is-loading {
+    animation: none;
+  }
+}

@@ -18,6 +18,7 @@ import { NetworkMenu } from "../NetworkMenu";
 import { SealMascot } from "../SealMascot";
 import { navigation, type Page } from "./navigation";
 import { MobileNavigation } from "./MobileNavigation";
+import { PullToRefresh } from "./PullToRefresh";
 import { LanguageMenu } from "./LanguageMenu";
 import { NavMenu } from "./NavMenu";
 import { fitNav, fullNav, sameFit, type NavFit } from "./nav-fit";
@@ -30,6 +31,7 @@ import { selectedAccount } from "../account-access";
 import { useUnlockTarget } from "../saved-accounts";
 import { BootScreen } from "./BootScreen";
 import { en, plural, say, t } from "../../../shared/i18n/core";
+import "./app-shell.css";
 export function AppShell({
   config,
   page,
@@ -45,6 +47,7 @@ export function AppShell({
   sandbox = Boolean(config.preview),
   pages,
   held = false,
+  onRefresh,
   children,
 }: {
   config: Config;
@@ -64,6 +67,8 @@ export function AppShell({
   notifications?: ReactNode;
   sandbox?: boolean;
   pages?: readonly Page[];
+  /** Syncs the account again: a pull down on a phone's Overview (PullToRefresh). */
+  onRefresh?: () => Promise<unknown>;
   /** Under the boot screen ("Entering the private pool…"): laid out and loading, but not shown
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
@@ -335,6 +340,9 @@ export function AppShell({
           </div>
         </header>
         <div className="app-body">
+          {page === "overview" && onRefresh && (
+            <PullToRefresh onRefresh={onRefresh} />
+          )}
           <main id="main-content" aria-busy={navigating}>
             {!online && (
               <div className="connection-notice" role="status">

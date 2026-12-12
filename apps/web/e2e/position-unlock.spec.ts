@@ -44,7 +44,7 @@ const mainnet = {
   sealPool: { ...original.sealPool, chainId: 1 },
 };
 
-test("the Overview has no Deposit, Receive and Withdraw row, and its mobile lock badge follows the account state", async ({
+test("a phone's Overview has one row of action tiles, and its mobile lock badge follows the account state", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -59,13 +59,17 @@ test("the Overview has no Deposit, Receive and Withdraw row, and its mobile lock
     .getByRole("button", { name: "Close dialog" })
     .click();
 
-  // The account's actions live in the header (Deposit) and on each asset row, not in a row of
-  // their own under the cards (an empty account's welcome card keeps its own Deposit prompt).
+  // A phone's account actions are one row of tiles under the balance, each opening its page.
   const top = page.locator(".overview-top");
-  await expect(top.locator(".quick-actions")).toHaveCount(0);
-  await expect(
-    top.getByRole("button", { name: /^(Receive|Withdraw)\b/ }),
-  ).toHaveCount(0);
+  const tiles = top.getByRole("navigation", { name: "Account actions" });
+  await expect(tiles).toHaveCount(1);
+  await expect(tiles.getByRole("button")).toHaveText([
+    "Deposit",
+    "Swap",
+    "Send",
+    "Receive",
+    "Withdraw",
+  ]);
   await expect(page.locator(".account-avatar-lock")).toHaveCount(0);
 
   await lockAccount(page);

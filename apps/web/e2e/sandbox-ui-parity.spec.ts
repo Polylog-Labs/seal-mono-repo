@@ -63,10 +63,24 @@ for (const width of [390, 1440]) {
     });
     await page.goto("/sandbox#overview");
     await expect(page.locator(".overview-middle")).toBeVisible();
-    const middle = await page.locator(".overview-middle").boundingBox();
-    const activity = await page.locator(".activity-panel").boundingBox();
-    // The same 16px as between the sections above (overview-spacing.spec.ts).
-    expect(Math.round(activity!.y - middle!.y - middle!.height)).toBe(16);
+    if (width > 760) {
+      const middle = await page.locator(".overview-middle").boundingBox();
+      const activity = await page.locator(".activity-panel").boundingBox();
+      // The same 16px as between the sections above (overview-spacing.spec.ts).
+      expect(Math.round(activity!.y - middle!.y - middle!.height)).toBe(16);
+    } else {
+      // A phone stacks the sections in its own order (assets first): one gap between each.
+      const gaps = await page.locator(".app-shell main").evaluate((main) => {
+        const boxes = [...main.children]
+          .map((child) => child.getBoundingClientRect())
+          .filter((box) => box.height > 0)
+          .sort((a, b) => a.top - b.top);
+        return boxes
+          .slice(1)
+          .map((box, index) => Math.round(box.top - boxes[index].bottom));
+      });
+      expect(new Set(gaps).size).toBe(1);
+    }
     await page.goto("/sandbox#swap");
     const ticket = page.locator(".swap-page-ticket");
     const orders = page.getByRole("region", {

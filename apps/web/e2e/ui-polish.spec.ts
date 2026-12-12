@@ -122,12 +122,16 @@ for (const width of [320, 390, 760]) {
       "data-theme",
       width === 390 ? "light" : "blue",
     );
-    await expect(nav.getByRole("button")).toHaveText([
+    // Icon tabs, named for assistive technology; Swap and the rest are in More.
+    const tabs = nav.getByRole("button");
+    await expect(tabs).toHaveCount(4);
+    for (const [index, name] of [
       "Overview",
-      "Swap",
-      /Transfers/,
+      "Transfers",
+      "Activity",
       "More",
-    ]);
+    ].entries())
+      await expect(tabs.nth(index)).toHaveAttribute("aria-label", name);
     const targets = await nav.getByRole("button").evaluateAll((buttons) =>
       buttons.map((button) => {
         const rect = button.getBoundingClientRect();
@@ -166,7 +170,7 @@ for (const width of [320, 390, 760]) {
       ).toBe(true);
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.locator(".app-shell")).not.toHaveAttribute("inert", "");
-      if (["Activity", "Pool", "Settings"].includes(name)) {
+      if (["Swap", "Pool", "Settings"].includes(name)) {
         await expect(
           nav.getByRole("button", { name: "More", exact: true }),
         ).toHaveAccessibleDescription(`${name} selected`);
@@ -215,7 +219,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await page.keyboard.press("Tab");
   // Pages are listed alphabetically.
   await expect(
-    dialog.getByRole("button", { name: "Activity", exact: true }),
+    dialog.getByRole("button", { name: "Pool", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -464,18 +468,19 @@ test("footer reaches the viewport bottom on short pages and follows long content
       return Math.abs(bounds!.y + bounds!.height - 1500);
     })
     .toBeLessThan(2);
+  // A phone has no footer: its links are in More and the docs, and the page ends with its
+  // content, clear of the tab bar.
   await page.setViewportSize({ width: 390, height: 600 });
-  await footer.scrollIntoViewIfNeeded();
-  const content = await page
-    .getByRole("region", { name: "Your transfers" })
-    .boundingBox();
-  const bottom = await footer.boundingBox();
-  expect(bottom!.y).toBeGreaterThanOrEqual(content!.y + content!.height);
-  const links = await footer.locator(".footer-resources").boundingBox();
+  await expect(footer).toBeHidden();
+  const transfers = page.getByRole("region", { name: "Your transfers" });
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  const content = await transfers.boundingBox();
   const nav = await page
     .getByRole("navigation", { name: "Mobile navigation" })
     .boundingBox();
-  expect(links!.y + links!.height).toBeLessThanOrEqual(nav!.y);
+  expect(content!.y + content!.height).toBeLessThanOrEqual(nav!.y);
 });
 
 for (const mode of ["idle", "aave"] as const) {
@@ -541,6 +546,93 @@ for (const mode of ["idle", "aave"] as const) {
   });
 }
 
+test("the phone Overview keeps the account card, action tiles and floating tabs together", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 440, height: 879 });
+  await installPool(page, mock);
+  const top = page.locator(".overview-top");
+  const actions = top.getByRole("navigation", { name: "Account actions" });
+  const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
+  await expect(top.locator(".balance-card-bottom")).toBeVisible();
+  await expect(top.locator(".peace-text p").first()).toBeVisible();
+  await expect(actions).toBeInViewport();
+  await expect(tabs).toBeInViewport();
+  const bounds = await tabs.boundingBox();
+  expect(bounds!.x).toBeGreaterThan(0);
+  expect(bounds!.y + bounds!.height).toBeLessThan(879);
+  await expect(actions.getByRole("button")).toHaveText([
+    "Deposit",
+    "Swap",
+    "Send",
+    "Receive",
+    "Withdraw",
+  ]);
+  await expect(
+    top.locator(".balance-card + .quick-actions + .peace-card"),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    440,
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(actions).toBeHidden();
+  await expect(tabs).toBeHidden();
+});
+
+test("only a completed pull refreshes the phone Overview", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveRates(page);
+  await page.goto("/sandbox");
+  const card = page.locator(".overview-top > .balance-card");
+  await expect(card).toBeVisible();
+  await expect(card.locator(".balance-sync")).toHaveCount(0);
+  const pull = (end: "touchend" | "touchcancel") =>
+    card.evaluate((target, type) => {
+      for (const [name, y] of [
+        ["touchstart", 100],
+        ["touchmove", 360],
+        [type, 0],
+      ] as const) {
+        const event = new Event(name, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "touches", {
+          value: y ? [{ clientX: 100, clientY: y }] : [],
+        });
+        target.dispatchEvent(event);
+      }
+      return document.documentElement.style.getPropertyValue("--pull-offset");
+    }, end);
+  expect(await pull("touchcancel")).toBe("0px");
+  await expect(page.locator("html[data-pull]")).toHaveCount(0);
+  await expect(page.locator(".pull-refresh.is-syncing")).toHaveCount(0);
+  await pull("touchend");
+  await expect(page.locator(".pull-refresh.is-syncing")).toBeVisible();
+  await expect(page.locator(".boot-screen")).toHaveCount(0);
+  await expect(page.locator("html[data-pull]")).toHaveCount(0);
+  await expect(card.getByTestId("private-balance")).toBeVisible();
+});
+
+test("each Overview tile opens the matching phone page and tab", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveRates(page);
+  await page.goto("/sandbox");
+  const actions = page.getByRole("navigation", { name: "Account actions" });
+  for (const name of ["Deposit", "Swap", "Receive", "Withdraw", "Send"]) {
+    await actions.getByRole("button", { name, exact: true }).click();
+    if (name === "Swap")
+      await expect(
+        page.getByRole("region", { name: "Swap assets" }),
+      ).toBeVisible();
+    else
+      await expect(
+        page.getByRole("tab", { name, exact: true }),
+      ).toHaveAttribute("aria-selected", "true");
+    await navigateMobile(page, "Overview");
+  }
+  await expect(actions).toBeVisible();
+});
+
 test("a tap on the phone's bar closes the open panel, on the same page too", async ({
   page,
 }) => {
@@ -549,7 +641,7 @@ test("a tap on the phone's bar closes the open panel, on the same page too", asy
   const bar = page.getByRole("navigation", { name: "Mobile navigation" });
   const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
   const more = page.getByRole("dialog", { name: "More", exact: true });
-  for (const name of ["Swap", "Overview"]) {
+  for (const name of ["Activity", "Overview"]) {
     await openSandboxDeposit(page);
     await expect(deposit).toBeVisible();
     await bar.getByRole("button", { name, exact: true }).click();

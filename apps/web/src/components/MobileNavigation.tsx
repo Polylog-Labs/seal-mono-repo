@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { ChevronRight, Ellipsis, History, Send } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
 import { dismissModals } from "../modal-state";
 import { watchKeyboard } from "../keyboard-inset";
 import { currentLocale, plural, say, t } from "../../../shared/i18n/core";
+import "./mobile-navigation.css";
 
-const primaryPages: readonly Page[] = ["overview", "swap", "notes"];
+/** The bar's tabs, in order. Swap is a tile on Home, and in More. */
+const primaryPages: readonly Page[] = ["overview", "notes", "activity"];
+/** Icons that read better at the bar's size than the pages' own. */
+const tabIcons: Partial<Record<Page, typeof History>> = {
+  notes: Send,
+  activity: History,
+};
 export function MobileNavigation({
   page,
   items = navigation,
@@ -24,12 +31,22 @@ export function MobileNavigation({
   onNavigateIntent?: (page: Page) => void;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const primary = items.filter((item) => primaryPages.includes(item.page));
+  const primary = primaryPages
+    .map((page) => items.find((item) => item.page === page))
+    .filter((item) => item !== undefined);
   // Alphabetical, like the desktop menu.
   const secondary = items
     .filter((item) => !primaryPages.includes(item.page))
     .sort((a, b) => say(a.label).localeCompare(say(b.label), currentLocale()));
   const secondaryPage = secondary.find((item) => item.page === page);
+  const primaryIndex = primary.findIndex((item) => item.page === page);
+  /** The pill under the selected tab: a primary page's, or More's. */
+  const selected =
+    primaryIndex >= 0
+      ? primaryIndex
+      : secondaryPage || moreOpen
+        ? primary.length
+        : -1;
   // An open keyboard hides this bar, and lifts a ticket's action above the keyboard.
   useEffect(() => watchKeyboard(), []);
   useEffect(() => {
@@ -57,60 +74,74 @@ export function MobileNavigation({
   return (
     <>
       <nav className="mobile-nav" aria-label={t("Mobile navigation")}>
-        {primary.map((item) => {
-          const label = say(
-            "mobileLabel" in item ? item.mobileLabel : item.label,
-          );
-          const hasIncoming = item.page === "notes" && incoming > 0;
-          return (
-            <button
-              key={item.page}
-              aria-label={label}
-              aria-current={page === item.page ? "page" : undefined}
-              aria-describedby={hasIncoming ? "incoming-mobile" : undefined}
-              className={page === item.page ? "active" : ""}
-              onClick={() => go(item.page)}
-              {...intent(item.page)}
-            >
-              <item.icon size={22} aria-hidden="true" />
-              <span>{label}</span>
-              {hasIncoming && (
-                <>
-                  <span className="nav-count" aria-hidden="true">
-                    {incoming}
-                  </span>
-                  <span className="visually-hidden" id="incoming-mobile">
-                    {plural(
-                      incoming,
-                      "{count} incoming transfer",
-                      "{count} incoming transfers",
-                      { count: incoming },
-                    )}
-                  </span>
-                </>
-              )}
-            </button>
-          );
-        })}
-        <button
-          aria-label={t("More")}
-          aria-haspopup="dialog"
-          aria-expanded={moreOpen}
-          aria-description={
-            secondaryPage
-              ? t("{page} selected", { page: say(secondaryPage.label) })
-              : undefined
+        <div
+          className="mobile-tabs"
+          style={
+            {
+              "--tab-count": primary.length + 1,
+              "--tab-index": Math.max(selected, 0),
+            } as CSSProperties
           }
-          className={secondaryPage || moreOpen ? "active" : ""}
-          onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            if (!locked) dismissModals();
-            setMoreOpen(!moreOpen);
-          }}
         >
-          <Ellipsis size={22} aria-hidden="true" />
-          <span>{t("More")}</span>
-        </button>
+          <span
+            className="mobile-tab-indicator"
+            data-shown={selected >= 0}
+            aria-hidden="true"
+          />
+          {primary.map((item) => {
+            const label = say(
+              "mobileLabel" in item ? item.mobileLabel : item.label,
+            );
+            const hasIncoming = item.page === "notes" && incoming > 0;
+            const Icon = tabIcons[item.page] ?? item.icon;
+            return (
+              <button
+                key={item.page}
+                aria-label={label}
+                aria-current={page === item.page ? "page" : undefined}
+                aria-describedby={hasIncoming ? "incoming-mobile" : undefined}
+                className={page === item.page ? "active" : ""}
+                onClick={() => go(item.page)}
+                {...intent(item.page)}
+              >
+                <Icon size={24} aria-hidden="true" />
+                {hasIncoming && (
+                  <>
+                    <span className="nav-count" aria-hidden="true">
+                      {incoming}
+                    </span>
+                    <span className="visually-hidden" id="incoming-mobile">
+                      {plural(
+                        incoming,
+                        "{count} incoming transfer",
+                        "{count} incoming transfers",
+                        { count: incoming },
+                      )}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+          <button
+            aria-label={t("More")}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            aria-description={
+              secondaryPage
+                ? t("{page} selected", { page: say(secondaryPage.label) })
+                : undefined
+            }
+            className={secondaryPage || moreOpen ? "active" : ""}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              if (!locked) dismissModals();
+              setMoreOpen(!moreOpen);
+            }}
+          >
+            <Ellipsis size={24} aria-hidden="true" />
+          </button>
+        </div>
       </nav>
       {moreOpen && (
         <Modal
