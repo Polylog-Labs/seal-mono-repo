@@ -241,7 +241,16 @@ test("iPhone: restore from the unlock screen with the file picker, no dragging",
 test("iPhone Safari: a dismissible storage notice instead of the old blocker; none from the Home Screen", async ({
   page,
 }) => {
-  await installPool(page, mock);
+  // Use WebKit's own request. A separate HTTP request bypasses the page policy.
+  const [manifestResponse] = await Promise.all([
+    page.waitForResponse("**/manifest.webmanifest"),
+    installPool(page, mock),
+  ]);
+  expect(await manifestResponse.json()).toMatchObject({
+    short_name: "SEAL",
+    display: "standalone",
+    start_url: "/",
+  });
   await expect(page.getByText("This browser isn’t supported")).toHaveCount(0);
   const notice = page.getByRole("complementary", {
     name: "Browser storage notice",
@@ -283,15 +292,6 @@ test("iPhone Safari: a dismissible storage notice instead of the old blocker; no
     home.getByRole("complementary", { name: "Browser storage notice" }),
   ).toHaveCount(0);
 
-  // The manifest makes Add to Home Screen a proper app.
-  const manifest = await (
-    await page.request.get("/manifest.webmanifest")
-  ).json();
-  expect(manifest).toMatchObject({
-    short_name: "SEAL",
-    display: "standalone",
-    start_url: "/",
-  });
   expect(
     await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"),
   ).toBe("/apple-touch-icon.png");

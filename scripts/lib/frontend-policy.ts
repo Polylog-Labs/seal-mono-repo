@@ -169,6 +169,7 @@ export function frontendPolicy(
     "connect-src": [...connect].sort(),
     "img-src": images,
     "font-src": fonts,
+    "manifest-src": ["'self'"],
     "worker-src": ["'self'", "blob:"],
     "frame-src": frames.length ? frames : ["'none'"],
     "form-action": ["'none'"],

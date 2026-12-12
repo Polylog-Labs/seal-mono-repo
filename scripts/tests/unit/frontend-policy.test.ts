@@ -50,6 +50,7 @@ test("the Sepolia page and Vercel both allow the RPC chosen in Settings", async 
     .find((rule) => rule.source === "/(.*)")
     .headers.find((h) => h.key === "Content-Security-Policy").value;
   assert.equal(header, meta + "; frame-ancestors 'none'");
+  assert.match(meta, /manifest-src 'self';/);
   assert.match(meta, /connect-src [^;]*\shttps:(?:\s|;)/);
   assert.match(meta, /script-src 'self' 'wasm-unsafe-eval';/);
   assert.doesNotMatch(meta, /ws:|unsafe-eval' 'unsafe-inline/);
