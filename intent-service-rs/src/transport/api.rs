@@ -49,6 +49,44 @@ const ONION_REQUESTS_PER_MINUTE: u32 = 3_000;
 const CLIENT_REQUESTS_PER_MINUTE: u32 = 180;
 /// One client can burst up to a minute of valid writes, then earns one new write per second.
 const CLIENT_WRITES_PER_MINUTE: u32 = 60;
+/// Admission weights for requests that can use the background RPC queue.
+/// A warm grid quote can be local. A swap quote prices several routes. These
+/// are relative costs, not a claim about a fixed number of upstream calls.
+#[derive(Clone, Copy)]
+pub(crate) enum RpcRoute {
+    Grid { batch: bool },
+    Register,
+    DepositQuote,
+    Deposit,
+    Publish,
+    Cancel,
+    SwapQuote,
+}
+
+impl RpcRoute {
+    fn credits(self) -> u32 {
+        match self {
+            Self::Grid { .. } => 1,
+            Self::Register => 2,
+            Self::Cancel => 3,
+            Self::DepositQuote | Self::Deposit | Self::Publish => 4,
+            Self::SwapQuote => 6,
+        }
+    }
+
+    fn scope(self) -> Option<(&'static str, Option<&'static [u8]>)> {
+        match self {
+            Self::Grid { batch: true } => Some(("quote", Some(b"batch"))),
+            Self::Grid { batch: false } | Self::SwapQuote | Self::DepositQuote => {
+                Some(("quote", None))
+            }
+            Self::Register => Some(("deposit-address", None)),
+            Self::Deposit => Some(("deposit", None)),
+            Self::Publish | Self::Cancel => None,
+        }
+    }
+}
+
 /// Status polls (`GET /relay/status/{id}`) per minute one client may make, apart from its other
 /// requests: a wallet polls each action every 2 seconds, and a client may follow a few at once.
 const STATUS_POLLS_PER_MINUTE: u32 = 150;
@@ -446,19 +484,31 @@ impl Api {
         work: Work,
         scope: Option<(&'static str, Option<&[u8]>)>,
     ) -> Option<Response> {
-        self.charge_write(client, scope, || self.spend(work))
+        self.charge_write(client, scope, 0, || self.spend(work))
+    }
+
+    /// Keep the public RPC reservation, write token, cooldown and single-use
+    /// stamp atomic. Local writes and signer work need no public RPC credits.
+    pub(crate) fn admit_rpc(
+        &self,
+        client: &Client,
+        work: Work,
+        route: RpcRoute,
+    ) -> Option<Response> {
+        self.charge_write(client, route.scope(), route.credits(), || self.spend(work))
     }
 
     /// The backup database commits the stamp and copy together. Reserve capacity for that
     /// attempt before starting its transaction, including when the database later refuses it.
     pub(crate) fn admit_backup_attempt(&self, client: &Client) -> Option<Response> {
-        self.charge_write(client, None, || true)
+        self.charge_write(client, None, 0, || true)
     }
 
     fn charge_write(
         &self,
         client: &Client,
         scope: Option<(&'static str, Option<&[u8]>)>,
+        credits: u32,
         spend: impl FnOnce() -> bool,
     ) -> Option<Response> {
         let at = Instant::now();
@@ -489,10 +539,21 @@ impl Api {
                 "Write limit reached. Retry shortly.",
             ));
         }
+        // Two credits per allowed write, continuously refilled. Keep the
+        // shared Tor budget proportional to its larger request allowance.
+        let mut rpc = budget.rpc;
+        if credits > 0 {
+            let limit = 2 * rate;
+            let available = rpc.get_or_insert_with(|| Bucket::full(limit, at));
+            if let Err(seconds) = available.charge(limit, credits, at) {
+                return Some(retry_response(seconds, "RPC limit reached. Retry shortly."));
+            }
+        }
         if !spend() {
             return Some(self.work_required());
         }
         budget.writes = Some(bucket);
+        budget.rpc = rpc;
         if let Some(key) = key {
             budget.cooldowns.retain(|_, until| *until > at);
             budget
@@ -664,16 +725,21 @@ impl Bucket {
     }
     /// Takes one token, or says in whole seconds when one is free.
     fn take(&mut self, per_minute: u32, at: Instant) -> Result<(), u64> {
+        self.charge(per_minute, 1, at)
+    }
+
+    fn charge(&mut self, per_minute: u32, amount: u32, at: Instant) -> Result<(), u64> {
         let capacity = f64::from(per_minute);
+        let cost = f64::from(amount);
         let rate = capacity / 60.0;
         let elapsed = at.saturating_duration_since(self.at).as_secs_f64();
         self.tokens = (self.tokens + elapsed * rate).min(capacity);
         self.at = self.at.max(at);
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
+        if self.tokens >= cost {
+            self.tokens -= cost;
             Ok(())
         } else {
-            Err((((1.0 - self.tokens) / rate).ceil() as u64).max(1))
+            Err((((cost - self.tokens) / rate).ceil() as u64).max(1))
         }
     }
 }
@@ -682,6 +748,7 @@ struct ClientBudgets {
     general: Bucket,
     status: Bucket,
     writes: Option<Bucket>,
+    rpc: Option<Bucket>,
     cooldowns: BTreeMap<(&'static str, Option<[u8; 32]>), Instant>,
 }
 
@@ -703,6 +770,7 @@ impl RateLimit {
                 general: Bucket::full(Budget::General.per_minute(), at),
                 status: Bucket::full(Budget::Status.per_minute(), at),
                 writes: None,
+                rpc: None,
                 cooldowns: BTreeMap::new(),
             })
     }
@@ -1146,11 +1214,7 @@ async fn quote(
     ) {
         return quote_refused(&error, &input);
     }
-    if let Some(response) = api.admit_write(
-        &client,
-        work,
-        Some(("quote", batch.then_some(b"batch".as_slice()))),
-    ) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::Grid { batch }) {
         return response;
     }
     let Some(fee_key) = &api.fee_key else {
@@ -2106,6 +2170,183 @@ mod tests {
         assert!(api.admit_write(&second, stamp(101), None).is_none());
         time::advance(Duration::from_secs(1)).await;
         assert!(api.admit_write(&first, pending, None).is_none());
+    }
+
+    // Count real JSON-RPC calls at the local test provider. An extra arrival
+    // during the first price read must wait for it, then sign its own quote.
+    #[tokio::test]
+    async fn concurrent_clients_share_cold_price_reads_but_get_distinct_quotes() {
+        use crate::tests::support;
+        use std::sync::atomic::Ordering;
+
+        async fn issue(count: u8) -> usize {
+            let api = test_api(|_| {});
+            let (rpc, chain, server) = support::mock_for(&api.config).await;
+            chain.latency_ms.store(2, Ordering::SeqCst);
+            let mut jobs = tokio::task::JoinSet::new();
+            for id in 0..count {
+                let api = api.clone();
+                let rpc = rpc.background();
+                jobs.spawn(async move {
+                    let route = RpcRoute::Grid { batch: false };
+                    assert!(
+                        api.admit_rpc(&client(id), stamp(id.into()), route)
+                            .is_none()
+                    );
+                    let quote = api
+                        .fee_grid
+                        .direct(
+                            &api.config,
+                            &rpc,
+                            &support::QUOTE_KEY,
+                            &support::fee_key(),
+                            "transfer",
+                            support::position(),
+                            false,
+                            600,
+                        )
+                        .await
+                        .unwrap();
+                    quote
+                        .authenticate(&api.config, &support::QUOTE_KEY)
+                        .unwrap();
+                    quote.id
+                });
+            }
+            let mut distinct = std::collections::BTreeSet::new();
+            while let Some(job) = jobs.join_next().await {
+                assert!(distinct.insert(job.unwrap()));
+            }
+            assert_eq!(distinct.len(), usize::from(count));
+            server.abort();
+            chain.measured_calls.load(Ordering::SeqCst)
+        }
+
+        let single = issue(1).await;
+        assert!(single > 0);
+        assert_eq!(issue(32).await, single);
+    }
+
+    // Model the first upstream call from each accepted publication. Keep
+    // virtual time frozen until all clients have queued for the same limiter.
+    #[tokio::test(start_paused = true)]
+    async fn full_client_budgets_leave_a_signing_slot_and_foreground_refills() {
+        use crate::transport::rpc::{Limiter, Priority};
+        let api = test_api(|_| {});
+        let limiter = Arc::new(Limiter::new(10.0, 4.0));
+        let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
+        let mut jobs = tokio::task::JoinSet::new();
+        let start = Instant::now();
+        for id in 0..8 {
+            for i in 0..30 {
+                let request = stamp(100 * u32::from(id) + i);
+                assert!(
+                    api.admit_rpc(&client(id), request, RpcRoute::Publish)
+                        .is_none()
+                );
+                let limiter = limiter.clone();
+                let started = started.clone();
+                jobs.spawn(async move {
+                    started.send(()).unwrap();
+                    drop(started);
+                    limiter.acquire(Priority::Background).await;
+                });
+            }
+            let next = stamp(100 * u32::from(id) + 30);
+            assert_eq!(
+                api.admit_rpc(&client(id), next, RpcRoute::Publish)
+                    .unwrap()
+                    .status(),
+                StatusCode::TOO_MANY_REQUESTS
+            );
+        }
+        drop(started);
+        let mut queued = 0;
+        while ready.recv().await.is_some() {
+            queued += 1;
+        }
+        assert_eq!(queued, 240);
+        let mut completed = 0;
+        while let Some(job) = jobs.try_join_next() {
+            job.unwrap();
+            completed += 1;
+        }
+        assert_eq!(completed, 3);
+        assert!(
+            api.admit_write(&client(9), stamp(999), Some(("submit", None)))
+                .is_none()
+        );
+        limiter.acquire(Priority::Foreground).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        for _ in 0..3 {
+            limiter.acquire(Priority::Foreground).await;
+        }
+        assert!(start.elapsed() <= Duration::from_millis(310));
+        assert!(jobs.try_join_next().is_none());
+        while let Some(job) = jobs.join_next().await {
+            job.unwrap();
+            completed += 1;
+        }
+        assert_eq!(completed, queued);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn public_rpc_credits_charge_routes_without_spending_refused_stamps_or_write_slots() {
+        let api = test_api(|_| {});
+        let first = client(1);
+        let second = client(2);
+        // Thirty publications spend 120 credits but only half the write bucket.
+        for i in 0..30 {
+            assert!(api.admit_rpc(&first, stamp(i), RpcRoute::Publish).is_none());
+        }
+        let pending = stamp(30);
+        let held = api.admit_rpc(&first, pending, RpcRoute::SwapQuote).unwrap();
+        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(held.headers()["retry-after"], "3");
+        assert!(
+            api.admit_rpc(&second, stamp(31), RpcRoute::SwapQuote)
+                .is_none()
+        );
+        assert!(
+            api.admit_write(&first, stamp(32), Some(("submit", None)))
+                .is_none()
+        );
+        assert!(api.admit_backup_attempt(&first).is_none());
+        time::advance(Duration::from_millis(2500)).await;
+        let held = api.admit_rpc(&first, pending, RpcRoute::SwapQuote).unwrap();
+        assert_eq!(held.headers()["retry-after"], "1");
+        time::advance(Duration::from_millis(500)).await;
+        assert!(
+            api.admit_rpc(&first, pending, RpcRoute::SwapQuote)
+                .is_none()
+        );
+        let mut clients = api.clients.lock().unwrap();
+        let budget = clients.entry(&first.identity, Instant::now());
+        assert_eq!(budget.rpc.unwrap().tokens, 0.0);
+        assert_eq!(budget.writes.unwrap().tokens, 30.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cooldown_and_invalid_work_do_not_drain_rpc_credits() {
+        let api = test_api(|_| {});
+        let source = client(1);
+        let direct = RpcRoute::Grid { batch: false };
+        let batch = RpcRoute::Grid { batch: true };
+        assert!(api.admit_rpc(&source, stamp(0), direct).is_none());
+        assert!(api.admit_rpc(&source, stamp(1), batch).is_none());
+        let cooldown = api
+            .admit_rpc(&source, stamp(2), RpcRoute::SwapQuote)
+            .unwrap();
+        assert_eq!(cooldown.headers()["retry-after"], "2");
+        assert!(
+            api.admit_rpc(&source, stamp(0), RpcRoute::Publish)
+                .is_some()
+        );
+        assert!(api.admit_rpc(&source, stamp(2), RpcRoute::Cancel).is_none());
+        let mut clients = api.clients.lock().unwrap();
+        let budget = clients.entry(&source.identity, Instant::now());
+        assert_eq!(budget.rpc.unwrap().tokens, 115.0);
+        assert_eq!(budget.writes.unwrap().tokens, 57.0);
     }
 
     #[tokio::test(start_paused = true)]

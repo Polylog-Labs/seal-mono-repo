@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     admission::AdmissionError,
-    api::{Api, Client, Work, fail, refuse},
+    api::{Api, Client, RpcRoute, Work, fail, refuse},
     rpc::{Head, Rpc, SimulationRevert, now},
     wire,
 };
@@ -212,7 +212,7 @@ pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], publisher: Publishe
     };
     match publisher {
         Publisher::Client(client, work) => {
-            if let Some(response) = api.admit_write(client, work, None) {
+            if let Some(response) = api.admit_rpc(client, work, RpcRoute::Publish) {
                 return response;
             }
         }
@@ -433,7 +433,7 @@ pub async fn cancel(
     let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
         return api.work_required();
     };
-    if let Some(response) = api.admit_write(&client, work, None) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::Cancel) {
         return response;
     }
     let saved = match book::lookup(&api.db, id).await {
@@ -571,7 +571,7 @@ pub async fn quote(
     if shares.is_zero() {
         return fail(StatusCode::BAD_REQUEST, "Invalid quote request");
     }
-    if let Some(response) = api.admit_write(&client, work, Some(("quote", None))) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::SwapQuote) {
         return response;
     }
     let Ok(head) = api.rpc.background().head(&api.config).await else {
@@ -682,8 +682,7 @@ async fn swap_quote(
     };
     let network_cost = match pricing {
         Some(pricing) => {
-            let (execution, l1, operator) = api
-                .rpc
+            let (execution, l1, operator) = rpc
                 .costs_at(config, head, price, FILL_GAS, FILL_BYTES)
                 .await
                 .map_err(rpc_failed)?;
