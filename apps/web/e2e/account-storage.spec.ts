@@ -105,7 +105,7 @@ test("a deposit recovery save survives a full Web Storage quota and reload", asy
   expect(restored.key).not.toContain(":v1:");
 });
 
-test("a second deployment reuses the account identity and keeps its own notes and recovery records", async ({
+test("a second deployment reuses the account identity while the deposit opening stays with its pool", async ({
   page,
 }) => {
   await page.goto("/sandbox");
@@ -117,17 +117,20 @@ test("a second deployment reuses the account identity and keeps its own notes an
     try {
       const identity = await account.enroll();
       await account.saveDepositDraft(1);
+      const deposit = account.session()?.vault.sealWallet?.notes[0];
+      if (!deposit?.blind) throw new Error("Missing deposit opening");
       account.close();
       const other = await account.otherDeployment();
       const original = await account.open();
+      const notes = account.session()?.vault.sealWallet?.notes;
       return {
         sameIdentity:
           identity === other.identity && identity === original.identity,
         distinctStorage: account.storageKey !== other.storageKey,
         otherNotes: other.notes,
-        otherPayloads: Object.keys(other.payloads ?? {}),
-        originalNotes: account.session()?.vault.sealWallet?.notes.length,
-        originalPayload: original.payloads?.test,
+        originalNotes: notes?.length,
+        sameCommitment: notes?.[0]?.cm === deposit.cm,
+        opening: notes?.[0]?.blind,
       };
     } finally {
       account.close();
@@ -137,8 +140,8 @@ test("a second deployment reuses the account identity and keeps its own notes an
     sameIdentity: true,
     distinctStorage: true,
     otherNotes: 0,
-    otherPayloads: [],
     originalNotes: 1,
-    originalPayload: "saved recovery record",
+    sameCommitment: true,
+    opening: [1, 2, 3, 4, 5, 6, 1],
   });
 });

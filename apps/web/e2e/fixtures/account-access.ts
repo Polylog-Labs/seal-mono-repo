@@ -41,8 +41,6 @@ export async function accountAccessFixture(
   return {
     enroll: async (remember = false) => {
       session = await finishNewAccount(pending);
-      session.vault.paymentPayloads = { test: "saved recovery record" };
-      await saveVault(session);
       if (remember) await rememberUnlock(address, rawKey);
       return session.vault.keys.spendKeyHash.toString();
     },
@@ -75,7 +73,6 @@ export async function accountAccessFixture(
       );
       return {
         identity: session.vault.keys.spendKeyHash.toString(),
-        payloads: session.vault.paymentPayloads,
         signer: Boolean(session.signer),
       };
     },
@@ -89,7 +86,6 @@ export async function accountAccessFixture(
         return {
           identity: other.vault.keys.spendKeyHash.toString(),
           notes: other.vault.sealWallet?.notes.length ?? 0,
-          payloads: other.vault.paymentPayloads,
           storageKey: other.storageKey,
         };
       } finally {
