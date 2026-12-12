@@ -2227,6 +2227,98 @@ mod tests {
         assert_eq!(issue(32).await, single);
     }
 
+    // Use the HTTP quote handler and the executor's five real JSON-RPC
+    // reads against one local provider. A full FIFO ahead of the simulation
+    // would take over two seconds even before the price read could start.
+    #[tokio::test]
+    async fn a_simulation_finishes_while_http_quotes_wait_for_the_shared_provider() {
+        use crate::tests::support;
+        use crate::transport::rpc::Limiter;
+        use std::sync::atomic::Ordering;
+        use tower::ServiceExt;
+
+        let mut api = test_api(|_| {});
+        let (provider, chain, server) = support::mock_for(&api.config).await;
+        let head = provider.head(&api.config).await.unwrap();
+        let rpc = Rpc::with_limiter(provider.url().to_owned(), Limiter::new(10.0, 4.0)).unwrap();
+        let service = Arc::get_mut(&mut api).unwrap();
+        service.rpc = rpc.clone();
+        service.fee_key = Some(support::fee_key());
+        let app = router(api.clone());
+        chain.latency_ms.store(1, Ordering::SeqCst);
+
+        // Queue background reads before the burst of quotes. The pressure
+        // must persist even when all the quotes share a single price read.
+        let mut reads = tokio::task::JoinSet::new();
+        for _ in 0..25 {
+            let rpc = rpc.background();
+            let head = head.clone();
+            reads.spawn(async move { rpc.canonical(&head).await.unwrap() });
+        }
+        let challenge = api.challenge();
+        let request = |id: u8| {
+            let path = "/relay/quote";
+            let body =
+                json!({"operation":"transfer", "feePosition":support::position()}).to_string();
+            let work = support::solve_work(&challenge, path, body.as_bytes());
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("x-seal-work", work)
+                .extension(ConnectInfo(
+                    format!("192.0.2.{id}:1234").parse::<SocketAddr>().unwrap(),
+                ))
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        };
+        let mut quotes = tokio::task::JoinSet::new();
+        for id in 1..=8 {
+            quotes.spawn(app.clone().oneshot(request(id)));
+        }
+        time::timeout(Duration::from_secs(1), async {
+            while api.load.lock().unwrap().rate(now()) < 8
+                || chain.measured_calls.load(Ordering::SeqCst) < 3
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        for id in 1..=8 {
+            let extra = app.clone().oneshot(request(id)).await.unwrap();
+            assert_eq!(extra.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let data = alloy::primitives::Bytes::from_static(&[2]);
+        let simulated = time::timeout(
+            Duration::from_millis(1500),
+            rpc.simulate(&api.config, api.config.pool, &data, &head, 1),
+        )
+        .await
+        .expect("simulation queued behind background work")
+        .unwrap();
+        assert_eq!(simulated.estimate, 100_000);
+        assert_eq!(chain.peak_simulations.load(Ordering::SeqCst), 1);
+        assert!(quotes.try_join_next().is_none());
+
+        while let Some(read) = reads.join_next().await {
+            read.unwrap();
+        }
+        let mut distinct = std::collections::BTreeSet::new();
+        while let Some(answer) = quotes.join_next().await {
+            let answer = answer.unwrap().unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(answer.into_body(), 16384)
+                .await
+                .unwrap();
+            let quote: quote::Quote = serde_json::from_slice(&body).unwrap();
+            quote.authenticate(&api.config, &api.quote_key).unwrap();
+            assert!(distinct.insert(quote.id));
+        }
+        assert_eq!(distinct.len(), 8);
+        server.abort();
+    }
+
     // Model the first upstream call from each accepted publication. Keep
     // virtual time frozen until all clients have queued for the same limiter.
     #[tokio::test(start_paused = true)]

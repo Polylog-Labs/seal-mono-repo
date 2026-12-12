@@ -152,7 +152,7 @@ pub async fn quote(
         return response;
     }
     let rpc = api.rpc.background();
-    let Ok(head) = rpc.head(config).await else {
+    let Ok(head) = api.fee_grid.admission_head(config, &rpc).await else {
         return unavailable();
     };
     let Ok(priced) = deposit::price(config, &rpc, &head, asset, config.deposit_gas, "config").await

@@ -238,7 +238,7 @@ pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], publisher: Publishe
             );
         }
     };
-    let Ok(head) = rpc.head(&api.config).await else {
+    let Ok(head) = api.fee_grid.admission_head(&api.config, rpc).await else {
         return AdmissionError::RpcUnavailable.into_response();
     };
     let terms = checked.intent.terms.clone();
@@ -247,8 +247,8 @@ pub(crate) async fn admit(api: &Api, rpc: &Rpc, body: &[u8], publisher: Publishe
     let call = validateCall {
         intent: checked.intent.clone(),
     };
-    match rpc.call(adapter, call, &head).await {
-        Ok(validated) if validated.id == checked.id => {}
+    match rpc.validate_intent(adapter, call, &head).await {
+        Ok(id) if id == checked.id => {}
         Ok(_) => return AdmissionError::Invalid.into_response(),
         Err(error) => {
             return match error.downcast_ref::<SimulationRevert>() {
@@ -574,7 +574,11 @@ pub async fn quote(
     if let Some(response) = api.admit_rpc(&client, work, RpcRoute::SwapQuote) {
         return response;
     }
-    let Ok(head) = api.rpc.background().head(&api.config).await else {
+    let Ok(head) = api
+        .fee_grid
+        .admission_head(&api.config, &api.rpc.background())
+        .await
+    else {
         return AdmissionError::RpcUnavailable.into_response();
     };
     match swap_quote(&api, adapter, &head, &request, shares).await {

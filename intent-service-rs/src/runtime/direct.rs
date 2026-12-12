@@ -2828,6 +2828,20 @@ mod database_tests {
             snapshot
         );
 
+        // The same request at the same hash still has the original verdict,
+        // even if the test provider has switched back to answering success.
+        let cached = engine.submit(second.clone()).await.unwrap_err();
+        assert_eq!(
+            cached.downcast_ref::<AdmissionError>(),
+            Some(&AdmissionError::SimulationFailed("InvalidProof"))
+        );
+        assert_eq!(
+            serde_json::to_value(&engine.journal.data).unwrap(),
+            snapshot
+        );
+        // Move to a new block before exercising the recovery path.
+        chain.block_number.store(101, Ordering::SeqCst);
+        chain.reorg.store(true, Ordering::SeqCst);
         // A backup deletion failure cannot retire the old owner or accept the
         // replacement. Retrying the same ciphertext succeeds after recovery.
         let online = engine.worker.db.clone();

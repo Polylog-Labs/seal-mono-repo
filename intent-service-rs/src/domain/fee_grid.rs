@@ -203,14 +203,27 @@ impl FeeGrid {
         Ok(price)
     }
 
-    /// The newest snapshot, or one read now when it is older than `SNAPSHOT_SECONDS`.
+    /// Public book and deposit pricing share the grid's read. Never use this
+    /// in the executor, which obtains its own head and checks canonicality.
+    pub(crate) async fn admission_head(&self, config: &Config, rpc: &Rpc) -> Result<Head> {
+        let snapshot = self.snapshot(config, rpc).await?;
+        ensure!(rpc.still_current(&snapshot.head), "Stale admission head");
+        Ok(snapshot.head.clone())
+    }
+
+    /// The newest snapshot, or one read now when a new block arrived or it expired.
     async fn snapshot(&self, config: &Config, rpc: &Rpc) -> Result<Arc<Snapshot>> {
         let fresh = || {
             self.snapshot
                 .lock()
                 .expect("fee grid")
                 .clone()
-                .filter(|snapshot| snapshot.read.elapsed().as_secs() < SNAPSHOT_SECONDS)
+                .filter(|snapshot| {
+                    snapshot.read.elapsed().as_secs() < SNAPSHOT_SECONDS
+                        && now().saturating_sub(snapshot.head.timestamp)
+                            <= config.max_block_age_seconds
+                        && rpc.still_current(&snapshot.head)
+                })
         };
         if let Some(snapshot) = fresh() {
             return Ok(snapshot);
@@ -226,6 +239,9 @@ impl FeeGrid {
     async fn read(&self, config: &Config, rpc: &Rpc) -> Result<Arc<Snapshot>> {
         let head = rpc.head(config).await?;
         let fee_price = quote::fee_price(config, rpc, &head).await;
+        // The provider may lag a block announcement, or a newer head can
+        // arrive during the fee read. Never publish a known stale price.
+        ensure!(rpc.still_current(&head), "Stale fee head");
         let snapshot = Arc::new(Snapshot {
             head,
             fee_price,
@@ -236,13 +252,15 @@ impl FeeGrid {
         Ok(snapshot)
     }
 
-    /// Reads a new snapshot and makes again, from it, every price asked within `WARM_SECONDS`,
-    /// `REFRESH_AT_ONCE` at a time; forgets the others. A price that fails is left to be made by
-    /// the next request that asks for it.
-    pub async fn refresh(&self, config: &Config, rpc: &Rpc) -> Result<()> {
-        let snapshot = {
+    /// On an announcement a public request can win the race to read the
+    /// new block. Share its snapshot and any prices it has already made.
+    /// A timer poll still fetches the head even if no block was announced.
+    async fn refresh(&self, config: &Config, rpc: &Rpc, poll: bool) -> Result<()> {
+        let snapshot = if poll {
             let _reading = self.reading.lock().await;
             self.read(config, rpc).await?
+        } else {
+            self.snapshot(config, rpc).await?
         };
         let warm = Duration::from_secs(WARM_SECONDS);
         let entries = {
@@ -315,9 +333,10 @@ pub async fn run(grid: Arc<FeeGrid>, config: Config, rpc: Rpc) {
     let mut blocks = rpc.blocks();
     let every = Duration::from_secs(crate::batch::engine::BLOCK_SECONDS);
     let mut failing = false;
+    let mut poll = false;
     loop {
         let started = now();
-        match grid.refresh(&config, &rpc).await {
+        match grid.refresh(&config, &rpc, poll).await {
             Ok(()) if failing => {
                 failing = false;
                 crate::runtime::direct::log("fee snapshot restored", serde_json::json!({}));
@@ -334,9 +353,14 @@ pub async fn run(grid: Arc<FeeGrid>, config: Config, rpc: Rpc) {
         }
         // The snapshot's own head read announced its block: wait for a newer one.
         blocks.borrow_and_update();
-        if let Ok(Err(_)) = tokio::time::timeout(every, blocks.changed()).await {
-            tokio::time::sleep(every).await;
-        }
+        poll = match tokio::time::timeout(every, blocks.changed()).await {
+            Ok(Ok(())) => false,
+            Err(_) => true,
+            Ok(Err(_)) => {
+                tokio::time::sleep(every).await;
+                true
+            }
+        };
     }
 }
 
@@ -350,6 +374,49 @@ mod tests {
         let mut c = support::config();
         c.batch_settlement = Some(alloy::primitives::Address::repeat_byte(9));
         c
+    }
+
+    #[tokio::test]
+    async fn admission_shares_a_head_until_a_block_announcement_or_replacement() {
+        let c = config();
+        let (rpc, chain, server) = support::mock_for(&c).await;
+        let grid = FeeGrid::default();
+        let public = rpc.background();
+        chain.latency_ms.store(1, Ordering::SeqCst);
+        let first = grid.admission_head(&c, &public).await.unwrap();
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        for _ in 0..20 {
+            assert_eq!(
+                grid.admission_head(&c, &public).await.unwrap().hash,
+                first.hash
+            );
+        }
+        assert_eq!(chain.measured_calls.swap(0, Ordering::SeqCst), 0);
+        rpc.saw_block(first.number + 1);
+        // The first provider response still reports the old height.
+        let prior = grid.snapshot.lock().unwrap().clone().unwrap();
+        assert!(grid.refresh(&c, &public, false).await.is_err());
+        assert!(Arc::ptr_eq(
+            &prior,
+            grid.snapshot.lock().unwrap().as_ref().unwrap()
+        ));
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        chain.block_number.store(first.number + 1, Ordering::SeqCst);
+        let updated = grid.admission_head(&c, &public).await.unwrap();
+        assert_eq!(updated.number, first.number + 1);
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        grid.refresh(&c, &public, false).await.unwrap();
+        assert_eq!(chain.measured_calls.swap(0, Ordering::SeqCst), 0);
+        chain.reorg.store(true, Ordering::SeqCst);
+        // A foreground check must see the replacement without waiting for the grid.
+        let foreground = rpc.head(&c).await.unwrap();
+        assert_eq!(foreground.number, updated.number);
+        assert_ne!(foreground.hash, updated.hash);
+        assert_eq!(
+            grid.admission_head(&c, &public).await.unwrap().hash,
+            foreground.hash
+        );
+        server.abort();
     }
 
     /// Once a price is made from a snapshot, a request for it reads nothing from the chain: it
@@ -447,7 +514,7 @@ mod tests {
         };
         let first = direct().await;
         chain.block_number.store(150, Ordering::SeqCst);
-        grid.refresh(&c, &rpc).await.unwrap();
+        grid.refresh(&c, &rpc, true).await.unwrap();
         chain.measured_calls.store(0, Ordering::SeqCst);
         let after = direct().await;
         assert_eq!(chain.measured_calls.load(Ordering::SeqCst), 0);
