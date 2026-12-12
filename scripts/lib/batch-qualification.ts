@@ -66,7 +66,7 @@ async function hash(path: string) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export type AppBinaries = { cli: string; service: string };
+export type AppBinaries = BatchRehearsal & { cli: string };
 
 /** Remove our option before the wallet launcher forwards the remaining arguments to Playwright. */
 export function takeAppBinaries(args: string[]): AppBinaries | undefined {
@@ -78,18 +78,19 @@ export function takeAppBinaries(args: string[]): AppBinaries | undefined {
     "Supply --binaries DIR once",
   );
   args.splice(i, 2);
-  return {
-    cli: resolve(dir, "seal"),
-    service: resolve(dir, "seal-intent-service"),
-  };
+  return { ...batchRehearsal(dir), cli: resolve(dir, "seal") };
 }
 
-export async function appArtifacts({ cli, service }: AppBinaries) {
+export async function appArtifacts(files: AppBinaries) {
+  const { commit, sha256 } = await batchArtifacts(files);
   return {
-    commit: rehearsalCommit(),
+    commit,
     sha256: {
-      seal: await hash(cli),
-      "seal-intent-service": await hash(service),
+      ...sha256,
+      seal: await hash(files.cli),
+      "pkg-threads/seal_wasm_bg.wasm": await hash(
+        "releases/prover/seal-wasm/pkg-threads/seal_wasm_bg.wasm",
+      ),
     },
   };
 }

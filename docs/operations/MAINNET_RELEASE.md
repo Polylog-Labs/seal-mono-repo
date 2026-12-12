@@ -137,16 +137,17 @@ The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `PO
 
 Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
 
-#### Exercise the maker and recovery on a separate app fork
+#### Exercise the maker, recovery and group payments on a separate app fork
 
-Set `dir` to the directory containing the reviewed `seal` and `seal-intent-service` executables. Each command deploys a fresh local fixture. Compare the commit and SHA-256 values on the `APP_BINARIES` line with the release record. The launcher rechecks both files when the test finishes. Without `--binaries`, it compiles the CLI in release mode and the relayer in debug mode.
+Set `dir` to the directory containing the reviewed `seal`, `seal-intent-service` and `seal-stark` executables. Each command deploys a fresh local fixture. Compare the commit and SHA-256 values on the `APP_BINARIES` line with the release record. The launcher rechecks all three binaries, the batch root key and both browser prover modules when the test finishes. Without `--binaries`, it compiles the CLI in release mode and the relayer in debug mode.
 
 ```sh
 just full-e2e-test --binaries "$dir" --builder-fallback
 just full-e2e-test --binaries "$dir" --restore-db --failover-rpc hash-based-core.spec.ts hash-based-deposit.spec.ts
+just full-e2e-test --binaries "$dir" hash-based-batch.spec.ts --grep "a group of four payments"
 ```
 
-The local builder test checks resubmission across endpoints. Measure inclusion with the selected public network operators separately.
+Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. The local builder test checks resubmission across endpoints. Measure inclusion with the selected public network operators separately.
 
 #### Rebuild and compare the L1 verifiers
 

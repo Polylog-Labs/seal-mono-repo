@@ -37,10 +37,12 @@ test("the app uses one release directory and preserves browser arguments", () =>
     "--grep",
     "withdrawal",
   ];
-  assert.deepEqual(takeAppBinaries(args), {
-    cli: resolve("build dir/seal"),
-    service: resolve("build dir/seal-intent-service"),
-  });
+  const files = takeAppBinaries(args);
+  assert.ok(files);
+  assert.equal(files.cli, resolve("build dir/seal"));
+  assert.equal(files.service, resolve("build dir/seal-intent-service"));
+  assert.equal(files.batch.sealStark, resolve("build dir/seal-stark"));
+  assert.deepEqual(files.batch, batchRehearsal("build dir").batch);
   assert.deepEqual(args, ["--restore-db", "--grep", "withdrawal"]);
   assert.equal(takeAppBinaries(args), undefined);
   for (const rest of [[], ["--builder-fallback"], ["a", "--binaries", "b"]])

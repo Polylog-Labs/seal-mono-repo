@@ -117,7 +117,7 @@ export interface ForkOptions {
   rehearsalBinaries?: string;
   /** Exercise specified service and prover binaries in a local timing run. */
   batchRehearsal?: BatchRehearsal;
-  /** Wallet and relayer for a separate app fork with a live maker. */
+  /** CLI, relayer and batch prover for a separate app fork with a live maker. */
   appBinaries?: AppBinaries;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
@@ -330,7 +330,7 @@ export async function startForkEnvironment(
     throw new Error("Use a local Ethereum fork chain ID (31337 or 31339).");
   const binaries = rehearsal
     ? batchRehearsal(options.rehearsalBinaries)
-    : options.batchRehearsal;
+    : (options.batchRehearsal ?? appBinaries);
   if (rehearsal && binaries)
     checkSettlementBinaries(rehearsal, await batchArtifacts(binaries));
   const log = options.log ?? ((line: string) => console.log(line));
@@ -578,7 +578,7 @@ export async function startForkEnvironment(
       port: relayerPort,
       fork: {
         executorKey: Wallet.createRandom().privateKey,
-        serviceBinary: appBinaries?.service ?? binaries?.service,
+        serviceBinary: binaries?.service,
         executorWei: parseEther("100"),
         env: {
           ...(options.measuredGas === false
