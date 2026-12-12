@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, statfs } from "node:fs/promises";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { resolve } from "node:path";
+import type { RehearsalFork } from "./rehearsal-fork.ts";
 
 export type BatchRehearsal = {
   service: string;
@@ -18,7 +19,7 @@ export type BatchRehearsal = {
 };
 
 export function batchRehearsal(
-  directory: string,
+  directory?: string,
   threads?: string,
   timeout?: string,
   scratch?: string,
@@ -33,9 +34,12 @@ export function batchRehearsal(
     return n;
   }
   return {
-    service: resolve(directory, "seal-intent-service"),
+    service: resolve(
+      directory ?? "intent-service-rs/target/release",
+      "seal-intent-service",
+    ),
     batch: {
-      sealStark: resolve(directory, "seal-stark"),
+      sealStark: resolve(directory ?? "crates/target/release", "seal-stark"),
       rootKey: resolve(
         "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key",
       ),
@@ -69,6 +73,22 @@ export async function batchArtifacts({ service, batch }: BatchRehearsal) {
       ),
     },
   };
+}
+
+/** The isolated settlement suite must run the two executables in the fork record. */
+export function checkSettlementBinaries(
+  fork: Pick<RehearsalFork, "commit" | "binaries">,
+  files: Awaited<ReturnType<typeof batchArtifacts>>,
+) {
+  assert.equal(files.commit, fork.commit, "Wrong settlement checkout");
+  for (const name of ["seal-intent-service", "seal-stark"] as const) {
+    assert.ok(
+      fork.binaries.some(
+        (item) => item.name === name && item.sha256 === files.sha256[name],
+      ),
+      `The local ${name} does not match the fork manifest`,
+    );
+  }
 }
 
 export async function batchHost({ batch }: BatchRehearsal) {

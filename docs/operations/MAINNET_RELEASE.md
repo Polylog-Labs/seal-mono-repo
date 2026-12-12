@@ -129,6 +129,8 @@ just test-relayer-fork --rehearsal "$run" --direct-expiry
 just test-relayer-fork --rehearsal "$run"
 ```
 
+The relayer suite checks the checkout, service and batch prover against the fork manifest before it starts. It uses the release paths above. If the two executables are in one directory, add `--binaries "$dir"` to both relayer commands. Keep the files in place for the entire run.
+
 Each suite reads a snapshot from the loopback node and loads it into an independent Anvil process on chain 31337. The suite checks the Ethereum origin, activation block hash, runtime pins and registrations before funding test accounts. The relayer suite mines ten local blocks to populate Anvil’s fee history, then starts a release build of the relayer. Save each log with the manifest. Check the printed deployment commit, manifest digest and pool address.
 
 The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position and checks the fee, payout, share burn and nullifier transitions. Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.

@@ -20,7 +20,12 @@ import {
 } from "ethers";
 import { redactUrl, resolveAnvil, startAnvil } from "./deploy-chain.ts";
 import { repositoryRoot } from "./intent-service-binary.ts";
-import type { BatchRehearsal } from "./batch-qualification.ts";
+import {
+  batchArtifacts,
+  batchRehearsal,
+  checkSettlementBinaries,
+  type BatchRehearsal,
+} from "./batch-qualification.ts";
 import { freePort } from "./local-postgres.ts";
 import { startPositionWeb } from "./position-environment.ts";
 import { deployLocalSealPool, sealListings } from "./seal-deployment.ts";
@@ -107,6 +112,8 @@ export interface ForkOptions {
   maker?: MakerMode;
   /** Clone this verified deployment on a private child fork for settlement tests. */
   rehearsal?: RehearsalFork;
+  /** Directory of the executables recorded when preparing this deployment. */
+  rehearsalBinaries?: string;
   /** Exercise specified service and prover binaries in a local timing run. */
   batchRehearsal?: BatchRehearsal;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
@@ -285,9 +292,9 @@ export async function startForkEnvironment(
   directory: string,
   options: ForkOptions = {},
 ) {
-  const { rehearsal, batchRehearsal } = options;
+  const { rehearsal } = options;
   if (
-    batchRehearsal &&
+    options.batchRehearsal &&
     (rehearsal || options.maker !== "off" || options.web !== false)
   )
     throw new Error(
@@ -309,6 +316,11 @@ export async function startForkEnvironment(
     );
   if (![31337, 31339].includes(chainId))
     throw new Error("Use a local Ethereum fork chain ID (31337 or 31339).");
+  const binaries = rehearsal
+    ? batchRehearsal(options.rehearsalBinaries)
+    : options.batchRehearsal;
+  if (rehearsal && binaries)
+    checkSettlementBinaries(rehearsal, await batchArtifacts(binaries));
   const log = options.log ?? ((line: string) => console.log(line));
   const started = performance.now();
   const step = (line: string) =>
@@ -549,12 +561,11 @@ export async function startForkEnvironment(
     const feeds = ethereumRelayOracles(7 * 86_400);
     step("Starting the Rust intent service for the hash-based pool…");
     service = await startLocalIntentService(config, {
-      release: Boolean(rehearsal),
       directory: join(directory, "service"),
       port: relayerPort,
       fork: {
         executorKey: Wallet.createRandom().privateKey,
-        serviceBinary: batchRehearsal?.service,
+        serviceBinary: binaries?.service,
         executorWei: parseEther("100"),
         env: {
           ...(options.measuredGas === false
@@ -564,7 +575,7 @@ export async function startForkEnvironment(
           ...(maker ? { SEAL_MAKER_CONFIG: maker.file } : {}),
         },
         configure: (runtime) => {
-          if (batchRehearsal) runtime.batch = batchRehearsal.batch;
+          if (binaries) runtime.batch = binaries.batch;
           runtime.intentAdapter = config.sealPool.intentAdapter;
           runtime.depositAdapter = config.sealPool.depositAdapter;
           runtime.depositAddressFactory = config.sealPool.depositAddressFactory;

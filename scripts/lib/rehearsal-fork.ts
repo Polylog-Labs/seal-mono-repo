@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Contract, keccak256 } from "ethers";
 import { verifyMainnetDeployment } from "../build/mainnet-deployment.ts";
+import type { ethereumForkManifest } from "../release/ethereum-fork.ts";
 import { connect } from "./deploy-chain.ts";
 import { sha256Hex } from "./deploy-plan.ts";
 import { verifyDeploymentRoles } from "./deployment-roles.ts";
@@ -37,7 +38,8 @@ export async function rehearsalFork(run: string, provider: Provider = connect) {
     "Ethereum deployment profile changed",
   );
   const evidence = await readFile(join(run, "fork-manifest.json"), "utf8");
-  const manifest = JSON.parse(evidence);
+  const manifest: Awaited<ReturnType<typeof ethereumForkManifest>> =
+    JSON.parse(evidence);
   assert.equal(manifest.format, "seal-ethereum-fork-evidence");
   assert.equal(manifest.version, 1);
   assert.equal(manifest.commit, deployment.commit);
@@ -78,6 +80,7 @@ export async function rehearsalFork(run: string, provider: Provider = connect) {
       config,
       pins: deployment.contracts,
       commit: deployment.commit,
+      binaries: manifest.binaries,
       manifestSha256: sha256Hex(evidence),
     };
   } finally {

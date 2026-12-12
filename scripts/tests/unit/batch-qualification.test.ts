@@ -1,6 +1,50 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { batchRehearsal, batchTiming } from "../../lib/batch-qualification.ts";
+import {
+  batchRehearsal,
+  batchTiming,
+  checkSettlementBinaries,
+} from "../../lib/batch-qualification.ts";
+
+test("a settlement rehearsal uses the recorded service and prover from this checkout", () => {
+  const files = {
+    commit: "release",
+    sha256: {
+      "seal-intent-service": "s",
+      "seal-stark": "p",
+      "root16.key": "k",
+      "seal_wasm_bg.wasm": "w",
+    },
+  };
+  const fork = {
+    commit: files.commit,
+    binaries: ["seal-intent-service", "seal-stark"].map((name, index) => ({
+      name,
+      target: "linux",
+      sha256: index ? "p" : "s",
+      bytes: 1,
+    })),
+  };
+  checkSettlementBinaries(fork, files);
+  assert.throws(
+    () => checkSettlementBinaries(fork, { ...files, commit: "old" }),
+    /checkout/,
+  );
+  for (const file of fork.binaries) {
+    assert.throws(
+      () => checkSettlementBinaries({ ...fork, binaries: [file] }, files),
+      /manifest/,
+    );
+    assert.throws(
+      () =>
+        checkSettlementBinaries(fork, {
+          ...files,
+          sha256: { ...files.sha256, [file.name]: "changed" },
+        }),
+      /manifest/,
+    );
+  }
+});
 
 const windows = [3600, 14400, 43200];
 const transactions = Array.from({ length: 4 }, (_, i) => ({
