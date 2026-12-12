@@ -365,8 +365,6 @@ mod tests {
         c
     }
 
-    /// Once a price is made from a snapshot, a request for it reads nothing from the chain: it
-    /// only issues its own quote of it.
     #[tokio::test]
     async fn admission_shares_a_head_until_a_block_announcement_or_replacement() {
         let c = config();
@@ -400,6 +398,8 @@ mod tests {
         server.abort();
     }
 
+    /// Once a price is made from a snapshot, a request for it reads nothing from the chain: it
+    /// only issues its own quote of it.
     #[tokio::test]
     async fn a_price_asked_again_costs_no_call() {
         let c = config();
