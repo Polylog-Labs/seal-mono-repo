@@ -350,16 +350,19 @@ test("the browser receives the pinned prover assets", async ({ page }) => {
 
   await page.goto("/");
   for (const [path, pin] of Object.entries(files)) {
-    const actual = await page.evaluate(async ({ path, version }) => {
-      const response = await fetch(`/prover/${version}/${path}`);
-      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
-      const bytes = await response.arrayBuffer();
-      const digest = await crypto.subtle.digest("SHA-256", bytes);
-      const sha256 = Array.from(new Uint8Array(digest), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-      return { bytes: bytes.byteLength, sha256 };
-    }, { path, version });
+    const actual = await page.evaluate(
+      async ({ path, version }) => {
+        const response = await fetch(`/prover/${version}/${path}`);
+        if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+        const bytes = await response.arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        const sha256 = Array.from(new Uint8Array(digest), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        return { bytes: bytes.byteLength, sha256 };
+      },
+      { path, version },
+    );
     expect(actual, path).toEqual(pin);
   }
 });
@@ -467,17 +470,22 @@ test("a stalled threaded worker is terminated before a single worker verifies th
       // The failure is remembered: the next proof starts on one thread, without the wait.
       const again: typeof reports = [];
       const started = performance.now();
+      let toProvingMs: number | undefined;
       const next = await stark.proveTransact(
         witness,
-        (_: string, progress: (typeof reports)[number]) =>
-          again.push(progress),
+        (_: string, progress: (typeof reports)[number]) => {
+          again.push(progress);
+          if (progress.phase === "proving" && progress.status === "generating")
+            toProvingMs ??= performance.now() - started;
+        },
       );
       return {
         reports,
         proof,
         again,
         next: { threads: next.threads, reason: next.singleThreadReason },
-        nextMs: performance.now() - started,
+        nextResult: next.result,
+        toProvingMs,
         threadedLoads: (globalThis as any).threadedLoads,
       };
     },
@@ -522,11 +530,15 @@ test("a stalled threaded worker is terminated before a single worker verifies th
     threads: undefined,
     singleThreadReason: { code: "threads-timeout" },
   });
-  expect(run.nextMs).toBeLessThan(15_000);
+  // Only startup would repeat the 15 s worker timeout. Proving can take longer.
+  expect(run.toProvingMs).toBeLessThan(15_000);
   expect(run.proof.threads).toBe(1);
   expect(run.proof.build).toBe("pkg");
   const seal = await nodeProver();
   expect(
     seal.verifyTransact(run.proof.result.proof, run.proof.result.publicValues),
+  ).toBe(true);
+  expect(
+    seal.verifyTransact(run.nextResult.proof, run.nextResult.publicValues),
   ).toBe(true);
 });
