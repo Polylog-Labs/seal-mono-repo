@@ -25,6 +25,32 @@ The data contract was deployed at block 12,315,525. The next transaction created
 | TransactVerifierP100T | `0x390BE24Ca4DC115E805eB6b399a3a73Ec7557041` | `0xb64509374436f2e00afc339775614491a2e7b5b39e8dca815b81407d78a5c5df` |
 | TransactConstraintsP100T | `0xC1439366fDaC3bd062310dC2D189ae5D62EAd9E8` | `0x1179722b8c1ad9e8d2e39c06d62293a91c610ac68aba346c147ba47e36642895` |
 
+## Public settlement receipts
+
+PublicNode and Tenderly agreed on the finalized block hash at 12,323,118 and the
+pool's events from deployment at 12,315,535. Three calls to the configured
+`BatchSettlement` succeeded. Each emitted one `BatchSubmitted` and four `Transact`
+events from the pool. The figures below cover only the final transaction in each
+batch. Authentication and certification cost additional gas.
+
+| Sepolia block | Settled slots | Payouts | Skipped slots | Gas used | Signed gas limit |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12,321,539 | 4 | 0 | 0 | 1,653,741 | 2,102,908 |
+| 12,321,710 | 4 | 0 | 0 | 1,515,113 | 1,926,872 |
+| 12,322,105 | 4 | 0 | 0 | 1,515,125 | 1,926,888 |
+
+To locate these receipts with a read-only Sepolia RPC, run this from the repository root.
+
+```sh
+pool=$(jq -er '.sealPool.pool' config/sepolia/testnet-config.json)
+cast logs --rpc-url "$ETHEREUM_SEPOLIA_RPC" --address "$pool" \
+  --from-block 12315535 --to-block 12323118 'BatchSubmitted(bytes32,uint256,uint256)'
+```
+
+The receipts establish that the pool has settled batches. No final call in this
+sample emitted `Payout` or `BatchSlotSkipped`. The sample cannot establish
+withdrawal execution, skipped-slot recovery or the service build that signed it.
+
 ## Reproduce the comparison
 
 Use a clean checkout, the pinned Forge toolchain and a read-only `ETHEREUM_SEPOLIA_RPC`. Start an independent loopback Anvil on port 18545 for data-contract constructors. Write the report outside the checkout.
