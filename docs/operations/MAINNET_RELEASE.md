@@ -6,6 +6,29 @@ Run the [SDK and relayer suites on the recorded deployment](#exercise-the-finali
 
 Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
 
+## Launch decision
+
+**Keep deposits closed.** The recorded fork rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
+
+Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
+
+| Scope | Evidence still needed | Decision owner |
+| --- | --- | --- |
+| Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner and independent reviewer |
+| Deposits and exits | Complete the funded [Sepolia rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) through the wallet with at least five wallets. Keep receipts for every enabled custody route and a holder-paid exit with the relayer offline. Verify the chain-1 deployment before Safe activation. | Release owner and Safe signers |
+| Direct relay and RFQ | Verify installed binaries, executor handover, recovery after restart and deadline handling. Measure private inclusion and builder fallback for the signed sizes actually sent. Approve operator coverage, [fees and high-gas behavior](COSTS.md#ethereum-launch-cost-scenarios). | Relayer operator and release owner |
+| Batches | Measure 4, 8 and 16 occupied slots under ordinary load on each launch host. Record peak memory, scratch space, proof times, inclusion and remaining deadline margins. Rehearse a timeout, a retry and a skipped row. Compare fees, payouts, shares and nullifiers. | Relayer operator |
+| Recovery | Restore with one archive operator unavailable. Confirm independent copies, quota, retention, erasure and a usable holder export. | Recovery operator |
+| Incident response | Confirm the confidential contact and primary and backup responders. Demonstrate independent monitoring, alert delivery and recovery using the [incident runbook](INCIDENTS.md). Record the last verified release and rehearse recovery of the site, relayer and backup service. | Incident lead |
+
+For rollback, restore a verified wallet release against its matching pool. Drain writers before changing the relayer binary, preserve the encrypted journals and reconcile pending nonces and receipts before resuming. Preserve backup reads and existing generations during recovery. A site rollback cannot undo an on-chain deployment or an executed Safe transaction.
+
+### Check the gas schedule before enabling batches
+
+Record the active Ethereum fork, client versions and the next [announced activation](https://ethereum.org/roadmap/glamsterdam/) with the release decision. Rehearse settlement to both new and existing token balances. For each transaction keep the estimate at the parent block, signed gas limit and receipt. A low final charge can still require a larger upfront allowance under [Amsterdam state pricing](https://eips.ethereum.org/EIPS/eip-8037).
+
+The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 million gas for the final [Sepolia settlement](SEPOLIA_SANDBOX.md#batch-settlement) only. Ethereum still uses a 16,777,216 gas ceiling. Before a change of gas schedule, repeat the payout checks under the incoming rules on the intended submission route. If a payout no longer fits, stop offering the affected route early enough to finish outstanding batches. Keep holder withdrawals available.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
@@ -22,7 +45,7 @@ Import the file into the configured Safe. Compare the chain, pool address and ea
 
 ## Candidate manifest
 
-The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Ethereum Sepolia chain 11155111, and finalized block 12,316,554. The chain-1 deployment record and its approvals are pending. The complete snapshot includes the actual and expected runtime hashes. [Staging evidence](https://github.com/Polylog-Labs/seal-mono-repo/blob/b456a6e/docs/operations/evidence/SEPOLIA_RUNTIME_AUDIT.md)
+The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
 
 | Contract | Sepolia address | Runtime evidence |
 | --- | --- | --- |

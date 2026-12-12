@@ -398,6 +398,7 @@ export const pages = tabs.flatMap((tab) =>
 // Operator documents kept in the repository but not published. A docs link to one shows its
 // repository path instead of a link.
 export const unpublished = new Set([
+  "operations/INCIDENTS.md",
   "operations/MULTISIGS.md",
   "operations/evidence/SEPOLIA_RUNTIME_AUDIT.md",
 ]);
