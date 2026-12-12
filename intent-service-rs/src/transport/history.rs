@@ -11,7 +11,10 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use alloy::primitives::{Address, B256, Bytes};
+use alloy::{
+    primitives::{Address, B256, Bytes},
+    sol_types::SolCall,
+};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -21,6 +24,8 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::domain::abi::SealPool;
 
 use super::{
     api::{Api, fail},
@@ -60,7 +65,6 @@ struct Kept {
 
 /// The memo hash a `Transact` or `Consolidate` log binds (SPEC §4.13).
 pub fn memo_hash(log: &PoolLog) -> Option<B256> {
-    use crate::domain::abi::SealPool;
     use alloy::sol_types::SolEvent;
     let word = match log.topics.first()? {
         topic if *topic == SealPool::Transact::SIGNATURE_HASH => 4,
@@ -78,7 +82,16 @@ pub struct History {
     pool: Address,
     from: Option<u64>,
     kept: RwLock<Kept>,
+    tip: RwLock<Option<PoolTip>>,
     reading: tokio::sync::Mutex<()>,
+}
+
+/// An unfinalized hint for idle wallets. Never part of the finalized log pages.
+#[derive(Clone, Copy, Serialize)]
+pub struct PoolTip {
+    block: u64,
+    timestamp: u64,
+    leaves: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,8 +123,33 @@ impl History {
             pool,
             from,
             kept: RwLock::default(),
+            tip: RwLock::default(),
             reading: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// Read once per observed block, independently of how many wallets ask for /relay/info.
+    pub async fn refresh_tip(&self, rpc: &Rpc, height: u64) -> Result<()> {
+        let (block, hash, timestamp) = block(rpc, json!(format!("{height:#x}"))).await?;
+        ensure!(block == height, "Unexpected pool block");
+        let data = Bytes::from(SealPool::nextIndexCall {}.abi_encode());
+        let result = rpc
+            .request(
+                "eth_call",
+                json!([{"to": self.pool, "data": data}, {"blockHash": hash}]),
+            )
+            .await?;
+        let leaves = rpc::number(&result)?.try_into()?;
+        *self.tip.write().expect("pool tip") = Some(PoolTip {
+            block,
+            timestamp,
+            leaves,
+        });
+        Ok(())
+    }
+
+    pub fn tip(&self) -> Option<PoolTip> {
+        *self.tip.read().expect("pool tip")
     }
 
     /// Reads on to the finalized block. Nothing is kept unless it is that block's chain.
@@ -393,6 +431,16 @@ mod tests {
         let (status, page) = get("/history/logs").await;
         assert_eq!((status, &page["through"]), (StatusCode::OK, &Value::Null));
         assert_eq!(page["logs"], json!([]));
+        assert_eq!(get("/relay/info").await.1["history"]["tip"], Value::Null);
+        api.history.refresh_tip(&rpc, 50).await.unwrap();
+        let tip = json!({"block":50, "timestamp":chain.timestamp, "leaves":8});
+        assert_eq!(get("/relay/info").await.1["history"]["tip"], tip);
+        assert_eq!(get("/history/logs").await.1["through"], Value::Null);
+        // An unavailable next block cannot refresh the count's timestamp.
+        chain.lagging.store(10, std::sync::atomic::Ordering::SeqCst);
+        assert!(api.history.refresh_tip(&rpc, 51).await.is_err());
+        chain.lagging.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(get("/relay/info").await.1["history"]["tip"], tip);
         api.history.refresh(&rpc).await.unwrap();
         let (status, page) = get("/history/logs?after=9&limit=1000").await;
         assert_eq!(status, StatusCode::OK);

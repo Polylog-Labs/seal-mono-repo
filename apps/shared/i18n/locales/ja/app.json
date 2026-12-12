@@ -129,6 +129,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* *の付いた金額は運用（Aave）ポジションのプールのシェアで、資産の単位で表示しています。償還額はポジションの利回りに応じて増えます。",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* プール内では、支払いと残高は各資産のボールトシェアとして保持されます。ここでは資産の単位で表示しています。実際に引き出せる額は、その時点のボールトによって決まります。",
+  "+{amount} a day": "1日 +{amount}",
   ", done": "、完了",
   ", failed": "、失敗",
   ", in progress": "、進行中",
@@ -4917,6 +4918,8 @@
   "{percent}% · saved": "{percent}% · 保存値",
   "{position} notes": "{position}のノート",
   "{position}: one note, the same total.": "{position}：ノート1個、合計は同じです。",
+  "{rate} APY": "APY {rate}",
+  "{rate} testnet APY": "テストネットAPY {rate}",
   "{reason}. No estimate is shown.": "{reason}。見積もりは表示されません。",
   "{received} {symbol} from {maker}": "{maker}から{received} {symbol}",
   "{seconds} s": "{seconds}秒",
@@ -4942,6 +4945,7 @@
   "· {amount} in orders": "· 注文中 {amount}",
   "· {held} in orders": "· 注文中 {held}",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "「現在」は、検証時にEthereumメインネットのオラクルから読み取った値です。明細書の作成後にリストが変わることがあります。",
+  "•••• a day": "1日 ••••",
   "≈ {amount} USDC equivalent": "≈ {amount} USDC相当",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ チェーンで確認済み · ✕ 不合格 · · 所有者の署名付き申告で、チェーンでは確認できないもの（例：出金にどのノートを使ったか）。"
 }

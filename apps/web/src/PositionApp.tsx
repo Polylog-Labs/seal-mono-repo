@@ -33,6 +33,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
 import {
@@ -125,6 +126,7 @@ import {
   paymentTerms,
 } from "./send-fees";
 import { accountRpc, assertWalletFork } from "./rpc";
+import { canSkipAccountSync } from "./account-polling";
 import { detectPermit } from "./permit-detection";
 import { totalBalances } from "./address-wallets";
 import {
@@ -438,6 +440,7 @@ import {
 } from "./errors";
 import { saveVault } from "./storage";
 import { useAccountAccess } from "./use-account-access";
+import { startWork, whileWorking, workRunning } from "./account-session";
 import {
   discoverWallets,
   selectedInjectedWallet,
@@ -585,10 +588,7 @@ const freeShares = (wallet: PositionWallet, position: string) =>
 /** How long a market order's price takes to fall from the quote to the minimum. */
 const MARKET_AUCTION_SECONDS = 60n;
 const MARKET_ORDER_LIFETIME_SECONDS = 300;
-/** A quiet sync this often while the page is in view (about a block), so a payment someone sends
- * appears in Activity within seconds of landing, and changes made on another device without a
- * click. Sync reads the pool's public logs, the same for everyone, so it tells the node nothing
- * about the account. Returning to the tab, or opening Activity, syncs at once. */
+/** Check for new notes about once a block. Returning to the tab always syncs. */
 const BACKGROUND_SYNC_MS = 15_000;
 /** An expired order the last sync saw open: synced again each block, for five minutes at most. */
 const LAPSED_SYNC_MS = 12_000;
@@ -603,6 +603,21 @@ const SLOW_FIRST_PRICE_MS = 8_000;
  */
 function shareDecimalsOf(position: PoolPosition) {
   return position.decimals + (position.mode === "aave" ? 6 : 0);
+}
+
+/** The ticket chooses idle or Aave for each asset once it knows the balances. */
+function defaultSwapPair(positions: readonly PoolPosition[]) {
+  const sell =
+    positions.find((p) => p.symbol === "USDC") ??
+    positions.find((p) => p.symbol !== "ETH") ??
+    positions[0];
+  const others = positions.filter((p) => p.symbol !== sell.symbol);
+  const buy =
+    others.find((p) => p.symbol === "ETH") ??
+    others.find((p) => p.symbol === "USDT") ??
+    others[0] ??
+    sell;
+  return { sell: sell.id, buy: buy.id };
 }
 
 export function PositionApp({
@@ -729,12 +744,19 @@ export function PositionApp({
   );
   /** The relayer didn't answer its last check: what it would send needs a wallet, or a wait. */
   const relayerConnection = useRelayerConnection();
+  const poolTip = useRef(relayerConnection.tip);
+  poolTip.current = relayerConnection.tip;
   const relayerDown =
     relayerConnection.configured && relayerConnection.status === "Offline";
   const working = useRef(false);
   /** An automatic move to the main balance holds the account for a moment. */
   const movingRef = useRef(false);
-  const access = useAccountAccess(config, () => !working.current);
+  // This tab keeps the account (no auto-lock close, no handoff, no switch) while an action runs:
+  // one through `run`, or work started on its own (`startWork`: "Send to several").
+  const access = useAccountAccess(
+    config,
+    () => !working.current && !workRunning(),
+  );
   useAutoBackup(config, access.session);
   const [activeAccount, setActiveAccount] = useState<{
     session: Session;
@@ -877,9 +899,23 @@ export function PositionApp({
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef(false);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
+  const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
-    [error, setError] = useState("");
+    [requestError, setError] = useState<string | { sync: string }>("");
+  // A read and a submitted transaction can report the same RPC timeout. A
+  // successful balance check resolves only the warning from the read.
+  const error =
+    typeof requestError === "string" ? requestError : requestError.sync;
+  function showSyncError(failure: unknown) {
+    const sync = errorText(failure);
+    setError((previous) =>
+      typeof previous === "string" && previous ? previous : { sync },
+    );
+  }
+  function clearSyncError() {
+    setError((previous) => (typeof previous === "string" ? previous : ""));
+  }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
   const [busyNavigable, setBusyNavigable] = useState(false);
   const { balances: walletBalances, status: walletBalanceStatus } =
@@ -991,6 +1027,8 @@ export function PositionApp({
     [destination, setDestination] = useState(
       positions[1]?.id ?? positions[0].id,
     );
+  // Deposits, transfers and yield conversions also use source and destination.
+  const lastSwap = useRef<ReturnType<typeof defaultSwapPair> | null>(null);
   const [amount, setAmount] = useState(""),
     [orderType, setOrderType] = useState<TicketMode>("market"),
     [expiry, setExpiry] = useState(() =>
@@ -1223,7 +1261,11 @@ export function PositionApp({
   // A sync that continued from a snapshot read no older log: the saved count stands meanwhile.
   const notes = accountSyncedAt ? (syncedNotes ?? savedNotes) : savedNotes;
   /** When the open wallet's last sync finished, read where a render's state would be stale. */
-  const lastSync = useRef<{ wallet?: PositionWallet; at: number }>({ at: 0 });
+  const lastSync = useRef<{
+    wallet?: PositionWallet;
+    view?: PositionWallet["view"];
+    at: number;
+  }>({ at: 0 });
   /** The chain's clock now: the last sync's block time, moved on by the time since that sync. */
   const chainNow = (client: PositionWallet) =>
     client.chainTime +
@@ -1423,13 +1465,17 @@ export function PositionApp({
         );
       }
     }
-    await showBalances(client, owner);
+    await showBalances(client, owner, client.view);
+    if (owner && !owner.locked && syncAttempt.current === owner)
+      clearSyncError();
   }
   /** The balances `client` holds after its sync. The totals they were valued at are kept for the
    * next unlock's saved balance. */
   async function showBalances(
     client: PositionWallet,
     owner: Session | undefined,
+    // Revaluing a balance after a local action cannot postpone the next chain sync.
+    syncedView?: PositionWallet["view"],
   ) {
     // Also refreshes which notes back open intents, before balances are read.
     const intents = client.options.intents ? await client.intents() : [];
@@ -1509,7 +1555,7 @@ export function PositionApp({
         }).catch(() => {});
       setIntentRows(intents);
       setAccountSyncedAt(Date.now());
-      lastSync.current = { wallet: client, at: Date.now() };
+      lastSync.current = { wallet: client, view: syncedView, at: Date.now() };
       render((n) => n + 1);
       // In the background: orders a reload cut off, and a restored device's open orders.
       if (owner) void resumeOpenOrders(client).catch(() => {});
@@ -1517,24 +1563,45 @@ export function PositionApp({
   }
   useEffect(() => {
     if (!wallet || !session) return;
-    const background = () => {
-      if (
-        document.visibilityState !== "visible" ||
-        working.current ||
-        pendingSync.current ||
-        session.locked
-      )
-        return;
-      return refresh(wallet, session).catch(() => {});
+    let stopped = false;
+    let checking = false;
+    let forceSync = false;
+    const idle = () =>
+      !stopped &&
+      document.visibilityState === "visible" &&
+      !working.current &&
+      !pendingSync.current &&
+      !session.locked;
+    const background = async () => {
+      if (!idle() || checking) return;
+      checking = true;
+      try {
+        const last = lastSync.current;
+        const skip =
+          !forceSync &&
+          last.wallet === wallet &&
+          last.view === wallet.view &&
+          (await canSkipAccountSync(wallet, last.at, poolTip.current));
+        // A return to the tab while the counter was loading also forces a sync.
+        if ((!skip || forceSync) && idle() && lastSync.current === last) {
+          forceSync = false;
+          await refresh(wallet, session).catch(() => {});
+        }
+      } finally {
+        checking = false;
+      }
     };
-    // Payments to this account arrive with the pool's logs, through the memo store.
     const timer = setInterval(background, BACKGROUND_SYNC_MS);
     // Back to the tab: what arrived while it was hidden shows at once.
     const shown = () => {
-      if (document.visibilityState === "visible") void background();
+      if (document.visibilityState === "visible") {
+        forceSync = true;
+        void background();
+      }
     };
     document.addEventListener("visibilitychange", shown);
     return () => {
+      stopped = true;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
     };
@@ -1546,13 +1613,19 @@ export function PositionApp({
     if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
     void refresh(wallet, session).catch(() => {});
   }, [page, wallet, session]);
-  /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
-  function refreshQuietly() {
+  /** Buttons and pull-to-refresh keep saved figures visible until the next sync finishes. */
+  async function refreshQuietly() {
     if (refreshing || working.current) return;
     setRefreshing(true);
-    void (pendingSync.current ?? refresh())
+    await (pendingSync.current ?? refresh())
       .catch((failure) => {
-        if (mount.current) setError(errorText(failure));
+        if (
+          mount.current &&
+          session &&
+          !session.locked &&
+          syncAttempt.current === session
+        )
+          showSyncError(failure);
       })
       .finally(() => {
         if (mount.current) setRefreshing(false);
@@ -1582,6 +1655,9 @@ export function PositionApp({
       return;
     }
     working.current = true;
+    // An action the person waits on holds off the auto-lock until it ends, in every tab. Opening
+    // or syncing the account moves nothing: the delay runs as usual.
+    const workDone = navigable ? undefined : startWork();
     setProgressTitle(title);
     setBusy(true);
     setBusyNavigable(navigable);
@@ -1621,6 +1697,7 @@ export function PositionApp({
         setError(errorText(failure));
     } finally {
       working.current = false;
+      workDone?.();
       if (mount.current) {
         setMessage("");
         setProofs([]);
@@ -1755,6 +1832,7 @@ export function PositionApp({
   }
   useEffect(() => {
     const next = access.session;
+    if (syncAttempt.current !== next) clearSyncError();
     if (!next) {
       syncAttempt.current = null;
       setActiveAccount(undefined);
@@ -1780,6 +1858,7 @@ export function PositionApp({
       setUnsentOrders({});
     }
     syncAttempt.current = next;
+    setAccountSyncedAt(0);
     setBalances({});
     setInFlightFunds({});
     setBalancesKnown(false);
@@ -1789,7 +1868,8 @@ export function PositionApp({
     pendingSync.current = task;
     void task
       .catch((failure) => {
-        if (mount.current && !next.locked) setError(errorText(failure));
+        if (mount.current && !next.locked && syncAttempt.current === next)
+          showSyncError(failure);
       })
       .finally(() => {
         if (pendingSync.current === task) pendingSync.current = undefined;
@@ -1916,6 +1996,7 @@ export function PositionApp({
     );
     if (!wallet || !row?.intent) return;
     setSendingOrder(id);
+    const workDone = startWork();
     try {
       await viaRelayer(() => publishSealIntent(config, row.intent!));
       wallet.intentPublished(id);
@@ -1934,6 +2015,7 @@ export function PositionApp({
       }));
       setError(errorText(failure));
     } finally {
+      workDone();
       if (mount.current) setSendingOrder(undefined);
     }
   }
@@ -4568,12 +4650,11 @@ export function PositionApp({
     setRecipient("");
     setReview(undefined);
   }
-  function chooseDestination(position: PoolPosition, forOperation: Operation) {
-    const next = positions.find((candidate) =>
-      forOperation === "convert"
-        ? candidate.id !== position.id &&
-          candidate.underlying === position.underlying
-        : candidate.underlying !== position.underlying,
+  function chooseConversionDestination(position: PoolPosition) {
+    const next = positions.find(
+      (candidate) =>
+        candidate.id !== position.id &&
+        candidate.underlying === position.underlying,
     );
     if (next) setDestination(next.id);
   }
@@ -4588,7 +4669,13 @@ export function PositionApp({
     // A review started on the swap page stays with it, order and all, until
     // you come back or start something else.
     if (panelPage === "swap" && (review || completed)) return;
-    if (next === "swap") chooseDestination(selected, "order");
+    if (page === "swap" && operation === "order")
+      lastSwap.current = { sell: source, buy: destination };
+    if (next === "swap") {
+      const pair = lastSwap.current ?? defaultSwapPair(positions);
+      setSource(pair.sell);
+      setDestination(pair.buy);
+    }
     selectOperation(
       next === "swap" ? "order" : next === "notes" ? "send" : "deposit",
     );
@@ -5745,59 +5832,62 @@ export function PositionApp({
           throw new Error("The relayer doesn’t offer this batch tier or wait.");
         return feeOf(quoted.relay.fee?.shares ?? 0n);
       },
-      send: async (row, slot, tier, window) => {
-        const to = pay(row.to);
-        const quoted = await batchRelay(
-          config,
-          "transfer",
-          pos,
-          wallet.chainTime,
-          {
-            newRoot: slot.fresh,
-            tier,
-            window: slot.fresh ? FRESH_ROOT_BATCH_WINDOW : window,
-            route: groupRoute,
-          },
-        );
-        if (!quoted) throw new Error("The relayer no longer batches this.");
-        const sent = await wallet.directSend(
-          undefined,
-          pos,
-          row.shares,
-          to,
-          quoted.relay,
-          slot.notes,
-        );
-        if (!sent.batch) {
+      // Each payment holds off the auto-lock while it proves and the relayer takes it.
+      send: (row, slot, tier, window) =>
+        whileWorking(async () => {
+          const to = pay(row.to);
+          const quoted = await batchRelay(
+            config,
+            "transfer",
+            pos,
+            wallet.chainTime,
+            {
+              newRoot: slot.fresh,
+              tier,
+              window: slot.fresh ? FRESH_ROOT_BATCH_WINDOW : window,
+              route: groupRoute,
+            },
+          );
+          if (!quoted) throw new Error("The relayer no longer batches this.");
+          const sent = await wallet.directSend(
+            undefined,
+            pos,
+            row.shares,
+            to,
+            quoted.relay,
+            slot.notes,
+          );
+          if (!sent.batch) {
+            await record(sent.transactionHash ?? "", row);
+            return { deadline: Number(quoted.relay.deadline) };
+          }
+          await queueBatch(sent.batch, {
+            title: en("Direct payment"),
+            amount: shown(row.amount),
+            token: symbol,
+            entry: entryOf(row),
+          });
+          return { deadline: Number(sent.batch.deadline) };
+        }),
+      sendNow: (row) =>
+        whileWorking(async () => {
+          const to = pay(row.to);
+          const relay = await fundsRelay(
+            config,
+            "transfer",
+            pos,
+            wallet.chainTime,
+          );
+          const sent = await wallet.directSend(
+            undefined,
+            pos,
+            row.shares,
+            to,
+            relay,
+          );
+          playPaymentSound("sent");
           await record(sent.transactionHash ?? "", row);
-          return { deadline: Number(quoted.relay.deadline) };
-        }
-        await queueBatch(sent.batch, {
-          title: en("Direct payment"),
-          amount: shown(row.amount),
-          token: symbol,
-          entry: entryOf(row),
-        });
-        return { deadline: Number(sent.batch.deadline) };
-      },
-      sendNow: async (row) => {
-        const to = pay(row.to);
-        const relay = await fundsRelay(
-          config,
-          "transfer",
-          pos,
-          wallet.chainTime,
-        );
-        const sent = await wallet.directSend(
-          undefined,
-          pos,
-          row.shares,
-          to,
-          relay,
-        );
-        playPaymentSound("sent");
-        await record(sent.transactionHash ?? "", row);
-      },
+        }),
       until: batchUntil,
     };
   };
@@ -6342,7 +6432,7 @@ export function PositionApp({
         }
         choose={(position) => {
           setSource(position.id);
-          chooseDestination(position, "convert");
+          chooseConversionDestination(position);
           setReview(undefined);
         }}
         network={reviewNetwork}
@@ -7459,7 +7549,7 @@ export function PositionApp({
       // While it syncs, or its valuation refreshes, the badge under the balance says so; this
       // line names what is shown.
       sync={
-        valuationRefreshing
+        valuationRefreshing && accountSyncedAt
           ? "syncing"
           : balanceSync({
               open: Boolean(access.session),
@@ -9090,6 +9180,7 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      onRefresh={session ? refreshQuietly : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
@@ -9149,6 +9240,18 @@ export function PositionApp({
           <>
             <AccountOverview
               balance={accountBalance}
+              quickActions={
+                <QuickActions
+                  disabled={busy}
+                  onAction={(action) => {
+                    if (action !== "deposit") quickPages.go(action);
+                    else if (access.session || access.state === "opening-local")
+                      showDeposit(() => navigate("shield"));
+                    // An account comes first: create or unlock one, and the deposit follows.
+                    else openAction("deposit");
+                  }}
+                />
+              }
               welcome={statusCard}
               orders={
                 intentsAvailable && (session || ordersLoading)
@@ -9276,7 +9379,7 @@ export function PositionApp({
                     busy
                   )
                     return;
-                  chooseDestination(selected, "convert");
+                  chooseConversionDestination(selected);
                   selectOperation("convert");
                 }}
               >
@@ -9474,6 +9577,7 @@ export function PositionApp({
         )}
         {page === "shield" && (
           <ShieldPage
+            initialAction={quickPages.shieldAction}
             focusDeposit={focusDeposit}
             tokens={privateTokens}
             shielded={balancesShown ? shieldedBalances : {}}
@@ -9550,6 +9654,7 @@ export function PositionApp({
         {page === "notes" && (
           <TransfersPage
             key={session?.storageKey ?? "closed"}
+            initialTab={quickPages.transfersTab}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}

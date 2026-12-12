@@ -1,0 +1,9 @@
+Report security issues privately to security@sealpool.app. This covers
+SEAL's wallet, contracts, proof system, relayer, sites and release tools.
+
+Include the affected version or address, impact and steps to reproduce
+in a local test environment. Never send private keys, recovery words,
+personal data or funds.
+
+We will agree on updates and disclosure timing with you. Please keep
+findings private until then. SEAL does not offer a bug bounty.

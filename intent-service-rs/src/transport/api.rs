@@ -1443,7 +1443,7 @@ async fn info(State(api): State<Arc<Api>>) -> Json<Value> {
         "defaultTimeoutSeconds": DEFAULT_INTENT_SECONDS,
         "maxTimeoutSeconds": quote::MAX_RELAYED_SECONDS,
         "memos": {"bytes": relay::MEMO_BYTES, "provisionalSeconds": crate::storage::delivery::PROVISIONAL_SECONDS},
-        "history": {"fromBlock": config.deployment_block},
+        "history": {"fromBlock": config.deployment_block, "tip": api.history.tip()},
         "mode": config.mode,
         // The inputs this relayer prices with, as the Gas Station page shows them.
         "pricing": quote::pricing_info(config),

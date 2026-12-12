@@ -557,6 +557,120 @@ it("activity pushes the deadline out, in any tab; activity after the deadline do
   expect(await session.resumeUnlock(ID)).toBeNull();
 });
 
+/** `ms` pass on the clock, the page's timers (and the worker's) running as they come due. */
+async function pass(ms: number, step = 5_000) {
+  for (let left = ms; left > 0; left -= step) {
+    const by = Math.min(step, left);
+    now += by;
+    await vi.advanceTimersByTimeAsync(by);
+  }
+}
+
+it("an action the person waits on holds off the auto-lock in every tab and the worker; the delay starts again when it ends", async () => {
+  fakeTimers();
+  try {
+    const session = await load();
+    await unlock(session, ID);
+    const other = await otherTab();
+    // Four payments proved and sent one after another, with no input for 25 minutes.
+    await pass(MINUTE);
+    const done = session.startWork();
+    expect(session.workRunning()).toBe(true);
+    await pass(25 * MINUTE);
+    expect(session.unlockedAccountId()).toBe(ID);
+    // The other tab reads the same clock; the worker was told it too.
+    expect(other.idleExpired()).toBe(false);
+    const told = workers.messages.filter(
+      (message) => (message as { type: string }).type === "hold",
+    );
+    expect(
+      (told.at(-1) as { lastActivity: number }).lastActivity,
+    ).toBeGreaterThan(T0 + 25 * MINUTE);
+    // It ends: the normal delay runs from then.
+    done();
+    done();
+    expect(session.workRunning()).toBe(false);
+    const ended = now;
+    await pass(19 * MINUTE);
+    expect(session.unlockedAccountId()).toBe(ID);
+    now = ended + 20 * MINUTE;
+    expect(session.unlockedAccountId()).toBeNull();
+    expect(other.idleExpired()).toBe(true);
+    await vi.waitFor(() =>
+      expect(workers.messages.at(-1)).toMatchObject({ type: "expire" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("work held off the lock only while it runs: overlapping work ends with the last one, a failure ends it too", async () => {
+  fakeTimers();
+  try {
+    const session = await load();
+    await unlock(session, ID);
+    const first = session.startWork();
+    const failing = session.whileWorking(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30 * MINUTE));
+      throw new Error("The relayer refused it.");
+    });
+    failing.catch(() => {});
+    await pass(30 * MINUTE);
+    await expect(failing).rejects.toThrow("refused");
+    expect(session.workRunning()).toBe(true);
+    await pass(10 * MINUTE);
+    expect(session.unlockedAccountId()).toBe(ID);
+    first();
+    expect(session.workRunning()).toBe(false);
+    await pass(19 * MINUTE);
+    expect(session.unlockedAccountId()).toBe(ID);
+    await pass(MINUTE);
+    expect(session.unlockedAccountId()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stuck work stops holding off the lock after its limit; work never reopens an ended unlock, and Lock still ends it at once", async () => {
+  fakeTimers();
+  try {
+    let session = await load();
+    await unlock(session, ID);
+    // A proof that never settles: it counts for WORK_LIMIT_MS, then the delay runs as usual.
+    const stuck = session.startWork();
+    await pass(session.WORK_LIMIT_MS - MINUTE, 15_000);
+    expect(session.unlockedAccountId()).toBe(ID);
+    await pass(MINUTE + 20 * MINUTE, 15_000);
+    expect(session.workRunning()).toBe(false);
+    expect(session.unlockedAccountId()).toBeNull();
+    // Its late end is no sign of the person.
+    const before = session.lastActivity();
+    stuck();
+    expect(session.lastActivity()).toBe(before);
+
+    // The delay already ran out: work started now doesn't bring the unlock back.
+    session = await load(now);
+    await unlock(session, ID);
+    now += 21 * MINUTE;
+    const late = session.startWork();
+    expect(session.unlockedAccountId()).toBeNull();
+    late();
+
+    // Lock while work runs: locked at once, and the work keeps it locked.
+    session = await load(now);
+    await unlock(session, ID);
+    const running = session.startWork();
+    await session.lockEverywhere();
+    expect(session.unlockedAccountId()).toBeNull();
+    await pass(MINUTE);
+    expect(session.unlockedAccountId()).toBeNull();
+    running();
+    expect(session.unlockedAccountId()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("a last activity in the future, or none at all, keeps nothing open", async () => {
   const session = await load();
   await unlock(session, ID);

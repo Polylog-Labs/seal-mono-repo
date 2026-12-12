@@ -129,6 +129,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* 标有 * 的数量是生息（Aave）仓位的池份额，以该资产的单位显示；其可赎回的数量随仓位收益增长。",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* 在池内，付款和余额以每种资产的金库份额持有。它们以该资产的单位显示；可赎回多少取决于当时的金库。",
+  "+{amount} a day": "每天 +{amount}",
   ", done": "，已完成",
   ", failed": "，失败",
   ", in progress": "，进行中",
@@ -4917,6 +4918,8 @@
   "{percent}% · saved": "{percent}% · 已保存",
   "{position} notes": "{position} 票据",
   "{position}: one note, the same total.": "{position}：一张票据，总额不变。",
+  "{rate} APY": "APY {rate}",
+  "{rate} testnet APY": "测试网 APY {rate}",
   "{reason}. No estimate is shown.": "{reason}。不显示估算。",
   "{received} {symbol} from {maker}": "来自 {maker}：{received} {symbol}",
   "{seconds} s": "{seconds} 秒",
@@ -4942,6 +4945,7 @@
   "· {amount} in orders": "· {amount} 在订单中",
   "· {held} in orders": "· {held} 在订单中",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "“现在”是在你验证时从以太坊主网上的预言机读取的。对账单制作之后名单可能变化。",
+  "•••• a day": "每天 ••••",
   "≈ {amount} USDC equivalent": "≈ {amount} USDC 等值",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ 已在链上核对 · ✕ 失败 · · 所有者的已签名声明，链上无法显示（例如某笔提取花费了哪些票据）。"
 }

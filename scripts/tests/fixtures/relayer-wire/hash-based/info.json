@@ -53,7 +53,12 @@
       "provisionalSeconds": 3600
     },
     "history": {
-      "fromBlock": 21000000
+      "fromBlock": 21000000,
+      "tip": {
+        "block": 21000300,
+        "timestamp": 1800000000,
+        "leaves": 5
+      }
     },
     "mode": "profitable",
     "quoteSigner": {

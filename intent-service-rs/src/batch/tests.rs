@@ -45,6 +45,82 @@ fn config() -> Config {
     c
 }
 
+#[test]
+fn only_the_configured_sepolia_settlement_gets_a_state_gas_reserve() {
+    use super::host::{gas_ceiling, gas_limit};
+    let mut c = config();
+    c.gas_headroom_bps = 12_000;
+    let settle = settlement::settleCall::SELECTOR;
+    let cap = 1 << 24;
+    for id in [1, 31337, 31338, 31339] {
+        c.chain_id = id;
+        assert_eq!(gas_ceiling(&c, SETTLEMENT, &settle), cap);
+        assert!(gas_limit(&c, SETTLEMENT, &settle, cap + 1).is_err());
+    }
+    c.chain_id = 11155111;
+    for input in [
+        &settlement::authenticateCompactCall::SELECTOR[..],
+        &settlement::certifyCall::SELECTOR,
+        &[],
+    ] {
+        assert_eq!(gas_ceiling(&c, SETTLEMENT, input), cap);
+    }
+    assert_eq!(gas_ceiling(&c, Address::ZERO, &settle), cap);
+    assert_eq!(gas_ceiling(&c, SETTLEMENT, &settle), 24_000_000);
+    // Geth 1.17.11 on the eight-member mixed fixture under Amsterdam.
+    assert_eq!(
+        gas_limit(&c, SETTLEMENT, &settle, 19_770_340).unwrap(),
+        23_724_408
+    );
+    assert_eq!(
+        gas_limit(&c, SETTLEMENT, &settle, 21_000_000).unwrap(),
+        24_000_000
+    );
+    for invalid in [0, 24_000_001, u64::MAX] {
+        assert!(gas_limit(&c, SETTLEMENT, &settle, invalid).is_err());
+    }
+}
+
+#[tokio::test]
+async fn the_sepolia_settlement_uses_the_transaction_estimate_at_the_selected_head() {
+    use super::host::simulate_at;
+    use std::sync::atomic::Ordering;
+    let mut c = config();
+    c.chain_id = 11155111;
+    let (rpc, chain, server) = support::mock_for(&c).await;
+    let head = rpc.head(&c).await.unwrap();
+    // Geth 1.17.11 on the mixed fixture returns an estimate, but eth_call reverts.
+    chain.revert.store(true, Ordering::SeqCst);
+    chain.estimate.store(19_770_340, Ordering::SeqCst);
+    let settle = Bytes::copy_from_slice(&settlement::settleCall::SELECTOR);
+    let certify = Bytes::copy_from_slice(&settlement::certifyCall::SELECTOR);
+    assert_eq!(
+        simulate_at(&c, &rpc, &head, c.executor, SETTLEMENT, &settle)
+            .await
+            .unwrap(),
+        Simulated::Gas(19_770_340)
+    );
+    let params = chain.estimate_params.lock().unwrap().clone();
+    assert_eq!(params[1], head.at());
+    assert_eq!(params[0]["gas"], format!("0x{:x}", 24_000_000));
+    assert_eq!(params[0]["to"], json!(SETTLEMENT));
+    assert_eq!(params[0]["data"], json!(settle));
+    assert!(matches!(
+        simulate_at(&c, &rpc, &head, c.executor, SETTLEMENT, &certify)
+            .await
+            .unwrap(),
+        Simulated::Reverts(_)
+    ));
+    c.chain_id = 1;
+    assert!(matches!(
+        simulate_at(&c, &rpc, &head, c.executor, SETTLEMENT, &settle)
+            .await
+            .unwrap(),
+        Simulated::Reverts(_)
+    ));
+    server.abort();
+}
+
 /// The start price when the next block costs `price` with a one-wei tip, as the fake host has it.
 fn start(price: U256) -> U256 {
     pricing::start_price(price - U256::from(1), U256::from(1))
@@ -918,6 +994,7 @@ struct Chain {
     reverts: Option<String>,
     /// Only `settle` reverts.
     settle_reverts: bool,
+    settle_estimate: Option<u64>,
     /// Slots whose payout the token refuses.
     refused: Vec<String>,
     aggregate_fails: bool,
@@ -1048,6 +1125,7 @@ impl Host for Fake {
         Ok(match &chain.reverts {
             Some(reason) => Simulated::Reverts(reason.clone()),
             None if settle && chain.settle_reverts => Simulated::Reverts("TokenCallFailed".into()),
+            None if settle => Simulated::Gas(chain.settle_estimate.unwrap_or(STEP_GAS)),
             None => Simulated::Gas(STEP_GAS),
         })
     }
@@ -1397,6 +1475,25 @@ impl Run {
     fn chain(&self) -> std::sync::MutexGuard<'_, Chain> {
         self.fake.chain.lock().unwrap()
     }
+}
+
+#[tokio::test]
+async fn sepolia_covers_the_state_gas_reserve_before_sending_the_final_call() {
+    let mut r = run(16, 2 * GWEI).await;
+    r.engine.host.config.chain_id = 11155111;
+    r.engine.host.config.gas_headroom_bps = 12_000;
+    r.chain().settle_estimate = Some(19_770_340);
+    for _ in 0..4 {
+        r.tick().await;
+    }
+    // At the original price the remaining fees cannot cover the signed limit.
+    assert_eq!(r.sent(), 3);
+    r.chain().price = GWEI / 10;
+    r.tick().await;
+    assert_eq!(r.sent(), 4);
+    assert_eq!(r.chain().sent[3].gas, 23_724_408);
+    r.tick().await;
+    assert_eq!(r.status(0).await.0, Status::Settled);
 }
 
 #[tokio::test]

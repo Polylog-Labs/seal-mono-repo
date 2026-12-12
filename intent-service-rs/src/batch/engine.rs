@@ -34,7 +34,7 @@ use crate::{
     config::BATCH_SLOTS,
     runtime::{
         direct::{BATCH_CANCEL_GAS, BatchCommand, BatchSent},
-        nonce, worker,
+        nonce,
     },
 };
 use alloy::primitives::{B256, U256, keccak256};
@@ -1155,8 +1155,7 @@ impl<H: Host> Engine<H> {
                     .await;
             }
         };
-        let limit = (gas.saturating_mul(config.gas_headroom_bps) / 10_000)
-            .clamp(gas, worker::MAX_TRANSACTION_GAS);
+        let limit = host::gas_limit(config, target, &data, gas)?;
         let price: Price = self.host.price().await?;
         let caps = self.caps(&batch, &slots, gas, limit, &price).await?;
         let last = self.last_block(&slots, steps);

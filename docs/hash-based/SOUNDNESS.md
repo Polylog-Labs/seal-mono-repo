@@ -1,11 +1,11 @@
 # Soundness of the proofs
 
 This document computes interactive soundness terms for the STARK profiles used by the pool.
-It records the published theorems, parameter checks and protocol assumptions behind each term. `docs/SPEC.md` §0.6, §5.6, §A.3, §A.6 and §A.7 are the normative context; this file is
+It records the published theorems, parameter checks and protocol assumptions behind each term. [SPEC](SPEC.md) §0.6, §5.6, §A.3, §A.6 and §A.7 are the normative context; this file is
 linked from §0.6 and §A.7. The arithmetic is recomputed in code
-(`seal/crates/core/src/soundness.rs`, `seal/crates/agg/src/shape.rs`), independently of
+([client bounds](../../crates/seal-core/src/soundness.rs), [recursive bounds](../../crates/seal-agg/src/shape.rs)), independently of
 Plonky3's estimator, and the binding terms for the direct transact proof are checked in Lean
-(`formal/SealPool/Soundness.lean`).
+([Soundness.lean](../../formal-verification/hash-based/SealPool/Soundness.lean)).
 
 **Result.**
 
@@ -489,19 +489,28 @@ candidates of all tables, and ALI, DEEP and LogUp sum their per-table degrees un
 `cargo test -p seal-core --lib soundness -- --nocapture` prints every term
 (`soundness::tests::client_bounds`). Bits per term at the best m:
 
-| Term | Transact P100T | Consolidation P100T | Transact P100 | Consolidation P100 |
-|---|---|---|---|---|
-| ALI | 137.9 | 138.5 | 137.5 | 138.1 |
-| DEEP | 133.4 | 132.7 | 133.4 | 132.6 |
-| Batching | 105.78 | 105.81 | **105.13** | **104.96** |
-| Folding (weakest round) | 115.4 | 115.0 | 115.1 | 114.4 |
-| Query + PoW | **105.67** | **105.31** | 105.16 | 104.98 |
-| **Bound (smallest)** | **105.67** | **105.31** | **105.13** | **104.96** |
-| Sum of all terms | 104.72 | 104.54 | 104.15 | 103.97 |
-| With BCHKS25's count instead | 103.22 (m = 3) | 102.49 (m = 3) | 102.72 (m = 5) | 102.59 (m = 4) |
+| Term | Transact P100T | Consolidation P100T | Transact P100 | Consolidation P100 | Transact P100_BATCH inner |
+|---|---|---|---|---|---|
+| ALI | 137.9 | 138.5 | 137.5 | 138.1 | 139.5 |
+| DEEP | 133.4 | 132.7 | 133.4 | 132.6 | 134.8 |
+| Batching | 105.78 | 105.81 | **105.13** | **104.96** | **111.01** |
+| Folding (weakest round) | 115.4 | 115.0 | 115.1 | 114.4 | 120.2 |
+| Query + PoW | **105.67** | **105.31** | 105.16 | 104.98 | 111.26 |
+| **Bound (smallest)** | **105.67** | **105.31** | **105.13** | **104.96** | **111.01** |
+| Sum of all terms | 104.72 | 104.54 | 104.15 | 103.97 | 110.13 |
+| With BCHKS25's count instead | 103.22 (m = 3) | 102.49 (m = 3) | 102.72 (m = 5) | 102.59 (m = 4) | 105.98 (m = 3) |
 
-The P100 comparison columns use the Poseidon1 transcript with 20 queries. The released batch client uses 22 (§8.2). The keccak transcript
-changes them by less than 0.01 bits.
+The two P100 comparison columns use the Poseidon1 transcript with 20 queries.
+The production batch client uses 22 (§8.2). The last row gives the weakest
+round after choosing m again with the older count. The other rows use DKT26.
+The query term is one round. The minimum covers all rounds and the sum combines
+their error probabilities before converting to bits.
+
+From `crates/`, run
+`cargo test --release --locked -p seal-agg --test release_soundness -- --include-ignored --nocapture`
+to check this table, the profile and layer tables in the specification, and the
+whole-tree sums and key digests in §8.4. Keep the full-precision output with the
+source commit. Omit `--include-ignored` for the quick client check.
 
 **Lean.** `formal-verification/hash-based/SealPool/Soundness.lean` restates the transact P100T terms at m = 9 as
 integer inequalities (each error ≤ 2^-105) and checks them with `decide`: A = 17295, L = 286,
@@ -768,7 +777,8 @@ Run it from the Rust workspace with
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | L1 | 109.86 | 108.86 | 16 | 109.86 | 109.86 | 119.4 | 140.7 | 131.5 | 126.7 |
 | L2, L3, L4 | 109.08 | 108.11 | 12 | 109.08 | 109.14 | 118.6 | 141.1 | 130.1 | 125.2 |
-| K | 108.85 | 107.89 | 11 | 108.93 | 108.85 | 118.0 | 138.0 | 129.6 | 124.6 |
+| K (8 slots) | 108.85 | 107.89 | 11 | 108.93 | 108.85 | 118.0 | 138.0 | 129.6 | 124.6 |
+| K (16 slots) | 108.85 | 107.86 | 11 | 108.86 | 108.85 | 118.0 | 138.0 | 129.6 | 124.6 |
 | W | 108.55 | 107.69 | 10 | 108.84 | 108.55 | 118.4 | 141.3 | 129.3 | 124.4 |
 | R (keccak) | 102.59 | 101.64 | 10 | 102.70 | 102.59 | 111.4 | 139.2 | 127.9 | 123.2 |
 
@@ -854,9 +864,10 @@ transcript simulation remain separate obligations.
 ## 9. Premises
 
 * **P1 (proximity gaps).** [DKT26] Theorem 5.12 with Lemma 5.3, as stated in ArkLib. Without
-  it (BCHKS25 Theorem 4.2's count), the direct proofs are at 103.22 / 102.49 bits and the batch
-  client proof at 102.72, so their 100 bits do not need P1. R and L1–W are not computed under
-  BCHKS25's count; their figures rest on P1.
+  it (BCHKS25 Theorem 4.2's count), the direct proofs give 103.22 and 102.49 bits.
+  The 20-query P100 transact profile gives 102.72 and the 22-query batch client gives
+  105.98. These round bounds still exceed 100 bits. The recursive layers and root
+  use P1 throughout the whole-tree estimate.
 * **P2 (random oracles).** keccak256 and Poseidon1-16 as random oracles in the BCS transform
   (§6); their collision resistance (128 and about 124 bits).
 * **P3 (FRI with roll-ins).** The same-challenge roll-in and the settlement root

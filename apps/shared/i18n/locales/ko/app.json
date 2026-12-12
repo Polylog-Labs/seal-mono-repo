@@ -129,6 +129,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* *로 표시된 금액은 수익(Aave) 포지션의 풀 지분이며, 자산 단위로 표시돼요. 상환 금액은 포지션의 수익에 따라 늘어나요.",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* 풀 안에서 결제와 잔액은 각 자산의 금고 지분으로 보유돼요. 여기서는 자산 단위로 표시하며, 얼마로 상환되는지는 그때의 금고에 따라 달라요.",
+  "+{amount} a day": "하루 +{amount}",
   ", done": ", 완료",
   ", failed": ", 실패",
   ", in progress": ", 진행 중",
@@ -4917,6 +4918,8 @@
   "{percent}% · saved": "{percent}% · 저장된 값",
   "{position} notes": "{position} 노트",
   "{position}: one note, the same total.": "{position}: 노트 1개, 총액은 동일해요.",
+  "{rate} APY": "APY {rate}",
+  "{rate} testnet APY": "테스트넷 APY {rate}",
   "{reason}. No estimate is shown.": "{reason}. 추정치를 표시하지 않아요.",
   "{received} {symbol} from {maker}": "{maker}에서 {received} {symbol}",
   "{seconds} s": "{seconds}초",
@@ -4942,6 +4945,7 @@
   "· {amount} in orders": "· 주문에 {amount}",
   "· {held} in orders": "· 주문에 {held}",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "‘현재’는 검증할 때 Ethereum 메인넷의 오라클에서 읽어 와요. 목록은 명세서를 만든 뒤에 바뀔 수 있어요.",
+  "•••• a day": "하루 ••••",
   "≈ {amount} USDC equivalent": "≈ {amount} USDC 상당",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ 온체인에서 확인됨 · ✕ 실패 · · 체인이 보여줄 수 없는 소유자의 서명된 주장(예: 출금에 어떤 노트를 사용했는지)."
 }

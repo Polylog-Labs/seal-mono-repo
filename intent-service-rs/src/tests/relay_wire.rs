@@ -502,7 +502,10 @@ fn fixtures() -> BTreeMap<String, Value> {
                 "defaultTimeoutSeconds": TIMEOUT,
                 "maxTimeoutSeconds": quote::MAX_RELAYED_SECONDS,
                 "memos": {"bytes": relay::MEMO_BYTES, "provisionalSeconds": 3600},
-                "history": {"fromBlock": FROM_BLOCK},
+                "history": {
+                    "fromBlock": FROM_BLOCK,
+                    "tip": {"block": FROM_BLOCK + 300, "timestamp": NOW, "leaves": 5},
+                },
                 "mode": "profitable",
                 "quoteSigner": {
                     "address": signer,

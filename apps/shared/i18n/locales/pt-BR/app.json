@@ -203,6 +203,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* Valores marcados com * são cotas do pool de uma posição que rende (Aave), mostradas nas unidades do ativo; o valor de resgate delas cresce com o rendimento da posição.",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* Dentro do pool, pagamentos e saldos são mantidos como cotas de vault de cada ativo. Eles são mostrados nas unidades do ativo; por quanto são resgatados depende do vault no momento.",
+  "+{amount} a day": "+{amount} por dia",
   ", done": ", concluída",
   ", failed": ", falhou",
   ", in progress": ", em andamento",
@@ -5119,6 +5120,8 @@
   "{percent}% · saved": "{percent}% · salvo",
   "{position} notes": "Notas {position}",
   "{position}: one note, the same total.": "{position}: uma nota, o mesmo total.",
+  "{rate} APY": "{rate} de APY",
+  "{rate} testnet APY": "{rate} de APY de testnet",
   "{reason}. No estimate is shown.": "{reason}. Nenhuma estimativa é exibida.",
   "{received} {symbol} from {maker}": "{received} {symbol} de {maker}",
   "{seconds} s": "{seconds} s",
@@ -5144,6 +5147,7 @@
   "· {amount} in orders": "· {amount} em ordens",
   "· {held} in orders": "· {held} em ordens",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "“Agora” é lido do oráculo na mainnet da Ethereum enquanto você verifica. Uma lista pode mudar depois que uma declaração é feita.",
+  "•••• a day": "•••• por dia",
   "≈ {amount} USDC equivalent": "≈ equivalente a {amount} USDC",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ verificado onchain · ✕ falhou · · afirmação assinada do titular, que a blockchain não pode mostrar (por exemplo, quais das notas dele um saque gastou)."
 }

@@ -68,6 +68,7 @@ export function PreviewTransfers({
   onAdvance,
   onSend,
   saveContact,
+  initialTab,
 }: {
   chainId: number;
   account: DemoState;
@@ -86,6 +87,7 @@ export function PreviewTransfers({
     choice: DemoSendChoice,
   ) => void;
   saveContact: (address: string, name: string) => void;
+  initialTab?: "send" | "receive";
 }) {
   const proving = useContext(DemoProvingContext)!;
   const [operation, setOperation] =
@@ -277,6 +279,7 @@ export function PreviewTransfers({
   return (
     <>
       <TransfersPage
+        initialTab={initialTab}
         tokens={tokens}
         balances={balances}
         balancesLoaded

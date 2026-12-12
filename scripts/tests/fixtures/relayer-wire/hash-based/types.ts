@@ -131,7 +131,10 @@ export interface Info {
   defaultTimeoutSeconds: number;
   maxTimeoutSeconds: number;
   memos: { bytes: number; provisionalSeconds: number };
-  history: { fromBlock: number | null };
+  history: {
+    fromBlock: number | null;
+    tip: { block: number; timestamp: number; leaves: number } | null;
+  };
   mode: string;
   /** The pricing inputs quotes use, by operation, as the Gas Station page shows them. */
   pricing?: Record<string, unknown>;

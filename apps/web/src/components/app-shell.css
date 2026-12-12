@@ -1,0 +1,119 @@
+/* The app's frame on a phone: the header under the status bar, the page's padding above the tab
+   bar (mobile-navigation.css), and how taps feel. Wide screens keep shell.css's layout. */
+
+@media (max-width: 760px) {
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+  /* The dock, a page of its own on a phone, scrolls up and down only: a line a little too wide
+     (a long figure, the progress seal at its track's end) must not let the whole panel be dragged
+     sideways. */
+  :root .side-dock:has(> .dock-panel:not([hidden])) {
+    overflow-x: hidden;
+  }
+
+  :root {
+    -webkit-tap-highlight-color: transparent;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    /* The tab bar floats this far above the screen's bottom edge (or the home indicator). */
+    --tab-bar-gap: max(12px, var(--safe-bottom));
+    --tab-bar-height: 64px;
+    /* What the bar covers of the page's bottom: everything that sits above it is measured from
+       this (ui-polish.css, mobile-fit.css). */
+    --mobile-nav-space: calc(var(--tab-bar-height) + var(--tab-bar-gap) + 8px);
+    --press-scale: 0.96;
+  }
+  html {
+    /* The app, not the page, scrolls: no rubber band past the top of the screen. */
+    overscroll-behavior-y: none;
+  }
+  button,
+  .button,
+  .text-button {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* ----- Header: the app's own, under the status bar ----- */
+  .app-shell .topbar.topnav {
+    padding-top: var(--safe-top);
+    height: calc(var(--nav-height) + var(--safe-top));
+  }
+  /* Solid behind the bar, then a short fade: scrolled content never shows between its buttons. */
+  .app-shell .topbar.topnav::before {
+    inset: 0 0 -20px;
+    background: linear-gradient(
+      to bottom,
+      var(--bg) calc(100% - 20px),
+      transparent 100%
+    );
+  }
+  .topnav .brand > span {
+    font-size: 20px;
+  }
+  .topnav .brand > .seal-avatar,
+  .topnav .brand img {
+    width: 30px;
+    height: 30px;
+  }
+
+  /* The header: the seal and a few round buttons of one size, nothing heavier. */
+  :root .topnav-icon,
+  :root .topnav-deposit,
+  :root .topbar-actions .connect-button,
+  :root .topbar-actions .network-tag,
+  :root .topnav .nav-menu-trigger {
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    box-shadow: 0 1px 0 #ffffff0d inset;
+  }
+  :root .topnav .topbar-actions {
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  /* Icons only at every phone width, not just below 420 px (shell.css): a Pro Max has room for
+     "Sandbox" and "Connect wallet" in words, but not inside round buttons. The accessible
+     names stay ("Network: …", "Connect wallet"). */
+  :root .topbar-actions .network-tag,
+  :root .topbar-actions .connect-button {
+    gap: 0;
+    font-size: 0;
+    padding-inline: 0;
+    justify-content: center;
+  }
+  :root .topbar-actions .network-tag > :not(svg:first-child) {
+    display: none;
+  }
+  /* No "Connect wallet" in a phone's header: a wallet only funds deposits and receives
+     withdrawals, and the deposit form asks for one when it needs it (ShieldPage). A wallet
+     already connected (a wallet app's own browser) keeps its pill, to see or disconnect it. */
+  :root .topbar-actions .connected-wallet:has(> .wallet-pill-connect) {
+    display: none;
+  }
+
+  /* The page: clear of the tab bar at its end, and of the storage reminder while one floats
+     above the bar (BackupReminder.tsx publishes its height). The footer's links are in More
+     (Status, Gas) and the docs, so on a phone the page ends with its content. */
+  .app-shell .app-body > main {
+    padding: 4px 16px
+      calc(var(--mobile-nav-space) + 20px + var(--storage-reminder-space, 0px));
+  }
+  .app-shell main > footer {
+    display: none;
+  }
+
+  /* Cards press in a little, as a native list's rows do. */
+  .button:active:not(:disabled),
+  .icon-button:active:not(:disabled) {
+    transform: scale(var(--press-scale));
+  }
+}
