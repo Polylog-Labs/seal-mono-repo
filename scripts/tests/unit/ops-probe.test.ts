@@ -13,6 +13,7 @@ import {
   evaluateHealth,
   evaluateMetrics,
   manifestIndexSha256,
+  mainnetPool,
   parsePrometheus,
   probe,
   type ProbeOptions,
@@ -26,10 +27,12 @@ const HEADERS = {
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
 };
+const pool = "0x" + "ab".repeat(20);
 const health = (changes: Record<string, unknown> = {}) => ({
   ok: true,
   version: "0.1.0",
   commit: "abc",
+  pool,
   chainId: 1,
   signingPaused: false,
   head: { number: 100, ageSeconds: 6 },
@@ -217,19 +220,57 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}`;
   const manifest = join(scratch, "release.json");
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      manifest: {
-        site: {
-          files: {
-            "index.html": createHash("sha256").update(INDEX).digest("hex"),
-          },
+  const release = {
+    manifest: {
+      format: "seal-release-manifest",
+      version: 2,
+      uncommittedSources: false,
+      deployments: [
+        { deployments: [{ chainId: 1, pool, contracts: [{ address: pool }] }] },
+      ],
+      site: {
+        files: {
+          "index.html": createHash("sha256").update(INDEX).digest("hex"),
         },
       },
-    }),
+    },
+    digest: "a".repeat(64),
+    signatures: [
+      { signer: "fixture", scheme: "ed25519", signature: "example" },
+    ],
+  };
+  assert.equal(mainnetPool(release), pool);
+  for (const signatures of [
+    [],
+    [{}],
+    [{ ...release.signatures[0], signature: "  " }],
+  ])
+    assert.throws(() => mainnetPool({ ...release, signatures }), /signed/);
+  assert.throws(
+    () =>
+      mainnetPool({
+        ...release,
+        manifest: { ...release.manifest, deployments: [] },
+      }),
+    /one Ethereum pool/,
   );
+  const bytes = JSON.stringify(release);
+  const pin = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(manifest, bytes);
   const command = fileURLToPath(new URL("../../ops/probe.ts", import.meta.url));
+  for (const args of [
+    [],
+    ["--manifest", manifest],
+    ["--manifest", manifest, "--manifest-sha256", "0".repeat(64)],
+  ])
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        ["--experimental-strip-types", command, "--chain-id", "1", ...args],
+        { env: {} },
+      ),
+      { code: 2 },
+    );
   const run = async (failures: string[]) => {
     let output;
     try {
@@ -245,6 +286,8 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
           "1",
           "--manifest",
           manifest,
+          "--manifest-sha256",
+          pin,
           "--json",
         ])
       ).stdout;
@@ -271,4 +314,31 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   await run([`site ${url} release`]);
   servedHtml = INDEX;
   await run([]);
+});
+
+test("a different pool on the correct chain fails the relayer check", () => {
+  const expected = options({ pool });
+  assert.deepEqual(
+    failed(evaluateHealth(health({ pool: "0x" + "AB".repeat(20) }), expected)),
+    [],
+  );
+  for (const wrong of [undefined, "0x" + "cd".repeat(20)])
+    assert.deepEqual(
+      failed(evaluateHealth(health({ pool: wrong }), expected)),
+      ["relayer pool"],
+    );
+});
+
+test("rapid service failures are reported while a slower wallet is loading", async () => {
+  const slowSite = (async (url: string) => {
+    if (url === "https://app.example") {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return new Response(INDEX, { headers: HEADERS });
+    }
+    throw new Error("service unavailable");
+  }) as typeof fetch;
+  assert.deepEqual(failed(await probe(options(), slowSite)), [
+    "relayer health",
+    "relayer metrics",
+  ]);
 });

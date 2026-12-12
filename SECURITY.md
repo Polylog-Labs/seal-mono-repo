@@ -8,7 +8,7 @@ A deployment review must establish that the deployed pool, verifiers and configu
 
 ## Reporting a vulnerability
 
-Use the confidential contact listed in the wallet’s [security.txt](https://app.sealpool.app/.well-known/security.txt). Reports may cover the wallet, contracts, proof system, relayer, official websites or release tooling. Include the affected version or address, observed impact and the smallest details needed for triage. Keep recovery words, signing keys, user data and live funds out of the report. Please use private correspondence for unpublished findings.
+Follow the [public disclosure policy](https://sealpool.app/security-policy.txt) and use the confidential contact listed in the wallet’s [security.txt](https://app.sealpool.app/.well-known/security.txt). Reports may cover the wallet, contracts, proof system, relayer, official websites or release tooling. Include the affected version or address, observed impact and the smallest details needed for triage. Keep recovery words, signing keys, user data and live funds out of the report. Please use private correspondence for unpublished findings.
 
 The responder records the affected release, assesses the custody or privacy impact with a second maintainer, and agrees with the reporter on updates and disclosure timing. The incident lead coordinates urgent responses under the [incident runbook](docs/operations/INCIDENTS.md). Before enabling public deposits, the release owner verifies delivery to the primary and backup responders with a benign test report and records an acknowledgement date in the release evidence. The release owner also renews the hosted contact records before expiry.
 

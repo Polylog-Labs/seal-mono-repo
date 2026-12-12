@@ -3,7 +3,7 @@
  * endpoints and signs nothing:
  *
  *   - each site (the app by default): answers 200 with HTML and the hosted security headers, and,
- *     with --manifest, serves the index.html a release manifest names;
+ *     with --manifest, serves every file named in the release manifest;
  *   - the relayer's /relay/health: live, on the expected chain, signing, a fresh head and a funded
  *     executor;
  *   - the relayer's /relay/metrics: the head age, signed transactions stuck unmined, and the
@@ -19,6 +19,7 @@
  *   --min-runway-days D       smallest acceptable executor runway at the daily budget (default 1)
  *   --max-nonce-lag-blocks B  blocks a signed transaction may stay unmined (default 2)
  *   --manifest PATH           a release manifest (scripts/release/manifest.ts) the app must match
+ *   --manifest-sha256 HEX    independent SHA-256 of the verified envelope file (required on L1)
  *   --timeout-ms MS           per request (default 10000)
  *   --json                    print the results as JSON
  *
@@ -35,6 +36,7 @@ export type ProbeOptions = {
   apps: string[];
   relayer: string | null;
   chainId?: number;
+  pool?: string;
   maxHeadAge: number;
   minExecutorEth: number;
   minRunwayDays: number;
@@ -200,7 +202,10 @@ export async function checkSite(
 /** The checks on /relay/health. */
 export function evaluateHealth(
   health: any,
-  options: Pick<ProbeOptions, "chainId" | "maxHeadAge" | "minExecutorEth">,
+  options: Pick<
+    ProbeOptions,
+    "chainId" | "pool" | "maxHeadAge" | "minExecutorEth"
+  >,
 ): Check[] {
   const checks: Check[] = [];
   checks.push({
@@ -216,6 +221,14 @@ export function evaluateHealth(
       name: "relayer chain",
       ok: health?.chainId === options.chainId,
       detail: `serves chain ${health?.chainId}, expected ${options.chainId}`,
+    });
+  if (options.pool)
+    checks.push({
+      name: "relayer pool",
+      ok:
+        typeof health?.pool === "string" &&
+        health.pool.toLowerCase() === options.pool.toLowerCase(),
+      detail: `serves pool ${health?.pool}, expected ${options.pool}`,
     });
   checks.push({
     name: "relayer signing",
@@ -293,50 +306,36 @@ export async function probe(
   options: ProbeOptions,
   fetchImpl: Fetch = fetch,
 ): Promise<Check[]> {
-  const checks: Check[] = [];
   const sites = options.apps.map((url) => checkSite(fetchImpl, url, options));
   const relayer = options.relayer?.replace(/\/+$/, "");
-  const health = relayer
-    ? get(fetchImpl, `${relayer}/relay/health`, options.timeoutMs).then(
-        ({ response, body }) => {
-          if (response.status !== 200)
-            throw new Error(`HTTP ${response.status}`);
-          return evaluateHealth(
-            JSON.parse(new TextDecoder().decode(body)),
-            options,
-          );
-        },
-      )
-    : null;
-  const metrics = relayer
-    ? get(fetchImpl, `${relayer}/relay/metrics`, options.timeoutMs).then(
-        ({ response, body }) => {
-          if (response.status !== 200)
-            throw new Error(`HTTP ${response.status}`);
-          return evaluateMetrics(
-            parsePrometheus(new TextDecoder().decode(body)),
-            options,
-          );
-        },
-      )
-    : null;
-  for (const site of sites) checks.push(...(await site));
-  for (const [name, pending] of [
-    ["relayer health", health],
-    ["relayer metrics", metrics],
-  ] as const) {
-    if (!pending) continue;
+  // Attach failure handlers before waiting for site files. A fast relayer outage
+  // must produce a structured check even when downloading the site takes minutes.
+  async function service(endpoint: "health" | "metrics"): Promise<Check[]> {
+    if (!relayer) return [];
     try {
-      checks.push(...(await pending));
+      const { response, body } = await get(
+        fetchImpl,
+        `${relayer}/relay/${endpoint}`,
+        options.timeoutMs,
+      );
+      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+      const text = new TextDecoder().decode(body);
+      return endpoint === "health"
+        ? evaluateHealth(JSON.parse(text), options)
+        : evaluateMetrics(parsePrometheus(text), options);
     } catch (error) {
-      checks.push({
-        name,
-        ok: false,
-        detail: `unreachable: ${(error as Error).message}`,
-      });
+      return [
+        {
+          name: `relayer ${endpoint}`,
+          ok: false,
+          detail: `unreachable: ${(error as Error).message}`,
+        },
+      ];
     }
   }
-  return checks;
+  return (
+    await Promise.all([...sites, service("health"), service("metrics")])
+  ).flat();
 }
 
 /** index.html's SHA-256 in a release manifest, signed or not. */
@@ -364,6 +363,43 @@ function releaseFiles(document: any): Record<string, string> {
   return files;
 }
 
+// The operator verifies the signer threshold off-host, then provisions the hash
+// of those exact bytes independently. The dependency-free probe holds no keys.
+export function mainnetPool(document: any) {
+  const release = document?.manifest;
+  if (
+    release?.format !== "seal-release-manifest" ||
+    release.version !== 2 ||
+    release.uncommittedSources !== false ||
+    !Array.isArray(document.signatures) ||
+    !document.signatures.length ||
+    typeof document.digest !== "string" ||
+    !/^[0-9a-f]{64}$/.test(document.digest) ||
+    !document.signatures.every((entry: any) =>
+      [entry?.signer, entry?.scheme, entry?.signature].every(
+        (value) => typeof value === "string" && value.trim() !== "",
+      ),
+    )
+  )
+    throw new Error(
+      "Expected the signed v2 release envelope from a clean checkout",
+    );
+  const pools = new Set<string>();
+  for (const file of release.deployments)
+    for (const entry of file.deployments)
+      if (entry.chainId === 1 && entry.contracts?.length) {
+        if (
+          !/^0x[0-9a-f]{40}$/i.test(entry.pool) ||
+          /^0x0{40}$/i.test(entry.pool)
+        )
+          throw new Error("Invalid Ethereum pool in release");
+        pools.add(entry.pool.toLowerCase());
+      }
+  if (pools.size !== 1)
+    throw new Error("Expected one Ethereum pool in release");
+  return [...pools][0];
+}
+
 function number(value: string | undefined, fallback: number, flag: string) {
   if (value === undefined) return fallback;
   const parsed = Number(value);
@@ -387,6 +423,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         "min-runway-days": { type: "string" },
         "max-nonce-lag-blocks": { type: "string" },
         manifest: { type: "string" },
+        "manifest-sha256": { type: "string" },
         "timeout-ms": { type: "string" },
         json: { type: "boolean" },
       },
@@ -403,18 +440,29 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     for (const url of [...apps, ...(relayer === "none" ? [] : [relayer])])
       if (!/^https?:\/\//.test(url))
         throw new Error(`Not an http(s) URL: ${url}`);
-    const files = values.manifest
-      ? releaseFiles(
-          JSON.parse(await readFile(resolve(values.manifest), "utf8")),
-        )
+    if (!apps.length) throw new Error("Supply at least one wallet URL");
+    const chainId =
+      values["chain-id"] === undefined
+        ? undefined
+        : number(values["chain-id"], 0, "--chain-id");
+    const pin =
+      values["manifest-sha256"] ?? process.env.SEAL_PROBE_MANIFEST_SHA256;
+    if (chainId === 1 && (!values.manifest || !pin))
+      throw new Error(
+        "Ethereum requires --manifest and the approved --manifest-sha256",
+      );
+    const bytes = values.manifest
+      ? await readFile(resolve(values.manifest))
       : undefined;
+    if (pin !== undefined && (!bytes || sha256(bytes) !== pin))
+      throw new Error("Release envelope differs from the approved SHA-256");
+    const document = bytes && JSON.parse(bytes.toString("utf8"));
+    const files = bytes ? releaseFiles(document) : undefined;
     options = {
       apps,
       relayer: relayer === "none" ? null : relayer,
-      chainId:
-        values["chain-id"] === undefined
-          ? undefined
-          : number(values["chain-id"], 0, "--chain-id"),
+      chainId,
+      pool: chainId === 1 ? mainnetPool(document) : undefined,
       maxHeadAge: number(
         values["max-head-age"],
         DEFAULTS.maxHeadAge,

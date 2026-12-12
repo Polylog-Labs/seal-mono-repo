@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+const publicPolicy = "https://sealpool.app/security-policy.txt";
 const sites = [
   {
     url: "https://app.sealpool.app/.well-known/security.txt",
@@ -79,6 +80,38 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     throw new Error(
       "Supply --contact with the approved reporting URI and --policy with its HTTPS policy URL.",
     );
+  if (policy.includes(publicPolicy)) {
+    const source = await readFile(
+      new URL("../../apps/landing/public/security-policy.txt", import.meta.url),
+      "utf8",
+    );
+    if (
+      !contact.some(
+        (uri) => uri.startsWith("mailto:") && source.includes(uri.slice(7)),
+      )
+    )
+      throw new Error("The disclosure policy needs the approved mailbox");
+    let served: string;
+    if (values.published) {
+      const response = await fetch(publicPolicy, {
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (
+        response.status !== 200 ||
+        !/^text\/plain(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+      )
+        throw new Error("Expected a publicly readable text disclosure policy");
+      served = await response.text();
+    } else {
+      served = await readFile(
+        new URL("../../apps/landing/dist/security-policy.txt", import.meta.url),
+        "utf8",
+      );
+    }
+    if (served !== source)
+      throw new Error("Disclosure policy differs from the reviewed file");
+  }
   for (const site of sites) {
     let record: string;
     if (values.published) {

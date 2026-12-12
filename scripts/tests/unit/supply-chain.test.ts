@@ -242,3 +242,16 @@ test("the release preflight checks the built files for both site origins", async
   );
   assert.throws(run, /policy must match/);
 });
+
+test("the reporting policy is a public landing asset shared by both origins", () => {
+  const policy = read("apps/landing/public/security-policy.txt");
+  for (const site of ["landing", "web"]) {
+    const record = read(`apps/${site}/public/.well-known/security.txt`);
+    assert.match(
+      record,
+      /^Policy: https:\/\/sealpool\.app\/security-policy\.txt$/m,
+    );
+    const mailbox = record.match(/^Contact: mailto:(\S+)$/m)?.[1];
+    assert.ok(mailbox && policy.includes(mailbox));
+  }
+});

@@ -37,6 +37,24 @@ on every new address (URL, CID, onion address) users are sent to.
 - Close every incident with a short public summary: what happened, the window, who was affected
   and what changed.
 
+## Confidential reporting
+
+The [disclosure policy](https://sealpool.app/security-policy.txt) travels with the landing
+site so a reporter can read it without repository access. After building the wallet and
+landing site, run this check from the repository root. Repeat with `--published` after
+the approved deployment. Check the policy, both canonical records, their expiry and
+the mailbox against the approved contacts.
+
+```sh
+node --experimental-strip-types scripts/ops/check-security-contacts.ts \
+  --contact mailto:security@sealpool.app --policy https://sealpool.app/security-policy.txt
+```
+
+The release owner tracks renewal and names a primary and backup responder privately.
+Before deposits open, send a benign rehearsal only with the owner's approval. Record
+when each responder acknowledged it and who owns renewal. Keep the messages and
+private addresses out of the release evidence.
+
 ## Detection
 
 ### External probe
@@ -45,13 +63,24 @@ on every new address (URL, CID, onion address) users are sent to.
 
 - each site answers 200 with HTML and the hosted security headers, and, with `--manifest`, serves
   the exact bytes of every file listed in the [release manifest](../../scripts/release/README.md);
-- the relayer's `/relay/health`: live, on the expected chain, signing, a chain head younger than
+- the relayer's `/relay/health`: live, on the expected chain and Ethereum pool, signing, a chain head younger than
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
   executor's runway at its daily budget.
 
-It exits 1 when a check fails and 2 on a usage error, so any cron job or uptime monitor that
-alerts on a non-zero exit can run it:
+For Ethereum, verify the signer threshold and artifacts using the
+[release procedure](../../scripts/release/README.md#commands) on the release review
+machine. After verification, run `sha256sum releases/site/release-manifest.json`.
+Provision the first field separately as `SEAL_PROBE_MANIFEST_SHA256` on the probe
+host and as the GitHub repository variable for manual runs. This pins the entire
+approved envelope including signatures. The signed message digest covers a different
+input. Keep the pin independent of the file served by the monitored system. On a
+release or rollback, approve and update both together.
+
+The probe verifies that pin on every Ethereum run. It relies on the preceding
+signature check. Set `SEAL_PROBE_APP` and `SEAL_PROBE_RELAYER` to the reviewed URLs
+in the monitor environment. Alert on both exit 1 (service or file mismatch) and
+exit 2 (configuration or release input error). Also alert if a scheduled run is missed.
 
 ```sh
 # Every five minutes, from a machine that hosts none of these services.
@@ -59,7 +88,8 @@ alerts on a non-zero exit can run it:
 ```
 
 The GitHub `External probe` workflow runs on demand from the Actions tab. Repository variables
-set its targets and limits. A chain-1 probe requires the release manifest in the checkout. The staging probe checks it when available.
+set its targets and limits. A chain-1 probe requires the release manifest in the checkout and
+the independent pin. The staging probe checks the manifest when available.
 
 Before mainnet activation, the on-call operator configures a recurring probe on a host independent
 of GitHub, the wallet and the relayer. Use the five-minute cadence above and record the active
