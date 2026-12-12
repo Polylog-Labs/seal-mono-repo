@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  batchHost,
   batchRehearsal,
   batchTiming,
   checkSettlementBinaries,
 } from "../../lib/batch-qualification.ts";
+
+test(
+  "Linux qualification distinguishes process memory from host RAM",
+  { skip: process.platform !== "linux" || process.arch !== "x64" },
+  async () => {
+    const host = await batchHost(
+      batchRehearsal("bin", undefined, undefined, "off"),
+    );
+    assert.ok(host.totalRamBytes >= host.availableRamBytes);
+    assert.ok(Number.isSafeInteger(host.processAvailableBytes));
+    assert.ok(host.processAvailableBytes >= 0);
+    const constraint = process.constrainedMemory();
+    if (constraint > 0 && Number.isSafeInteger(constraint)) {
+      assert.equal(host.processConstraintBytes, constraint);
+    } else {
+      assert.equal(host.processConstraintBytes, null);
+    }
+    assert.equal(host.scratch, null);
+  },
+);
 
 test("a settlement rehearsal uses the recorded service and prover from this checkout", () => {
   const files = {

@@ -99,6 +99,7 @@ export async function batchHost({ batch }: BatchRehearsal) {
   );
   const cpu = await readFile("/proc/cpuinfo", "utf8");
   const memory = await readFile("/proc/meminfo", "utf8");
+  const constraint = process.constrainedMemory();
   const flags = /^flags\s*:\s*(.+)$/m.exec(cpu)?.[1].split(/\s+/);
   const available = Number(/^MemAvailable:\s+(\d+) kB/m.exec(memory)?.[1]);
   assert.ok(flags?.length && available > 0, "Missing Linux release host data");
@@ -118,6 +119,10 @@ export async function batchHost({ batch }: BatchRehearsal) {
     availableParallelism: availableParallelism(),
     totalRamBytes: totalmem(),
     availableRamBytes: available * 1024,
+    // A service or container can have less memory than /proc/meminfo reports.
+    processAvailableBytes: process.availableMemory(),
+    processConstraintBytes:
+      Number.isSafeInteger(constraint) && constraint > 0 ? constraint : null,
     scratch,
   };
 }
