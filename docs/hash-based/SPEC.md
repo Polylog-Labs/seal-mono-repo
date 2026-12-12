@@ -14,8 +14,9 @@ a bug in one of them.
 * Immutable contracts: no upgrade, no pause. The one privileged role is the pool manager of
   §4.9, which lists positions add-only and sets the intent fill fee.
 * Client proofs use a hiding PCS with masks and salts seeded from OS randomness. §0.7 records the zero-knowledge evidence and remaining obligations.
-* The design targets 100 bits of soundness (§0.6, §A.7). The conditional whole-tree
-  estimates in §A.7 fall below this target.
+* The design targets 100 bits of soundness (§0.6, §A.7). Both modeled interactive
+  trees exceed the target **if** each proof occurrence can be charged its interactive error
+  in a joint reduction. End-to-end Fiat–Shamir extraction and implementation refinement remain open.
 * Every transaction must stay below 16,777,216 gas.
 * New features attach as contract adapters bound through `actionHash` in `ctx` (§4), which
   need no circuit or verifier change, or as new constraint modules in `seal-air` (§3), from
@@ -26,7 +27,7 @@ a bug in one of them.
 ### 0.1 Pins and components
 
 Pins: Plonky3 crates `=0.9.0-rc.2` (crates.io); Plonky3-recursion @ `3a69ba6`, vendored with
-the patch in `vendor/PATCHES.md` §4; solc 0.8.28; EVM `cancun`.
+the patch in `vendor/PATCHES.md` §4; solc 0.8.36; EVM `cancun`.
 
 | Component | Where |
 |---|---|
@@ -171,31 +172,32 @@ the legacy code generator).
   * node = keccak256(l ‖ r);
   * challenger = `SerializingChallenger32<HashChallenger<u8, Keccak256, 32>>`, empty seed.
 
-**Profiles** (`config::PROFILES`). All use FRI arity 8 (`max_log_arity` 3), a final
-polynomial of length 1, and no commit or batch PoW.
+**Profiles.** Direct proofs use P100T and Keccak. The base P100 profile has 20 queries.
+The batch client uses its 22-query variant, `P100_BATCH.inner`, with Poseidon1 (§A.1).
+Only transact proofs enter a batch. All the profiles here have maximum FRI arity 8,
+a final polynomial of length 1 and zero commit and batch PoW.
 
-| Profile | log₂ blowup | Queries | Query PoW | Estimated round bound (bits) | Use |
-|---|---|---|---|---|---|
-| **P100T** | 10 | 17 | 22 | 105 (TransactAir⟨2, 3⟩ and ConsolidateAir⟨8, 1⟩) | Direct proofs: every committed direct verifier and fixture; the default of the CLI and of the browser prover |
-| P100 | 9 | 20 | 16 | ≥ 100 (both AIRs) | The inner layer of `P100_BATCH` (§A.3): the batch client proofs |
-| C100 | 4 | 22 | 16 | below 100 (the query term gives 22·2 + 16 − 1 = 59); ≥ 100 conjectured | A proving-side comparison only. No verifier is generated |
+| Circuit and profile | log₂ blowup | Queries | Query PoW | Query + PoW bits | Weakest round bits | Sum bits | BCHKS25 weakest round bits |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Transact P100T | 10 | 17 | 22 | 105.67 | 105.67 | 104.72 | 103.22 |
+| Consolidation P100T | 10 | 17 | 22 | 105.31 | 105.31 | 104.54 | 102.49 |
+| Transact P100 | 9 | 20 | 16 | 105.16 | 105.13 | 104.15 | 102.72 |
+| Consolidation P100 | 9 | 20 | 16 | 104.98 | 104.96 | 103.97 | 102.59 |
+| Transact P100_BATCH inner | 9 | 22 | 16 | 111.26 | 111.01 | 110.13 | 105.98 |
 
-The batch path has its own parameter sets, `P100_BATCH` and `TEST_BATCH` (tests only), §A.3.
+**How to read the estimates.** [SOUNDNESS §5](SOUNDNESS.md#5-numbers) uses the
+DKT26 proximity-gap count except in the last column, which repeats the optimization
+with BCHKS25. The query term includes grinding. The weakest round is the smallest
+bit estimate over all terms. Batching binds in both base P100 examples. The sum
+is −log₂ of the sum of the round error probabilities of one interactive proof.
+§A.7 counts proof occurrences across the entire tree.
 
-**Security.** Plonky3's estimator (`Profile::security_of`: the better of the unique- and
-list-decoding regimes, every batched function counted). Tests `p100_security_of_transact_air`,
-`p100t_security_of_transact_air`, `p100_security_of_consolidate_air` and
-`p100t_security_of_consolidate_air` assert that the interactive round estimate reaches 100 bits.
-The full Fiat–Shamir reduction and its refinement to the deployed verifiers remain open.
-* **The bound term by term** is in `docs/SOUNDNESS.md`: each round's theorem, its conditions at
-  these parameters, and an independent recomputation (`soundness.rs`, test
-  `soundness::tests::client_bounds`). P100T: 105.67 bits (transact), 105.31 (consolidation).
-  P100: 105.16 (transact), 104.98 (consolidation).
-* The batching and FRI terms use the proximity-gap count of DKT26 Theorem 5.12 (ePrint
-  2026/2056, machine-checked in ArkLib). With BCHKS25's older count instead, P100T gives 103.22
-  and 102.54 bits, and P100 102.77 and 102.59: the client proofs' 100 bits do not rest on DKT26.
-  That is why P100T has 17 queries (`OPEN_QUESTIONS.md` Q14). Commitment collision resistance is 128 bits (keccak256, 32-byte nodes; 25-byte nodes
-were declined, `OPEN_QUESTIONS.md` Q4).
+Plonky3's separate estimator (`Profile::security_of`) gives 105 bits for each direct
+AIR. The seventeenth query keeps both direct round estimates above 100 bits with
+the older count too (`OPEN_QUESTIONS.md` Q14). Keccak256 uses 32-byte nodes.
+`config::PROFILES` also contains C100 (log₂ blowup 4, 22 queries, 16-bit query PoW),
+a proving comparison below the target with no generated verifier.
+`TEST_BATCH` is for tests only.
 
 ### 0.7 Zero knowledge
 
@@ -2361,7 +2363,7 @@ query PoW, keccak trees and transcript.
 | Constraints (max degree) | 394 (3) |
 | Public values | 93 |
 | Periodic columns | 25 (15 of period 64) |
-| Interactive round estimate (`Profile::security_of`) | 105 bits (`p100t_security_of_consolidate_air` asserts ≥ 100); 105.31 recomputed, 102.54 with BCHKS25's count |
+| Interactive round estimate (`Profile::security_of`) | 105 bits (`p100t_security_of_consolidate_air` asserts ≥ 100); 105.31 recomputed, 102.49 with BCHKS25's count |
 | FRI folding (log₂ arities) | 3, 3, 3, 1 |
 | Prove (native, `seal-stark demo-consolidate`, M4 Pro, shared machine) | 0.65–0.85 s per proof |
 | Peak RSS of `seal-stark demo-consolidate` (two proofs) | 1.72–1.73 GB |
@@ -2964,34 +2966,35 @@ the forge tests' reference values.
 
 ### A.7 Security
 
-The client, intermediate and root layers use 22, 48 and 20 queries. Each cell is the weakest
-round in bits, then the sum over the rounds of one proof (`shape::rigorous_bits`, from the
-actual tables of each layer at either slot count; L2 and above have the same tables at 8 and 16
-slots because they export digests, §A.4).
+For each proof the two numbers are the weakest round and the sum over rounds,
+both in bits (§0.6). The eight-slot tree ends at L3. The sixteen-slot tree includes L4.
 
-| Layer | Bound of `docs/SOUNDNESS.md` |
-|---|---|
-| Client (§A.1) | 111.01 / 110.13 |
-| L1 | 109.86 / 108.86 |
-| L2, L3, L4 | 109.08 / 108.11 |
-| K | 108.85 / 107.89 (107.86 at 16 slots) |
-| W | 108.55 / 107.69 |
-| R (root) | 102.59 / 101.64 (from the committed key) |
+| Layer | Queries | Eight slots | Sixteen slots |
+|---|---:|---:|---:|
+| Client (§A.1) | 22 | 111.01 / 110.13 | 111.01 / 110.13 |
+| L1 | 48 | 109.86 / 108.86 | 109.86 / 108.86 |
+| L2–L4 | 48 | 109.08 / 108.11 | 109.08 / 108.11 |
+| K | 48 | 108.85 / 107.89 | 108.85 / 107.86 |
+| W | 48 | 108.55 / 107.69 | 108.55 / 107.69 |
+| R (root) | 20 | 102.59 / 101.64 | 102.59 / 101.64 |
+| Whole tree (conditional) | — | 101.4895 | 101.3716 |
 
-Summing the modeled interactive errors over every proof occurrence gives **101.4895** bits for
-eight slots and **101.3716** for sixteen, under the composition assumption in the soundness
-analysis (`shape::tests::production_recursion_layer_budgets`).
-[Settlement soundness analysis](SOUNDNESS.md#8-4-settlement-keys)
+The final row sums the unrounded error probabilities for every occurrence of
+each proof, assuming a joint reduction can charge those interactive sums. It gives
+one estimate per tree. Applying it to the deployed protocol still requires a
+Fiat–Shamir reduction for the shared transcript, recursive extraction, commitment
+binding and a proof that the implementation realizes the modeled verifier.
+[Settlement keys and reproduction commands](SOUNDNESS.md#8-4-settlement-keys)
 
-The estimator numbers come from Plonky3's uni-STARK estimator applied to each layer's tables
+For a separate comparison, the benchmark applies Plonky3's uni-STARK estimator to each layer's tables
 (`shape::proven_bits`), with these inputs:
 * the summed constraint count;
 * maximum degree 3;
 * the largest table;
 * all out-of-domain pairs batched.
 
-For a multi-table STARK with LogUp this is an approximation. The rigorous multi-table
-accounting is `docs/SOUNDNESS.md` §4.7–§4.8 and §8 (`shape::rigorous_bits`):
+For a multi-table STARK with LogUp that estimator is approximate. The table above uses
+the multi-table analysis in [SOUNDNESS](SOUNDNESS.md) §4.7–§4.8 and §8 (`shape::rigorous_bits`). It includes
 * one α ladder per height and a curve of degree arity at each roll-in round;
 * one Johnson list for all tables, lifted to the top domain;
 * the LogUp term under the verifier's multiplicity check Σ w_i·h_i < p;
