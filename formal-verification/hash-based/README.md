@@ -514,8 +514,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   a cached quintic for any adaptive client, including raw digest queries
   and shared refills. `SamplerFuel.common_simulator` uses a single
   simulator at all finite retry limits of at least three blocks.
-  The next typed challenge, `zeta`, the deployed verifier loop,
-  extraction and query accounting across rounds remain open.
+  `ZetaHistory.adaptive` treats a separate experiment with two bounded
+  draws, earlier raw queries and a commitment rule that sees the first
+  reply. The comparison charges earlier use of the selected first input
+  separately. Interleaved oracle calls between rounds, the deployed
+  verifier loop and extraction remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
@@ -620,8 +623,9 @@ It pins ArkLib and its dependencies in its Lake manifest.
   replays challenges and query indices and partitions all four direct
   fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
   first challenge for fresh, distinct leaf keys in a shared random oracle.
-  `TraceAlpha.fresh_stage` delays installing those keys until after the
-  challenge, preserving the continuation and final cache. `DigestRoute.mixed`
+  `TraceZeta.fresh_pair` delays installing those keys until after the
+  second draw for a supplied public commitment rule, preserving the
+  continuation and final cache. `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
   first-digest calls and `Q * max 1 fuel` total digest calls.

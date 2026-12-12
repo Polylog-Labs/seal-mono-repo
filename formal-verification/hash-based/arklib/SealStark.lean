@@ -20,6 +20,7 @@ import SealStark.LeafCache
 import SealStark.TraceAlpha
 import SealStark.AlphaPrefix
 import SealStark.DigestRoute
+import SealStark.TraceZeta
 import SealStark.SamplerReply
 import SealStark.ChallengeView
 import SealStark.RefillTrace
@@ -28,6 +29,7 @@ import SealStark.LazyDraw
 import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
+import SealStark.ZetaHistory
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure
 import SealStark.PowerTables

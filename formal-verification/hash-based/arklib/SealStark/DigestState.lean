@@ -146,15 +146,15 @@ theorem Related.unseen (h : Related seeds extra c s d) (bs : List UInt8)
 Only entries read by the sampler are needed to replay this particular call. -/
 theorem Related.recorded (h : Related seeds extra c s d) (k : AlphaKey)
     (z : Quintic) (v : RefillTrace.View) (miss : s.keys k = none)
-    (out : v ∈ support (RefillTrace.program (seeds false) (alphaKeyEquiv.symm k) extra
+    (out : v ∈ support (RefillTrace.program (AlphaPrefix.initial (seeds false) (alphaKeyEquiv.symm k)) extra
       s.refills z)) :
     let (a,t) := record k z s v
     let next := install seeds k c a t
     LazyDraw.Extends c next ∧ Ready seeds extra next k a := by
   rw [RefillTrace.program,support_map] at out
   obtain ⟨u,hu,rfl⟩ := out
-  obtain ⟨w,final,left,rfl,hit⟩ := ChallengeView.consistent (seeds false)
-    (alphaKeyEquiv.symm k) extra s.refills z hu
+  obtain ⟨w,final,left,rfl,hit⟩ := ChallengeView.consistent (AlphaPrefix.initial (seeds false) (alphaKeyEquiv.symm k)) extra s.refills z hu
+  dsimp only [AlphaPrefix.initial] at hit
   let q := prefixInput seeds k
   let view := RefillTrace.publish s.refills w (3 + extra) q
   have tail : view.tail = some (final,left) := by
@@ -167,7 +167,7 @@ theorem Related.recorded (h : Related seeds extra c s d) (k : AlphaKey)
     rw [tail,Option.getD_some,← tail]
     change LazyDraw.restore c q (RefillTrace.publish s.refills w (3 + extra) q) = _
     rw [← h.refills,show 3 + extra = (2 + extra) + 1 by omega]
-    exact LazyDraw.restored _ _ _ _ (LazyDraw.long _ _)
+    exact LazyDraw.restored _ _ _ _ (AlphaPrefix.not_refill _ _)
   change LazyDraw.Extends c (install seeds k c (record k z s view).1 (record k z s view).2) ∧
     Ready seeds extra (install seeds k c (record k z s view).1 (record k z s view).2)
       k (record k z s view).1
@@ -180,7 +180,7 @@ theorem Related.recorded (h : Related seeds extra c s d) (k : AlphaKey)
 theorem Related.new_key (h : Related seeds extra c s d)
     (good : Good (seeds false) extra s n) (k : AlphaKey)
     (z : Quintic) (v : RefillTrace.View) (miss : s.keys k = none)
-    (out : v ∈ support (RefillTrace.program (seeds false) (alphaKeyEquiv.symm k) extra
+    (out : v ∈ support (RefillTrace.program (AlphaPrefix.initial (seeds false) (alphaKeyEquiv.symm k)) extra
       s.refills z)) :
     let (a,t) := record k z s v
     Related seeds extra (install seeds k c a t) t (d.cacheQuery (.inr k) z) ∧
@@ -198,7 +198,7 @@ theorem Related.new_key (h : Related seeds extra c s d)
     · subst j
       rw [installed_first]
       simp
-    rw [installed_other _ _ _ _ _ (prefixInput seeds j) (LazyDraw.long _ _) ((prefix_injective seeds).ne eq),
+    rw [installed_other _ _ _ _ _ (prefixInput seeds j) (AlphaPrefix.not_refill _ _) ((prefix_injective seeds).ne eq),
       h.keys j]
     simp [eq]
   · intro bs away len

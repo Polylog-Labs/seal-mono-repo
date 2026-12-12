@@ -333,9 +333,15 @@ one three-block simulator for every finite f ≥ 3. Its bound is
 Q·(2^-126 + (6Q + 1)/2^256), while the real game can use up to Q·f
 digest calls. The monitor also bounds the probability of any exhaustion
 at cutoff three by this expression, even when the client ignores it.
-The proof uses information-theoretic conditional sampling. The verifier
-loop, the next typed challenge (`zeta`), the shared query budget across
-rounds and round-by-round extraction remain open.
+The proof uses information-theoretic conditional sampling.
+
+A [separate two-draw comparison](../../formal-verification/hash-based/evidence/FIAT_SHAMIR_PROBE.md#the-first-two-draws)
+covers alpha followed by zeta for either direct profile. It includes
+earlier guesses of the second input and charges earlier use of the
+selected first input separately. The two commitments may depend on the
+first reply, with no oracle calls between draws. This leaves the verifier
+loop, interleaved calls, the shared query budget across all rounds and
+round-by-round extraction open.
 
 After the last fold, a word that is doomed agrees with the code on fewer than A of the n
 positions, so a fraction below a. Each of the s query indices then lands in its agreement set
