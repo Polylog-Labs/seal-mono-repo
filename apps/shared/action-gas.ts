@@ -7,6 +7,7 @@ export type BenchmarkAction =
   | "claim"
   | "reclaim"
   | "withdraw"
+  | "convert"
   | "consolidate"
   | "swap";
 if (catalog.proofScheme !== "hash-based")

@@ -29,6 +29,13 @@ const config = {
   },
 } as unknown as Config;
 
+it("keeps the conversion ceiling at six million gas plus the wallet markup", () => {
+  expect(feeCeilingWei("convert", 10n)).toBe(78_000_000n);
+  expect(
+    feeCeilingWei("convert", 10n, true) - feeCeilingWei("convert", 10n),
+  ).toBe(feeCeilingWei("withdraw", 10n, true) - feeCeilingWei("withdraw", 10n));
+});
+
 it("enforces an exact native ceiling for a background claim, independent of its payment value", async () => {
   vi.mocked(accountRpc).mockReturnValue({
     getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),

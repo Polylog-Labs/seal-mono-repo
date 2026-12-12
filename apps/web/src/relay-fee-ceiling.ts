@@ -69,9 +69,7 @@ export function feeCeilingWei(
       ? 2n * BigInt(budgets.gas.transfer)
       : operation === "deposit"
         ? sponsoredDepositGas
-        : operation === "convert"
-          ? 6_000_000n
-          : BigInt(budgets.gas[operation]);
+        : BigInt(budgets.gas[operation]);
   const notes =
     operation === "transfer" || operation === "consolidate" ? claimShare : 0n;
   return withMarkup(gas + notes + (newRoot ? commit : 0n));
