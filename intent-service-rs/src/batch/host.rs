@@ -2,7 +2,7 @@
 //! rules run in tests without either. `Live` is the service's: its RPC, the direct engine's
 //! signer and journal, and `seal-stark`.
 
-use super::Slot;
+use super::{Slot, settlement};
 use crate::{
     config::Config,
     domain::{abi::SealPool, quote},
@@ -14,13 +14,37 @@ use crate::{
 };
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolCall;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 alloy::sol! {
     function transfer(address to, uint256 amount) returns (bool);
 }
 use serde_json::json;
 use std::{path::Path, sync::Arc};
+
+/// Sepolia's Amsterdam rules let a transaction reserve gas above the EIP-7825
+/// execution cap for state creation (EIP-8037). A settlement paying new token
+/// balances needs that reserve even when its receipt costs much less. Keep the
+/// exception on the configured contract's final call, including replacements.
+pub(crate) fn gas_ceiling(config: &Config, to: Address, input: &[u8]) -> u64 {
+    if config.chain_id == 11155111
+        && config.batch_settlement == Some(to)
+        && input.starts_with(&settlement::settleCall::SELECTOR)
+    {
+        24_000_000
+    } else {
+        worker::MAX_TRANSACTION_GAS
+    }
+}
+
+pub(super) fn gas_limit(config: &Config, to: Address, input: &[u8], estimate: u64) -> Result<u64> {
+    let ceiling = gas_ceiling(config, to, input);
+    ensure!(
+        (1..=ceiling).contains(&estimate),
+        "Batch gas estimate outside transaction budget"
+    );
+    Ok((estimate.saturating_mul(config.gas_headroom_bps) / 10_000).clamp(estimate, ceiling))
+}
 
 /// The price a transaction pays now and the caps it may be signed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +154,44 @@ impl Live {
     }
 }
 
+pub(super) async fn simulate_at(
+    config: &Config,
+    rpc: &Rpc,
+    head: &Head,
+    from: Address,
+    to: Address,
+    data: &Bytes,
+) -> Result<Simulated> {
+    let ceiling = gas_ceiling(config, to, data);
+    let tx = json!({"from":from,"to":to,"data":data,"value":"0x0",
+        "gas":format!("0x{ceiling:x}")});
+    // On Geth 1.17.11 eth_call can revert on a payout that succeeds with a
+    // state gas reserve. For that route use the transaction simulation in
+    // eth_estimateGas itself, pinned to the same block hash.
+    let state_gas = ceiling > worker::MAX_TRANSACTION_GAS;
+    let method = if state_gas {
+        "eth_estimateGas"
+    } else {
+        "eth_call"
+    };
+    let result = match rpc.request(method, json!([tx, head.at()])).await {
+        Ok(result) => result,
+        Err(error) => {
+            if let Some(revert) = error.downcast_ref::<SimulationRevert>() {
+                return Ok(Simulated::Reverts(revert.0.to_owned()));
+            }
+            return Err(error);
+        }
+    };
+    let estimate = if state_gas {
+        result
+    } else {
+        rpc.request("eth_estimateGas", json!([tx, head.tag()]))
+            .await?
+    };
+    Ok(Simulated::Gas(rpc::number(&estimate)?))
+}
+
 impl Host for Live {
     fn config(&self) -> &Config {
         &self.config
@@ -193,24 +255,7 @@ impl Host for Live {
         let head = self.head().await?;
         // From the batch signer, which sends it.
         let from = self.direct.batch_address().unwrap_or(self.config.executor);
-        let tx = json!({"from":from,"to":to,"data":data,"value":"0x0",
-            "gas":format!("0x{:x}", worker::MAX_TRANSACTION_GAS)});
-        match self.rpc.request("eth_call", json!([tx, head.at()])).await {
-            Ok(_) => {}
-            Err(error) => {
-                if let Some(revert) = error.downcast_ref::<SimulationRevert>() {
-                    return Ok(Simulated::Reverts(revert.0.to_owned()));
-                }
-                return Err(error);
-            }
-        }
-        let estimate = rpc::number(
-            &self
-                .rpc
-                .request("eth_estimateGas", json!([tx, head.tag()]))
-                .await?,
-        )?;
-        Ok(Simulated::Gas(estimate))
+        simulate_at(&self.config, &self.rpc, &head, from, to, data).await
     }
     async fn pays(&self, slot: &Slot) -> Result<bool> {
         if slot.quote.operation != "withdraw" {
