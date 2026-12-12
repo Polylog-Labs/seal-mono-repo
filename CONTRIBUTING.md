@@ -9,6 +9,27 @@ Use `just` 1.59.0, the version pinned in CI, and the Node.js version in [`config
 - Never commit keys, recovery words, `.env` files or RPC URLs that carry a key.
 - Report a vulnerability through the contact in [security.txt](apps/web/public/.well-known/security.txt), not a public issue. For a custody review, start with [SECURITY.md](SECURITY.md).
 
+## Optional Git history checks
+
+With Git 2.56 or newer, stable Rust and Cargo's bin directory on your `PATH`, run
+`just install-git-bolt` from a trusted full clone. It installs
+[git-bolt 1.2.1](https://github.com/servil-software-factory/git-bolt/tree/7f6eef28c4a4aad58b7e0742df8ca955db078b01)
+with Cargo, checks existing commitments and enables native hooks for this clone
+and its linked worktrees. The hooks coexist with `just hooks`. Other clones opt in
+separately. Use Git 2.56+ for subsequent commits and fetches, including in your
+editor. Older clients ignore the native hook settings.
+
+New local commits carry a BLAKE3 commitment to the tree and its history. The hook
+changes the commit ID and may ask you to sign again. Use `git rev-parse HEAD`
+after the hook finishes. Run `git bolt check HEAD --strict --no-shallow` on your new
+commit and `git bolt fsck --no-shallow` to check commitments across refs.
+
+Earlier commits and GitHub merges can have no commitment. The default policy
+accepts them. Prefer merge commits for pull requests with multiple Git-bolt
+commits. GitHub’s rebase can invalidate the parent commitments. A matching digest
+does not identify the author or replace release signatures. Run
+`git bolt disable --local` before uninstalling the tool.
+
 ## Design rules
 
 - **Protocol formats, APIs and workflows.** Replace a superseded version across producers, consumers, tests, fixtures and docs. Remove obsolete readers, writers, aliases, migrations and fallbacks. Use a canonical representation at each boundary and reject unsupported versions. Preserve formats required by external protocols and providers.

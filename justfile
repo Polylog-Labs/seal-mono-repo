@@ -54,6 +54,18 @@ dev-fork *args: build-sdk build-contracts
 affected base="HEAD":
     {{node}} scripts/ci/affected.ts --base "$1"
 
+git_bolt_version := "1.2.1"
+
+# Opt in to BLAKE3 history checks for this clone (Git 2.56+ and Rust stable).
+[group('workflow')]
+install-git-bolt:
+    @git hook list -h 2>&1 | grep -q 'git hook list' || { echo 'git-bolt requires Git 2.56 or newer' >&2; exit 1; }
+    @test "$(git rev-parse --is-shallow-repository)" = false || { echo 'git-bolt requires a full clone' >&2; exit 1; }
+    cargo install git-bolt --locked --version '={{git_bolt_version}}'
+    @test "$(git bolt --version)" = "git-bolt {{git_bolt_version}}" || { echo 'Check the git-bolt version on PATH' >&2; exit 1; }
+    git bolt fsck --no-shallow
+    git bolt enable --local
+
 # Install the repository's pre-push hook.
 [group('workflow')]
 hooks:
