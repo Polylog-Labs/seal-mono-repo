@@ -1,3 +1,27 @@
+/* Both cards reserve one line for each number, including during the first read. */
+.balance-card .balance-loading,
+.balance-card .earning-status,
+.balance-card .balance-card-bottom strong {
+  min-height: 1lh;
+}
+.balance-card .balance-skeleton-amount {
+  height: 1em;
+}
+.balance-card .balance-skeleton-stat {
+  height: 1lh;
+}
+
+/* Leave space for the sync badge at the end of the label, including in
+   languages where either one is longer. The label is hidden on phones. */
+.balance-label:has(+ .balance-figure) {
+  padding-inline-end: 13em;
+}
+/* Reserve the status dot's space while the badge carries its pulse. */
+.balance-figure:has(.balance-sync) ~ .earning-status::before {
+  content: "";
+  flex: 0 0 6px;
+}
+
 /* The balance card on a phone's Overview: the figure and three pills (APY, a day's yield, the
    account) in place of the labelled figures below it. The waves stay. */
 
@@ -19,26 +43,14 @@
   }
   .overview-top > .balance-card .balance-label,
   .overview-top > .balance-card .balance-card-spacer,
-  .overview-top > .balance-card .estimated-label {
+  .overview-top > .balance-card .estimated-label,
+  .pool-balance-card .estimated-label {
     display: none;
   }
   .overview-top > .balance-card .earning-status {
     flex-wrap: nowrap;
-    min-height: 1lh;
     margin-top: 6px;
     font-size: 15px;
-  }
-  /* The live dot takes the same space as the gap while the badge is above. */
-  .balance-figure:has(.balance-sync) ~ .earning-status::before {
-    content: "";
-    flex: 0 0 6px;
-  }
-  /* Match the actual line of digits at both phone font sizes. */
-  .overview-top > .balance-card .balance-figure > .balance-loading {
-    min-height: 1lh;
-  }
-  .overview-top > .balance-card .balance-skeleton-amount {
-    height: 1em;
   }
   /* A slow quote replaces the loading bar in the space reserved for the figure. */
   .balance-loading .balance-valuation-note {
@@ -49,14 +61,8 @@
     line-height: 1.35;
     white-space: normal;
   }
-  /* While it syncs, the badge floats at the figure's right edge, over the card, so the card keeps
-     its height: nothing below moves when syncing starts or ends. */
-  .overview-top > .balance-card .balance-figure {
-    position: relative;
-  }
+  /* On phones the badge sits just above the digits. */
   .overview-top > .balance-card .balance-figure > .balance-sync {
-    position: absolute;
-    right: 0;
     bottom: calc(100% + 1px);
     margin: 0;
     height: 26px;

@@ -8,13 +8,13 @@
  *   threaded worker cannot run, the proof runs in a single-threaded worker, and says why
  *   (`SingleThreadReason`); a threaded failure is remembered until the page reloads.
  * - The threaded build's memory is shared, and a browser reserves a shared memory's whole maximum
- *   up front. A threaded worker asks for 2 GiB, which fits a consolidation, and where the browser
- *   refuses that, 1 GiB, which fits a transact (`SHARED_MEMORY_PAGES`; their peaks are about 0.87
- *   and 1.72 GB on 8 threads), instead of the 4 GiB the build declares, which iOS refuses. A size
+ *   up front. On iOS, each proof requests only the maximum for its kind (1 GiB for transfers,
+ *   swaps and batch slots, 2 GiB for consolidations). Elsewhere a warm worker asks for 2 GiB to
+ *   fit either kind and can fall back to 1 GiB where the browser refuses 2 GiB. A size
  *   the browser refuses is remembered on this device (`seal:prover-shared-memory`). A
  *   threaded proof that runs out of memory is retried once on one thread; a proof that doesn't
  *   fit on one thread either fails with `ProofOutOfMemory`'s plain message.
- * - `warmStarkProver` loads the runtime in a worker ahead of the proof, on pages that prove.
+ * - `warmStarkProver` loads the runtime ahead of the proof, except on iOS.
  * - `loadHelpers` loads the pinned single-threaded build on this thread and returns the helpers of
  *   `@seal-pool/prover`'s `loadHelpers`, by the same names and signatures (`StarkHelpers`).
  *
@@ -24,7 +24,8 @@
  * so a page left open across a deploy loads its own prover or none, never a newer one.
  */
 import { en } from "../../shared/i18n/core";
-import { proofEnded, proofStarted } from "./proof-activity";
+import { appleWebKit } from "./browser-support";
+import { proofEnded, proofRunning, proofStarted } from "./proof-activity";
 import manifest from "../../../releases/prover/seal-wasm/manifest.json" with { type: "json" };
 import type {
   BatchSlotResult,
@@ -179,14 +180,19 @@ function rememberRefused(pages: number) {
   }
 }
 
-/**
- * The shared maximum a threaded worker for `kind` asks for: the largest size that fits it and
- * the browser has not refused. Without `kind` (a warm worker), any proof's; undefined when none.
- */
+// WebKit can keep a terminated worker's heap alive for seconds. On iOS an allocation can
+// restart the entire page before the worker has a chance to report an out-of-memory error.
+function mobileWebKit() {
+  const device = appleWebKit()?.device;
+  return device === "iphone" || device === "ipad";
+}
+
+/** The maximum to reserve for this proof, excluding sizes the browser has refused. */
 export function sharedMemoryPages(kind?: StarkProofKind): number | undefined {
   const need = SHARED_MEMORY_PAGES[kind ?? "transact"];
   const limit = refusedPages();
-  return SHARED_MEMORY_SIZES.find(
+  const sizes = mobileWebKit() ? [need] : SHARED_MEMORY_SIZES;
+  return sizes.find(
     (pages) => pages >= need && (limit === undefined || pages < limit),
   );
 }
@@ -432,7 +438,15 @@ class ProverWorker {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
-    this.worker?.terminate();
+    if (this.worker) {
+      this.worker.onmessage =
+        this.worker.onerror =
+        this.worker.onmessageerror =
+          null;
+      this.worker.terminate();
+      this.worker = undefined;
+    }
+    this.onRuntime = this.onProving = undefined;
     this.rejectReady(error);
     this.proof?.reject(error);
     this.proof = undefined;
@@ -468,11 +482,9 @@ let warm: ProverWorker | undefined;
 let holders = 0;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 let idle: (() => void) | undefined;
-/** Proofs running now: no worker is warmed beside one. */
-let running = 0;
 
 function startWarm() {
-  if (holders === 0 || running > 0 || (warm && !warm.closed)) return;
+  if (holders === 0 || proofRunning() || (warm && !warm.closed)) return;
   const { threads } = starkProverThreading();
   const worker = new ProverWorker(
     threads,
@@ -528,6 +540,8 @@ function startWarmWhenIdle() {
  * terminates the unused worker after a short grace, so moving between pages reuses it.
  */
 export function warmStarkProver(): () => void {
+  // No spare worker on iOS, including the automatic replacement after a send.
+  if (mobileWebKit()) return () => {};
   holders++;
   clearTimeout(releaseTimer);
   startWarm();
@@ -563,6 +577,33 @@ function claimWorker(threads: number, kind: StarkProofKind): ProverWorker {
 }
 
 async function prove<R>(
+  kind: StarkProofKind,
+  witness: unknown,
+  progress?: StarkProgress,
+  signal?: AbortSignal,
+): Promise<StarkProof<R>> {
+  signal?.throwIfAborted();
+  proofStarted();
+  idle?.();
+  idle = undefined;
+  try {
+    const run = () => proveInWorker<R>(kind, witness, progress, signal);
+    // A second request must wait for the first worker to terminate, even across tabs.
+    // Web Locks also removes a cancelled request from the queue before it allocates.
+    if (mobileWebKit() && navigator.locks)
+      return await navigator.locks.request(
+        "seal:stark-prover",
+        { signal },
+        run,
+      );
+    return await run();
+  } finally {
+    proofEnded();
+    startWarmWhenIdle();
+  }
+}
+
+async function proveInWorker<R>(
   kind: StarkProofKind,
   witness: unknown,
   progress?: StarkProgress,
@@ -636,12 +677,8 @@ async function prove<R>(
       worker.close();
     }
   };
-  running++;
-  proofStarted();
-  // A warm worker is spent on this proof; none is started beside it.
-  idle?.();
-  idle = undefined;
   try {
+    signal?.throwIfAborted();
     let proof;
     let worker = claimWorker(wanted, kind);
     for (;;) {
@@ -703,11 +740,6 @@ async function prove<R>(
       "failed",
     );
     throw error;
-  } finally {
-    running--;
-    proofEnded();
-    // The next proof of a page that still proves starts warm too.
-    startWarmWhenIdle();
   }
 }
 

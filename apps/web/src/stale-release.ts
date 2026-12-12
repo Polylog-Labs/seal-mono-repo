@@ -27,6 +27,9 @@ export function reloadOnStaleRelease(
     ),
 ) {
   target.addEventListener("vite:preloadError", (event) => {
+    // A background import can fail during a proof. Leave the error to its caller and let
+    // the next failed import retry the reload once the account is no longer proving.
+    if (proofRunning()) return;
     let last = 0;
     try {
       last = Number(storage.getItem(KEY) ?? 0);

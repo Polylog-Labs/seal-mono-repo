@@ -36,12 +36,14 @@ async function iosMemory(
   });
 }
 
+type Provers = { live: number; most: number; created: number; pages: number[] };
+
 /** Counts the page's prover workers alive at once (the WASM-threads pool's own workers aside). */
 async function countProvers(page: Page) {
   await page.addInitScript(() => {
     const Native = Worker;
-    const counts = { live: 0, most: 0, created: 0 };
-    (window as unknown as { provers: typeof counts }).provers = counts;
+    const counts: Provers = { live: 0, most: 0, created: 0, pages: [] };
+    (window as unknown as { provers: Provers }).provers = counts;
     window.Worker = class extends Native {
       private prover: boolean;
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -50,6 +52,9 @@ async function countProvers(page: Page) {
         if (!this.prover) return;
         counts.created++;
         counts.most = Math.max(counts.most, ++counts.live);
+        this.addEventListener("message", ({ data }) => {
+          if (data.phase === "ready") counts.pages.push(data.maxPages);
+        });
       }
       terminate() {
         if (this.prover) counts.live--;
@@ -100,7 +105,7 @@ function prove(page: Page, actions: string[]) {
     }
     return {
       rows,
-      provers: (window as unknown as { provers: { most: number } }).provers,
+      provers: (window as unknown as { provers: Provers }).provers,
     };
   }, actions);
 }
@@ -110,6 +115,79 @@ test.beforeEach(async ({ page }) => {
     throw error;
   });
   await countProvers(page);
+});
+
+test("an iPhone Home Screen transfer followed by a swap never reserves two proof heaps", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 440, height: 956 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    Object.defineProperty(navigator, "hardwareConcurrency", { value: 6 });
+  });
+  await page.goto("/");
+  // Ask for a second proof while the first still owns its worker. A cancelled request
+  // between the two must leave the queue without consuming a worker or releasing the first.
+  const result = await page.evaluate(async () => {
+    const { runBenchmarkProof } = await import("/src/benchmark-proofs.ts");
+    const { warmStarkProver } = await import("/src/stark-prover.ts");
+    const release = warmStarkProver();
+    const { provers } = window as unknown as { provers: Provers };
+    const idle = provers.created;
+    const controller = new AbortController();
+    const signal = new AbortController().signal;
+    let started!: () => void;
+    const proving = new Promise<void>((resolve) => (started = resolve));
+    try {
+      const send = runBenchmarkProof(
+        "Send",
+        2,
+        (_, progress) => {
+          if (progress?.phase === "proving") started();
+        },
+        signal,
+      );
+      await Promise.race([proving, send]);
+      const cancelled = runBenchmarkProof(
+        "Swap",
+        2,
+        () => {},
+        controller.signal,
+      ).then(
+        () => "completed",
+        (error) => error.name,
+      );
+      const swap = runBenchmarkProof("Swap", 2, () => {}, signal);
+      // Both requests have had time to finish preparing their witnesses when the
+      // next frame paints. Check that they are actually waiting for the send.
+      await new Promise(requestAnimationFrame);
+      const { pending } = await navigator.locks.query();
+      const queued = pending?.filter(
+        ({ name }) => name === "seal:stark-prover",
+      ).length;
+      controller.abort();
+      const proofs = await Promise.all([send, swap]);
+      return {
+        idle,
+        queued,
+        provers,
+        cancelled: await cancelled,
+        threads: proofs.map((p) => p.threads),
+      };
+    } finally {
+      release();
+    }
+  });
+  expect(result.idle).toBe(0);
+  expect(result.queued).toBe(2);
+  expect(result.cancelled).toBe("AbortError");
+  expect(result.provers).toEqual({
+    live: 0,
+    most: 1,
+    created: 2,
+    pages: [16_384, 16_384],
+  });
+  for (const threads of result.threads) expect(threads).toBeGreaterThan(1);
 });
 
 test("a swap, a send and a merge prove where only 1 GiB of shared memory is granted", async ({

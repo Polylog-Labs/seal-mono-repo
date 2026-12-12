@@ -186,6 +186,48 @@ it("a warm worker loads ahead and the next proof runs on it", async () => {
   again();
 });
 
+it("on iPhone a transfer and swap get only their own 1 GiB workers, even across idle time", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", {
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    hardwareConcurrency: 6,
+    standalone: true,
+  });
+  const { proveTransact, warmStarkProver, sharedMemoryPages } = await prover();
+  const release = warmStarkProver();
+  expect(FakeWorker.created).toHaveLength(0);
+  for (const count of [1, 2]) {
+    const proof = proveTransact("{}");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(proof).resolves.toMatchObject({ threads: 4 });
+    expect(FakeWorker.created).toHaveLength(count);
+    const worker = FakeWorker.created[count - 1];
+    expect(worker.messages[0]).toMatchObject({
+      type: "load",
+      maxPages: 16_384,
+    });
+    expect(worker.terminated).toBe(true);
+  }
+  release();
+  expect(sharedMemoryPages("batch")).toBe(16_384);
+  expect(sharedMemoryPages("consolidate")).toBe(32_768);
+  expect(stored.has("seal:prover-shared-memory")).toBe(false);
+});
+
+it("counts the time before the first paint as proving and never allocates a cancelled worker", async () => {
+  const { proveTransact } = await prover();
+  const { proofRunning } = await import("./proof-activity");
+  const controller = new AbortController();
+  const proof = proveTransact("{}", undefined, controller.signal);
+  const busy = proofRunning();
+  controller.abort();
+  await expect(proof).rejects.toMatchObject({ name: "AbortError" });
+  expect(busy).toBe(true);
+  expect(proofRunning()).toBe(false);
+  expect(FakeWorker.created).toHaveLength(0);
+});
+
 it("the last page to let go terminates the unused warm worker after a grace", async () => {
   vi.useFakeTimers();
   const { warmStarkProver } = await prover();

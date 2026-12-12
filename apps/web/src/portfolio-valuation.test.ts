@@ -20,6 +20,8 @@ import {
   savedVaultRates,
 } from "./use-position-markets";
 import { BalanceCard } from "./components/BalanceCard";
+import { PoolBalanceCard } from "./components/PoolBalanceCard";
+import deployment from "../test-support/fork-deployment";
 import type { Config } from "./types";
 
 const NOW = Date.UTC(2026, 10, 27, 12);
@@ -397,7 +399,7 @@ describe("refreshing aged quotes and rates", () => {
     expect(reads).toBe(2);
   });
 
-  it("keeps a vault's last rate when a read fails", () => {
+  it("keeps a vault's last figures without counting an incomplete read as live", () => {
     const first = mergeMarkets(
       { vaults: {}, fetchedAt: 0 },
       { [USDC_AAVE]: { apr: 0.05, feeBPS: 0, assets: 10n } },
@@ -408,6 +410,9 @@ describe("refreshing aged quotes and rates", () => {
       { [USDC_AAVE]: { apr: null, feeBPS: 0 } },
       NOW + 60_000,
     );
+    expect(first.poolComplete).toBe(true);
+    expect(failed.poolComplete).toBe(false);
+    expect(mergeMarkets(first, {}, NOW).poolComplete).toBe(false);
     expect(failed.vaults[USDC_AAVE]).toEqual({
       apr: 0.05,
       feeBPS: 0,
@@ -424,10 +429,11 @@ describe("refreshing aged quotes and rates", () => {
       rateAt: NOW + 120_000,
       assets: 11n,
     });
+    expect(read.poolComplete).toBe(true);
   });
 });
 
-describe("saved public vault rates", () => {
+describe("saved public pool data", () => {
   let storage: Map<string, string>;
   beforeEach(() => {
     storage = new Map();
@@ -438,6 +444,36 @@ describe("saved public vault rates", () => {
     });
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the last total only for its chain and pool, ignoring invalid or unavailable storage", () => {
+    const key = `seal:public-pool-balance:v1:${deployment.chainId}:${deployment.pool.toLowerCase()}`;
+    const render = (config: Config = deployment) =>
+      renderToStaticMarkup(
+        createElement(PoolBalanceCard, {
+          config,
+          markets: { vaults: {}, fetchedAt: 0 },
+          prices: {},
+          refreshPrices: () => {},
+        }),
+      );
+    const loading = 'data-testid="pool-balance-skeleton"';
+    const saved = { totalUsd: 123.45, apr: 0.04, fetchedAt: Date.now() };
+    storage.set(key, JSON.stringify(saved));
+    expect(render()).toContain("Saved balance");
+    expect(render()).toContain("$123.45");
+    expect(render({ ...deployment, chainId: 8453 })).toContain(loading);
+    expect(render({ ...deployment, pool: USDC_IDLE })).toContain(loading);
+    for (const bad of [
+      "not json",
+      JSON.stringify({ ...saved, totalUsd: -1 }),
+      JSON.stringify({ ...saved, fetchedAt: Date.now() + 60_000 }),
+    ]) {
+      storage.set(key, bad);
+      expect(render()).toContain(loading);
+    }
+    vi.stubGlobal("localStorage", undefined);
+    expect(render()).toContain(loading);
+  });
 
   it("are read back up to PRICE_SAVED_AGE, per deployment", () => {
     const config = {
