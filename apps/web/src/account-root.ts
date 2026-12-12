@@ -174,7 +174,7 @@ export const recoveryFileName = (name?: string, at = Date.now()) =>
  */
 export const recoveryFilePdf = (
   phrase: string,
-  account: { id: string; name: string },
+  account: { id: string; name: string; backupRelayers?: readonly string[] },
   createdAt = Date.now(),
 ) => recoverySheetPdf(phrase, { ...account, createdAt });
 

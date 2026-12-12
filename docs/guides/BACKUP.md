@@ -49,7 +49,9 @@ Erasing an old copy happens at the same moment as an upload, so a relayer that l
 
 Restore with your recovery words ([Backup & Recovery](RECOVERY.md#restore-on-a-new-device)). The words find the backup slots on every relayer: a few dozen requests find the newest, even after years. Copies are found even when the relayers that held the older ones are gone: after a relayer joins or returns from a long outage, the next copy starts at a slot a restore always checks. A copy stored on it just before that is found only together with the older ones. Every copy found is merged (every note any copy holds, and the newest state of each), and then the chain fills in anything newer. Nothing else is needed: no password and no file.
 
-If you chose your own relayer in Settings, choose it again on the new device before restoring.
+If you chose your own relayer in Settings, add it again on the new device before restoring. Check the **Backup relayers** section of your recovery PDF for the addresses configured when you saved it. The list includes candidates that may have no copy. Verify each address independently and remove the spaces around dots when entering it. Never give the file or your words to a relayer.
+
+Save a new recovery PDF after changing your relayers. SEAL reads only the words from the PDF during restore. It never adds relayers from the file.
 
 ## Mirrors, Tor and IPFS
 

@@ -74,12 +74,8 @@ async function readJson(response: Response, max: number) {
   return JSON.parse(text);
 }
 
-/**
- * The configured relayer first, then the deployment's other relayers and the
- * user's, each one that keeps backups (`/archive/backup/info`). A relayer that does not
- * answer is still tried; one without backups (404, another format) is not.
- */
-export async function backupRelayers(config: Config, request: Fetch = fetch) {
+/** The deployment and local settings only. Saving a recovery file never probes a server. */
+export function configuredBackupRelayers(config: Config) {
   const local = Boolean((config as { local?: boolean }).local);
   const listed = [
     config.relayerUrl,
@@ -92,8 +88,13 @@ export async function backupRelayers(config: Config, request: Fetch = fetch) {
     if (url && !relayers.includes(url) && relayers.length < MAX_RELAYERS)
       relayers.push(url);
   }
+  return relayers;
+}
+
+/** Check the listed origins for backup support. Keep an unresponsive origin for a retry. */
+export async function backupRelayers(config: Config, request: Fetch = fetch) {
   const kept = await Promise.all(
-    relayers.map(async (relayer) => {
+    configuredBackupRelayers(config).map(async (relayer) => {
       try {
         const response = await request(`${relayer}/archive/backup/info`, {
           signal: AbortSignal.timeout(10_000),

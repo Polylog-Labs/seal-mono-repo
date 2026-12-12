@@ -42,17 +42,33 @@ async function restorePanel(page: Page, recoveryFile: string) {
   );
   await installPool(page, mock);
   const words = await readRecoverySheet(await readFile(recoveryFile));
-  const position = mock.walletDeployment!.positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!.id;
+  const position = mock.walletDeployment!.positions.find(
+    (p) => p.symbol === "USDC" && p.mode === "idle",
+  )!.id;
   const shares = 25_000_000n;
-  const note = await page.evaluate(async ({ words, position, config, shares }) => {
-    const modulePath = "/src/stark-prover.ts";
-    const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
-    const helpers = await loadHelpers();
-    const opening = helpers.depositNote(words, BigInt(config.chainId), config.pool);
-    return { cm: helpers.noteCommitment(position, shares, opening.pre), hint: opening.depositHint };
-  }, { words, position, config: mock, shares: shares.toString() });
+  const note = await page.evaluate(
+    async ({ words, position, config, shares }) => {
+      const modulePath = "/src/stark-prover.ts";
+      const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
+      const helpers = await loadHelpers();
+      const opening = helpers.depositNote(
+        words,
+        BigInt(config.chainId),
+        config.pool,
+      );
+      return {
+        cm: helpers.noteCommitment(position, shares, opening.pre),
+        hint: opening.depositHint,
+      };
+    },
+    { words, position, config: mock, shares: shares.toString() },
+  );
   await fundedSealPool(page, mock, BigInt(note.cm), {
-    position, assets: shares, shares, salt: 0n, recoveryHash: note.hint,
+    position,
+    assets: shares,
+    shares,
+    salt: 0n,
+    recoveryHash: note.hint,
   });
   const dock = await openAccountDock(page);
   await dock
@@ -80,7 +96,13 @@ test("the PDF downloaded at setup passes the drag-in check and restores the acco
   test.setTimeout(240_000);
   await installPool(page, mock);
   const { file, password } = await createAccount(page, { skipCheck: true });
-  expect((await readFile(file)).subarray(0, 5).toString()).toBe("%PDF-");
+  const sheet = await readFile(file);
+  expect(sheet.subarray(0, 5).toString()).toBe("%PDF-");
+  const text = sheet.toString("latin1");
+  const host = new URL(mock.relayerUrl!).host.replaceAll(".", " . ");
+  // Avoid printing the sheet in assertion diagnostics.
+  expect(text.includes(host)).toBe(true);
+  expect(/\/URI|\/JavaScript|\/Launch|https?:\/\//i.test(text)).toBe(false);
   const address = await privateAddress(page);
 
   // The backup check: the downloaded file dragged back in.

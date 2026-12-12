@@ -14,7 +14,7 @@ The PDF is static: it holds no script, image, link or embedded font, so opening 
 
 1. Choose **Open account**, then **Create a new account**.
 2. Choose a **device password**. It locks the account in this browser only and never leaves this device. Make it hard to guess: anyone who copies this browser's data can try passwords offline, and the right one opens the recovery words kept there. The app shows how easy it is to guess and warns about an easy one, but doesn't block it; you can change it later in Settings. Five random words work well; **Suggest a passphrase** makes some for you.
-3. **Save your recovery file.** Keep it offline.
+3. **Save your recovery file.** Keep it offline. It includes the [backup relayers configured on this device](BACKUP.md#restore-on-a-new-device) so you can check their addresses if you need them later.
 4. **Check your recovery file**: drop the file you just saved back in. It is read on this device; nothing is sent.
 
 You can leave steps 3 and 4 for later, but **no deposit goes through until the recovery file is saved and checked**. The deposit review opens the steps for you. You can save and check it again any time in **Settings → Account and backup → Recovery file**.
