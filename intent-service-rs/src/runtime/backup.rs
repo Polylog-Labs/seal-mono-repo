@@ -6,7 +6,7 @@
 //! (`?local`, so they don't ask theirs), and returns a copy only if it verifies as a write would:
 //! signed by the key the slot is named after (`storage::backup::Slot::from_json`). A peer can
 //! therefore withhold copies, never plant or alter one. An erased slot is passed on, not kept:
-//! only its owner can check the token.
+//! only its owner can check the token. Verified peer copies also stay off the local disk.
 
 use super::standalone::StartupFailure;
 use crate::storage::backup::{self, Slot};
@@ -14,6 +14,23 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Client, Url, redirect::Policy};
 use std::{env, sync::OnceLock, time::Duration};
 use tokio::task::JoinSet;
+
+/// Keep the shared database limit when unset. Zero freezes growth without
+/// disabling authenticated reads, owner erasure or recovery from peers.
+pub fn max_bytes() -> Result<Option<i64>> {
+    parse_max_bytes(env::var_os("SEAL_BACKUP_MAX_BYTES").as_deref())
+}
+
+fn parse_max_bytes(setting: Option<&std::ffi::OsStr>) -> Result<Option<i64>> {
+    let Some(value) = setting else {
+        return Ok(None);
+    };
+    let parsed = value.to_str().filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&n| n == 0 || n >= (backup::BUCKET + backup::SIGNATURE) as i64)
+        .context(StartupFailure("Set SEAL_BACKUP_MAX_BYTES to 0 to pause new copies, or to a budget of at least 1064960 bytes."))?;
+    Ok(Some(parsed))
+}
 
 const PEERS: &str = "SEAL_BACKUP_PEERS";
 const MAX_PEERS: usize = 8;
@@ -114,8 +131,30 @@ pub async fn read_through(peers: &[String], id: &str) -> Option<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::backup::Store;
-    use crate::storage::backup::{BUCKET, tests::SlotKey};
+    use crate::storage::backup::{BUCKET, Store, tests::SlotKey};
+
+    #[test]
+    fn backup_budget_is_explicit_and_never_rounds_up() {
+        assert_eq!(parse_max_bytes(None).unwrap(), None);
+        for budget in [0, 1064960, 8589934592, i64::MAX] {
+            assert_eq!(
+                parse_max_bytes(Some(budget.to_string().as_ref())).unwrap(),
+                Some(budget)
+            );
+        }
+        for invalid in [
+            "",
+            "1",
+            "1064959",
+            "-1",
+            "+0",
+            " 0",
+            "32MB",
+            "9223372036854775808",
+        ] {
+            assert!(parse_max_bytes(Some(invalid.as_ref())).is_err());
+        }
+    }
 
     #[tokio::test]
     #[ignore = "Starts two disposable loopback PostgreSQL servers; set SEAL_TEST_PG_BIN"]
@@ -131,9 +170,11 @@ mod tests {
         let (peer_db, local_db) = (Database::start(), Database::start());
         let peer = Store {
             pool: peer_db.pool(),
+            max_bytes: None,
         };
         let local = Store {
             pool: local_db.pool(),
+            max_bytes: None,
         };
         for store in [&peer, &local] {
             store
@@ -213,7 +254,7 @@ mod tests {
         let id = hex::encode(kept.id);
         // Asked for itself only, the relayer has nothing.
         assert_eq!(get(format!("/backup/{id}?local")).await.0, 404);
-        // Asked plainly, it reads the slot through from its peer, checks it, and keeps it.
+        // Asked plainly, it verifies the peer response and returns it without storing it.
         let (status, slot) = get(format!("/backup/{id}")).await;
         assert_eq!(status, 200);
         assert_eq!(slot["state"], "stored");
