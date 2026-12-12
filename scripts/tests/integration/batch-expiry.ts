@@ -238,6 +238,7 @@ export async function checkBatchExpiry(input: Certified) {
     assert.equal(await route.certified(input.digest), false);
     const reverted = await beforeCertification(input, rpc, sender);
     assert.equal(await route.certified(input.digest), false);
+    const certification = [];
     for (const data of proofs) {
       const tx = await sender.sendTransaction({
         to: settlement.to,
@@ -246,6 +247,13 @@ export async function checkBatchExpiry(input: Certified) {
       });
       const receipt = await tx.wait();
       assert.ok(receipt && receipt.status === 1);
+      certification.push({
+        hash: receipt.hash,
+        block: receipt.blockNumber,
+        blockHash: receipt.blockHash,
+        gas: Number(receipt.gasUsed),
+        calldataHash: keccak256(data),
+      });
     }
     assert.equal(await route.certified(input.digest), true);
     const certified = await rpc.getBlock("latest");
@@ -257,9 +265,17 @@ export async function checkBatchExpiry(input: Certified) {
     const afterExpiry = await redeem(input, rpc, sender, deadlines[0] + 1n, 1);
     assert.notEqual(atExpiry.blockHash, afterExpiry.blockHash);
     assert.deepEqual(atExpiry.before, afterExpiry.before);
+    assert.deepEqual(atExpiry.before, reverted.after);
+    assert.equal(certification.at(-1)?.blockHash, certified.hash);
     return {
       calldataHash: keccak256(settlement.data),
       certifiedBlockHash: certified.hash,
+      certification,
+      slots: input.slots.map(({ recipient, token, expiry }) => ({
+        recipient,
+        token,
+        expiry: Number(expiry),
+      })),
       reverted,
       atExpiry,
       afterExpiry,
