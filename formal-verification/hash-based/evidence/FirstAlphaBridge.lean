@@ -1,5 +1,5 @@
 import SealStark.NonceSearch
-import SealStark.ChallengeView
+import SealStark.RefillTrace
 
 namespace SealStark.FirstAlphaBridge
 
@@ -118,6 +118,17 @@ theorem concrete_cost (seeds : DigestRoute.Seeds) (fuel Q : ℕ) (client : Oracl
 #print axioms SealStark.ChallengeView.attainable
 #print axioms SealStark.ChallengeView.consistent
 #print axioms SealStark.ChallengeView.direct
+#print axioms SealStark.RefillTrace.visited_le
+#print axioms SealStark.RefillTrace.replay
+#print axioms SealStark.RefillTrace.refills_le
+#print axioms SealStark.RefillTrace.preserves
+#print axioms SealStark.RefillTrace.untouched
+#print axioms SealStark.RefillTrace.lookup
+#print axioms SealStark.RefillTrace.stable
+#print axioms SealStark.RefillTrace.footprint
+#print axioms SealStark.RefillTrace.forces_refill
+#print axioms SealStark.RefillTrace.consistent
+#print axioms SealStark.RefillTrace.direct
 #print axioms raw_and_alpha
 #print axioms concrete_cost
 

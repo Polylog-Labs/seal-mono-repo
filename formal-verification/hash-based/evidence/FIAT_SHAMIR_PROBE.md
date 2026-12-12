@@ -22,7 +22,7 @@ ambient oracle world.
 | --- | --- |
 | `Nonempty world.State` | Open for the release instantiation. An empty cache supplies a state once the concrete world is defined. |
 | Typed challenge keys and cached completion | Established in upstream Lean for its abstract protocol and keyed oracle. The release instantiation remains open. |
-| Concrete byte-to-key correspondence and shared history | The first alpha key has an exact decoder and a shared digest cache. Simulating a typed quintic while preserving raw observations, refills and remaining words is open. |
+| Concrete byte-to-key correspondence and shared history | The first alpha key has an exact decoder and a shared digest cache. For a fresh prefix, conditional sampling preserves the reply and all retained answers under later extensions. The adaptive simulation remains open. |
 | `h` (round-by-round knowledge soundness with the source verifier and output relation) | Open. The local field, agreement and fixed-prefix lemmas lack the full RBR extractor required here. |
 | `decode` and `hrel` (valid compiled output witnesses decode to valid source witnesses at acceptance) | Open. The production acceptance and serialized proof path have not been refined to the theorem's witness and relation. |
 | `hcounts` (every keyed query is counted) | Established as an abstract requirement. Open for the release reduction, which must account for raw-prefix queries, refills and grinding under one adversary budget. |
@@ -151,6 +151,32 @@ infeasible. The result concerns a single fresh prefix and the 32-byte
 inputs, with the cache fixed before sampling. It cannot resample a table
 already observed during an adaptive sequence. A shared simulation for
 multiple prefixes, and the cost of later transcript rounds, remain open.
+
+## Keeping the queries that determined a reply
+
+[RefillTrace](../arklib/SealStark/RefillTrace.lean) records the first digest
+under its own prefix. It adds entries to the prior 32-byte cache only for
+refill queries that the bounded sampler actually made. A hit preserves the
+old value. A repeated key takes one entry. With fuel `f = 3 + extra`, at
+most `f − 1` new refill keys are needed because the first request uses the
+604-byte or 672-byte prefix.
+
+`replay` proves that agreement on the recorded queries preserves both the
+reply and the set of queries. `consistent` applies this to every supported
+result of conditional sampling. Keep the first digest and extend the
+retained cache in any way that preserves existing entries. Replaying the
+sampler with arbitrary answers at unused indices returns the prescribed
+quintic, last digest and unread word count. `direct` gives the same
+one-prefix distance bound for observers of this smaller view.
+
+`forces_refill` checks a concrete sequence. The first digest supplies eight
+copies of `0x7fffffff`. With one unit of fuel the sampler exhausts. With at
+least two units it consumes five zeros from the next digest, leaves three
+words, and records exactly one refill key.
+
+The result bounds the number of keys whose answers must be retained.
+Conditional sampling still uses a full finite table. A comparison between
+the evolving lazy oracle and these per-prefix experiments remains open.
 
 ## First missing bridge
 
