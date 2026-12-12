@@ -10,6 +10,7 @@ import SealPool.Goals
 import SealPool.Frame
 import SealPool.IdleBacking
 import SealPool.AaveRate
+import SealPool.QuoteArithmetic
 import SealPool.DirectExit
 import SealPool.Proved
 import SealPool.BatchPayout

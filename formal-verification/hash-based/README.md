@@ -8,7 +8,8 @@ assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
 to print the axiom dependencies of the eleven proofs, the exit and claim
-results, the Aave pricing and batch payment lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
+results, the pricing and batch payment lemmas, five concrete examples and the frontier
+proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -142,8 +143,25 @@ one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
 preserve or increase the backing per share. The immediate redemption quote for
 just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
-Bounds on EVM intermediate values and exact reserve transfers remain separate
-implementation obligations.
+The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
+unsigned 256-bit additions, multiplication and division. For any reachable state,
+assuming extraction for accepted proofs, the supply of each position plus the
+virtual shares is below 2^160. This follows from the tree capacity and the range
+of each recorded note. The result leaves room for both price calculations under
+the following sufficient conditions, in the token's smallest units.
+
+* For deposits of at most 2^96, the multiplication fits. The aToken balance plus
+  one must fit in 256 bits. The separate checks on the number of shares minted
+  still apply.
+* For redemptions of fewer than 2^128 shares, an aToken balance below 2^128
+  suffices. This is an assumption on the external balance at the time of pricing.
+
+These bounds do not change what the contract accepts. For a specific quote with
+both adjusted balances positive and in range, `QuoteArithmetic.exact_iff` gives
+the exact input limit. Divide the largest unsigned 256-bit integer by the
+adjusted multiplier, rounding down. The proof covers the expression in the
+source. The actual balance reads, reserve transfers and compiled implementation
+still need independent checks.
 
 ### Batch payments
 
@@ -181,7 +199,9 @@ ERC-20 and ETH. All eight occupied slots settle, one without public output.
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
+| 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
 | 5 Aave exit | `directAaveWithdrawal` | **proved** for a positive quote and a successful reserve withdrawal |
