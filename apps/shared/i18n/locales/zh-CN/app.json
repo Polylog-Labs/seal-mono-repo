@@ -3206,7 +3206,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "部分账户或转账数据不可用。请重新同步以检查更新。",
   "Some rates are unavailable": "部分利率不可用",
   "Someone already claimed this link.": "已有人领取此链接。",
-  "Someone paid you privately. Only you and they know it was you.": "有人私密地向你付款。只有你和对方知道是你。",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "你收到了一笔私密转账。只有你和付款人能看到收款金额。",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "出了点问题。请刷新账户并检查交易状态后重试。",
   "Sounds off": "提示音已关",
   "Sounds on": "提示音已开",

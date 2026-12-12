@@ -3206,7 +3206,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "일부 계정 또는 전송 데이터를 확인할 수 없어요. 다시 동기화해 업데이트를 확인하세요.",
   "Some rates are unavailable": "일부 이율을 확인할 수 없음",
   "Someone already claimed this link.": "누군가 이미 이 링크를 수령했어요.",
-  "Someone paid you privately. Only you and they know it was you.": "누군가 프라이빗하게 결제했어요. 받은 사람이 나라는 사실은 나와 상대방만 알아요.",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "비공개로 송금을 받았어요. 받은 금액은 나와 보낸 사람만 볼 수 있어요.",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "문제가 발생했어요. 다시 시도하기 전에 계정을 새로고침하고 트랜잭션 상태를 확인하세요.",
   "Sounds off": "소리 꺼짐",
   "Sounds on": "소리 켜짐",

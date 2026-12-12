@@ -3336,7 +3336,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "Algunos datos de la cuenta o de transferencias no están disponibles. Sincroniza de nuevo para buscar actualizaciones.",
   "Some rates are unavailable": "Algunas tasas no están disponibles",
   "Someone already claimed this link.": "Alguien ya reclamó este enlace.",
-  "Someone paid you privately. Only you and they know it was you.": "Alguien te pagó en privado. Solo tú y esa persona saben que eras tú.",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "Alguien te pagó en privado. Solo tú y quien te envió el pago pueden ver cuánto recibiste.",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "Algo salió mal. Actualiza tu cuenta y comprueba el estado de la transacción antes de intentar de nuevo.",
   "Sounds off": "Sonidos desactivados",
   "Sounds on": "Sonidos activados",

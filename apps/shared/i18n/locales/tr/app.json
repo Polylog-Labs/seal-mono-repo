@@ -3271,7 +3271,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "Bazı hesap veya transfer verileri kullanılamıyor. Güncellemeleri kontrol etmek için tekrar senkronize edin.",
   "Some rates are unavailable": "Bazı oranlar kullanılamıyor",
   "Someone already claimed this link.": "Bu bağlantı zaten biri tarafından talep edildi.",
-  "Someone paid you privately. Only you and they know it was you.": "Biri size gizlice ödeme yaptı. Alıcının siz olduğunu yalnızca siz ve o biliyorsunuz.",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "Gizli bir ödeme aldınız. Aldığınız tutarı yalnızca siz ve gönderen görebilirsiniz.",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "Bir sorun oluştu. Tekrar denemeden önce hesabınızı yenileyin ve işlem durumunu kontrol edin.",
   "Sounds off": "Sesler kapalı",
   "Sounds on": "Sesler açık",

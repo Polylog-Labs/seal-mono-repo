@@ -3402,7 +3402,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "Некоторые данные аккаунта или переводов недоступны. Синхронизируйте снова, чтобы проверить обновления.",
   "Some rates are unavailable": "Некоторые ставки недоступны",
   "Someone already claimed this link.": "По этой ссылке уже кто-то забрал средства.",
-  "Someone paid you privately. Only you and they know it was you.": "Кто-то заплатил вам приватно. Что это были вы, знаете только вы и этот человек.",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "Вам пришёл приватный перевод. Только вы и отправитель видите, сколько вы получили.",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "Что-то пошло не так. Обновите аккаунт и проверьте статус транзакции, прежде чем пробовать снова.",
   "Sounds off": "Звук выключен",
   "Sounds on": "Звук включён",

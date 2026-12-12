@@ -3206,7 +3206,7 @@
   "Some account or transfer data is unavailable. Sync again to check for updates.": "アカウントまたは送金のデータの一部を取得できません。もう一度同期して更新を確認してください。",
   "Some rates are unavailable": "一部の金利を取得できません",
   "Someone already claimed this link.": "このリンクはすでに誰かが受け取りました。",
-  "Someone paid you privately. Only you and they know it was you.": "誰かがあなたにプライベートに支払いました。それがあなただと知っているのは、あなたと相手だけです。",
+  "Someone paid you privately. Only you and the sender can see how much you received.": "プライベートな支払いを受け取りました。受取額を確認できるのは、あなたと送金者だけです。",
   "Something went wrong. Refresh your account and check transaction status before trying again.": "問題が発生しました。もう一度試す前に、アカウントを更新し、トランザクションの状況を確認してください。",
   "Sounds off": "音オフ",
   "Sounds on": "音オン",
