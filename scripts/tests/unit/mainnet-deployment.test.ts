@@ -22,6 +22,7 @@ import {
 import {
   ethereumForkManifest,
   forkSource,
+  verifyServedFork,
 } from "../../release/ethereum-fork.ts";
 import {
   catalogDeployments,
@@ -284,7 +285,7 @@ test("a local chain-ID-1 catalog requires the original fork and cannot select a 
   assert.throws(() => forkSource(() => " M scripts/file.ts"), /clean checkout/);
 });
 
-test("fork evidence binds deployed code, checksummed site, prover, records and named builds to one checkout", async () => {
+async function forkInventory() {
   const { run, fork, source, provider } = await localDeployment();
   const deployed = await verifyMainnetDeployment(run, () => provider, true);
   const site = join(run, "dist");
@@ -302,6 +303,115 @@ test("fork evidence binds deployed code, checksummed site, prover, records and n
   await writeFile(binary, "test binary");
   const input = "seal:x86_64-unknown-linux-gnu=" + binary;
   const report = await ethereumForkManifest(site, source, deployed, [input]);
+  return { run, fork, source, deployed, site, config, binary, input, report };
+}
+
+test("a fork wallet must serve every recorded file even after the head advances", async () => {
+  const { site, report, binary, source, deployed, input } =
+    await forkInventory();
+  const origin = "http://127.0.0.1:4180";
+  const file = JSON.stringify(report, null, 2) + "\n";
+  const advanced = {
+    ...deployed,
+    verifiedAt: { number: height + 4, hash: "0x" + "92".repeat(32) },
+  };
+  const current = await ethereumForkManifest(site, source, advanced, [input]);
+  const entry = current.site.files["index.html"];
+  const served = new Set<string>();
+  const request: typeof fetch = async (url, options) => {
+    assert.ok(url instanceof URL);
+    assert.equal(url.origin, origin);
+    assert.equal(options?.redirect, "error");
+    const path = decodeURIComponent(url.pathname.slice(1));
+    served.add(path);
+    return new Response(new Uint8Array(await readFile(join(site, path))));
+  };
+  const block = async (number: number) => {
+    assert.equal(number, height);
+    return { number, hash: blockHash };
+  };
+  const verify = (
+    observed = current,
+    body = entry,
+    rpc = block,
+    wallet = origin,
+  ) => verifyServedFork(file, observed, wallet, body, rpc, request);
+
+  assert.deepEqual(await verify(), {
+    forkManifestSha256: sha256Hex(file),
+    verifiedSiteFiles: report.site.count,
+  });
+  assert.deepEqual([...served].sort(), Object.keys(report.site.files).sort());
+  served.clear();
+  await assert.rejects(
+    verify(current, entry, block, "https://wallet.example"),
+    /loopback/,
+  );
+  await assert.rejects(
+    verify(current, entry, async (number) => ({
+      number,
+      hash: advanced.verifiedAt.hash,
+    })),
+    /verification block changed/,
+  );
+  const changed = (number: number) =>
+    JSON.stringify({
+      ...report,
+      deployment: { ...deployed, verifiedAt: { number, hash: blockHash } },
+    });
+  const invalidBlock = async (): Promise<never> => {
+    throw new Error("Cannot query an out-of-range block");
+  };
+  for (const n of [
+    deployed.checkpoint.number - 1,
+    advanced.verifiedAt.number + 1,
+  ])
+    await assert.rejects(
+      verifyServedFork(
+        changed(n),
+        current,
+        origin,
+        entry,
+        invalidBlock,
+        request,
+      ),
+      /outside this run/,
+    );
+  await assert.rejects(
+    verifyServedFork(
+      changed(advanced.verifiedAt.number),
+      current,
+      origin,
+      entry,
+      async (number) => ({ number, hash: blockHash }),
+      request,
+    ),
+    /verification block changed/,
+  );
+  await assert.rejects(
+    verify(current, sha256Hex("stale shell")),
+    /entry page differs/,
+  );
+  await writeFile(binary, "other binary");
+  await assert.rejects(
+    verify(await ethereumForkManifest(site, source, advanced, [input])),
+    /Fork manifest differs/,
+  );
+  assert.equal(served.size, 0);
+  // HTTP 200 and the same entry page cannot hide a stale prover worker.
+  await writeFile(
+    join(site, "prover", starkProverVersion(), "stark-prover.js"),
+    "// stale worker",
+  );
+  await assert.rejects(
+    verify(),
+    /Served wallet file differs.*stark-prover\.js/,
+  );
+});
+
+test("fork evidence binds deployed code, checksummed site, prover, records and named builds to one checkout", async () => {
+  const { run, fork, source, deployed, site, config, binary, input, report } =
+    await forkInventory();
   assert.equal(report.format, "seal-ethereum-fork-evidence");
   assert.equal(report.commit, source.commit);
   assert.equal(report.sourceTree, source.sourceTree);

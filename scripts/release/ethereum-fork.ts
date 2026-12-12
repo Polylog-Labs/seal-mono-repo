@@ -1,5 +1,7 @@
 /** Unsigned rehearsal evidence. No release envelope, signing digest or publishing path. */
 import assert from "node:assert/strict";
+import { isLoopback } from "../lib/deploy-chain.ts";
+import { sha256Hex } from "../lib/deploy-plan.ts";
 import type { verifyMainnetDeployment } from "../build/mainnet-deployment.ts";
 import { ethereumPlanSha256 } from "../lib/ethereum-creations.ts";
 import {
@@ -78,5 +80,84 @@ export async function ethereumForkManifest(
     missingBinaries: ["seal", "seal-intent-service", "seal-stark"].filter(
       (name) => !binaries.some((binary) => binary.name === name),
     ),
+  };
+}
+
+/**
+ * Bind the loopback wallet to a freshly reconstructed fork manifest. The
+ * chain may advance between building the wallet and exercising a holder exit.
+ * The original verification block must still belong to the same fork.
+ */
+export async function verifyServedFork(
+  file: string,
+  current: Awaited<ReturnType<typeof ethereumForkManifest>>,
+  wallet: string,
+  entrySha256: string,
+  blockAt: (
+    number: number,
+  ) => Promise<{ number: number; hash: string | null } | null>,
+  request: typeof fetch = fetch,
+) {
+  const url = new URL(wallet);
+  assert.ok(
+    isLoopback(wallet) &&
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password,
+    "Use a loopback wallet",
+  );
+  const saved = JSON.parse(file);
+  const at = saved.deployment?.verifiedAt;
+  assert.ok(
+    Number.isSafeInteger(at?.number) &&
+      at.number >= current.deployment.checkpoint.number &&
+      at.number <= current.deployment.verifiedAt.number,
+    "Fork verification block is outside this run",
+  );
+  const block = await blockAt(at.number);
+  assert.ok(
+    block?.hash &&
+      block.number === at.number &&
+      block.hash === at.hash &&
+      (at.number !== current.deployment.verifiedAt.number ||
+        block.hash === current.deployment.verifiedAt.hash),
+    "Fork verification block changed",
+  );
+  assert.deepEqual(
+    saved,
+    {
+      ...current,
+      deployment: {
+        ...current.deployment,
+        verifiedAt: { number: block.number, hash: block.hash },
+      },
+    },
+    "Fork manifest differs from this checkout, deployment, site or binary set",
+  );
+  assert.equal(
+    entrySha256,
+    current.site.files["index.html"],
+    "Wallet entry page differs from the build",
+  );
+
+  // Fetch only the inventory derived from the local build, never paths from
+  // the supplied JSON. A missing script may return the SPA shell with HTTP 200.
+  for (const [path, digest] of Object.entries(current.site.files)) {
+    const asset = new URL(url.origin);
+    asset.pathname = "/" + path.split("/").map(encodeURIComponent).join("/");
+    const response = await request(asset, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.ok(response.ok, "Missing served wallet file " + path);
+    assert.equal(
+      sha256Hex(new Uint8Array(await response.arrayBuffer())),
+      digest,
+      "Served wallet file differs from the build " + path,
+    );
+  }
+  return {
+    forkManifestSha256: sha256Hex(file),
+    verifiedSiteFiles: current.site.count,
   };
 }
