@@ -1800,7 +1800,7 @@ mod tests {
         for (_, secret) in &instance.keys.env {
             assert!(!lines.contains(&**secret));
         }
-        let notes = journal.unwrap().data.fee_notes;
+        let notes = &journal.unwrap().data.fee_notes;
         for payload in notes.values() {
             assert!(!lines.contains(payload));
         }

@@ -45,7 +45,7 @@ impl Engine {
     /// True while the saved RFQ holds the nonce. Both the block watcher and the
     /// recovery tick may call this, but only a new block starts another attempt.
     pub(super) async fn recover_rfq(&mut self) -> Result<bool> {
-        let Some(bundle) = &mut self.journal.data.rfq_bundle else {
+        let Some(bundle) = &self.journal.data.rfq_bundle else {
             return Ok(false);
         };
         let config = &self.worker.config;
@@ -98,11 +98,11 @@ impl Engine {
         {
             return Ok(true);
         }
-        bundle.attempted_block = Some(head.number);
+        let raw = self.journal.mark_rfq_attempt(head.number)?;
         let request = json!({"from":config.executor,"to":tx.to(),"data":tx.input(),"gas":format!("{:#x}", tx.gas_limit())});
         rpc.request("eth_call", json!([request, head.at()])).await?;
         rpc.canonical(&head).await?;
-        let accepted = submitter::send_until(config, rpc, &bundle.raw, Some(end))
+        let accepted = submitter::send_until(config, rpc, raw, Some(end))
             .await
             .is_ok();
         log(
