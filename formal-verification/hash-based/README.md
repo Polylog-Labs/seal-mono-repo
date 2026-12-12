@@ -8,7 +8,7 @@ assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
 to print the axiom dependencies of the eleven proofs, the exit and claim
-results, the Aave pricing lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
+results, the Aave pricing and batch payment lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -109,8 +109,8 @@ The model assumes the following about the world outside the pool:
     KoalaBear-to-integer lift are not modelled (FV-2, #41).
 * The verifiers are not modelled. A proof-carrying step is allowed for any statement, and the
   witness is a ghost argument.
-* A batch pays each slot's fee separately. The contract sums a run of slots with the same
-  relayer and token into one payment, which has the same total.
+* A batch pays each settled slot's fee separately in the model. The contract groups
+  fees by token and relayer. See [batch payments](#batch-payments) for the comparison.
 * Gas and the root proof of a batch are not modelled.
 
 ### Conditions for a direct exit
@@ -144,6 +144,29 @@ just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
 Bounds on EVM intermediate values and exact reserve transfers remain separate
 implementation obligations.
+
+### Batch payments
+
+[`BatchPayout.settlement`](SealPool/BatchPayout.lean) starts from a successful
+`settleVerified` step. It reconstructs the rows in order, skipping against the
+state left by earlier rows and quoting Aave redemptions before each burn. Every
+fee fits the assets redeemed. Every positive fee names a nonzero relayer.
+
+The grouped schedule pays the recipient first. It accumulates positive fees
+until the token or relayer changes, then flushes the previous fee. It pays the
+last run at the end. For each token and payee, this schedule owes exactly the
+increase in the model's payment log, including deferred ETH. The proof uses
+natural numbers. It does not establish equivalence of callback behavior, gas,
+integer overflow, availability or compiled code.
+
+Run `just test-batch-payouts` from the repository root after `just install`.
+The [Forge test](../../seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol)
+verifies the real 16-slot fixture with eight occupied slots. It makes ETH
+recipients reject transfers so every payment produces a deferred credit or a
+token transfer event. The [Lean replay](evidence/CheckBatchPayout.lean) reads
+the public values and side data from that fixture and compares all twelve
+events in order by token, payee and amount. This example uses an idle mock
+ERC-20 and ETH. All eight occupied slots settle, one without public output.
 
 ## Goals (over reachable states)
 

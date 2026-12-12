@@ -19,6 +19,8 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.AaveRate.redeem
 #print axioms SealPool.AaveRate.roundTrip
 #print axioms SealPool.payoutsBound
+#print axioms SealPool.BatchPayout.grouped_total
+#print axioms SealPool.BatchPayout.settlement
 #print axioms SealPool.exitUnspent
 #print axioms SealPool.exitLive
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import { Test, console, stdStorage, StdStorage } from "forge-std/Test.sol";
+import { Test, Vm, console, stdStorage, StdStorage } from "forge-std/Test.sol";
 import { SealPool, IWETH } from "../../src/contracts/seal/pool/SealPool.sol";
 import { IAaveV3 } from "../../src/contracts/seal/pool/IAaveV3.sol";
 import { IConsolidateVerifier } from "../../src/contracts/seal/verifiers/IConsolidateVerifier.sol";
@@ -349,6 +349,45 @@ contract SealPoolBatchTest is Test {
         friPacket[friPacket.length - 1] ^= 0x01;
         vm.expectRevert();
         send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (true, friPacket)));
+    }
+
+    /// Force ETH credits so every nonzero payment is visible as a pool or token event.
+    /// `just test-batch-payouts` compares this trace to the Lean scheduler.
+    function test_grouped_batch_payouts() public {
+        fund(true);
+        bytes memory reject = address(new RejectingPayee()).code;
+        for (uint256 i; i < REAL; ++i) {
+            if (slots[i].recipient != address(0)) vm.etch(slots[i].recipient, reject);
+            if (slots[i].relayer != address(0)) vm.etch(slots[i].relayer, reject);
+        }
+        certify();
+        vm.recordLogs();
+        settle();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 payments;
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory entry = logs[i];
+            if (entry.emitter == address(pool) && entry.topics[0] == SealPool.PayoutDeferred.selector) {
+                console.log("batch-payment", 0, uint256(entry.topics[1]), abi.decode(entry.data, (uint256)));
+            } else if (entry.emitter == address(token) && entry.topics[0] == MockERC20.Transfer.selector) {
+                assertEq(address(uint160(uint256(entry.topics[1]))), address(pool));
+                console.log(
+                    "batch-payment", uint256(uint160(address(token))), uint256(entry.topics[2]), abi.decode(entry.data, (uint256))
+                );
+            } else {
+                continue;
+            }
+            ++payments;
+        }
+        assertEq(payments, 12, "six recipient payments and six fee runs");
+        address x = slots[0].relayer;
+        assertEq(pool.pending(x), 0.003 ether, "the first two and the fee-only ETH rows");
+        assertEq(token.balanceOf(x), 1e6, "independent token fee");
+        vm.etch(x, "");
+        vm.prank(x);
+        pool.claim();
+        assertEq(pool.pending(x), 0);
+        assertEq(x.balance, 0.003 ether);
     }
 
     function test_rejecting_payee_is_deferred() public {

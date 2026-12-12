@@ -107,6 +107,18 @@ test-contracts-unit *args: setup-contracts
 test-contracts-invariants *args: setup-contracts
     FOUNDRY_PROFILE=security forge test --root seal-pool/packages/contracts --match-path 'test/seal/*Invariant.t.sol' "$@"
 
+# Compare the real batch fixture's ETH credits and token transfers with the Lean payout schedule.
+[group('contracts')]
+test-batch-payouts: setup-contracts formally-verify
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trace=$(mktemp)
+    trap 'rm -f "$trace"' EXIT
+    contracts="$PWD/seal-pool/packages/contracts"
+    forge test --root "$contracts" --match-contract SealPoolBatchTest --match-test test_grouped_batch_payouts --color never -vv | tee "$trace"
+    cd formal-verification/hash-based
+    lake env lean --run evidence/CheckBatchPayout.lean "$contracts/test/fixtures/seal/batch/batch.json" "$trace"
+
 # Show unfiltered compiler diagnostics against config/solc-warning-exceptions.json.
 [group('contracts')]
 test-contracts-warnings *args: setup-contracts

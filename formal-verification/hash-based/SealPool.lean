@@ -12,6 +12,7 @@ import SealPool.IdleBacking
 import SealPool.AaveRate
 import SealPool.DirectExit
 import SealPool.Proved
+import SealPool.BatchPayout
 import SealPool.LiveNullifiers
 import SealPool.Example
 import SealPool.ExitExample
