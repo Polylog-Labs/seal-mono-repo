@@ -1,5 +1,5 @@
 import SealStark.NonceSearch
-import SealStark.DigestRoute
+import SealStark.SamplerReply
 
 namespace SealStark.FirstAlphaBridge
 
@@ -75,6 +75,46 @@ theorem recognizes (seed : TraceAlpha.Seed) (bs : List UInt8) (k : AlphaKey) :
 private def isPublic : RealAPI.Domain → Bool
   | .inl _ => false
   | .inr _ => true
+
+/-- Run the withdrawal probe against the executable two-profile
+interface. Raw bytes and alpha requests use the same digest oracle.
+The response includes the final digest and exactly the unused words. -/
+noncomputable def directLens : PFunctor.Lens RealAPI.toPFunctor DigestRoute.API.toPFunctor where
+  toFunA
+    | .inl i => .inl i
+    | .inr (.inl bs) => .inr (.inl (LeafOracle.wire bs))
+    | .inr (.inr k) => .inr (.inr (.inl (alphaKeyEquiv.symm k)))
+  toFunB
+    | .inl _ => id
+    | .inr (.inl _) => AlphaPrefix.digestEquiv
+    | .inr (.inr _) => SamplerReply.report
+
+theorem raw_and_alpha (seeds : DigestRoute.Seeds) (k : AlphaKey) :
+    DigestRoute.slot seeds (LeafOracle.wire (prefixBytes (seeds false) k)) =
+      .inl (.inl (alphaKeyEquiv.symm k)) := by
+  have round : LeafOracle.wire (prefixBytes (seeds false) k) =
+      AlphaPrefix.encode (seeds false) (alphaKeyEquiv.symm k) := by
+    simp [LeafOracle.wire, prefixBytes, Function.comp_def]
+  rw [round, DigestRoute.transact]
+
+theorem concrete_cost (seeds : DigestRoute.Seeds) (fuel Q : ℕ) (client : OracleComp RealAPI Bool)
+    (h : IsQueryBoundP client (fun q => isPublic q = true) Q) :
+    let routed := DigestRoute.requests seeds fuel (client.mapLens directLens)
+    IsQueryBoundP routed DigestRoute.charged Q ∧
+    IsQueryBoundP routed DigestRoute.digest (Q * max 1 fuel) := by
+  have cost : IsQueryBoundP (client.mapLens directLens) DigestRoute.publicCall Q := by
+    apply IsQueryBoundP.mapLens
+    refine IsQueryBoundP.of_imp ?_ h
+    rintro (i | bs | k) <;> simp [isPublic,directLens,DigestRoute.publicCall]
+  exact ⟨DigestRoute.typed_bound _ _ _ _ cost,DigestRoute.digest_bound _ _ _ _ cost⟩
+
+#print axioms SealStark.SamplerReply.report_exact
+#print axioms SealStark.SamplerReply.parsed_run
+#print axioms SealStark.SamplerReply.stream_three
+#print axioms SealStark.SamplerReply.read_certified
+#print axioms SealStark.SamplerReply.direct_bound
+#print axioms raw_and_alpha
+#print axioms concrete_cost
 
 private def isAlpha : IdealAPI.Domain → Bool
   | .inr (.inr _) => true
