@@ -1,3 +1,4 @@
+import { PHONE_QUERY } from "../../../shared/use-phone-layout";
 import {
   startTransition,
   useOptimistic,
@@ -440,7 +441,6 @@ const OPENING: Record<Page, string> = {
   status: en("Opening status…"),
   relayers: en("Opening relayers…"),
 };
-const MOBILE = "(max-width: 760px)";
 const DOCS = "https://docs.sealpool.app/";
 /**
  * Pages always in the top bar's "More ⌄" on wide screens (and in the bottom
@@ -476,7 +476,7 @@ function useNavFit(
     const header = bar.current;
     const copy = measure.current;
     if (!header || !copy) return;
-    const media = window.matchMedia(MOBILE);
+    const media = window.matchMedia(PHONE_QUERY);
     const update = () => {
       const actions = header.querySelector<HTMLElement>(".topbar-actions");
       const brand = header.querySelector<HTMLElement>(".brand");

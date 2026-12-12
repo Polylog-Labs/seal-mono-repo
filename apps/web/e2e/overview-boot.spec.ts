@@ -37,6 +37,7 @@ interface Frame {
   progress: boolean;
   cover: boolean;
   balance: string | null;
+  layout: Record<string, { width: number; height: number; top: number } | null>;
   badge: boolean;
   privacy: string | null;
   orders: string | null;
@@ -58,6 +59,11 @@ async function watchFrames(page: Page) {
     const shown = (element: Element | null | undefined) =>
       !!element &&
       element.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
+    const bounds = (element: Element | null | undefined) => {
+      if (!element) return null;
+      const { width, height, top } = element.getBoundingClientRect();
+      return { width, height, top };
+    };
     let last = "";
     const sample = () => {
       const balance = document.querySelector(".overview-top .balance-card");
@@ -76,6 +82,17 @@ async function watchFrames(page: Page) {
               ? "loading"
               : "other"
           : null,
+        layout: shown(balance)
+          ? {
+              card: bounds(balance),
+              waves: bounds(balance?.querySelector(".balance-flow")),
+              amount: bounds(balance?.querySelector(".balance-figure")),
+              summary: bounds(balance?.querySelector(".balance-summary")),
+              actions: bounds(
+                document.querySelector(".overview-top .quick-actions"),
+              ),
+            }
+          : {},
         badge: shown(document.querySelector('[data-testid="balance-sync"]')),
         privacy: shown(privacy)
           ? shown(privacy!.querySelector(".welcome-syncing"))
@@ -263,11 +280,7 @@ test("with nothing saved to show, the Overview appears by the bound, each sectio
   page,
 }) => {
   const chain = await syncedAccount(page);
-  // Nothing saved to value the balance with: it needs the vault totals the chain holds back.
-  await page.evaluate(() => {
-    for (const key of Object.keys(localStorage))
-      if (key.startsWith("seal:account-rates:")) localStorage.removeItem(key);
-  });
+  await forgetRates(page);
   const frames = await watchFrames(page);
   chain.hold();
   await page.reload();
@@ -303,3 +316,42 @@ test("with nothing saved to show, the Overview appears by the bound, each sectio
   await expect(page.getByTestId("asset-USDC")).toContainText("$25.00");
   sectionsTogether((await frames()).frames);
 });
+
+async function forgetRates(page: Page) {
+  // Nothing saved to value the balance with: it needs the vault totals the chain holds back.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("seal:account-rates:")) localStorage.removeItem(key);
+  });
+}
+
+for (const width of [320, 390, 440])
+  test(`the phone balance, waves and actions stay in place through every sync frame at ${width}px`, async ({
+    page,
+  }) => {
+    const chain = await syncedAccount(page);
+    const read = await watchFrames(page);
+    await page.setViewportSize({ width, height: 844 });
+    await forgetRates(page);
+    const card = page.locator(".overview-top > .balance-card");
+    let layout: Frame["layout"] | undefined;
+    for (const initial of ["loading", "$25.00"]) {
+      chain.hold();
+      await page.reload();
+      await expect(card.getByTestId("balance-sync")).toBeVisible();
+      await expect
+        .poll(async () => (await read()).frames.at(-1)?.balance)
+        .toBe(initial);
+      await expect(card.locator(".balance-summary")).toBeVisible();
+      chain.release();
+      await expect(card.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+      await expect
+        .poll(async () => (await read()).frames.at(-1)?.badge)
+        .toBe(false);
+      const visible = (await read()).frames.filter((frame) => frame.balance);
+      layout ??= visible[0].layout;
+      expect(Object.values(layout)).not.toContain(null);
+      for (const frame of visible)
+        expect(frame.layout, `balance at ${frame.t} ms`).toEqual(layout);
+    }
+  });
