@@ -13,7 +13,7 @@ import type { BalanceSync } from "../overview-status";
 import { en, say, t } from "../../../shared/i18n/core";
 import "./balance-card.css";
 
-/** Under the balance while the account syncs: a pulsing dot and a word anyone can read. */
+/** A pulsing dot and a label while the account syncs. */
 function SyncBadge() {
   return (
     <span

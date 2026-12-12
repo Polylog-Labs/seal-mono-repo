@@ -301,6 +301,7 @@ async function sepoliaOracle(page: Page, price: () => bigint | undefined) {
 test("Pool keeps its last complete total across missing prices, a reload and a failed vault read", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 440, height: 956 });
   await page.clock.install();
   await installPool(page, positionMocks);
   // Keep the chain head current when the browser's clock advances past a price's lifetime.
@@ -351,16 +352,21 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
   await expect.poll(() => reads).toBeGreaterThan(0);
   await expect(page.locator(".pool-assets")).toContainText("$500.00");
   await expect(page.getByTestId("pool-balance-skeleton")).toBeVisible();
+  const card = page.locator(".pool-balance-card");
+  await page.evaluate(() => document.fonts.ready);
+  const loading = await card.boundingBox();
   price = 2000_00000000n;
   await page.clock.fastForward(6_000);
   await expect(total).toHaveText(/^\$2,500\.00/);
   await expect(status).toContainText("Live vault balances");
+  expect(await card.boundingBox()).toEqual(loading);
 
   // The price is too old, then the page reloads with the oracle still unavailable.
   price = undefined;
   await page.clock.fastForward(6 * 60_000);
   await expect(status).toContainText("Saved balance");
   await expect(total).toHaveText(/^\$2,500\.00/);
+  expect(await card.boundingBox()).toEqual(loading);
   await page.reload();
   await openPage(page, "Pool");
   await expect(status).toContainText("Saved balance");

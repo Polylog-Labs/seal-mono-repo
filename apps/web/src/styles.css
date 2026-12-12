@@ -557,7 +557,7 @@ main {
   color: #a5c0df;
   min-height: 16px;
 }
-/* Clear of the balance, and of the Syncing badge under it. */
+/* Clear of the balance. */
 .balance-card .earning-status {
   margin-top: 14px;
 }
@@ -567,14 +567,12 @@ main {
   letter-spacing: 0.2px;
   margin-left: auto;
 }
-/* An open account's balance, and beside it while the account syncs a badge with a pulsing dot.
-   The card is dark in both themes. */
+/* Anchor the sync badge to the figure without giving it a row of its own. */
 .balance-figure {
-  /* The Syncing badge sits under the balance, never beside it. */
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  row-gap: 10px;
   min-width: 0;
 }
 /* The loading bar sizes itself here: its usual width is a share of the whole row. */
@@ -585,7 +583,9 @@ main {
   width: min(255px, 58vw);
 }
 .balance-sync {
-  position: relative;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% - 6px);
   z-index: 1;
   display: inline-flex;
   align-items: center;

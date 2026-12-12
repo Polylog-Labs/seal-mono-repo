@@ -7530,8 +7530,7 @@ export function PositionApp({
         "# supported assets",
         "# supported assets",
       )}
-      // While it syncs, or its valuation refreshes, the badge under the balance says so; this
-      // line names what is shown.
+      // The badge shows sync and valuation refreshes. The status line names the figure.
       sync={
         valuationRefreshing && accountSyncedAt
           ? "syncing"
