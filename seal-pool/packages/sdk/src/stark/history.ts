@@ -386,6 +386,16 @@ export class PoolHistory {
     const from = kept ? kept.through + 1 : deploymentBlock;
     const fresh = await this.download(from, head.number);
     const logs = [...(kept?.logs ?? []), ...fresh];
+    // Validate the combined leaf sequence before advancing the checkpoint.
+    // Older wallets could save a page with a gap. In that case the next
+    // sync needs to start from deployment to fetch the missing log.
+    let view: PoolView;
+    try {
+      view = new PoolView(head, logs);
+    } catch (error) {
+      if (kept) await this.store.clear();
+      throw error;
+    }
     const keepThrough = head.number - KEPT_DEPTH;
     if (keepThrough >= from) {
       const block = await provider.getBlock(keepThrough);
@@ -399,7 +409,7 @@ export class PoolHistory {
           logs: logs.filter((l) => l.block <= keepThrough),
         });
     }
-    return new PoolView(head, logs);
+    return view;
   }
 
   private async download(from: number, to: number): Promise<PoolEvent[]> {

@@ -136,6 +136,23 @@ diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/builder.rs vendor/p
                  for (offset, l) in (lo..=hi).enumerate() {
                      let layer = &self.layers[l];
                      let first = j * sizes[offset];
+diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/hiding_mmcs.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/hiding_mmcs.rs
+--- upstream/p3-merkle-tree-0.9.0-rc.2/src/hiding_mmcs.rs	2006-07-24 04:21:28
++++ vendor/p3-merkle-tree-0.9.0-rc.2/src/hiding_mmcs.rs	2026-12-13 00:05:14
+@@ -73,6 +73,13 @@
+         }
+     }
+
++    /// Recompute lower digests from the same salted leaves when opening (vendor/PATCHES.md §5).
++    #[must_use]
++    pub fn with_pruned_layers(mut self, layers: usize) -> Self {
++        self.inner = self.inner.with_pruned_layers(layers);
++        self
++    }
++
+     pub const fn cap_height(&self) -> usize {
+         self.inner.cap_height()
+     }
 diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs
 --- upstream/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs	2006-07-24 05:21:28
 +++ vendor/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs	2026-12-11 10:48:39

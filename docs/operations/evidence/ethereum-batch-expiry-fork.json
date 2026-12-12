@@ -1,7 +1,7 @@
 {
   "environment": "Ethereum fork",
   "chainId": 31337,
-  "sourceDigest": "218d49aa17bc013832218fd832703dce2c811e990fc4d984897a7ebbb93e8bcc",
+  "sourceDigest": "a8e85ccfc912384e9493c4b2bdf8ae0aef55192a830150b143a9fd6902330588",
   "fork": {
     "chainId": 1,
     "blockNumber": 26610500,
@@ -9,69 +9,69 @@
   },
   "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
   "batchSettlement": "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B",
-  "signer": "0x6a359AaE4b0E365B978A08665F731DC91CC38d64",
-  "executor": "0x077Deb333D0c482a421a349daeE7F545d2004345",
+  "signer": "0xF691d7Fc364deAd180aB25c86d70825188D9993D",
+  "executor": "0x1a8F10de9bE6A6a80A0D848d13E4c9e26251aa60",
   "batches": [
     {
       "tier": 4,
       "expiryCheck": {
-        "calldataHash": "0x93f1df2400ba4ecdc650181388e00bb1251875e741ce9546c893ec3de089b48d",
-        "certifiedBlockHash": "0x3e9aad9a4043108f856ec89460cc88ce9904a48fd45745fa3ac5d4f75d0caf18",
+        "calldataHash": "0x204f1c4c2182307daaefb858191e8324b8fd6d9699a666d4a0d941bcc13b2d86",
+        "certifiedBlockHash": "0xe15416956a310601463d4297fc632d0669d69c606dafc57ff04cfb5ed22e2c4a",
         "certification": [
           {
-            "hash": "0x28755908a58a6a94d32eb79de72a755fc43164fe2948a83e9213be29f12599eb",
-            "block": 26610542,
-            "blockHash": "0x633fa7daec4c2f5ee71e08a66d5e3db079b7619ac7f68b5dd57af5fa30358a52",
-            "gas": 2499760,
-            "calldataHash": "0xeca9cc895a1c6910f2f0581bc1eb32dd87f676f82c2b06a99214346a534f5310"
+            "hash": "0x5ead2bce6e828d692a47237874e659396e47d872ee80eb43997db08f3189c6f1",
+            "block": 26610545,
+            "blockHash": "0x4c577dc08c0c471270896226732d28bd1f48fe9799f021561b95fcd523a1ca43",
+            "gas": 2457870,
+            "calldataHash": "0xd90232cdf9c16a06da706dacd77e29fff44d944ddf4b51d6ba68111ca4797dbc"
           },
           {
-            "hash": "0xe1f3b8614242577db8ef1311edfe38394438106170585d73a6b8003ce49a07d4",
-            "block": 26610543,
-            "blockHash": "0x5ca14ce7373091e3990436e5393a0dffbc9e8b38c2b38e48bcd94ab1a42f9119",
-            "gas": 2337440,
-            "calldataHash": "0x1c5bb0f4dc92700e1bad68d68f30c359e72cbedf8d85b6696ae9354befd632e7"
+            "hash": "0xc365e2e3da3f692e45c1e3ea993350323141b78044e91d3b09e4f454cde7a832",
+            "block": 26610546,
+            "blockHash": "0x785e58bca16d361df6e6067427576e152e577bfe4e28d79dce2563314274b0b1",
+            "gas": 2262100,
+            "calldataHash": "0xae9ff75e6aaaf2f7dad364f381163e6da35f2b42484e89536f28bf5f2f8d6590"
           },
           {
-            "hash": "0xe28f1034ab4b89cec059ef26d6abf5fe6a16782bf941d19e8ea2784eadfad78c",
-            "block": 26610544,
-            "blockHash": "0x3e9aad9a4043108f856ec89460cc88ce9904a48fd45745fa3ac5d4f75d0caf18",
-            "gas": 10376263,
-            "calldataHash": "0x8de184498baa1c38d5e72f3f0bfd700603def077d7633a05046c07326eafb71f"
+            "hash": "0xcbef1c8ecc5e0c966bcfebbdbdd4c8c10b1591488fa9e463230afd474f699fd1",
+            "block": 26610547,
+            "blockHash": "0xe15416956a310601463d4297fc632d0669d69c606dafc57ff04cfb5ed22e2c4a",
+            "gas": 10379230,
+            "calldataHash": "0x9d0a43415186832d2d2b48272b83c70468d521b8975899610b1a0ab3dba97fdd"
           }
         ],
         "slots": [
           {
-            "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+            "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
             "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-            "expiry": 1797052220
+            "expiry": 1797126207
           },
           {
-            "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+            "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
             "token": "0x0000000000000000000000000000000000000000",
-            "expiry": 1797041372
+            "expiry": 1797115376
           },
           {
-            "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+            "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
             "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-            "expiry": 1797052267
+            "expiry": 1797126236
           },
           {
-            "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+            "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
             "token": "0x0000000000000000000000000000000000000000",
-            "expiry": 1797052313
+            "expiry": 1797126261
           }
         ],
         "reverted": {
-          "hash": "0x9879c4d2763d6dd4688ea6b16b2f36fbb93d5b061e07a9295248473df1284c82",
-          "blockHash": "0x57b15b258a45b85cdbd7d329b7d52fc289b8ddbf99fc1be554e8acd8ee5faaa4",
+          "hash": "0x050ae5fb0234c74114c5de08602c6dbedc01f76a70b3c457564ce78ce3f3e770",
+          "blockHash": "0xd07a66b95bd18d37360acb9e4e5a0cfc7406932cfc6fb0f02bbfd7c2ca373738",
           "status": 0,
-          "gas": 98760,
+          "gas": 99090,
           "reason": "InvalidProof",
           "before": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
                 "balance": "0",
                 "totalShares": "1000000000000000",
@@ -81,7 +81,7 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000000000",
@@ -91,7 +91,7 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -101,7 +101,7 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -120,7 +120,7 @@
           "after": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
                 "balance": "0",
                 "totalShares": "1000000000000000",
@@ -130,7 +130,7 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000000000",
@@ -140,7 +140,7 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -150,7 +150,7 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -168,18 +168,18 @@
           }
         },
         "atExpiry": {
-          "timestamp": 1797041372,
-          "block": 26610545,
-          "hash": "0x1bfaed7131c2abddf536fe85341145b23e3f8bc012485a2e712746d04b791fe1",
-          "blockHash": "0x2b2c52668d434bdec570870eecf34d48628f808ae225d73b3076ca56c9e18a76",
-          "gas": 1387749,
+          "timestamp": 1797115376,
+          "block": 26610548,
+          "hash": "0xc06645fb3aca7aede9ab53f9f0d076f0db0a5751ea432c48c9e0d980ad7c73a9",
+          "blockHash": "0x67aefa2ab0623bbaef81fca23ce86b6db26b85fb1dc4c7db56dcc901dd43012b",
+          "gas": 1387881,
           "settled": 4,
           "skipped": 0,
           "skippedIndex": null,
           "before": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
                 "balance": "0",
                 "totalShares": "1000000000000000",
@@ -189,7 +189,7 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000000000",
@@ -199,7 +199,7 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -209,7 +209,7 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -228,9 +228,9 @@
           "after": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
-                "balance": "491365265",
+                "balance": "491446913",
                 "totalShares": "500000000000000",
                 "spent": [
                   true,
@@ -238,9 +238,9 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
-                "balance": "494283231142107185",
+                "balance": "494337209452214818",
                 "totalShares": "500000000000000000000000",
                 "spent": [
                   true,
@@ -248,9 +248,9 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-                "balance": "494392453532099230",
+                "balance": "494448584641835889",
                 "totalShares": "500000000000000000",
                 "spent": [
                   true,
@@ -258,9 +258,9 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-                "balance": "494612453630492302",
+                "balance": "494668584740228961",
                 "totalShares": "500000000000000000",
                 "spent": [
                   true,
@@ -269,25 +269,25 @@
               }
             ],
             "executorBalances": {
-              "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": "8636616",
-              "0x0000000000000000000000000000000000000000": "100011105093230347638",
-              "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": "5607546467900770"
+              "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": "8554969",
+              "0x0000000000000000000000000000000000000000": "100010994984902221276",
+              "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": "5551415358164111"
             }
           }
         },
         "afterExpiry": {
-          "timestamp": 1797041373,
-          "block": 26610545,
-          "hash": "0x1bfaed7131c2abddf536fe85341145b23e3f8bc012485a2e712746d04b791fe1",
-          "blockHash": "0x00e0526b2ec9595b5c5465a64b662982ebb89ff958902d62e5286f55abb419f7",
-          "gas": 987600,
+          "timestamp": 1797115377,
+          "block": 26610548,
+          "hash": "0xc06645fb3aca7aede9ab53f9f0d076f0db0a5751ea432c48c9e0d980ad7c73a9",
+          "blockHash": "0xb6dd8ae395916ee42a7e1faf183741bfc7aaba34ecd39425daa384030f44956d",
+          "gas": 987732,
           "settled": 3,
           "skipped": 1,
           "skippedIndex": 1,
           "before": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
                 "balance": "0",
                 "totalShares": "1000000000000000",
@@ -297,7 +297,7 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000000000",
@@ -307,7 +307,7 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -317,7 +317,7 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000",
@@ -336,9 +336,9 @@
           "after": {
             "withdrawals": [
               {
-                "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+                "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
                 "positionId": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
-                "balance": "491365265",
+                "balance": "491446914",
                 "totalShares": "500000000000000",
                 "spent": [
                   true,
@@ -346,7 +346,7 @@
                 ]
               },
               {
-                "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+                "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
                 "positionId": "0x0000000000000000000000010000000000000000000000000000000000000000",
                 "balance": "0",
                 "totalShares": "1000000000000000000000000",
@@ -356,9 +356,9 @@
                 ]
               },
               {
-                "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+                "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
                 "positionId": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-                "balance": "494392453532099230",
+                "balance": "494448584641835889",
                 "totalShares": "500000000000000000",
                 "spent": [
                   true,
@@ -366,9 +366,9 @@
                 ]
               },
               {
-                "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+                "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
                 "positionId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-                "balance": "494612453630492302",
+                "balance": "494668584740228961",
                 "totalShares": "500000000000000000",
                 "spent": [
                   true,
@@ -377,54 +377,54 @@
               }
             ],
             "executorBalances": {
-              "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": "8636616",
-              "0x0000000000000000000000000000000000000000": "100005387546369507698",
-              "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": "5607546467900770"
+              "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": "8554969",
+              "0x0000000000000000000000000000000000000000": "100005331415259771039",
+              "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": "5551415358164111"
             }
           }
         }
       },
       "rootCommit": {
-        "hash": "0x50e40d30fc9ac4ea6fd8c06170035e37d08b2657368434dd816dbc575d12efc7",
+        "hash": "0x07bf640fdf2d15912858428543c8407f1907147088924b974ece0fd84783634c",
         "gas": 1024207
       },
-      "digest": "0x48af6a69798359aca386499f480a77488b1701553c985fb80e4cf1d0ca30369f",
-      "gas": 16601212,
-      "quotedGas": 20591080,
+      "digest": "0x429bc1f55d7b9b4f0d84e63ae38a9e40bdee239dd77a16ee4993c2d02e4ab5fd",
+      "gas": 16487081,
+      "quotedGas": 20386964,
       "transactions": [
         {
           "method": "authenticateCompact(inputs)",
-          "hash": "0xb2ffdabd7a1785ccb1ccd7f51c595ead60e7854f98bbfd4303cc96596919782e",
-          "block": 26610589,
-          "blockHash": "0x68a52c40d409a693f8c1d5fcae829ca6c3ac3f140bb576ed2783a77a51938d52",
-          "gas": 2499760,
-          "calldataBytes": 62212,
-          "signedBytes": 62327
+          "hash": "0x9ece8bbd586d356d4523391ec7930d187c30b596f80ca7b9b72286dc68213565",
+          "block": 26610564,
+          "blockHash": "0xc988a4a65783c832aa011a7cc41623fc79420d6525981f8381d0338686336e35",
+          "gas": 2457870,
+          "calldataBytes": 61188,
+          "signedBytes": 61303
         },
         {
           "method": "authenticateCompact(fri)",
-          "hash": "0xc0e881269d3c727026bdf4c6590ab7a9bcead14f9553ec64a339277207782e66",
-          "block": 26610590,
-          "blockHash": "0x928bfb48d390d83e7cb29f9c9ed47ae984a51199fb4d3a07770adbd62e1e8a50",
-          "gas": 2337440,
-          "calldataBytes": 58148,
-          "signedBytes": 58263
+          "hash": "0x832d245bd077f8f3cde6674e27f01f7e63f66193a4a72fb7c5d08e934d85b174",
+          "block": 26610565,
+          "blockHash": "0xfb648739de5971dc607d2a4ed55fec6e5fce33e925b735086256709e0a41ed57",
+          "gas": 2262100,
+          "calldataBytes": 56260,
+          "signedBytes": 56375
         },
         {
           "method": "certify",
-          "hash": "0x4e7098f7a0e1fd5a049f6eb411a2445caa4806330a6372735a5a778f39201a9d",
-          "block": 26610591,
-          "blockHash": "0x61a4750db988b87876a0dfa558e388dcdc32c8b8982b3d47216c0999354bd558",
-          "gas": 10376263,
+          "hash": "0xf35d5831920f7ab561872a3085411c9234b85f3165d016089b754e7e48646693",
+          "block": 26610566,
+          "blockHash": "0xfec4745bb7a3cb0cbef03ecc7edb83d30b171eb259a1b1b242ac1c54b0114dfc",
+          "gas": 10379230,
           "calldataBytes": 80772,
           "signedBytes": 80889
         },
         {
           "method": "settle",
-          "hash": "0x80492f8bc2fcf7cea6381869d58ab19aaaf52fe9dfd622fc1daa63ab002cc526",
-          "block": 26610592,
-          "blockHash": "0x34ec06bcaea0adc3b9ea8a4b7c7c29039f9eeb5e77f6a52f4ff924cec248d8e9",
-          "gas": 1387749,
+          "hash": "0xb205cda30c4f083b336d083a6c9bb4dd94e6f1f509701a20deac123f76a4138a",
+          "block": 26610567,
+          "blockHash": "0x20dbf38736b08caf73f24de89dd06ecbc45837f56d67851888c4655b87d82d53",
+          "gas": 1387881,
           "calldataBytes": 2532,
           "signedBytes": 2647
         }
@@ -433,61 +433,61 @@
         {
           "symbol": "ETH",
           "mode": "aave",
-          "deposit": "0x3a46346e3b9076c89f6f18de0d95ea77a0a059525c7a64526ddd317cc19debfb",
-          "recipient": "0x36F12D2A61BC73d89a455D43D839eaE755036293",
+          "deposit": "0x184dbf1da70d0fb06a0100508c918855d599a22b8cf6ada9980528cfe2b61a28",
+          "recipient": "0xc3e83143302acEA0eD57a14B5f14b2Ba732a92f0",
           "shares": "500000000000000000000000",
-          "assets": "500000120556968757",
-          "fee": "5717546860839940",
-          "received": "494282573696128817",
-          "quotedGas": 5197770,
+          "assets": "500000050556891741",
+          "fee": "5663569642450237",
+          "received": "494336480914441504",
+          "quotedGas": 5146741,
           "nullifiers": [
-            "0x7d1b5bcb63565aef6dd049f2000e25c162173a1423dce0fc3c2fb11a4303613c",
-            "0x073f21c44c5a12a7017612516226efe227a2d98a0463a91f7a768a9d0f5957e6"
+            "0x7434249c108ccb8b5832b6401112444c1e4bc0e65c5aed7f1112715f29566f9d",
+            "0x40a4b9f873884d5612131926077d0f2b2decdb997b1c03eb478c1f21747703d1"
           ]
         },
         {
           "symbol": "USDC",
           "mode": "aave",
-          "deposit": "0x0996b51d702f5ced76830de057f4298510d40cb05b48789dd98121335cd25676",
-          "recipient": "0x0dEf7A288AB6A15715059751e8F7a13EAB9Fd56a",
+          "deposit": "0x6071e3a79de1da87108be3074a6edcb2c2a5144372952e17d23394d36f775f6e",
+          "recipient": "0xC7C3290799297560bAE6F156986268620b472F40",
           "shares": "500000000000000",
-          "assets": "500000290",
-          "fee": "8636616",
-          "received": "491363674",
-          "quotedGas": 5397770,
+          "assets": "500000120",
+          "fee": "8554969",
+          "received": "491445151",
+          "quotedGas": 5346741,
           "nullifiers": [
-            "0x014ac130192ea1d271d9ef1b2591afd17cd0db4545181ac22dee577b16c68780",
-            "0x34a4d631131f91fb012882500b6f3d513cf24bde0ab700337ee7858b59249432"
+            "0x032b0f951dd37ae041ac098c40ef49610af97a0f37cde2c4687545d268468c3c",
+            "0x6d56bc81186225682ecb971f79c045c3101f8eb8218233cc2e7fcaf91c6e4ce1"
           ]
         },
         {
           "symbol": "WETH",
           "mode": "idle",
-          "deposit": "0xf96793dc10012f49cb871cd24093ba366d017646d6c2b65c3753ac968ac7eddc",
-          "recipient": "0x28B95B56917A39A2b5FE508496Dd33b2c444456D",
+          "deposit": "0xab741346e59219ab6c4a8d27e544e23b30c86806f4f32130d1c3d573e36bad4f",
+          "recipient": "0xb255D177573babcDdc578540ecdBCa4e91764A0D",
           "shares": "500000000000000000",
           "assets": "500000000000000000",
-          "fee": "5607546467900770",
-          "received": "494392453532099230",
-          "quotedGas": 5097770,
+          "fee": "5551415358164111",
+          "received": "494448584641835889",
+          "quotedGas": 5046741,
           "nullifiers": [
-            "0x6fdb009f12354be7231e9dcf52d8d15a393a24eb62c687ab397a5a6f6ac778af",
-            "0x47c1e17e6b1bceef51ab2a5c6763a36b5a48b0176494391d2593770e658f6b9d"
+            "0x6796b679165348a978ba41b25516f1961a29822d5a6b604b44e378ac47d07bf4",
+            "0x07b54f6376fc87bf7ef2ec9f729edb3338bd11054750d5b32c8b5fc16388fa67"
           ]
         },
         {
           "symbol": "ETH",
           "mode": "idle",
-          "deposit": "0xea1a424dccfcb886fbafc67e88bf67836adc88dbfc85f28355f23f34dfd6ab1c",
-          "recipient": "0xEF53f10b6d7CE5149aD085961aD5Bd51bCA22869",
+          "deposit": "0x60709868cf8a38ac9bce90b3ffb9ef86910159a7638e429645836fe94de3c47c",
+          "recipient": "0xbb72eb16800d2ab4E309baBCDC2918eb489B41b8",
           "shares": "500000000000000000",
           "assets": "500000000000000000",
-          "fee": "5387546369507698",
-          "received": "494612453630492302",
-          "quotedGas": 4897770,
+          "fee": "5331415259771039",
+          "received": "494668584740228961",
+          "quotedGas": 4846741,
           "nullifiers": [
-            "0x053ceb7f0b2a6a9322ff16f46cec957945167ac85cec62566c9636b0743faffc",
-            "0x3cac3c4f633ad6227a243b427ed4f7d82209432f0763b9ee64315a0376a2c03c"
+            "0x6d0a756d705ae5ec03e42ae1034b4f3f5b48f22d24bad5a7078f562d4b4b74f6",
+            "0x5768252d557ac63e302dbfb66be1a6d10a14f56b393f207836a00e032267b72b"
           ]
         }
       ]

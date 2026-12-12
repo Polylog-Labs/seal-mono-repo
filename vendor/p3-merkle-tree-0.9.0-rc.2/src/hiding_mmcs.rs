@@ -73,6 +73,13 @@ impl<P, PW, H, C, R, const N: usize, const DIGEST_ELEMS: usize, const SALT_ELEMS
         }
     }
 
+    /// Recompute lower digests from the same salted leaves when opening (vendor/PATCHES.md §5).
+    #[must_use]
+    pub fn with_pruned_layers(mut self, layers: usize) -> Self {
+        self.inner = self.inner.with_pruned_layers(layers);
+        self
+    }
+
     pub const fn cap_height(&self) -> usize {
         self.inner.cap_height()
     }
