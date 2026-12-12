@@ -238,7 +238,13 @@ export async function checkBatchExpiry(input: Certified) {
     assert.equal(await route.certified(input.digest), false);
     const reverted = await beforeCertification(input, rpc, sender);
     assert.equal(await route.certified(input.digest), false);
-    const certification = [];
+    const certification: {
+      hash: string;
+      block: number;
+      blockHash: string;
+      gas: number;
+      calldataHash: string;
+    }[] = [];
     for (const data of proofs) {
       const tx = await sender.sendTransaction({
         to: settlement.to,
