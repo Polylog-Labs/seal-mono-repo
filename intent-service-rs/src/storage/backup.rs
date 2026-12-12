@@ -271,8 +271,14 @@ fn slot_of(row: &tokio_postgres::Row) -> Option<Slot> {
 #[derive(Clone)]
 pub struct Store {
     pub pool: deadpool_postgres::Pool,
+    /// Local ceiling on total live payload bytes. The shared database limit always applies.
+    pub max_bytes: Option<i64>,
 }
 impl Store {
+    fn limit(&self, database: i64) -> i64 {
+        self.max_bytes.map_or(database, |cap| cap.min(database))
+    }
+
     pub async fn health(&self) -> Value {
         let result: Result<Value> = async {
             let row = self
@@ -285,7 +291,10 @@ impl Store {
                 )
                 .await?;
             let ready = row.get::<_, i32>(0) == 2;
-            let headroom = (row.get::<_, i64>(1) as f64) < row.get::<_, i64>(2) as f64 * 0.9;
+            let used: i64 = row.get(1);
+            let limit = self.limit(row.get(2));
+            let headroom = limit.saturating_sub(used) >= (BUCKET + SIGNATURE) as i64
+                && i128::from(used) * 10 < i128::from(limit) * 9;
             Ok(json!({"readable":ready,"writable":ready && headroom}))
         }
         .await;
@@ -293,7 +302,7 @@ impl Store {
     }
 
     /// Stores one copy in its slot. `stamp` is the hash and expiry of the write's proof of work;
-    /// it is spent only when the write is stored. Copies fetched from peers carry none.
+    /// it is spent only when the write is stored. Read-through responses never enter this store.
     pub async fn put(
         &self,
         write: &Write,
@@ -352,10 +361,13 @@ impl Store {
             tx.commit().await?;
             return Ok(Put::Same);
         }
-        let total = state.get::<_, i64>(1) + write.bytes();
-        if total > state.get::<_, i64>(2) {
-            return Err(PutError::Full);
-        }
+        // Enforce the lower ceiling under the same lock as the shared counter.
+        // Retrying an existing write above is still safe during a capacity freeze.
+        let total = state
+            .get::<_, i64>(1)
+            .checked_add(write.bytes())
+            .filter(|&total| total <= self.limit(state.get(2)))
+            .ok_or(PutError::Full)?;
         tx.execute(
             "INSERT INTO seal_backup.copies(id,data,signature,erase) VALUES($1,$2,$3,$4)",
             &[&id, &write.data, &write.signature, &write.erase.to_vec()],
@@ -791,7 +803,13 @@ pub(crate) mod tests {
             crate::storage::db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require")
                 .unwrap();
         let mut api = Api::new(support::config(), rpc, pool.clone(), [7; 32], [8; 32]);
-        api.backup = Some(Backups::new(Store { pool }, vec![]));
+        api.backup = Some(Backups::new(
+            Store {
+                pool,
+                max_bytes: None,
+            },
+            vec![],
+        ));
         let app = api::router(Arc::new(api));
         let send =
             |method: &str, path: &str| app.clone().oneshot(request(method, path, vec![], None));
@@ -821,7 +839,10 @@ pub(crate) mod tests {
         let database = crate::tests::postgres::Database::start();
         let pool = database.pool();
         let client = pool.get().await.unwrap();
-        let store = Store { pool: pool.clone() };
+        let store = Store {
+            pool: pool.clone(),
+            max_bytes: None,
+        };
         client.batch_execute(SCHEMA).await.unwrap();
 
         let key = SlotKey::new(&PRF, 0);
@@ -889,7 +910,10 @@ pub(crate) mod tests {
 
         let database = Database::start();
         let pool = database.pool();
-        let store = Store { pool: pool.clone() };
+        let store = Store {
+            pool: pool.clone(),
+            max_bytes: None,
+        };
         assert_eq!(store.health().await["readable"], false);
         let client = pool.get().await.unwrap();
         client.batch_execute(SCHEMA).await.unwrap();
@@ -947,13 +971,39 @@ pub(crate) mod tests {
                 .get::<_, i64>(0)
         }
         assert_eq!(total(&client).await, (BUCKET + SIGNATURE) as i64);
+        // Lowering an operator limit never discards data. Existing slots remain
+        // readable and the owner can still erase them when new writes are off.
+        let mut limited = store.clone();
+        limited.max_bytes = Some(0);
+        assert_eq!(
+            limited.health().await,
+            json!({"readable":true,"writable":false})
+        );
+        assert_eq!(
+            limited.get(&id).await.unwrap(),
+            store.get(&id).await.unwrap()
+        );
+        assert!(matches!(limited.put(won, None, 11).await, Ok(Put::Same)));
+        let later = SlotKey::new(&PRF, 44).write(vec![4; BUCKET]);
+        assert!(matches!(
+            limited.put(&later, None, 11).await,
+            Err(PutError::Full)
+        ));
+        limited.max_bytes = Some(2 * (BUCKET + SIGNATURE) as i64 - 1);
+        assert_eq!(limited.health().await["writable"], false);
+        assert!(matches!(
+            limited.put(&later, None, 11).await,
+            Err(PutError::Full)
+        ));
+        assert_eq!(total(&client).await, (BUCKET + SIGNATURE) as i64);
+        limited.max_bytes = Some(0);
         // Erasing needs the slot's token; then the slot keeps only the token, and stays taken.
         assert_eq!(
             store.erase(&id, &[9; 32]).await,
             Err(EraseError::WrongToken)
         );
-        store.erase(&id, &key.erase_token).await.unwrap();
-        store.erase(&id, &key.erase_token).await.unwrap();
+        limited.erase(&id, &key.erase_token).await.unwrap();
+        limited.erase(&id, &key.erase_token).await.unwrap();
         assert_eq!(
             store.get(&id).await.unwrap(),
             Some(Slot::Erased {
@@ -969,11 +1019,36 @@ pub(crate) mod tests {
             store.erase(&hex::encode([3; 32]), &[0; 32]).await,
             Err(EraseError::Missing)
         );
+        // One full slot fits at the exact local budget. A second writer, even on
+        // another connection, sees the same locked counter.
+        limited.max_bytes = Some((BUCKET + SIGNATURE) as i64);
+        assert_eq!(limited.health().await["writable"], true);
+        let ka = SlotKey::new(&PRF, 45);
+        let kb = SlotKey::new(&PRF, 46);
+        let (wa, wb) = (ka.write(vec![4; BUCKET]), kb.write(vec![5; BUCKET]));
+        let (a, b) = tokio::join!(limited.put(&wa, None, 12), limited.put(&wb, None, 12));
+        let owner = match (a, b) {
+            (Ok(_), Err(PutError::Full)) => ka,
+            (Err(PutError::Full), Ok(_)) => kb,
+            _ => panic!("one new slot fits the operator budget"),
+        };
+        assert_eq!(limited.health().await["writable"], false);
+        limited
+            .erase(&hex::encode(owner.id), &owner.erase_token)
+            .await
+            .unwrap();
+        assert_eq!(total(&client).await, 0);
         // A full relayer refuses growth.
         client
             .execute("UPDATE seal_backup.state SET max_bytes=1", &[])
             .await
             .unwrap();
+        limited.max_bytes = Some(i64::MAX);
+        assert_eq!(limited.health().await["writable"], false);
+        assert!(matches!(
+            limited.put(&later, None, 13).await,
+            Err(PutError::Full)
+        ));
         let next = SlotKey::new(&PRF, 1);
         assert!(matches!(
             store.put(&next.write(vec![3; BUCKET]), None, 13).await,

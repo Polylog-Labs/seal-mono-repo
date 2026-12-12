@@ -648,6 +648,40 @@ The count is kept in memory under the keyed client hash and starts again each da
 the admission work under load like other writes. Reads of backup slots have 16 places of their own,
 so a slow backup peer can't hold up quotes and submissions.
 
+### Set a backup budget
+
+Set `SEAL_BACKUP_MAX_BYTES` in the private environment on **every** instance sharing
+the database. Use the lower of this setting and the database's `max_bytes` as the
+effective limit. Leaving the variable unset preserves the database policy. Zero pauses
+growth while preserving reads, identical retries and owner erasures. Restart the
+instances after a change. Lowering a limit leaves every existing copy intact.
+
+One live copy counts 1,064,960 bytes including the signature. This limit covers payloads.
+Plan separately for indexes, erase records, WAL, dead tuples, maintenance and growth of
+the core relayer tables. Measure space on the **database host**, including the WAL volume.
+Keep a reserved amount for settlement even during a restore. A database administrator
+can give the backup tables a dedicated volume and monitor its free space separately.
+
+1. Read `SELECT total_bytes, max_bytes FROM seal_backup.state WHERE id` and measure
+   free space. Use a disposable store to measure peak physical growth per additional
+   slot under uploads, erasures and recovery. Use the smallest headroom across volumes.
+2. After subtracting the reserve, divide free bytes by peak bytes per slot and round
+   down. Add that many payloads to `total_bytes`, capped at the shared database limit.
+   If the reserve or growth measurement is unknown, set the override to zero until
+   the operator approves a budget.
+3. Confirm `/archive/backup/info` reports `readable`. It reports `writable` only below
+   90% usage with room for a whole copy. Alert on either flag clearing and on physical
+   free space approaching the reserve. At capacity, redirect new backups to an
+   independently operated archive or save a folder copy. Check recovery there first.
+
+The client keeps its latest three generations on each successful destination.
+The server retains a slot until owner erasure. Automatic eviction and time-based
+expiry need a separate retention decision because they can remove the only copy
+and introduce timing information. Record the archive operators, capacity and an
+offline recovery rehearsal in the release review before promising redundancy.
+
+### Backup endpoints
+
 | Route                             | Purpose                                                                                                                                |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /archive/backup/info`        | `format` (`seal-backup-v2`), `bucket`, `peers`, `readable`, `writable`.                                                                |
@@ -673,9 +707,9 @@ Without `SEAL_BACKUP_PEERS`, the relayers in the configuration's `archivePeers` 
 memo stores this relayer copies) are its backup peers too. The variable overrides that
 list; set it empty for no backup peers. Up to eight HTTPS origins are accepted.
 
-Asked for a slot it lacks, the service asks its peers for that slot alone (`?local`) and keeps the
-copy if its signature verifies. An erased slot is passed on, not kept. Nothing runs in the
-background, and the app never uploads to a peer just because a relayer lists it.
+For a missing slot the service asks its peers for that slot alone (`?local`). It checks the
+signature before returning a copy. Both copies and erase tokens from peers stay off local
+storage. A peer read adds no replica. The app selects its own upload targets.
 
 The `/archive/` route above, with its 2 MiB limit, already carries backups: one base64 write is
 about 1.4 MB. Read-only check:

@@ -1,12 +1,17 @@
 # Automatic Backup
 
-SEAL keeps your account backed up without any downloads. It keeps an encrypted copy of your account with relayers and makes a new one every 6 to 24 hours while the app is open, and soon after a payment to you is first found. On a desktop browser you can also have it save the account file to a folder you choose.
+SEAL tries to save an encrypted copy of your account with the available relayers every 6 to 24 hours while the app is open, and soon after it first sees a payment to you. On a desktop browser you can also have it save the account file to a folder you choose.
 
 Every copy is encrypted with a key from your 24 recovery words. Nobody can read it without them, including the relayers that store it and the SEAL team.
 
 ## On by default
 
 Automatic backup is on for every account from the start. **Settings → Account and backup → Automatic backup** shows when the last copy was saved.
+
+Check the last successful save before changing devices. Multiple generations on one
+relayer can all become unavailable together. If the relayer is full or offline, save
+an encrypted file or folder copy somewhere you can reach without that relayer.
+Keep the 24 recovery words separately.
 
 **Back up now** makes a copy at once. **Turn off** stops new uploads from this device. Copies already on relayers stay there, still encrypted. **Turn on** starts them again.
 
@@ -25,7 +30,7 @@ After the browser restarts, it may ask again before the app can write to the fol
 | Copy            | Where                                                                      | What it contains                                                                                         |
 | --------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Recovery file   | Wherever you keep it, offline                                              | Your 24 recovery words. Anyone with them controls the account.                                           |
-| Relayer backup  | The deployment's and your relayers, except those that carried your actions | Your account file, encrypted again and padded to 1 MiB. This device's latest copy and the two before it. |
+| Relayer backup  | The deployment's and your relayers, except those that carried your actions | Your account file, encrypted again and padded to 1 MiB. Up to three recent copies from this device per successful destination. |
 | Folder copy     | The folder you chose on this computer                                      | Your account file, encrypted with a key from your words.                                                 |
 | Downloaded file | Wherever you keep it                                                       | Your account file, encrypted with a key from your words.                                                 |
 | This browser    | Browser storage for this site                                              | Your account, encrypted, locked by your device password. **Clear account data** removes it.              |
@@ -47,7 +52,7 @@ Erasing an old copy happens at the same moment as an upload, so a relayer that l
 
 ## Restore on a new device
 
-Restore with your recovery words ([Backup & Recovery](RECOVERY.md#restore-on-a-new-device)). The words find the backup slots on every relayer: a few dozen requests find the newest, even after years. Copies are found even when the relayers that held the older ones are gone: after a relayer joins or returns from a long outage, the next copy starts at a slot a restore always checks. A copy stored on it just before that is found only together with the older ones. Every copy found is merged (every note any copy holds, and the newest state of each), and then the chain fills in anything newer. Nothing else is needed: no password and no file.
+Restore with your recovery words ([Backup & Recovery](RECOVERY.md#restore-on-a-new-device)). The words find the backup slots on configured relayers: a few dozen requests find the newest, even after years. Copies are found even when the relayers that held the older ones are gone: after a relayer joins or returns from a long outage, the next copy starts at a slot a restore always checks. A copy stored on it just before that is found only together with the older ones. Every copy found is merged (every note any copy holds, and the newest state of each), and then the chain fills in anything newer. Recovery depends on finding at least one usable copy or having an account file.
 
 If you chose your own relayer in Settings, add it again on the new device before restoring. Check the **Backup relayers** section of your recovery PDF for the addresses configured when you saved it. The list includes candidates that may have no copy. Verify each address independently and remove the spaces around dots when entering it. Never give the file or your words to a relayer.
 

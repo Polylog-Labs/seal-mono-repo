@@ -91,6 +91,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     config.load_measured_gas()?;
     // Each pricing and limit setting, and whether it is this release's default or the operator's.
     direct::log("operator settings", config.policy_report()?);
+    let backup_max_bytes = super::backup::max_bytes()?;
     let lock = executor_lock(&config)?;
     if lock.try_lock().is_err() {
         eprintln!("This executor is already running. Stop the other process before retrying.");
@@ -272,10 +273,11 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     api.fee_key = Some(fee_key);
     let delivery = delivery_store(&db_url)?;
     // Encrypted account backups live in the main database. A slot this relayer lacks is read
-    // through from its peers on request, and kept only if it verifies.
+    // through from peers, verified and returned without storing it locally.
     let backups = crate::transport::backup::Backups::new(
         crate::storage::backup::Store {
             pool: api.db.clone(),
+            max_bytes: backup_max_bytes,
         },
         super::backup::peers(&config.archive_peers)?,
     );
