@@ -125,19 +125,160 @@ private def isAlpha : IdealAPI.Domain → Bool
   | .inr (.inr _) => true
   | _ => false
 
-/-- Required correspondence after instantiating the executable verifier's
-alpha sampler and the typed cached challenge world. The concrete reply includes
-the last digest and remaining word count so an observer can test the state
-carried into later rounds. The simulator must work for observers that call the
-shared byte oracle both before and after adaptively selected alpha keys. -/
-def Obligation
-    (runReal : OracleComp RealAPI Bool → ProbComp Bool)
-    (runIdeal : OracleComp IdealAPI Bool → ProbComp Bool)
-    (cost : Nat → Nat) (error : Nat → ℝ≥0∞) : Prop :=
-  ∃ simulate : OracleComp RealAPI Bool → OracleComp IdealAPI Bool,
-    ∀ (Q : Nat) (adv : OracleComp RealAPI Bool), IsQueryBoundP adv (fun q => isPublic q = true) Q →
-      IsQueryBoundP (simulate adv) (fun q => isAlpha q = true) (cost Q) ∧
-      Pr{let b ← runReal adv}[b = true] ≤
-        Pr{let b ← runIdeal (simulate adv)}[b = true] + error Q
+abbrev IdealPublic := RawHash + (AlphaKey →ₒ Quintic)
+abbrev IdealComp := OracleComp IdealAPI
 
+noncomputable section
+
+open LeafCache
+
+local instance : SampleableType SealPool.OpeningBinding.Digest := SampleableType.ofFintype _
+local instance : SampleableType Quintic := SampleableType.ofFintype _
+
+/-- Both experiments start with an empty public cache. Client coins do
+not enter that cache. A raw prefix query shares the sampler's first digest. -/
+def runReal {α : Type} (seeds : DigestRoute.Seeds) (extra : ℕ)
+    (client : OracleComp RealAPI α) : ProbComp α :=
+  let coins := (unifSpec.passthrough : QueryImpl unifSpec ProbComp)
+  (simulateQ (coins.liftTarget (StateT MerkleSpec.QueryCache ProbComp) +
+    MerkleSpec.randomOracle)
+      (simulateQ (DigestRoute.lower seeds (3 + extra)) (client.mapLens directLens))).run' ∅
+
+/-- Raw responses and ideal quintics have disjoint keys. Every repeat
+of a typed query receives the same uniformly sampled quintic. -/
+def runIdeal {α : Type} (client : IdealComp α) : ProbComp α := by
+  classical
+  let coins := (unifSpec.passthrough : QueryImpl unifSpec ProbComp)
+  exact (simulateQ (coins.liftTarget (StateT IdealPublic.QueryCache ProbComp) +
+    IdealPublic.randomOracle) client).run' ∅
+
+/-- One online simulator, chosen before the client. It may program raw
+answers and complete the reply to a typed key, but cannot select the
+ideal quintic, change client coins, inspect the continuation or replace
+the output. -/
+structure Simulator where
+  State : Type
+  start : State
+  raw : List UInt8 → StateT State IdealComp Digest
+  finish : AlphaKey → Quintic → StateT State IdealComp (Digest × Fin 9)
+
+def Simulator.step (sim : Simulator) : QueryImpl RealAPI (StateT sim.State IdealComp)
+  | .inl i => liftM (IdealAPI.query (.inl i))
+  | .inr (.inl bs) => sim.raw bs
+  | .inr (.inr k) => do
+    let z ← liftM (IdealAPI.query (.inr (.inr k)))
+    let tail ← sim.finish k z
+    return some (z,tail)
+
+def Simulator.apply (sim : Simulator) {α : Type} (client : OracleComp RealAPI α) : IdealComp α :=
+  (simulateQ sim.step client).run' sim.start
+
+theorem pure_real (seeds : DigestRoute.Seeds) (extra : ℕ) {α : Type} (b : α) :
+    runReal seeds extra (pure b) = pure b := by
+  simp [runReal, StateT.run'_eq]
+
+theorem pure_ideal (sim : Simulator) {α : Type} (b : α) :
+    runIdeal (sim.apply (pure b)) = pure b := by
+  simp [runIdeal, Simulator.apply, StateT.run'_eq]
+
+/-- The first effect of a typed call is the ideal query at the same key.
+In particular, neither an arbitrary sample nor a constant can replace it. -/
+theorem typed_step (sim : Simulator) (k : AlphaKey) (s : sim.State) :
+    (sim.step (.inr (.inr k))).run s =
+      (do
+        let z ← liftM (IdealAPI.query (.inr (.inr k)))
+        let (tail, s') ← (sim.finish k z).run s
+        return (some (z, tail), s')) := by
+  simp [Simulator.step, StateT.run_bind]
+
+def request (k : AlphaKey) : OracleComp RealAPI AlphaReply :=
+  liftM (RealAPI.query (.inr (.inr k)))
+
+theorem one_query (sim : Simulator) (k : AlphaKey) :
+    sim.apply (request k) =
+      (do
+        let z ← liftM (IdealAPI.query (.inr (.inr k)))
+        let (tail, _) ← (sim.finish k z).run sim.start
+        return some (z, tail)) := by
+  simp [Simulator.apply, request, simulateQ_query, StateT.run'_eq, Simulator.step,
+    StateT.run_bind]
+
+theorem cannot_skip (sim : Simulator) (k : AlphaKey) :
+    ¬ IsQueryBoundP (sim.apply (request k)) (fun q => isAlpha q = true) 0 := by
+  rw [one_query, isQueryBoundP_query_bind_iff]
+  simp [isAlpha]
+
+theorem request_public (k : AlphaKey) :
+    IsQueryBoundP (request k) (fun q => isPublic q = true) 1 := by
+  simp [request]
+
+/-- A budget control only. Forward the raw calls and return dummy
+continuation data. No distributional claim is made about this simulator. -/
+def control : Simulator where
+  State := Unit
+  start := ()
+  raw bs := liftM (IdealAPI.query (.inr (.inl bs)))
+  finish _ _ := pure (0, 0)
+
+theorem control_one (k : AlphaKey) :
+    IsQueryBoundP (control.apply (request k)) (fun q => isAlpha q = true) 1 := by
+  rw [one_query, isQueryBoundP_query_bind_iff]
+  simp [control]
+
+/-- Candidate bound. Charge at most one new prefix per public call and
+at most 3 + extra new digest entries per call. This is a target for the
+adaptive proof, not a consequence of the fixed-prefix result. -/
+def allowance (extra Q : ℕ) : ℝ :=
+  Q * (1/(2:ℝ)^126 + (2*((3 + extra : ℕ) * Q : ℕ)+1)/(2:ℝ)^256)
+
+def Obligation (seeds : DigestRoute.Seeds) (extra : ℕ) : Prop :=
+  ∃ sim : Simulator, ∀ (Q : ℕ) {α : Type} (client : OracleComp RealAPI α),
+    IsQueryBoundP client (fun q => isPublic q = true) Q →
+      IsQueryBoundP (sim.apply client) (fun q => isAlpha q = true) Q ∧
+      discreteTVDist (runReal seeds extra client) (runIdeal (sim.apply client)) ≤
+        allowance extra Q
+
+/-- The marginal of the first typed answer is exactly uniform even if
+the simulator makes other calls while completing the transcript. -/
+theorem ideal_first (sim : Simulator) (k : AlphaKey) :
+    (Option.map Prod.fst <$> runIdeal (sim.apply (request k))) =ᵈ
+      (some <$> ($ᵗ Quintic)) := by
+  classical
+  let : MeasurableSpace (Option Quintic) := ⊤
+  rw [one_query, runIdeal]
+  apply evalDistEq_iff_evalDist_eq.mpr
+  simp only [simulateQ_bind, simulateQ_query, OracleQuery.input_query, OracleQuery.cont_query,
+    id_map, QueryImpl.add_apply_inr, StateT.run'_eq, StateT.run_bind, randomOracle.run_eq,
+    map_bind, simulateQ_pure, StateT.run_pure, map_pure]
+  have empty : (∅ : IdealPublic.QueryCache) (.inr k) = none := rfl
+  simp only [empty, bind_assoc, pure_bind, Option.map_some]
+  rw [map_eq_bind_pure_comp]
+  refine OracleComp.evalDist_bind_congr_of_support _ _ _ fun _ _ => ?_
+  exact OracleComp.evalDist_bind_const _ _
+
+theorem allowance_small {extra Q : ℕ} (fuel : 3 + extra ≤ 2^64) (calls : Q ≤ 2^64) :
+    allowance extra Q < 1/(2:ℝ)^61 := by
+  let m : ℕ := 2^64
+  have h : (Q:ℝ) ≤ (m:ℝ) := Nat.cast_le.mpr calls
+  have h' : (((3+extra)*Q:ℕ):ℝ) ≤ ((m*m:ℕ):ℝ) :=
+    Nat.cast_le.mpr (Nat.mul_le_mul fuel calls)
+  calc
+    allowance extra Q ≤ (m:ℝ) * (1/(2:ℝ)^126 + (2*((m*m:ℕ):ℝ)+1)/(2:ℝ)^256) := by
+      unfold allowance
+      exact mul_le_mul h (add_le_add le_rfl (div_le_div_of_nonneg_right
+        (add_le_add (mul_le_mul_of_nonneg_left h' (by norm_num)) le_rfl) (by positivity)))
+        (by positivity) (by positivity)
+    _ < 1/(2:ℝ)^61 := by norm_num [m]
+
+#print axioms pure_real
+#print axioms pure_ideal
+#print axioms typed_step
+#print axioms one_query
+#print axioms request_public
+#print axioms cannot_skip
+#print axioms control_one
+#print axioms ideal_first
+#print axioms allowance_small
+
+end
 end SealStark.FirstAlphaBridge

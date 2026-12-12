@@ -161,19 +161,39 @@ by the adversary and is retained as the next transcript prefix. Equating
 the marginal distribution of the five field coordinates would leave those
 raw observations and continuation state unaccounted for.
 
-The [typed target](FirstAlphaBridge.lean) defines the missing proposition
-`SealStark.FirstAlphaBridge.Obligation runReal runIdeal cost error` under
-the production pin. Its `runReal` must interpret the raw interface by one
-lazy byte oracle and interpret alpha by the release's Montgomery encoding,
-prefix absorption, rejection and refill procedure through that same oracle.
-Its `runIdeal` must interpret alpha as the cached quintic at the upstream
-statement/node key. The simulator must expose a consistent last digest and
-unconsumed word count, and must answer arbitrary raw queries before and
-after adaptive alpha keys. Its cost bound counts the resulting typed alpha
-queries, and its error bounds the Boolean observation difference in the
-direction needed by a forgery reduction. The routing lemma above charges
-digest calls. Combining the single-prefix result with this adaptive
-interface and proving the full simulator's cost and error remain open. The proposition introduces no axiom.
+The [typed target](FirstAlphaBridge.lean) defines the open proposition
+`SealStark.FirstAlphaBridge.Obligation seeds extra`. In `runReal` the
+withdrawal client uses one initially empty, lazy digest oracle. Queries
+on byte strings share the sampler's first digest and refill answers.
+In `runIdeal`, raw and quintic keys have disjoint caches. A single
+stateful simulator must work for every client. It can answer raw queries
+and supply the digest and unread count, including when the client asks
+for the raw prefix first. It cannot replace the client or select its
+private coins. Every typed request first obtains the cached ideal
+quintic for that exact statement and commitment.
+
+The two runs preserve any constant client result, including `false`.
+`cannot_skip` rules out a zero-query simulation of a typed call.
+`control_one` exhibits a one-query implementation with dummy continuation
+data for this cost check only. `ideal_first` proves that the first typed
+reply projects to a uniform quintic for any simulator, including one
+that makes further calls before returning the digest. These checks keep
+a simulator that simply returns `true` from satisfying the target.
+
+Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
+the target permits at most `Q` ideal quintic queries, including any made
+while answering raw calls. The proposed total variation bound on the
+same client's output in the two experiments is
+
+```
+Q · (2^-126 + (2 f Q + 1) / 2^256).
+```
+
+`allowance_small` checks the arithmetic of this target. For example, the
+expression is less than `2^-61` when both `f` and `Q` are at most `2^64`.
+These are illustrative limits. The existence of a simulator achieving
+both bounds is still open. No security level for the release follows
+from this calculation. The probe introduces no axiom.
 
 `KeccakChallenge.challenge_bound` assumes a fresh first digest and a
 fixed prior cache of 32-byte inputs. Its single-draw exceptional-set cost
