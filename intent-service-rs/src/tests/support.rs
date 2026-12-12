@@ -229,6 +229,8 @@ pub(crate) struct MockChain {
     /// What `underlying(position)` answers; any other position holds `POSITION_TOKEN`.
     pub(super) position_tokens: Mutex<BTreeMap<primitives::Address, primitives::Address>>,
     pub(crate) timestamp: u64,
+    /// Headers for tests advancing the head while older blocks remain queryable.
+    pub(crate) headers: Mutex<BTreeMap<String, (u64, String)>>,
     pub(super) stale: AtomicBool,
     pub(super) oracle_reads: AtomicUsize,
     pub(crate) confirmed: AtomicBool,
@@ -428,7 +430,14 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
             } else {
                 p[0].as_str().unwrap_or("0x64").to_owned()
             };
-            json!({"number":number,"timestamp":format!("0x{:x}",state.timestamp),"hash":hash,"baseFeePerGas":format!("0x{:x}", state.base_fee.load(Ordering::SeqCst).max(1))})
+            let (timestamp, hash) = state
+                .headers
+                .lock()
+                .unwrap()
+                .get(&number)
+                .cloned()
+                .unwrap_or((state.timestamp, hash));
+            json!({"number":number,"timestamp":format!("0x{timestamp:x}"),"hash":hash,"baseFeePerGas":format!("0x{:x}", state.base_fee.load(Ordering::SeqCst).max(1))})
         }
         "eth_maxPriorityFeePerGas" => {
             json!(format!(
