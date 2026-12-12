@@ -22,7 +22,7 @@ typecheck-web *args:
 # Repository, CI planner, frontend policy, mirror, probe, release manifest, testnet and relayer-wire tests.
 [group('test')]
 test-repository *args: build-sdk
-    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
+    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/sepolia-release.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
 
 # Deployment journal, solver custody and listing code-hash tests.
 [group('test')]
