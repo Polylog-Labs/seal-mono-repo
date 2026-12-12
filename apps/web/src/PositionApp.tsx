@@ -439,6 +439,7 @@ import {
 } from "./errors";
 import { saveVault } from "./storage";
 import { useAccountAccess } from "./use-account-access";
+import { startWork, whileWorking, workRunning } from "./account-session";
 import {
   discoverWallets,
   selectedInjectedWallet,
@@ -734,7 +735,12 @@ export function PositionApp({
   const working = useRef(false);
   /** An automatic move to the main balance holds the account for a moment. */
   const movingRef = useRef(false);
-  const access = useAccountAccess(config, () => !working.current);
+  // This tab keeps the account (no auto-lock close, no handoff, no switch) while an action runs:
+  // one through `run`, or work started on its own (`startWork`: "Send to several").
+  const access = useAccountAccess(
+    config,
+    () => !working.current && !workRunning(),
+  );
   useAutoBackup(config, access.session);
   const [activeAccount, setActiveAccount] = useState<{
     session: Session;
@@ -1609,6 +1615,9 @@ export function PositionApp({
       return;
     }
     working.current = true;
+    // An action the person waits on holds off the auto-lock until it ends, in every tab. Opening
+    // or syncing the account moves nothing: the delay runs as usual.
+    const workDone = navigable ? undefined : startWork();
     setProgressTitle(title);
     setBusy(true);
     setBusyNavigable(navigable);
@@ -1648,6 +1657,7 @@ export function PositionApp({
         setError(errorText(failure));
     } finally {
       working.current = false;
+      workDone?.();
       if (mount.current) {
         setMessage("");
         setProofs([]);
@@ -1943,6 +1953,7 @@ export function PositionApp({
     );
     if (!wallet || !row?.intent) return;
     setSendingOrder(id);
+    const workDone = startWork();
     try {
       await viaRelayer(() => publishSealIntent(config, row.intent!));
       wallet.intentPublished(id);
@@ -1961,6 +1972,7 @@ export function PositionApp({
       }));
       setError(errorText(failure));
     } finally {
+      workDone();
       if (mount.current) setSendingOrder(undefined);
     }
   }
@@ -5772,59 +5784,62 @@ export function PositionApp({
           throw new Error("The relayer doesn’t offer this batch tier or wait.");
         return feeOf(quoted.relay.fee?.shares ?? 0n);
       },
-      send: async (row, slot, tier, window) => {
-        const to = pay(row.to);
-        const quoted = await batchRelay(
-          config,
-          "transfer",
-          pos,
-          wallet.chainTime,
-          {
-            newRoot: slot.fresh,
-            tier,
-            window: slot.fresh ? FRESH_ROOT_BATCH_WINDOW : window,
-            route: groupRoute,
-          },
-        );
-        if (!quoted) throw new Error("The relayer no longer batches this.");
-        const sent = await wallet.directSend(
-          undefined,
-          pos,
-          row.shares,
-          to,
-          quoted.relay,
-          slot.notes,
-        );
-        if (!sent.batch) {
+      // Each payment holds off the auto-lock while it proves and the relayer takes it.
+      send: (row, slot, tier, window) =>
+        whileWorking(async () => {
+          const to = pay(row.to);
+          const quoted = await batchRelay(
+            config,
+            "transfer",
+            pos,
+            wallet.chainTime,
+            {
+              newRoot: slot.fresh,
+              tier,
+              window: slot.fresh ? FRESH_ROOT_BATCH_WINDOW : window,
+              route: groupRoute,
+            },
+          );
+          if (!quoted) throw new Error("The relayer no longer batches this.");
+          const sent = await wallet.directSend(
+            undefined,
+            pos,
+            row.shares,
+            to,
+            quoted.relay,
+            slot.notes,
+          );
+          if (!sent.batch) {
+            await record(sent.transactionHash ?? "", row);
+            return { deadline: Number(quoted.relay.deadline) };
+          }
+          await queueBatch(sent.batch, {
+            title: en("Direct payment"),
+            amount: shown(row.amount),
+            token: symbol,
+            entry: entryOf(row),
+          });
+          return { deadline: Number(sent.batch.deadline) };
+        }),
+      sendNow: (row) =>
+        whileWorking(async () => {
+          const to = pay(row.to);
+          const relay = await fundsRelay(
+            config,
+            "transfer",
+            pos,
+            wallet.chainTime,
+          );
+          const sent = await wallet.directSend(
+            undefined,
+            pos,
+            row.shares,
+            to,
+            relay,
+          );
+          playPaymentSound("sent");
           await record(sent.transactionHash ?? "", row);
-          return { deadline: Number(quoted.relay.deadline) };
-        }
-        await queueBatch(sent.batch, {
-          title: en("Direct payment"),
-          amount: shown(row.amount),
-          token: symbol,
-          entry: entryOf(row),
-        });
-        return { deadline: Number(sent.batch.deadline) };
-      },
-      sendNow: async (row) => {
-        const to = pay(row.to);
-        const relay = await fundsRelay(
-          config,
-          "transfer",
-          pos,
-          wallet.chainTime,
-        );
-        const sent = await wallet.directSend(
-          undefined,
-          pos,
-          row.shares,
-          to,
-          relay,
-        );
-        playPaymentSound("sent");
-        await record(sent.transactionHash ?? "", row);
-      },
+        }),
       until: batchUntil,
     };
   };

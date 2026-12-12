@@ -356,9 +356,10 @@ export function useAccountAccess(
     [session, setSession],
   );
   // Auto-lock: only time with no sign of the person counts (no pointer movement, scrolling,
-  // typing, touch or focus in any SEAL tab; account-session keeps that clock). The account stays
-  // open while its unlock is held; once the delay or a Lock in another tab ends it, the account
-  // closes here. Work in progress defers that until it is done.
+  // typing, touch or focus in any SEAL tab; account-session keeps that clock). An action the person
+  // waits on counts as activity until it ends (`startWork`), so the delay never runs out mid-action.
+  // The account stays open while its unlock is held; once the delay or a Lock in another tab ends
+  // it, the account closes here. Work in progress defers that until it is done.
   useEffect(() => {
     if (!session?.vault.access) return;
     const id = session.address;

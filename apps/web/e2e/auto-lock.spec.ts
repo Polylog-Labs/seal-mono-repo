@@ -286,3 +286,50 @@ test("a new tab opens without the password; activity in either tab keeps both; L
   await expect(accountDock(next)).toHaveCount(0, { timeout: 30_000 });
   expect(await addressOf(next)).toBe(address);
 });
+
+test("an action the person waits on never auto-locks, in any tab: the delay starts again once it ends", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240_000);
+  await page.clock.install();
+  await installPool(page, mock);
+  await createAccount(page);
+  await privateAddress(page);
+  const unlockShared = (tab: Page) =>
+    tab.evaluate(() => localStorage.getItem("seal:unlock-shared:v1"));
+  expect(await unlockShared(page)).not.toBeNull();
+  /** `minutes` pass a minute at a time, as a background tab's timers run. */
+  const pass = async (minutes: number) => {
+    for (let minute = 0; minute < minutes; minute++)
+      await page.clock.fastForward("01:00");
+  };
+  // A long action, as a group of payments proved and sent one after another: the app's own
+  // marker for work the person waits on (account-session.ts), held until the test ends it. Proofs
+  // can't stand in here: each has its own timeout on the page's clock.
+  await page.evaluate(async () => {
+    const session = await import("/src/account-session.ts");
+    (window as unknown as { endWork: () => void }).endWork =
+      session.startWork();
+  });
+
+  // 25 minutes with no input, past the 20-minute default: the account stays open, here and for a
+  // new tab, which takes the unlock without the password.
+  await pass(25);
+  expect(await unlockShared(page)).not.toBeNull();
+  await expect(accountDock(page)).toHaveCount(0);
+  const next = await context.newPage();
+  await installPool(next, mock);
+  await expect(otherTab(next)).toBeVisible();
+  await next.close();
+
+  // It ends: the delay runs from then, not from the last input.
+  await page.evaluate(() =>
+    (window as unknown as { endWork: () => void }).endWork(),
+  );
+  await pass(19);
+  expect(await unlockShared(page)).not.toBeNull();
+  await page.clock.fastForward("01:30");
+  await expect.poll(() => unlockShared(page)).toBeNull();
+  await locked(page);
+});

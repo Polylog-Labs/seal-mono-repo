@@ -5,10 +5,12 @@ import { scopeAccountKeyCache } from "./account-key-cache";
  * The unlocked account, kept until the person stops using SEAL, and only ever in memory.
  *
  * One clock decides: the last sign of the person (pointer, keys, scrolling, touch, focus) in any
- * tab of this site, kept in localStorage so every tab reads the same time. Once the auto-lock
- * delay passes with no sign of them, the unlock is over in every tab, whatever happens next: the
- * gap is checked before any new activity counts, on every load before anything is handed over,
- * and by each tab's timer.
+ * tab of this site, kept in localStorage so every tab reads the same time. Work the person started
+ * and is waiting on (a proof, a submission, a transaction: `startWork`) counts as a sign of them
+ * until it ends, so the delay never runs out mid-action and starts again when it does. Once the
+ * auto-lock delay passes with no sign of them, the unlock is over in every tab, whatever happens
+ * next: the gap is checked before any new activity counts, on every load before anything is
+ * handed over, and by each tab's timer.
  *
  * Where the unlock is kept, all of it memory that ends with the browser:
  * - In this page: the vault key as a non-extractable CryptoKey (the raw bytes an unlock produced
@@ -171,6 +173,75 @@ export function recordActivity(now = Date.now(), force = false) {
   if (!force && now >= written && now - written < ACTIVITY_WRITE_MS) return;
   written = now;
   writeLocal(ACTIVITY, String(now));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work the person started and is waiting on.
+
+/**
+ * How often running work tells the shared clock the person is still here. Far inside the shortest
+ * delay (5 minutes), even in a background tab whose timers the browser runs once a minute.
+ */
+const WORK_BEAT_MS = 15_000;
+/**
+ * Work still running after this long is stuck, not running: it no longer holds off the lock, and
+ * its end doesn't count as a sign of the person.
+ */
+export const WORK_LIMIT_MS = 2 * 60 * 60_000;
+
+/** When each piece of this tab's running work started. */
+const work = new Map<object, number>();
+let beat: ReturnType<typeof setInterval> | undefined;
+
+/** True while this tab runs work the person started, begun less than `WORK_LIMIT_MS` ago. */
+export function workRunning(now = Date.now()): boolean {
+  for (const started of work.values())
+    if (now - started < WORK_LIMIT_MS) return true;
+  return false;
+}
+
+/**
+ * Work the person started and is waiting on: proving, submitting, waiting for its own transaction
+ * or the relayer's answer. While it runs it counts as activity, on the shared clock every tab and
+ * the unlock worker read, so the auto-lock delay starts again from when it ends. It never brings
+ * back an unlock that already ended (the gap is checked first, as for any activity), and Lock
+ * still ends everything at once. Call the returned function when the work ends, however it ends;
+ * a second call does nothing.
+ */
+export function startWork(now = Date.now()): () => void {
+  const token = {};
+  recordActivity(now, true);
+  work.set(token, now);
+  if (beat === undefined && typeof setInterval !== "undefined")
+    beat = setInterval(workBeat, WORK_BEAT_MS);
+  return () => {
+    const started = work.get(token);
+    if (started === undefined) return;
+    work.delete(token);
+    const end = Date.now();
+    if (end - started < WORK_LIMIT_MS) recordActivity(end, true);
+    if (!work.size) stopWorkBeat();
+  };
+}
+
+/** Runs `task` as work the person is waiting on (`startWork`), until it settles. */
+export async function whileWorking<T>(task: () => Promise<T>): Promise<T> {
+  const done = startWork();
+  try {
+    return await task();
+  } finally {
+    done();
+  }
+}
+
+function workBeat() {
+  const now = Date.now();
+  if (workRunning(now)) recordActivity(now, true);
+  else stopWorkBeat();
+}
+function stopWorkBeat() {
+  clearInterval(beat);
+  beat = undefined;
 }
 
 let watchingActivity = false;
