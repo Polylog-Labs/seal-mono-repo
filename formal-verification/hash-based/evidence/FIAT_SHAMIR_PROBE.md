@@ -299,6 +299,39 @@ returns both digests and the complete reply. `probe_count` proves that
 three public calls suffice and two do not. `probe_distance` gives a
 distance below `2^-124` for this client with fuel three.
 
+## Retry limits and exhaustion
+
+[SamplerFuel](../arklib/SealStark/SamplerFuel.lean) adds a monitor that
+returns an outer `none` on the first exhausted typed call. A client that
+finishes normally returns `some` of its own output, even if that output
+is itself `none`. Monitoring uses no extra public queries. In the ideal
+game every typed query succeeds, so removing the monitor preserves the
+whole output. In the real game `exhaustion` bounds the chance of any
+observed exhaustion by the allowance above. The `discard_control`
+client always returns `false` in the original game. Its monitored run
+has positive probability of exhaustion at every finite limit. The
+witness is a possible random-oracle table, with no assumption about
+finding a preimage under a concrete hash.
+
+Compare a longer real draw with the shorter monitored draw. They use
+the same answers and residual cache until success or the cutoff. Give
+the monitored client the event of interest whenever it exhausts. This
+upper bounds the longer client's event probability, and the ideal
+client never receives this concession. `transfer` therefore pays the
+comparison cost just once. `common_simulator` uses a single three-block
+simulator for every finite real limit `f ≥ 3`. For at most `Q` public
+calls the resulting distance is at most
+
+```
+Q · (2^-126 + (6 Q + 1) / 2^256).
+```
+
+`accounting` still charges up to `Q · f` real digest calls, including
+refills, and at most `Q` ideal quintic queries. `uniform_distance`
+bounds this component below `2^-61` when `Q ≤ 2^64`, with no upper
+bound on the finite retry limit. This statement does not bound the gas
+of the deployed verifier or establish almost-sure termination.
+
 ## Remaining transcript obligations
 
 This is a classical random-oracle result for the bounded first withdrawal
@@ -340,7 +373,7 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake build SealStark.AdaptiveChallenge && \
+(cd formal-verification/hash-based/arklib && lake build SealStark.SamplerFuel && \
   lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)

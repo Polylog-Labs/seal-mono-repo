@@ -15,7 +15,7 @@ open scoped ProbabilityTheory ENNReal
 noncomputable section
 
 /-- A one-sided event bound suffices because both computations are lossless. -/
-private theorem distance {A : Type} (real ideal : ProbComp A) {ε : ℝ}
+theorem distance {A : Type} (real ideal : ProbComp A) {ε : ℝ}
     (nonneg : 0 ≤ ε)
     (bound : ∀ p : A → Prop,
       (Pr{let x ← real}[p x]).toReal ≤ (Pr{let x ← ideal}[p x]).toReal + ε) :

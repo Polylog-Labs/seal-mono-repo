@@ -3,6 +3,7 @@ import SealStark.LazyDraw
 import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
+import SealStark.SamplerFuel
 
 namespace SealStark.FirstAlphaBridge
 
@@ -202,5 +203,22 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.DigestExperiment.event_bound
 #print axioms SealStark.DigestExperiment.probe_count
 #print axioms SealStark.DigestExperiment.probe_distance
+#print axioms SealStark.SamplerFuel.monitor_pure
+#print axioms SealStark.SamplerFuel.monitor_step
+#print axioms SealStark.SamplerFuel.monitor_cost
+#print axioms SealStark.SamplerFuel.ideal_monitor
+#print axioms SealStark.SamplerFuel.ideal_total
+#print axioms SealStark.SamplerFuel.exhaustion
+#print axioms SealStark.SamplerFuel.draw_le
+#print axioms SealStark.SamplerFuel.longer_le
+#print axioms SealStark.SamplerFuel.transfer
+#print axioms SealStark.SamplerFuel.distance_longer
+#print axioms SealStark.SamplerFuel.common_simulator
+#print axioms SealStark.SamplerFuel.uniform_distance
+#print axioms SealStark.SamplerFuel.reject_all
+#print axioms SealStark.SamplerFuel.exhaustion_possible
+#print axioms SealStark.SamplerFuel.one_call
+#print axioms SealStark.SamplerFuel.accounting
+#print axioms SealStark.SamplerFuel.discard_control
 
 end SealStark.FirstAlphaBridge

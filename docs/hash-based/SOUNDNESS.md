@@ -328,6 +328,11 @@ oracle with one online simulator using cached uniform quintics. For Q
 adaptive public calls, including raw prefix and refill queries, the
 simulator makes at most Q quintic queries. The client output distributions
 have total variation distance at most Q·(2^-126 + (2fQ + 1)/2^256).
+A monitor that stops on exhaustion gives a stronger comparison with
+one three-block simulator for every finite f ≥ 3. Its bound is
+Q·(2^-126 + (6Q + 1)/2^256), while the real game can use up to Q·f
+digest calls. The monitor also bounds the probability of any exhaustion
+at cutoff three by this expression, even when the client ignores it.
 The proof uses information-theoretic conditional sampling. The verifier
 loop, the next typed challenge (`zeta`), the shared query budget across
 rounds and round-by-round extraction remain open.
