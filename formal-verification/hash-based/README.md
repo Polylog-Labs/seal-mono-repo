@@ -590,9 +590,13 @@ It pins ArkLib and its dependencies in its Lake manifest.
   seventeen queries depend on the early data. `QueryDomain.direct_data` proves
   equality for each selected trace and quotient row at its bit-reversed exponent.
   `QueryDomain.reverses_draw` verifies the parsed Yul index reversal using CompPoly.
-* The [withdrawal transcript inventory](evidence/WITHDRAW_TRANSCRIPT.md)
-  relates every proof byte to its read phase and its conditional algebraic
-  or open simulation obligation. The first open byte range is the trace root.
+* The [direct transcript inventory](evidence/WITHDRAW_TRANSCRIPT.md)
+  replays challenges and query indices and partitions all four direct
+  fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
+  first challenge for fresh, distinct leaf keys in a shared random oracle.
+  `TraceAlpha.fresh_stage` delays installing those keys until after the
+  challenge, preserving the continuation and final cache. Joint simulation
+  of adaptive openings without the private keys remains open.
 * `AdaptiveFri.simulates` couples the whole initial client FRI polynomial,
   early trace/chunk/randomizer openings and later queried residues when the
   row selector sees that polynomial. `ClientFriWord.schedule` includes current
