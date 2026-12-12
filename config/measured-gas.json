@@ -1,18 +1,18 @@
 {
   "version": 1,
-  "notice": "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool: ETH in its idle position. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
-  "measuredAt": "2026-12-11T08:38:14.842Z",
+  "notice": "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool and ConvertAdapter. Conversions use both ETH positions. All other actions use idle ETH. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
+  "measuredAt": "2026-12-12T05:49:29.864Z",
   "chain": {
     "kind": "anvil",
     "chainId": 31337,
     "hardfork": "osaka",
     "fork": {
       "chainId": 1,
-      "block": 26605792,
-      "hash": "0x38649602e1e6168b84d63acee48ae3164e8cdcd071c34a1a9edd60e1e3ce44c0"
+      "block": 26612054,
+      "hash": "0x4ed91d19a4d4b7c3fa1eb2c4d8b4786de8ef91fa5a2db1067d7eae35a44cf999"
     },
     "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
-    "pool": "0x61b1179E34c9Dce200259FeBa1Df02551B304112",
+    "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
     "positions": [
       {
         "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -155,7 +155,7 @@
       "action": "deposit",
       "notes": 0,
       "relayed": false,
-      "gas": 120868,
+      "gas": 186188,
       "calldataBytes": 164
     },
     {
@@ -176,8 +176,8 @@
       "operation": "transfer",
       "notes": 1,
       "relayed": true,
-      "gas": 4421045,
-      "calldataBytes": 82180
+      "gas": 4407349,
+      "calldataBytes": 81796
     },
     {
       "id": "transfer-2-relayed",
@@ -187,8 +187,8 @@
       "operation": "transfer",
       "notes": 2,
       "relayed": true,
-      "gas": 4558173,
-      "calldataBytes": 81796
+      "gas": 4527426,
+      "calldataBytes": 80452
     },
     {
       "id": "withdraw-2-relayed",
@@ -198,8 +198,30 @@
       "operation": "withdraw",
       "notes": 2,
       "relayed": true,
-      "gas": 4491603,
-      "calldataBytes": 80452
+      "gas": 4556554,
+      "calldataBytes": 83140
+    },
+    {
+      "id": "convert-idle-aave-2-relayed",
+      "label": "Convert idle ETH to Aave through the relayer (two notes, public fee)",
+      "method": "ConvertAdapter.convert",
+      "action": "convert",
+      "operation": "convert",
+      "notes": 2,
+      "relayed": true,
+      "gas": 4950623,
+      "calldataBytes": 81604
+    },
+    {
+      "id": "convert-aave-idle-2-relayed",
+      "label": "Convert Aave ETH to idle through the relayer (two notes, public fee)",
+      "method": "ConvertAdapter.convert",
+      "action": "convert",
+      "operation": "convert",
+      "notes": 2,
+      "relayed": true,
+      "gas": 4768838,
+      "calldataBytes": 79940
     },
     {
       "id": "consolidate-8",
@@ -208,8 +230,8 @@
       "action": "consolidate",
       "notes": 8,
       "relayed": true,
-      "gas": 4569784,
-      "calldataBytes": 87556
+      "gas": 4587929,
+      "calldataBytes": 88260
     },
     {
       "id": "consolidate-relayed",
@@ -219,8 +241,8 @@
       "operation": "consolidate",
       "notes": 2,
       "relayed": true,
-      "gas": 9009116,
-      "calldataBytes": 167624
+      "gas": 9037881,
+      "calldataBytes": 168904
     },
     {
       "id": "batch-3",
@@ -230,28 +252,28 @@
       "notes": 0,
       "relayed": true,
       "slots": 3,
-      "gas": 15873705,
-      "gasPerSlot": 5291235,
-      "calldataBytes": 200496,
+      "gas": 15824610,
+      "gasPerSlot": 5274870,
+      "calldataBytes": 202384,
       "transactions": [
         {
           "method": "authenticateCompact(inputs)",
-          "gas": 2458650,
-          "calldataBytes": 61188
+          "gas": 2488950,
+          "calldataBytes": 61956
         },
         {
           "method": "authenticateCompact(fri)",
-          "gas": 2271830,
-          "calldataBytes": 56516
+          "gas": 2316930,
+          "calldataBytes": 57636
         },
         {
           "method": "certify",
-          "gas": 10377262,
+          "gas": 10377559,
           "calldataBytes": 80772
         },
         {
           "method": "settle",
-          "gas": 765963,
+          "gas": 641171,
           "calldataBytes": 2020
         }
       ]

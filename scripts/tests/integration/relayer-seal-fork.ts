@@ -562,6 +562,29 @@ async function run() {
 
   say("5b. two-note ETH conversions in both directions through the relayer");
   const ETH_AAVE = positionId(ZeroAddress, "aave");
+  const pricing = (await get("relay/info")).pricing;
+  const source = writeGas ? "config" : "measured";
+  const executorGas = env.service.runtime.actionGas.convert;
+  assert.ok(executorGas);
+  let pricedGas = executorGas;
+  if (!writeGas) {
+    const report = JSON.parse(
+      readFileSync(join(root, "config/measured-gas.json"), "utf8"),
+    );
+    const forms = report.measurements.filter(
+      (row: { operation: string; relayed: boolean; notes: number }) =>
+        row.operation === "convert" && row.relayed && row.notes === 2,
+    );
+    assert.equal(forms.length, 2);
+    assert.equal(pricing.measuredGasDigest, report.sources.digest);
+    assert.equal(pricing.measuredGasAllowanceBps, 11_500);
+    const worst = Math.max(...forms.map((row: { gas: number }) => row.gas));
+    pricedGas = Math.ceil((worst * 11_500) / 10_000);
+    assert.ok(pricedGas < executorGas, "the quote should use the receipts");
+  }
+  assert.equal(pricing.operations.convert.gasSource, source);
+  assert.equal(pricing.operations.convert.gas, pricedGas);
+  console.log(`   conversion pricing: ${source}, ${pricedGas} gas`);
   const dave = wallet("dave", DAVE);
   const convert = async (from: string, to: string) => {
     const input = (await dave.balances()).find((b) => b.position.id === from);
@@ -581,6 +604,19 @@ async function run() {
     const quote = quotes.at(-1)!;
     assert.equal(quote.operation, "convert");
     assert.equal(quote.newRoot, false);
+    const cost = quote.networkCost;
+    assert.equal(cost.gasSource, source);
+    assert.equal(cost.gas, pricedGas);
+    assert.equal(cost.claimWei, "0");
+    // With neither a fee note nor a root commitment the charge is entirely in wei.
+    const network = BigInt(pricedGas) * BigInt(String(cost.gasPriceWei));
+    const service =
+      (network * BigInt(String(cost.serviceMarkupBps)) + 9_999n) / 10_000n +
+      BigInt(String(cost.minimumProfitWei));
+    assert.equal(cost.executionWei, network.toString());
+    assert.equal(cost.totalWei, network.toString());
+    assert.equal(cost.serviceWei, service.toString());
+    assert.equal(BigInt(quote.fee), network + service);
     const result = await relayed(quote);
     assert.equal(result.receipts.length, 1);
     const receipt = result.receipts[0];
@@ -1096,6 +1132,37 @@ async function run() {
   assert.equal(submitted.args.settled, BigInt(PLANNED));
   assert.equal(submitted.args.skipped, 0n);
 
+  // Read the completed cohort through the SDK. A previous cached report
+  // can still show a batch in flight when the receipt first arrives.
+  const batchHistory = await until(
+    "batch history at settlement",
+    async () => {
+      const state = await client.batch();
+      if (
+        !state.enabled ||
+        state.block < settleReceipt.blockNumber ||
+        state.inFlight ||
+        !state.history.batches24h
+      )
+        return;
+      return state.history;
+    },
+    60,
+  );
+  assert.equal(batchHistory.batches24h, 1);
+  assert.equal(batchHistory.settled24h, PLANNED);
+  assert.equal(batchHistory.admitted24h, PLANNED + 1); // Includes Alice's skipped slot.
+  const { aggregationSeconds } = batchHistory;
+  assert.ok(aggregationSeconds !== null && aggregationSeconds > 0);
+  const timing = {
+    threads: runtime.batch.threads,
+    aggregateTimeoutSeconds: runtime.batch.aggregateTimeoutSeconds,
+    aggregationSeconds,
+  };
+  console.log(
+    `   aggregation: ${aggregationSeconds} s, ${timing.threads} threads, ${timing.aggregateTimeoutSeconds} s timeout`,
+  );
+
   // Balances and notes.
   const fee = (name: string) => slots.find((slot) => slot.name === name)!.fee;
   const batchPayout = settleReceipt.logs
@@ -1354,6 +1421,7 @@ async function run() {
             calldataBytes: batchBytes[i],
           })),
           settlementGas: batchGasTotal,
+          timing,
         }),
     );
   }

@@ -52,7 +52,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81796
+        "nonzero": 80452
       },
       "label": "transfer",
       "source": "hash-based-planning-budgets"
@@ -67,7 +67,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 82180
+        "nonzero": 81796
       },
       "label": "claim",
       "source": "hash-based-planning-budgets"
@@ -82,9 +82,24 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80452
+        "nonzero": 83140
       },
       "label": "withdraw",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "1:convert:*:*",
+      "chainId": 1,
+      "action": "convert",
+      "gas": 6000000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 81604
+      },
+      "label": "convert",
       "source": "hash-based-planning-budgets"
     },
     {
@@ -97,7 +112,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 167624
+        "nonzero": 168904
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"
@@ -142,7 +157,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81796
+        "nonzero": 80452
       },
       "label": "transfer",
       "source": "hash-based-planning-budgets"
@@ -157,7 +172,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 82180
+        "nonzero": 81796
       },
       "label": "claim",
       "source": "hash-based-planning-budgets"
@@ -172,9 +187,24 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80452
+        "nonzero": 83140
       },
       "label": "withdraw",
+      "source": "hash-based-planning-budgets"
+    },
+    {
+      "id": "8453:convert:*:*",
+      "chainId": 8453,
+      "action": "convert",
+      "gas": 6000000,
+      "bytes": 98304,
+      "kind": "planning-budget",
+      "proofScheme": "hash-based",
+      "calldata": {
+        "zero": 0,
+        "nonzero": 81604
+      },
+      "label": "convert",
       "source": "hash-based-planning-budgets"
     },
     {
@@ -187,7 +217,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 167624
+        "nonzero": 168904
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"

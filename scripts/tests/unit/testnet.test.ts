@@ -134,10 +134,38 @@ test("Ethereum budgets cover the fork measurements of every relayed operation wi
     );
     assert.ok(forms.length, operation);
     if (operation === "convert") {
-      for (const id of [
+      const ids = [
         "convert-idle-aave-2-relayed",
         "convert-aave-idle-2-relayed",
-      ]) {
+      ];
+      const plan = JSON.parse(
+        readFileSync(
+          new URL("../../../config/gas-estimates.json", import.meta.url),
+          "utf8",
+        ),
+      );
+      const catalog = JSON.parse(
+        readFileSync(
+          new URL("../../../config/action-gas.json", import.meta.url),
+          "utf8",
+        ),
+      );
+      assert.deepEqual(
+        [...plan.basis.measurements.convert].sort(),
+        [...ids].sort(),
+      );
+      const entry = catalog.entries.find(
+        (item: { id: string }) => item.id === "1:convert:*:*",
+      );
+      assert.equal(entry?.gas, 6_000_000);
+      assert.equal(entry.bytes, 98_304);
+      assert.equal(
+        entry.calldata.nonzero,
+        Math.max(
+          ...forms.map((form: { calldataBytes: number }) => form.calldataBytes),
+        ),
+      );
+      for (const id of ids) {
         const row = forms.find((form: { id: string }) => form.id === id);
         assert.equal(row?.notes, 2, id);
         assert.equal(row.action, "convert");
