@@ -36,7 +36,7 @@ const ETHEREUM_ACTION_GAS: [(&str, u64); 4] = [
     ("withdraw", 6_000_000),
     ("transfer", 6_000_000),
     ("consolidate", 12_000_000),
-    ("convert", 6_000_000),
+    ("convert", 6_250_000),
 ];
 /// Ethereum mainnet's `feeClaimGas`: a transfer's budget.
 const ETHEREUM_CLAIM_GAS: u64 = 6_000_000;
