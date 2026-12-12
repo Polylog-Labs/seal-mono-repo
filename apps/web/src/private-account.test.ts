@@ -253,6 +253,40 @@ it("creates an account from 24 fresh words; this device keeps only the device-pa
   expect(depositGate(session.vault)).toMatch(/recovery file/);
 });
 
+it("prints offline backup hints without links, credentials or changes to the attached words", async () => {
+  const phrase = createRootPhrase((size) => new Uint8Array(size));
+  const account = { id: "0x1234", name: "Archive" };
+  const original = recoveryFilePdf(phrase, account, 123456);
+  const pdf = recoveryFilePdf(
+    phrase,
+    {
+      ...account,
+      backupRelayers: [
+        "https://archive.example:8443",
+        "https://archive.example:8443",
+        "https://user@private.example",
+        "https://path.example/private",
+        "https://query.example?private",
+        "https://fragment.example#private",
+        "file:///private",
+        "https://malformed.example\n/Launch",
+      ],
+    },
+    123456,
+  );
+  const text = new TextDecoder("latin1").decode(pdf);
+  expect(text).toContain("Backup relayers");
+  expect(text.match(/archive \. example:8443/g)).toHaveLength(1);
+  expect(text).not.toMatch(
+    /private|query \.|fragment \.|path \.|malformed|\/URI|\/JavaScript|\/Launch|\/Image|https?:\/\//i,
+  );
+  expect(await readRecoveryFile(pdf)).toBe(phrase);
+  expect(await readRecoveryFile(original)).toBe(phrase);
+  expect(
+    recoveryFilePdf(phrase, { ...account, backupRelayers: [] }, 123456),
+  ).toEqual(original);
+});
+
 it("the recovery file is a static PDF that holds the words, and checks locally", async () => {
   // “seed” is a valid BIP39 word. Use a fixed phrase so the PDF label check only tests labels.
   const { session, phrase } = await create(

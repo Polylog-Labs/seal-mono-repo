@@ -13,6 +13,7 @@ import {
   GAP,
   RETAINED,
   backupRelayers,
+  configuredBackupRelayers,
   backupTargets,
   fetchAllBackups,
   findEnd,
@@ -23,7 +24,7 @@ import {
   type BackupLog,
   type BackupLogStore,
 } from "./account-backup-relayer";
-import { relayerStatsKey } from "./relayer-pool";
+import { relayerStatsKey, userRelayersKey } from "./relayer-pool";
 import type { Config } from "./types";
 
 const sha = (bytes: Uint8Array | string) =>
@@ -136,6 +137,45 @@ const file = (n: number) => JSON.stringify({ format: "seal-account", n });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("relayers", () => {
+  it("lists configured backup origins for an offline recovery file without probing them", () => {
+    const deployment = {
+      relayerUrl: "https://A.example/",
+      relayers: [
+        "https://a.example",
+        "https://b.example/",
+        "https://b.example/route",
+        "https://user@excluded.example",
+        "http://example.com",
+        "https://bad.example?query",
+      ],
+    } as Config;
+    const network = vi.fn();
+    vi.stubGlobal("fetch", network);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === userRelayersKey(deployment)
+          ? JSON.stringify([
+              "https://mine.example:8443",
+              "https://ignored.example/path",
+            ])
+          : null,
+    });
+    expect(configuredBackupRelayers(deployment)).toEqual([
+      "https://a.example",
+      "https://b.example",
+      "https://mine.example:8443",
+    ]);
+    expect(
+      configuredBackupRelayers({
+        ...deployment,
+        relayers: Array.from(
+          { length: 20 },
+          (_, i) => `https://archive-${i}.example`,
+        ),
+      }),
+    ).toHaveLength(10);
+    expect(network).not.toHaveBeenCalled();
+  });
   it("uses the deployment's relayers and ignores the peers a relayer names", async () => {
     const a = new FakeRelayer("https://a.example", [
       "https://b.example",
