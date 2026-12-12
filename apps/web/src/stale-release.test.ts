@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { reloadOnStaleRelease } from "./stale-release";
+import { proofEnded, proofStarted } from "./proof-activity";
 
 function setup() {
   const listeners: ((event: Event) => void)[] = [];
@@ -30,6 +31,21 @@ function setup() {
 }
 
 describe("a tab left open across a deploy", () => {
+  it("keeps the account open during a proof and can still reload on the next failure", async () => {
+    const { reload, beforeReload, fail } = setup();
+    proofStarted();
+    try {
+      fail();
+      expect(beforeReload).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      proofEnded();
+    }
+    fail();
+    expect(beforeReload).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
   it("drops the open account everywhere, then reloads once when a code file the old release named is gone", async () => {
     const { reload, beforeReload, fail } = setup();
     const event = fail();
