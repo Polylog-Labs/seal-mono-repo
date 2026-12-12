@@ -12,13 +12,15 @@ The trade-off is cost: a STARK is about 79 KB and costs about 4.4 million gas pe
 
 ## What a proof reveals
 
-The client masks its execution trace and salts its commitments. Its zero knowledge comes from randomness, not from a hard problem, so a recorded proof gives a future quantum computer nothing to decrypt. A direct settlement still publishes its public inputs, including commitments, nullifiers and any public withdrawal. A batch exposes the client statements that the aggregator must verify. Transaction timing, token flows and the relayer's observations can link activity across these boundaries. See the [zero-knowledge analysis](../hash-based/ZK.md) and [privacy guide](PRIVACY.md).
+The client masks its execution trace and salts its commitments. These measures aim to hide the witness. The [zero-knowledge analysis](../hash-based/ZK.md) establishes results for parts of the proof. A complete argument covering the recorded transcript and its implementation remains open. The aggregation layers do not provide zero knowledge. A direct settlement still publishes its public inputs, including commitments, nullifiers and any public withdrawal. A batch exposes the client statements that the aggregator must verify. Transaction timing, token flows and the relayer's observations can link activity across these boundaries. See the [privacy guide](PRIVACY.md).
 
-Commitments and nullifiers are hashes, not encryptions, and no note ciphertext is stored on chain. Note openings travel off chain, sealed for the recipient; the chain records only each message's hash.
+Commitments and nullifiers use hashes. Note openings travel off chain in encrypted messages. The chain records each memo’s hash and a separate recovery hint.
 
 ## Encrypted messages
 
-A receiver's memo uses X-Wing, which combines ML-KEM-768 and X25519. The recipient uses a viewing key to recover its contents. Reading a recorded message would need both ML-KEM-768, a post-quantum scheme, and X25519, a classical one, to break. A leaked viewing key can expose messages encrypted for that key. The security assumptions for hiding the recipient's identity differ from those for hiding the message contents: which address a message was sent to rests on ML-KEM-768 alone. See the [envelope design review](../../releases/qualification/pq-encryption/design-review.md).
+A receiver’s memo uses X-Wing, which combines ML-KEM-768 with X25519. Under the construction’s assumptions, either component can keep the contents secret. A leaked viewing secret exposes messages addressed to that key.
+
+Hiding which address received a message needs a separate analysis. An observer who can link the ML-KEM ciphertext to a public address can identify the recipient even if X25519 still protects the contents. Quantum recipient anonymity for SEAL’s complete envelope remains unproven. The [release review](../../releases/qualification/pq-encryption/release-review.md) explains the assumptions and what a relayer, maker or memo store can see.
 
 ## What is not covered
 
