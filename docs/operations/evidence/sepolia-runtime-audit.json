@@ -1,7 +1,7 @@
 {
   "chain_id": 11155111,
-  "block": 12316554,
-  "block_hash": "0x1665114a283a4bdeabd099fd660ff134d6e813eb0edf589a76a5a33a67489dec",
+  "block": 12321747,
+  "block_hash": "0xabb7a71b19fba397bb985b90c89f998d16b29fc650fd4991afe0ef18105f8c8a",
   "runtimes": [
     {
       "name": "SepoliaAaveV3",
@@ -873,7 +873,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        848718422098705918423371510647535437848016970952
+        8.487184220987059e+47
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -884,7 +884,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        2310220059429608836627056343363818457503949513928
+        2.3102200594296088e+48
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -895,7 +895,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        973698271221026447328515119558928420496937858000
+        9.736982712210264e+47
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -906,7 +906,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        2435199908551929365532199952275211440152870400976
+        2.4351999085519295e+48
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -917,7 +917,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        1456967950781941026232506929948563475793628930903
+        1.456967950781941e+48
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -928,7 +928,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        2918469588112843944436191762664846495449561473879
+        2.918469588112844e+48
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -939,7 +939,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        239483873497547384431979563900483016327709220099
+        2.3948387349754738e+47
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -950,7 +950,7 @@
       "address": "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3",
       "getter": "registered(uint256)",
       "arguments": [
-        1700985510828450302635664396616766035983641763075
+        1.7009855108284503e+48
       ],
       "expected": 1,
       "reply": "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -1085,42 +1085,291 @@
       "status": "matched"
     }
   ],
-  "source": "c2bc77e96cbc43f1b4a84503aa03b693729173a6",
-  "servedProver": {
-    "base": "https://app.sealpool.app/prover/36acf10b1309665d/",
-    "files": {
-      "pkg-threads/seal_wasm.js": {
-        "sha256": "954014625e1800fcb637bc2ce0efbcfc0bdf238972a3cd812cc3010a38a99bc7",
-        "bytes": 32005
-      },
-      "pkg-threads/seal_wasm_bg.wasm": {
-        "sha256": "2d6fb2d163ae1c859c20ec4de78384b35bdac8fb32a6264faeeb56d31c48b6cb",
-        "bytes": 2812749
-      },
-      "pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": {
-        "sha256": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
-        "bytes": 4559
-      },
-      "pkg/seal_wasm.js": {
-        "sha256": "58ff11b192881e48ee8cfa2ddd1c941d558a683557042c6e1cf17d548feb7dcf",
-        "bytes": 27147
-      },
-      "pkg/seal_wasm_bg.wasm": {
-        "sha256": "ecf35b872aca1b435b236c13ecfea676d161f599f9d5d3a92bc676b4700cc92f",
-        "bytes": 2423394
-      }
+  "transactions": [
+    {
+      "step": "SepoliaAaveV3",
+      "block": 12315515,
+      "hash": "0xa8f6cd4817a8a8b402b93e63b542149cc64c6b9cc173f57de21a7f6cbc10a9b6",
+      "status": "matched"
+    },
+    {
+      "step": "SepoliaAToken USDC",
+      "block": 12315516,
+      "hash": "0x55fb5779f13d18af47ae67017565e98d019ff85644c321aa6f80949011424b49",
+      "status": "matched"
+    },
+    {
+      "step": "Aave reserve USDC",
+      "block": 12315517,
+      "hash": "0x52280f6c53e36de0bf8043ab324ce1e0b321251ec4a007374ec64367cc8c1762",
+      "status": "matched"
+    },
+    {
+      "step": "SepoliaAToken USDT",
+      "block": 12315518,
+      "hash": "0x934b5c2aa1f52872dc6479a3737c56de677912e5a69f7ac7293f2eb237f87b4a",
+      "status": "matched"
+    },
+    {
+      "step": "Aave reserve USDT",
+      "block": 12315519,
+      "hash": "0x7889bc508e7726ca886ba04337b856e961daff8d3b16301b39657f5a350b9ee7",
+      "status": "matched"
+    },
+    {
+      "step": "SepoliaAToken DAI",
+      "block": 12315520,
+      "hash": "0x1e7d2c5e1e9ce2aaeef4541f536ec2fdb1c5dbdf25f7d8a17d8ab69c8d9a13c8",
+      "status": "matched"
+    },
+    {
+      "step": "Aave reserve DAI",
+      "block": 12315521,
+      "hash": "0x30d05c80efee124dc35029f2cd5de12cd32dbf0acd86d447e956b2f974a91c75",
+      "status": "matched"
+    },
+    {
+      "step": "SepoliaAToken WBTC",
+      "block": 12315522,
+      "hash": "0x29094146f0f011f6223339ec3605dfa96992a3720041a2132347a67ea8799a4d",
+      "status": "matched"
+    },
+    {
+      "step": "Aave reserve WBTC",
+      "block": 12315523,
+      "hash": "0x57c5ce779a22ecc6585d0c448137d586f87062e5efcf2d3d2a8c1e495d76a0ba",
+      "status": "matched"
+    },
+    {
+      "step": "Poseidon1KB16",
+      "block": 12315524,
+      "hash": "0xa4af0ab5cd902db4c5b6b36ca89b0e4a6ce182ec545fe2c5b6acb7c56ce2db4d",
+      "status": "matched"
+    },
+    {
+      "step": "TransactP100TData",
+      "block": 12315525,
+      "hash": "0x0563ea91dc732938a6039136e22e1e1281d31e9b7077aeeb27e1aaf83cb36938",
+      "status": "matched"
+    },
+    {
+      "step": "TransactVerifierP100T",
+      "block": 12315526,
+      "hash": "0xdce6c6c5585db1d3d7e620549cd0e36db90d8ef389f2b426cba0721a37881db0",
+      "status": "matched"
+    },
+    {
+      "step": "ConsolidateP100TData",
+      "block": 12315527,
+      "hash": "0x7cbc0e43cc0f1b23b938f9abd954f90d70f3af97ec946776cea31ace9b1c4487",
+      "status": "matched"
+    },
+    {
+      "step": "ConsolidateVerifierP100T",
+      "block": 12315528,
+      "hash": "0x8e3374cf80d2e41d1b85369921c76e4ea07cb9ca71f9d443ee37f56da485b2b8",
+      "status": "matched"
+    },
+    {
+      "step": "RootTransact16P100Data0",
+      "block": 12315529,
+      "hash": "0x75ee4c800f67fe5eb64805299398350bb29adb2baa8bf3ec548fd7b2a9d080ae",
+      "status": "matched"
+    },
+    {
+      "step": "RootTransact16P100Data1",
+      "block": 12315530,
+      "hash": "0x585b40c429fb834d62edc32c2c96780a8863cd0f896f23b7252d7b7a1a0d79b9",
+      "status": "matched"
+    },
+    {
+      "step": "RootTransact16P100Data2",
+      "block": 12315532,
+      "hash": "0xec4b53b74999e45cb345354c25b84f4b3cbc302f2b92e76074076890d115c1ca",
+      "status": "matched"
+    },
+    {
+      "step": "RootVerifierTransact16P100",
+      "block": 12315533,
+      "hash": "0xdbc545b90cb01cb451b448b56e372419b61a3b35e60b2f8b6ff6a1cee8b1a693",
+      "status": "matched"
+    },
+    {
+      "step": "BatchSettlement",
+      "block": 12315534,
+      "hash": "0xb0253972ebd8fb260464e9de4af033b697f080d8e6dc5a1f83a18782932e08a8",
+      "status": "matched"
+    },
+    {
+      "step": "SealPool",
+      "block": 12315535,
+      "hash": "0xd2ef9fc44fb88ff57ef00d78fb1b0774889c01a0cf77aee7fe4b0e2198c0e941",
+      "status": "matched"
+    },
+    {
+      "step": "IntentAdapter",
+      "block": 12315536,
+      "hash": "0x8256de1577a98b73d221e1f7a2e76cbc71c42345aa7b5e53e066cb6fd7726ae6",
+      "status": "matched"
+    },
+    {
+      "step": "RfqAdapter",
+      "block": 12315537,
+      "hash": "0xa139c8a6242220b0ee7f8cb4024b6bbe3cf757a9a604f69e5460ed49061b68f2",
+      "status": "matched"
+    },
+    {
+      "step": "DepositAdapter",
+      "block": 12315538,
+      "hash": "0x352ec2661d9abc77bced248ab04207ff8b0706fc207e59e0e97991aeca2b1e26",
+      "status": "matched"
+    },
+    {
+      "step": "CallAdapter",
+      "block": 12315539,
+      "hash": "0x74716b357bb9947040274801566d2d614c8a74163010450803fb96245f758643",
+      "status": "matched"
+    },
+    {
+      "step": "ConvertAdapter",
+      "block": 12315540,
+      "hash": "0xb52bb1212f09218ee4fc73f886b358ce6e9840e34e3cbddbffaba0dc5f3d6b0e",
+      "status": "matched"
+    },
+    {
+      "step": "SealRouteSolver",
+      "block": 12315541,
+      "hash": "0xf73ce6ed4516ea53b6c47d45c9f591ec25f8fd02a844afbd6bcc2f2cd12605ca",
+      "status": "matched"
+    },
+    {
+      "step": "SealDepositAddressFactory",
+      "block": 12315542,
+      "hash": "0x3ad3a2adc382edcc79a6dc73b7f181eec1a3aea633a5ed6aaf919014e381fb30",
+      "status": "matched"
+    },
+    {
+      "step": "Register ETH idle",
+      "block": 12315543,
+      "hash": "0x8505004b01de170f26afef49df4896aadb7c3d665b15f479cf25267b948b6a01",
+      "status": "matched"
+    },
+    {
+      "step": "Register USDC idle",
+      "block": 12315544,
+      "hash": "0xe6d06f3a148e3177ffba535252668c14569fe6e42e5c1cbed12929a9be56a83c",
+      "status": "matched"
+    },
+    {
+      "step": "Register USDC aave",
+      "block": 12315545,
+      "hash": "0xd382968a87589b577e40095bfe6ed5c22390dda7757b74c129b352e8e7f6486b",
+      "status": "matched"
+    },
+    {
+      "step": "Register USDT idle",
+      "block": 12315546,
+      "hash": "0xba99282ad4953fbfda48a4b48dd59eb89358f62bae0f45904b86b5c78f3fe036",
+      "status": "matched"
+    },
+    {
+      "step": "Register USDT aave",
+      "block": 12315547,
+      "hash": "0x4ef2a27f42e01e32bb0963052755097e71ae76259df93c660653b728c4fabfc2",
+      "status": "matched"
+    },
+    {
+      "step": "Register DAI idle",
+      "block": 12315548,
+      "hash": "0xb9fe394542ca263df84bd510f314da69a469b1edd3bac1b329e5685b9d29008f",
+      "status": "matched"
+    },
+    {
+      "step": "Register DAI aave",
+      "block": 12315549,
+      "hash": "0x37ec799c79ce5bc2c88bb2b1851f74c56a862a0d0919690b0c7f51ef32704149",
+      "status": "matched"
+    },
+    {
+      "step": "Register WBTC idle",
+      "block": 12315550,
+      "hash": "0xd70eabba29f3116d086b381ee442beaf9740feed2da9ae6cd1548b5b03e02e23",
+      "status": "matched"
+    },
+    {
+      "step": "Register WBTC aave",
+      "block": 12315551,
+      "hash": "0x43d4a3e2aa5d1450b3412a211a2746a5632144e76e5ed71fa2f8074589cfb276",
+      "status": "matched"
+    },
+    {
+      "step": "RfqCalldata",
+      "block": 12315552,
+      "hash": "0xd277af1da16c715c2141e20c08c03706784f53110d0e9861eeccea01d234dd72",
+      "status": "matched"
     }
+  ],
+  "source": "6107654356b5053c7d6cb4170fdf3a71a911c1de",
+  "checkedAt": "2026-12-12T10:44:40.328Z",
+  "pool": "0x0b81b27c1f6be9e38e3c26a1704733a8605525d3",
+  "journalSha256": "d59a9671fd6ce2b8b8de1032b3533b056908b5f37986be25aebe08662fb0fb2c",
+  "configSha256": "b196f4d42e8293ced282b0fc27bdc367f11d01dc0689a69cc40dff2153e4b3e4",
+  "failed": [
+    "https://intent.sealpool.app/relay/health",
+    "https://intent.sealpool.app/relay/info"
+  ],
+  "hosted": {
+    "url": "https://app.sealpool.app/testnet-config.json",
+    "status": 200,
+    "bytes": 9544,
+    "sha256": "b196f4d42e8293ced282b0fc27bdc367f11d01dc0689a69cc40dff2153e4b3e4",
+    "matched": true
   },
-  "relayer": {
-    "checkedAt": "2026-12-11T16:05:10+00:00",
-    "pool": "0x0b81b27c1f6be9e38e3c26a1704733a8605525d3",
-    "chainId": 11155111,
-    "signingPaused": false,
-    "healthy": true,
-    "slots": 16,
-    "batchOperations": [
-      "transfer",
-      "withdraw"
-    ]
+  "files": [
+    {
+      "url": "https://app.sealpool.app/prover/36acf10b1309665d/pkg-threads/seal_wasm.js",
+      "status": 200,
+      "bytes": 32005,
+      "sha256": "954014625e1800fcb637bc2ce0efbcfc0bdf238972a3cd812cc3010a38a99bc7",
+      "matched": true
+    },
+    {
+      "url": "https://app.sealpool.app/prover/36acf10b1309665d/pkg-threads/seal_wasm_bg.wasm",
+      "status": 200,
+      "bytes": 2812749,
+      "sha256": "2d6fb2d163ae1c859c20ec4de78384b35bdac8fb32a6264faeeb56d31c48b6cb",
+      "matched": true
+    },
+    {
+      "url": "https://app.sealpool.app/prover/36acf10b1309665d/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js",
+      "status": 200,
+      "bytes": 4559,
+      "sha256": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
+      "matched": true
+    },
+    {
+      "url": "https://app.sealpool.app/prover/36acf10b1309665d/pkg/seal_wasm.js",
+      "status": 200,
+      "bytes": 27147,
+      "sha256": "58ff11b192881e48ee8cfa2ddd1c941d558a683557042c6e1cf17d548feb7dcf",
+      "matched": true
+    },
+    {
+      "url": "https://app.sealpool.app/prover/36acf10b1309665d/pkg/seal_wasm_bg.wasm",
+      "status": 200,
+      "bytes": 2423394,
+      "sha256": "ecf35b872aca1b435b236c13ecfea676d161f599f9d5d3a92bc676b4700cc92f",
+      "matched": true
+    }
+  ],
+  "health": {
+    "url": "https://intent.sealpool.app/relay/health",
+    "status": 502,
+    "matched": false
+  },
+  "info": {
+    "url": "https://intent.sealpool.app/relay/info",
+    "status": 502,
+    "matched": false
   }
 }
