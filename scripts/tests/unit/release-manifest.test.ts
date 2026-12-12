@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -315,6 +317,54 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("native builds stage the same committed files at the same path in both checkouts", async (t) => {
+  const { withNativeSources } = await import("../../build/release-native.ts");
+  const dir = await mkdtemp(join(tmpdir(), "seal-native-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const a = join(dir, "a");
+  const b = join(dir, "second-checkout");
+  await mkdir(a);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: a, encoding: "utf8" }).trim();
+  git("init", "-q");
+  await writeFile(join(a, "input"), dir);
+  git("add", "input");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "--no-gpg-sign",
+    "-qm",
+    "fixture",
+  );
+  const commit = git("rev-parse", "HEAD");
+  await cp(a, b, { recursive: true });
+  await writeFile(join(a, "untracked"), "absent from the archive");
+  let first: string | undefined;
+  withNativeSources(a, commit, (source, target) => {
+    first = source;
+    assert.equal(readFileSync(join(source, "input"), "utf8"), dir);
+    assert.ok(!existsSync(join(source, "untracked")));
+    assert.ok(!existsSync(target));
+    assert.throws(() => withNativeSources(b, commit, assert.fail), {
+      code: "EEXIST",
+    });
+    assert.ok(existsSync(join(source, "input")));
+  });
+  assert.ok(first && !existsSync(first));
+  assert.throws(
+    () =>
+      withNativeSources(b, commit, (source) => {
+        assert.equal(source, first);
+        throw new Error("test build failed");
+      }),
+    /test build failed/,
+  );
+  assert.ok(!existsSync(first));
 });
 
 test("the native release inventory compares every file, builder input and source commit", async (t) => {

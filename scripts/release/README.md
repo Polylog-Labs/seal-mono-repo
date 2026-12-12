@@ -161,6 +161,14 @@ home paths for Rust and native C sources. A dirty tree, changed commit, missing 
 executable or local path left in an output stops the build. The outputs are in
 `.local/release-native/`, alongside `native.json`.
 
+Cargo includes the locations of path dependencies outside each workspace in crate
+metadata. This includes the vendored prover dependencies and the CLI's path to the
+client. To keep those inputs identical, the builder extracts a Git archive of the
+commit into a private `/tmp/seal-native-<commit>/` directory. Use an executable
+`/tmp` with space for the sources and build products. Build the same commit once
+at a time per host. A pre-existing directory stops the build. After an interruption,
+check ownership and confirm the previous build has stopped before clearing its work.
+
 | Binary | Rust target | CPU profile |
 | --- | --- | --- |
 | `seal` | `x86_64-unknown-linux-gnu` | x86-64 baseline |

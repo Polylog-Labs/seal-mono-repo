@@ -6,7 +6,6 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -66,7 +65,6 @@ export function nativeInventory(dir: string, mappings: [string, string][]) {
 
 const cargo = resolve(process.env.CARGO_HOME || join(homedir(), ".cargo"));
 const rustup = resolve(process.env.RUSTUP_HOME || join(homedir(), ".rustup"));
-const paths = pathMappings(root, cargo, rustup);
 
 function read(path: string) {
   return readFileSync(join(root, path), "utf8").trim();
@@ -81,6 +79,36 @@ function source() {
     "Use a clean release checkout",
   );
   return run("git", "rev-parse", "HEAD");
+}
+
+// Cargo includes paths to dependencies outside a workspace in crate metadata.
+// rustc's path remapping happens later. Compile a Git snapshot at the same
+// absolute path on every builder, including the patched crates under vendor/.
+export function withNativeSources(
+  checkout: string,
+  commit: string,
+  compile: (source: string, target: string) => void,
+) {
+  assert.match(commit, /^[0-9a-f]{40}$/);
+  const dir = join("/tmp", "seal-native-" + commit);
+  // Never reuse or remove another build's directory.
+  mkdirSync(dir, { mode: 0o700 });
+  try {
+    const archive = join(dir, "source.tar");
+    const source = join(dir, "source");
+    mkdirSync(source);
+    execFileSync(
+      "git",
+      ["archive", "--format=tar", "--output=" + archive, commit],
+      { cwd: checkout },
+    );
+    execFileSync("/usr/bin/tar", ["-xf", archive, "-C", source], {
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    });
+    compile(source, join(dir, "target"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function build() {
@@ -112,19 +140,20 @@ function build() {
     "libssl3t64",
     "pkg-config",
   ).split("\n");
-  // Supply native C builds (including vendored libraries) the same path maps.
-  const cflags = paths
-    .map(
-      ([from, to]) =>
-        `'-ffile-prefix-map=${from.replaceAll("'", "'\\''")}=${to}'`,
-    )
-    .join(" ");
   process.umask(0o022);
   mkdirSync(output, { recursive: true });
   const receipt = join(output, "native.json");
-  rmSync(receipt, { force: true });
-  const target = mkdtempSync(join(output, "build-"));
-  try {
+  withNativeSources(root, commit, (checkout, target) => {
+    rmSync(receipt, { force: true });
+    const paths = pathMappings(checkout, cargo, rustup);
+    paths.push([target, "/target"]);
+    // Supply native C builds (including vendored libraries) the same path maps.
+    const cflags = paths
+      .map(
+        ([from, to]) =>
+          `'-ffile-prefix-map=${from.replaceAll("'", "'\\''")}=${to}'`,
+      )
+      .join(" ");
     for (const [workspace, name, cpu] of builds) {
       const flags = [
         `-Ctarget-cpu=${cpu}`,
@@ -148,7 +177,7 @@ function build() {
           target,
         ],
         {
-          cwd: root,
+          cwd: checkout,
           stdio: ["ignore", "inherit", "inherit"],
           // Keep ambient operator compiler, linker and profile overrides out of this build.
           env: {
@@ -182,9 +211,7 @@ function build() {
     assert.deepEqual(nativeInventory(output, paths), binaries);
     writeFileSync(receipt, JSON.stringify(record, null, 2) + "\n");
     console.log(readFileSync(receipt, "utf8").trim());
-  } finally {
-    rmSync(target, { recursive: true, force: true });
-  }
+  });
 }
 
 export function verifyNative(dir: string, commit: string, comparison?: string) {
@@ -192,7 +219,7 @@ export function verifyNative(dir: string, commit: string, comparison?: string) {
   assert.equal(record.commit, commit, "Wrong native source commit");
   assert.deepEqual(
     record.binaries,
-    nativeInventory(dir, paths),
+    nativeInventory(dir, pathMappings(root, cargo, rustup)),
     "Native release bytes differ",
   );
   if (comparison)
