@@ -30,7 +30,7 @@ compile: build-contracts build-web build-landing build-docs build-stark-cli
 [group('workflow')]
 test: test-repository test-deploy test-sdk test-web test-intent-service test-contracts test-crates-rust check-stark-prover
 
-# Run the same TypeScript checks and unit tests as the push workflow.
+# Run the TypeScript checks and unit tests available through manual CI.
 [group('workflow')]
 ci: lint-typescript typecheck test-repository test-sdk test-web
 
