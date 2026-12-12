@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
+import {
+  accountCatalog,
+  emptySealPool,
+  installPool,
+  rpcUrl,
+  type PoolConfig,
+} from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { lockAccount, openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
@@ -28,6 +34,7 @@ const BOOT_HOLD_MS = 2_000;
 interface Frame {
   t: number;
   boot: boolean;
+  progress: boolean;
   cover: boolean;
   balance: string | null;
   badge: boolean;
@@ -60,6 +67,7 @@ async function watchFrames(page: Page) {
       const figure = balance?.querySelector('[data-testid="private-balance"]');
       const frame = {
         boot: [...document.querySelectorAll(".boot-screen")].some(shown),
+        progress: [...document.querySelectorAll(".boot-progress")].some(shown),
         cover: !!document.querySelector(".boot-cover"),
         balance: shown(balance)
           ? shown(figure)
@@ -168,6 +176,39 @@ async function syncedAccount(page: Page) {
   );
   return chain;
 }
+
+test("slow settings and wallet code show one uninterrupted boot screen", async ({
+  page,
+}) => {
+  const read = await watchFrames(page);
+  await emptySealPool(page, mock);
+  await page.route(accountCatalog, async (route) => {
+    // The first loader is already visible when the wallet starts importing.
+    await page.locator(".boot-progress").waitFor();
+    await route.fulfill({ json: { ...mock, rpcUrl, rpcFallbacks: [] } });
+  });
+  await page.route(
+    /\/PositionApp(?:\.tsx|-[\w-]+\.js)(?:\?|$)/,
+    async (route) => {
+      // Keep the import pending past the loading indicator's 300 ms grace period.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await route.continue();
+    },
+  );
+  await page.goto("/");
+  await expect(page.locator(".overview-top .balance-card")).toBeVisible();
+  await expect
+    .poll(async () => (await read()).frames.at(-1)?.balance)
+    .toBeTruthy();
+  const { frames } = await read();
+  const start = frames.findIndex((frame) => frame.progress);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = frames.findIndex((frame) => frame.balance !== null);
+  expect(frames.slice(start, end).filter((frame) => !frame.progress)).toEqual(
+    [],
+  );
+  expect(frames.slice(end).some((frame) => frame.progress)).toBe(false);
+});
 
 test("a reload keeps the boot screen until the Overview's sections paint together, from saved figures", async ({
   page,

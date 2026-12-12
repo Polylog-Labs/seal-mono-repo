@@ -312,11 +312,13 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
   const hold = new Promise<void>((resolve) => {
     resume = resolve;
   });
-  // The first tab's saved state is current, so a sync reads the finalized block and no logs.
+  // The finalized block read can share one JSON-RPC batch with other startup reads.
   const finalized = (request: Request) => {
     const body = request.postDataJSON();
-    return (
-      body?.method === "eth_getBlockByNumber" && body.params[0] === "finalized"
+    return (Array.isArray(body) ? body : [body]).some(
+      (call) =>
+        call?.method === "eth_getBlockByNumber" &&
+        call.params[0] === "finalized",
     );
   };
   const sync = next.waitForRequest(

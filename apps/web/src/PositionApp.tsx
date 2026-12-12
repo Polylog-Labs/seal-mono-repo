@@ -604,6 +604,21 @@ function shareDecimalsOf(position: PoolPosition) {
   return position.decimals + (position.mode === "aave" ? 6 : 0);
 }
 
+/** The ticket chooses idle or Aave for each asset once it knows the balances. */
+function defaultSwapPair(positions: readonly PoolPosition[]) {
+  const sell =
+    positions.find((p) => p.symbol === "USDC") ??
+    positions.find((p) => p.symbol !== "ETH") ??
+    positions[0];
+  const others = positions.filter((p) => p.symbol !== sell.symbol);
+  const buy =
+    others.find((p) => p.symbol === "ETH") ??
+    others.find((p) => p.symbol === "USDT") ??
+    others[0] ??
+    sell;
+  return { sell: sell.id, buy: buy.id };
+}
+
 export function PositionApp({
   config,
   initialWallet,
@@ -1010,6 +1025,8 @@ export function PositionApp({
     [destination, setDestination] = useState(
       positions[1]?.id ?? positions[0].id,
     );
+  // Deposits, transfers and yield conversions also use source and destination.
+  const lastSwap = useRef<ReturnType<typeof defaultSwapPair> | null>(null);
   const [amount, setAmount] = useState(""),
     [orderType, setOrderType] = useState<TicketMode>("market"),
     [expiry, setExpiry] = useState(() =>
@@ -4631,12 +4648,11 @@ export function PositionApp({
     setRecipient("");
     setReview(undefined);
   }
-  function chooseDestination(position: PoolPosition, forOperation: Operation) {
-    const next = positions.find((candidate) =>
-      forOperation === "convert"
-        ? candidate.id !== position.id &&
-          candidate.underlying === position.underlying
-        : candidate.underlying !== position.underlying,
+  function chooseConversionDestination(position: PoolPosition) {
+    const next = positions.find(
+      (candidate) =>
+        candidate.id !== position.id &&
+        candidate.underlying === position.underlying,
     );
     if (next) setDestination(next.id);
   }
@@ -4651,7 +4667,13 @@ export function PositionApp({
     // A review started on the swap page stays with it, order and all, until
     // you come back or start something else.
     if (panelPage === "swap" && (review || completed)) return;
-    if (next === "swap") chooseDestination(selected, "order");
+    if (page === "swap" && operation === "order")
+      lastSwap.current = { sell: source, buy: destination };
+    if (next === "swap") {
+      const pair = lastSwap.current ?? defaultSwapPair(positions);
+      setSource(pair.sell);
+      setDestination(pair.buy);
+    }
     selectOperation(
       next === "swap" ? "order" : next === "notes" ? "send" : "deposit",
     );
@@ -6408,7 +6430,7 @@ export function PositionApp({
         }
         choose={(position) => {
           setSource(position.id);
-          chooseDestination(position, "convert");
+          chooseConversionDestination(position);
           setReview(undefined);
         }}
         network={reviewNetwork}
@@ -9342,7 +9364,7 @@ export function PositionApp({
                     busy
                   )
                     return;
-                  chooseDestination(selected, "convert");
+                  chooseConversionDestination(selected);
                   selectOperation("convert");
                 }}
               >
