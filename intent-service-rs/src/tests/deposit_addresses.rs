@@ -650,6 +650,8 @@ struct Chain {
     funders: Mutex<HashMap<Address, (Address, U256)>>,
     /// `addressOf` answers this address instead, as a deployment that disagrees would.
     wrong: Mutex<Option<Address>>,
+    probes: Mutex<usize>,
+    malformed: Mutex<bool>,
     multicall: Mutex<bool>,
     /// Every request is refused.
     down: Mutex<bool>,
@@ -721,6 +723,10 @@ async fn answer(AxumState(chain): AxumState<Arc<Chain>>, Json(q): Json<Value>) -
             let data = crypto::decode(p[0]["data"].as_str().unwrap()).unwrap();
             let to: Address = p[0]["to"].as_str().unwrap().parse().unwrap();
             if let Ok(call) = addressOfCall::abi_decode(&data) {
+                *chain.probes.lock().unwrap() += 1;
+                if *chain.malformed.lock().unwrap() {
+                    return ok(json!("0x"));
+                }
                 let account = chain
                     .wrong
                     .lock()
@@ -851,11 +857,12 @@ async fn the_derivation_is_checked_once_against_the_factory() {
     let config = sweeping_config();
     let rpc = Rpc::at(url).unwrap();
     // A factory of its own, so no other test shares what is remembered.
+    use crate::transport::deposit_addresses::derivation;
     let agreeing = Address::repeat_byte(0x61);
-    assert_eq!(
-        crate::transport::deposit_addresses::derivation(&config, &rpc, agreeing).await,
-        Some(true)
-    );
+    let checks =
+        futures_util::future::join_all((0..16).map(|_| derivation(&config, &rpc, agreeing))).await;
+    assert_eq!(checks, vec![Some(true); 16]);
+    assert_eq!(*chain.probes.lock().unwrap(), 1);
     let disagreeing = Address::repeat_byte(0x62);
     *chain.wrong.lock().unwrap() = Some(address(7));
     assert_eq!(
@@ -868,11 +875,17 @@ async fn the_derivation_is_checked_once_against_the_factory() {
         crate::transport::deposit_addresses::derivation(&config, &rpc, agreeing).await,
         Some(true)
     );
-    assert_eq!(
-        crate::transport::deposit_addresses::derivation(&config, &rpc, Address::repeat_byte(0x63))
-            .await,
-        None
-    );
+    let retry = Address::repeat_byte(0x63);
+    assert_eq!(derivation(&config, &rpc, retry).await, None);
+    assert_eq!(derivation(&config, &rpc, disagreeing).await, Some(false));
+    assert_eq!(*chain.probes.lock().unwrap(), 2);
+    *chain.down.lock().unwrap() = false;
+    *chain.wrong.lock().unwrap() = None;
+    *chain.malformed.lock().unwrap() = true;
+    assert_eq!(derivation(&config, &rpc, retry).await, None);
+    *chain.malformed.lock().unwrap() = false;
+    assert_eq!(derivation(&config, &rpc, retry).await, Some(true));
+    assert_eq!(*chain.probes.lock().unwrap(), 4);
     server.abort();
 }
 

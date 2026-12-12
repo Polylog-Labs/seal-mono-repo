@@ -80,16 +80,27 @@ fn unavailable() -> Response {
     )
 }
 
-/// Whether this relayer's address computation agrees with each factory's `addressOf`, once known.
-static DERIVATION: Mutex<BTreeMap<(u64, Address), bool>> = Mutex::new(BTreeMap::new());
+// The startup watcher and concurrent first registrations share the same probe.
+type FactoryCheck = Arc<tokio::sync::OnceCell<bool>>;
+static DERIVATION: Mutex<BTreeMap<(u64, Address), FactoryCheck>> = Mutex::new(BTreeMap::new());
 
 /// Whether `address_of` agrees with the factory's `addressOf` for a test vector of this
 /// deployment: read once per factory and remembered; `None` while the chain cannot be read.
 pub async fn derivation(config: &Config, rpc: &Rpc, factory: Address) -> Option<bool> {
-    let key = (config.chain_id, factory);
-    if let Some(known) = DERIVATION.lock().unwrap().get(&key) {
-        return Some(*known);
-    }
+    let check = DERIVATION
+        .lock()
+        .unwrap()
+        .entry((config.chain_id, factory))
+        .or_default()
+        .clone();
+    check
+        .get_or_try_init(|| async { probe(config, rpc, factory).await.ok_or(()) })
+        .await
+        .ok()
+        .copied()
+}
+
+async fn probe(config: &Config, rpc: &Rpc, factory: Address) -> Option<bool> {
     let terms = da::probe_terms(config)?;
     let local = da::address_of(factory, &terms);
     let call = json!({
@@ -101,8 +112,8 @@ pub async fn derivation(config: &Config, rpc: &Rpc, factory: Address) -> Option<
             value
                 .as_str()
                 .and_then(|data| crate::crypto::decode(data).ok())
-                .and_then(|data| da::addressOfCall::abi_decode_returns(&data).ok())
-                == Some(local)
+                .and_then(|data| da::addressOfCall::abi_decode_returns(&data).ok())?
+                == local
         }
         Err(error) if error.is::<SimulationRevert>() => false,
         Err(_) => return None,
@@ -113,7 +124,6 @@ pub async fn derivation(config: &Config, rpc: &Rpc, factory: Address) -> Option<
             json!({"factory": factory}),
         );
     }
-    DERIVATION.lock().unwrap().insert(key, agrees);
     Some(agrees)
 }
 
