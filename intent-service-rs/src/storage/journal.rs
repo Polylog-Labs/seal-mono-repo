@@ -1,8 +1,10 @@
 //! The executor's AES-GCM journal. Never reset a wallet's nonce or signed bytes.
 
+mod delta;
+mod log;
+
 use super::super::{config::Config, crypto};
 use anyhow::{Result, ensure};
-use openssl::symm::{Cipher, decrypt_aead, encrypt_aead};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,7 +17,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,7 +64,7 @@ impl Record {
     }
 }
 /// A sponsored RFQ waiting for inclusion, already charged against the executor budget.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct RfqBundle {
     /// The signed settlement includes the nonce and both legs' deadline.
     pub raw: String,
@@ -71,7 +73,7 @@ pub struct RfqBundle {
     pub attempted_block: Option<u64>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Data {
     pub version: u32,
@@ -128,12 +130,28 @@ impl Data {
         }
     }
 }
-pub struct Journal {
+/// Incremental saves compare against the last committed data. Keep that
+/// baseline read-only, including for callers that hold a mutable Journal.
+pub struct Snapshot {
     pub data: Data,
+}
+
+pub struct Journal {
+    snapshot: Snapshot,
     path: PathBuf,
     key: Zeroizing<[u8; 32]>,
     poisoned: bool,
+    log: Option<log::Log>,
 }
+
+impl std::ops::Deref for Journal {
+    type Target = Snapshot;
+
+    fn deref(&self) -> &Snapshot {
+        &self.snapshot
+    }
+}
+
 pub fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -246,20 +264,23 @@ impl Journal {
             return Ok(journal);
         }
         let mut journal = Self {
-            data: Data {
-                version: 1,
-                identity,
-                next_nonce: 0,
-                nonce_repair: None,
-                rfq_bundle: None,
-                budgets: BTreeMap::new(),
-                records: BTreeMap::new(),
-                fee_notes: BTreeMap::new(),
-                batch: None,
+            snapshot: Snapshot {
+                data: Data {
+                    version: 1,
+                    identity,
+                    next_nonce: 0,
+                    nonce_repair: None,
+                    rfq_bundle: None,
+                    budgets: BTreeMap::new(),
+                    records: BTreeMap::new(),
+                    fee_notes: BTreeMap::new(),
+                    batch: None,
+                },
             },
             path,
             key: Zeroizing::new(key),
             poisoned: false,
+            log: None,
         };
         journal.commit(journal.data.clone())?;
         Ok(journal)
@@ -267,36 +288,26 @@ impl Journal {
     /// Read without creating or modifying recovery storage, including on an
     /// identity/authentication failure during an interrupted deployment switch.
     pub fn open(path: PathBuf, key: [u8; 32], identity: &str) -> Result<Option<Self>> {
-        let data = match fs::read(&path) {
-            Ok(bytes) => {
-                ensure!(
-                    bytes.len() >= 28 && bytes.len() <= 256 * 1024 * 1024,
-                    "Invalid journal size"
-                );
-                let plaintext = Zeroizing::new(decrypt_aead(
-                    Cipher::aes_256_gcm(),
-                    &key,
-                    Some(&bytes[..12]),
-                    identity.as_bytes(),
-                    &bytes[28..],
-                    &bytes[12..28],
-                )?);
-                let mut data: Data = serde_json::from_slice(&plaintext)?;
-                ensure!(
-                    data.version == 1 && data.identity == identity,
-                    "Journal identity mismatch"
-                );
-                data.prune_history(crate::transport::rpc::now());
-                data
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let Some((mut data, mut log)) = log::open(&path, &key, identity)? else {
+            return Ok(None);
         };
+        ensure!(
+            data.version == 1 && data.identity == identity,
+            "Journal identity mismatch"
+        );
+        let saved = data.records.len();
+        data.prune_history(crate::transport::rpc::now());
+        // A read may prune terminal records. Make those removals durable on
+        // the first commit even if no other record has changed.
+        if saved != data.records.len() {
+            log.require_checkpoint();
+        }
         Ok(Some(Self {
-            data,
+            snapshot: Snapshot { data },
             path,
             key: Zeroizing::new(key),
             poisoned: false,
+            log: Some(log),
         }))
     }
     /// Archive the exact encrypted bytes before atomically changing deployment.
@@ -311,22 +322,36 @@ impl Journal {
             next.next_nonce >= self.data.next_nonce && next.budgets == self.data.budgets,
             "Wallet accounting must be preserved"
         );
-        let archive = self.path.with_extension(format!(
-            "deployment-{}-{}.bak",
-            self.data.identity.replace(':', "-"),
-            hex::encode(crypto::random_key())
-        ));
-        // commit replaces the journal inode, leaving this archive untouched.
-        fs::hard_link(&self.path, &archive)?;
-        File::open(self.path.parent().unwrap())?.sync_all()?;
+        ensure!(identity != self.data.identity, "Unchanged deployment");
         next.identity = identity;
         next.fee_notes.clear(); // Notes belong to the archived pool, not the new one.
-        self.commit(next)
+        self.store(next)
     }
+    /// Attempt height is local to this process. A restart may safely
+    /// resubmit the exact same signed bytes.
+    pub fn mark_rfq_attempt(&mut self, block: u64) -> Result<&str> {
+        let bundle = self
+            .snapshot
+            .data
+            .rfq_bundle
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Missing RFQ bundle"))?;
+        bundle.attempted_block = Some(block);
+        Ok(&bundle.raw)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
-    pub fn commit(&mut self, mut data: Data) -> Result<()> {
+    pub fn commit(&mut self, data: Data) -> Result<()> {
+        ensure!(
+            data.identity == self.data.identity,
+            "Journal identity mismatch"
+        );
+        self.store(data)
+    }
+
+    fn store(&mut self, mut data: Data) -> Result<()> {
         ensure!(!self.poisoned, "Local recovery storage needs attention");
         data.prune_history(crate::transport::rpc::now());
         for record in data.records.values_mut() {
@@ -340,35 +365,20 @@ impl Journal {
             };
             p.advance(stage, record.reason.as_deref(), None);
         }
-        let result = (|| -> Result<()> {
-            let directory = self
-                .path
-                .parent()
-                .ok_or_else(|| anyhow::anyhow!("Invalid journal path"))?;
-            private_dir(directory)?;
-            let nonce = crypto::random_key();
-            let mut tag = [0; 16];
-            let plaintext = Zeroizing::new(serde_json::to_vec(&data)?);
-            let ciphertext = encrypt_aead(
-                Cipher::aes_256_gcm(),
-                self.key.as_ref(),
-                Some(&nonce[..12]),
-                data.identity.as_bytes(),
-                &plaintext,
-                &mut tag,
+        let result = (|| {
+            ensure!(data.version == 1, "Unsupported journal data");
+            private_dir(
+                self.path
+                    .parent()
+                    .ok_or_else(|| anyhow::anyhow!("Invalid journal path"))?,
             )?;
-            let bytes = [&nonce[..12], &tag, &ciphertext].concat();
-            let temporary = directory.join(format!(".journal-{}.tmp", hex::encode(nonce)));
-            private_write(&temporary, &bytes)?;
-            fs::rename(temporary, &self.path)?;
-            File::open(directory)?.sync_all()?;
-            Ok(())
+            log::commit(&self.path, &self.key, self.log.as_ref(), &self.data, &data)
         })();
         if result.is_err() {
             self.poisoned = true;
         }
-        result?;
-        self.data = data;
+        self.log = Some(result?);
+        self.snapshot.data = data;
         Ok(())
     }
 }
@@ -405,6 +415,7 @@ pub fn status(record: Option<&Record>) -> Value {
 mod tests {
     use super::super::super::crypto;
     use super::*;
+    use openssl::symm::{Cipher, encrypt_aead};
     use std::env;
 
     #[test]

@@ -1,0 +1,107 @@
+//! Only changed entries and removals go into an incremental commit. Never
+//! serialize an unchanged signed transaction just to advance another record.
+
+use super::{Data, Record, RfqBundle};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+type Changes<T> = BTreeMap<String, Option<T>>;
+
+fn changed<T: PartialEq + Clone>(
+    old: &BTreeMap<String, T>,
+    new: &BTreeMap<String, T>,
+) -> Changes<T> {
+    let puts = new
+        .iter()
+        .filter(|(id, item)| old.get(*id) != Some(*item))
+        .map(|(id, item)| (id.clone(), Some(item.clone())));
+    let deletes = old
+        .keys()
+        .filter(|id| !new.contains_key(*id))
+        .map(|id| (id.clone(), None));
+    puts.chain(deletes).collect()
+}
+
+fn apply<T>(map: &mut BTreeMap<String, T>, changes: Changes<T>) {
+    for (id, value) in changes {
+        match value {
+            Some(item) => {
+                map.insert(id, item);
+            }
+            None => {
+                map.remove(&id);
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+enum Edit<T> {
+    Keep,
+    Set(Option<T>),
+}
+
+impl<T: PartialEq + Clone> Edit<T> {
+    fn between(old: &Option<T>, new: &Option<T>) -> Self {
+        if old == new {
+            Self::Keep
+        } else {
+            Self::Set(new.clone())
+        }
+    }
+
+    fn apply(self, target: &mut Option<T>) {
+        if let Self::Set(value) = self {
+            *target = value;
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Delta {
+    next_nonce: u64,
+    nonce_repair: Edit<Value>,
+    rfq_bundle: Edit<RfqBundle>,
+    batch: Edit<Value>,
+    budgets: Changes<String>,
+    records: Changes<Record>,
+    fee_notes: Changes<String>,
+}
+
+impl Delta {
+    pub(super) fn between(old: &Data, new: &Data) -> Self {
+        // Destructuring forces every future persistent field to be accounted for.
+        let Data {
+            version: _,
+            identity: _,
+            next_nonce,
+            nonce_repair,
+            rfq_bundle,
+            batch,
+            budgets,
+            records,
+            fee_notes,
+        } = new;
+        Self {
+            next_nonce: *next_nonce,
+            nonce_repair: Edit::between(&old.nonce_repair, nonce_repair),
+            rfq_bundle: Edit::between(&old.rfq_bundle, rfq_bundle),
+            batch: Edit::between(&old.batch, batch),
+            budgets: changed(&old.budgets, budgets),
+            records: changed(&old.records, records),
+            fee_notes: changed(&old.fee_notes, fee_notes),
+        }
+    }
+
+    pub(super) fn apply(self, data: &mut Data) {
+        data.next_nonce = self.next_nonce;
+        self.nonce_repair.apply(&mut data.nonce_repair);
+        self.rfq_bundle.apply(&mut data.rfq_bundle);
+        self.batch.apply(&mut data.batch);
+        apply(&mut data.budgets, self.budgets);
+        apply(&mut data.records, self.records);
+        apply(&mut data.fee_notes, self.fee_notes);
+    }
+}
