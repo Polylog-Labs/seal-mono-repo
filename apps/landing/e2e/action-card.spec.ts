@@ -351,19 +351,25 @@ test("asset picker opens at its final position from the first frame", async ({
         }[] = [];
         button.click();
         const until = performance.now() + 250;
-        while (performance.now() < until) {
+        // At 6× CPU throttling the first paint can take the entire window.
+        // Keep that first rectangle and always compare it with a later frame.
+        do {
           await new Promise(requestAnimationFrame);
           const menu = document.querySelector(".searchable-token-menu");
-          if (menu) {
-            const { x, y, width, height } = menu.getBoundingClientRect();
-            samples.push({ x, y, width, height });
+          if (!menu) {
+            if (samples.length) throw new Error("Asset picker disappeared");
+            continue;
           }
-        }
+          const { x, y, width, height } = menu.getBoundingClientRect();
+          samples.push({ x, y, width, height });
+        } while (performance.now() < until || samples.length === 1);
         return samples;
       });
       expect(frames.length).toBeGreaterThan(1);
       for (const frame of frames) {
         expect(frame).toEqual(frames.at(-1));
+        expect(frame.width).toBeGreaterThan(0);
+        expect(frame.height).toBeGreaterThan(0);
         expect(frame.x).toBeGreaterThanOrEqual(12);
         expect(frame.y).toBeGreaterThanOrEqual(12);
         expect(frame.x + frame.width).toBeLessThanOrEqual(width - 12);
