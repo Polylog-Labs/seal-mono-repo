@@ -14,7 +14,7 @@ use super::super::super::{
         rpc::{self, now},
     },
 };
-use super::super::{nonce, submitter, worker};
+use super::super::{nonce, submitter};
 use super::{BATCH_CANCEL_GAS, BatchCall, BatchCommand, BatchSent, Engine, log};
 use alloy::{
     consensus::{SignableTransaction, Transaction, TxEip1559},
@@ -179,7 +179,8 @@ impl Engine {
         let config = &self.worker.config;
         let signer = self.batch_key()?;
         ensure!(
-            call.priority <= call.max_fee && call.gas <= worker::MAX_TRANSACTION_GAS,
+            call.priority <= call.max_fee
+                && call.gas <= crate::batch::host::gas_ceiling(config, call.to, &call.input),
             "Invalid batch transaction"
         );
         let tx = TxEip1559 {

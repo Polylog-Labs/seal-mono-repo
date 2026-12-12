@@ -21,7 +21,11 @@ import {
   rpcUrl,
   type PoolConfig,
 } from "./seal-pool";
-import { openOverviewDeposit, unlockAccount } from "./account-setup";
+import {
+  openAssetAction,
+  openOverviewDeposit,
+  unlockAccount,
+} from "./account-setup";
 import { FIXTURE_PASSWORD } from "./account-access";
 import { fundedSealPool } from "./funded-pool";
 import { navigateMobile } from "../mobile-navigation";
@@ -552,7 +556,7 @@ const actions: Record<
   },
   withdrawal: {
     async open(page) {
-      await page.getByRole("button", { name: "Withdraw USDC" }).first().click();
+      await openAssetAction(page, "USDC", "Withdraw");
       const panel = reviewPanel(page, "Withdraw");
       await panel.getByLabel("Amount in position shares").fill("10");
       await panel.getByText("Choose a wallet").click();
@@ -631,10 +635,19 @@ const deposits: typeof actions = {
   "deposit (the Shield page)": {
     async open(page) {
       await navigateMobile(page, "Shield");
-      // The Shield card deposits from the connected wallet.
-      await page
+      // The Shield card deposits from the connected wallet: the header's button, or on a phone,
+      // whose header has none, the card's own.
+      const header = page
         .getByRole("banner")
-        .getByRole("button", { name: "Connect wallet" })
+        .getByRole("button", { name: "Connect wallet" });
+      await (
+        (await header.isVisible())
+          ? header
+          : page
+              .getByRole("main")
+              .getByRole("button", { name: "Connect wallet" })
+      )
+        .first()
         .click();
       await expect(
         page.getByRole("banner").getByRole("button", { name: /MetaMask ·/ }),

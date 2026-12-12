@@ -169,6 +169,7 @@ function ago(time: number, now: number) {
  * usual review and proof panel.
  */
 export function ShieldPage({
+  initialAction = "deposit",
   focusDeposit,
   tokens,
   shielded,
@@ -200,6 +201,8 @@ export function ShieldPage({
   onSendNow,
   depositAddress,
 }: {
+  /** The action it opens on: the phone's Withdraw tile opens withdrawal. */
+  initialAction?: ShieldAction;
   focusDeposit?: Ref<() => void>;
   tokens: readonly TokenSymbol[];
   /** Your private balance per asset, in units. */
@@ -268,7 +271,7 @@ export function ShieldPage({
   const highlight = useCardHighlight<HTMLDivElement>(true);
   // Reviews and proofs open beside the card, in place of the guidance.
   const setDock = usePageDock();
-  const [action, setAction] = useState<ShieldAction>("deposit");
+  const [action, setAction] = useState<ShieldAction>(initialAction);
   const [source, setSource] = useState<DepositSource>("wallet");
   const pulse = useRef<Animation>(null);
   useImperativeHandle(

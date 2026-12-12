@@ -203,6 +203,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* Los montos marcados con * son participaciones del pool de una posición con rendimiento (Aave), mostradas en las unidades del activo; lo que valen al canjearse crece con el rendimiento de la posición.",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* Dentro del pool, los pagos y saldos se mantienen como participaciones de la bóveda de cada activo. Se muestran en las unidades del activo; por cuánto se canjean depende de la bóveda en ese momento.",
+  "+{amount} a day": "+{amount} al día",
   ", done": ", listo",
   ", failed": ", falló",
   ", in progress": ", en curso",
@@ -5118,6 +5119,8 @@
   "{percent}% · saved": "{percent}% · guardado",
   "{position} notes": "Notas de {position}",
   "{position}: one note, the same total.": "{position}: una nota, el mismo total.",
+  "{rate} APY": "{rate} APY",
+  "{rate} testnet APY": "{rate} APY en testnet",
   "{reason}. No estimate is shown.": "{reason}. No se muestra ninguna estimación.",
   "{received} {symbol} from {maker}": "{received} {symbol} de {maker}",
   "{seconds} s": "{seconds} s",
@@ -5143,6 +5146,7 @@
   "· {amount} in orders": "· {amount} en órdenes",
   "· {held} in orders": "· {held} en órdenes",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "“Ahora” se lee del oráculo en Ethereum mainnet mientras verificas. Una lista puede cambiar después de crear un estado.",
+  "•••• a day": "•••• al día",
   "≈ {amount} USDC equivalent": "≈ {amount} USDC equivalentes",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ comprobado en la cadena · ✕ falló · · afirmación firmada del dueño, que la cadena no puede mostrar (por ejemplo, cuál de sus notas gastó un retiro)."
 }

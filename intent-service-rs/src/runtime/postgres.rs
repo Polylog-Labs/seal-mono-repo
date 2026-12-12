@@ -67,10 +67,9 @@ pub struct Cluster {
 
 /// The PostgreSQL major version a set of programs belongs to.
 fn major(bin: &Path) -> Option<u32> {
-    let output = Command::new(bin.join("postgres"))
-        .arg("--version")
-        .output()
-        .ok()?;
+    let mut command = Command::new(bin.join("postgres"));
+    super::child::Helper::Postgres.prepare(&mut command);
+    let output = command.arg("--version").output().ok()?;
     String::from_utf8_lossy(&output.stdout)
         .split_whitespace()
         .find_map(|word| word.split('.').next()?.parse().ok())
@@ -82,7 +81,9 @@ fn installations() -> Vec<PathBuf> {
     if let Some(bin) = env::var_os("SEAL_PG_BIN") {
         candidates.push(bin.into());
     }
-    if let Ok(output) = Command::new("pg_config").arg("--bindir").output()
+    let mut command = Command::new("pg_config");
+    super::child::Helper::Postgres.prepare(&mut command);
+    if let Ok(output) = command.arg("--bindir").output()
         && output.status.success()
     {
         candidates.push(String::from_utf8_lossy(&output.stdout).trim().into());
@@ -222,9 +223,8 @@ impl Cluster {
 
     fn tool(&self, name: &str) -> Command {
         let mut command = Command::new(self.bin.join(name));
+        super::child::Helper::Postgres.prepare(&mut command);
         command
-            .env_clear()
-            .env("PATH", env::var_os("PATH").unwrap_or_default())
             .env("LC_ALL", "C")
             .current_dir(&self.directory)
             .stdin(Stdio::null());

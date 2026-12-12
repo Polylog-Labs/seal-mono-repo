@@ -33,6 +33,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
 import {
@@ -604,6 +605,21 @@ function shareDecimalsOf(position: PoolPosition) {
   return position.decimals + (position.mode === "aave" ? 6 : 0);
 }
 
+/** The ticket chooses idle or Aave for each asset once it knows the balances. */
+function defaultSwapPair(positions: readonly PoolPosition[]) {
+  const sell =
+    positions.find((p) => p.symbol === "USDC") ??
+    positions.find((p) => p.symbol !== "ETH") ??
+    positions[0];
+  const others = positions.filter((p) => p.symbol !== sell.symbol);
+  const buy =
+    others.find((p) => p.symbol === "ETH") ??
+    others.find((p) => p.symbol === "USDT") ??
+    others[0] ??
+    sell;
+  return { sell: sell.id, buy: buy.id };
+}
+
 export function PositionApp({
   config,
   initialWallet,
@@ -883,6 +899,7 @@ export function PositionApp({
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef(false);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
+  const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [requestError, setError] = useState<string | { sync: string }>("");
@@ -1010,6 +1027,8 @@ export function PositionApp({
     [destination, setDestination] = useState(
       positions[1]?.id ?? positions[0].id,
     );
+  // Deposits, transfers and yield conversions also use source and destination.
+  const lastSwap = useRef<ReturnType<typeof defaultSwapPair> | null>(null);
   const [amount, setAmount] = useState(""),
     [orderType, setOrderType] = useState<TicketMode>("market"),
     [expiry, setExpiry] = useState(() =>
@@ -1594,11 +1613,11 @@ export function PositionApp({
     if (Date.now() - (lastSync.current?.at ?? 0) < 5_000) return;
     void refresh(wallet, session).catch(() => {});
   }, [page, wallet, session]);
-  /** Refresh buttons: balances and orders update in place. A sync already running is awaited. */
-  function refreshQuietly() {
+  /** Buttons and pull-to-refresh keep saved figures visible until the next sync finishes. */
+  async function refreshQuietly() {
     if (refreshing || working.current) return;
     setRefreshing(true);
-    void (pendingSync.current ?? refresh())
+    await (pendingSync.current ?? refresh())
       .catch((failure) => {
         if (
           mount.current &&
@@ -4631,12 +4650,11 @@ export function PositionApp({
     setRecipient("");
     setReview(undefined);
   }
-  function chooseDestination(position: PoolPosition, forOperation: Operation) {
-    const next = positions.find((candidate) =>
-      forOperation === "convert"
-        ? candidate.id !== position.id &&
-          candidate.underlying === position.underlying
-        : candidate.underlying !== position.underlying,
+  function chooseConversionDestination(position: PoolPosition) {
+    const next = positions.find(
+      (candidate) =>
+        candidate.id !== position.id &&
+        candidate.underlying === position.underlying,
     );
     if (next) setDestination(next.id);
   }
@@ -4651,7 +4669,13 @@ export function PositionApp({
     // A review started on the swap page stays with it, order and all, until
     // you come back or start something else.
     if (panelPage === "swap" && (review || completed)) return;
-    if (next === "swap") chooseDestination(selected, "order");
+    if (page === "swap" && operation === "order")
+      lastSwap.current = { sell: source, buy: destination };
+    if (next === "swap") {
+      const pair = lastSwap.current ?? defaultSwapPair(positions);
+      setSource(pair.sell);
+      setDestination(pair.buy);
+    }
     selectOperation(
       next === "swap" ? "order" : next === "notes" ? "send" : "deposit",
     );
@@ -6408,7 +6432,7 @@ export function PositionApp({
         }
         choose={(position) => {
           setSource(position.id);
-          chooseDestination(position, "convert");
+          chooseConversionDestination(position);
           setReview(undefined);
         }}
         network={reviewNetwork}
@@ -9156,6 +9180,7 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      onRefresh={session ? refreshQuietly : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
@@ -9215,6 +9240,18 @@ export function PositionApp({
           <>
             <AccountOverview
               balance={accountBalance}
+              quickActions={
+                <QuickActions
+                  disabled={busy}
+                  onAction={(action) => {
+                    if (action !== "deposit") quickPages.go(action);
+                    else if (access.session || access.state === "opening-local")
+                      showDeposit(() => navigate("shield"));
+                    // An account comes first: create or unlock one, and the deposit follows.
+                    else openAction("deposit");
+                  }}
+                />
+              }
               welcome={statusCard}
               orders={
                 intentsAvailable && (session || ordersLoading)
@@ -9342,7 +9379,7 @@ export function PositionApp({
                     busy
                   )
                     return;
-                  chooseDestination(selected, "convert");
+                  chooseConversionDestination(selected);
                   selectOperation("convert");
                 }}
               >
@@ -9540,6 +9577,7 @@ export function PositionApp({
         )}
         {page === "shield" && (
           <ShieldPage
+            initialAction={quickPages.shieldAction}
             focusDeposit={focusDeposit}
             tokens={privateTokens}
             shielded={balancesShown ? shieldedBalances : {}}
@@ -9616,6 +9654,7 @@ export function PositionApp({
         {page === "notes" && (
           <TransfersPage
             key={session?.storageKey ?? "closed"}
+            initialTab={quickPages.transfersTab}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}

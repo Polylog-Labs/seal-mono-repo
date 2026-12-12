@@ -244,6 +244,8 @@ pub(crate) struct MockChain {
     pub(super) simulations: AtomicUsize,
     /// `eth_estimateGas` result; zero keeps the default 100,000 gas.
     pub(crate) estimate: AtomicU64,
+    /// Transaction and block selector from the latest gas estimate.
+    pub(crate) estimate_params: Mutex<Value>,
     /// Gas cap of the latest simulation `eth_call`.
     pub(super) simulation_gas: AtomicU64,
     /// The latest block's number; zero answers 100.
@@ -662,10 +664,13 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
                 .collect::<Vec<_>>();
             json!({"accessList":list,"gasUsed":format!("0x{used:x}")})
         }
-        "eth_estimateGas" => match state.estimate.load(Ordering::SeqCst) {
-            0 => json!("0x186a0"),
-            gas => json!(format!("0x{gas:x}")),
-        },
+        "eth_estimateGas" => {
+            *state.estimate_params.lock().unwrap() = p.clone();
+            match state.estimate.load(Ordering::SeqCst) {
+                0 => json!("0x186a0"),
+                gas => json!(format!("0x{gas:x}")),
+            }
+        }
         "eth_getTransactionReceipt" => {
             if let Some(receipt) = state.receipts.lock().unwrap().get(p[0].as_str().unwrap()) {
                 receipt.clone()

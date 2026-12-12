@@ -5,6 +5,7 @@ const CONCURRENT_CHECKS: usize = 4;
 pub(crate) mod archive;
 pub(crate) mod backup;
 pub(crate) mod book;
+pub(crate) mod child;
 pub(crate) mod deposit_screening;
 pub(crate) mod deposit_sweeps;
 pub(crate) mod direct;

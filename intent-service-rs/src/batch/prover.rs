@@ -87,6 +87,7 @@ fn command(config: &Config, background: bool) -> Command {
     } else {
         Command::new(binary)
     };
+    crate::runtime::child::Helper::Prover.prepare(command.as_std_mut());
     command.stdin(Stdio::null()).kill_on_drop(true);
     command
 }

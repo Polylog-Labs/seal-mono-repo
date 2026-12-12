@@ -25,6 +25,7 @@ import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
 import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
+import "./overview.css";
 
 /** A row's token, when its logo is known: deposits, transfers and payments show it. */
 const rowToken = (asset?: string) =>
@@ -108,6 +109,7 @@ export function AccountOverview({
   balance,
   welcome,
   actions,
+  quickActions,
   orders,
   insights,
   growth,
@@ -117,6 +119,8 @@ export function AccountOverview({
   balance: ReactNode;
   welcome: ReactNode;
   actions?: ReactNode;
+  /** The phone's action row, directly under the balance (QuickActions). */
+  quickActions?: ReactNode;
   /** Open orders and positions, directly under the balance. */
   orders?: ReactNode;
   insights?: ReactNode;
@@ -145,6 +149,7 @@ export function AccountOverview({
       {(balance || welcome || actions) && (
         <div className="overview-top">
           {balance}
+          {quickActions}
           {welcome}
           {actions}
         </div>

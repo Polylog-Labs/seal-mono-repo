@@ -265,7 +265,14 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   apart from the direct quote's, so a review asks both at once. A Sepolia relayer in `test-subsidy`
   prices batch slots, as it does direct sends, at Ethereum mainnet's gas
   (`transport::reference_gas`), and judges a batch's cover at that price too, so a queue there
-  behaves as one on mainnet would; it signs at Sepolia's own fee caps.
+  behaves as one on mainnet would. It signs at Sepolia's own fee caps.
+- **Sepolia settlement.** Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037), a
+  new token balance can require state gas beyond the execution cap. For the configured
+  settlement contract's final `settle` call on Sepolia, use an RPC that supports
+  `eth_estimateGas` by block hash with a 24,000,000 gas ceiling. The service pads
+  the estimate within that ceiling and checks fee coverage for the full signed
+  limit. A receipt can use much less. The first three calls and Ethereum mainnet
+  keep the 16,777,216 gas ceiling.
 - **Submit.** The same sealed envelope as a direct submission, one `transact` action whose
   `actionHash` is the batch tag (`"seal/batch"`, left-aligned) and whose `proof` attachment is the
   postcard `ClientProof` (about 95 KB, at most 120,000 bytes). Admission opens and checks it as
