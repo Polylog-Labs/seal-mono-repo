@@ -135,7 +135,7 @@ async fn nonce_repairs_respect_pending_transactions_policies_reservations_and_in
         "invalid_saved_nonce",
     ] {
         engine.worker.config = config.clone();
-        engine.journal.data = data.clone();
+        let mut next = data.clone();
         chain.pending_nonce.store(2, Ordering::SeqCst);
         *chain.balance_wei.lock().unwrap() = None;
         *chain.empty_accounts.lock().unwrap() = vec![config.executor.to_string()];
@@ -146,18 +146,9 @@ async fn nonce_repairs_respect_pending_transactions_policies_reservations_and_in
             "daily_budget" => engine.worker.config.daily_budget_wei = "0".into(),
             "insufficient_balance" => *chain.balance_wei.lock().unwrap() = Some(63000),
             "executor_not_plain_account" => chain.empty_accounts.lock().unwrap().clear(),
-            _ => {
-                engine
-                    .journal
-                    .data
-                    .records
-                    .get_mut(&id)
-                    .unwrap()
-                    .signed
-                    .as_mut()
-                    .unwrap()["nonce"] = json!(2)
-            }
+            _ => next.records.get_mut(&id).unwrap().signed.as_mut().unwrap()["nonce"] = json!(2),
         }
+        engine.journal.commit(next).unwrap();
         let error = engine.recover_gap().await.unwrap_err();
         assert_eq!(error.downcast_ref::<nonce::Delay>().unwrap().0, reason);
         assert!(engine.journal.data.nonce_repair.is_none());

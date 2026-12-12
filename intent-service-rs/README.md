@@ -94,7 +94,7 @@ starting a second executor. See [SETUP.md](SETUP.md) for host installation.
 
 The recommended HTTPS origin is `https://intent.sealpool.app`. Configure its DNS, certificate and reverse proxy before setting `SEAL_RELAYER_ORIGIN` and the frontend's `relayerUrl`.
 
-The package and primary executable are named `seal-intent-service`. Use `intent-service-rs/` for source and build commands. Keep one running executor per identity and preserve its encrypted recovery journal.
+The package and primary executable are named `seal-intent-service`. Use `intent-service-rs/` for source and build commands. Keep one running executor per identity and preserve its encrypted recovery journal. Read the [journal upgrade and recovery steps](../docs/operations/SIMPLE_RELAYER.md#upgrade-and-recover-the-signing-journal) before switching binaries. The first successful save writes the new format.
 
 ## Run from this directory
 
