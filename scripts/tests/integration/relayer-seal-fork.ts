@@ -18,7 +18,9 @@
  *     against the pool's current root and the transaction commits it inline, paying one fee.
  *  5. Alice merges eight notes through the relayer: the transact that pays its fee note, then the
  *     consolidation, each its own transaction.
- *  6. Every relayed transaction is one proof, sent by the executor to the pool; every memo is in
+ *  5b. Dave converts two idle ETH notes to Aave and two Aave notes back to idle, paying each
+ *     fee from the converted asset. Each quote, payout and destination deposit agrees.
+ *  6. Every relayed transaction is one proof, sent by the executor to the pool or adapter. Each memo is in
  *     `GET /memos/{memoHash}` and `GET /memos/feed`.
  *  7. A second client with Alice's words and no saved state rebuilds her balances from
  *     `GET /history/logs` alone: its RPC returns no pool log.
@@ -63,6 +65,7 @@ import {
   type TransactionReceipt,
 } from "ethers";
 import {
+  CONVERT_ADAPTER,
   DEFAULT_BATCH_TIER,
   DEFAULT_BATCH_WINDOW,
   MEMO_BYTES,
@@ -85,6 +88,7 @@ import {
   measuredGasDigest,
   measuredGasSourceFiles,
 } from "../../lib/measured-gas-sources.ts";
+import { ethereumRelayOracles } from "../../lib/ethereum-relay-oracles.ts";
 import {
   MAINNET,
   devKey,
@@ -248,6 +252,7 @@ async function run() {
       pool,
       deploymentBlock,
       positions: seal.config.positions,
+      adapters: { convert: seal.contracts.convertAdapter },
       rpc: options.provider ?? rpc,
       historyStore: options.historyStore,
       words,
@@ -422,11 +427,19 @@ async function run() {
     for (const receipt of receipts) {
       assert.equal(receipt.status, 1);
       assert.equal(getAddress(receipt.from), executor);
-      assert.equal(getAddress(receipt.to!), getAddress(pool));
       const tx = (await rpc.getTransaction(receipt.hash))!;
-      // One proof per transaction: no multicall, no unwrap.
-      const call = SEAL_POOL.parseTransaction({ data: tx.data })!;
-      assert.ok(["transact", "consolidate"].includes(call.name), call.name);
+      if (quote.operation === "convert") {
+        assert.equal(
+          getAddress(receipt.to!),
+          getAddress(seal.contracts.convertAdapter),
+        );
+        assert.equal(CONVERT_ADAPTER.parseTransaction(tx)?.name, "convert");
+      } else {
+        assert.equal(getAddress(receipt.to!), getAddress(pool));
+        // One proof per transaction: no multicall, no unwrap.
+        const call = SEAL_POOL.parseTransaction({ data: tx.data })!;
+        assert.ok(["transact", "consolidate"].includes(call.name), call.name);
+      }
     }
     return { status, receipts };
   };
@@ -548,10 +561,171 @@ async function run() {
     held.shares - BigInt(quotes.at(-1)!.fee),
   );
 
+  say("5b. two-note ETH conversions in both directions through the relayer");
+  const ETH_AAVE = positionId(ZeroAddress, "aave");
+  const pricing = (await get("relay/info")).pricing;
+  const source = writeGas ? "config" : "measured";
+  const executorGas = env.service.runtime.actionGas.convert;
+  assert.ok(executorGas);
+  let pricedGas = executorGas;
+  if (!writeGas) {
+    const report = JSON.parse(
+      readFileSync(join(root, "config/measured-gas.json"), "utf8"),
+    );
+    const forms = report.measurements.filter(
+      (row: { operation: string; relayed: boolean; notes: number }) =>
+        row.operation === "convert" && row.relayed && row.notes === 2,
+    );
+    assert.equal(forms.length, 2);
+    assert.equal(pricing.measuredGasDigest, report.sources.digest);
+    assert.equal(pricing.measuredGasAllowanceBps, 11_500);
+    const worst = Math.max(...forms.map((row: { gas: number }) => row.gas));
+    pricedGas = Math.ceil((worst * 11_500) / 10_000);
+    assert.ok(pricedGas < executorGas, "the quote should use the receipts");
+  }
+  assert.equal(pricing.operations.convert.gasSource, source);
+  assert.equal(pricing.operations.convert.gas, pricedGas);
+  console.log(`   conversion pricing: ${source}, ${pricedGas} gas`);
+  // Profitable quotes round up to the smallest USDC unit even when the
+  // fee is paid in ETH. Recompute both legs from the feeds at the quoted block.
+  const checkConversionFee = async (
+    quote: RelayQuote,
+    network: bigint,
+    total: bigint,
+  ) => {
+    const cost = quote.networkCost;
+    assert.equal(cost.priceSource, "onchain-feeds");
+    const blockTag = Number(cost.blockNumber);
+    assert.equal((await rpc.getBlock(blockTag))?.hash, cost.blockHash);
+    const feedPrice = async ({
+      address,
+      decimals,
+    }: {
+      address: string;
+      decimals: number;
+    }) => {
+      const feed = new Contract(
+        address,
+        [
+          "function decimals() view returns (uint8)",
+          "function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)",
+        ],
+        rpc,
+      );
+      const [, answer] = await feed.latestRoundData({ blockTag });
+      assert.ok(answer > 0n);
+      assert.equal(Number(await feed.decimals({ blockTag })), decimals);
+      return BigInt(answer) * 10n ** BigInt(18 - decimals);
+    };
+    const policy = ethereumRelayOracles();
+    const usdc = Object.values(policy.assets).find(
+      (asset) => asset.symbol === "USDC",
+    )!;
+    const [ethUsd, usdcUsd] = await Promise.all([
+      feedPrice(policy.nativeUsd[0]),
+      feedPrice(usdc.usd[0]),
+    ]);
+    const ceil = (n: bigint, d: bigint) => (n + d - 1n) / d;
+    const unit = 10n ** 18n;
+    const micros = 10n ** BigInt(usdc.decimals);
+    const asUsdc = (wei: bigint) =>
+      ceil(ceil(wei * ethUsd, unit) * micros, usdcUsd);
+    const charged = asUsdc(total);
+    const fee = ceil(ceil(charged * usdcUsd, micros) * unit, ethUsd);
+    assert.equal(cost.estimatedUsdc, asUsdc(network).toString());
+    assert.equal(cost.usdcAmount, charged.toString());
+    assert.equal(cost.feeTokenAmount, fee.toString());
+    assert.equal(quote.fee, fee.toString());
+  };
+  const dave = wallet("dave", DAVE);
+  const convert = async (from: string, to: string) => {
+    const input = (await dave.balances()).find((b) => b.position.id === from);
+    assert.ok(input && input.shares > 0n);
+    assert.equal(input.notes, 2);
+    assert.equal(await shares(dave, to), 0n);
+    await commitRoot();
+    const action = await dave.convert(
+      undefined,
+      from,
+      to,
+      input.shares,
+      1n,
+      await relay("convert", from),
+    );
+    assert.equal(action.consolidations.length, 0);
+    const quote = quotes.at(-1)!;
+    assert.equal(quote.operation, "convert");
+    assert.equal(quote.newRoot, false);
+    const cost = quote.networkCost;
+    assert.equal(cost.gasSource, source);
+    assert.equal(cost.gas, pricedGas);
+    assert.equal(cost.claimWei, "0");
+    // There is no fee note or root charge on either leg.
+    const network = BigInt(pricedGas) * BigInt(String(cost.gasPriceWei));
+    const service =
+      (network * BigInt(String(cost.serviceMarkupBps)) + 9_999n) / 10_000n +
+      BigInt(String(cost.minimumProfitWei));
+    assert.equal(cost.executionWei, network.toString());
+    assert.equal(cost.totalWei, network.toString());
+    assert.equal(cost.serviceWei, service.toString());
+    await checkConversionFee(quote, network, network + service);
+    const result = await relayed(quote);
+    assert.equal(result.receipts.length, 1);
+    const receipt = result.receipts[0];
+    assert.equal(receipt.hash, action.transactionHash);
+    assert.ok(!commitsInline(receipt));
+    const event = (address: string, name: string) => {
+      const abi = address === pool ? SEAL_POOL : CONVERT_ADAPTER;
+      const events = receipt.logs
+        .filter((log) => log.address === getAddress(address))
+        .map((log) => abi.parseLog(log))
+        .filter((log) => log?.name === name);
+      assert.equal(events.length, 1, name);
+      return events[0]!.args;
+    };
+    const adapter = seal.contracts.convertAdapter;
+    const converted = event(adapter, "Converted");
+    const paid = event(pool, "Payout");
+    const minted = event(pool, "Deposit");
+    assert.equal(paid.positionId, BigInt(from));
+    assert.equal(paid.recipient, getAddress(adapter));
+    assert.equal(paid.relayer, executor);
+    assert.equal(paid.shares, input.shares);
+    assert.equal(paid.fee, BigInt(quote.fee));
+    assert.ok(paid.fee > 0n && paid.assets > paid.fee);
+    assert.equal(converted.fromPosition, BigInt(from));
+    assert.equal(converted.toPosition, BigInt(to));
+    assert.equal(converted.sharesIn, input.shares);
+    assert.equal(converted.amount, paid.assets - paid.fee);
+    assert.equal(minted.positionId, BigInt(to));
+    assert.equal(minted.amount, converted.amount);
+    assert.equal(minted.commitment, converted.commitment);
+    assert.equal(minted.shares, converted.sharesOut);
+    assert.ok(minted.shares > 0n);
+    assert.equal(await shares(dave, from), 0n);
+    assert.equal(await shares(dave, to), minted.shares);
+    console.log(
+      `   ${from === ETH ? "idle to Aave" : "Aave to idle"}: ${receipt.gasUsed} gas, ${paid.fee} wei paid`,
+    );
+    return receipt;
+  };
+  await dave.deposit(depositor, ETH, parseEther("1"), 1n);
+  await dave.deposit(depositor, ETH, parseEther("2"), 1n);
+  const intoAave = await convert(ETH, ETH_AAVE);
+  // The converted note and one fresh Aave deposit pay for the reverse leg.
+  await dave.deposit(depositor, ETH_AAVE, parseEther("1"), 1n);
+  const intoIdle = await convert(ETH_AAVE, ETH);
+
   say("6. the memo store holds every relayed action's memo");
-  const actions = [transfer, claim, withdraw, consolidation].flatMap((r) =>
-    r.receipts.flatMap(memoHashes),
-  );
+  const actions = [
+    ...transfer.receipts,
+    ...claim.receipts,
+    ...bobOut.receipts,
+    ...withdraw.receipts,
+    ...consolidation.receipts,
+    intoAave,
+    intoIdle,
+  ].flatMap(memoHashes);
   // The relayer stores memos off its queue once each transaction is mined.
   for (const hash of actions) {
     const memo = await until(`memo ${hash}`, async () => {
@@ -797,7 +971,6 @@ async function run() {
   await commitRoot();
   // Carol's note, newer than every committed root.
   const carol = wallet("carol", CAROL);
-  const dave = wallet("dave", DAVE);
   await carol.deposit(depositor, ETH, parseEther("1"), 1n);
 
   // The batch. Everything the executor spends or earns from here on is the batch's.
@@ -1011,6 +1184,37 @@ async function run() {
   assert.equal(submitted.args.settled, BigInt(PLANNED));
   assert.equal(submitted.args.skipped, 0n);
 
+  // Read the completed cohort through the SDK. A previous cached report
+  // can still show a batch in flight when the receipt first arrives.
+  const batchHistory = await until(
+    "batch history at settlement",
+    async () => {
+      const state = await client.batch();
+      if (
+        !state.enabled ||
+        state.block < settleReceipt.blockNumber ||
+        state.inFlight ||
+        !state.history.batches24h
+      )
+        return;
+      return state.history;
+    },
+    60,
+  );
+  assert.equal(batchHistory.batches24h, 1);
+  assert.equal(batchHistory.settled24h, PLANNED);
+  assert.equal(batchHistory.admitted24h, PLANNED + 1); // Includes Alice's skipped slot.
+  const { aggregationSeconds } = batchHistory;
+  assert.ok(aggregationSeconds !== null && aggregationSeconds > 0);
+  const timing = {
+    threads: runtime.batch.threads,
+    aggregateTimeoutSeconds: runtime.batch.aggregateTimeoutSeconds,
+    aggregationSeconds,
+  };
+  console.log(
+    `   aggregation: ${aggregationSeconds} s, ${timing.threads} threads, ${timing.aggregateTimeoutSeconds} s timeout`,
+  );
+
   // Balances and notes.
   const fee = (name: string) => slots.find((slot) => slot.name === name)!.fee;
   const batchPayout = settleReceipt.logs
@@ -1146,6 +1350,28 @@ async function run() {
       receipt: withdraw.receipts[0],
     },
     {
+      id: "convert-idle-aave-2-relayed",
+      label:
+        "Convert idle ETH to Aave through the relayer (two notes, public fee)",
+      method: "ConvertAdapter.convert",
+      action: "convert",
+      operation: "convert",
+      notes: 2,
+      relayed: true,
+      receipt: intoAave,
+    },
+    {
+      id: "convert-aave-idle-2-relayed",
+      label:
+        "Convert Aave ETH to idle through the relayer (two notes, public fee)",
+      method: "ConvertAdapter.convert",
+      action: "convert",
+      operation: "convert",
+      notes: 2,
+      relayed: true,
+      receipt: intoIdle,
+    },
+    {
       id: `consolidate-${CLAIM_BATCH}`,
       label: `Merge ${CLAIM_BATCH} notes into one`,
       method: "SealPool.consolidate",
@@ -1247,6 +1473,7 @@ async function run() {
             calldataBytes: batchBytes[i],
           })),
           settlementGas: batchGasTotal,
+          timing,
         }),
     );
   }
@@ -1260,7 +1487,7 @@ async function run() {
     const report = {
       version: 1,
       notice:
-        "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool: ETH in its idle position. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
+        "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool and ConvertAdapter. Conversions use both ETH positions. All other actions use idle ETH. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
       measuredAt: new Date().toISOString(),
       chain: {
         kind: "anvil",

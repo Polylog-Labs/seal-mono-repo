@@ -9,8 +9,8 @@ import { pathToFileURL } from "node:url";
 const TRANSACT_GAS = 6_000_000;
 /** A relayed consolidation: its payment and the consolidation, about 4.6M more. */
 const CONSOLIDATE_GAS = 12_000_000;
-/** A transact plus redemption and redeposit through ConvertAdapter. */
-const CONVERT_GAS = 6_000_000;
+/** Reserve 25% over a five-million gas simulation for a two-note ETH conversion. */
+const CONVERT_GAS = 6_250_000;
 /** Sepolia prices state creation higher than the pinned fork: its floors (`SEPOLIA_ACTION_GAS`). */
 const SEPOLIA_GAS = {
   transfer: 9_000_000,

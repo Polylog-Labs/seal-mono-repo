@@ -1309,7 +1309,13 @@ fn every_gas_station_row_prices_the_gas_the_relayer_charges() {
             );
             continue;
         };
-        let display_gas = measurement["gas"].as_u64().unwrap();
+        let mut display_gas = measurement["gas"].as_u64().unwrap();
+        if operation == "convert" {
+            let reverse = "convert-aave-idle-2-relayed";
+            assert_eq!(id, "convert-idle-aave-2-relayed");
+            assert!(page.contains(reverse));
+            display_gas = display_gas.max(row(reverse)["gas"].as_u64().unwrap());
+        }
         let (gas, source) = c.quoted_gas(&operation).unwrap();
         assert_eq!(
             (gas, source),
@@ -1320,7 +1326,8 @@ fn every_gas_station_row_prices_the_gas_the_relayer_charges() {
         assert!(measurement["relayed"].as_bool().unwrap(), "{id}");
         rows += 1;
     }
-    assert!(rows >= 2, "{rows} relayed rows");
+    // Send, claim, withdrawal and conversion all have a measured price.
+    assert!(rows >= 4, "{rows} relayed rows");
     // The claim the page charges a fee note for is the relayer's.
     assert!(page.contains("measurement(\"consolidate-8\", data)"));
     assert_eq!(

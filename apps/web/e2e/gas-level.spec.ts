@@ -1,4 +1,5 @@
 import { xwingPublicKey } from "@seal-pool/sdk";
+import gasReport from "../../../config/measured-gas.json" with { type: "json" };
 import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
@@ -258,6 +259,17 @@ test("nothing is said within 20% of the median", async ({ page }) => {
   await expect.poll(() => reads.batch).toBeGreaterThan(0);
   await expect(terms).toContainText("Relay fee");
   await expect(page.locator(".gas-level-notice")).toHaveCount(0);
+});
+
+test("the Gas page shows the more expensive of both ETH conversion receipts", async ({ page }) => {
+  await relayer(page, { base: 10n * GWEI });
+  await gasPage(page);
+  const receipts = gasReport.measurements.filter((row) => row.operation === "convert");
+  expect(receipts).toHaveLength(2);
+  const gas = Math.max(...receipts.map((row) => row.gas));
+  const row = page.getByRole("row").filter({ hasText: "Switch idle ↔ Aave" });
+  await expect(row).toBeVisible();
+  await expect(row.locator('td[data-label="Gas"]')).toHaveText(gas.toLocaleString("en-US"));
 });
 
 test("the Gas page says so too", async ({ page }) => {

@@ -77,7 +77,7 @@ of its own is for a batch slot over the current root, whose own transaction come
 commits that root at once, before another note can change it
 ([Batch settlement](RELAYER.md#batch-settlement)). A client whose notes are newer than every committed root asks its quote with
 `"newRoot": true`; the quote's one `fee` (and `networkCost.gas`) then also covers `commitRoot`'s
-gas, measured with the 15% allowance (1,182,777 today, at most 1,500,000), at the quote's own
+gas, measured with the 15% allowance (1,182,751 for the [current receipt](COSTS.md#measured-receipts), at most 1,500,000), at the quote's own
 gas price, markup and conversion. The signed quote says `newRoot`. A current-root proof under a
 quote without it is refused (`root_fee_unpaid`). A root that is neither committed nor current
 (a leaf landed between the proof and the submission) is refused as the pool would refuse it,

@@ -16,7 +16,7 @@ export interface Measurement {
   relayed: boolean;
   method: string;
   profile: string | null;
-  /** Mean gasUsed over four balanced tree positions at `tree.depth` (see measure-gas.ts). */
+  /** Gas used by the receipt or receipt group for this action. */
   gas: number;
   samples: number[];
   calldata: { bytes: number; zero: number; nonzero: number };
@@ -32,11 +32,9 @@ export interface MeasuredGas {
 }
 
 /**
- * The hash-based SealPool's measurements (config/measured-gas.json) in the table's shape. Every
- * proof action there is one `SealPool.transact`, measured relayed with its fee note; a wallet
- * pays that same transaction, so the wallet column uses it too. A claim is a one-note transfer.
- * Actions not measured on
- * the hash-based pool have no row.
+ * Project the fork receipts into the Gas Station table. Each two-note spend uses
+ * the same receipt for its network cost and its relayed price before allowances.
+ * Conversion fees come out of the payout. A claim is a one-note transfer.
  */
 export function hashBasedMeasurements(
   data: typeof hashBasedGas = hashBasedGas,
@@ -81,6 +79,10 @@ export function hashBasedMeasurements(
       ...as("claim-2-relayed", "transfer-2-relayed"),
       ...as("withdraw-2", "withdraw-2-relayed"),
       ...as("withdraw-2-relayed", "withdraw-2-relayed"),
+      ...as("convert-idle-aave-2", "convert-idle-aave-2-relayed"),
+      ...as("convert-idle-aave-2-relayed", "convert-idle-aave-2-relayed"),
+      ...as("convert-aave-idle-2", "convert-aave-idle-2-relayed"),
+      ...as("convert-aave-idle-2-relayed", "convert-aave-idle-2-relayed"),
       ...as("consolidate-8", "consolidate-8"),
     ],
   };
@@ -209,9 +211,12 @@ const ROWS: RowSpec[] = [
   {
     id: "convert",
     label: en("Switch idle ↔ Aave"),
-    gas: "convert-2",
-    oneNote: "convert-1",
-    relay: { operation: "convert", gas: "convert-2-relayed", claim: false },
+    gas: "convert-idle-aave-2",
+    relay: {
+      operation: "convert",
+      gas: "convert-idle-aave-2-relayed",
+      claim: false,
+    },
     payer: "you",
   },
   {
@@ -252,7 +257,7 @@ export function gasRows(data: MeasuredGas = MEASURED): GasRow[] {
     const forward = measurement(id, data);
     if (forward.action !== "convert") return forward;
     const reverse = data.measurements.find(
-      (m) => m.id === id.replace("convert-", "convert-aave-to-idle-"),
+      (m) => m.id === id.replace("convert-idle-aave-", "convert-aave-idle-"),
     );
     return reverse && reverse.gas > forward.gas ? reverse : forward;
   }

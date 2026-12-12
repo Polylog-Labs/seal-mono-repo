@@ -21,6 +21,7 @@ const actions = [
   "transfer",
   "claim",
   "withdraw",
+  "convert",
   "consolidate",
 ] as const;
 const entries = [1, 8453].flatMap((chainId) =>
@@ -32,18 +33,36 @@ const entries = [1, 8453].flatMap((chainId) =>
       Number.isSafeInteger(gas) && gas > 0 && Number.isSafeInteger(bytes),
       `config/gas-estimates.json has no budget for ${action}`,
     );
-    const id = budgets.basis.measurements[action];
-    const row = id && measured.measurements.find((m: any) => m.id === id);
+    let calldataBytes = action === "approval" ? bytes - 120 : 0;
+    const ids: string[] =
+      action === "approval" ? [] : budgets.basis.measurements[action];
     if (action !== "approval") {
+      assert.ok(
+        Array.isArray(ids) && ids.length > 0,
+        `Missing receipts for ${action}`,
+      );
+    }
+    for (const id of ids) {
+      const row = measured.measurements.find(
+        (m: { id: string }) => m.id === id,
+      );
       assert.ok(row, `config/measured-gas.json has no ${id} for ${action}`);
       assert.ok(
+        Number.isSafeInteger(row.gas) &&
+          row.gas > 0 &&
+          Number.isSafeInteger(row.calldataBytes) &&
+          row.calldataBytes > 0,
+        `Invalid measurement for ${id}`,
+      );
+      assert.ok(
         gas * 10_000 >= row.gas * budgets.headroomBps,
-        `${action}: ${gas} gas no longer covers the measured ${row.gas} with its headroom`,
+        `${id}: ${gas} gas no longer covers the measured ${row.gas} with its headroom`,
       );
       assert.ok(
         bytes >= row.calldataBytes,
-        `${action}: calldata outgrew ${bytes} bytes`,
+        `${id}: calldata outgrew ${bytes} bytes`,
       );
+      calldataBytes = Math.max(calldataBytes, row.calldataBytes);
     }
     return {
       id: `${chainId}:${action}:*:*`,
@@ -54,7 +73,7 @@ const entries = [1, 8453].flatMap((chainId) =>
       kind: "planning-budget",
       proofScheme: budgets.proofScheme,
       // Measured calldata counted as nonzero: a bound on Ethereum's calldata floor.
-      calldata: { zero: 0, nonzero: row?.calldataBytes ?? bytes - 120 },
+      calldata: { zero: 0, nonzero: calldataBytes },
       label: action,
       source: "hash-based-planning-budgets",
     };

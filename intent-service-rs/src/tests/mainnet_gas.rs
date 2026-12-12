@@ -294,6 +294,12 @@ fn sepolia_quotes_ethereum_budgets_and_measurements_but_signs_within_its_own() {
         Some((12_000_000, GasSource::Config))
     );
     assert_eq!(c.claim_gas(), (6_000_000, GasSource::Config));
+    c.action_gas.insert("convert".into(), 10_000_000);
+    assert_eq!(
+        c.quoted_gas("convert"),
+        Some((6_250_000, GasSource::Config))
+    );
+    assert_eq!(c.action_gas["convert"], 10_000_000);
     // The signing budget stays Sepolia's.
     assert_eq!(c.action_gas["consolidate"], 18_500_000);
     // A budget below Ethereum's is never exceeded.
@@ -325,6 +331,21 @@ fn a_sepolia_test_subsidy_relayer_quotes_the_checkouts_measured_gas() {
     c.action_gas.insert("consolidate".into(), 18_500_000);
     c.load_measured_gas_at(&path, true).unwrap();
     let measured = c.measured_gas.clone().unwrap();
+    // A quote names the operation before the transaction exists. It must
+    // cover both measured directions without paying the fallback budget.
+    c.action_gas.insert("convert".into(), 10_000_000);
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let measurements = report["measurements"].as_array().unwrap();
+    let gas = |id: &str| {
+        measurements.iter().find(|row| row["id"] == id).unwrap()["gas"]
+            .as_u64()
+            .unwrap()
+    };
+    let worst = gas("convert-idle-aave-2-relayed").max(gas("convert-aave-idle-2-relayed"));
+    let quoted = crate::config::with_allowance(worst);
+    assert_eq!(measured.actions["convert"], worst);
+    assert_eq!(c.quoted_gas("convert"), Some((quoted, GasSource::Measured)));
+    assert!(quoted < 6_250_000);
     let transfer = measured.actions["transfer"];
     assert_eq!(
         c.quoted_gas("transfer"),

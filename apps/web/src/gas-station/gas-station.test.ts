@@ -368,11 +368,11 @@ describe("relayer fee", () => {
     expect(formatToken(1_234n, 6, "USDC")).toBe("0.00124 USDC");
   });
   it("uses the more expensive switch direction independently for public and relayed gas", () => {
-    const forward = { ...measurement("transfer-2"), action: "convert", id: "convert-2" };
-    const relayed = { ...forward, id: "convert-2-relayed", relayed: true };
+    const forward = measurement("convert-idle-aave-2");
+    const relayed = measurement("convert-idle-aave-2-relayed");
     const alternative = (source: typeof forward, gas: number) => ({
       ...source,
-      id: source.id.replace("convert-", "convert-aave-to-idle-"),
+      id: source.id.replace("convert-idle-aave-", "convert-aave-idle-"),
       gas,
     });
     const reverse = alternative(forward, forward.gas + 1);
@@ -383,8 +383,6 @@ describe("relayer fee", () => {
         ...MEASURED.measurements.filter(
           (m) => m.id !== reverse.id && m.id !== reverseRelayed.id,
         ),
-        forward,
-        relayed,
         reverse,
         reverseRelayed,
       ],
@@ -421,6 +419,19 @@ describe("relayer fee", () => {
       token: { symbol: "USDC", decimals: 6, usd: 1 },
       markup: (operation) => (operation === "transfer" ? 500 : 1000),
     });
+    const conversion = rows.find((r) => r.row.id === "convert")!;
+    const receipt = Math.max(
+      measurement("convert-idle-aave-2-relayed").gas,
+      measurement("convert-aave-idle-2-relayed").gas,
+    );
+    expect(conversion.row.gas.gas).toBe(receipt);
+    expect(conversion.row.gas.method).toBe("ConvertAdapter.convert");
+    expect(conversion.row.relay?.gas.gas).toBe(receipt);
+    expect(conversion.relay!.ethereum!.claimWei).toBe(0n);
+    const cost = BigInt(Math.ceil(receipt * 11_500 / 10_000)) * ethereum.price;
+    expect(conversion.relay!.ethereum!.totalWei).toBe(
+      (cost * 11_000n + 9_999n) / 10_000n,
+    );
     // The relayer charges the claim and the relayed action 15% above their measurements.
     const claimGas = BigInt(relayedGas(claimMeasurement().gas));
     const send = rows.find((r) => r.row.id === "send")!;
@@ -612,6 +623,7 @@ describe("the hash-based pool's gas", () => {
       "send",
       "claim",
       "withdraw",
+      "convert",
       "combine",
     ]);
     const send = rows.find((row) => row.id === "send")!;

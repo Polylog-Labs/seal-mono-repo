@@ -36,7 +36,7 @@ const ETHEREUM_ACTION_GAS: [(&str, u64); 4] = [
     ("withdraw", 6_000_000),
     ("transfer", 6_000_000),
     ("consolidate", 12_000_000),
-    ("convert", 6_000_000),
+    ("convert", 6_250_000),
 ];
 /// Ethereum mainnet's `feeClaimGas`: a transfer's budget.
 const ETHEREUM_CLAIM_GAS: u64 = 6_000_000;
@@ -59,7 +59,7 @@ pub const QUOTED_NOTES: u64 = 2;
 pub const MEASURED_GAS_FILE: &str = "config/measured-gas.json";
 /// Quotes charge measured gas plus this allowance, in basis points: 11500 is 15% more.
 ///
-/// The benchmark averages receipts across note-tree positions on a pinned Ethereum fork.
+/// For operations with several two-note measurements the quote uses the largest receipt.
 /// The allowance covers variation in tree depth, assets and reserve state between measurement
 /// and signing. The signing fee check still prices the current simulation. Configured
 /// `actionGas` envelopes get no allowance.

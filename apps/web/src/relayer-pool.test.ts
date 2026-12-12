@@ -328,7 +328,29 @@ describe("the fee cross-check", () => {
       );
       checked.add(relay.operation);
     }
-    expect(checked).toEqual(new Set(["transfer", "withdraw"]));
+    expect(checked).toEqual(new Set(["transfer", "withdraw", "convert"]));
+  });
+
+  it("bounds a conversion against the more expensive fork receipt for either note count", () => {
+    const forms = measuredGas.measurements.filter(
+      (row) => row.operation === "convert" && row.relayed,
+    );
+    expect(forms).toHaveLength(2);
+    const larger = Math.max(...forms.map((row) => row.gas));
+    const cap = networkCostCeiling(larger, price);
+    const check = (execution: bigint, notes: number) =>
+      checkQuoteNetworkCost(
+        A,
+        { ...quote(execution), operation: "convert" },
+        price,
+        notes,
+        1,
+      );
+    for (const notes of [1, 2]) {
+      expect(measuredRelayedGas("convert", notes)).toBe(larger);
+      expect(check(cap, notes)).toBe(true);
+      expect(() => check(cap + 1n, notes)).toThrow(OverpricedQuoteError);
+    }
   });
 
   it("drops an overpriced quote from the round and records it", async () => {
