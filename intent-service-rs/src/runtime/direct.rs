@@ -2015,43 +2015,21 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn one_slot_left_refuses_fresh_intents_and_retires_deferred_ones() {
+    async fn one_slot_left_refuses_fresh_intents_before_journaling() {
         let pool = db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require").unwrap();
         let (mut engine, chain, server, root) = engine_fixture(support::config(), pool).await;
         let config = &engine.worker.config;
-        let rpc = &engine.worker.rpc;
-        let mut queued = support::quote(config, rpc, "transfer").await;
-        let mut fresh = support::quote(config, rpc, "transfer").await;
-        assert_ne!(queued.id, fresh.id);
+        let mut quote = support::quote(config, &engine.worker.rpc, "transfer").await;
         let end = now() + 42;
-        for q in [&mut queued, &mut fresh] {
-            q.deadline = end.to_string();
-            support::authenticate(q);
-        }
-        let request = support::payload(config, &queued);
-        let retry = support::payload(config, &fresh);
-        let id = journal::id(&queued.id).unwrap();
-        chain.head_at(101, end - 24);
-        chain.pending_nonce.store(1, Ordering::SeqCst);
-        let saved = engine.submit(request.clone()).await.unwrap();
-        assert_eq!(saved["reason"], "executor_nonce_gap");
-        assert!(!engine.journal.data.records[&id].nullifiers.is_empty());
-
-        chain.pending_nonce.store(0, Ordering::SeqCst);
-        chain.head_at(102, end - 12);
-        assert!(fresh.has_direct_window(now()).unwrap());
-        // A new request must not receive an acceptance receipt or consume a
-        // journal slot when the chain is ahead of the local clock.
-        let error = engine.submit(retry).await.unwrap_err();
+        quote.deadline = end.to_string();
+        support::authenticate(&mut quote);
+        let request = support::payload(config, &quote);
+        chain.head_at(101, end - 12);
+        assert!(quote.has_direct_window(now()).unwrap());
+        // The local clock still allows signing, but only one chain slot remains.
+        let error = engine.submit(request).await.unwrap_err();
         assert_eq!(error.downcast_ref(), Some(&AdmissionError::Invalid));
-        assert_eq!(engine.journal.data.records.len(), 1);
-        // The earlier request did get a receipt. Retain its terminal outcome.
-        let status = engine.submit(request.clone()).await.unwrap();
-        assert_eq!(status["state"], "rejected");
-        assert_eq!(status["error"], "expired");
-        assert_eq!(engine.submit(request).await.unwrap(), status);
-        let entry = &engine.journal.data.records[&id];
-        assert!(entry.nullifiers.is_empty() && entry.request.is_none() && entry.signed.is_none());
+        assert!(engine.journal.data.records.is_empty());
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         server.abort();
         fs::remove_dir_all(root).unwrap();
@@ -3183,7 +3161,7 @@ mod database_tests {
     async fn deferred_intents_survive_economic_and_rpc_failures_until_rejection_or_expiry_then_accept_next()
      {
         let database = Database::start();
-        for outcome in ["contract", "expired"] {
+        for outcome in ["contract", "expired", "one_slot"] {
             let (rpc, chain, server) = support::mock().await;
             let mut config = support::config();
             let signer = Secp256k1Signer::random();
@@ -3193,9 +3171,14 @@ mod database_tests {
                 .deployment_hashes(&config, &rpc.head(&config).await.unwrap())
                 .await
                 .unwrap();
-            let request =
-                serde_json::to_value(support::direct_fixture(&config, &rpc).await.enqueue).unwrap();
-            let id = journal::id(request["quote"]["id"].as_str().unwrap()).unwrap();
+            let mut quote = support::quote(&config, &rpc, "transfer").await;
+            let end = now() + 42;
+            if outcome == "one_slot" {
+                quote.deadline = end.to_string();
+                support::authenticate(&mut quote);
+            }
+            let request = support::payload(&config, &quote);
+            let id = journal::id(&quote.id).unwrap();
             let path = database.root.join(format!("{outcome}.journal"));
             let worker = Worker {
                 config,
@@ -3251,6 +3234,9 @@ mod database_tests {
                 let mut data = engine.journal.data.clone();
                 data.records.get_mut(&id).unwrap().deadline = now() - 1;
                 engine.journal.commit(data).unwrap();
+            } else if outcome == "one_slot" {
+                chain.head_at(101, end - 12);
+                assert!(quote.has_direct_window(now()).unwrap());
             } else {
                 chain.revert.store(true, Ordering::SeqCst);
             }
@@ -3260,10 +3246,10 @@ mod database_tests {
             assert_eq!(first.state, "rejected");
             assert_eq!(
                 first.reason.as_deref(),
-                Some(if outcome == "expired" {
-                    "expired"
-                } else {
+                Some(if outcome == "contract" {
                     "simulation_failed"
+                } else {
+                    "expired"
                 })
             );
             assert!(!first.needs_recovery());
