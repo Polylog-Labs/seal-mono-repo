@@ -15,16 +15,21 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.conservation
 #print axioms SealPool.backingIdle
 #print axioms SealPool.backingAave
+#print axioms SealPool.AaveRate.deposit
+#print axioms SealPool.AaveRate.redeem
+#print axioms SealPool.AaveRate.roundTrip
 #print axioms SealPool.payoutsBound
 #print axioms SealPool.exitUnspent
 #print axioms SealPool.exitLive
 
 #print axioms SealPool.directWithdrawal
+#print axioms SealPool.directAaveWithdrawal
 #print axioms SealPool.claimReady
 #print axioms SealPool.Example.nonvacuous
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline
 #print axioms SealPool.Example.deferredExit
+#print axioms SealPool.Example.deferredAaveExit
 
 #print axioms SealPool.Frontier.Correct.appendMany
 #print axioms SealPool.Frontier.fold_root
