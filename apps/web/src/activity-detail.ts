@@ -879,7 +879,7 @@ function receiveDetail(facts: Facts, { format }: DetailContext): Draft {
   return {
     title: en("Payment received"),
     summary: en(
-      "Someone paid you privately. Only you and they know it was you.",
+      "Someone paid you privately. Only you and the sender can see how much you received.",
     ),
     status,
     rows: [amount(en("Received")), ...at(en("At"))],

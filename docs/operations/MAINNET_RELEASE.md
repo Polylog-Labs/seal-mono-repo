@@ -6,6 +6,29 @@ Run the [SDK and relayer suites on the recorded deployment](#exercise-the-finali
 
 Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
 
+## Launch decision
+
+**Keep deposits closed.** The recorded fork rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
+
+Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
+
+| Scope | Evidence still needed | Decision owner |
+| --- | --- | --- |
+| Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner and independent reviewer |
+| Deposits and exits | Complete the funded [Sepolia rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) through the wallet with at least five wallets. Keep receipts for every enabled custody route and a holder-paid exit with the relayer offline. Verify the chain-1 deployment before Safe activation. | Release owner and Safe signers |
+| Direct relay and RFQ | Verify installed binaries, executor handover, recovery after restart and deadline handling. Measure private inclusion and builder fallback for the signed sizes actually sent. Approve operator coverage, [fees and high-gas behavior](COSTS.md#ethereum-launch-cost-scenarios). | Relayer operator and release owner |
+| Batches | Measure 4, 8 and 16 occupied slots under ordinary load on each launch host. Record peak memory, scratch space, proof times, inclusion and remaining deadline margins. Rehearse a timeout, a retry and a skipped row. Compare fees, payouts, shares and nullifiers. | Relayer operator |
+| Recovery | Restore with one archive operator unavailable. Confirm independent copies, quota, retention, erasure and a usable holder export. | Recovery operator |
+| Incident response | Confirm the confidential contact and primary and backup responders. Demonstrate independent monitoring, alert delivery and recovery using the [incident runbook](INCIDENTS.md). Record the last verified release and rehearse recovery of the site, relayer and backup service. | Incident lead |
+
+For rollback, restore a verified wallet release against its matching pool. Drain writers before changing the relayer binary, preserve the encrypted journals and reconcile pending nonces and receipts before resuming. Preserve backup reads and existing generations during recovery. A site rollback cannot undo an on-chain deployment or an executed Safe transaction.
+
+### Check the gas schedule before enabling batches
+
+Record the active Ethereum fork, client versions and the next [announced activation](https://ethereum.org/roadmap/glamsterdam/) with the release decision. Rehearse settlement to both new and existing token balances. For each transaction keep the estimate at the parent block, signed gas limit and receipt. A low final charge can still require a larger upfront allowance under [Amsterdam state pricing](https://eips.ethereum.org/EIPS/eip-8037).
+
+The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 million gas for the final [Sepolia settlement](SEPOLIA_SANDBOX.md#batch-settlement) only. Ethereum still uses a 16,777,216 gas ceiling. Before a change of gas schedule, repeat the payout checks under the incoming rules on the intended submission route. If a payout no longer fits, stop offering the affected route early enough to finish outstanding batches. Keep holder withdrawals available.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
@@ -22,7 +45,7 @@ Import the file into the configured Safe. Compare the chain, pool address and ea
 
 ## Candidate manifest
 
-The staging snapshot uses source `c2bc77e96cbc43f1b4a84503aa03b693729173a6`, Ethereum Sepolia chain 11155111, and finalized block 12,316,554. The chain-1 deployment record and its approvals are pending. The complete snapshot includes the actual and expected runtime hashes. [Staging evidence](https://github.com/Polylog-Labs/seal-mono-repo/blob/b456a6e/docs/operations/evidence/SEPOLIA_RUNTIME_AUDIT.md)
+The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
 
 | Contract | Sepolia address | Runtime evidence |
 | --- | --- | --- |
@@ -85,7 +108,7 @@ disposition for these open proof obligations.
 | --- | --- |
 | [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14) | Production AIR evaluation and compiled verifier refinement, including the remaining transcript and FRI execution paths. #626 covers the packed Yul decoder under its stated premises. |
 | [#9](https://github.com/Polylog-Labs/seal-mono-repo/issues/9) | Whole-tree extraction and adaptive Fiat–Shamir reduction with shared refills, grinding and recursive composition. The interactive accounting does not establish a concrete forgery bound for the deployed tree. |
-| [#10](https://github.com/Polylog-Labs/seal-mono-repo/issues/10) | The [Lean model](../../formal-verification/hash-based/README.md) proves all eleven custody goals, a constructive direct idle exit and equivalence of the incremental tree algorithm. Relate the deployed pool and enabled adapters to these transitions, including verifier acceptance, storage layout, hashing, rollback and payout effects. |
+| [#10](https://github.com/Polylog-Labs/seal-mono-repo/issues/10) | The [Lean model](../../formal-verification/hash-based/README.md) proves all eleven custody goals, direct idle and Aave exits under the [listed conditions](../../formal-verification/hash-based/README.md#conditions-for-a-direct-exit) and equivalence of the incremental tree algorithm. Relate the deployed pool and enabled adapters to these transitions, including verifier acceptance, storage layout, hashing, rollback and payout effects. |
 | [#11](https://github.com/Polylog-Labs/seal-mono-repo/issues/11) | ChaCha12 advantage and joint simulation of salted commitments, adaptive challenges and openings under implemented randomness, including repeated proofs and aggregation. |
 
 Run `just formally-verify-stark-arklib` on the candidate to replay the four direct proof fixtures and the 16-slot settlement fixture. For settlement, the replay derives the statement from all 1,216 public slot values and reconstructs the transcript using the generated key’s domain separators. It checks the Rust prover’s challenges and rebuilds all 20 query words in both the input and FRI claim heads. The model proves that the two copies use the same indices and that successful duplicate scans give consistent rows. From `formal-verification/hash-based/arklib`, run `lake env lean ../evidence/RootOpeningAxioms.lean` to inspect the assumptions for the split and inline results. These results still require a link to the compiled verifier's memory operations. The full verifier refinement remains open in [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14).
@@ -133,7 +156,9 @@ The relayer suite checks the checkout, service and batch prover against the fork
 
 Each suite reads a snapshot from the loopback node and loads it into an independent Anvil process on chain 31337. The suite checks the Ethereum origin, activation block hash, runtime pins and registrations before funding test accounts. The relayer suite mines ten local blocks to populate Anvil’s fee history, then starts a release build of the relayer. Save each log with the manifest. Check the printed deployment commit, manifest digest and pool address.
 
-The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position and checks the fee, payout, share burn and nullifier transitions. Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.
+The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position. Its [withdrawal check](../../scripts/tests/support/holder-withdrawal.ts) compares the 76 public values with the call, events, wallet scope and pool reads. Across the two blocks around each exit, it checks root registration, both spent nullifiers, the three appended outputs, the share burn, the recipient’s asset balance and the sender’s gas cost. Compare `manifestSha256` on the exits and the partial ETH withdrawal (`DIRECT_WITHDRAW`) with the fork report. See the [model comparison](../../formal-verification/hash-based/evidence/DIRECT_WITHDRAW.md) for the scope of this evidence.
+
+Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.
 
 Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
 

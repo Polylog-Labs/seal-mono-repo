@@ -18,6 +18,7 @@ import {
   saveAccountProfile,
 } from "./account-profile";
 import { removeAccountFromDevice } from "./account-clear";
+import { RemovalVerification } from "./account-removal";
 import { accountAddress } from "./account-root";
 import { avatarSeed } from "./avatar-seed";
 import { KDF_LIMITS } from "./account-file";
@@ -119,6 +120,12 @@ async function create(name?: string) {
 }
 const mainAddress = async (session: Session) =>
   accountAddress(session.vault.keys);
+
+async function remove(id: string) {
+  const verification = new RemovalVerification([id]);
+  await verification.verify({ password });
+  await removeAccountFromDevice(id, verification);
+}
 
 it("saves a profile beside the access record: the main address and its identicon, nothing secret", async () => {
   const { session } = await create("Account 1");
@@ -242,7 +249,7 @@ it("restores a new account under the next default name unless its file names one
   const { session, phrase } = await create("Spending");
   const { text } = await exportAccountFile(session);
   await lockSession(session);
-  await removeAccountFromDevice(session.address);
+  await remove(session.address);
   // From the words alone: the name this device offers.
   const fromWords = await restorePrivateAccount(config, phrase, password, {
     cost,
@@ -252,7 +259,7 @@ it("restores a new account under the next default name unless its file names one
   fromWords.vaultKey.fill(0);
   expect((await readAccessRecord(session.address))!.name).toBe("Account 4");
   await lockSession(fromWords.session);
-  await removeAccountFromDevice(session.address);
+  await remove(session.address);
   // With its file: the file's own name.
   const fromFile = await restorePrivateAccount(config, phrase, password, {
     cost,
@@ -274,12 +281,17 @@ it("removes one account from this device and leaves the others", async () => {
   recordPasswordCheck(keep.address);
   rememberAccount(config, gone);
   // Open in a tab: refused, nothing removed.
-  await expect(removeAccountFromDevice(gone.address)).rejects.toThrow(
-    "open in another tab",
-  );
+  await expect(remove(gone.address)).rejects.toThrow("open in another tab");
   expect(await readAccessRecord(gone.address)).not.toBeNull();
   await lockSession(gone);
-  await removeAccountFromDevice(gone.address);
+  await expect(
+    removeAccountFromDevice(
+      gone.address,
+      new RemovalVerification([gone.address]),
+    ),
+  ).rejects.toThrow("changed");
+  expect(await readAccessRecord(gone.address)).not.toBeNull();
+  await remove(gone.address);
   expect(await readAccessRecord(gone.address)).toBeNull();
   expect(await readAccountStorage(gone.storageKey)).toBeNull();
   expect(await readAccountProfile(gone.address)).toBeNull();

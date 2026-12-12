@@ -1,0 +1,154 @@
+/* Only MobileTokenSheet mounts this dialog. The list scrolls under the fixed search row. */
+:root:has(.mobile-token-sheet[open]) {
+  overflow: hidden;
+}
+.mobile-token-sheet {
+  position: fixed;
+  inset: auto 0 var(--keyboard-inset, 0px);
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: none;
+  overflow: visible;
+  outline: none;
+}
+.mobile-token-sheet::backdrop {
+  background: #00000080;
+  animation: token-sheet-fade 200ms ease both;
+}
+.mobile-token-sheet .token-select-menu.searchable-token-menu {
+  --sheet-room: calc(
+    100dvh - var(--keyboard-inset, 0px) -
+      var(--safe-top, env(safe-area-inset-top, 0px)) - 12px
+  );
+  position: relative;
+  translate: 0 var(--sheet-drag, 0px);
+  width: 100%;
+  /* Keep the search field still while filtering, even with no matches. */
+  height: min(var(--sheet-height, 85dvh), var(--sheet-room));
+  padding: 0 16px
+    calc(var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + 12px);
+  border-width: 1px 0 0;
+  border-radius: 28px 28px 0 0;
+  box-shadow: 0 -12px 40px #00000059;
+  animation: token-sheet-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-token-sheet:not([data-dragging]) .token-select-menu {
+    transition: translate 160ms ease-out;
+  }
+}
+.mobile-token-sheet [data-short] {
+  --sheet-height: 50dvh;
+}
+.mobile-token-sheet .token-menu-heading {
+  position: relative;
+  padding: 26px 2px 14px;
+  font-size: 17px;
+  touch-action: none;
+  outline: none;
+}
+.token-sheet-grabber {
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 40px;
+  height: 5px;
+  margin-left: -20px;
+  border-radius: 999px;
+  background: var(--action-border, #294365);
+}
+.mobile-token-sheet .network-badge {
+  font-size: 12px;
+  padding: 4px 9px;
+}
+.token-sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.token-sheet-search > .token-search {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+}
+/* 16px: iOS zooms the page into a smaller field. */
+.mobile-token-sheet .token-search input {
+  font-size: 16px;
+}
+.token-select-menu .token-sheet-cancel {
+  flex: none;
+  width: auto;
+  min-height: 44px;
+  padding: 8px 2px;
+  border: 0;
+  background: none;
+  color: var(--action-text, #e4edfa);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+.mobile-token-sheet .token-options {
+  overflow-x: hidden;
+  margin: 10px -8px 0;
+}
+/* Rows a thumb can hit: a big logo, the symbol over the name, the balance on the right. */
+.mobile-token-sheet .token-options [role="option"] {
+  gap: clamp(8px, 3vw, 14px);
+  min-height: 68px;
+  padding: 10px 8px;
+  border-radius: 16px;
+}
+.mobile-token-sheet .token-options .token-badge {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+}
+.mobile-token-sheet .token-option-name strong {
+  font-size: 17px;
+}
+.mobile-token-sheet .token-option-name small {
+  font-size: 14px;
+}
+.mobile-token-sheet .token-select-balance small {
+  font-size: 12px;
+}
+.mobile-token-sheet .token-select-balance strong {
+  font-size: 15px;
+}
+.mobile-token-sheet .token-options-divider {
+  margin: 8px 8px 2px;
+  padding: 14px 0 8px;
+  font-size: 14px;
+}
+
+/* A large holding may need a second line. Keep the symbol visible and the amount complete. */
+.mobile-token-sheet .token-options [role="option"] > .token-select-balance {
+  max-width: 48%;
+}
+.mobile-token-sheet .token-select-balance strong,
+.mobile-token-sheet .token-empty {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@keyframes token-sheet-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes token-sheet-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-token-sheet::backdrop,
+  .mobile-token-sheet .token-select-menu.searchable-token-menu {
+    animation: none;
+  }
+}

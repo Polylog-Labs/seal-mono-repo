@@ -198,15 +198,21 @@ async function updateAccessRecord(
   }
 }
 
+/** Include even a damaged access record when checking which accounts a clear would erase. */
+export function savedAccessIds() {
+  return accountStorageKeys()
+    .filter((key) => key.startsWith(ACCESS))
+    .map((key) => key.slice(ACCESS.length));
+}
+
 /** Accounts this browser can unlock, newest first, with when each was made. Public fields only. */
 export async function listAccountRecords(): Promise<
   (SavedPrivateAccount & { createdAt: number })[]
 > {
   const accounts: (SavedPrivateAccount & { createdAt: number })[] = [];
-  for (const key of accountStorageKeys()) {
-    if (!key.startsWith(ACCESS)) continue;
+  for (const id of savedAccessIds()) {
     try {
-      const record = await readAccessRecord(key.slice(ACCESS.length));
+      const record = await readAccessRecord(id);
       if (record)
         accounts.push({
           id: record.id,
@@ -230,11 +236,8 @@ export async function listPrivateAccounts(): Promise<SavedPrivateAccount[]> {
 /** Every access record saved here. A damaged one is skipped. */
 async function accessRecords(): Promise<AccessRecord[]> {
   const records: AccessRecord[] = [];
-  for (const key of accountStorageKeys()) {
-    if (!key.startsWith(ACCESS)) continue;
-    const record = await readAccessRecord(key.slice(ACCESS.length)).catch(
-      () => null,
-    );
+  for (const id of savedAccessIds()) {
+    const record = await readAccessRecord(id).catch(() => null);
     if (record) records.push(record);
   }
   return records.sort((a, b) => b.createdAt - a.createdAt);

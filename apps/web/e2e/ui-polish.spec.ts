@@ -586,6 +586,10 @@ test("only a completed pull refreshes the phone Overview", async ({ page }) => {
   const card = page.locator(".overview-top > .balance-card");
   await expect(card).toBeVisible();
   await expect(card.locator(".balance-sync")).toHaveCount(0);
+  // Pull translates the whole page. Measure the card before that transform.
+  const height = () =>
+    card.evaluate((element) => getComputedStyle(element).height);
+  const settled = await height();
   const pull = (end: "touchend" | "touchcancel") =>
     card.evaluate((target, type) => {
       for (const [name, y] of [
@@ -606,9 +610,11 @@ test("only a completed pull refreshes the phone Overview", async ({ page }) => {
   await expect(page.locator(".pull-refresh.is-syncing")).toHaveCount(0);
   await pull("touchend");
   await expect(page.locator(".pull-refresh.is-syncing")).toBeVisible();
+  expect(await height()).toBe(settled);
   await expect(page.locator(".boot-screen")).toHaveCount(0);
   await expect(page.locator("html[data-pull]")).toHaveCount(0);
   await expect(card.getByTestId("private-balance")).toBeVisible();
+  expect(await height()).toBe(settled);
 });
 
 test("each Overview tile opens the matching phone page and tab", async ({

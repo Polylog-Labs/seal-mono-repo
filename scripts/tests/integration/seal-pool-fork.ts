@@ -140,11 +140,31 @@ try {
     },
   );
 
-  // Sizes and gas: the deployment checked each; check the whole journal once more.
+  // Reconcile the journal with the chain at creation, including contracts born inside a constructor.
+  assert.equal(Object.keys(config.codeHashes).length, journal.length);
   for (const entry of journal) {
+    const code = await rpc.getCode(entry.address, entry.block);
+    assert.notEqual(code, "0x", entry.name);
+    assert.equal(dataLength(code), entry.runtimeBytes, entry.name);
+    assert.equal(keccak256(code), entry.codeHash, entry.name);
+    assert.equal(config.codeHashes[entry.address], entry.codeHash, entry.name);
     assert.ok(entry.runtimeBytes <= MAX_RUNTIME_BYTES, entry.name);
-    if (entry.gas !== null)
-      assert.ok(BigInt(entry.gas) < MAX_TRANSACTION_GAS, entry.name);
+    if (entry.createdBy) {
+      const parent = journal.find(({ name }) => name === entry.createdBy);
+      assert.ok(parent && parent.gas !== null, entry.name);
+      assert.equal(entry.hash, parent.hash, entry.name);
+      assert.equal(entry.block, parent.block, entry.name);
+      assert.equal(entry.gas, null, entry.name);
+      continue;
+    }
+    const receipt = await rpc.getTransactionReceipt(entry.hash);
+    assert.ok(receipt, entry.name);
+    assert.equal(receipt.contractAddress, entry.address, entry.name);
+    assert.equal(receipt.blockNumber, entry.block, entry.name);
+    assert.equal(receipt.gasUsed.toString(), entry.gas, entry.name);
+    assert.ok(receipt.gasUsed < MAX_TRANSACTION_GAS, entry.name);
+    const creation = await receipt.getTransaction();
+    assert.equal(dataLength(creation.data), entry.initcodeBytes, entry.name);
   }
   for (const name of [
     "TransactConstraintsP100T",
@@ -252,6 +272,7 @@ try {
   );
   assert.equal(batch.meta.createdFromSafeAddress, manager);
   assert.equal(batch.chainId, "1");
+  assert.deepEqual(await ethereumListingBatch(rpc, config, true), batch);
   const subcalls = batch.transactions.map(
     ({ to, value, contractMethod, contractInputsValues }) => {
       assert.equal(to, contracts.pool);
@@ -326,6 +347,12 @@ try {
   );
   for (const position of positions)
     assert.equal(await pool.registered(position.id), true);
+  // The full listing and the pending-only path both stop once activation is complete.
+  await assert.rejects(ethereumListingBatch(rpc, config), /already listed/);
+  await assert.rejects(
+    ethereumListingBatch(rpc, config, true),
+    /Empty Safe batch/,
+  );
   assert.equal(
     await pool.registered(sealPositionId(MAINNET.weth, "aave")),
     false,

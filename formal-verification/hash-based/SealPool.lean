@@ -9,6 +9,7 @@ import SealPool.Premises
 import SealPool.Goals
 import SealPool.Frame
 import SealPool.IdleBacking
+import SealPool.AaveRate
 import SealPool.DirectExit
 import SealPool.Proved
 import SealPool.LiveNullifiers

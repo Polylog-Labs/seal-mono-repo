@@ -4,7 +4,7 @@ import oracles from "../../../config/relay-oracles.ethereum.json" with { type: "
 import positionMocks from "../test-support/fork-deployment.ts";
 import { installPool, layerPoolRpc, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
-import { unlockAccount } from "./fixtures/account-setup";
+import { openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 
 const coder = AbiCoder.defaultAbiCoder();
@@ -297,6 +297,97 @@ async function sepoliaOracle(page: Page, price: () => bigint | undefined) {
       : { jsonrpc: "2.0", id: q.id, result };
   });
 }
+
+test("Pool keeps its last complete total across missing prices, a reload and a failed vault read", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 440, height: 956 });
+  await page.clock.install();
+  await installPool(page, positionMocks);
+  // Keep the chain head current when the browser's clock advances past a price's lifetime.
+  await fundedSealPool(page, positionMocks, []);
+  // No private account. This pool holds 1 WETH and 500 USDC in its idle vaults.
+  const idle = (symbol: string) =>
+    BigInt(
+      positionMocks.walletDeployment.positions.find(
+        (p) => p.symbol === symbol && p.mode === "idle",
+      )!.id,
+    );
+  const weth = idle("WETH"),
+    usdc = idle("USDC");
+  let price: bigint | undefined;
+  let reads = 0;
+  await sepoliaOracle(page, () => {
+    reads++;
+    return price;
+  });
+  let failVault = false;
+  let empty = false;
+  layerPoolRpc(page, (q) => {
+    if (q.method !== "eth_call") return;
+    const data: string = q.params[0].data;
+    const answer = (result: string) => ({ jsonrpc: "2.0", id: q.id, result });
+    if (data.startsWith(selector("balanceOf(address)")))
+      return answer(coder.encode(["uint256"], [0n]));
+    if (!data.startsWith(selector("totalShares(uint256)"))) return;
+    const id = BigInt("0x" + data.slice(10));
+    if (id === weth && failVault)
+      return {
+        jsonrpc: "2.0",
+        id: q.id,
+        error: { code: -32000, message: "upstream timeout" },
+      };
+    const amount = empty
+      ? 0n
+      : id === weth
+        ? 10n ** 18n
+        : id === usdc
+          ? 500_000000n
+          : 0n;
+    return answer(coder.encode(["uint256"], [amount]));
+  });
+  await openPage(page, "Pool");
+  const total = page.getByTestId("pool-balance");
+  const status = page.locator(".pool-balance-card .earning-status");
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await expect(page.locator(".pool-assets")).toContainText("$500.00");
+  await expect(page.getByTestId("pool-balance-skeleton")).toBeVisible();
+  const card = page.locator(".pool-balance-card");
+  await page.evaluate(() => document.fonts.ready);
+  const loading = await card.boundingBox();
+  price = 2000_00000000n;
+  await page.clock.fastForward(6_000);
+  await expect(total).toHaveText(/^\$2,500\.00/);
+  await expect(status).toContainText("Live vault balances");
+  expect(await card.boundingBox()).toEqual(loading);
+
+  // The price is too old, then the page reloads with the oracle still unavailable.
+  price = undefined;
+  await page.clock.fastForward(6 * 60_000);
+  await expect(status).toContainText("Saved balance");
+  await expect(total).toHaveText(/^\$2,500\.00/);
+  expect(await card.boundingBox()).toEqual(loading);
+  await page.reload();
+  await openPage(page, "Pool");
+  await expect(status).toContainText("Saved balance");
+  await expect(total).toHaveText(/^\$2,500\.00/);
+  await expect(page.locator(".pool-assets")).toContainText("$500.00");
+  price = 2100_00000000n;
+  await page.clock.fastForward(6_000);
+  await expect(total).toHaveText(/^\$2,600\.00/);
+  await expect(status).toContainText("Live vault balances");
+
+  // The new USDC balance alone cannot replace a complete read. Both vaults
+  // really being empty on the next retry must replace it, including with zero.
+  failVault = empty = true;
+  await page.clock.fastForward(61_000);
+  await expect(status).toContainText("Saved balance");
+  await expect(total).toHaveText(/^\$2,600\.00/);
+  failVault = false;
+  await page.clock.fastForward(6_000);
+  await expect(total).toHaveText(/^\$0\.00/);
+  await expect(status).toContainText("Live vault balances");
+});
 
 test("an aged on-chain price keeps the Overview's dollar total, as a syncing estimate, until a fresh one arrives", async ({
   page,

@@ -26,7 +26,7 @@ Anyone can operate competing makers, relayers, solvers and order hubs.
 **A deliberate difference.** Railgun stores encrypted notes onchain forever, so they are always
 available, and always there to be decrypted if the encryption is ever broken. SEAL keeps payment
 messages off chain: the chain records only each message's hash, and relayers keep the ciphertext.
-If a payment is never claimed, the sender can take it back after 7 days.
+A sender can take back an unclaimed **reclaimable** payment after 7 days.
 
 ## Trading protocols
 

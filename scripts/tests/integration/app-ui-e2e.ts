@@ -13,6 +13,7 @@ import {
 } from "../../lib/batch-qualification.ts";
 import { startForkEnvironment } from "../../lib/position-fork.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
+import { selectForkBlock } from "../support/fork-prices.ts";
 import { rehearseRpcFailover } from "./relayer-rpc-failover.ts";
 import { rehearseRelayerRestore } from "./relayer-restore.ts";
 import { rehearseBuilderFallback } from "./rfq-builder-fork.ts";
@@ -57,21 +58,12 @@ if (!upstream)
   throw new Error(
     "Set SEAL_FORK_RPC_URL to an Ethereum mainnet RPC (an archive endpoint), or write .local/mainnet-rpc.env.",
   );
-const block = process.env.SEAL_FORK_BLOCK
-  ? Number(process.env.SEAL_FORK_BLOCK)
-  : await (async () => {
-      const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true });
-      try {
-        const finalized = await source.getBlock("finalized");
-        if (!finalized?.hash)
-          throw new Error("Ethereum RPC did not return a finalized block.");
-        return finalized.number;
-      } finally {
-        source.destroy();
-      }
-    })();
-if (!Number.isSafeInteger(block) || block <= 0)
-  throw new Error("SEAL_FORK_BLOCK must be a mainnet block number.");
+const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true });
+const block = await selectForkBlock(
+  source,
+  process.env.SEAL_FORK_BLOCK,
+  process.env.SEAL_FORK_MIN_PRICE_SECONDS,
+).finally(() => source.destroy());
 
 const directory = resolve(repositoryRoot, ".local/app-ui-e2e");
 const artifacts = appBinaries && (await appArtifacts(appBinaries));

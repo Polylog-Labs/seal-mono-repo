@@ -19,15 +19,20 @@ typecheck: build-sdk typecheck-web
 typecheck-web *args:
     npm --prefix apps/web run typecheck -- "$@"
 
-# Repository, CI planner, frontend policy, mirror, probe, release manifest, testnet and relayer-wire tests.
+# Test the repository, build and release checks. Pass Node test options before the files.
 [group('test')]
 test-repository *args: build-sdk
-    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/batch-qualification.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
+    {{node}} --test "$@" scripts/tests/unit/*.test.ts
 
-# Deployment journal, solver custody and listing code-hash tests.
+# Test deployment planning, custody checks and the journal without sending transactions.
 [group('test')]
 test-deploy *args:
-    {{node}} --test scripts/tests/unit/deploy-journal.test.ts scripts/tests/unit/solver-custody.test.ts scripts/tests/unit/listing-code-hash.test.ts "$@"
+    {{node}} --test "$@" scripts/tests/deploy/*.test.ts
+
+# Measure the scripts/lib modules loaded by the local Node suites, one test file at a time.
+[group('test')]
+test-script-coverage: build-sdk
+    {{node}} --test --test-concurrency=1 --experimental-test-coverage '--test-coverage-include=scripts/lib/*.ts' scripts/tests/unit/*.test.ts scripts/tests/deploy/*.test.ts
 
 # Run the SDK's unit tests.
 [group('test')]
@@ -96,6 +101,11 @@ lint-solidity *args:
 [group('contracts')]
 test-contracts *args: setup-contracts
     cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' "$@"
+
+# Run the entire suite with a pinned Ethereum fork and fresh CLI and browser proofs (ETH_RPC_URL).
+[group('contracts')]
+test-contracts-release block seed='0x145': setup-contracts
+    scripts/hash-based/test-contracts-release.sh "$@"
 
 # Run the Solidity suites without the invariant campaigns.
 [group('contracts')]
