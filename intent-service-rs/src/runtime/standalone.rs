@@ -1951,6 +1951,7 @@ pub async fn setup_from_env(
     };
     let values = private_env(&source)?;
     let mut child = Command::new(env::current_exe()?);
+    super::child::Helper::Setup.prepare(child.as_std_mut());
     child
         .current_dir(root)
         .arg("--env")

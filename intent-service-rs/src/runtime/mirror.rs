@@ -406,6 +406,7 @@ fn circuits_wanted(setting: &Settings) -> Result<bool> {
 /// Runs a program to completion and returns its standard output.
 async fn output(program: &Path, args: &[&OsStr], ipfs_repo: Option<&Path>) -> Result<String> {
     let mut command = Command::new(program);
+    super::child::Helper::Mirror.prepare(command.as_std_mut());
     command
         .args(args)
         .stdin(Stdio::null())
@@ -761,6 +762,7 @@ async fn supervise(
 ) {
     loop {
         let mut command = Command::new(&program);
+        super::child::Helper::Mirror.prepare(command.as_std_mut());
         command
             .args(&args)
             .stdin(Stdio::null())
