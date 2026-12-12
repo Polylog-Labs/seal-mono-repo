@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { hexlify } from "ethers";
+import { hexlify, toBeHex } from "ethers";
 import { xwingPublicKey } from "@seal-pool/sdk";
 import {
   SYNTHETIC_USDC,
@@ -14,6 +14,8 @@ const keys = {
   executor: "0x" + "11".repeat(20),
   submissionKey: hexlify(xwingPublicKey(new Uint8Array(32), "submission")),
 };
+const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+const usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const zero = "0x" + "00".repeat(20);
 const MARKET = [
   "intentAdapter",
@@ -104,7 +106,7 @@ test("Ethereum budgets cover the fork measurements of every relayed operation wi
   const deployment = {
     ...syntheticDeployment(),
     chainId: 1,
-    sealPool: { ...syntheticDeployment().sealPool, chainId: 1 },
+    sealPool: { ...syntheticDeployment().sealPool, chainId: 1, weth },
   };
   const relay = relayerConfig(deployment, keys);
   const report = JSON.parse(
@@ -129,8 +131,6 @@ test("Ethereum budgets cover the fork measurements of every relayed operation wi
 
 test("Ethereum prices only tokens with a fee policy, by their underlying", () => {
   const base = syntheticDeployment();
-  const usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
-  const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
   const position = (token: string, symbol: string, decimals: number) => ({
     ...base.sealPool.positions[2],
     id: "0x" + BigInt(token).toString(16).padStart(64, "0"),
@@ -196,6 +196,96 @@ test("a local deployment prices a test fee in every token", () => {
   });
 });
 
+test("the local launcher accepts the pinned Sepolia position list", () => {
+  const deployment = JSON.parse(
+    readFileSync(
+      new URL("../../../config/sepolia/testnet-config.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const relay = relayerConfig(deployment, keys);
+  assert.equal(relay.chainId, 11155111);
+  assert.equal(relay.positions.length, deployment.sealPool.positions.length);
+  for (const position of relay.positions)
+    assert.equal(
+      relay.assets[position.token.toLowerCase()].decimals,
+      position.decimals,
+    );
+});
+
+test("the relayer accepts at most 128 distinct positions", () => {
+  const deployment = syntheticDeployment();
+  const build = (count: number) =>
+    relayerConfig(
+      {
+        ...deployment,
+        sealPool: {
+          ...deployment.sealPool,
+          positions: Array.from({ length: count }, (_, i) => ({
+            ...deployment.sealPool.positions[2],
+            id: toBeHex(0x1000 + i, 32),
+            token: toBeHex(0x1000 + i, 20),
+          })),
+        },
+      },
+      keys,
+    );
+  assert.equal(build(128).positions.length, 128);
+  assert.throws(() => build(129), /deployment identity/);
+});
+
+test("shared relay assets keep one identity across idle and Aave positions", () => {
+  const deployment = syntheticDeployment();
+  const seal = deployment.sealPool;
+  const positions = seal.positions;
+  const rejected = (items: typeof positions, reason: RegExp) =>
+    assert.throws(
+      () =>
+        relayerConfig(
+          { ...deployment, sealPool: { ...seal, positions: items } },
+          keys,
+        ),
+      reason,
+    );
+  rejected([...positions, { ...positions[0] }], /position deployment/);
+  rejected([{ ...positions[0], symbol: "é".repeat(9) }], /position deployment/);
+  rejected([{ ...positions[0], decimals: 6 }], /decimals/);
+  rejected([{ ...positions[2], decimals: 19 }], /decimals/);
+  for (const change of [{ decimals: 18 }, { symbol: "DAI" }]) {
+    const pair = [positions[2], { ...positions[3], ...change }];
+    rejected(pair, /token metadata/);
+    rejected([...pair].reverse(), /token metadata/);
+  }
+  assert.deepEqual(
+    relayerConfig(
+      {
+        ...deployment,
+        sealPool: { ...seal, positions: [...positions].reverse() },
+      },
+      keys,
+    ).assets,
+    relayerConfig(deployment, keys).assets,
+  );
+});
+
+test("the Ethereum relayer requires the WETH address in the fee policy", () => {
+  const deployment = syntheticDeployment();
+  for (const weth of [SYNTHETIC_WETH, usdc]) {
+    assert.throws(
+      () =>
+        relayerConfig(
+          {
+            ...deployment,
+            chainId: 1,
+            sealPool: { ...deployment.sealPool, chainId: 1, weth },
+          },
+          keys,
+        ),
+      /Ethereum WETH/,
+    );
+  }
+});
+
 test("service configuration rejects other pools, zero or malformed identities", () => {
   const deployment = syntheticDeployment();
   const seal = deployment.sealPool;
@@ -208,6 +298,11 @@ test("service configuration rejects other pools, zero or malformed identities", 
   invalid({ sealPool: undefined }, /deployment identity/);
   invalid({ sealPool: { ...seal, chainId: 1 } }, /deployment identity/);
   invalid({ sealPool: { ...seal, pool: zero } }, /deployment identity/);
+  invalid(
+    { sealPool: { ...seal, pool: keys.executor } },
+    /deployment identity/,
+  );
+  invalid({ sealPool: { ...seal, weth: zero } }, /deployment identity/);
   invalid({ sealPool: { ...seal, positions: [] } }, /deployment identity/);
   for (const change of [
     { id: "0x1" },

@@ -2,7 +2,12 @@ import { readFile } from "node:fs/promises";
 
 // Foundry disambiguates same-named source files into subdirectories. Never accidentally
 // deploy the vendored Poseidon benchmark reference under the optimized library's name.
-export function isOptimizedPoseidon(artifact, name) {
+export function isOptimizedPoseidon(
+  artifact: {
+    metadata?: { settings?: { compilationTarget?: Record<string, string> } };
+  },
+  name: string,
+) {
   return (
     artifact.metadata?.settings?.compilationTarget?.[
       `src/libraries/poseidon/${name}.sol`
@@ -10,7 +15,7 @@ export function isOptimizedPoseidon(artifact, name) {
   );
 }
 
-export async function readArtifact(root, name) {
+export async function readArtifact(root: string, name: string) {
   const poseidon = /^PoseidonT[34]$/.test(name);
   const candidates = poseidon
     ? [`poseidon/${name}.sol`, `${name}.sol`]
@@ -31,7 +36,8 @@ export async function readArtifact(root, name) {
         ),
       );
     } catch (error) {
-      if (error.code === "ENOENT") continue;
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        continue;
       throw error;
     }
     // The hash-based stack reuses some names (SealRouteSolver, SealDepositAddressFactory, …);

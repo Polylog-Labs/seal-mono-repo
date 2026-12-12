@@ -6,8 +6,6 @@
     "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "strict": true,
-    "noImplicitAny": false,
-    "useUnknownInCatchVariables": false,
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["node"],
@@ -16,5 +14,9 @@
       "../seal-pool/packages/sdk/node_modules/@types"
     ]
   },
-  "include": ["../node_modules/vite/client.d.ts", "dev/local-intent-service.ts"]
+  "include": [
+    "../node_modules/vite/client.d.ts",
+    "dev/local-intent-service.ts",
+    "tests/integration/relayer-seal-fork.ts"
+  ]
 }

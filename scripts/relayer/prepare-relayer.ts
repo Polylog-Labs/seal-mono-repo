@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { parseXWingPublicKey } from "@seal-pool/sdk";
 import * as utils from "ethers";
 import { ethereumRelayOracles } from "../lib/ethereum-relay-oracles.ts";
-import { sealPositionId } from "../lib/seal-deployment.ts";
+import { sealPositionId, type SealPosition } from "../lib/seal-deployment.ts";
 import { pathToFileURL } from "node:url";
 
 /** Gas budget of one relayed transact: about 4.5M measured on a mainnet fork. */
@@ -18,12 +18,32 @@ const SEPOLIA_GAS = {
   consolidate: 18_500_000,
 };
 
-type SealPositionRecord = {
-  id: string;
-  token: string;
+type RelayerDeployment = {
+  chainId: number;
+  codeHashes?: Record<string, string>;
+  sealPool: {
+    chainId: number;
+    pool: string;
+    weth: string;
+    positions: readonly SealPosition[];
+    deploymentBlock?: number;
+    codeHashes?: Record<string, string>;
+    intentAdapter?: string;
+    depositAdapter?: string;
+    depositAddressFactory?: string;
+    rfqAdapter?: string;
+    convertAdapter?: string;
+    batchSettlement?: string;
+  };
+};
+
+type FeeAsset = {
+  underlying: string;
   symbol: string;
   decimals: number;
-  mode: "idle" | "aave";
+  nativeWrapped: boolean;
+  usd: ReturnType<typeof ethereumRelayOracles>["nativeUsd"];
+  testFee: string | null;
 };
 
 /**
@@ -31,7 +51,10 @@ type SealPositionRecord = {
  * `sealPool` section (as `deployLocalSealPool` writes it) and the executor's public keys. Private
  * worker and API secrets stay in separate files. Market routes use the adapters of this pool.
  */
-export function relayerConfig(deployment, keys) {
+export function relayerConfig(
+  deployment: RelayerDeployment,
+  keys: { executor: string; submissionKey: string },
+) {
   const seal = deployment.sealPool;
   if (
     ![1, 8453, 11155111, 31337, 31338, 31339].includes(deployment.chainId) ||
@@ -39,10 +62,13 @@ export function relayerConfig(deployment, keys) {
     !utils.isAddress(seal.pool) ||
     BigInt(seal.pool) === 0n ||
     !utils.isAddress(seal.weth) ||
+    BigInt(seal.weth) === 0n ||
     !utils.isAddress(keys.executor) ||
     BigInt(keys.executor) === 0n ||
+    keys.executor.toLowerCase() === seal.pool.toLowerCase() ||
     !Array.isArray(seal.positions) ||
-    seal.positions.length === 0
+    seal.positions.length === 0 ||
+    seal.positions.length > 128
   )
     throw new Error("Invalid intent service deployment identity");
   const contracts = new Set([
@@ -71,20 +97,38 @@ export function relayerConfig(deployment, keys) {
   const ethereum =
     deployment.chainId === 1 ? ethereumRelayOracles() : undefined;
   const local = [31337, 31338, 31339].includes(deployment.chainId);
-  const positions: SealPositionRecord[] = seal.positions.map(
-    (position: SealPositionRecord) => {
+  if (ethereum && !ethereum.assets[seal.weth.toLowerCase()]?.nativeWrapped)
+    throw new Error("Ethereum WETH differs from relay fee policy");
+  const ids = new Set<string>();
+  const tokens = new Map<string, SealPosition>();
+  const positions: SealPosition[] = seal.positions.map(
+    (position: SealPosition) => {
       if (
-        !utils.isAddress(position.token) ||
+        !utils.isAddress(position?.token) ||
+        typeof position.id !== "string" ||
         !["idle", "aave"].includes(position.mode) ||
-        position.id?.toLowerCase() !==
+        ids.has(position.id.toLowerCase()) ||
+        position.id.toLowerCase() !==
           sealPositionId(position.token, position.mode).toLowerCase() ||
         !Number.isInteger(position.decimals) ||
         position.decimals < 0 ||
         position.decimals > 36 ||
         typeof position.symbol !== "string" ||
-        position.symbol.length === 0
+        position.symbol.length === 0 ||
+        Buffer.byteLength(position.symbol) > 16
       )
         throw new Error("Invalid position deployment");
+      ids.add(position.id.toLowerCase());
+      // Both modes share a single entry in the relayer's fee table.
+      const token = position.token.toLowerCase();
+      const existing = tokens.get(token);
+      if (
+        existing &&
+        (existing.decimals !== position.decimals ||
+          existing.symbol !== position.symbol)
+      )
+        throw new Error("Conflicting token metadata across positions");
+      tokens.set(token, position);
       return {
         id: position.id,
         token: position.token,
@@ -96,24 +140,27 @@ export function relayerConfig(deployment, keys) {
   );
   // One asset per token the positions hold, keyed by the token. ETH, the zero token, leaves the
   // pool as WETH.
-  const assets: Record<string, any> = {};
-  for (const position of positions) {
-    const key = position.token.toLowerCase();
-    if (key in assets) continue;
+  const assets: Record<string, FeeAsset> = {};
+  for (const [key, position] of tokens) {
     const native = BigInt(position.token) === 0n;
     const underlying = native ? seal.weth : position.token;
     const policy = ethereum?.assets[underlying.toLowerCase()];
     if (ethereum && !policy) continue;
-    if (policy && position.decimals !== policy.decimals)
-      throw new Error("Fee asset decimals differ from Ethereum policy");
+    const nativeWrapped =
+      native || underlying.toLowerCase() === seal.weth.toLowerCase();
+    if (
+      position.decimals > 18 ||
+      (nativeWrapped && position.decimals !== 18) ||
+      (policy && position.decimals !== policy.decimals)
+    )
+      throw new Error("Invalid fee asset decimals");
     assets[key] = {
       underlying,
       // ETH is priced as the WETH it leaves the pool as.
       symbol: policy?.symbol ?? (native ? "WETH" : position.symbol),
       decimals: position.decimals,
       // ETH and WETH are valued as the native coin.
-      nativeWrapped:
-        native || underlying.toLowerCase() === seal.weth.toLowerCase(),
+      nativeWrapped,
       usd: policy?.usd ?? [],
       testFee: local
         ? (10n ** BigInt(position.decimals) / 100n || 1n).toString()
@@ -127,7 +174,7 @@ export function relayerConfig(deployment, keys) {
     Object.entries(seal.codeHashes ?? {}).find(
       ([address]) => address.toLowerCase() === convertAdapter.toLowerCase(),
     )?.[1];
-  if (convertPin) codeHashes[convertAdapter] = convertPin;
+  if (convertAdapter && convertPin) codeHashes[convertAdapter] = convertPin;
   const convertEnabled =
     convertAdapter &&
     Object.keys(codeHashes).some(
