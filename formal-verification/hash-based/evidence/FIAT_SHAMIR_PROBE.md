@@ -41,7 +41,7 @@ accounting for the raw oracle are open.
 | Operation in order | Verifier read or raw Keccak input | Candidate correspondence |
 | --- | --- | --- |
 | Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | `FirstAlphaBridge.recognizes` identifies the exact statement and trace commitment bytes for a given seed. `AlphaPrefix.projected_query` preserves the digest and the projected cache. |
-| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | `SamplerReply.direct_bound` covers one fresh draw. Replacing it by a typed quintic query `K(stmt, alpha node)` in an adaptive transcript remains open. |
+| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | `ChallengeView.direct` simulates the raw view for one fixed fresh draw. The adaptive bridge to `K(stmt, alpha node)` remains open. |
 | Absorb quotient and randomizer roots, draw `zeta` | `D` plus proof `[32,96)`, 96 bytes total. Draw a quintic. | One typed `K(stmt, zeta node)` after the trace, quotient and randomizer commitments. Requires consistency of the prior digest and challenge-dependent commitments. |
 | Absorb PCS seed and OOD openings, draw `alphaPcs` | `D`, 364 PCS seed bytes, proof `[96,10376)`, 10,676 bytes total. Draw a quintic. | One typed `K(stmt, PCS node)` extending the path with the claimed openings. Requires the canonical openings and the history bridge for adaptive openings. The OOD contract check itself makes no transcript draw. |
 | Absorb FRI seed and first FRI commitment, draw `beta0` | `D`, 220 FRI seed bytes, proof `[10376,10408)`, 284 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 0)` after the first FRI root. Requires the fresh-draw bridge with the earlier transcript state. |
@@ -125,9 +125,32 @@ consistent. Setting `E` to the empty set bounds exhaustion alone.
 `FirstAlphaBridge.raw_and_alpha` identifies the exact withdrawal slot.
 `concrete_cost` transports both query bounds to the probe's interface.
 
-These results model a shared random function. They leave the probability
-for an adaptive sequence of draws, simulation from an ideal quintic
-oracle and the cost of later transcript rounds open.
+## Simulating the view of one fresh challenge
+
+[ChallengeView](../arklib/SealStark/ChallengeView.lean) compares two
+experiments on the same fixed prefix and prior refill cache.
+
+* The real experiment samples a first digest and a complete 32-byte
+  refill table independently. It runs the bounded client on this world.
+* The ideal experiment draws one uniform quintic. `program` samples a
+  uniform world from those where the client returns that quintic.
+  `attainable` constructs a first digest for every quintic. `consistent`
+  proves that every sampled world produces the supplied challenge.
+
+Both experiments pass the resulting challenge and the entire world to
+the **same** observer. The observer may recompute the raw answers, the
+last digest and the unread words, or use additional randomness. The real
+experiment can also report exhaustion. `direct` bounds the total variation
+distance between the two output laws by
+`2^-126 + (2c + 1) / 2^256` for a cache supported on at most `c` keys.
+The proof first applies the exceptional-set bound to every event, then
+uses the uniform preimage law to recover the full view.
+
+This is an information-theoretic simulator. Enumerating the preimage is
+infeasible. The result concerns a single fresh prefix and the 32-byte
+inputs, with the cache fixed before sampling. It cannot resample a table
+already observed during an adaptive sequence. A shared simulation for
+multiple prefixes, and the cost of later transcript rounds, remain open.
 
 ## First missing bridge
 
@@ -149,8 +172,8 @@ unconsumed word count, and must answer arbitrary raw queries before and
 after adaptive alpha keys. Its cost bound counts the resulting typed alpha
 queries, and its error bounds the Boolean observation difference in the
 direction needed by a forgery reduction. The routing lemma above charges
-digest calls. The ideal simulator, its quintic query bound and its
-distinguishing error remain open. The proposition introduces no axiom.
+digest calls. Combining the single-prefix result with this adaptive
+interface and proving the full simulator's cost and error remain open. The proposition introduces no axiom.
 
 `KeccakChallenge.challenge_bound` assumes a fresh first digest and a
 fixed prior cache of 32-byte inputs. Its single-draw exceptional-set cost

@@ -603,9 +603,12 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `SamplerReply.direct_bound` bounds exhaustion or a chosen exceptional
   set for one fresh call under a fixed refill cache, with at least three
   digest calls available. It covers the stopping rule and the response
-  used by the withdrawal probe. Joint
-  simulation of adaptive openings without the private keys and the
-  replacement of typed digests by ideal quintics remain open.
+  used by the withdrawal probe. `ChallengeView.direct` simulates that
+  one draw from an ideal quintic, bounding the distance even when the
+  observer sees the first digest and the entire refill table. The sampler
+  enumerates a finite preimage. Efficient simulation, joint simulation of
+  adaptive openings without the private keys and a single consistent
+  ideal simulation across multiple challenge keys remain open.
 * `AdaptiveFri.simulates` couples the whole initial client FRI polynomial,
   early trace/chunk/randomizer openings and later queried residues when the
   row selector sees that polynomial. `ClientFriWord.schedule` includes current

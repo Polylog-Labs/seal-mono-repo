@@ -1,5 +1,5 @@
 import SealStark.NonceSearch
-import SealStark.SamplerReply
+import SealStark.ChallengeView
 
 namespace SealStark.FirstAlphaBridge
 
@@ -113,6 +113,11 @@ theorem concrete_cost (seeds : DigestRoute.Seeds) (fuel Q : ℕ) (client : Oracl
 #print axioms SealStark.SamplerReply.stream_three
 #print axioms SealStark.SamplerReply.read_certified
 #print axioms SealStark.SamplerReply.direct_bound
+#print axioms SealStark.ChallengeView.marginal
+#print axioms SealStark.ChallengeView.joint
+#print axioms SealStark.ChallengeView.attainable
+#print axioms SealStark.ChallengeView.consistent
+#print axioms SealStark.ChallengeView.direct
 #print axioms raw_and_alpha
 #print axioms concrete_cost
 
