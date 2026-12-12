@@ -45,6 +45,9 @@ Check the skipped count. On a small host, run one proving or Forge job at a time
 
 [Integration tests](integration/) include local fork, relayer recovery and wallet exercises.
 See the [integration guide](../../docs/INTEGRATION.md) for the fork and real service.
+With Foundry 1.5.1 and an Ethereum archive RPC, run `just test-seal-fork --block 26614174`
+to replay the deployment journal, listing and deposit checks at a fixed block. Anvil
+receives every transaction. The upstream RPC supplies historical state.
 `just test-release-prover` uses the pinned browser prover and compiled EVM verifiers.
 The [release runbook](../../docs/operations/MAINNET_RELEASE.md) tracks the separate
 operator and funded staging checks. Keep live transactions out of the local suites.
