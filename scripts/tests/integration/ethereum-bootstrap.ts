@@ -1,13 +1,18 @@
 // Exercise a built wallet and initialized relayer against the same loopback Ethereum deployment.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress } from "ethers";
-import { isLoopback } from "../../lib/deploy-chain.ts";
+import { connect, isLoopback } from "../../lib/deploy-chain.ts";
+import {
+  ethereumForkManifest,
+  forkSource,
+  verifyServedFork,
+} from "../../release/ethereum-fork.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
 
@@ -18,6 +23,8 @@ const { values } = parseArgs({
     evidence: { type: "string" },
     executor: { type: "string" },
     "offline-exit": { type: "boolean" },
+    "fork-evidence": { type: "boolean" },
+    binary: { type: "string", multiple: true },
   },
 });
 assert.ok(
@@ -26,6 +33,10 @@ assert.ok(
     values.evidence &&
     (values.executor || values["offline-exit"]),
   "Supply --run <deployment directory> --wallet <loopback wallet origin> (--executor <initialized address> or --offline-exit) --evidence <output file>",
+);
+assert.ok(
+  !values.binary || values["fork-evidence"],
+  "--binary requires --fork-evidence",
 );
 const run = resolve(values.run);
 const config = JSON.parse(
@@ -41,7 +52,7 @@ for (const endpoint of [values.wallet, config.rpcUrl, config.relayerUrl]) {
     "Rehearsal services must use loopback HTTP",
   );
 }
-await verifyMainnetDeployment(run, undefined, true);
+const deployment = await verifyMainnetDeployment(run, undefined, true);
 const response = await fetch(new URL("/mainnet-config.json", values.wallet), {
   redirect: "error",
 });
@@ -81,6 +92,37 @@ assert.equal(
 const entrySha256 = createHash("sha256")
   .update(Buffer.from(await entry.arrayBuffer()))
   .digest("hex");
+const binding = async () => {
+  if (!values["fork-evidence"]) return;
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repositoryRoot, encoding: "utf8" }).trim();
+  const source = forkSource(git);
+  const current = await ethereumForkManifest(
+    join(repositoryRoot, "apps/web/dist"),
+    source,
+    deployment,
+    values.binary ?? [],
+  );
+  const rpc = connect(config.rpcUrl, 1);
+  try {
+    const result = await verifyServedFork(
+      await readFile(join(run, "fork-manifest.json"), "utf8"),
+      current,
+      values.wallet!,
+      entrySha256,
+      (height) => rpc.getBlock(height),
+    );
+    assert.deepEqual(
+      forkSource(git),
+      source,
+      "Checkout changed during verification",
+    );
+    return result;
+  } finally {
+    rpc.destroy();
+  }
+};
+const verified = await binding();
 const receipts = JSON.parse(
   await readFile(join(run, "deployment-receipts.json"), "utf8"),
 );
@@ -130,5 +172,10 @@ assert.equal(
   "Wallet rehearsal failed; artifacts are in " + directory,
 );
 const report = await readFile(join(directory, "receipts.json"), "utf8");
-await writeFile(values.evidence, report);
+await writeFile(
+  values.evidence,
+  verified
+    ? JSON.stringify({ ...JSON.parse(report), ...verified }, null, 2) + "\n"
+    : report,
+);
 await rm(directory, { recursive: true, force: true });

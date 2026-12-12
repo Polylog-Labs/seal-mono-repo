@@ -104,12 +104,15 @@ The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes
 
 After fork finalization, build from the same clean commit while the local node is running. Keep the private run directory outside the wallet output. Build the three release executables first and use the target triple from the builder.
 
-```sh
+```bash
 target=$(rustc -vV | awk '/^host: / {print $2}')
-just build-web --target mainnet --rehearsal "$run" --fork-evidence \
-  --binary "seal:$target=seal-cli/target/release/seal" \
-  --binary "seal-intent-service:$target=intent-service-rs/target/release/seal-intent-service" \
+fork_args=(
+  --fork-evidence
+  --binary "seal:$target=seal-cli/target/release/seal"
+  --binary "seal-intent-service:$target=intent-service-rs/target/release/seal-intent-service"
   --binary "seal-stark:$target=crates/target/release/seal-stark"
+)
+just build-web --target mainnet --rehearsal "$run" "${fork_args[@]}"
 ```
 
 Save `$run/fork-manifest.json` beside the candidate's test results. Check the commit and source tree, origin block, deployment checkpoint, verification block, contract addresses and runtime hashes. Compare the manager, all seven launch positions and fill fee to the approved launch plan. The manifest binds the verified records to the served wallet configuration, hashes every site file, checks the pinned prover and records the batch root key. Each supplied binary gets a target, size and SHA-256. Resolve every entry in `missingBinaries` and compare these hashes with an independent builder. The names and targets come from the operator.
@@ -132,12 +135,15 @@ The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.
 
 Choose a recent Ethereum block with enough time left on the ETH/USD and USDC/USD rounds for the rehearsal. A cold prover build can outlast an oracle round. Build the binaries first if necessary, then use the finalized loopback run from the deployment procedure above. If its head trails wall time, advance the local Anvil timestamp and mine a block so the relayer’s normal freshness check passes. In a clean operator checkout, set `SEAL_DEPLOYMENT_RUN` to the run directory and run `make init`. Fund the generated executor with fork ETH, select `profitable` mode in its private relayer configuration, and run `make run`. Use the same loopback RPC and relayer URLs that the wallet catalog records. Point the catalog’s relayer URL at the [documented reverse proxy](SIMPLE_RELAYER.md), and bind the relayer to a separate loopback port. The proxy supplies the socket peer address in `X-Real-IP`.
 
-Build the wallet with `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --rehearsal "$run"` and serve `apps/web/dist` with Vite preview on loopback. With Chromium installed, the following command writes the verified receipts to the selected output file.
+Serve the wallet built for the [fork manifest](#record-one-unsigned-ethereum-fork-manifest) from `apps/web/dist` with Vite preview on loopback. Keep the same clean checkout and Bash array, including binary order, for both Chromium runs. Save the evidence outside the checkout.
 
-```sh
+```bash
 node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
-  --run "$run" --wallet "$wallet_origin" --executor "$executor_address" --evidence "$output_file"
+  --run "$run" --wallet "$wallet_origin" --executor "$executor_address" \
+  --evidence "$output_file" "${fork_args[@]}"
 ```
+
+With `--fork-evidence`, the check reconstructs the manifest from the current deployment, source tree, wallet output and binaries. The head may advance, but the original verification block must retain its hash. Before starting Chromium, the check downloads and hashes every file in the local inventory from the wallet origin. Compare `forkManifestSha256` in both receipt files with the SHA-256 of `$run/fork-manifest.json` and `verifiedSiteFiles` with the inventory count. Omitting the array runs the flow without recording this link.
 
 The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
 
@@ -147,9 +153,10 @@ The [wallet and relayer fork receipts](evidence/ethereum-wallet-relayer-fork.jso
 
 On a loopback Ethereum fork, leave the wallet and chain RPC online and take the configured rehearsal relayer offline. Run the holder exit against the same hosted catalog.
 
-```sh
+```bash
 node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts \
-  --run "$run" --wallet "$wallet" --offline-exit --evidence holder-exit.json
+  --run "$run" --wallet "$wallet_origin" --offline-exit \
+  --evidence "$run/holder-exit.json" "${fork_args[@]}"
 ```
 
 The [holder exit receipts](evidence/ethereum-holder-exit-fork.json) record the holder funding a note and withdrawing 0.1 ETH from the production-built wallet. The configured relayer refused connections before and after the exit. At fork block 26,609,542 the holder signed the transaction, paid its gas and received the full payout with zero relayer fee. Both input nullifiers changed from unspent to spent. The funded Sepolia rehearsal remains tracked in [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
