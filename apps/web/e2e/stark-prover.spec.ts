@@ -34,7 +34,7 @@ async function nodeProver() {
 
 let bundle: string | undefined;
 /**
- * The built site does not ship src/stark-prover.ts on its own (no flow uses it yet): serve the
+ * The built site does not ship src/stark-prover.ts on its own. Serve the
  * module, bundled here, at a same-origin path so the page's own policy applies to it.
  */
 async function moduleFor(page: Page, project: string) {
@@ -74,12 +74,16 @@ test("the STARK prover proves with threads in an isolated page and verifies", as
   expect(response?.headers()["cross-origin-embedder-policy"]).toBe(
     "require-corp",
   );
-  for (const path of [
-    `/prover/${version}/stark-prover.js`,
-    `/prover/${version}/pkg-threads/seal_wasm_bg.wasm`,
-  ]) {
+  for (const [path, contentType] of [
+    [`/prover/${version}/stark-prover.js`, /^(text|application)\/javascript\b/],
+    [
+      `/prover/${version}/pkg-threads/seal_wasm_bg.wasm`,
+      /^application\/wasm\b/,
+    ],
+  ] as const) {
     const served = await page.request.get(path);
     expect(served.ok()).toBe(true);
+    expect(served.headers()["content-type"], path).toMatch(contentType);
     expect(served.headers()["content-security-policy"]).toMatch(
       /^default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self'/,
     );
@@ -269,6 +273,10 @@ test("a warm worker loads the threaded prover ahead and proves the next proof", 
 }, testInfo) => {
   test.setTimeout(600_000);
   await page.addInitScript(() => {
+    // Exercise two real Rayon threads even on small runners. The first test
+    // checks the browser's actual core count and the normal thread selection.
+    if (navigator.hardwareConcurrency < 4)
+      Object.defineProperty(navigator, "hardwareConcurrency", { value: 4 });
     const NativeWorker = globalThis.Worker;
     const log: string[] = [];
     (globalThis as any).proverLog = log;
@@ -308,6 +316,11 @@ test("a warm worker loads the threaded prover ahead and proves the next proof", 
         warmLog,
         log: [...log],
         threads: proof.threads,
+        build: proof.build,
+        verified: (await stark.loadHelpers()).verifyTransact(
+          proof.result.proof,
+          proof.result.publicValues,
+        ),
         toProvingMs: provingAt - started,
       };
     },
@@ -323,8 +336,10 @@ test("a warm worker loads the threaded prover ahead and proves the next proof", 
     "result",
   ]);
   expect(run.threads).toBeGreaterThan(1);
+  expect(run.build).toBe("pkg-threads");
+  expect(run.verified).toBe(true);
   console.log(
-    `STARK warm worker (${testInfo.project.name}): call to proving ${Math.round(run.toProvingMs)} ms`,
+    `STARK warm worker (${testInfo.project.name}, ${run.threads} threads): call to proving ${Math.round(run.toProvingMs)} ms`,
   );
 });
 
@@ -378,7 +393,11 @@ test("a stalled threaded worker is terminated before a single worker verifies th
     const NativeWorker = globalThis.Worker;
     let stalledWorker: Worker | undefined;
     globalThis.Worker = class extends NativeWorker {
-      override postMessage(message: any, options?: StructuredSerializeOptions) {
+      override postMessage(
+        message: any,
+        arg?: StructuredSerializeOptions | Transferable[],
+      ) {
+        const options = Array.isArray(arg) ? { transfer: arg } : arg;
         if (!this.url.pathname.endsWith("/stark-prover.js")) {
           super.postMessage(message, options);
           return;
