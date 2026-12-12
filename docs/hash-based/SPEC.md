@@ -7,6 +7,10 @@ This is the one normative document for `seal/` and the contracts it generates or
 (`contracts/src`, the hasher and the zero subtrees). Where it and the code disagree, it is
 a bug in one of them.
 
+The 16,777,216 gas cap in this specification bounds the signed gas limit on Osaka.
+Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) it applies to execution gas.
+The signed limit must then also cover state creation (§B.4).
+
 **Design rules.**
 * No elliptic curves or pairings in the proofs, the pool or the verifiers (`scripts/audit.sh`;
   the ECDSA exceptions of §4.8 and §4.12 sit outside them).
@@ -3334,7 +3338,7 @@ in those public values. The submitter may split an expensive candidate into smal
 batches before proving. A partial batch uses padding and the same key. Each subsequent
 batch must take its own starting root and index from the state after the preceding batch.
 Estimate the actual signed-call inputs before submission and leave headroom for calldata
-and payout variation; each transaction gas limit must fit under 2^24 or equal it.
+and payout variation. On Osaka each transaction gas limit must fit within 2^24.
 
 For the gas model, compare slot values in the static ABI (one 32-byte word per value)
 with four-byte words, either big-endian canonical or little-endian Montgomery. All representations
@@ -3459,19 +3463,25 @@ Any account can send each transaction. Each public fee goes to that slot's bound
 * A certified digest can be settled again: every row already settled is then skipped as spent,
   so a replay moves nothing.
 
-**Bounded payouts.** A batch's gas must stay below 2^24 whatever its payees do:
+**Bounded payouts.** Each call must fit the execution cap of 2^24 gas. Under Amsterdam,
+creating accounts or storage entries also consumes state gas. Estimate the final payout
+against the intended state even if a previous receipt used far less than the execution cap.
+The [relayer](../../intent-service-rs/README.md#batch-route) allows a higher signed limit
+only for the configured settlement contract's final call on Sepolia.
+
+The pool limits the gas it forwards to payees.
 * ETH payees get `BATCH_PAY_GAS = 50,000` gas and no return data is copied; a failed push is
   credited to `pending` for `claim`.
 * ERC-20 `transfer` gets `BATCH_TOKEN_GAS = 100,000` gas, reads at most 32 bytes back, and must
   succeed (`TokenCallFailed`). Any ERC-20 can be deposited, so the token set of a batch is the
   aggregator's choice: a token whose transfer costs more than a standard one shrinks the margin;
   an aggregator should batch only tokens it has simulated.
-* **Aave: a cap, not a deferral.** At most 2 Aave payouts per batch. Each of the four
-  transactions stays far below 2^24 (§B.5); the root proof's size varies by about ±1 KB with
-  query collisions. What two real Aave V3 withdrawals add over idle payouts is not measured,
-  so an aggregator simulates batches with Aave payouts. A deferral (`pending` shares claimed
-  later) would add a second claim path and a rate change between batch and claim; the direct
-  path pays any number of Aave withdrawals, one per transaction.
+* **Aave payouts.** Each batch permits up to two. All four transactions fit the Osaka cap
+  in [fork tests](../operations/COSTS.md#mixed-withdrawals-through-the-relayer) with two
+  Aave V3 withdrawals. The root proof's size varies by about ±1 KB with query collisions.
+  An aggregator simulates each batch with its actual payouts. Deferring a withdrawal
+  would add a claim path and a rate change between settlement and claim. The direct
+  route handles one withdrawal per transaction.
 
 ### B.5 Measurements
 
