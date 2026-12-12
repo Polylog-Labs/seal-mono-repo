@@ -1033,7 +1033,18 @@ async function run() {
   const gas = (r: TransactionReceipt) => Number(r.gasUsed);
   const bytes = async (r: TransactionReceipt) =>
     ((await rpc.getTransaction(r.hash))!.data.length - 2) / 2;
-  const rows = [
+  const budgets = env.service.runtime.actionGas;
+  type Row = {
+    id: string;
+    label: string;
+    method: string;
+    action: string;
+    operation?: keyof typeof budgets;
+    notes: number;
+    relayed: boolean;
+  };
+  type Gas = { gas: number; calldataBytes: number };
+  const rows: (Row & { receipt: TransactionReceipt })[] = [
     {
       id: "deposit-idle",
       label: "Deposit ETH into its idle position",
@@ -1092,7 +1103,12 @@ async function run() {
       receipt: consolidation.receipts[1],
     },
   ];
-  const measurements: any[] = [];
+  const measurements: (Row &
+    Gas & {
+      slots?: number;
+      gasPerSlot?: number;
+      transactions?: (Gas & { method: string })[];
+    })[] = [];
   for (const { receipt, ...row } of rows)
     measurements.push({
       ...row,
@@ -1140,13 +1156,14 @@ async function run() {
       `  ${m.id.padEnd(22)} ${m.gas.toLocaleString().padStart(11)}  ${m.calldataBytes.toLocaleString().padStart(8)} bytes`,
     );
   // The relayer's budgets cover each operation with a quarter's headroom.
-  const budgets = env.service.runtime.actionGas;
-  for (const m of measurements)
-    if (m.operation)
-      assert.ok(
-        budgets[m.operation] >= Math.ceil(m.gas * 1.25),
-        `${m.id} fits its budget with headroom`,
-      );
+  for (const m of measurements) {
+    if (!m.operation) continue;
+    const budget = budgets[m.operation];
+    assert.ok(
+      budget !== undefined && budget >= Math.ceil(m.gas * 1.25),
+      `${m.id} fits its budget with headroom`,
+    );
+  }
 
   if (writeGas) {
     const files = await measuredGasSourceFiles(root);
