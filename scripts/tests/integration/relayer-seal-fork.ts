@@ -56,6 +56,7 @@ import {
   Wallet,
   ZeroAddress,
   getAddress,
+  keccak256,
   parseEther,
   type Log,
   type Provider,
@@ -298,7 +299,15 @@ async function run() {
     const end = Number(direct.deadline);
     const nonce = () => rpc.getTransactionCount(executor, "pending");
     const before = await nonce();
-    let simulated = false;
+    let response: number | undefined;
+    let simulated:
+      | {
+          block: number;
+          blockHash: string;
+          timestamp: number;
+          calldataHash: string;
+        }
+      | undefined;
     const lastSlot: PositionActionRelay = {
       ...direct,
       async submit(operation, proof, ...rest) {
@@ -325,7 +334,13 @@ async function run() {
           "0x",
           "the pool verifies the exact transfer at this head",
         );
-        simulated = true;
+        assert.ok(head.hash);
+        simulated = {
+          block: head.number,
+          blockHash: head.hash,
+          timestamp,
+          calldataHash: keccak256(proof.calldata),
+        };
         await direct.submit(operation, proof, ...rest);
         assert.fail("the expiring transfer received an acceptance response");
       },
@@ -338,18 +353,34 @@ async function run() {
         bob.paymentAddress(),
         lastSlot,
       ),
-      (error) =>
-        error instanceof RelayerError &&
-        error.httpStatus === 422 &&
-        error.message === "invalid_intent",
+      (error) => {
+        if (!(error instanceof RelayerError)) return false;
+        response = error.httpStatus;
+        return error.message === "invalid_intent";
+      },
     );
+    assert.equal(response, 422);
     assert.ok(simulated);
     assert.ok(
       end - Math.floor(Date.now() / 1000) >= 24,
       "wall time alone would allow submission",
     );
-    assert.equal((await short.status(quote.id)).state, "unknown");
-    assert.equal(await nonce(), before, "no executor transaction");
+    const state = (await short.status(quote.id)).state;
+    const after = await nonce();
+    assert.equal(state, "unknown");
+    assert.equal(after, before, "no executor transaction");
+    if (rehearsal)
+      console.log(
+        "DIRECT_EXPIRY " +
+          JSON.stringify({
+            manifestSha256: rehearsal.manifestSha256,
+            ...simulated,
+            deadline: end,
+            response,
+            state,
+            nonce: [before, after],
+          }),
+      );
     console.log(
       "   verified by the pool, HTTP 422, no journal entry or executor nonce consumed",
     );
@@ -1182,6 +1213,40 @@ async function run() {
     assert.ok(
       budget !== undefined && budget >= Math.ceil(m.gas * 1.25),
       `${m.id} fits its budget with headroom`,
+    );
+  }
+
+  if (rehearsal) {
+    const receipt = (tx: TransactionReceipt) => ({
+      hash: tx.hash,
+      block: tx.blockNumber,
+      blockHash: tx.blockHash,
+      to: tx.to,
+      status: tx.status,
+      gas: gas(tx),
+    });
+    const commitReceipt = await rpc.getTransactionReceipt(commitTx.hash);
+    assert.ok(commitReceipt && commitReceipt.status === 1);
+    console.log(
+      "BATCH_SETTLEMENT " +
+        JSON.stringify({
+          manifestSha256: rehearsal.manifestSha256,
+          digest: submitted.args.digest,
+          slots: slots.map(({ name, fee }) => ({ name, fee: fee.toString() })),
+          settled: Number(submitted.args.settled),
+          skipped: Number(submitted.args.skipped),
+          payout: {
+            gross: batchPayout.args.assets.toString(),
+            received: batchReceived.toString(),
+          },
+          root: receipt(commitReceipt),
+          transactions: sent.map((tx, i) => ({
+            method: methods[i],
+            ...receipt(tx),
+            calldataBytes: batchBytes[i],
+          })),
+          settlementGas: batchGasTotal,
+        }),
     );
   }
 

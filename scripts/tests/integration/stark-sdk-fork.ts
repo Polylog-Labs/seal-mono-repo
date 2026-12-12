@@ -258,7 +258,7 @@ try {
   const shares = async (w: PositionWallet, id: string) =>
     (await w.balances()).find((b) => b.position.id === id)?.shares ?? 0n;
 
-  async function verifyLaunchExits() {
+  async function verifyLaunchExits(manifestSha256: string) {
     say("Check deposits and direct exits for every launch position");
     const pool = new Contract(contracts.pool, SEAL_POOL_ABI, rpc);
     const recipient = keys[0];
@@ -340,6 +340,7 @@ try {
       console.log(
         "POSITION_EXIT " +
           JSON.stringify({
+            manifestSha256,
             position: id,
             symbol,
             mode,
@@ -359,7 +360,7 @@ try {
     }
   }
 
-  if (rehearsal) await verifyLaunchExits();
+  if (rehearsal) await verifyLaunchExits(rehearsal.manifestSha256);
 
   say("1. deposits: ETH and USDC in listed positions");
   await fundLocalToken(rpc, anvil.url, USDC, keys[1], parseUnits("100000", 6));
