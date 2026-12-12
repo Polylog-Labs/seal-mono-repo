@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { Interface, ZeroAddress } from "ethers";
 import { isBatchTier } from "@seal-pool/sdk/stark";
+import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
 import mixed from "../../../docs/operations/evidence/ethereum-mixed-batches-fork.json";
 import {
   checkMainnetFee,
@@ -202,6 +203,22 @@ it("rounds a token ceiling in smallest units and rejects a missing price", () =>
   expect(() => feeTokenCeiling(1n, 6, 2000n, 0n)).toThrow();
 });
 
+it.each([6, 8, 18])(
+  "uses the smallest amount covering the fee at %i decimals",
+  (decimals) => {
+    const eth = 234_567_890_123n;
+    for (const token of [100_000_000n, eth, 9_345_678_901_234n]) {
+      for (const wei of [0n, 1n, 2n ** 53n + 1n, 10n ** 18n]) {
+        const units = feeTokenCeiling(wei, decimals, eth, token);
+        const cost = wei * eth * 10n ** BigInt(decimals);
+        const unit = token * 10n ** 18n;
+        expect(units * unit).toBeGreaterThanOrEqual(cost);
+        expect((units - 1n) * unit).toBeLessThan(cost);
+      }
+    }
+  },
+);
+
 it("requires a fresh round for both sides of a USDC withdrawal quote", async () => {
   const ethFeed = "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419";
   const token = "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -247,6 +264,59 @@ it("requires a fresh round for both sides of a USDC withdrawal quote", async () 
   await expect(
     checkMainnetFee(usdc, "withdraw", position.id, 1n),
   ).rejects.toThrow(/fresh/);
+});
+
+it("prices a WBTC withdrawal through both feeds at the same block", async () => {
+  const token = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599";
+  const position = {
+    id: "0x" + token.slice(2).padStart(64, "0"),
+    symbol: "WBTC",
+    token,
+    mode: "idle" as const,
+    decimals: 8,
+  };
+  const wallet = {
+    ...config,
+    sealPool: { ...config.sealPool!, positions: [position] },
+  };
+  const [pair, usd] = assets[token].usd;
+  const ethUsd = 234_567_890_123n;
+  const wbtcBtc = 99_987_651n;
+  const btcUsd = 9_345_678_901_234n;
+  const answers = new Map([
+    [nativeUsd.address.toLowerCase(), ethUsd],
+    [pair.address.toLowerCase(), wbtcBtc],
+    [usd.address.toLowerCase(), btcUsd],
+  ]);
+  const iface = new Interface([
+    "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)",
+  ]);
+  const tip = 1_000_000_000n;
+  vi.mocked(accountRpc).mockReturnValue({
+    getFeeData: async () => ({ maxPriorityFeePerGas: tip }),
+    call: async ({ to, blockTag }: { to: string; blockTag: number }) => {
+      expect(blockTag).toBe(33);
+      const answer = answers.get(to.toLowerCase());
+      expect(answer).toBeDefined();
+      return iface.encodeFunctionResult("latestRoundData", [
+        7n,
+        answer,
+        100_000,
+        100_000,
+        7n,
+      ]);
+    },
+  } as never);
+  // Each raw round has eight decimals. Convert to satoshis with a single final rounding.
+  const nextBase = 9n; // The mocked block has an 8 wei base fee.
+  const wei = feeCeilingWei("withdraw", nextBase + tip);
+  const cost = wei * ethUsd * 10n ** 16n;
+  const unit = 10n ** 18n * wbtcBtc * btcUsd;
+  const limit = (cost + unit - 1n) / unit;
+  await checkMainnetFee(wallet, "withdraw", position.id, limit);
+  await expect(
+    checkMainnetFee(wallet, "withdraw", position.id, limit + 1n),
+  ).rejects.toThrow(/exceeds/);
 });
 
 it("requires a disclosed mainnet maker charge and checks its upper bound", async () => {
