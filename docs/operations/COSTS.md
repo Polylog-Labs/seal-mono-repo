@@ -56,6 +56,14 @@ To repeat the run, set `ETHEREUM_MAINNET_RPC` to an archive endpoint and run `ju
 
 Allow time for retries. On the two-core rehearsal host the first 4- and 8-wallet proof attempts exceeded the 900-second aggregation timeout. The relayer requeued the slots. The successful 8- and 16-wallet runs used a native CPU build of the aggregation CLI. Operators still need to time the release binary under their expected load and measure public inclusion separately.
 
+### Settlement at a withdrawal deadline
+
+The [four-wallet rehearsal](evidence/ethereum-batch-expiry-fork.json) forks Ethereum at block 26,610,500. The relayer authenticates both opening sets, certifies a real proof and settles all four withdrawals. The test then stops the relayer and restores the deposited state. Sending the same settlement before certification must revert with `InvalidProof` and leave the balances, shares and eight nullifiers unchanged.
+
+After replaying the three proof transactions, the test submits the same settlement twice from the same certified block on separate fork branches. The first block has the earliest signed expiry as its timestamp. All four recipients must receive funds. One second later the pool must skip only the expired slot, leaving its shares and both nullifiers untouched. A separate gas payer lets the test compare the executor's balances directly with the sum of fees on paid slots. The two branches can mine identical transaction hashes in different blocks.
+
+Use an Ethereum archive endpoint that serves token and reserve state at that block. Run `just test-mixed-batches --expiry --block 26610500`. The result is in `.local/ethereum-mixed-batches/expiry-receipts.json`. Only the local Anvil chain receives transactions.
+
 ## Ethereum launch cost scenarios
 
 The table uses gas receipts from the mainnet fork at block 26,605,792, with the sixteen-member receipt from the Geth Osaka benchmark above. Each column gives the effective gas price and an illustrative ETH/USD price. The calculation is gas × gwei × ETH/USD ÷ 1 billion. Figures cover execution gas, including calldata, before relayer markup or a profit floor. The wallet obtains the executable quote before signing. [Fork measurements](../../config/measured-gas.json)
