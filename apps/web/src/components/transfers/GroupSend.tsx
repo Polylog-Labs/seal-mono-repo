@@ -3,7 +3,9 @@ import { Plus, X } from "lucide-react";
 import type { BatchTier, BatchWindow } from "@seal-pool/sdk/stark";
 import { en, plural, say, t } from "../../../../shared/i18n/core";
 import type { TokenSymbol } from "../../types";
-import { normalizeAmountInput } from "../../math";
+import { TokenBadge } from "../TokenBadge";
+import { RecipientAddress, SendAmount, SendHeading } from "./SendFields";
+import "./group-send.css";
 import {
   batchTerm,
   savingPercent,
@@ -29,6 +31,15 @@ import {
   addressName,
   type KnownAddress,
 } from "../SealAddressChip";
+
+/** A long list can leave the next step scrolled straight past the first payment. */
+function revealPayments(panel: HTMLElement | null) {
+  if (!panel) return;
+  const margin = parseFloat(getComputedStyle(panel).scrollMarginTop);
+  if (panel.getBoundingClientRect().top < margin)
+    panel.scrollIntoView({ block: "start", behavior: "instant" });
+  panel.focus({ preventScroll: true });
+}
 
 /** A fee, in the position's shares and as the review says it. */
 export interface GroupFee {
@@ -128,7 +139,9 @@ export function GroupSend({
   const problems = entries.map((entry) =>
     entry.to ? host.validate(entry.to) : undefined,
   );
+  const editingDisabled = disabled || preparing;
   const ready =
+    !editingDisabled &&
     entries.length >= 2 &&
     entries.every(
       (entry, index) =>
@@ -172,6 +185,8 @@ export function GroupSend({
 
   return (
     <form
+      ref={revealPayments}
+      tabIndex={-1}
       className="group-send"
       aria-label={t("Send to several")}
       onSubmit={(event) => {
@@ -179,77 +194,74 @@ export function GroupSend({
         if (ready) void review();
       }}
     >
-      <div className="shield-card-heading">
-        <div>
-          <h3>{t("Send to several")}</h3>
-          <p>
-            {t(
-              "Each payment waits in the same batch, for a lower fee. Up to 16 recipients.",
-            )}
-          </p>
-        </div>
-      </div>
+      <SendHeading title={t("Send to several")}>
+        {t(
+          "Each payment waits in the same batch, for a lower fee. Up to 16 recipients.",
+        )}
+      </SendHeading>
       <ol className="group-send-rows">
         {entries.map((entry, index) => (
-          <li key={entry.key} className="group-send-row">
-            <input
-              className="transfer-address"
-              aria-label={say(en`Recipient ${index + 1}`)}
-              placeholder={ADDRESS_HINT}
-              spellCheck={false}
-              autoComplete="off"
-              value={entry.to}
-              disabled={disabled}
-              aria-invalid={Boolean(problems[index])}
-              onChange={(event) =>
-                change(entry.key, { to: event.target.value.trim() })
-              }
-            />
-            <input
-              className="group-send-amount"
-              aria-label={say(en`Amount ${index + 1}`)}
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder={`0 ${host.symbol}`}
+          <li
+            key={entry.key}
+            className="group-send-row"
+            aria-labelledby={`${name}-recipient-${entry.key}`}
+          >
+            <div className="transfer-recipient">
+              <div className="group-recipient-heading">
+                <span id={`${name}-recipient-${entry.key}`}>
+                  {say(en`Recipient ${index + 1}`)}
+                </span>
+                {entries.length > 2 && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={say(en`Remove recipient ${index + 1}`)}
+                    disabled={editingDisabled}
+                    onClick={() =>
+                      setEntries((all) =>
+                        all.filter((e) => e.key !== entry.key),
+                      )
+                    }
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <RecipientAddress
+                labelledBy={`${name}-recipient-${entry.key}`}
+                value={entry.to}
+                placeholder={ADDRESS_HINT}
+                error={problems[index]}
+                known={host.known}
+                disabled={editingDisabled}
+                onChange={(to) => change(entry.key, { to })}
+              />
+            </div>
+            <SendAmount
+              id={`${name}-amount-${entry.key}`}
+              label={say(en`Amount ${index + 1}`)}
               value={entry.amount}
-              disabled={disabled}
-              onChange={(event) =>
-                change(entry.key, {
-                  amount: normalizeAmountInput(event.target.value),
-                })
-              }
-            />
-            <button
-              type="button"
-              className="button secondary icon-only"
-              aria-label={say(en`Remove recipient ${index + 1}`)}
-              disabled={disabled || entries.length <= 2}
-              onClick={() =>
-                setEntries((all) => all.filter((e) => e.key !== entry.key))
-              }
+              disabled={editingDisabled}
+              onChange={(amount) => change(entry.key, { amount })}
             >
-              <X size={16} aria-hidden="true" />
-            </button>
-            {problems[index] && (
-              <small className="transfer-error" role="alert">
-                {say(problems[index]!)}
-              </small>
-            )}
+              <span className="group-send-token">
+                <TokenBadge symbol={host.symbol} small />
+                {host.symbol}
+              </span>
+            </SendAmount>
           </li>
         ))}
       </ol>
       <button
         type="button"
-        className="text-button group-send-add"
-        disabled={disabled || entries.length >= GROUP_MAX}
-        onClick={() =>
-          setEntries((all) => [
-            ...all,
-            { key: next.current++, to: "", amount: "" },
-          ])
-        }
+        className="button secondary group-send-add"
+        disabled={editingDisabled || entries.length >= GROUP_MAX}
+        onClick={() => {
+          const entry = { key: next.current++, to: "", amount: "" };
+          setEntries((all) => [...all, entry]);
+        }}
       >
-        <Plus size={14} aria-hidden="true" />{" "}
+        <Plus size={18} aria-hidden="true" />
         {entries.length >= GROUP_MAX
           ? t("Up to 16 recipients")
           : t("Add recipient")}
@@ -262,7 +274,7 @@ export function GroupSend({
       <button
         type="submit"
         className="button primary shield-cta"
-        disabled={disabled || !ready || preparing}
+        disabled={!ready}
       >
         {preparing
           ? t("Reading your notes…")
@@ -273,7 +285,11 @@ export function GroupSend({
             )}{" "}
         <span aria-hidden="true">→</span>
       </button>
-      <button type="button" className="text-button" onClick={close}>
+      <button
+        type="button"
+        className="text-button transfer-several"
+        onClick={close}
+      >
         {t("Send to one recipient")}
       </button>
     </form>
@@ -447,6 +463,8 @@ function GroupReview({
 
   return (
     <section
+      ref={revealPayments}
+      tabIndex={-1}
       className="group-send group-review"
       aria-label={t("Review payments")}
     >
@@ -483,7 +501,7 @@ function GroupReview({
               <SealAddressChip
                 address={row.to}
                 name={addressName(row.to, host.known)}
-                size={22}
+                size={30}
               />
               <strong>
                 {row.amount} {host.symbol}
@@ -626,13 +644,21 @@ function GroupReview({
           >
             {plural(fit, "Send # in a batch", "Send # in a batch")}
           </button>
-          <button type="button" className="text-button" onClick={back}>
+          <button
+            type="button"
+            className="text-button transfer-several"
+            onClick={back}
+          >
             {t("Edit payments")}
           </button>
         </>
       ) : (
         finished && (
-          <button type="button" className="button primary" onClick={done}>
+          <button
+            type="button"
+            className="button primary shield-cta"
+            onClick={done}
+          >
             {t("Done")}
           </button>
         )

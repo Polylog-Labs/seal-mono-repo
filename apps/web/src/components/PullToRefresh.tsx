@@ -1,3 +1,4 @@
+import { PHONE_QUERY } from "../../../shared/use-phone-layout";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../../shared/i18n/core";
 import "./pull-to-refresh.css";
@@ -27,7 +28,7 @@ export function PullToRefresh({
   refresh.current = onRefresh;
 
   useEffect(() => {
-    const phone = window.matchMedia("(max-width: 760px)");
+    const phone = window.matchMedia(PHONE_QUERY);
     const root = document.documentElement;
     let start: { x: number; y: number } | undefined;
     let vertical: boolean | undefined;
@@ -91,7 +92,7 @@ export function PullToRefresh({
       // A dialog, a field or a sideways row has its own gestures.
       if (
         target?.closest(
-          "[role=dialog], .dock-panel, input, textarea, select, .quick-actions",
+          "dialog, [role=dialog], .dock-panel, input, textarea, select, .quick-actions",
         )
       )
         return;

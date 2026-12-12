@@ -1,19 +1,15 @@
 /* The balance card on a phone's Overview: the figure and three pills (APY, a day's yield, the
    account) in place of the labelled figures below it. The waves stay. */
 
-.balance-summary {
-  display: none;
-}
-
 @media (max-width: 760px) {
   /* The balance: the card and its waves, with the figure as the one big thing on it. */
   .overview-top > .balance-card {
     min-height: 0;
-    padding: 20px 18px 20px;
+    padding: 20px 18px;
     border-radius: 28px;
   }
   .overview-top > .balance-card .card-top {
-    margin-bottom: 22px;
+    margin-bottom: 28px;
   }
   .overview-top > .balance-card .card-top h2 {
     font-size: 18px;
@@ -28,17 +24,30 @@
   }
   .overview-top > .balance-card .earning-status {
     flex-wrap: nowrap;
+    min-height: 1lh;
     margin-top: 6px;
     font-size: 15px;
   }
-  .overview-top > .balance-card.has-summary .balance-card-bottom,
-  .overview-top > .balance-card.has-summary .yield-disclosure {
-    display: none;
+  /* The live dot takes the same space as the gap while the badge is above. */
+  .balance-figure:has(.balance-sync) ~ .earning-status::before {
+    content: "";
+    flex: 0 0 6px;
   }
-  /* The figure's skeleton takes the figure's height, not its own taller one: loading never
-     changes the card's size. */
+  /* Match the actual line of digits at both phone font sizes. */
   .overview-top > .balance-card .balance-figure > .balance-loading {
-    min-height: 65px;
+    min-height: 1lh;
+  }
+  .overview-top > .balance-card .balance-skeleton-amount {
+    height: 1em;
+  }
+  /* A slow quote replaces the loading bar in the space reserved for the figure. */
+  .balance-loading .balance-valuation-note {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: normal;
+    line-height: 1.35;
+    white-space: normal;
   }
   /* While it syncs, the badge floats at the figure's right edge, over the card, so the card keeps
      its height: nothing below moves when syncing starts or ends. */
@@ -54,9 +63,12 @@
     padding: 0 10px;
     font-size: 13px;
   }
-  .overview-top > .balance-card .balance-summary {
-    display: flex;
-    flex-wrap: wrap;
+  /* Choose rows by available space, never by the widths of the pending figures. */
+  .balance-summary {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-content: start;
+    justify-items: start;
     gap: 6px;
     margin: 18px 0 0;
   }
@@ -64,7 +76,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 32px;
+    min-height: 32px;
     padding: 0 11px;
     border-radius: 999px;
     border: 1px solid #ffffff1f;
@@ -74,7 +86,9 @@
     color: #eef4ff;
     font-size: 14px;
     font-weight: 600;
-    white-space: nowrap;
+    line-height: 15px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
   .balance-summary > span:first-child {
     color: #8ff0cf;
@@ -86,14 +100,25 @@
   }
   /* Still loading: the pills hold their places, as the figure's skeleton does. */
   .balance-summary > span.is-loading {
-    width: 104px;
+    width: 11em;
     color: transparent;
     border-color: transparent;
     background: #ffffff14;
     animation: balance-summary-pulse 1.4s ease-in-out infinite;
   }
   .balance-summary > span.is-loading + span.is-loading {
-    width: 92px;
+    width: 8em;
+  }
+}
+
+@media (max-width: 520px) {
+  .balance-summary {
+    grid-template-columns: auto auto;
+  }
+}
+@media (max-width: 380px) {
+  .balance-summary > span:first-child {
+    grid-column: 1 / -1;
   }
 }
 
