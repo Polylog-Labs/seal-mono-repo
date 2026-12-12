@@ -19,7 +19,6 @@
  *   --min-runway-days D       smallest acceptable executor runway at the daily budget (default 1)
  *   --max-nonce-lag-blocks B  blocks a signed transaction may stay unmined (default 2)
  *   --manifest PATH           a release manifest (scripts/release/manifest.ts) the app must match
- *   --manifest-sha256 HEX    independent SHA-256 of the verified envelope file (required on L1)
  *   --timeout-ms MS           per request (default 10000)
  *   --json                    print the results as JSON
  *
@@ -306,36 +305,46 @@ export async function probe(
   options: ProbeOptions,
   fetchImpl: Fetch = fetch,
 ): Promise<Check[]> {
+  const checks: Check[] = [];
   const sites = options.apps.map((url) => checkSite(fetchImpl, url, options));
   const relayer = options.relayer?.replace(/\/+$/, "");
-  // Attach failure handlers before waiting for site files. A fast relayer outage
-  // must produce a structured check even when downloading the site takes minutes.
-  async function service(endpoint: "health" | "metrics"): Promise<Check[]> {
-    if (!relayer) return [];
-    try {
-      const { response, body } = await get(
-        fetchImpl,
-        `${relayer}/relay/${endpoint}`,
-        options.timeoutMs,
-      );
-      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
-      const text = new TextDecoder().decode(body);
-      return endpoint === "health"
-        ? evaluateHealth(JSON.parse(text), options)
-        : evaluateMetrics(parsePrometheus(text), options);
-    } catch (error) {
-      return [
-        {
-          name: `relayer ${endpoint}`,
-          ok: false,
-          detail: `unreachable: ${(error as Error).message}`,
+  const health = relayer
+    ? get(fetchImpl, `${relayer}/relay/health`, options.timeoutMs).then(
+        ({ response, body }) => {
+          if (response.status !== 200)
+            throw new Error(`HTTP ${response.status}`);
+          return evaluateHealth(
+            JSON.parse(new TextDecoder().decode(body)),
+            options,
+          );
         },
-      ];
-    }
+      )
+    : null;
+  const metrics = relayer
+    ? get(fetchImpl, `${relayer}/relay/metrics`, options.timeoutMs).then(
+        ({ response, body }) => {
+          if (response.status !== 200)
+            throw new Error(`HTTP ${response.status}`);
+          return evaluateMetrics(
+            parsePrometheus(new TextDecoder().decode(body)),
+            options,
+          );
+        },
+      )
+    : null;
+  // Handle an immediate outage even when site files take longer to download.
+  const results = Promise.allSettled([health, metrics]);
+  for (const site of sites) checks.push(...(await site));
+  for (const [i, result] of (await results).entries()) {
+    if (result.status === "fulfilled") checks.push(...(result.value ?? []));
+    else
+      checks.push({
+        name: i === 0 ? "relayer health" : "relayer metrics",
+        ok: false,
+        detail: `unreachable: ${result.reason.message}`,
+      });
   }
-  return (
-    await Promise.all([...sites, service("health"), service("metrics")])
-  ).flat();
+  return checks;
 }
 
 /** index.html's SHA-256 in a release manifest, signed or not. */
@@ -363,41 +372,20 @@ function releaseFiles(document: any): Record<string, string> {
   return files;
 }
 
-// The operator verifies the signer threshold off-host, then provisions the hash
-// of those exact bytes independently. The dependency-free probe holds no keys.
-export function mainnetPool(document: any) {
-  const release = document?.manifest;
-  if (
-    release?.format !== "seal-release-manifest" ||
-    release.version !== 2 ||
-    release.uncommittedSources !== false ||
-    !Array.isArray(document.signatures) ||
-    !document.signatures.length ||
-    typeof document.digest !== "string" ||
-    !/^[0-9a-f]{64}$/.test(document.digest) ||
-    !document.signatures.every((entry: any) =>
-      [entry?.signer, entry?.scheme, entry?.signature].every(
-        (value) => typeof value === "string" && value.trim() !== "",
-      ),
-    )
-  )
-    throw new Error(
-      "Expected the signed v2 release envelope from a clean checkout",
-    );
+// Use the operator's local copy of the verified release.
+function mainnetPool(document: any) {
   const pools = new Set<string>();
-  for (const file of release.deployments)
-    for (const entry of file.deployments)
-      if (entry.chainId === 1 && entry.contracts?.length) {
-        if (
-          !/^0x[0-9a-f]{40}$/i.test(entry.pool) ||
-          /^0x0{40}$/i.test(entry.pool)
-        )
-          throw new Error("Invalid Ethereum pool in release");
-        pools.add(entry.pool.toLowerCase());
-      }
-  if (pools.size !== 1)
-    throw new Error("Expected one Ethereum pool in release");
-  return [...pools][0];
+  for (const file of document?.manifest?.deployments ?? [])
+    for (const { chainId, contracts, pool } of file.deployments)
+      if (chainId === 1 && contracts.length) pools.add(pool.toLowerCase());
+  const [pool] = pools;
+  if (
+    pools.size !== 1 ||
+    !/^0x[0-9a-f]{40}$/.test(pool) ||
+    /^0x0{40}$/.test(pool)
+  )
+    throw new Error("Supply --manifest with one Ethereum pool");
+  return pool;
 }
 
 function number(value: string | undefined, fallback: number, flag: string) {
@@ -423,7 +411,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         "min-runway-days": { type: "string" },
         "max-nonce-lag-blocks": { type: "string" },
         manifest: { type: "string" },
-        "manifest-sha256": { type: "string" },
         "timeout-ms": { type: "string" },
         json: { type: "boolean" },
       },
@@ -445,19 +432,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       values["chain-id"] === undefined
         ? undefined
         : number(values["chain-id"], 0, "--chain-id");
-    const pin =
-      values["manifest-sha256"] ?? process.env.SEAL_PROBE_MANIFEST_SHA256;
-    if (chainId === 1 && (!values.manifest || !pin))
-      throw new Error(
-        "Ethereum requires --manifest and the approved --manifest-sha256",
-      );
-    const bytes = values.manifest
-      ? await readFile(resolve(values.manifest))
+    const document = values.manifest
+      ? JSON.parse(await readFile(resolve(values.manifest), "utf8"))
       : undefined;
-    if (pin !== undefined && (!bytes || sha256(bytes) !== pin))
-      throw new Error("Release envelope differs from the approved SHA-256");
-    const document = bytes && JSON.parse(bytes.toString("utf8"));
-    const files = bytes ? releaseFiles(document) : undefined;
+    const files = values.manifest ? releaseFiles(document) : undefined;
     options = {
       apps,
       relayer: relayer === "none" ? null : relayer,

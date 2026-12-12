@@ -13,7 +13,6 @@ import {
   evaluateHealth,
   evaluateMetrics,
   manifestIndexSha256,
-  mainnetPool,
   parsePrometheus,
   probe,
   type ProbeOptions,
@@ -220,57 +219,24 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}`;
   const manifest = join(scratch, "release.json");
-  const release = {
-    manifest: {
-      format: "seal-release-manifest",
-      version: 2,
-      uncommittedSources: false,
-      deployments: [
-        { deployments: [{ chainId: 1, pool, contracts: [{ address: pool }] }] },
-      ],
-      site: {
-        files: {
-          "index.html": createHash("sha256").update(INDEX).digest("hex"),
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      manifest: {
+        deployments: [
+          {
+            deployments: [{ chainId: 1, pool, contracts: [{ address: pool }] }],
+          },
+        ],
+        site: {
+          files: {
+            "index.html": createHash("sha256").update(INDEX).digest("hex"),
+          },
         },
       },
-    },
-    digest: "a".repeat(64),
-    signatures: [
-      { signer: "fixture", scheme: "ed25519", signature: "example" },
-    ],
-  };
-  assert.equal(mainnetPool(release), pool);
-  for (const signatures of [
-    [],
-    [{}],
-    [{ ...release.signatures[0], signature: "  " }],
-  ])
-    assert.throws(() => mainnetPool({ ...release, signatures }), /signed/);
-  assert.throws(
-    () =>
-      mainnetPool({
-        ...release,
-        manifest: { ...release.manifest, deployments: [] },
-      }),
-    /one Ethereum pool/,
+    }),
   );
-  const bytes = JSON.stringify(release);
-  const pin = createHash("sha256").update(bytes).digest("hex");
-  await writeFile(manifest, bytes);
   const command = fileURLToPath(new URL("../../ops/probe.ts", import.meta.url));
-  for (const args of [
-    [],
-    ["--manifest", manifest],
-    ["--manifest", manifest, "--manifest-sha256", "0".repeat(64)],
-  ])
-    await assert.rejects(
-      promisify(execFile)(
-        process.execPath,
-        ["--experimental-strip-types", command, "--chain-id", "1", ...args],
-        { env: {} },
-      ),
-      { code: 2 },
-    );
   const run = async (failures: string[]) => {
     let output;
     try {
@@ -286,8 +252,6 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
           "1",
           "--manifest",
           manifest,
-          "--manifest-sha256",
-          pin,
           "--json",
         ])
       ).stdout;

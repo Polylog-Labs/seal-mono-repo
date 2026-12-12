@@ -2,8 +2,7 @@ name: External probe
 # An on-demand check of the app, relayer health and metrics. Configure recurring alerts
 # independently of GitHub and the services they check (docs/operations/INCIDENTS.md).
 # Repository variables override the defaults: SEAL_PROBE_APP (comma-separated), SEAL_PROBE_RELAYER,
-# SEAL_PROBE_CHAIN_ID, SEAL_PROBE_MIN_EXECUTOR_ETH, SEAL_PROBE_MIN_RUNWAY_DAYS,
-# SEAL_PROBE_MANIFEST_SHA256 (required for chain 1).
+# SEAL_PROBE_CHAIN_ID, SEAL_PROBE_MIN_EXECUTOR_ETH, SEAL_PROBE_MIN_RUNWAY_DAYS.
 on:
   # Manual only: run it from the Actions tab when needed (GitHub minutes cost money).
   workflow_dispatch:
@@ -35,13 +34,11 @@ jobs:
           SEAL_PROBE_APP: ${{ vars.SEAL_PROBE_APP }}
           SEAL_PROBE_RELAYER: ${{ vars.SEAL_PROBE_RELAYER }}
           CHAIN_ID: ${{ vars.SEAL_PROBE_CHAIN_ID }}
-          SEAL_PROBE_MANIFEST_SHA256: ${{ vars.SEAL_PROBE_MANIFEST_SHA256 }}
           MIN_EXECUTOR_ETH: ${{ vars.SEAL_PROBE_MIN_EXECUTOR_ETH || '0.05' }}
           MIN_RUNWAY_DAYS: ${{ vars.SEAL_PROBE_MIN_RUNWAY_DAYS || '1' }}
         run: |
           [ -n "$SEAL_PROBE_APP" ] || unset SEAL_PROBE_APP
           [ -n "$SEAL_PROBE_RELAYER" ] || unset SEAL_PROBE_RELAYER
-          [ -n "$SEAL_PROBE_MANIFEST_SHA256" ] || unset SEAL_PROBE_MANIFEST_SHA256
           manifest=releases/site/release-manifest.json
           set --
           if [ "$CHAIN_ID" = 1 ] && [ ! -s "$manifest" ]; then

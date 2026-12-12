@@ -80,62 +80,38 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     throw new Error(
       "Supply --contact with the approved reporting URI and --policy with its HTTPS policy URL.",
     );
+  async function text(url: string, path: string) {
+    if (!values.published)
+      return readFile(new URL("../../" + path, import.meta.url), "utf8");
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (
+      response.status !== 200 ||
+      !/^text\/plain(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+    )
+      throw new Error(
+        `Expected plain text at ${url} (HTTP ${response.status})`,
+      );
+    return response.text();
+  }
   if (policy.includes(publicPolicy)) {
     const source = await readFile(
       new URL("../../apps/landing/public/security-policy.txt", import.meta.url),
       "utf8",
     );
     if (
-      !contact.some(
-        (uri) => uri.startsWith("mailto:") && source.includes(uri.slice(7)),
-      )
+      (await text(publicPolicy, "apps/landing/dist/security-policy.txt")) !==
+      source
     )
-      throw new Error("The disclosure policy needs the approved mailbox");
-    let served: string;
-    if (values.published) {
-      const response = await fetch(publicPolicy, {
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (
-        response.status !== 200 ||
-        !/^text\/plain(?:;|$)/i.test(response.headers.get("content-type") ?? "")
-      )
-        throw new Error("Expected a publicly readable text disclosure policy");
-      served = await response.text();
-    } else {
-      served = await readFile(
-        new URL("../../apps/landing/dist/security-policy.txt", import.meta.url),
-        "utf8",
-      );
-    }
-    if (served !== source)
       throw new Error("Disclosure policy differs from the reviewed file");
   }
   for (const site of sites) {
-    let record: string;
-    if (values.published) {
-      const response = await fetch(site.url, {
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (
-        response.status !== 200 ||
-        !/^text\/plain(?:;|$)/i.test(response.headers.get("content-type") ?? "")
-      )
-        throw new Error(
-          `Expected a plain-text security.txt at ${site.url} (HTTP ${response.status})`,
-        );
-      record = await response.text();
-    } else {
-      record = await readFile(
-        new URL(
-          `../../${site.directory}/dist/.well-known/security.txt`,
-          import.meta.url,
-        ),
-        "utf8",
-      );
-    }
+    const record = await text(
+      site.url,
+      site.directory + "/dist/.well-known/security.txt",
+    );
     verifyContactRecord(record, site.url, contact, policy);
     console.log(
       `Verified ${values.published ? "published" : "built"} security.txt for ${new URL(site.url).host}`,

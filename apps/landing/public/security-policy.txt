@@ -1,16 +1,9 @@
-SEAL vulnerability disclosure policy
+Report security issues privately to security@sealpool.app. This covers
+SEAL's wallet, contracts, proof system, relayer, sites and release tools.
 
-Report a suspected problem privately to security@sealpool.app. This contact
-covers SEAL's wallet, contracts, proof system, relayer, official websites
-and release tooling.
+Include the affected version or address, impact and steps to reproduce
+in a local test environment. Never send private keys, recovery words,
+personal data or funds.
 
-Please include the affected version or contract address, the observed impact
-and the smallest details needed to understand the problem. Keep recovery
-words, private keys, personal data and live funds out of the report. Use
-a local test environment and your own test accounts.
-
-We review custody and privacy impact with a second maintainer. We will agree
-with you on updates and disclosure timing. Please keep unpublished findings
-private while we coordinate the response.
-
-SEAL does not currently offer a bug bounty.
+We will agree on updates and disclosure timing with you. Please keep
+findings private until then. SEAL does not offer a bug bounty.
