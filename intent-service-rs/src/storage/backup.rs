@@ -870,7 +870,16 @@ pub(crate) mod tests {
 
         client.batch_execute(SCHEMA).await.unwrap();
         client.batch_execute(SCHEMA).await.unwrap();
-        assert_eq!(store.health().await["writable"], true);
+        // Two 1 MiB payloads fit in 2 MiB, but the quota also counts both signatures.
+        assert_eq!(
+            store.health().await,
+            json!({"readable": true, "writable": false})
+        );
+        let next = SlotKey::new(&PRF, 2).write(vec![3; BUCKET]);
+        assert!(matches!(
+            store.put(&next, None, 3).await,
+            Err(PutError::Full)
+        ));
         let state = client
             .query_one(
                 "SELECT version,total_bytes,max_bytes FROM seal_backup.state WHERE id",
@@ -895,6 +904,18 @@ pub(crate) mod tests {
                 token: erased.erase_token
             })
         );
+        // Raising the database budget to exactly two signed copies restores writes.
+        let capacity = 2 * (BUCKET + SIGNATURE) as i64;
+        client
+            .execute(
+                "UPDATE seal_backup.state SET max_bytes=$1 WHERE id",
+                &[&capacity],
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.health().await["writable"], true);
+        assert_eq!(store.put(&next, None, 4).await.unwrap(), Put::Stored);
+        assert_eq!(store.health().await["writable"], false);
         assert!(
             client
                 .execute("UPDATE seal_backup.state SET version=1", &[])

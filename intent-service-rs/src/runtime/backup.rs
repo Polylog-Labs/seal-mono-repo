@@ -131,7 +131,7 @@ pub async fn read_through(peers: &[String], id: &str) -> Option<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::backup::Store;
+    use crate::storage::backup::{BUCKET, Store, tests::SlotKey};
 
     #[test]
     fn backup_budget_is_explicit_and_never_rounds_up() {
@@ -155,7 +155,6 @@ mod tests {
             assert!(parse_max_bytes(Some(invalid.as_ref())).is_err());
         }
     }
-    use crate::storage::backup::{BUCKET, tests::SlotKey};
 
     #[tokio::test]
     #[ignore = "Starts two disposable loopback PostgreSQL servers; set SEAL_TEST_PG_BIN"]
