@@ -186,7 +186,10 @@ test("private quote: a refused network fee is distinguished from insufficient li
   let quoted = false;
   await page.route("**/relay/rfq/quote", async (route) => {
     const response = await route.fetch();
-    expect(response.ok()).toBe(true);
+    // The SDK must solve the relayer's admission challenge before the maker
+    // returns a quote. Only modify the successful reply to the stamped request.
+    if (response.status() === 428) return route.fulfill({ response });
+    expect(response.status()).toBe(200);
     const quote = await response.json();
     expect(quote.costs.networkShares).toMatch(/^\d+$/);
     quote.costs.networkShares = quote.buyShares;
