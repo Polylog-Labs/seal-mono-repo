@@ -2,6 +2,7 @@ import SealStark.Batching
 import SealStark.BatchStatement
 import SealStark.TransactStatement
 import SealStark.TransactRootLane0
+import SealStark.DirectRootGate
 import SealStark.TransactSettlement
 import SealStark.TraceMask
 import SealStark.ShareGates
