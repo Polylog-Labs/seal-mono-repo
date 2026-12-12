@@ -264,7 +264,9 @@ export function frontendPolicyPlugin({
         {
           development,
           rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
-          customRpc: development,
+          // The Sepolia settings accept a browser-local RPC. Its origin isn't
+          // known at build time. Keep the mainnet and sandbox policies pinned.
+          customRpc: development || path === "/testnet-config.json",
           walletConnect: false,
           relayer: env.VITE_SEAL_RELAYER,
         },

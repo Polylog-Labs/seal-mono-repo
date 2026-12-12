@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   frontendPolicy,
   frontendPolicyPlugin,
@@ -24,6 +25,40 @@ test("custom RPC access allows HTTPS and loopback transport while keeping script
   assert.match(policy.header, /script-src 'self' 'wasm-unsafe-eval';/);
   assert.match(policy.header, /frame-src 'none';/);
   assert.equal(policy.worker, PROOF_WORKER_CSP);
+});
+
+test("the Sepolia page and Vercel both allow the RPC chosen in Settings", async () => {
+  const appRoot = fileURLToPath(new URL("../../../apps/web/", import.meta.url));
+  const testnetConfig = fileURLToPath(
+    new URL("../../../config/sepolia/testnet-config.json", import.meta.url),
+  );
+  const builtPolicy = async (path: string) => {
+    const plugin = frontendPolicyPlugin({
+      appRoot,
+      testnetConfig,
+      development: false,
+      env: { VITE_CONFIG_URL: path },
+    });
+    await plugin.configResolved();
+    return plugin.transformIndexHtml()[0].attrs.content;
+  };
+  const meta = await builtPolicy("/testnet-config.json");
+  const vercel = JSON.parse(
+    await readFile(join(appRoot, "vercel.json"), "utf8"),
+  );
+  const header = vercel.headers
+    .find((rule) => rule.source === "/(.*)")
+    .headers.find((h) => h.key === "Content-Security-Policy").value;
+  assert.equal(header, meta + "; frame-ancestors 'none'");
+  assert.match(meta, /connect-src [^;]*\shttps:(?:\s|;)/);
+  assert.match(meta, /script-src 'self' 'wasm-unsafe-eval';/);
+  assert.doesNotMatch(meta, /ws:|unsafe-eval' 'unsafe-inline/);
+  for (const path of ["/preview-config.json", "/mainnet-config.json"]) {
+    assert.doesNotMatch(
+      await builtPolicy(path),
+      /connect-src [^;]*\shttps:(?:\s|;)|localhost|127\.0\.0\.1/,
+    );
+  }
 });
 
 test("hosted CSP confines network access to deployment endpoints and optional connectors", () => {
