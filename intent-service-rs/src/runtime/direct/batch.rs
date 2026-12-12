@@ -249,6 +249,7 @@ impl Engine {
             gas: call.gas,
             max_fee: call.max_fee,
             priority: call.priority,
+            confirming: false,
         })
     }
 
@@ -331,11 +332,12 @@ impl Engine {
             gas: call.gas,
             max_fee,
             priority,
+            confirming: false,
         })
     }
 
     /// The transaction's receipt, by any of its fees, once it has the confirmations policy asks;
-    /// until then its current bytes are sent again. A nonce another transaction took counts only
+    /// until it is in a block its current bytes are sent again. A nonce another transaction took counts only
     /// once no receipt of any of its forms shows for two blocks: an endpoint that has not caught
     /// up is never read as a lost nonce.
     async fn batch_poll(&mut self) -> Result<BatchSent> {
@@ -415,13 +417,16 @@ impl Engine {
         if let Some(found) = mined(&next["mined"]) {
             return Ok(found);
         }
-        let _ = submitter::send(config, rpc, &raw).await;
+        if !unconfirmed {
+            let _ = submitter::send(config, rpc, &raw).await;
+        }
         Ok(BatchSent::Pending {
             hash: serde_json::from_value(saved["hash"].clone())?,
             signed_at: saved["signedAt"].as_u64().unwrap_or_default(),
             gas: saved["gas"].as_u64().unwrap_or_default(),
             max_fee: uint(saved["maxFee"].as_str().unwrap_or("0"))?,
             priority: uint(saved["priority"].as_str().unwrap_or("0"))?,
+            confirming: unconfirmed,
         })
     }
 }
