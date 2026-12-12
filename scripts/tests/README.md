@@ -49,5 +49,14 @@ With Foundry 1.5.1 and an Ethereum archive RPC, run `just test-seal-fork --block
 to replay the deployment journal, listing and deposit checks at a fixed block. Anvil
 receives every transaction. The upstream RPC supplies historical state.
 `just test-release-prover` uses the pinned browser prover and compiled EVM verifiers.
+
+For a full Forge run, set `ETH_RPC_URL` to a read-only Ethereum archive endpoint.
+Run `just test-contracts-release 26614174 0x145` with the desired block and hex seed.
+This builds the locked CLI, checks the pinned browser prover and generates fresh proof
+files. It runs the contract suite on one thread and fails if any case skips. Temporary
+proof inputs are removed on exit. The seed reproduces the randomized test inputs.
+Proof masks still use fresh randomness. Only the adapter and margin fork suites
+read Ethereum state. Accounting tests that use mock verifiers still use them.
+
 The [release runbook](../../docs/operations/MAINNET_RELEASE.md) tracks the separate
 operator and funded staging checks. Keep live transactions out of the local suites.

@@ -102,6 +102,11 @@ lint-solidity *args:
 test-contracts *args: setup-contracts
     cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' "$@"
 
+# Run the entire suite with a pinned Ethereum fork and fresh CLI and browser proofs (ETH_RPC_URL).
+[group('contracts')]
+test-contracts-release block seed='0x145': setup-contracts
+    scripts/hash-based/test-contracts-release.sh "$@"
+
 # Run the Solidity suites without the invariant campaigns.
 [group('contracts')]
 test-contracts-unit *args: setup-contracts
