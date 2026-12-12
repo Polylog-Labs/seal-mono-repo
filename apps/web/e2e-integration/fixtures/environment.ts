@@ -13,6 +13,7 @@ export const environment = JSON.parse(
 ) as {
   url: string;
   relayerUrl: string;
+  executor: string;
   routeSolver: string;
   maker?: { mode: string };
   rpcUrl: string;

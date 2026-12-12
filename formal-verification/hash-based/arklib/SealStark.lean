@@ -37,6 +37,7 @@ import SealStark.NonceSearch
 import SealStark.RootQueryRows
 import SealStark.RootInputMmcs
 import SealStark.RootSplit
+import SealStark.RootDuplicateRows
 import SealStark.RootFoldBytes
 import SealStark.RootRowWrite
 import SealStark.RootButterfly

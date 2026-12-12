@@ -403,6 +403,7 @@ describe("the quote list", () => {
       "small",
       "large",
       "unanswered",
+      "networkFee",
       "unreachable",
       "fee",
       "price",
@@ -417,6 +418,8 @@ describe("the quote list", () => {
     // Asking again can't change a listing's bounds.
     expect(ASK_AGAIN.has("large")).toBe(false);
     expect(ASK_AGAIN.has("unanswered")).toBe(true);
+    expect(ASK_AGAIN.has("networkFee")).toBe(true);
+    expect(darkPoolText("networkFee")).toContain("network fee");
   });
 });
 

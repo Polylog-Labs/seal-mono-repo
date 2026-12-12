@@ -137,11 +137,12 @@ fn default_quoted_share() -> u32 {
     5_000
 }
 fn default_settle_gas() -> u64 {
-    // Two proofs through `RfqAdapter.settle`, about 8.79M measured on the fork, plus 15%.
-    10_100_000
+    // Two transfer budgets. The Ethereum fork rehearsal used 10,035,827 gas.
+    11_200_000
 }
 fn default_gas_multiplier() -> u32 {
-    15_000
+    // Use the relayer's standard 10% markup. Explicit operator settings still apply.
+    11_000
 }
 fn default_max_gas_price() -> String {
     "50000000000".into()

@@ -154,7 +154,7 @@ check-generated: generate-verifiers build-contracts
 [group('prover')]
 formally-verify-stark-arklib:
     cd formal-verification/hash-based/arklib && lake build
-    cd formal-verification/hash-based/arklib && lake env lean --run CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
+    cd formal-verification/hash-based/arklib && lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
 
 # Check the pinned hash-based browser prover (releases/prover/seal-wasm) against its manifest and sources.
 [group('prover')]

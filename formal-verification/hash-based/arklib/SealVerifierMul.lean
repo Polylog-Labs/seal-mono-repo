@@ -246,7 +246,11 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
       String.intercalate " " ((tail.splitToList Char.isWhitespace).filter (!·.isEmpty)) ==
         "assembly { return(add(d, 32), mload(d)) } } }" do
     throw (IO.userError s!"{stem}: unexpected first root data image")
-  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn)] do
+  -- Each D_SLOT triple ends with a projection shift. Check every tree, including
+  -- the four lower-height rows injected from the end of each query's calldata.
+  let shifts := (List.range 4).flatMap fun t => rootHeights.zipIdx.map fun (h, i) =>
+    (15632 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
+  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn)] ++ shifts do
     let expected := String.join (entries.map fun n =>
       let digits := Nat.toDigits 16 n
       String.ofList (List.replicate (8-digits.length) '0' ++ digits))
@@ -298,13 +302,46 @@ private meta def checkSplitRoot (dir templates : System.FilePath) : IO Unit := d
     (((stripLineComments s).splitToList Char.isWhitespace).filter (!·.isEmpty))
   let source := normalize (← IO.FS.readFile (dir / "RootVerifierTransact16P100.sol"))
   let key := normalize (← IO.FS.readFile (dir / "generated" / "RootTransact16P100Constants.sol"))
-  for (name, value) in [("NUM_QUERIES", SealPool.SplitRoot.queries),
+  for (name, value) in [("NUM_QUERIES", SealPool.SplitRoot.queries), ("LOG_MAX", 24),
       ("NUM_INPUT_SLOTS", SealPool.SplitRoot.columns false),
+      ("SLOT_FRI0", SealPool.SplitRoot.columns false),
+      ("D_SLOT", 15632), ("D_SLOT_LEN", 12 * SealPool.SplitRoot.columns false),
       ("NUM_FRI_ROUNDS", SealPool.SplitRoot.columns true),
       ("CD_QUERIES", rootQueryOffset), ("PER_QUERY", rootQueryStride),
       ("CD_SIBLINGS", SealPool.SplitRoot.prefixSize)] do
     unless key.contains s!"uint256 constant {name} = {value};" do
       throw (IO.userError s!"split root: unexpected {name}")
+  for (name, addr) in [("M_IDX", rootIndexBase), ("M_PERM", rootPermutationBase)] do
+    let hex := String.ofList (Nat.toDigits 16 addr)
+    unless key.contains s!"uint256 constant {name} = 0x{hex};" do
+      throw (IO.userError s!"split root: unexpected index memory layout at {name}")
+  let draw := "for { let q := 0 } lt(q, NUM_QUERIES) { q := add(q, 1) } { " ++
+    "mstore(add(M_IDX, shl(5, q)), and(t_u32(), sub(shl(LOG_MAX, 1), 1))) }"
+  unless source.contains draw &&
+      source.contains "transcript(cd, st) if eq(stage, 1)" &&
+      source.contains "if eq(stage, 3) { return(M_IDX, shl(5, NUM_QUERIES)) }" do
+    throw (IO.userError "split root: transcript query stores differ from the 24-bit draw loop")
+  let sort := "function sort_queries() { " ++
+    "for { let i := 0 } lt(i, NUM_QUERIES) { i := add(i, 1) } { " ++
+    "let pi := add(M_PERM, shl(5, i)) let v := or(shl(8, mload(add(M_IDX, shl(5, i)))), i) " ++
+    "for { } gt(pi, M_PERM) { pi := sub(pi, 32) } { let u := mload(sub(pi, 32)) " ++
+    "if lt(u, v) { break } mstore(pi, u) } mstore(pi, v) } }"
+  let scan := "function dups(slot, shift) { let last := not(0) let ld := 0 " ++
+    "for { let i := 0 } lt(i, NUM_QUERIES) { i := add(i, 1) } { " ++
+    "let v := mload(add(M_PERM, shl(5, i))) let k := shr(add(8, shift), v) " ++
+    "let d := mload(dig(slot, and(v, 0xff))) " ++
+    "if eq(k, last) { if iszero(eq(d, ld)) { fail(9) } } last := k ld := d } }"
+  let allDups := "function all_dups() { " ++
+    "for { let s := 0 } lt(s, NUM_INPUT_SLOTS) { s := add(s, 1) } { " ++
+    "dups(s, tab(D_SLOT, add(mul(3, s), 2))) } let shift := 0 " ++
+    "for { let r := 0 } lt(r, NUM_FRI_ROUNDS) { r := add(r, 1) } { " ++
+    "shift := add(shift, tab(D_ARITY, r)) dups(add(SLOT_FRI0, r), shift) } }"
+  unless source.contains sort && source.contains scan && source.contains allDups &&
+      source.contains ("function dig(slot, q) -> p { " ++
+        "p := add(M_DIG, shl(5, add(mul(slot, NUM_QUERIES), q))) }") &&
+      source.contains ("function tab(off, i) -> v { " ++
+        "v := shr(224, mload(add(add(M_DATA, off), shl(2, i)))) }") do
+    throw (IO.userError "split root: sorting, duplicate row checks or table access changed")
   let pathEntry := normalize (← IO.FS.readFile (templates / "path_entry.sol.tmpl"))
   let checks := normalize (← IO.FS.readFile (templates / "path_checks.yul"))
   let claims := normalize (← IO.FS.readFile (templates / "path_claims.yul"))
@@ -315,6 +352,13 @@ private meta def checkSplitRoot (dir templates : System.FilePath) : IO Unit := d
       source.contains ("sort_queries() all_dups() " ++ claims ++ " " ++ traversal) do
     throw (IO.userError "split root: stage routing or cache code differs from the templates")
   let inputRootBytes := 32 * SealPool.SplitRoot.roots false
+  unless claims.contains "let indices := shl(5, NUM_QUERIES)" &&
+      claims.contains s!"mcopy(add(scratch, {inputRootBytes}), M_IDX, indices)" &&
+      claims.contains "let roots := shl(5, NUM_FRI_ROUNDS)" &&
+      claims.contains "mcopy(add(scratch, roots), M_IDX, indices)" &&
+      checks.contains "calldatacopy(M_IDX, add(cd, roots), indices)" &&
+      checks.contains "if shr(LOG_MAX, mload(add(M_IDX, shl(5, q)))) { fail(1) }" do
+    throw (IO.userError "split root: claim copies or path index bounds changed")
   unless source.contains s!"calldatacopy(scratch, cd, {inputRootBytes})" &&
       source.contains s!"let roots := {inputRootBytes} let slots := NUM_INPUT_SLOTS" &&
       source.contains "let cd := proof.offset let len := proof.length mstore(M_CD, cd)" &&
@@ -401,8 +445,6 @@ run_cmd
     rootOps := (op, proc) :: rootOps
   checkContract env dir rootOps "RootVerifierTransact16P100" "RootTransact16P100Constants" true
     (some .root16)
-
-  checkSplitRoot dir (parent / "../../../crates/seal-agg/src/evm")
 
   checkSplitRoot dir (parent / "../../../crates/seal-agg/src/evm")
 

@@ -157,7 +157,14 @@ test("the hash-based relayer sponsors a USDC deposit from a zero-ETH wallet", as
   await expect(relayer).toBeEnabled();
   if (!(await relayer.isChecked())) await relayer.check();
   await panel.getByRole("textbox", { name: "Deposit amount" }).fill("100");
+  const quoted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/relay/deposits/quote") &&
+      response.status() === 200,
+  );
   await panel.getByRole("button", { name: "Review deposit" }).click();
+  const { maxFee, networkCost } = await (await quoted).json();
   const review = dock(page).getByRole("dialog", { name: "Review deposit" });
   await expect(review).toContainText("Intent service fee");
   await expect(review).toContainText("Private account · Aave");
@@ -182,6 +189,23 @@ test("the hash-based relayer sponsors a USDC deposit from a zero-ETH wallet", as
     "DepositRequest",
     "Permit",
   ]);
+  const signed = chain.typedData.find(
+    (data) => data.primaryType === "DepositRequest",
+  ).message;
+  expect(BigInt(signed.maxFee)).toBe(BigInt(maxFee));
+  expect(BigInt(networkCost.feeTokenAmount)).toBeGreaterThan(0n);
+  expect(BigInt(networkCost.feeTokenAmount)).toBeLessThanOrEqual(
+    BigInt(maxFee),
+  );
+  expect(decoded.args.fee).toBeLessThanOrEqual(BigInt(maxFee));
+  const paid = (blockTag: number) =>
+    usdc.balanceOf(decoded.args.executor, { blockTag });
+  expect(
+    (await paid(receipt.blockNumber)) - (await paid(receipt.blockNumber - 1)),
+  ).toBe(decoded.args.fee);
+  console.log(
+    `Sponsored USDC deposit in ${receipt.hash}, ${receipt.gasUsed} gas. Quoted ${networkCost.feeTokenAmount}, maximum ${maxFee}, paid ${decoded.args.fee} base units.`,
+  );
   expect(chain.sent).toEqual([]);
   expect(await rpc.getBalance(wallet.address)).toBe(0n);
   expect(await usdc.balanceOf(wallet.address)).toBe(parseUnits("900", 6));
