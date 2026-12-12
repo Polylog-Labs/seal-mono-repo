@@ -458,6 +458,7 @@ describe("Sepolia release", () => {
     slots: 16,
     operations: ["transfer", "withdraw"],
     tiers: [4, 8, 16],
+    defaultTier: 8,
     windows: [3600],
   };
   const info = { ...target, batch };
@@ -470,6 +471,22 @@ describe("Sepolia release", () => {
       return body instanceof Response ? body : Response.json(body);
     };
   }
+
+  test("accept the wallet's longer waits when a host omits the shortest window", async () => {
+    const longer = { ...batch, windows: [14400, 43200] };
+    const result = await checkRelay(
+      commit,
+      pool,
+      replies(health, { ...info, batch: longer }),
+    );
+    assert.deepEqual(result.info, {
+      url: "https://intent.sealpool.app/relay/info",
+      status: 200,
+      sameDeployment: true,
+      matched: true,
+      batch: longer,
+    });
+  });
 
   test("compare both public relayer responses to the same chain, pool and release", async () => {
     const valid = await checkRelay(commit, pool, replies(health, info));
@@ -492,6 +509,10 @@ describe("Sepolia release", () => {
       { chainId: 1 },
       { batch: null },
       { batch: { ...batch, windows: [] } },
+      { batch: { ...batch, windows: [1800] } },
+      { batch: { ...batch, windows: [14400, 3600] } },
+      { batch: { ...batch, defaultTier: 2 } },
+      { batch: { ...batch, operations: [...batch.operations, "convert"] } },
       { batch: { ...batch, tiers: [4, 16] } },
       { batch: { ...batch, operations: ["withdraw"] } },
     ]) {

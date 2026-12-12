@@ -4,6 +4,11 @@ import { resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import {
+  BATCH_TIERS,
+  RELAY_BATCH_OPERATIONS,
+  readRelayBatchInfo,
+} from "@seal-pool/sdk/stark";
 import { checkedStarkProver } from "../build/release-stark-prover.ts";
 import { starkProverVersion } from "../build/stark-prover-version.ts";
 
@@ -89,24 +94,16 @@ export async function checkRelay(
       relayer + "/relay/info",
       (body) => {
         const data = JSON.parse(body.toString());
-        const { slots, operations, tiers, windows } = data.batch;
+        const batch = readRelayBatchInfo(data.batch);
         const sameDeployment = target(data.chainId, data.pool);
+        // The wallet accepts a subset of tiers and operations. Staging must offer them all.
         const supported =
-          slots === 16 &&
-          Array.isArray(operations) &&
-          ["transfer", "withdraw"].every((op) => operations.includes(op)) &&
-          Array.isArray(tiers) &&
-          tiers.length === 3 &&
-          [4, 8, 16].every((tier, i) => tiers[i] === tier) &&
-          Array.isArray(windows) &&
-          windows.length > 0 &&
-          windows.every(
-            (n: unknown) =>
-              typeof n === "number" && Number.isSafeInteger(n) && n > 0,
-          );
+          batch?.slots === 16 &&
+          batch.tiers.length === BATCH_TIERS.length &&
+          RELAY_BATCH_OPERATIONS.every((op) => batch.operations.includes(op));
         return {
           sameDeployment,
-          batch: supported ? { slots, tiers, windows } : null,
+          batch: supported ? batch : null,
           matched: sameDeployment && supported,
         };
       },

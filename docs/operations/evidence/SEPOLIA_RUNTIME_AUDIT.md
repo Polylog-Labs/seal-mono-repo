@@ -53,13 +53,13 @@ withdrawal execution, skipped-slot recovery or the service build that signed it.
 
 ## Reproduce the comparison
 
-Use a clean checkout, the pinned Forge toolchain and a read-only `ETHEREUM_SEPOLIA_RPC`. Start an independent loopback Anvil on port 18545 for data-contract constructors. Write the report outside the checkout.
+Use a clean checkout with `just install`, the pinned Forge toolchain and a read-only `ETHEREUM_SEPOLIA_RPC`. Start an independent loopback Anvil on port 18545 for data-contract constructors. Write the report outside the checkout.
 
 ```sh
 just check-sepolia-release > ../sepolia-check.json
 ```
 
-The command builds the contracts, checks the current finalized block and rechecks its hash after reading the chain. It also compares the hosted inputs and relayer to the checkout. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
+The command builds the SDK and contracts, checks the current finalized block and rechecks its hash after reading the chain. It also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
 
 To repeat only the chain comparison at the recorded block after building, use an RPC with historical state.
 
