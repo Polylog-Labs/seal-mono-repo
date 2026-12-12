@@ -5,7 +5,9 @@
  *
  * Two accounts of 24 words, Alice and Bob, each with a funded Anvil key, run straight against the
  * pool and its adapters (no relayer):
- *  1. Alice deposits ETH and USDC, each into its idle and its Aave position (when Aave lists USDC).
+ * With `--rehearsal RUN`, restore the activated deployment on this suite's own development
+ * fork. First check a deposit and self-paid exit for each launch position.
+ *  1. Alice deposits ETH and USDC into their listed positions.
  *  2. Alice pays Bob ETH as a pending payment; Bob's memo scan recovers its opening, he imports the
  *     payment file, claims it and withdraws part of it to a separate recipient.
  *  3. The same with USDC from Alice's Aave position.
@@ -13,9 +15,9 @@
  *     note through the memo store alone.
  *  5. Alice pays Bob ETH from Aave, which Bob never claims: her reclaim is refused before seven
  *     days, then succeeds after time travel.
- *  6. Alice makes four USDC idle notes and withdraws more than two hold: the wallet consolidates
+ *  6. Alice makes four USDC notes and withdraws more than two hold. The wallet consolidates
  *     first.
- *  7. Alice converts USDC idle to Aave through ConvertAdapter.
+ *  7. Alice converts idle USDC (ETH on the launch profile) to Aave through ConvertAdapter.
  *  8. Recovery: a new wallet of Alice's words with no saved state and a new pool history rebuilds
  *     the same balances.
  *  9. Alice pays a payment link; Bob claims it from its file.
@@ -256,7 +258,110 @@ try {
   const shares = async (w: PositionWallet, id: string) =>
     (await w.balances()).find((b) => b.position.id === id)?.shares ?? 0n;
 
-  say("1. deposits: ETH and USDC, idle and Aave");
+  async function verifyLaunchExits() {
+    say("Check deposits and direct exits for every launch position");
+    const pool = new Contract(contracts.pool, SEAL_POOL_ABI, rpc);
+    const recipient = keys[0];
+    for (const { id, token, symbol, mode, decimals } of config.positions) {
+      const amount = parseUnits("1", decimals);
+      const native = token === ZeroAddress;
+      if (!native) await fundLocalToken(rpc, anvil.url, token, keys[2], amount);
+      const asset = new Contract(token, ERC20, rpc);
+      const balance = async (): Promise<bigint> =>
+        native ? rpc.getBalance(recipient) : asset.balanceOf(recipient);
+      const atStart: bigint = await pool.totalShares(id);
+      assert.equal(await shares(bob, id), 0n);
+      const expectedShares: bigint = await pool.previewDeposit(
+        token,
+        mode === "aave" ? 1 : 0,
+        amount,
+      );
+      assert.ok(expectedShares > 0n);
+      const deposit = await bob.deposit(bobSigner, id, amount, expectedShares);
+      assert.equal(deposit.shares, expectedShares);
+      assert.equal(await shares(bob, id), deposit.shares);
+      assert.equal(await pool.totalShares(id), atStart + deposit.shares);
+      const before = await balance();
+      const preview: bigint = await pool.previewRedeem(id, deposit.shares);
+      // Each position starts empty. Aave rounds down by at most one base unit
+      // here and can accrue interest while the wallet proves its withdrawal.
+      assert.ok(preview >= amount - 1n);
+      const withdrawn = await bob.withdraw(
+        bobSigner,
+        id,
+        deposit.shares,
+        recipient,
+        preview,
+      );
+      assert.equal(withdrawn.consolidations.length, 0);
+      assert.ok(withdrawn.transactionHash);
+      const tx = await rpc.getTransactionReceipt(withdrawn.transactionHash);
+      assert.ok(tx && tx.status === 1);
+      assert.equal(tx.from, keys[2]);
+      assert.equal(tx.to, contracts.pool);
+      const events = tx.logs
+        .filter((log) => log.address === contracts.pool)
+        .map((log) => pool.interface.parseLog(log));
+      const payouts = events.filter((event) => event?.name === "Payout");
+      const spends = events.filter((event) => event?.name === "Transact");
+      assert.equal(payouts.length, 1);
+      assert.equal(spends.length, 1);
+      const payout = payouts[0]!.args;
+      assert.equal(payout.positionId, BigInt(id));
+      assert.equal(payout.recipient, recipient);
+      const sent = await rpc.getTransaction(tx.hash);
+      assert.ok(sent);
+      const direct = pool.interface.parseTransaction(sent);
+      assert.ok(direct && direct.name === "transact");
+      assert.equal(direct.args.relayer, ZeroAddress);
+      assert.equal(direct.args.fee, 0n);
+      // For a zero relayer in the signed context, Payout records msg.sender.
+      assert.equal(payout.relayer, tx.from);
+      assert.equal(payout.fee, 0n);
+      assert.equal(payout.shares, deposit.shares);
+      const after = await balance();
+      assert.ok(payout.assets >= preview);
+      if (mode === "idle") assert.equal(payout.assets, amount);
+      assert.equal(after - before, payout.assets);
+      assert.equal(await shares(bob, id), 0n);
+      assert.equal(await pool.totalShares(id), atStart);
+      const nullifiers = [spends[0]!.args.nf0, spends[0]!.args.nf1];
+      assert.notEqual(nullifiers[0], nullifiers[1]);
+      for (const nf of nullifiers) {
+        assert.equal(
+          await pool.nullifierSpent(nf, { blockTag: tx.blockNumber - 1 }),
+          false,
+        );
+        assert.equal(
+          await pool.nullifierSpent(nf, { blockTag: tx.blockNumber }),
+          true,
+        );
+      }
+      console.log(
+        "POSITION_EXIT " +
+          JSON.stringify({
+            position: id,
+            symbol,
+            mode,
+            deposit: deposit.transactionHash,
+            withdrawal: tx.hash,
+            block: tx.blockNumber,
+            blockHash: tx.blockHash,
+            depositAssets: amount.toString(),
+            shares: deposit.shares.toString(),
+            preview: preview.toString(),
+            payout: payout.assets.toString(),
+            balances: [before.toString(), after.toString()],
+            gasUsed: tx.gasUsed.toString(),
+            nullifiers,
+          }),
+      );
+    }
+  }
+
+  if (rehearsal) await verifyLaunchExits();
+
+  say("1. deposits: ETH and USDC in listed positions");
   await fundLocalToken(rpc, anvil.url, USDC, keys[1], parseUnits("100000", 6));
   const depositPositions = rehearsal
     ? [ETH, ETH_AAVE, USDC_AAVE]

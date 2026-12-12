@@ -3,8 +3,8 @@
  * Anvil fork of Ethereum mainnet, with real proofs from the pinned Node prover
  * (`releases/prover/seal-wasm/pkg`).
  *
- * It starts the stack as `just dev-fork` does (`startForkEnvironment`, which deploys
- * the pool with `deployLocalSealPool` and starts the relayer against it), then checks:
+ * By default it deploys a fresh pool as `just dev-fork` does. With `--rehearsal RUN`
+ * it restores the finalized catalog on a separate chain 31337 and runs the release relayer.
  *  1. `/local-config.json` (the configuration the web app is served) and `GET /relay/info` name
  *     the same chain, pool, positions, executor and submission key.
  *  2. Alice's deposits, and a root committed over them (measured on its own here; a wallet's
@@ -44,7 +44,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -1243,4 +1243,7 @@ try {
 } finally {
   await env.stop();
 }
+// Only remove our successful test's private scratch directory. Failed runs
+// retain the logs for diagnosis and the supplied catalog stays untouched.
+if (rehearsal) await rm(directory, { recursive: true, force: true });
 process.exit(0);

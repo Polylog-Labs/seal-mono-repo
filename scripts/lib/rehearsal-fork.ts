@@ -18,8 +18,7 @@ type Replica = Pick<
   "send" | "getCode" | "getBlock" | "call" | "provider"
 >;
 
-/** Select the verification block before the hosted wallet exercises the pool.
- * Take the snapshot while the catalog is still at its original verification block. */
+/** Snapshot the fork at its original verification block, before the hosted run. */
 export async function rehearsalFork(run: string, provider: Provider = connect) {
   const file = await readFile(join(run, "mainnet-config.json"), "utf8");
   const wallet = JSON.parse(file);
