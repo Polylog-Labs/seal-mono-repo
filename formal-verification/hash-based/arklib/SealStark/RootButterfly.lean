@@ -36,8 +36,9 @@ theorem horner_groups (α : Ext5) (xs : List Ext5) (r : Ext5) :
   match xs with
   | [] | [_] | [_, _] | [_, _, _] => rfl
   | v₃ :: v₂ :: v₁ :: v₀ :: rest =>
-    rw [hornerGroups, horner_block, horner_groups α rest]
-    rfl
+    rw [hornerGroups, horner_block]
+    simp only [List.foldl_cons]
+    exact horner_groups α rest _
 termination_by structural xs
 
 /-- Ten consecutive words, two per column of the challenge multiplication matrix. -/
