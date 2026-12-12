@@ -246,6 +246,43 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await expect(more).toHaveAttribute("aria-expanded", "false");
 });
 
+test("pool amounts share a starting edge and form a centered desktop column", async ({
+  page,
+}) => {
+  await serveRates(page);
+  await installPool(page, mock);
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Pool", exact: true })
+    .click();
+  const table = page.locator(".account-pool-table");
+  await expect(table).toContainText("$");
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { starts, center, midpoint } = await table.evaluate((table) => {
+      const bounds = table.getBoundingClientRect();
+      const amounts = [...table.querySelectorAll(":scope > div > strong")].map(
+        (amount) => {
+          const text = document.createRange();
+          text.selectNodeContents(amount);
+          return text.getBoundingClientRect();
+        },
+      );
+      const starts = amounts.map((amount) => amount.left);
+      const end = Math.max(...amounts.map((amount) => amount.right));
+      return {
+        starts,
+        center: (Math.min(...starts) + end) / 2,
+        midpoint: bounds.left + bounds.width / 2,
+      };
+    });
+    expect(starts.length).toBeGreaterThan(1);
+    expect(Math.max(...starts) - Math.min(...starts)).toBeLessThan(1);
+    if (width === 1440) expect(Math.abs(center - midpoint)).toBeLessThan(1);
+  }
+});
+
 for (const theme of ["light", "blue"]) {
   test(`sandbox help opens from Settings and returns focus in ${theme} theme`, async ({
     page,

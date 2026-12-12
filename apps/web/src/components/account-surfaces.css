@@ -277,10 +277,16 @@ a.activity-explorer-link:focus-visible {
   border-radius: 50%;
   background: currentColor;
 }
+.account-pool-table {
+  display: grid;
+  /* Mirror the icon track so the shared amount column stays centered. */
+  grid-template-columns: 42px 1fr fit-content(45%) 1fr 42px;
+  column-gap: 18px;
+}
 .account-pool-table > div {
   display: grid;
-  grid-template-columns: 42px 1fr 1fr auto;
-  gap: 18px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
   border-top: 1px solid var(--border);
   padding: 24px 0;
@@ -295,11 +301,14 @@ a.activity-explorer-link:focus-visible {
   color: var(--muted);
 }
 .account-pool-table a {
+  grid-column: 4 / -1;
+  justify-self: end;
   color: var(--blue);
   font-size: 13px;
 }
 .account-pool-table > div > strong {
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   .account-activity-panel {
@@ -374,13 +383,17 @@ a.activity-explorer-link:focus-visible {
     grid-area: status;
     font-size: 10px;
   }
+  .account-pool-table {
+    grid-template-columns: 38px 1fr fit-content(50%);
+    column-gap: 12px;
+  }
   .account-pool-table > div {
-    grid-template-columns: 38px 1fr auto;
-    gap: 12px;
+    row-gap: 12px;
     font-size: 13px;
   }
   .account-pool-table a {
     grid-column: 2/4;
+    justify-self: start;
     margin-top: -2px;
   }
   .account-pool-table .token-badge {
