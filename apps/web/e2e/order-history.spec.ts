@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures/test";
 import deployment from "../test-support/fork-deployment";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
-import { unlockAccount } from "./fixtures/account-setup";
+import { shot, unlockAccount } from "./fixtures/account-setup";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
 
 for (const width of [1440, 390]) {
@@ -31,5 +31,43 @@ for (const width of [1440, 390]) {
     await orders.getByRole("tab", { name: /^Open orders/ }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Limit");
+
+    if (width === 390) {
+      await page.evaluate(() => document.fonts.ready);
+      for (const phone of [320, 390, 440]) {
+        await page.setViewportSize({ width: phone, height: 844 });
+        const header = orders.locator(".orders-tabs");
+        const tabs = header.getByRole("tablist");
+        const tools = header.locator(".orders-tools");
+        const refresh = tools.getByRole("button", { name: "Refresh" });
+        await expect(refresh).toBeVisible();
+        const box = (await orders.boundingBox())!;
+        const bar = (await tabs.boundingBox())!;
+        expect(bar.x - box.x).toBeGreaterThanOrEqual(12);
+        expect(box.x + box.width - bar.x - bar.width).toBeGreaterThanOrEqual(
+          12,
+        );
+        expect(bar.y - box.y).toBeGreaterThanOrEqual(12);
+        expect((await tools.boundingBox())!.y).toBeGreaterThanOrEqual(
+          bar.y + bar.height,
+        );
+        for (const control of [
+          ...(await tabs.getByRole("tab").all()),
+          refresh,
+        ]) {
+          expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(
+            44,
+          );
+          const lines = await control.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.lastChild!);
+            return range.getClientRects().length;
+          });
+          expect(lines).toBe(1);
+        }
+        await orders.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await shot(page, "overview-orders");
+      }
+    }
   });
 }

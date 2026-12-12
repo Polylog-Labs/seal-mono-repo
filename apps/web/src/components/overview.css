@@ -175,9 +175,6 @@
   .app-shell .orders-empty > span {
     display: none;
   }
-  .app-shell .orders-tabs button {
-    font-size: 15px;
-  }
   .app-shell .account-activity-panel .panel-heading h2 {
     font-size: 20px;
   }

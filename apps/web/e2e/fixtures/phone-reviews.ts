@@ -326,7 +326,11 @@ export async function fundedAccount(page: Page, openOrder = false) {
         : undefined,
     },
   );
-  await fundedSealPool(page, deployment, BigInt(commitment));
+  // The orders layout test places a second limit order without a connected wallet.
+  // Its funds must already have a committed root to reach the proof panel.
+  await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
+    committed: openOrder,
+  });
   await chain(page);
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);

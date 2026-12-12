@@ -376,6 +376,7 @@
 
 /* ---------- orders table ---------- */
 .orders-panel {
+  container: orders / inline-size;
   width: 100%;
   max-width: 1100px;
   margin: 24px auto 0;
@@ -430,6 +431,67 @@
   gap: 10px;
   color: var(--muted);
   font-size: 12px;
+}
+.orders-tools:empty {
+  display: none;
+}
+.orders-tools .orders-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.orders-tools .orders-action svg {
+  flex: none;
+}
+/* The same card can also sit beside an open dock. Size it by its own available space. */
+@container orders (max-width: 580px) {
+  .orders-tabs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 12px;
+  }
+  .orders-tabs:has(.orders-tools > *) {
+    padding-bottom: 4px;
+  }
+  .orders-tabs [role="tablist"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 15px;
+    padding: 3px;
+    background: var(--input);
+  }
+  .orders-tabs [role="tab"] {
+    min-height: 44px;
+    padding: 6px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.25;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .orders-tabs [role="tab"][aria-selected="true"] {
+    background: var(--surface);
+    box-shadow:
+      0 1px 4px rgb(0 0 0 / 12%),
+      inset 0 0 0 1px var(--border);
+  }
+  .orders-tabs [role="tab"][aria-selected="true"]::after {
+    display: none;
+  }
+  .orders-tools {
+    justify-content: space-between;
+    padding-inline: 6px;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .orders-tools .orders-action {
+    margin-inline-start: auto;
+    min-height: 44px;
+    font-size: 14px;
+  }
 }
 .orders-table {
   overflow-x: auto;

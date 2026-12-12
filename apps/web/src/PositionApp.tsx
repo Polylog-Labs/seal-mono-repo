@@ -9184,12 +9184,12 @@ export function PositionApp({
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
-      depositLabel={
+      depositAction={
         access.session || access.state === "opening-local"
-          ? t("Deposit")
+          ? "deposit"
           : access.accounts.length > 0
-            ? t("Unlock")
-            : t("Create account")
+            ? "unlock"
+            : "create"
       }
       onDeposit={
         busy
@@ -9996,7 +9996,7 @@ export function PositionApp({
             <RpcSettings config={config} locked={busy} />
             {accountSettings}
             <ClearAccountData
-              hasAccounts={access.accounts.length > 0 || !!access.session}
+              accounts={access.accounts}
               saveBackup={
                 access.session?.vault.access
                   ? () => downloadAccountFile(access.session!)

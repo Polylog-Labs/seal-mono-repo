@@ -8,6 +8,7 @@ import {
   KNOWN_DATABASES,
   removeAccountFromDevice,
 } from "./account-clear";
+import { RemovalVerification } from "./account-removal";
 import type { Config } from "./types";
 
 function storage() {
@@ -190,9 +191,28 @@ async function populate() {
 }
 const seal = (key: string) => /^seal[:.-]/.test(key);
 
+// These storage fixtures contain placeholder values, not decryptable account records.
+function verified(ids: string[]) {
+  const verification = new RemovalVerification(ids);
+  vi.spyOn(verification, "consume").mockResolvedValue(undefined);
+  return verification;
+}
+
+it("a clear without verification leaves all accounts and settings intact", async () => {
+  await populate();
+  const before = keys(localStorage);
+  await expect(
+    clearAccountData(new RemovalVerification([A, B])),
+  ).rejects.toThrow();
+  expect(keys(localStorage)).toEqual(before);
+  expect(await indexedDB.databases()).toHaveLength(databases.length);
+});
+
 it("clearing the device leaves no SEAL key or database but its settings", async () => {
   await populate();
-  await clearAccountData();
+  const verification = verified([A, B]);
+  await clearAccountData(verification);
+  expect(verification.consume).toHaveBeenCalledWith("all");
   expect(keys(localStorage).filter(seal).sort()).toEqual(
     [...preferences].sort(),
   );
@@ -215,7 +235,7 @@ it("clearing without indexedDB.databases() still deletes every known database", 
       open: factory.open.bind(factory),
     }),
   );
-  await clearAccountData();
+  await clearAccountData(verified([A, B]));
   const left = (await list()).map((db) => db.name);
   // Only the name no release writes yet is beyond the maintained list.
   expect(left).toEqual(["seal-account-unlock-v3"]);
@@ -251,7 +271,9 @@ it("removing one account deletes every key and record named for it, and no other
   );
   for (const id of [A, B])
     await put("seal-account-device-unlocks-v1", `${storageKey(id)}:permit`, {});
-  await removeAccountFromDevice(A);
+  const verification = verified([A]);
+  await removeAccountFromDevice(A, verification);
+  expect(verification.consume).toHaveBeenCalledWith(A);
   const left = keys(localStorage);
   for (const key of accountKeys(A)) expect(left).not.toContain(key);
   for (const key of accountKeys(B)) expect(left).toContain(key);
