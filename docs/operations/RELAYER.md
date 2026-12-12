@@ -119,6 +119,8 @@ What the relayer guarantees, and where it does not:
 
 ### Submission failures and account recovery
 
+Direct execution needs at least 24 seconds left on the signed deadline, measured against both the local clock and the verified block timestamp. A new submission that misses either cutoff returns HTTP 422 with `invalid_intent` and no acceptance receipt. An already queued unsigned submission that misses the cutoff on reevaluation keeps its journal entry with terminal reason `expired` and releases the reserved inputs. A late receipt for an earlier broadcast can still confirm it.
+
 HTTP 202 acknowledges a durable intent, not a confirmed transaction. Broadcast or deferred-database failures after local journal persistence return the saved state; exact retries reuse the original ciphertext, signed bytes and nonce. Simulation mode finishes as terminal `simulation_complete` rather than reserving notes indefinitely. Status includes `executionState` and an optional `reason` for deferred policy decisions and retry failures. Saved intents that fail simulation during a retry become terminal rejections; temporary RPC or deployment failures remain queued with a safe error code.
 
 Submission errors return JSON `error` codes: `invalid_intent`, `simulation_failed` (with an allowlisted contract-error `reason`), `submission_conflict`, `rpc_unavailable`, `deployment_unavailable`, `recovery_storage_unavailable`, `service_at_capacity`, `admission_unavailable`, or `inputs_reserved` (HTTP 409: another pending action already reserves these notes). HTTP 504 returns `execution_response_timeout`; work may still finish, so reconcile the saved request. Provider text, credentials, transaction data and private openings are never returned.

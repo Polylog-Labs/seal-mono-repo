@@ -1214,7 +1214,16 @@ impl Engine {
         ensure!(now() / 86400 == day, "Budget day changed; retry required");
         let state = decision["state"].as_str().unwrap_or("invalid");
         if state == "rejected" {
-            return self.finish(id, entry, "simulation_complete").await;
+            return match decision["reason"].as_str() {
+                // Match the wall-clock cutoff in submit. A new request that
+                // already misses the chain cutoff cannot earn a signed receipt.
+                Some("expired") if !self.journal.data.records.contains_key(id) => {
+                    Err(AdmissionError::Invalid.into())
+                }
+                Some("expired") => self.finish(id, entry, "expired").await,
+                Some("simulation_complete") => self.finish(id, entry, "simulation_complete").await,
+                _ => anyhow::bail!("Invalid direct rejection"),
+            };
         }
         if state == "invalid" {
             log(
