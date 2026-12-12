@@ -355,7 +355,10 @@ test("asset picker opens at its final position from the first frame", async ({
         // Keep that first rectangle and always compare it with a later frame.
         do {
           await new Promise(requestAnimationFrame);
-          const menu = document.querySelector(".searchable-token-menu");
+          // The phone dialog is fixed to the bottom while its contents slide in.
+          const menu = document.querySelector(
+            ".mobile-token-sheet[open], .searchable-token-menu",
+          );
           if (!menu) {
             if (samples.length) throw new Error("Asset picker disappeared");
             continue;
@@ -370,13 +373,20 @@ test("asset picker opens at its final position from the first frame", async ({
         expect(frame).toEqual(frames.at(-1));
         expect(frame.width).toBeGreaterThan(0);
         expect(frame.height).toBeGreaterThan(0);
-        expect(frame.x).toBeGreaterThanOrEqual(12);
         expect(frame.y).toBeGreaterThanOrEqual(12);
-        expect(frame.x + frame.width).toBeLessThanOrEqual(width - 12);
-        expect(frame.y + frame.height).toBeLessThanOrEqual(height - 8);
+        if (width === 390) {
+          expect(frame.x).toBe(0);
+          expect(frame.width).toBe(width);
+          expect(frame.y + frame.height).toBeCloseTo(height, 0);
+        } else {
+          expect(frame.x).toBeGreaterThanOrEqual(12);
+          expect(frame.x + frame.width).toBeLessThanOrEqual(width - 12);
+          expect(frame.y + frame.height).toBeLessThanOrEqual(height - 8);
+        }
       }
       const search = page.getByRole("textbox", { name: "Search assets" });
-      await expect(search).toBeFocused();
+      if (width === 390) await expect(search).not.toBeFocused();
+      else await expect(search).toBeFocused();
       await search.fill("wrapped bitcoin");
       await expect(page.getByRole("option")).toHaveCount(1);
       await search.press("Escape");
