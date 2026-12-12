@@ -68,6 +68,8 @@ export function accountKeys(seed: Uint8Array) {
 
 /** `XWingSeed(secret, use)`: a 32-byte parent is never itself a seed. */
 export function xwingSeed(secret: Uint8Array, use: "viewing"): Uint8Array {
+  if (!(secret instanceof Uint8Array) || secret.length !== 32)
+    throw new Error("An X-Wing secret is 32 bytes");
   return hkdf(sha256, secret, utf8ToBytes("seal.xwing"), utf8ToBytes(`seal.xwing|${use}`), 32);
 }
 
@@ -93,7 +95,15 @@ export function sealEnvelope(
   encapsulationSeed: Uint8Array,
   nonce: Uint8Array,
 ): Uint8Array {
-  if (receiver.length !== PUBLIC_KEY_BYTES) throw new Error("receiver key size");
+  if (!(receiver instanceof Uint8Array) || receiver.length !== PUBLIC_KEY_BYTES)
+    throw new Error("receiver key size");
+  // X25519 decodes more than one encoding of a coordinate. The SEAL
+  // address format requires the little-endian value to be below 2^255 - 19.
+  const u = receiver.subarray(PUBLIC_KEY_BYTES - 32);
+  if (u[31] > 0x7f || (u[31] === 0x7f && u[0] >= 0xed && u.subarray(1, 31).every((b) => b === 0xff)))
+    throw new Error("non-canonical receiver key");
+  if (!(encapsulationSeed instanceof Uint8Array) || encapsulationSeed.length !== 64)
+    throw new Error("encapsulation seed size");
   if (plaintext.length !== PLAINTEXT_BYTES) throw new Error("plaintext size");
   if (nonce.length !== NONCE_BYTES) throw new Error("nonce size");
   const { cipherText, sharedSecret } = xwing.encapsulate(receiver, encapsulationSeed);

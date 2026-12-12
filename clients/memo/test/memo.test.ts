@@ -62,6 +62,32 @@ test("X-Wing: the draft's vectors", () => {
   }
 });
 
+test("the memo writer enforces the published receiver key checks", () => {
+  const vectors = JSON.parse(
+    readFileSync(new URL("../../../docs/public/spec/seal-xwing-vectors.json", here), "utf8"),
+  );
+  const rejected = vectors.xwing.rejectedKeys;
+  assert.ok(rejected.length > 20);
+  for (const { name, ek } of rejected) {
+    assert.throws(
+      () => sealEnvelope(hex(ek), new Uint8Array(PLAINTEXT_BYTES), new Uint8Array(64), new Uint8Array(12)),
+      name,
+    );
+  }
+});
+
+test("the viewing parent and encapsulation seed have fixed, different sizes", () => {
+  for (const length of [0, 31, 33, 64]) {
+    assert.throws(() => viewingKeyPair(new Uint8Array(length)), /32 bytes/);
+  }
+  const recipient = hex(V.xwing.vectors[0].pk);
+  for (const length of [0, 32, 63, 65]) {
+    assert.throws(() =>
+      sealEnvelope(recipient, new Uint8Array(PLAINTEXT_BYTES), new Uint8Array(length), new Uint8Array(12)),
+    );
+  }
+});
+
 test("the words give the account's viewing key", () => {
   const seed = rootSeed(V.keys.phrase);
   assert.equal(bytesToHex(seed), V.keys.rootSeed);
@@ -91,7 +117,9 @@ test("hybrid envelopes: sealed byte for byte, opened by their receiver", () => {
       assert.equal(bytesToHex(built), v.plaintext, v.role);
       if (role === 3) assert.deepEqual(readNote(plaintext), note);
     }
-    const envelope = sealEnvelope(ek, plaintext, hex(v.eseed), hex(v.nonce));
+    const seed = Buffer.from(v.eseed, "hex");
+    const envelope = sealEnvelope(ek, plaintext, seed, hex(v.nonce));
+    assert.equal(bytesToHex(seed), v.eseed, "the caller retains its seed");
     assert.equal(bytesToHex(envelope), v.envelope, v.role);
     const { publicKey, secretKey } = viewingKeyPair(hex(v.viewingSecret));
     assert.equal(bytesToHex(publicKey), v.ek);

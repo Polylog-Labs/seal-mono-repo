@@ -1589,10 +1589,15 @@ Each proof binds the envelope hash and a distinct 32-byte recovery hint in its c
 The receiver obtains the 1,502-byte sealed envelope off chain. The pool emits the
 hash and the symmetric hint in each settled action's event. A sender with the
 recovery words can read the action hint from that event.
-The encryption is seal-pool-mono's, unchanged: **X-Wing (seal-pool-mono)**, a hybrid KEM
-whose confidentiality holds unless both of its components break, followed by HKDF-SHA-256 and
-ChaCha20-Poly1305 (seal-pool-mono `docs/protocol/CRYPTOGRAPHY.md`, `SPEC.md` §4.5, §16). It runs
-only in the client (`clients/memo`). The proofs and the contracts stay hash-only.
+The [SDK](../../seal-pool/packages/sdk/src/stark/memo.ts) and the
+[reference client](../../clients/memo/src/memo.ts) use X-Wing (ML-KEM-768 and X25519),
+HKDF-SHA-256 and ChaCha20-Poly1305. Both writers require a 32-byte viewing secret for
+key derivation and 64 fresh random bytes per encapsulation. They check the recipient
+key even when the caller supplies the raw bytes. The ML-KEM coefficients must be below
+3,329. The X25519 coordinate must be below 2²⁵⁵ − 19 in little-endian encoding and must
+pass the low-order check. The [published vectors](../public/spec/seal-xwing-vectors.json)
+include rejected keys and byte-exact envelopes. The proofs and contracts bind the memo
+hash. They do not validate the encryption or guarantee recipient anonymity.
 
 **Delivery.**
 * The sender builds the memo, proves with `memoHash = keccak256(memo)`, and hands the memo with
@@ -1614,7 +1619,7 @@ The **envelope** has the following fields:
 * It is encrypted to the receiver's 1,216-byte viewing key. The key and the key commitment
   come from `HKDF-SHA256(ss, salt = ct ‖ EK, "seal.xwing.payload-key" | "…-commitment")`, and
   the whole 1,165-byte header is the AEAD's additional data.
-* The plaintext has one of two roles:
+* The first encrypted byte selects one of three roles.
   * **Role 3**, seal-pool-mono's "direct" layout:
     `0x03 ‖ scope ‖ position ‖ value ‖ precommitment ‖ salt ‖ random padding` (160 bytes).
   * **Role 5**, a pending payment (§1.7) to the receiver's own key:

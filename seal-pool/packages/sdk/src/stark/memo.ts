@@ -22,11 +22,17 @@ import {
   utf8ToBytes,
 } from "@noble/hashes/utils.js";
 import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
-import { XWING_PUBLIC_KEY_BYTES } from "../paymentAddressFormat.js";
+import {
+  XWING_CIPHERTEXT_BYTES,
+  XWING_PUBLIC_KEY_BYTES,
+  XWING_SUITE,
+  encapsulateXWing,
+  expandXWingSecret,
+} from "../xwing.js";
 
 /** The suite byte of X-Wing: the envelope's format byte. */
-export const SUITE = 0x02;
-export const CIPHERTEXT_BYTES = 1120;
+export const SUITE = XWING_SUITE;
+export const CIPHERTEXT_BYTES = XWING_CIPHERTEXT_BYTES;
 export const PUBLIC_KEY_BYTES = XWING_PUBLIC_KEY_BYTES;
 export const NONCE_BYTES = 12;
 export const PLAINTEXT_BYTES = 321;
@@ -113,13 +119,7 @@ export function accountKeys(seed: Uint8Array) {
 
 /** `XWingSeed(secret, use)`: a 32-byte parent is never itself a seed. */
 export function xwingSeed(secret: Uint8Array, use: "viewing"): Uint8Array {
-  return hkdf(
-    sha256,
-    secret,
-    utf8ToBytes("seal.xwing"),
-    utf8ToBytes(`seal.xwing|${use}`),
-    32,
-  );
+  return expandXWingSecret(secret, use);
 }
 
 /** The X-Wing key pair of a viewing secret: the public key goes in the owner's address. */
@@ -179,13 +179,20 @@ export function sealEnvelope(
   encapsulationSeed: Uint8Array,
   nonce: Uint8Array,
 ): Uint8Array {
-  if (receiver.length !== PUBLIC_KEY_BYTES)
-    throw new Error("receiver key size");
   if (plaintext.length !== PLAINTEXT_BYTES) throw new Error("plaintext size");
   if (nonce.length !== NONCE_BYTES) throw new Error("nonce size");
-  const { cipherText, sharedSecret } = xwing.encapsulate(
+  // The shared writer enforces the address parser's key encoding. It wipes
+  // its randomness, so give it a copy even when the caller supplied a Buffer.
+  const { ciphertext: cipherText, shared: sharedSecret } = encapsulateXWing(
     receiver,
-    encapsulationSeed,
+    (length) => {
+      if (
+        !(encapsulationSeed instanceof Uint8Array) ||
+        encapsulationSeed.length !== length
+      )
+        throw new Error("encapsulation seed size");
+      return new Uint8Array(encapsulationSeed);
+    },
   );
   const { key, commitment } = envelopeKeys(sharedSecret, cipherText, receiver);
   const header = concatBytes(
