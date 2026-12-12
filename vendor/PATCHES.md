@@ -108,9 +108,16 @@ repository. Full diffs: `vendor/p3-fri-0.9.0-rc.2.diff` and
 `vendor/p3-merkle-tree-0.9.0-rc.2.diff`, written by
 `diff -ruN -x 'LICENSE*' upstream/<crate> vendor/<crate>` from a directory holding `vendor/`
 and, in `upstream/`, the crates.io sources as above. Neither changes a commitment, an
-opening, a proof byte or the verifier. Every option is off unless a caller sets it, and only
-the batch aggregators (`crates/seal-agg`) set any; with them off, the code paths compute what
-upstream's do.
+opening, a proof byte or the verifier. The batch aggregators (`crates/seal-agg`) and compact
+browser proofs opt in. With every option off, the code paths compute what upstream's do.
+
+* **Compact browser proofs.** The hiding PCS and hiding MMCS forward `with_lazy_lde` and
+  `with_pruned_layers` to their inner implementations. For iOS, `ProofMemory::Compact`
+  recomputes extensions of at least 8 MiB in blocks and rebuilds the bottom three digest
+  layers from the salted leaves. It keeps the same masks and salts throughout a proof and
+  leaves lazy quotient chunks off. `crates/seal-wasm/tests/compact.rs` checks byte equality
+  with the standard path for a transfer, a consolidation and a batch slot using fixed
+  test randomness and no grinding.
 
 * **Why:** R (docs/hash-based/SPEC.md §A.9) keeps 14.04 GB of low-degree extensions and 4.29 GB
   of Keccak digests from commit to opening. That does not fit an 8 GB machine, and the

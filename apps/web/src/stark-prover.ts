@@ -3,13 +3,14 @@
  *
  * - `proveTransact` and `proveConsolidate` prove in a module Web Worker
  *   (`/prover/<version>/stark-prover.js`, from workers/stark-prover.ts), one worker per proof: cancelling terminates it, and the WASM
- *   memory of a proof (about 0.86 GB for a transfer, 1.71 GB for a consolidation) goes with it.
+ *   memory of a proof can be reclaimed with it.
  * - A cross-origin isolated page tries WASM threads first. Without isolation or when the
  *   threaded worker cannot run, the proof runs in a single-threaded worker, and says why
  *   (`SingleThreadReason`); a threaded failure is remembered until the page reloads.
  * - The threaded build's memory is shared, and a browser reserves a shared memory's whole maximum
- *   up front. On iOS, each proof requests only the maximum for its kind (1 GiB for transfers,
- *   swaps and batch slots, 2 GiB for consolidations). Elsewhere a warm worker asks for 2 GiB to
+ *   up front. On iOS, compact proofs recompute large tables in blocks, including on one thread.
+ *   They request 512 MiB for transfers, swaps and batch slots, 1 GiB for consolidations.
+ *   Elsewhere a warm worker asks for 2 GiB to
  *   fit either kind and can fall back to 1 GiB where the browser refuses 2 GiB. A size
  *   the browser refuses is remembered on this device (`seal:prover-shared-memory`). A
  *   threaded proof that runs out of memory is retried once on one thread; a proof that doesn't
@@ -140,12 +141,17 @@ const OUT_OF_MEMORY = en(
 
 /**
  * The shared memory a threaded proof asks for, in 64 KiB pages: its peak heap with room to spare
- * (1 GiB for a transact, 2 GiB for a consolidation).
+ * for the selected proving mode.
  */
 export const SHARED_MEMORY_PAGES: Record<StarkProofKind, number> = {
   transact: 16_384,
   batch: 16_384,
   consolidate: 32_768,
+};
+const COMPACT_MEMORY_PAGES: Record<StarkProofKind, number> = {
+  transact: 8_192,
+  batch: 8_192,
+  consolidate: 16_384,
 };
 const SHARED_MEMORY_SIZES = [32_768, 16_384];
 const SHARED_MEMORY_KEY = "seal:prover-shared-memory";
@@ -188,10 +194,13 @@ function mobileWebKit() {
 }
 
 /** The maximum to reserve for this proof, excluding sizes the browser has refused. */
-export function sharedMemoryPages(kind?: StarkProofKind): number | undefined {
-  const need = SHARED_MEMORY_PAGES[kind ?? "transact"];
+export function sharedMemoryPages(
+  kind: StarkProofKind = "transact",
+): number | undefined {
+  const compact = mobileWebKit();
+  const need = compact ? COMPACT_MEMORY_PAGES[kind] : SHARED_MEMORY_PAGES[kind];
   const limit = refusedPages();
-  const sizes = mobileWebKit() ? [need] : SHARED_MEMORY_SIZES;
+  const sizes = compact ? [need] : SHARED_MEMORY_SIZES;
   return sizes.find(
     (pages) => pages >= need && (limit === undefined || pages < limit),
   );
@@ -297,7 +306,7 @@ function recordProvingMs(kind: StarkProofKind, threads: number, ms: number) {
 type WorkerResult<R> = Omit<StarkProof<R>, "singleThreadReason">;
 type WorkerRuntime = { threads: number; build: Build };
 
-/** Whether a worker of `threads` with a shared maximum of `maxPages` can prove `kind`. */
+/** Whether a warm worker (standard memory only) can prove `kind`. */
 function fits(
   worker: { threads: number; maxPages?: number },
   threads: number,
@@ -468,7 +477,12 @@ class ProverWorker {
         kind === "batch" ? 210_000 : kind === "consolidate" ? 120_000 : 60_000;
       this.timeout(this.threads > 1 ? provingTimeout : provingTimeout * 2);
       try {
-        this.worker.postMessage({ type: "prove", kind, witness });
+        this.worker.postMessage({
+          type: "prove",
+          kind,
+          witness,
+          compact: mobileWebKit(),
+        });
       } catch (error) {
         this.close(error);
       }
