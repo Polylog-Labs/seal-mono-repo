@@ -30,7 +30,7 @@ After the browser restarts, it may ask again before the app can write to the fol
 | Copy            | Where                                                                      | What it contains                                                                                         |
 | --------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Recovery file   | Wherever you keep it, offline                                              | Your 24 recovery words. Anyone with them controls the account.                                           |
-| Relayer backup  | The deployment's and your relayers, except those that carried your actions | Your account file, encrypted again and padded to 1 MiB. Up to three recent copies from this device per successful destination. |
+| Relayer backup  | Available backup relayers                                                  | Your account file, encrypted again and padded to 1 MiB. This device aims to keep its three latest copies on each relayer. |
 | Folder copy     | The folder you chose on this computer                                      | Your account file, encrypted with a key from your words.                                                 |
 | Downloaded file | Wherever you keep it                                                       | Your account file, encrypted with a key from your words.                                                 |
 | This browser    | Browser storage for this site                                              | Your account, encrypted, locked by your device password. **Clear account data** removes it.              |
@@ -39,16 +39,16 @@ The account file holds your private balance records, contacts, transfers, histor
 
 ## What a relayer learns
 
-Every copy goes to a fresh slot whose ID only your words can produce, so two copies of your account look unrelated. Every copy is exactly 1 MiB, whatever your account holds. Each write is signed by a one-time key that only your words derive (hash-based, so it holds against a quantum computer too), so nobody can fill one of your slots first or change a copy. A relayer keeps no list of slots, no times and no order: nobody can ask it what changed recently. Older copies from this device are erased, and the erased slot keeps only a token that proves to you that it was erased.
+Each copy occupies a fresh slot and has the same padded size of 1 MiB. Your recovery words derive the slot ID and its one-time signing key. The backup protocol has no public account directory and does not include a timestamp in a copy. Each device counts successful uploads separately for each relayer. A missed upload on one relayer leaves its earlier copies in place, even when another accepts a new copy.
 
-What remains visible to a relayer that receives an upload: the network address it comes from and when it arrives. Uploads therefore follow a fixed random schedule, every 6 to 24 hours whether or not anything changed, so their timing says nothing about what you do. Two exceptions trade a little of that for safety:
+A relayer can observe the network address and timing of an upload. While the app is open it schedules backups at random intervals of 6 to 24 hours, even when nothing changes. Two events can prompt an earlier upload.
 
 - **Back up now** uploads at once, when you choose to.
 - **A payment to you, first found** uploads within three minutes, after a random wait. Until then this device holds the only copy of what's needed to spend that payment. A relayer that watches the chain could match that upload with a payment it saw arrive.
 
-Backups never go through a relayer that carried your recent actions (the deployment's own relayer, and any relayer this browser sent an action to) when another relayer keeps backups. A relayer that sees your actions doesn't also see your backup traffic. With a single relayer, it gets both. Relayers on one host can share a connection, so separate hosts give the strongest separation. Run SEAL over Tor ([mirrors](../operations/MIRRORS.md)) to hide your network address as well.
+The wallet prefers backup relayers that have not handled your actions. When all configured relayers have served your actions, it uses the alternatives to the deployment’s relayer if available. With a single relayer, that operator sees both types of traffic. Different URLs can share one operator. See [mirrors](../operations/MIRRORS.md) for connection options.
 
-Erasing an old copy happens at the same moment as an upload, so a relayer that logs addresses can link those two slots, as it could by address alone. Nobody else can link them.
+After a successful upload the wallet can ask a relayer to erase older copies. A relayer may link those requests by address or timing. Erasure can take more than one attempt. A valid response does not prove that an operator destroyed all copies.
 
 ## Restore on a new device
 
