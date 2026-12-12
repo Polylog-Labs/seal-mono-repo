@@ -1,4 +1,5 @@
 import SealStark.IdealCache
+import SealStark.LazyDraw
 
 namespace SealStark.FirstAlphaBridge
 
@@ -93,5 +94,42 @@ namespace SealStark.FirstAlphaBridge
 #print axioms Online.fresh_cost
 #print axioms Online.exact_repeat
 #print axioms Online.client_output
+#print axioms SealStark.LazyDraw.index_refill
+#print axioms SealStark.LazyDraw.refill_index
+#print axioms SealStark.LazyDraw.project_at
+#print axioms SealStark.LazyDraw.project_update
+#print axioms SealStark.LazyDraw.project_prefix
+#print axioms SealStark.LazyDraw.save_apply
+#print axioms SealStark.LazyDraw.save_zero
+#print axioms SealStark.LazyDraw.save_step
+#print axioms SealStark.LazyDraw.hit
+#print axioms SealStark.LazyDraw.already
+#print axioms SealStark.LazyDraw.update
+#print axioms SealStark.LazyDraw.advance
+#print axioms SealStark.LazyDraw.fixed_hit
+#print axioms SealStark.LazyDraw.fixed_miss
+#print axioms SealStark.LazyDraw.fixed_prefix
+#print axioms SealStark.LazyDraw.resample
+#print axioms SealStark.LazyDraw.paired
+#print axioms SealStark.LazyDraw.unused
+#print axioms SealStark.LazyDraw.split_draw
+#print axioms SealStark.LazyDraw.resume_law
+#print axioms SealStark.LazyDraw.refills
+#print axioms SealStark.LazyDraw.fresh
+#print axioms SealStark.LazyDraw.refill_mem
+#print axioms SealStark.LazyDraw.project_save
+#print axioms SealStark.LazyDraw.project_result
+#print axioms SealStark.LazyDraw.first
+#print axioms SealStark.LazyDraw.shape
+#print axioms SealStark.LazyDraw.other
+#print axioms SealStark.LazyDraw.Stored.mono
+#print axioms SealStark.LazyDraw.stored
+#print axioms SealStark.LazyDraw.grows
+#print axioms SealStark.LazyDraw.replay
+#print axioms SealStark.LazyDraw.restored
+#print axioms SealStark.LazyDraw.long
+#print axioms SealStark.LazyDraw.factor
+#print axioms SealStark.LazyDraw.observed
+#print axioms SealStark.LazyDraw.direct
 
 end SealStark.FirstAlphaBridge
