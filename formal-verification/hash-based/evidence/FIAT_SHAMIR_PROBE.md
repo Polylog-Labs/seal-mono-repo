@@ -187,7 +187,7 @@ by the adversary and is retained as the next transcript prefix. Equating
 the marginal distribution of the five field coordinates would leave those
 raw observations and continuation state unaccounted for.
 
-The [typed target](FirstAlphaBridge.lean) defines the open proposition
+The [typed target](../arklib/SealStark/FirstAlphaBridge.lean) defines the open proposition
 `SealStark.FirstAlphaBridge.Obligation seeds extra`. In `runReal` the
 withdrawal client uses one initially empty, lazy digest oracle. Queries
 on byte strings share the sampler's first digest and refill answers.
@@ -205,6 +205,25 @@ data for this cost check only. `ideal_first` proves that the first typed
 reply projects to a uniform quintic for any simulator, including one
 that makes further calls before returning the digest. These checks keep
 a simulator that simply returns `true` from satisfying the target.
+
+[Online.simulator](../arklib/SealStark/AlphaSimulator.lean) now satisfies the
+query-budget part of this target. A raw withdrawal prefix first asks for
+the quintic at its exact key. A typed call uses the mandatory query for that
+key. Both use one table of sampled entries. The simulator forwards unrelated
+raw requests and reserves raw 32-byte answers for later refills. The
+conditional sampler uses private coins. `Online.budget` charges at most one
+ideal quintic query per public call for any adaptive client, including
+repeat requests. `prefix_charged` rules out a zero budget for a raw prefix.
+
+`Online.either_order` exhibits an installation for every key and every
+quintic. From empty tables the same entry can result from a raw prefix
+or a typed completion. `adaptive` and `reachable` prove that all later
+requests preserve earlier entries and retain at most `Q · (2 + extra)`
+refill keys after `Q` public calls. Every stored first digest still
+replays to the stored quintic, final digest and unused word count under
+any further extension. These support statements concern the simulator's
+tables. They do not compare output distributions or identify the joint
+law with the lazy public oracles.
 
 Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
 the target permits at most `Q` ideal quintic queries, including any made
@@ -252,7 +271,8 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake env lean ../evidence/FirstAlphaBridge.lean)
+(cd formal-verification/hash-based/arklib && lake build SealStark.AlphaSimulator && \
+  lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
 ```
