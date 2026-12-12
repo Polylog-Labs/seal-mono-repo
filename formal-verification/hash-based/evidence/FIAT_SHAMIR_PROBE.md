@@ -41,7 +41,7 @@ accounting for the raw oracle are open.
 | Operation in order | Verifier read or raw Keccak input | Candidate correspondence |
 | --- | --- | --- |
 | Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | `FirstAlphaBridge.recognizes` identifies the exact statement and trace commitment bytes for a given seed. `AlphaPrefix.projected_query` preserves the digest and the projected cache. |
-| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | One typed quintic query `K(stmt, alpha node)`. Requires the shared-oracle bridge below. |
+| Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | `SamplerReply.direct_bound` covers one fresh draw. Replacing it by a typed quintic query `K(stmt, alpha node)` in an adaptive transcript remains open. |
 | Absorb quotient and randomizer roots, draw `zeta` | `D` plus proof `[32,96)`, 96 bytes total. Draw a quintic. | One typed `K(stmt, zeta node)` after the trace, quotient and randomizer commitments. Requires consistency of the prior digest and challenge-dependent commitments. |
 | Absorb PCS seed and OOD openings, draw `alphaPcs` | `D`, 364 PCS seed bytes, proof `[96,10376)`, 10,676 bytes total. Draw a quintic. | One typed `K(stmt, PCS node)` extending the path with the claimed openings. Requires the canonical openings and the history bridge for adaptive openings. The OOD contract check itself makes no transcript draw. |
 | Absorb FRI seed and first FRI commitment, draw `beta0` | `D`, 220 FRI seed bytes, proof `[10376,10408)`, 284 bytes total. Draw a quintic. | One typed `K(stmt, FRI node 0)` after the first FRI root. Requires the fresh-draw bridge with the earlier transcript state. |
@@ -103,9 +103,31 @@ most `Q * max 1 f` digest calls including refills. Both count hits.
 tree and still charges at most one recognized digest. The tree bound
 starts from supplied leaf labels.
 
-The results model a shared random function with digest-valued replies.
-They leave the probability of fuel exhaustion, simulation from an ideal
-quintic oracle and the cost of later transcript rounds open.
+[SamplerReply](../arklib/SealStark/SamplerReply.lean) connects the bounded
+client to the finite counting argument. `parsed_run` shows that once a
+prefix supplies five accepted words, extending the tape cannot change the
+answer. The client stops at the first sufficient block. `report_exact`
+shows that every success fits the withdrawal probe's reply type, with the
+last digest and fewer than eight unused words.
+
+For one fixed encoded direct prefix with a fresh uniform first answer,
+fix a refill cache supported on at most `c` keys and complete its 32-byte
+table independently and uniformly. With fuel at least three,
+`direct_bound` bounds the probability of exhaustion **or** a result in a
+fixed set `E` by
+
+```
+|E| / |Ext5| + 2^-126 + (2c + 1) / 2^256.
+```
+
+The proof covers both direct profiles and keeps repeated refill queries
+consistent. Setting `E` to the empty set bounds exhaustion alone.
+`FirstAlphaBridge.raw_and_alpha` identifies the exact withdrawal slot.
+`concrete_cost` transports both query bounds to the probe's interface.
+
+These results model a shared random function. They leave the probability
+for an adaptive sequence of draws, simulation from an ideal quintic
+oracle and the cost of later transcript rounds open.
 
 ## First missing bridge
 

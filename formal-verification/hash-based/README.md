@@ -599,7 +599,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   challenge, preserving the continuation and final cache. `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
-  first-digest calls and `Q * max 1 fuel` total digest calls. Joint
+  first-digest calls and `Q * max 1 fuel` total digest calls.
+  `SamplerReply.direct_bound` bounds exhaustion or a chosen exceptional
+  set for one fresh call under a fixed refill cache, with at least three
+  digest calls available. It covers the stopping rule and the response
+  used by the withdrawal probe. Joint
   simulation of adaptive openings without the private keys and the
   replacement of typed digests by ideal quintics remain open.
 * `AdaptiveFri.simulates` couples the whole initial client FRI polynomial,
