@@ -139,6 +139,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("relayers", () => {
   it("lists configured backup origins for an offline recovery file without probing them", () => {
     const deployment = {
+      chainId: 1,
+      pool: "0x" + "21".repeat(20),
       relayerUrl: "https://A.example/",
       relayers: [
         "https://a.example",

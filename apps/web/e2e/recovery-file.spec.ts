@@ -42,33 +42,17 @@ async function restorePanel(page: Page, recoveryFile: string) {
   );
   await installPool(page, mock);
   const words = await readRecoverySheet(await readFile(recoveryFile));
-  const position = mock.walletDeployment!.positions.find(
-    (p) => p.symbol === "USDC" && p.mode === "idle",
-  )!.id;
+  const position = mock.walletDeployment!.positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!.id;
   const shares = 25_000_000n;
-  const note = await page.evaluate(
-    async ({ words, position, config, shares }) => {
-      const modulePath = "/src/stark-prover.ts";
-      const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
-      const helpers = await loadHelpers();
-      const opening = helpers.depositNote(
-        words,
-        BigInt(config.chainId),
-        config.pool,
-      );
-      return {
-        cm: helpers.noteCommitment(position, shares, opening.pre),
-        hint: opening.depositHint,
-      };
-    },
-    { words, position, config: mock, shares: shares.toString() },
-  );
+  const note = await page.evaluate(async ({ words, position, config, shares }) => {
+    const modulePath = "/src/stark-prover.ts";
+    const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
+    const helpers = await loadHelpers();
+    const opening = helpers.depositNote(words, BigInt(config.chainId), config.pool);
+    return { cm: helpers.noteCommitment(position, shares, opening.pre), hint: opening.depositHint };
+  }, { words, position, config: mock, shares: shares.toString() });
   await fundedSealPool(page, mock, BigInt(note.cm), {
-    position,
-    assets: shares,
-    shares,
-    salt: 0n,
-    recoveryHash: note.hint,
+    position, assets: shares, shares, salt: 0n, recoveryHash: note.hint,
   });
   const dock = await openAccountDock(page);
   await dock
