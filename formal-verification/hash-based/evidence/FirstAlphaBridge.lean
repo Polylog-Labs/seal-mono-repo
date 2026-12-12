@@ -5,6 +5,7 @@ import SealStark.DigestState
 import SealStark.AdaptiveChallenge
 import SealStark.SamplerFuel
 import SealStark.ZetaHistory
+import SealStark.RepeatSession
 
 namespace SealStark.FirstAlphaBridge
 
@@ -258,5 +259,24 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.ZetaHistory.adaptive
 #print axioms SealStark.ZetaHistory.fresh
 #print axioms SealStark.ZetaHistory.local_bound
+#print axioms SealStark.RepeatAlpha.table
+#print axioms SealStark.RepeatAlpha.real_stable
+#print axioms SealStark.RepeatAlpha.programmed_stable
+#print axioms SealStark.RepeatAlpha.probe_eq
+#print axioms SealStark.RepeatAlpha.execute_raw
+#print axioms SealStark.RepeatAlpha.execute_ask
+#print axioms SealStark.RepeatAlpha.replay
+#print axioms SealStark.RepeatAlpha.ask_cost
+#print axioms SealStark.RepeatAlpha.replay_cost
+#print axioms SealStark.RepeatAlpha.refill_exhaustion
+#print axioms SealStark.RepeatAlpha.session_cost
+#print axioms SealStark.RepeatAlpha.repeated
+#print axioms SealStark.RepeatAlpha.finish_eq
+#print axioms SealStark.RepeatAlpha.staged_session
+#print axioms SealStark.RepeatAlpha.compare
+#print axioms SealStark.RepeatAlpha.step
+#print axioms SealStark.RepeatAlpha.adaptive
+#print axioms SealStark.RepeatAlpha.certain
+#print axioms SealStark.RepeatAlpha.budget
 
 end SealStark.FirstAlphaBridge

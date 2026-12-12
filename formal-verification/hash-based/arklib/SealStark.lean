@@ -30,6 +30,7 @@ import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
 import SealStark.ZetaHistory
+import SealStark.RepeatSession
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure
 import SealStark.PowerTables

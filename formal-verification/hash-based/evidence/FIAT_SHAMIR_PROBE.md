@@ -395,14 +395,56 @@ bound for replacing the remaining second calls.
 
 If `Q + F ≤ 2^64`, the terms **after** `P₁` sum to at most `2^-123`.
 This is a local statistical comparison. An earlier exact query at the
-chosen first prefix can make `P₁ = 1`. The single-challenge online result
-above handles repeat first queries in a different experiment. Combining
-the two requires a joint simulator.
+chosen first prefix can make `P₁ = 1`. When the first input is fresh,
+`ZetaHistory.fresh` removes this term.
+
+### Replaying the first input
+
+[RepeatAlpha.budget](../arklib/SealStark/RepeatSession.lean) starts
+before the first lookup. An adaptive prelude chooses a profile and a
+first input it has never queried. The program reads that raw digest and
+then asks for the typed alpha challenge at exactly the same address.
+The first typed lookup hits a used slot with probability one
+(`RepeatAlpha.certain`). The client can now use private coins and ask for
+the same raw digest or typed reply again in any order. It chooses the
+quotient and randomizer roots after these replies and can retain the
+whole exchange. A successful alpha starts zeta. Exhaustion skips zeta.
+
+[RepeatAlpha.probe_eq](../arklib/SealStark/RepeatAlpha.lean) proves
+that the initial raw reply can be read back from the cache after the
+typed call. The proof uses the original byte oracle on both requests.
+The `replay` lemma reduces each later request to a lookup of the stored
+pair, with no further writes. The simulated pair has this property too.
+The final observation includes the first digest, both challenge reports,
+the retained state and the entire cache. In `refill_exhaustion`, a prior
+raw answer sends the refill back to itself. Every finite budget runs out,
+the raw answer remains visible and every typed replay returns failure.
+
+Let `Q` bound **all** raw queries before the first lookup. Let `R` and
+`T` bound additional raw and typed replays. With draw limits `F = 3 + a`
+and `Z = 3 + z`, Lean bounds real byte-oracle requests, including cache
+hits, by
+
+```
+Q + (1 + R) + (1 + T) · F + Z.
+```
+
+Private coins cost no byte queries. The simulation uses a single
+uniform quintic for alpha and one for zeta, with the corresponding
+conditional digest views. For `Q + F ≤ 2^64`, the total variation distance
+is at most `2^-123`. The error includes earlier guesses of the second
+input and earlier refill hits. Replaying the selected pair adds no
+further sampling error.
+
+The claim concerns one session with this order of requests. It requires
+freshness **before the raw lookup**. It does not address a client that
+chooses the first input after seeing its digest among several candidates,
+introduces unrelated oracle calls before zeta or revisits zeta later.
 
 ## Remaining transcript obligations
 
-The two-draw comparison leaves open oracle calls while constructing the
-second commitments, repeat use of typed challenges across paths and
+The two-draw comparisons leave open queries at other addresses while
+constructing the second commitments, reuse across paths and
 the subsequent `alphaPcs`, FRI and grinding rounds. Its conditional
 sampler is information-theoretic. An efficient extractor needs a resource
 bound. Connecting the bounded draws to every accepted execution of the

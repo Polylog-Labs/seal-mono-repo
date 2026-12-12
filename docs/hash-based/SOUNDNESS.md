@@ -339,9 +339,11 @@ A [separate two-draw comparison](../../formal-verification/hash-based/evidence/F
 covers alpha followed by zeta for either direct profile. It includes
 earlier guesses of the second input and charges earlier use of the
 selected first input separately. The two commitments may depend on the
-first reply, with no oracle calls between draws. This leaves the verifier
-loop, interleaved calls, the shared query budget across all rounds and
-round-by-round extraction open.
+first reply. A [replay comparison](../../formal-verification/hash-based/evidence/FIAT_SHAMIR_PROBE.md#replaying-the-first-input)
+starts before a raw lookup at a fresh alpha input. The following typed
+request and further replays at that same input share the reply and
+refill cache. Other interleaved oracle calls, the verifier loop, the
+shared query budget across all rounds and extraction remain open.
 
 After the last fold, a word that is doomed agrees with the code on fewer than A of the n
 positions, so a fraction below a. Each of the s query indices then lands in its agreement set

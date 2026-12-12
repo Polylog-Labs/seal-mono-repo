@@ -517,8 +517,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `ZetaHistory.adaptive` treats a separate experiment with two bounded
   draws, earlier raw queries and a commitment rule that sees the first
   reply. The comparison charges earlier use of the selected first input
-  separately. Interleaved oracle calls between rounds, the deployed
-  verifier loop and extraction remain open.
+  separately. `RepeatAlpha.budget` covers a raw lookup at a fresh first
+  input followed by its typed request, private coins and any bounded
+  number of replays at that input. The client then chooses the two
+  roots for the second draw. Calls at other inputs between draws, the
+  deployed verifier loop and extraction remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
