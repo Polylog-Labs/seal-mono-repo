@@ -22,7 +22,7 @@ ambient oracle world.
 | --- | --- |
 | `Nonempty world.State` | Open for the release instantiation. An empty cache supplies a state once the concrete world is defined. |
 | Typed challenge keys and cached completion | Established in upstream Lean for its abstract protocol and keyed oracle. The release instantiation remains open. |
-| Concrete byte-to-key correspondence and shared history | Open from the first alpha draw. A raw digest and its refill inputs need a simulation that is consistent with the typed key, remaining words and all other raw queries. |
+| Concrete byte-to-key correspondence and shared history | The first alpha key has an exact decoder and a shared digest cache. Simulating a typed quintic while preserving raw observations, refills and remaining words is open. |
 | `h` (round-by-round knowledge soundness with the source verifier and output relation) | Open. The local field, agreement and fixed-prefix lemmas lack the full RBR extractor required here. |
 | `decode` and `hrel` (valid compiled output witnesses decode to valid source witnesses at acceptance) | Open. The production acceptance and serialized proof path have not been refined to the theorem's witness and relation. |
 | `hcounts` (every keyed query is counted) | Established as an abstract requirement. Open for the release reduction, which must account for raw-prefix queries, refills and grinding under one adversary budget. |
@@ -40,7 +40,7 @@ accounting for the raw oracle are open.
 
 | Operation in order | Verifier read or raw Keccak input | Candidate correspondence |
 | --- | --- | --- |
-| Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | Construct alpha's key from the public statement and the trace commitment. Requires canonical serialization and placement of this input in the shared transcript oracle. |
+| Initialize and absorb trace root and statement | STARK seed (268 bytes), proof `[0,32)`, and 76 little-endian Montgomery u32 public words | `FirstAlphaBridge.recognizes` identifies the exact statement and trace commitment bytes for a given seed. `AlphaPrefix.projected_query` preserves the digest and the projected cache. |
 | Draw `alpha` | First flush hashes 604 bytes. `t_ef` reads five accepted 31-bit candidates from least-significant u32 first. | One typed quintic query `K(stmt, alpha node)`. Requires the shared-oracle bridge below. |
 | Absorb quotient and randomizer roots, draw `zeta` | `D` plus proof `[32,96)`, 96 bytes total. Draw a quintic. | One typed `K(stmt, zeta node)` after the trace, quotient and randomizer commitments. Requires consistency of the prior digest and challenge-dependent commitments. |
 | Absorb PCS seed and OOD openings, draw `alphaPcs` | `D`, 364 PCS seed bytes, proof `[96,10376)`, 10,676 bytes total. Draw a quintic. | One typed `K(stmt, PCS node)` extending the path with the claimed openings. Requires the canonical openings and the history bridge for adaptive openings. The OOD contract check itself makes no transcript draw. |
@@ -57,6 +57,28 @@ The honest fixture makes ten transcript Keccak calls, with input lengths
 604, 96, 10,676, 284, 64, 64, 52, 36, 32 and 32 bytes. The verifier's
 quintic rejection loop and adversarial raw queries prevent this fixture
 count from supplying a query bound for the reduction.
+
+## Recognizing the first key
+
+[AlphaPrefix](../arklib/SealStark/AlphaPrefix.lean) gives the 604-byte
+transact and 672-byte consolidate inputs separate domains. For a fixed seed
+and profile, decoding succeeds exactly when encoding the returned key gives
+the same bytes. Checking the re-encoding rules out noncanonical public
+words that reduce to the same field element. The 32-byte refill, 64-byte
+parent, salted leaf and opposite-profile inputs are outside the domain.
+`FirstAlphaBridge.recognizes` transports this result to the withdrawal
+probe's byte lists and 256-bit commitment. `words_agree` connects the
+digest conversion to the verifier's least-significant-word-first order.
+
+Projection keeps any previously answered queries at recognized keys.
+`project_update` and `project_other` describe how a raw cache update
+affects that projection. `projected_query` equates the joint law of
+one recognized reply and the whole projected cache to a lazy typed
+**digest** query, including a hit on an earlier raw request. For a draw
+with fuel `f`, `raw_cost` bounds raw calls by `f` and `typed_cost`
+bounds recognized calls by one, even if every candidate is rejected.
+These bounds apply to the finite sampler. A full reduction still needs
+a cost for the adversary's own traffic and a bound on exhaustion.
 
 ## First missing bridge
 

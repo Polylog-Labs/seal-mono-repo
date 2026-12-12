@@ -1,4 +1,5 @@
 import SealStark.NonceSearch
+import SealStark.AlphaPrefix
 
 namespace SealStark.FirstAlphaBridge
 
@@ -16,6 +17,50 @@ abbrev RawHash := List UInt8 →ₒ Digest
 abbrev AlphaReply := Option (Quintic × Digest × Fin 9)
 abbrev RealAPI := unifSpec + (RawHash + (AlphaKey →ₒ AlphaReply))
 abbrev IdealAPI := unifSpec + (RawHash + (AlphaKey →ₒ Quintic))
+
+def alphaKeyEquiv : AlphaPrefix.Key false ≃ AlphaKey := AlphaPrefix.wordKey false
+
+/-- Recognize the actual typed key at a raw query, whether the query
+happened before or after the first alpha request. -/
+def prefixKey (seed : TraceAlpha.Seed) (bs : List UInt8) : Option AlphaKey :=
+  (AlphaPrefix.decode false seed (LeafOracle.wire bs)).map alphaKeyEquiv
+
+def prefixBytes (seed : TraceAlpha.Seed) (k : AlphaKey) : List UInt8 :=
+  (AlphaPrefix.encode seed (alphaKeyEquiv.symm k)).map UInt8.ofFin
+
+theorem recognizes (seed : TraceAlpha.Seed) (bs : List UInt8) (k : AlphaKey) :
+    prefixKey seed bs = some k ↔ prefixBytes seed k = bs := by
+  have inj : Function.Injective LeafOracle.wire := by
+    have inv : Function.LeftInverse (fun w : LeafOracle.Wire => w.map UInt8.ofFin) LeafOracle.wire := by
+      intro s
+      simp [LeafOracle.wire,Function.comp_def]
+    exact inv.injective
+  have maps : prefixBytes seed k = bs ↔
+      LeafOracle.wire (prefixBytes seed k) = LeafOracle.wire bs := inj.eq_iff.symm
+  rw [maps]
+  have reverse : LeafOracle.wire (prefixBytes seed k) =
+      AlphaPrefix.encode seed (alphaKeyEquiv.symm k) := by
+    simp [LeafOracle.wire,prefixBytes,Function.comp_def]
+  rw [reverse, ← AlphaPrefix.decode_iff]
+  unfold prefixKey
+  rw [Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨a,h,rfl⟩
+    simpa using h
+  · intro h
+    exact ⟨_, h, Equiv.apply_symm_apply _ _⟩
+
+#print axioms SealStark.AlphaPrefix.words_agree
+#print axioms SealStark.AlphaPrefix.encode_injective
+#print axioms SealStark.AlphaPrefix.decode_iff
+#print axioms SealStark.AlphaPrefix.not_merkle_or_refill
+#print axioms SealStark.AlphaPrefix.different_profile
+#print axioms SealStark.AlphaPrefix.project_update
+#print axioms SealStark.AlphaPrefix.project_other
+#print axioms SealStark.AlphaPrefix.projected_query
+#print axioms SealStark.AlphaPrefix.raw_cost
+#print axioms SealStark.AlphaPrefix.typed_cost
+#print axioms recognizes
 
 private def isPublic : RealAPI.Domain → Bool
   | .inl _ => false
