@@ -20,7 +20,9 @@ Use `just` 1.59.0, the version pinned in CI, and the Node.js version in [`config
 
 ## Checks
 
-GitHub runs TypeScript lint, typecheck and unit tests on pushes to `main` and pull requests targeting `dev` through `.github/workflows/ci.yml`. Other workflows are manual (`workflow_dispatch`). Get maintainer approval before adding triggers or heavier jobs. Run the applicable checks locally before merging or pushing to `main`.
+Run the applicable checks locally before merging or pushing to `main`. Use `just ci` for TypeScript lint, typechecking and unit tests. You can also request that suite manually from **Monorepo checks** in GitHub Actions.
+
+For pushes to `main` and pull requests targeting `dev`, [CI](.github/workflows/ci.yml) runs a single job with a one-minute timeout only when its listed inputs change. It checks the pinned prover, gas budgets and SDK vectors without installing project dependencies. Other workflows are manual. Get maintainer approval before adding triggers or heavier jobs.
 
 | Change | Checks |
 |---|---|
