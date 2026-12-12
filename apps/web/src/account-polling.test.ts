@@ -1,10 +1,75 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { IDLE_ACCOUNT_POLL_MS, pollAccount } from "./account-polling";
+import {
+  canSkipAccountSync,
+  IDLE_ACCOUNT_POLL_MS,
+  pollAccount,
+} from "./account-polling";
+import { poolTip } from "./relayer-availability";
+import type { SealAccountWallet } from "./seal-account";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+function idleWallet() {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const tip = { block: 103, timestamp, leaves: 2 };
+  const nextIndex = vi.fn(async () => 2n);
+  const wallet = {
+    pool: { nextIndex },
+    sdk: { state: { inFlight: [], intents: [], legs: [] } },
+    view: { time: timestamp - 36, head: { number: 100 }, leaves: ["a", "b"] },
+  } as unknown as SealAccountWallet;
+  return { wallet, tip, nextIndex, syncedAt: Date.now() - 15_000 };
+}
+
+it("uses only a newer relayer count for an idle check and never renews a full sync", async () => {
+  const { wallet, nextIndex, tip, syncedAt } = idleWallet();
+  expect(await canSkipAccountSync(wallet, syncedAt, poolTip(tip))).toBe(true);
+  for (const leaves of [0, 3]) {
+    expect(await canSkipAccountSync(wallet, syncedAt, { ...tip, leaves })).toBe(
+      false,
+    );
+  }
+  expect(await canSkipAccountSync(wallet, 0, tip)).toBe(false);
+  expect(await canSkipAccountSync(wallet, Date.now() - 60_000, tip)).toBe(
+    false,
+  );
+  expect(nextIndex).not.toHaveBeenCalled();
+});
+
+it("falls back to the pool counter for absent, stale or invalid hints and syncs on errors", async () => {
+  const { wallet, nextIndex, tip, syncedAt } = idleWallet();
+  for (const value of [
+    undefined,
+    { ...tip, leaves: "2" },
+    { ...tip, leaves: -1 },
+    { ...tip, leaves: 2 ** 32 },
+    { ...tip, block: 100 },
+    { ...tip, timestamp: tip.timestamp - 30 },
+    { ...tip, timestamp: tip.timestamp + 30 },
+  ]) {
+    nextIndex.mockResolvedValueOnce(5n);
+    expect(await canSkipAccountSync(wallet, syncedAt, poolTip(value))).toBe(
+      false,
+    );
+  }
+  expect(await canSkipAccountSync(wallet, syncedAt)).toBe(true);
+  nextIndex.mockRejectedValueOnce(new Error("offline"));
+  expect(await canSkipAccountSync(wallet, syncedAt)).toBe(false);
+});
+
+it.each([
+  { inFlight: [{ state: "submitted" }] },
+  { intents: [{ expiresAt: 1e12 }] },
+  { legs: [{ deadline: 1e12 }] },
+])("continues syncing time-sensitive wallet state %j", async (state) => {
+  const { wallet, tip, syncedAt, nextIndex } = idleWallet();
+  Object.assign(wallet.sdk.state, state);
+  expect(await canSkipAccountSync(wallet, syncedAt, tip)).toBe(false);
+  expect(nextIndex).not.toHaveBeenCalled();
 });
 
 it("checks on account open, then waits five minutes between scans", async () => {

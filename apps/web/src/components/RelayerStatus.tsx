@@ -6,8 +6,10 @@ import {
   type ReactNode,
 } from "react";
 import {
+  poolTip,
   relayerOffers,
   relayerStatus,
+  type PoolTip,
   type RelayerStatus as Status,
 } from "../relayer-availability";
 import { healthyRelayers } from "../relayer-pool";
@@ -16,6 +18,7 @@ import { t } from "../../../shared/i18n/core";
 
 export const RelayerAvailabilityContext = createContext<{
   status: Status;
+  tip?: PoolTip;
   operations?: string[];
   orderMatching?: boolean;
   /** From /relay/info: whether the relayer pays for private cancellations.
@@ -26,7 +29,7 @@ export const RelayerAvailabilityContext = createContext<{
   transferEnvelopes?: boolean;
   /** A relayer is set for this deployment: without one, Offline is no news. */
   configured?: boolean;
-  /** Checks the relayer again now, instead of at the next 30-second check. */
+  /** Checks the relayer again now. */
   retry?: () => void;
 }>({ status: "Offline" });
 
@@ -34,10 +37,11 @@ export const RelayerAvailabilityContext = createContext<{
 export function useRelayerConnection() {
   const {
     status,
+    tip,
     configured = false,
     retry,
   } = useContext(RelayerAvailabilityContext);
-  return { status, configured, retry };
+  return { status, tip, configured, retry };
 }
 
 /** What the reachable relayer offers beyond its operations list. */
@@ -79,6 +83,7 @@ export function RelayerStatusProvider({
   children: ReactNode;
 }) {
   const [status, setStatus] = useState<Status>("Checking");
+  const [tip, setTip] = useState<PoolTip>();
   const [attempt, setAttempt] = useState(0);
   const [operations, setOperations] = useState<string[]>();
   const [orderMatching, setOrderMatching] = useState(false);
@@ -90,11 +95,13 @@ export function RelayerStatusProvider({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     setStatus("Checking");
+    setTip(undefined);
     setOperations(undefined);
     setOrderMatching(false);
     setOffers({});
     async function check() {
       let next: Status = "Offline";
+      let latest: PoolTip | undefined;
       try {
         if (url) {
           const response = await fetch(`${url.replace(/\/$/, "")}/relay/info`, {
@@ -109,6 +116,7 @@ export function RelayerStatusProvider({
             const info = await response.json();
             next = relayerStatus(info, { chainId, pool, submissionKey });
             if (next === "Reachable" && !controller.signal.aborted) {
+              latest = poolTip(info.history?.tip);
               setOperations(
                 Array.isArray(info.operations) &&
                   info.stack === "hash-based" &&
@@ -144,7 +152,8 @@ export function RelayerStatusProvider({
       }
       if (!controller.signal.aborted) {
         setStatus(next);
-        timer = setTimeout(check, 30000);
+        setTip(latest);
+        timer = setTimeout(check, latest && !document.hidden ? 15_000 : 30_000);
       }
     }
     void check();
@@ -157,6 +166,7 @@ export function RelayerStatusProvider({
     <RelayerAvailabilityContext.Provider
       value={{
         status,
+        tip,
         operations,
         orderMatching,
         ...offers,

@@ -125,6 +125,7 @@ import {
   paymentTerms,
 } from "./send-fees";
 import { accountRpc, assertWalletFork } from "./rpc";
+import { canSkipAccountSync } from "./account-polling";
 import { detectPermit } from "./permit-detection";
 import { totalBalances } from "./address-wallets";
 import {
@@ -585,10 +586,7 @@ const freeShares = (wallet: PositionWallet, position: string) =>
 /** How long a market order's price takes to fall from the quote to the minimum. */
 const MARKET_AUCTION_SECONDS = 60n;
 const MARKET_ORDER_LIFETIME_SECONDS = 300;
-/** A quiet sync this often while the page is in view (about a block), so a payment someone sends
- * appears in Activity within seconds of landing, and changes made on another device without a
- * click. Sync reads the pool's public logs, the same for everyone, so it tells the node nothing
- * about the account. Returning to the tab, or opening Activity, syncs at once. */
+/** Check for new notes about once a block. Returning to the tab always syncs. */
 const BACKGROUND_SYNC_MS = 15_000;
 /** An expired order the last sync saw open: synced again each block, for five minutes at most. */
 const LAPSED_SYNC_MS = 12_000;
@@ -729,6 +727,8 @@ export function PositionApp({
   );
   /** The relayer didn't answer its last check: what it would send needs a wallet, or a wait. */
   const relayerConnection = useRelayerConnection();
+  const poolTip = useRef(relayerConnection.tip);
+  poolTip.current = relayerConnection.tip;
   const relayerDown =
     relayerConnection.configured && relayerConnection.status === "Offline";
   const working = useRef(false);
@@ -1223,7 +1223,11 @@ export function PositionApp({
   // A sync that continued from a snapshot read no older log: the saved count stands meanwhile.
   const notes = accountSyncedAt ? (syncedNotes ?? savedNotes) : savedNotes;
   /** When the open wallet's last sync finished, read where a render's state would be stale. */
-  const lastSync = useRef<{ wallet?: PositionWallet; at: number }>({ at: 0 });
+  const lastSync = useRef<{
+    wallet?: PositionWallet;
+    view?: PositionWallet["view"];
+    at: number;
+  }>({ at: 0 });
   /** The chain's clock now: the last sync's block time, moved on by the time since that sync. */
   const chainNow = (client: PositionWallet) =>
     client.chainTime +
@@ -1423,13 +1427,15 @@ export function PositionApp({
         );
       }
     }
-    await showBalances(client, owner);
+    await showBalances(client, owner, client.view);
   }
   /** The balances `client` holds after its sync. The totals they were valued at are kept for the
    * next unlock's saved balance. */
   async function showBalances(
     client: PositionWallet,
     owner: Session | undefined,
+    // Revaluing a balance after a local action cannot postpone the next chain sync.
+    syncedView?: PositionWallet["view"],
   ) {
     // Also refreshes which notes back open intents, before balances are read.
     const intents = client.options.intents ? await client.intents() : [];
@@ -1509,7 +1515,7 @@ export function PositionApp({
         }).catch(() => {});
       setIntentRows(intents);
       setAccountSyncedAt(Date.now());
-      lastSync.current = { wallet: client, at: Date.now() };
+      lastSync.current = { wallet: client, view: syncedView, at: Date.now() };
       render((n) => n + 1);
       // In the background: orders a reload cut off, and a restored device's open orders.
       if (owner) void resumeOpenOrders(client).catch(() => {});
@@ -1517,24 +1523,45 @@ export function PositionApp({
   }
   useEffect(() => {
     if (!wallet || !session) return;
-    const background = () => {
-      if (
-        document.visibilityState !== "visible" ||
-        working.current ||
-        pendingSync.current ||
-        session.locked
-      )
-        return;
-      return refresh(wallet, session).catch(() => {});
+    let stopped = false;
+    let checking = false;
+    let forceSync = false;
+    const idle = () =>
+      !stopped &&
+      document.visibilityState === "visible" &&
+      !working.current &&
+      !pendingSync.current &&
+      !session.locked;
+    const background = async () => {
+      if (!idle() || checking) return;
+      checking = true;
+      try {
+        const last = lastSync.current;
+        const skip =
+          !forceSync &&
+          last.wallet === wallet &&
+          last.view === wallet.view &&
+          (await canSkipAccountSync(wallet, last.at, poolTip.current));
+        // A return to the tab while the counter was loading also forces a sync.
+        if ((!skip || forceSync) && idle() && lastSync.current === last) {
+          forceSync = false;
+          await refresh(wallet, session).catch(() => {});
+        }
+      } finally {
+        checking = false;
+      }
     };
-    // Payments to this account arrive with the pool's logs, through the memo store.
     const timer = setInterval(background, BACKGROUND_SYNC_MS);
     // Back to the tab: what arrived while it was hidden shows at once.
     const shown = () => {
-      if (document.visibilityState === "visible") void background();
+      if (document.visibilityState === "visible") {
+        forceSync = true;
+        void background();
+      }
     };
     document.addEventListener("visibilitychange", shown);
     return () => {
+      stopped = true;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
     };
