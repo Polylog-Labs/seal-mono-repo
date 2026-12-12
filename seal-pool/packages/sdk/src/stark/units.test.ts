@@ -95,6 +95,18 @@ describe("planner", () => {
       7n,
     ]);
   });
+  it("prefers a committed pair over one newer input and falls back when necessary", () => {
+    const free = notes(5, 5, 5, 12);
+    const committed = (n: { index: number }) => n.index < 3;
+    const pick = (amount: bigint) =>
+      pickInputs(free, amount, committed)?.map((n) => n.index);
+    expect(pick(9n)).toEqual([0, 1]);
+    // The first three cover 11 together, but one proof only spends two.
+    expect(pick(11n)).toEqual([3]);
+    expect(pick(16n)).toEqual([3, 0]);
+    expect(pick(18n)).toBeUndefined();
+    expect(() => pick(28n)).toThrow(InsufficientSharesError);
+  });
   it("asks for a consolidation when more notes hold it", () => {
     expect(pickInputs(notes(5, 9, 7), 20n)).toBeUndefined();
     expect(() => pickInputs(notes(5, 9, 7), 22n)).toThrow(

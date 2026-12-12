@@ -2,12 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   oneProofAmount,
   orderNotes,
+  spendNotes,
   splitFeeHold,
   splitsFirst,
   worthSplitting,
 } from "./order-notes";
 
-const note = (leaf: number, value: bigint) => ({ leaf: BigInt(leaf), value });
+const note = (index: number, shares: bigint, committed = true) => ({
+  index,
+  cm: "0x" + index.toString(16).padStart(64, "0"),
+  shares,
+  committed,
+});
 
 describe("order notes", () => {
   it("offers a paid split only when it frees funds or must refresh the notes", () => {
@@ -21,11 +27,23 @@ describe("order notes", () => {
     expect(splitFeeHold(free, refresh, 100n, 4n)).toBe("fee");
   });
 
-  it("holds the wallet's pick, largest first, when no note fits the order", () => {
-    // A 2,400 note and a 500 note for a 100 order: the wallet hands over 2,400.
+  it("names the smallest single note covering the order", () => {
+    // A 2,400 note and a 500 note for a 100 order: the SDK selects 500.
     const plan = orderNotes([note(1, 500n), note(2, 2400n)], 100n);
-    expect(plan).toEqual({ held: 2400n });
+    expect(plan).toEqual({ held: 500n, leaves: [1n] });
     expect(worthSplitting(plan!.held, 100n)).toBe(true);
+  });
+
+  it("matches the SDK preference for a committed root unless the order can use an exact note", () => {
+    const committed = [note(1, 300n), note(2, 250n)];
+    const free = [...committed, note(3, 500n, false)];
+    const pair = { held: 550n, leaves: [1n, 2n] };
+    expect(spendNotes(free, 500n)).toEqual(pair);
+    expect(orderNotes(free, 490n)).toEqual(pair);
+    expect(orderNotes(free, 500n)).toEqual({ held: 500n, leaves: [3n] });
+    expect(orderNotes(free, 500n, new Set([3n]))).toEqual(pair);
+    expect(orderNotes(free, 600n)).toEqual({ held: 800n, leaves: [3n, 1n] });
+    expect(spendNotes(free, 2000n)).toBeUndefined();
   });
 
   it("uses a note that already fits, such as one an earlier split made", () => {
@@ -42,7 +60,7 @@ describe("order notes", () => {
   it("combines the two largest notes and fails beyond them", () => {
     expect(
       orderNotes([note(1, 60n), note(2, 50n), note(3, 40n)], 100n),
-    ).toEqual({ held: 110n });
+    ).toEqual({ held: 110n, leaves: [1n, 2n] });
     expect(orderNotes([note(1, 40n), note(2, 30n), note(3, 30n)], 100n)).toBe(
       undefined,
     );
@@ -61,11 +79,10 @@ describe("order notes", () => {
       held: 100n,
       leaves: [1n],
     });
-    // The fitting note was in a refused leg: the other notes are named, so the wallet's own
-    // largest-first pick cannot reach for it either.
+    // The fitting note was in a refused leg. Name the smallest other note that covers it.
     expect(orderNotes(notes, 100n, new Set([1n]))).toEqual({
-      held: 2400n,
-      leaves: [2n],
+      held: 500n,
+      leaves: [3n],
     });
     expect(orderNotes(notes, 2600n, new Set([1n]))).toEqual({
       held: 2900n,
@@ -89,7 +106,7 @@ const usdc = (whole: number) => BigInt(Math.round(whole * 1e6));
 const shares = (whole: number) => usdc(whole) * 1_000_000n;
 const ratio = { assets: usdc(10_000), shares: shares(10_000) };
 const suggest = (
-  notes: { leaf: bigint; value: bigint }[],
+  notes: ReturnType<typeof note>[],
   amount: number,
   more: Partial<Parameters<typeof oneProofAmount>[0]> = {},
 ) =>

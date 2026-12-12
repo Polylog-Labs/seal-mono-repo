@@ -1,9 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { RfqQuote, RfqTrade } from "@seal-pool/sdk/stark";
 import {
   closeReceipt,
   confirmAndFinish,
   openFundedAccount,
   overviewBalance,
+  refreshUntil,
   walletDeposit,
 } from "./fixtures/app";
 import { openSwap } from "./fixtures/swap";
@@ -27,23 +29,7 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   await walletDeposit(page, "USDC", "5000");
   const fromBlock = await rpc.getBlockNumber();
 
-  const swap = await openSwap(page, "Private quotes", "USDC", "WETH");
-  await swap.getByRole("button", { name: "Swap settings" }).click();
-  await swap
-    .getByRole("textbox", { name: "Custom maximum slippage (%)" })
-    .fill("2");
-  await swap.getByRole("button", { name: "Close swap settings" }).click();
-  await swap.getByRole("textbox", { name: "Swap amount" }).fill("5000");
-  await swap.getByRole("button", { name: "Get best quote" }).click();
-  // The hosted maker quotes before either party proves a leg.
-  const quotes = swap.locator("fieldset.dark-pool-quotes");
-  await expect(quotes).toContainText(/1 quote|\d+ quotes/, {
-    timeout: 120_000,
-  });
-  // The best quote within max slippage opens for review by itself.
-  await expect(swap.getByRole("button", { name: "Accept quote" })).toBeVisible({
-    timeout: 60_000,
-  });
+  await usdcQuote(page);
   if (config.fork?.chainId === 1) {
     const review = page.getByRole("dialog", { name: "Review trade" });
     await expect(
@@ -207,4 +193,97 @@ test("private quote: a refused network fee is distinguished from insufficient li
   await expect(swap.getByRole("button", { name: "Accept quote" })).toHaveCount(
     0,
   );
+});
+
+async function usdcQuote(page: Page) {
+  const swap = await openSwap(page, "Private quotes", "USDC", "WETH");
+  await swap.getByRole("button", { name: "Swap settings" }).click();
+  await swap
+    .getByRole("textbox", { name: "Custom maximum slippage (%)" })
+    .fill("2");
+  await swap.getByRole("button", { name: "Close swap settings" }).click();
+  await swap.getByRole("textbox", { name: "Swap amount" }).fill("5000");
+  await swap.getByRole("button", { name: "Get best quote" }).click();
+  // The hosted maker quotes before either party proves a leg.
+  const quotes = swap.locator("fieldset.dark-pool-quotes");
+  await expect(quotes).toContainText(/1 quote|\d+ quotes/, {
+    timeout: 120_000,
+  });
+  // The best quote within max slippage opens for review by itself.
+  await expect(swap.getByRole("button", { name: "Accept quote" })).toBeVisible({
+    timeout: 60_000,
+  });
+}
+
+test("private quote: a refused leg needs a reviewed split before a market order after expiry", async ({
+  page,
+  context,
+}) => {
+  test.skip(!environment.maker, "The stack runs no RFQ maker");
+  const { problems } = await openFundedAccount(page, context, {
+    tokens: { USDC: "6000" },
+    eth: "1",
+  });
+  await walletDeposit(page, "USDC", "5000");
+
+  // Use the local maker's real quote and the browser prover. Only the
+  // decision after the taker submits its leg is simulated.
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/relay/rfq/quote") && r.status() === 200,
+    { timeout: 120_000 },
+  );
+  await usdcQuote(page);
+  const quote: RfqQuote = await (await response).json();
+  const refused: RfqTrade = {
+    state: "refused",
+    tradeHash: quote.tradeHash,
+    reason: "The maker declined.",
+  };
+  await page.route("**/relay/rfq/accept", async (route) => {
+    const { quoteId, leg } = route.request().postDataJSON();
+    expect(quoteId).toBe(quote.quoteId);
+    expect(leg.pv).toHaveLength(76);
+    expect(leg.proof).toMatch(/^0x[0-9a-f]+$/i);
+    await route.fulfill({ json: refused });
+  });
+  const reserved = page.getByText(/Your notes stay reserved until/).first();
+  await confirmAndFinish(
+    page,
+    "Review trade",
+    "Accept quote",
+    /Your notes stay reserved/,
+    300_000,
+    reserved,
+  );
+  await expect(reserved).toContainText("The maker declined.");
+  await page.keyboard.press("Escape");
+
+  // Leave the fork clock unchanged for the next test. The review stops
+  // before confirmation so no split fee is paid.
+  const snapshot = await rpc.send("evm_snapshot", []);
+  try {
+    const latest = await rpc.getBlock("latest");
+    expect(latest).toBeTruthy();
+    const wait = Number(quote.deadline) + 1 - latest!.timestamp;
+    if (wait > 0) await rpc.send("evm_increaseTime", [wait]);
+    await rpc.send("evm_mine", []);
+    await refreshUntil(page, "USDC");
+    const swap = await openSwap(page, "Swap", "USDC", "WETH");
+    await swap.getByRole("textbox", { name: "Swap amount" }).fill("2000");
+    await expect(
+      swap.getByRole("status", { name: "Estimated swap output" }),
+    ).toHaveText(/^\d[\d,]*\.\d*[1-9]/, { timeout: 90_000 });
+    await swap.getByRole("button", { name: "Review swap" }).click();
+    const review = page.getByRole("dialog", { name: "Review swap" });
+    await expect(review).toContainText("This needs 2 private proofs", {
+      timeout: 60_000,
+    });
+    await expect(review.getByText(/Hold the whole/)).toHaveCount(0);
+    await expect(review).toContainText(
+      /Relayer fee|Gas paid in ETH by your wallet/,
+    );
+  } finally {
+    expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
+  }
+  expect(problems).toEqual([]);
 });
