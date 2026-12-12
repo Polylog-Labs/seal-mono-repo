@@ -227,7 +227,7 @@ test("balance digits follow frames without React commits or offscreen work", asy
   expect(result.commits).toBe(commits);
   for (let i = 1; i < result.samples.length; i++)
     expect(result.samples[i]).toBeGreaterThanOrEqual(result.samples[i - 1]);
-  const sorted = result.costs.toSorted((a, b) => a - b);
+  const sorted = result.costs.slice().sort((a, b) => a - b);
   await test.info().attach("balance-animation-profile", {
     body: JSON.stringify(
       {

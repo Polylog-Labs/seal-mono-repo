@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures/test";
-import config from "../test-support/sepolia-config.json" with { type: "json" };
+import config from "../test-support/fork-deployment.ts";
 
 test("a deposit recovery save survives a full Web Storage quota and reload", async ({
   page,
@@ -80,13 +80,16 @@ test("a deposit recovery save survives a full Web Storage quota and reload", asy
         { password: FIXTURE_PASSWORD },
       );
       vaultKey.fill(0);
+      const ciphertext = await readAccountStorage(session.storageKey);
+      if (!ciphertext || !session.vault.sealWallet)
+        throw new Error("The saved account has no deposit history");
       const result = {
         identity: session.vault.keys.spendKeyHash.toString(),
         // The deposit's note, with the opening that spends it.
         opening: session.vault.sealWallet.notes.find(
           (note: { cm: string }) => note.cm === deposit,
         )?.blind,
-        bytes: (await readAccountStorage(session.storageKey)).length,
+        bytes: ciphertext.length,
         localBytes: localStorage.getItem(session.storageKey)?.length,
         key: accountDataKey(session.storageKey),
       };
@@ -100,4 +103,42 @@ test("a deposit recovery save survives a full Web Storage quota and reload", asy
   expect(restored.bytes).toBeGreaterThan(2_000_000);
   expect(restored.localBytes).toBeLessThan(500);
   expect(restored.key).not.toContain(":v1:");
+});
+
+test("a second deployment reuses the account identity and keeps its own notes and recovery records", async ({
+  page,
+}) => {
+  await page.goto("/sandbox");
+  const result = await page.evaluate(async (config) => {
+    const { accountAccessFixture } = await import(
+      /* @vite-ignore */ "/e2e/fixtures/account-access.ts"
+    );
+    const account = await accountAccessFixture(config);
+    try {
+      const identity = await account.enroll();
+      await account.saveDepositDraft(1);
+      account.close();
+      const other = await account.otherDeployment();
+      const original = await account.open();
+      return {
+        sameIdentity:
+          identity === other.identity && identity === original.identity,
+        distinctStorage: account.storageKey !== other.storageKey,
+        otherNotes: other.notes,
+        otherPayloads: Object.keys(other.payloads ?? {}),
+        originalNotes: account.session()?.vault.sealWallet?.notes.length,
+        originalPayload: original.payloads?.test,
+      };
+    } finally {
+      account.close();
+    }
+  }, config);
+  expect(result).toEqual({
+    sameIdentity: true,
+    distinctStorage: true,
+    otherNotes: 0,
+    otherPayloads: [],
+    originalNotes: 1,
+    originalPayload: "saved recovery record",
+  });
 });

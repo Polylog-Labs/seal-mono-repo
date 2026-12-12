@@ -32,11 +32,11 @@ applyAppearance(readAppearance());
 const what = (new URLSearchParams(location.search).get("for") ??
   "withdrawal") as RefreshFor;
 const idleUsdc = { symbol: "USDC", decimals: 6, mode: "idle" };
-const action = reviewAmount(1_000_000000n, 6, "USDC");
+const action = reviewAmount(1_000_000000n, 6, "USDC", "nearest");
 const copy = refreshCopy({
   what,
   action: action.text,
-  note: positionSharesText(idleUsdc, 1_993_941604n, undefined),
+  note: positionSharesText(idleUsdc, 1_993_941604n, undefined, "nearest"),
   fee: positionSharesText(idleUsdc, 367895n, undefined, "up"),
   notes: 1,
   seenBy: "maker",

@@ -378,7 +378,11 @@ test("a stalled threaded worker is terminated before a single worker verifies th
     const NativeWorker = globalThis.Worker;
     let stalledWorker: Worker | undefined;
     globalThis.Worker = class extends NativeWorker {
-      override postMessage(message: any, options?: StructuredSerializeOptions) {
+      override postMessage(
+        message: any,
+        arg?: StructuredSerializeOptions | Transferable[],
+      ) {
+        const options = Array.isArray(arg) ? { transfer: arg } : arg;
         if (!this.url.pathname.endsWith("/stark-prover.js")) {
           super.postMessage(message, options);
           return;

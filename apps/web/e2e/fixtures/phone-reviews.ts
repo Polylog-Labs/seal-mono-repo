@@ -8,7 +8,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { AbiCoder, Wallet, getAddress, id } from "ethers";
+import { AbiCoder, Wallet, id } from "ethers";
 import relayInfo from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json" with { type: "json" };
 import transferQuote from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json" with { type: "json" };
 import withdrawalQuote from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-withdraw.json" with { type: "json" };

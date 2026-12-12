@@ -71,7 +71,7 @@ async function watchFrames(page: Page) {
       const orders = document.querySelector(".overview-orders .orders-panel");
       const positions = document.querySelector(".overview-assets");
       const figure = balance?.querySelector('[data-testid="private-balance"]');
-      const frame = {
+      const frame: Omit<Frame, "t"> = {
         boot: [...document.querySelectorAll(".boot-screen")].some(shown),
         progress: [...document.querySelectorAll(".boot-progress")].some(shown),
         cover: !!document.querySelector(".boot-cover"),
