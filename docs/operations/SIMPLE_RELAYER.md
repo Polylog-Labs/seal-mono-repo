@@ -772,6 +772,26 @@ reserves one write before its database transaction. The database commits the
 stamp with the copy. Tor users on a service without exported circuits share
 its existing 3,000-request minute budget.
 
+Validated requests for background RPC work also share 120 credits per
+minute per client, refilling at two per second. A Tor service without
+exported circuits shares 6,000 credits per minute across its clients.
+Weights reflect the work a route can request. Cache hits and provider
+retries can change the number of upstream calls.
+
+| Request | Credits |
+| --- | ---: |
+| Direct or batch fee grid | 1 |
+| Register a deposit address | 2 |
+| Check a book cancellation | 3 |
+| Publish an intent, quote or submit a deposit | 4 |
+| Quote a market swap through the book | 6 |
+
+When credits are short the client receives HTTP 429 with `Retry-After`.
+The request keeps its work stamp and write token and starts no cooldown.
+Submitting an already priced direct spend, status polls and local storage
+do not use those credits. The RPC scheduler reserves capacity for signing,
+broadcast and recovery across all clients.
+
 A client waits 2 seconds between two quotes and 15 seconds between two writes of
 another kind, such as two submissions;
 sooner, it is told 429 `Intent service cooldown` with `Retry-After`. Tor clients,

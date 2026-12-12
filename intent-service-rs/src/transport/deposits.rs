@@ -14,7 +14,7 @@
 //! `{"error": code, "message": text}`; a simulated revert adds `reason`, the contract error.
 
 use super::{
-    api::{Api, Client, refuse},
+    api::{Api, Client, RpcRoute, refuse},
     deposit_addresses::error,
     rpc::now,
     wire,
@@ -148,21 +148,14 @@ pub async fn quote(
     if let Err(screen) = config.screen_deposit(input.owner) {
         return screened(screen);
     }
-    if let Some(response) = api.admit_write(&client, work, Some(("quote", None))) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::DepositQuote) {
         return response;
     }
-    let Ok(head) = api.rpc.background().head(config).await else {
+    let rpc = api.rpc.background();
+    let Ok(head) = rpc.head(config).await else {
         return unavailable();
     };
-    let Ok(priced) = deposit::price(
-        config,
-        &api.rpc.background(),
-        &head,
-        asset,
-        config.deposit_gas,
-        "config",
-    )
-    .await
+    let Ok(priced) = deposit::price(config, &rpc, &head, asset, config.deposit_gas, "config").await
     else {
         return unavailable();
     };
@@ -172,8 +165,7 @@ pub async fn quote(
     // The cap the owner signs: the fee at the signing gas price, so a gas rise before submission
     // does not refuse the deposit. It stays below the amount, as every cap must.
     let max_fee = priced.cap_tokens.min(amount - U256::from(1));
-    let Ok(nonce) = api
-        .rpc
+    let Ok(nonce) = rpc
         .call(scope.adapter, deposit::noncesCall(input.owner), &head)
         .await
     else {
@@ -244,7 +236,7 @@ pub async fn submit(
         Ok(checked) => checked,
         Err(refusal) => return refused(refusal),
     };
-    if let Some(response) = api.admit_write(&client, work, Some(("deposit", None))) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::Deposit) {
         return response;
     }
     let id = deposit::digest(config.chain_id, scope.adapter, &request);
@@ -261,7 +253,7 @@ pub async fn submit(
     }
     let fee = match runner::fee(
         config,
-        &api.rpc,
+        &api.rpc.background(),
         scope.adapter,
         &request,
         &signature,

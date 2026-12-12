@@ -10,7 +10,7 @@
 //! `{"error": code, "message": text}`.
 
 use super::{
-    api::{Api, Client, refuse},
+    api::{Api, Client, RpcRoute, refuse},
     rpc::{Rpc, SimulationRevert, now},
     wire,
 };
@@ -191,7 +191,7 @@ pub async fn register(
             );
         }
     };
-    if let Some(response) = api.admit_write(&client, work, Some(("deposit-address", None))) {
+    if let Some(response) = api.admit_rpc(&client, work, RpcRoute::Register) {
         return response;
     }
     match derivation(&api.config, &api.rpc.background(), scope.factory).await {
