@@ -1,5 +1,6 @@
 import SealStark.IdealCache
 import SealStark.LazyDraw
+import SealStark.DigestExperiment
 
 namespace SealStark.FirstAlphaBridge
 
@@ -131,5 +132,37 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.LazyDraw.factor
 #print axioms SealStark.LazyDraw.observed
 #print axioms SealStark.LazyDraw.direct
+#print axioms SealStark.DigestExperiment.execute_pure
+#print axioms SealStark.DigestExperiment.play_pure
+#print axioms SealStark.DigestExperiment.execute_bind
+#print axioms SealStark.DigestExperiment.play_bind
+#print axioms SealStark.DigestExperiment.coins
+#print axioms SealStark.DigestExperiment.raw
+#print axioms SealStark.DigestExperiment.digest_only
+#print axioms SealStark.DigestExperiment.ignore_one
+#print axioms SealStark.DigestExperiment.ignore
+#print axioms SealStark.DigestExperiment.experiment
+#print axioms SealStark.DigestExperiment.real_pure
+#print axioms SealStark.DigestExperiment.real_step
+#print axioms SealStark.DigestExperiment.real_coins
+#print axioms SealStark.DigestExperiment.real_raw
+#print axioms SealStark.DigestExperiment.real_typed
+#print axioms SealStark.DigestExperiment.preserves
+#print axioms SealStark.DigestExperiment.saved_hit
+#print axioms SealStark.DigestExperiment.discard_resume
+#print axioms SealStark.DigestExperiment.eager
+#print axioms SealStark.DigestExperiment.prefix_wire
+#print axioms SealStark.DigestExperiment.raw_prefix
+#print axioms SealStark.DigestExperiment.typed
+#print axioms SealStark.DigestExperiment.replay
+#print axioms SealStark.DigestExperiment.saved_restore
+#print axioms SealStark.DigestExperiment.mirror_record
+#print axioms SealStark.DigestExperiment.fresh_joint
+#print axioms SealStark.DigestExperiment.installed_first
+#print axioms SealStark.DigestExperiment.installed_other
+#print axioms SealStark.DigestExperiment.installed_short
+#print axioms SealStark.DigestExperiment.installed_project
+#print axioms SealStark.DigestExperiment.unchanged
+#print axioms SealStark.DigestExperiment.cached_joint
 
 end SealStark.FirstAlphaBridge

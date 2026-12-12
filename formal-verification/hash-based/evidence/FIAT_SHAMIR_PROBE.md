@@ -251,8 +251,22 @@ a stored trace in an extended cache leaves the cache unchanged.
 For both prefix layouts, `LazyDraw.direct` compares one fresh lazy draw
 with conditional sampling at the same bound for any continuation that
 receives the encoded response and the entire remaining digest cache.
-The open step is composing this comparison across adaptive clients,
-including raw prefix requests that occur before any typed call.
+
+[DigestExperiment](../arklib/SealStark/DigestExperiment.lean) works with
+the same private coins, byte oracle and withdrawal client as `runReal`.
+`ignore_one` moves an unused digest query past an adaptive continuation
+that can alternate between private coins and new digest queries.
+`eager` shows why a raw prefix may run the sampler immediately. The client
+receives only the first digest, and the extra reads leave its eventual
+output distribution unchanged. This comparison projects away the final
+cache. Intermediate cache contents really can differ.
+
+`raw_prefix` and `typed` expose different projections of a common internal
+observation. Given matching caches at a fresh key, `fresh_joint` bounds
+its distance to the corresponding ideal dispatch, including the rebuilt
+digest cache. Given a saved trace at a repeated key, `cached_joint` gives
+exact equality. The remaining work is to preserve these premises across
+arbitrary client histories and compose the per-call bounds.
 
 Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
 the target permits at most `Q` ideal quintic queries, including any made
@@ -300,7 +314,7 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake build SealStark.IdealCache SealStark.LazyDraw && \
+(cd formal-verification/hash-based/arklib && lake build SealStark.DigestExperiment && \
   lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
