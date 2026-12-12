@@ -488,9 +488,10 @@ It pins ArkLib and its dependencies in its Lake manifest.
   51-bit packing used by the Solidity verifier recovers every coefficient.
 * The [Fiat–Shamir probe](evidence/FIAT_SHAMIR_PROBE.md) checks the newer
   ArkLib transfer theorem in a separate checkout and traces direct P100T
-  withdrawal. The first open bridge relates the alpha draw and its raw
-  Keccak history to one cached statement/node challenge. The probe records
-  the open extraction and query-budget premises.
+  withdrawal. `DigestExperiment.bridge` compares the bounded alpha draw to
+  a cached quintic for any adaptive client, including raw digest queries
+  and shared refills. The next typed challenge, `zeta`, the verifier loop,
+  extraction and query accounting across rounds remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
