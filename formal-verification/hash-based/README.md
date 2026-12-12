@@ -490,7 +490,9 @@ It pins ArkLib and its dependencies in its Lake manifest.
   ArkLib transfer theorem in a separate checkout and traces direct P100T
   withdrawal. `DigestExperiment.bridge` compares the bounded alpha draw to
   a cached quintic for any adaptive client, including raw digest queries
-  and shared refills. The next typed challenge, `zeta`, the verifier loop,
+  and shared refills. `SamplerFuel.common_simulator` uses a single
+  simulator at all finite retry limits of at least three blocks.
+  The next typed challenge, `zeta`, the deployed verifier loop,
   extraction and query accounting across rounds remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
