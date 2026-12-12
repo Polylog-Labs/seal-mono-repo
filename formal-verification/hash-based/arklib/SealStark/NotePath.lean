@@ -188,14 +188,13 @@ theorem snapshot (H : Hash Digest) (h : Input → Digest) (notes : List Note)
 
 /-- Evidence read from the path and commitment-forwarding rows of an input.
 The initial counters are the two carried words before the first path bit. -/
-structure InputRows (hash : Input → Digest) (cm : Digest) (r : Nat → F) (root : Digest) where
+structure PathRows (hash : Input → Digest) (cm : Digest) (r : Nat → F) where
   dummy : F
   boolean : dummy*(dummy-1) = 0
   zero : ∀ k : Fin 8, dummy*r k.val = 0
   leaf : Digest
   digest : Digest
   forward : Forward dummy cm leaf
-  publicGate : ∀ k, (1-dummy)*(digest k-root k) = 0
   low : List Step
   high : List Step
   lowLen : low.length = 16
@@ -207,6 +206,12 @@ structure InputRows (hash : Input → Digest) (cm : Digest) (r : Nat → F) (roo
   lowSteps : Counters 0 lo hi low midLo midHi
   highSteps : Counters 0 midHi midLo high 0 0
   path : Gates hash leaf (low++high) digest
+
+/-- A path whose final digest is constrained against a particular public root.
+The direct AIR exporter supplies this last gate separately from the path data. -/
+structure InputRows (hash : Input → Digest) (cm : Digest) (r : Nat → F) (root : Digest)
+    extends PathRows hash cm r where
+  publicGate : ∀ k, (1-dummy)*(digest k-root k) = 0
 
 def InputRows.position {hash cm r root} (v : InputRows hash cm r root) :=
   v.lo.val + 65536*v.hi.val

@@ -292,14 +292,15 @@ It pins ArkLib and its dependencies in its Lake manifest.
   field equations, including Booleanity of the 16 range lanes and 21 carry bits.
   It reuses the primality certificate and field from ArkLib's CompPoly dependency.
   Its conclusion supplies the balance equation used by the note-binding proof.
-* `SealStark.TransactRootLane0.enabled_root_lane` binds all eight digest
-  lanes to the public root for either direct P100T transact input. The Rust
-  exporter locates each constraint in the production expression graph and
-  records the selector column and both input rows. Lean checks that the
-  selector is 1 at each row. The hypotheses are a zero dummy register and a
-  vanishing emitted gate at the selected row. These are the lane equalities
-  used by `NotePath.InputRows.member`. Both the selector theorem and the
-  lane theorem report `propext`, `Classical.choice`, and `Quot.sound`.
+* `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
+  equations for either direct P100T circuit. It derives the final gate of
+  `NotePath.InputRows` from path data, the corresponding trace registers
+  and vanishing of all eight exported lanes. The two transact inputs use
+  rows 39 and 87. The eight consolidation inputs use offset 45 in each
+  64-row block. The proof checks every consolidation selector entry.
+  `checks_iff`, `reject_changed_lane` and `witness` characterize the gates
+  and give both a rejection result and a construction for arbitrary
+  public words. From `arklib/`, run `lake env lean ../evidence/DirectRootAxioms.lean`.
   [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#6-1-empty-merkle-leaves-and-backing).
 * `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.
   At each enabled input it follows the commitment into a 32-level path, reconstructs

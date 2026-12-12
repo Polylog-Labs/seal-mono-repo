@@ -588,30 +588,52 @@ and coding-theory arguments do not require a secret setup.
 
 ### 6.1 Empty Merkle leaves and backing
 
-**First-input public root, lane 0.** For direct P100T transact, the
-`transact_root_lane0_export` regression identifies constraint 355
-(zero-based) in the production symbolic graph and exports its expression
-and all 256 entries of periodic selector column 9. The emitted expression
-is `s * (1 - d) * (digest[0] - root[0])`. In
-`SealStark.TransactRootLane0.selector_active`, Lean reduces the exported
-table lookup at root row 39 to 1. Given the witness register `d = 0` and
-vanishing of that emitted expression on row 39,
-`SealStark.TransactRootLane0.enabled_lane0` derives the lane-0 equality
-used by `InputRows.member`. The remaining lanes, the second input, the
-compiled verifier connection, and the extraction of a satisfying trace
-remain open. #626's packed settlement decoder has its own byte-decoding
-scope. The FRI and transcript execution paths still require refinement.
+**Public roots of direct spends.** Both direct P100T AIRs constrain
+eight lanes at the end of each input path. The Rust tests in
+`crates/seal-core/tests/note_gates.rs` locate each equation exactly once in
+the production symbolic expressions and export the matching expression,
+the periodic selector and the input rows to Lean. Constraint indices start
+at zero.
 
-From `crates/`, regenerate the checked Lean expression with
+| AIR | Root rows | Selector column 9 | Export |
+| --- | --- | --- | --- |
+| Transact | 39 and 87 | 256 entries | `TransactRootLane0Data`, starting at constraint 355 |
+| Consolidate | 45, 109, 173, 237, 301, 365, 429, 493 | 64 entries repeated eight times | `ConsolidateRootData`, constraints 304–311 |
+
+`SealStark.DirectRootGate.Consolidate.column` proves that the exported
+period contains a one at offset 45 and zeros elsewhere. `schedule`
+identifies exactly the eight selected rows in the 512-row trace.
+`SealStark.TransactRootLane0.input_selector_active` supplies the selector
+values for both transact inputs.
+
+For either layout, the emitted lane is
+`s * ((1 - d) * (digest[k] - root[k]))`. At a selected row the eight
+equations vanish if and only if the input is a dummy (`d = 1`) or the
+entire digest equals the public root. `DirectRootGate.Layout.witness`
+constructs simultaneous enabled solutions of these gates for arbitrary
+public words. `reject_changed_lane` excludes a different word in any lane
+of an enabled input.
+
+`DirectRootGate.Layout.member` takes the remaining commitment-forwarding,
+path and counter equations, identifies the dummy flag and final digest
+with the corresponding trace registers, and derives the public-root gate
+used by `NotePath.InputRows.member`. Connecting verifier acceptance to a
+trace satisfying all these equations remains open. The packed settlement
+decoder, FRI folds and transcript programs have separate refinement
+obligations.
+
+To regenerate both modules and then compare them with the production AIRs,
+run these commands from `crates/`. For a read-only check run only the
+second command.
 
 ```sh
-SEAL_REGENERATE_ROOT_LANE0=1 cargo test --locked --release -p seal-core --test note_gates transact_root_lane0_export
-cargo test --locked --release -p seal-core --test note_gates transact_root_lane0_export
+SEAL_REGENERATE_ROOT_LANE0=1 cargo test --locked --release -p seal-core --test note_gates root_lane
+cargo test --locked --release -p seal-core --test note_gates
 ```
 
-Run the second command to compare the exported artifact to the checked-in
-module. Then run the Lean build in `formal-verification/hash-based/arklib`.
-
+Run `just formally-verify-stark-arklib` from the repository root and
+`lake env lean ../evidence/DirectRootAxioms.lean` in
+`formal-verification/hash-based/arklib` to inspect the proof dependencies.
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and
 consolidation authenticate the computed note commitment at a 32-bit position
