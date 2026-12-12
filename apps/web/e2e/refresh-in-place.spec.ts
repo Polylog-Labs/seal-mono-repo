@@ -12,6 +12,10 @@ test("Refresh updates in place without opening a panel", async ({
   await accountWallet(context);
   await installPool(page, mock);
   await createAccount(page);
+  // A click during the initial sync joins it instead of starting another read.
+  await expect(page.locator(".balance-card .earning-status")).toContainText(
+    "Private balance",
+  );
   const balances = page.getByRole("button", {
     name: "Refresh balances",
     exact: true,
@@ -25,7 +29,13 @@ test("Refresh updates in place without opening a panel", async ({
     const read = page.waitForRequest(
       (request) =>
         request.url() === rpcUrl &&
-        request.postDataJSON()?.method === "eth_getLogs",
+        [request.postDataJSON()]
+          .flat()
+          .some(
+            (q) =>
+              q.method === "eth_getLogs" &&
+              q.params[0].address.toLowerCase() === mock.pool.toLowerCase(),
+          ),
     );
     await button.click();
     // It refreshed: the pool's logs were read again.
