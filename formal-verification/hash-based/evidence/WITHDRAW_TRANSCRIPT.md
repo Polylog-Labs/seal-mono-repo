@@ -163,7 +163,7 @@ OOD and FRI values, bound the effect of programming only selected keys
 and compose the steps across spends. Equality here uses the same
 classical random oracle on both sides. Replacing that oracle with
 concrete Keccak, extracting a verifier implementation and establishing
-the typed ideal-challenge bridge in [FirstAlphaBridge](FirstAlphaBridge.lean)
+the typed ideal-challenge bridge in [FirstAlphaBridge](../arklib/SealStark/FirstAlphaBridge.lean)
 are separate obligations.
 
 ## Replay
