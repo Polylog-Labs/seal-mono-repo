@@ -18,7 +18,9 @@
  *     against the pool's current root and the transaction commits it inline, paying one fee.
  *  5. Alice merges eight notes through the relayer: the transact that pays its fee note, then the
  *     consolidation, each its own transaction.
- *  6. Every relayed transaction is one proof, sent by the executor to the pool; every memo is in
+ *  5b. Dave converts two idle ETH notes to Aave and two Aave notes back to idle, paying each
+ *     fee from the converted asset. Each quote, payout and destination deposit agrees.
+ *  6. Every relayed transaction is one proof, sent by the executor to the pool or adapter. Each memo is in
  *     `GET /memos/{memoHash}` and `GET /memos/feed`.
  *  7. A second client with Alice's words and no saved state rebuilds her balances from
  *     `GET /history/logs` alone: its RPC returns no pool log.
@@ -63,6 +65,7 @@ import {
   type TransactionReceipt,
 } from "ethers";
 import {
+  CONVERT_ADAPTER,
   DEFAULT_BATCH_TIER,
   DEFAULT_BATCH_WINDOW,
   MEMO_BYTES,
@@ -248,6 +251,7 @@ async function run() {
       pool,
       deploymentBlock,
       positions: seal.config.positions,
+      adapters: { convert: seal.contracts.convertAdapter },
       rpc: options.provider ?? rpc,
       historyStore: options.historyStore,
       words,
@@ -422,11 +426,19 @@ async function run() {
     for (const receipt of receipts) {
       assert.equal(receipt.status, 1);
       assert.equal(getAddress(receipt.from), executor);
-      assert.equal(getAddress(receipt.to!), getAddress(pool));
       const tx = (await rpc.getTransaction(receipt.hash))!;
-      // One proof per transaction: no multicall, no unwrap.
-      const call = SEAL_POOL.parseTransaction({ data: tx.data })!;
-      assert.ok(["transact", "consolidate"].includes(call.name), call.name);
+      if (quote.operation === "convert") {
+        assert.equal(
+          getAddress(receipt.to!),
+          getAddress(seal.contracts.convertAdapter),
+        );
+        assert.equal(CONVERT_ADAPTER.parseTransaction(tx)?.name, "convert");
+      } else {
+        assert.equal(getAddress(receipt.to!), getAddress(pool));
+        // One proof per transaction: no multicall, no unwrap.
+        const call = SEAL_POOL.parseTransaction({ data: tx.data })!;
+        assert.ok(["transact", "consolidate"].includes(call.name), call.name);
+      }
     }
     return { status, receipts };
   };
@@ -548,10 +560,84 @@ async function run() {
     held.shares - BigInt(quotes.at(-1)!.fee),
   );
 
+  say("5b. two-note ETH conversions in both directions through the relayer");
+  const ETH_AAVE = positionId(ZeroAddress, "aave");
+  const dave = wallet("dave", DAVE);
+  const convert = async (from: string, to: string) => {
+    const input = (await dave.balances()).find((b) => b.position.id === from);
+    assert.ok(input && input.shares > 0n);
+    assert.equal(input.notes, 2);
+    assert.equal(await shares(dave, to), 0n);
+    await commitRoot();
+    const action = await dave.convert(
+      undefined,
+      from,
+      to,
+      input.shares,
+      1n,
+      await relay("convert", from),
+    );
+    assert.equal(action.consolidations.length, 0);
+    const quote = quotes.at(-1)!;
+    assert.equal(quote.operation, "convert");
+    assert.equal(quote.newRoot, false);
+    const result = await relayed(quote);
+    assert.equal(result.receipts.length, 1);
+    const receipt = result.receipts[0];
+    assert.equal(receipt.hash, action.transactionHash);
+    assert.ok(!commitsInline(receipt));
+    const event = (address: string, name: string) => {
+      const abi = address === pool ? SEAL_POOL : CONVERT_ADAPTER;
+      const events = receipt.logs
+        .filter((log) => log.address === getAddress(address))
+        .map((log) => abi.parseLog(log))
+        .filter((log) => log?.name === name);
+      assert.equal(events.length, 1, name);
+      return events[0]!.args;
+    };
+    const adapter = seal.contracts.convertAdapter;
+    const converted = event(adapter, "Converted");
+    const paid = event(pool, "Payout");
+    const minted = event(pool, "Deposit");
+    assert.equal(paid.positionId, BigInt(from));
+    assert.equal(paid.recipient, getAddress(adapter));
+    assert.equal(paid.relayer, executor);
+    assert.equal(paid.shares, input.shares);
+    assert.equal(paid.fee, BigInt(quote.fee));
+    assert.ok(paid.fee > 0n && paid.assets > paid.fee);
+    assert.equal(converted.fromPosition, BigInt(from));
+    assert.equal(converted.toPosition, BigInt(to));
+    assert.equal(converted.sharesIn, input.shares);
+    assert.equal(converted.amount, paid.assets - paid.fee);
+    assert.equal(minted.positionId, BigInt(to));
+    assert.equal(minted.amount, converted.amount);
+    assert.equal(minted.commitment, converted.commitment);
+    assert.equal(minted.shares, converted.sharesOut);
+    assert.ok(minted.shares > 0n);
+    assert.equal(await shares(dave, from), 0n);
+    assert.equal(await shares(dave, to), minted.shares);
+    console.log(
+      `   ${from === ETH ? "idle to Aave" : "Aave to idle"}: ${receipt.gasUsed} gas, ${paid.fee} wei paid`,
+    );
+    return receipt;
+  };
+  await dave.deposit(depositor, ETH, parseEther("1"), 1n);
+  await dave.deposit(depositor, ETH, parseEther("2"), 1n);
+  const intoAave = await convert(ETH, ETH_AAVE);
+  // The converted note and one fresh Aave deposit pay for the reverse leg.
+  await dave.deposit(depositor, ETH_AAVE, parseEther("1"), 1n);
+  const intoIdle = await convert(ETH_AAVE, ETH);
+
   say("6. the memo store holds every relayed action's memo");
-  const actions = [transfer, claim, withdraw, consolidation].flatMap((r) =>
-    r.receipts.flatMap(memoHashes),
-  );
+  const actions = [
+    ...transfer.receipts,
+    ...claim.receipts,
+    ...bobOut.receipts,
+    ...withdraw.receipts,
+    ...consolidation.receipts,
+    intoAave,
+    intoIdle,
+  ].flatMap(memoHashes);
   // The relayer stores memos off its queue once each transaction is mined.
   for (const hash of actions) {
     const memo = await until(`memo ${hash}`, async () => {
@@ -797,7 +883,6 @@ async function run() {
   await commitRoot();
   // Carol's note, newer than every committed root.
   const carol = wallet("carol", CAROL);
-  const dave = wallet("dave", DAVE);
   await carol.deposit(depositor, ETH, parseEther("1"), 1n);
 
   // The batch. Everything the executor spends or earns from here on is the batch's.
@@ -1146,6 +1231,28 @@ async function run() {
       receipt: withdraw.receipts[0],
     },
     {
+      id: "convert-idle-aave-2-relayed",
+      label:
+        "Convert idle ETH to Aave through the relayer (two notes, public fee)",
+      method: "ConvertAdapter.convert",
+      action: "convert",
+      operation: "convert",
+      notes: 2,
+      relayed: true,
+      receipt: intoAave,
+    },
+    {
+      id: "convert-aave-idle-2-relayed",
+      label:
+        "Convert Aave ETH to idle through the relayer (two notes, public fee)",
+      method: "ConvertAdapter.convert",
+      action: "convert",
+      operation: "convert",
+      notes: 2,
+      relayed: true,
+      receipt: intoIdle,
+    },
+    {
       id: `consolidate-${CLAIM_BATCH}`,
       label: `Merge ${CLAIM_BATCH} notes into one`,
       method: "SealPool.consolidate",
@@ -1260,7 +1367,7 @@ async function run() {
     const report = {
       version: 1,
       notice:
-        "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool: ETH in its idle position. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
+        "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool and ConvertAdapter. Conversions use both ETH positions. All other actions use idle ETH. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
       measuredAt: new Date().toISOString(),
       chain: {
         kind: "anvil",
