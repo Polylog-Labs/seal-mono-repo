@@ -113,13 +113,14 @@ def rootM {I : Type} (label : I → Digest) : LeafOracle.Tree I → OracleComp M
     let b ← rootM label r
     liftM (MerkleSpec.query (wire (parentInput 0 a b)))
 
-private def DelaysInstall {X : Type} (put : MerkleSpec.QueryCache → MerkleSpec.QueryCache)
+/-- Installing the leaf table can wait until this computation returns. -/
+def DelaysInstall {X : Type} (put : MerkleSpec.QueryCache → MerkleSpec.QueryCache)
     (oa : OracleComp MerkleSpec X) : Prop := ∀ cache,
   (simulateQ (randomOracle (spec := MerkleSpec)) oa).run (put cache) =
     (do let (x,cache') ← (simulateQ (randomOracle (spec := MerkleSpec)) oa).run cache
         pure (x,put cache'))
 
-private theorem delays_bind {X Y : Type} (put : MerkleSpec.QueryCache → MerkleSpec.QueryCache)
+theorem delays_bind {X Y : Type} (put : MerkleSpec.QueryCache → MerkleSpec.QueryCache)
     (m : OracleComp MerkleSpec X) (f : X → OracleComp MerkleSpec Y)
     (hm : DelaysInstall put m) (hf : ∀ x, DelaysInstall put (f x)) :
     DelaysInstall put (m >>= f) := by
@@ -129,7 +130,20 @@ private theorem delays_bind {X Y : Type} (put : MerkleSpec.QueryCache → Merkle
   rintro ⟨x,c⟩
   exact hf x c
 
-private theorem root_delays (n : ℕ) (key : Fin n → Wire) (inj : Function.Injective key)
+/-- Repeat queries and prior hits away from the pending leaves are allowed. -/
+theorem delays_query (n : ℕ) (key : Fin n → Wire) (inj : Function.Injective key)
+    (label : Fin n → Digest) (q : Wire) (away : ∀ i, key i ≠ q) :
+    DelaysInstall (install n key label) (liftM (MerkleSpec.query q) : OracleComp MerkleSpec Digest) := by
+  intro c
+  simp only [simulateQ_spec_query]
+  change (MerkleSpec.randomOracle q).run (install n key label c) =
+    ((MerkleSpec.randomOracle q).run c >>= fun pair => pure (pair.1,install n key label pair.2))
+  rw [randomOracle.run_eq, randomOracle.run_eq, install_away n key label c q away]
+  cases h : c q with
+  | some v => simp
+  | none => simp [install_update n key inj label c q away]
+
+theorem root_delays (n : ℕ) (key : Fin n → Wire) (inj : Function.Injective key)
     (separate : ∀ i, (key i).length ≠ 64) (label : Fin n → Digest) (tree : LeafOracle.Tree (Fin n)) :
     DelaysInstall (install n key label) (rootM label tree) := by
   induction tree with
@@ -138,17 +152,11 @@ private theorem root_delays (n : ℕ) (key : Fin n → Wire) (inj : Function.Inj
     apply delays_bind _ _ _ hl
     intro a
     apply delays_bind _ _ _ hr
-    intro b c
+    intro b
     let q := wire (parentInput 0 a b)
     have away (i) : key i ≠ q := fun eq => separate i
       ((congrArg List.length eq).trans (by simp [q,wire,parentInput]))
-    simp only [simulateQ_spec_query]
-    change (MerkleSpec.randomOracle q).run (install n key label c) =
-      ((MerkleSpec.randomOracle q).run c >>= fun pair => pure (pair.1,install n key label pair.2))
-    rw [randomOracle.run_eq, randomOracle.run_eq, install_away n key label c q away]
-    cases h : c q with
-    | some v => simp
-    | none => simp [install_update n key inj label c q away]
+    exact delays_query n key inj label q away
 
 /-- Exact simulation of a fresh fixed commitment stage, including its public
 root and all subsequent queries. The reference computes the root before it

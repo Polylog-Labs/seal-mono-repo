@@ -17,6 +17,7 @@ import SealStark.RootFri
 import SealStark.KeccakChallenge
 import SealStark.CalldataScan
 import SealStark.LeafCache
+import SealStark.TraceAlpha
 import SealStark.LeafDisclosure
 import SealStark.PowerTables
 import SealStark.CompressedQueries

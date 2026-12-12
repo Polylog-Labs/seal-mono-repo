@@ -1,8 +1,7 @@
 # Direct P100T withdrawal transcript inventory
 
-Release candidate `7991d5cb9b67344aded78a43bc5f33c0ba6009cf` from #632.
-The PR base `16ee63beb6a8e021b133998b44bf45531c235336` changes the
-whitepaper only. The checked-in `transact-withdraw-p100t.json` has
+The original withdrawal inventory used candidate
+`7991d5cb9b67344aded78a43bc5f33c0ba6009cf`. The checked-in `transact-withdraw-p100t.json` has
 SHA-256 `9b68d84cf76cd5eb331b6a1d886728205af7d3561e703effdef19c230765b51f`.
 
 The inventory covers the 79,456 hex-decoded proof bytes in `calldata`
@@ -13,11 +12,26 @@ occupies 20 bytes and a Keccak digest occupies 32. The
 [range generator](../../../scripts/hash-based/inventory-withdraw-transcript.py)
 follows [the encoder](../../../crates/seal-core/src/evm/encode.rs), checks
 the generated Solidity boundaries, and derives the variable Merkle
-suffix from the fixture's query positions.
+suffix from independently drawn query positions. Given the generated
+verifier data tables, the public words and calldata, it reconstructs the
+challenge stream with Foundry Keccak, checks every extension challenge,
+verifies the grinding condition and compares all 17 indices before sizing
+the sibling lists. This replay only checks the transcript and partition.
+The separate verifier tests check the AIR, FRI and Merkle authentication.
+
+| P100T fixture | Public words | Proof bytes | Intervals | First flush bytes | FRI rounds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| transact-withdraw | 76 | 79,456 | 646 | 604 | 3 |
+| transact-transfer | 76 | 79,264 | 646 | 604 | 3 |
+| consolidate-three | 93 | 83,740 | 682 | 672 | 4 |
+| consolidate-eight | 93 | 86,428 | 682 | 672 | 4 |
+
+Detailed offsets below refer to the withdrawal fixture. The output includes
+the SHA-256 of each fixture, every flush and the remaining words at each draw.
 
 SECURITY.md states two separate obligations, the computational assumption
 on ChaCha12 and joint transcript simulation. This result discharges byte
-accounting for one direct profile and identifies which conditional
+accounting for both direct profiles and identifies which conditional
 simulation statements address each region. The same-witness freshness
 test supplies execution evidence. The ChaCha12 assumption and joint
 transcript simulation remain open.
@@ -30,7 +44,7 @@ digests are read again as Merkle roots during authentication.
 
 | Proof range | Length | Data and verifier read | Available at the next challenge | Coverage |
 | --- | ---: | --- | --- | --- |
-| `[0,32)` | 32 | Trace commitment, `transcript` then `merkle3` | Public words, STARK seed and this root before AIR alpha | Open, first salted commitment |
+| `[0,32)` | 32 | Trace commitment, `transcript` then `merkle3` | Public words, STARK seed and this root before AIR alpha | Conditional through the first challenge under `TraceAlpha.fresh_stage` |
 | `[32,64)` | 32 | Quotient commitment, `transcript` then `merkle3` | AIR alpha and both newly absorbed roots before zeta | Open, salted commitment |
 | `[64,96)` | 32 | Randomizer commitment, `transcript` then `merkle3` | Same zeta input | Open, salted commitment |
 | `[96,196)` and `[196,296)` | 100 + 100 | Five randomizer evaluations at zeta, then five extra codeword evaluations. Canonical scan, absorb, DEEP. | Earlier roots and zeta, PCS seed and all OOD openings before alphaPcs | First five conditional on the algebraic lemma, extra five open |
@@ -118,36 +132,55 @@ the joint salted commitment simulation.
   advantage. Ideal uniform field sampling and the finite-prefix failure
   term are separate from joint transcript simulation.
 
-## First open simulation step
+## Trace root through the first challenge
 
-The first missing output is the 32-byte trace root at `[0,32)`. The
-simulator starts with the 76 public words, the direct P100T configuration,
-the STARK seed bytes, and the shared byte-oracle state and observer history
-before this proof. It has no private trace or spend opening. It must produce
-a trace root and retain enough simulated label and row state to later open
-the verifier-selected rows consistently with that root and with the OOD
-evaluations. Once the root is absorbed it must allow the alpha draw on the
-same oracle, then preserve the root during all later adaptations.
+[`TraceAlpha.public_view`](../arklib/SealStark/TraceAlpha.lean) gives an
+exact equality of oracle computations for this prefix. Its simulator
+needs the public configuration, 268-byte STARK seed, public words, prior
+oracle cache and a flush budget. It samples uniform independent 32-byte
+labels for the entire trace tree and computes its root by querying the
+same oracle on 64-byte child pairs. It absorbs the seed, this root and the
+little-endian Montgomery images of the public words. The first flush has
+604 bytes for transact and 672 for consolidate. Each further flush hashes
+the previous 32-byte digest. The sampler takes low words first, masks
+each to 31 bits and rejects values at or above 2,130,706,433. It returns
+five accepted lanes, the last digest and the number of unused words, or
+reports exhaustion. Equality holds for every finite budget, including
+the three-flush cutoff used in the separate sampling bound.
 
-Any already answered raw queries, including possible trace leaf preimages,
-internal Merkle nodes and transcript prefixes queried in anticipation,
-must keep their original answers. Repeated queries must stay consistent
-across the transcript and authentication paths. A simulator must bound
-failure due to prior hits and collisions and preserve the joint view of the
-observer before selection and after disclosure. The inventory and the
-freshness test establish no such simulator.
+The real side requires pairwise distinct trace leaf keys absent from the
+initial cache. They must be 868 bytes for transact or 864 for consolidate.
+Existing answers for the transcript, parent nodes and refills are allowed.
+The proof uses the size separation of these keys and never replaces an
+existing answer. The separate `LeafOracle.preparation_failure` bound
+requires its own salt and prior-query hypotheses.
+
+`TraceAlpha.fresh_stage` additionally preserves any later oracle computation
+and the final cache **after installing the actual private leaf keys**.
+This is the remaining dependency on the trace. A full simulator must
+open the selected rows consistently with the sampled labels and later
+OOD and FRI values, bound the effect of programming only selected keys
+and compose the steps across spends. Equality here uses the same
+classical random oracle on both sides. Replacing that oracle with
+concrete Keccak, extracting a verifier implementation and establishing
+the typed ideal-challenge bridge in [FirstAlphaBridge](FirstAlphaBridge.lean)
+are separate obligations.
 
 ## Replay
 
-With the candidate's Rust toolchain and a PR checkout, run
+With the pinned Rust, Lean and Foundry toolchains, run
 
 ```sh
-python3 scripts/hash-based/inventory-withdraw-transcript.py > withdrawal-ranges.json
+python3 scripts/hash-based/inventory-withdraw-transcript.py --fixture all > direct-ranges.json
+python3 scripts/hash-based/test_direct_transcript.py
+(cd formal-verification/hash-based/arklib && lake build SealStark.TraceAlpha && lake env lean ../evidence/TraceAlphaChecks.lean)
 (cd crates && cargo test --locked --release -p seal-core --lib transact_proofs_of_one_witness_differ)
 ```
 
-The generator emits 646 records with no gap or overlap, with the final
-end equal to the measured proof length. The Rust test passed. It compares
+Each partition ends at its measured proof length with no gap or overlap.
+The Lean checks compare the first digest bytes with the five expected
+lanes and remaining count for each fixture, plus high-bit masking,
+rejection and exhaustion cases. The Rust test passed. It compares
 two valid proofs of a single withdrawal witness with identical public
 values. It checks that the trace, quotient and randomizer commitments,
 the randomizer OOD openings, and the first trace-row salt differ. The test
