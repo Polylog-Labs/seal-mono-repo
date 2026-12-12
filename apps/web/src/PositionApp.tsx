@@ -287,7 +287,8 @@ import {
 import { BalanceCard } from "./components/BalanceCard";
 import { GrowthPanel } from "./components/GrowthPanel";
 import { usePositionMarkets } from "./use-position-markets";
-import { useUsdPrices, valuePortfolio } from "./prices";
+import { useUsdPrices } from "./prices";
+import { PoolBalanceCard } from "./components/PoolBalanceCard";
 import { useWalletBalances } from "./use-wallet-balances";
 import { useWalletNetworkSwitch } from "./use-wallet-network-switch";
 import {
@@ -7346,20 +7347,6 @@ export function PositionApp({
       )}
     </section>
   );
-  /** The pool's total: shown only from current quotes ("—" otherwise). */
-  const pooled = valuePortfolio(
-    positions.map((position) => ({
-      token: {
-        symbol: position.symbol as TokenSymbol,
-        decimals: position.decimals,
-        mode: position.mode,
-      },
-      balance: markets.vaults[position.id]?.assets ?? 0n,
-      apr: markets.vaults[position.id]?.apr ?? null,
-      feeBPS: markets.vaults[position.id]?.feeBPS ?? 0,
-    })),
-    prices,
-  );
   /** Whose valuation it is: the open account on this deployment. */
   const valuationAccount = session
     ? `${config.chainId}:${config.deploymentId}:${session.storageKey}`
@@ -7444,9 +7431,6 @@ export function PositionApp({
       )?.valueUsd,
     })),
   );
-  const inventoryReady = positions.every(
-    (p) => markets.vaults[p.id]?.assets !== undefined,
-  );
   /** The card's figures: the live total, or the last known balance while it refreshes. */
   const accountFigures = balanceCardValuation(held, {
     open: !!session,
@@ -7478,7 +7462,7 @@ export function PositionApp({
   // Aged or missing quotes and rates are asked for again by the time they age, then on a
   // bounded backoff while they stay so; meanwhile the card shows its estimate.
   useRefreshWhenStale(
-    valuationEnabled && balancesShown ? held.staleAt : undefined,
+    viewingPortfolio && balancesShown ? held.staleAt : undefined,
     refreshValuation,
   );
   const excludedNote = held.excluded.length
@@ -9875,32 +9859,12 @@ export function PositionApp({
         {page === "pool" && (
           <PoolOverview
             balance={
-              <BalanceCard
-                pool
-                interactiveHighlight
-                testnet={
-                  ![1, 8453].includes(config.fork?.chainId ?? config.chainId)
-                }
-                balance={pooled.totalUsd}
-                balanceLabel={t("Vault assets · Reference USD")}
-                apr={
-                  inventoryReady && pooled.ratesComplete
-                    ? pooled.weightedApr
-                    : undefined
-                }
-                holdingsKey={config.pool}
-                fetchedAt={markets.fetchedAt}
-                assetLabel={plural(
-                  config.tokens.length,
-                  "# assets",
-                  "# assets",
-                )}
-                status={t("{network} · Live vault balances", {
-                  network: say(networkName(config)),
-                })}
-                valuationComplete={pooled.complete}
-                unavailable={!inventoryReady}
-                loading={markets.loading && !inventoryReady}
+              <PoolBalanceCard
+                key={config.deploymentId}
+                config={config}
+                markets={markets}
+                prices={prices}
+                refreshPrices={refreshPrices}
               />
             }
             caption={t("Vault balances")}

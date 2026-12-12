@@ -12,9 +12,11 @@ export type VaultMarket = {
   rateAt?: number;
   assets?: bigint;
 };
-type PositionMarkets = {
+export type PositionMarkets = {
   vaults: Record<string, VaultMarket>;
   fetchedAt: number;
+  /** Every vault's assets came from the same successful read. */
+  poolComplete?: boolean;
 };
 const empty: PositionMarkets = { vaults: {}, fetchedAt: 0 };
 /** After a failed read, the next one comes sooner: 5 s, doubling to the usual minute. */
@@ -84,7 +86,13 @@ export function mergeMarkets(
       assets: next.assets ?? last?.assets,
     };
   }
-  return { vaults, fetchedAt };
+  return {
+    vaults,
+    fetchedAt,
+    poolComplete:
+      Object.keys(read).length > 0 &&
+      Object.values(read).every((vault) => vault.assets !== undefined),
+  };
 }
 
 export function usePositionMarkets(
@@ -96,7 +104,6 @@ export function usePositionMarkets(
     config: Config;
     markets: PositionMarkets;
   }>(() => ({ config, markets: known(config) }));
-  const [loading, setLoading] = useState(false);
   const refresher = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
@@ -107,7 +114,6 @@ export function usePositionMarkets(
       current.config === config ? current : { config, markets: known(config) },
     );
     async function read() {
-      setLoading(true);
       clearTimeout(timer);
       let failed = false;
       try {
@@ -162,23 +168,27 @@ export function usePositionMarkets(
             ] as const;
           }),
         );
+        if (!active) return;
         const next = mergeMarkets(
           known(config),
           Object.fromEntries(values),
           Date.now(),
         );
+        if (readPool && !next.poolComplete) failed = true;
         memory.set(config, next);
         saveVaultRates(config, next.vaults);
-        if (active) setSnapshot({ config, markets: next });
+        setSnapshot({ config, markets: next });
       } catch {
-        // Keep the last rates: the valuation shows them as an estimate once they age.
+        // The rows can keep their last values, but an old inventory isn't a new pool total.
         failed = true;
+        if (active && readPool) {
+          const markets = { ...known(config), poolComplete: false };
+          memory.set(config, markets);
+          setSnapshot({ config, markets });
+        }
       } finally {
         failures = failed ? failures + 1 : 0;
-        if (active) {
-          setLoading(false);
-          timer = setTimeout(refresh, marketRetryDelay(failures));
-        }
+        if (active) timer = setTimeout(refresh, marketRetryDelay(failures));
       }
     }
     const refresh = oneReadAtATime(async () => {
@@ -195,5 +205,5 @@ export function usePositionMarkets(
   /** Reads the rates again now (an aged rate or price is on screen). */
   const refresh = useCallback(() => refresher.current(), []);
   const markets = snapshot.config === config ? snapshot.markets : known(config);
-  return { ...markets, loading, refresh };
+  return { ...markets, refresh };
 }

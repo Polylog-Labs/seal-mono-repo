@@ -162,7 +162,7 @@ export function BalanceCard(props: BalanceCardProps) {
         hidden={false}
         label={t("Available private balance")}
       />
-    ) : loading ? (
+    ) : loading || (pool && (unavailable || !valuationComplete)) ? (
       skeleton
     ) : locked && onLockedClick ? (
       <button
@@ -186,26 +186,13 @@ export function BalanceCard(props: BalanceCardProps) {
       // No balance is known at all (none saved, and no sync has read one).
       <div
         className="live-balance balance-unavailable"
-        data-testid={pool ? "pool-balance" : "private-balance"}
+        data-testid="private-balance"
         aria-label={say(unavailableLabel)}
       >
-        {pool ? "—" : disconnected ? "$0.000000" : say(unavailableLabel)}
+        {disconnected ? "$0.000000" : say(unavailableLabel)}
       </div>
     ) : !valuationComplete && !hidden ? (
-      pool ? (
-        // The pool's total shows from current quotes only.
-        <div
-          className="live-balance balance-unavailable"
-          data-testid="pool-balance"
-          aria-label={t("Pool value awaiting prices")}
-        >
-          —
-        </div>
-      ) : (
-        // No USD figure yet (an account never valued, waiting for a first price): its loading
-        // state, never a "valuation unavailable" message or a list of token amounts.
-        skeleton
-      )
+      skeleton
     ) : (
       <AnimatedBalance
         balance={balance}
