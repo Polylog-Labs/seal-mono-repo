@@ -3123,6 +3123,14 @@ Instructions are 8 bytes, `op | dst | a | b`:
   transport;
 * rejection of a changed statement, changed paths and tampered openings.
 
+With Python 3.11+, Forge 1.5.1 and Solidity 0.8.36 installed by `just build-contracts`,
+run `just test-root-arithmetic`. The [test](../../scripts/tests/checks/root-arithmetic.py)
+compiles the generated interpreter functions in a temporary Forge project. It runs the
+six table programs independently with four fixed inputs and twelve seeded inputs. It
+compares hashes of the accumulator and all registers against a scalar polynomial model.
+Set `SEAL_TEST_SEED` to replay a seed. This checks the interpreter in isolation. The
+whole-proof tests above also cover the transcript and the call sequence.
+
 ### A.10 Measurements
 
 Apple M4 Pro, 24 GB. The batch transaction and aggregation are in §B.5.

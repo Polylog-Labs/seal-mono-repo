@@ -150,6 +150,11 @@ check-generated: generate-verifiers build-contracts
       seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateVerifierP100T.sol \
       seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol
 
+# Compare all six root interpreter programs to scalar arithmetic. Use SEAL_TEST_SEED to replay.
+[group('prover')]
+test-root-arithmetic:
+    python3 scripts/tests/checks/root-arithmetic.py
+
 # Check hash-based circuit soundness and zero-knowledge theorems with the pinned ArkLib dependencies.
 [group('prover')]
 formally-verify-stark-arklib:
