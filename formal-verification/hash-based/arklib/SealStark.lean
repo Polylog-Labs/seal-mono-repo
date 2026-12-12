@@ -22,6 +22,7 @@ import SealStark.AlphaPrefix
 import SealStark.DigestRoute
 import SealStark.SamplerReply
 import SealStark.ChallengeView
+import SealStark.RefillTrace
 import SealStark.LeafDisclosure
 import SealStark.PowerTables
 import SealStark.CompressedQueries
