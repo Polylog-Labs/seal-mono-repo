@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { JsonRpcProvider } from "ethers";
+import {
+  assertPreflightBlock,
+  chainRuleProblems,
+  readAtOrAfter,
+  readChainRules,
+  retry,
+} from "../../lib/deploy-chain.ts";
+
+const block = { number: 123, hash: "0x" + "ab".repeat(32) };
+
+test("a preflight is current through the last permitted block", async () => {
+  const rpc = {
+    async getBlockNumber() {
+      return block.number + 12;
+    },
+    async getBlock(height: number) {
+      assert.equal(height, block.number);
+      return block;
+    },
+  };
+  await assertPreflightBlock(rpc, block, 12);
+  await assert.rejects(assertPreflightBlock(rpc, block, 11), /12 blocks old/);
+  await assert.rejects(
+    assertPreflightBlock({ ...rpc, getBlock: async () => null }, block, 12),
+    /missing or has a different canonical hash/,
+  );
+  await assert.rejects(
+    assertPreflightBlock(
+      { ...rpc, getBlockNumber: async () => 122 },
+      block,
+      12,
+    ),
+    /behind preflight block/,
+  );
+});
+
+test("a lagging replica catches up before code is read at the receipt height", async () => {
+  const heads = [122, 123, 125];
+  const rpc = new JsonRpcProvider();
+  rpc.getBlockNumber = async () => heads.shift()!;
+  const heights: number[] = [];
+  const code = await readAtOrAfter(
+    rpc,
+    block.number,
+    async (height) => {
+      heights.push(height);
+      return heights.length === 1 ? "0x" : "0x1234";
+    },
+    (value) => value !== "0x",
+    "Pool",
+    { delayMs: 0, attempts: 3 },
+  );
+  assert.equal(code, "0x1234");
+  assert.deepEqual(heights, [123, 123]);
+});
+
+test("the rehearsal is allowed exactly 48 hours before a fork and held one second later", async () => {
+  const now = 1_800_000_000;
+  const activationTime = now + 48 * 3600;
+  const current = { forkId: "0x12345678", activationTime: now - 86400 };
+  const expected = { hardfork: "osaka", forkId: current.forkId };
+  const rpc = new JsonRpcProvider();
+  rpc.send = async (method, params) => {
+    if (method === "eth_config") {
+      assert.deepEqual(params, []);
+      return { current, next: { activationTime, forkId: "0x23456789" } };
+    }
+    assert.equal(method, "eth_getBlockByNumber");
+    assert.deepEqual(params, ["latest", false]);
+    return {
+      number: "0x7b",
+      hash: block.hash,
+      gasLimit: "0x3938700",
+      baseFeePerGas: "0x3b9aca00",
+    };
+  };
+  const rules = await readChainRules(rpc);
+  assert.deepEqual(rules.block, {
+    ...block,
+    gasLimit: 60_000_000n,
+    baseFee: 1_000_000_000n,
+  });
+  assert.equal(rules.activationTime, current.activationTime);
+  assert.deepEqual(chainRuleProblems(rules, expected, 48, now), []);
+  const problems = chainRuleProblems(rules, expected, 48, now + 1);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /within 48 hours/);
+  const changed = { ...rules, forkId: rules.next!.forkId, next: undefined };
+  assert.match(chainRuleProblems(changed, expected)[0], /changed rules/);
+});
+
+test("header changes remain visible when the endpoint lacks eth_config", async () => {
+  const rpc = new JsonRpcProvider();
+  rpc.send = async (method) => {
+    if (method === "eth_config") throw new Error("Method unavailable");
+    assert.equal(method, "eth_getBlockByNumber");
+    return { ...block, gasLimit: "0x3938700", slotNumber: "0x1" };
+  };
+  const rules = await readChainRules(rpc);
+  assert.equal(rules.next, undefined);
+  assert.equal(rules.amsterdamHeader, true);
+  const problems = chainRuleProblems(rules, {
+    hardfork: "osaka",
+    forkId: "0x12345678",
+  });
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /does not answer eth_config/);
+  assert.match(problems[1], /Amsterdam/);
+});
+
+test("a temporary rate limit retries the read, while an unsupported method stops immediately", async () => {
+  const options = { attempts: 2, delayMs: 0 };
+  let attempts = 0;
+  const height = await retry(async () => {
+    if (++attempts === 1) throw new Error("rate limit");
+    return block.number;
+  }, options);
+  assert.equal(height, block.number);
+  attempts = 0;
+  await assert.rejects(
+    retry(async () => {
+      ++attempts;
+      throw new Error("Method unavailable");
+    }, options),
+    /Method unavailable/,
+  );
+  assert.equal(attempts, 1);
+});

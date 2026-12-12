@@ -88,6 +88,37 @@ contract SealPoolSharesTest is SealPoolBase {
         assertEq(pool.totalShares(id), kept);
     }
 
+    /// A second depositor buys at the accrued price, then splits a redemption with a relayer.
+    /// Check both floors by cross multiplication, using the holdings before each operation.
+    function testFuzz_yield_quotes_and_fee_split(uint80 first, uint80 second, uint16 bps, uint80 feeSeed)
+        public
+    {
+        uint256 initial = depositToken(alice, uint256(first) + 1, 1);
+        accrue(bps % 5000);
+        // Leave room for rounding in the mock reserve so the redemption is positive.
+        uint256 amount = uint256(second) + 10;
+        uint256 held = aToken.balanceOf(address(pool));
+        uint256 quoted = pool.previewDeposit(address(token), 1, amount);
+        assertFloor(quoted, amount * (initial + 1e6), held + 1);
+        uint256 minted = depositToken(bob, amount, 1);
+        assertEq(minted, quoted);
+        assertEq(pool.totalShares(id), initial + minted);
+
+        held = aToken.balanceOf(address(pool));
+        uint256 assets = pool.previewRedeem(id, minted);
+        assertFloor(assets, minted * (held + 1), initial + minted + 1e6);
+        uint256 fee = bound(feeSeed, 0, assets);
+        withdraw(id, minted, recipient, relayer, fee);
+        assertEq(token.balanceOf(recipient), assets - fee);
+        assertEq(token.balanceOf(relayer), fee);
+        assertEq(pool.totalShares(id), initial);
+    }
+
+    function assertFloor(uint256 value, uint256 numerator, uint256 denominator) private pure {
+        assertLe(value * denominator, numerator);
+        assertGt((value + 1) * denominator, numerator);
+    }
+
     /// The deposit rounds down: a deposit never gets shares worth more than it paid.
     function testFuzz_deposit_rounds_down(uint96 first, uint96 second, uint16 bps) public {
         vm.assume(first > 0 && second > 0);
