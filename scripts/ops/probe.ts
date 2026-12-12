@@ -3,7 +3,7 @@
  * endpoints and signs nothing:
  *
  *   - each site (the app by default): answers 200 with HTML and the hosted security headers, and,
- *     with --manifest, serves the index.html a release manifest names;
+ *     with --manifest, serves every file named in the release manifest;
  *   - the relayer's /relay/health: live, on the expected chain, signing, a fresh head and a funded
  *     executor;
  *   - the relayer's /relay/metrics: the head age, signed transactions stuck unmined, and the
@@ -35,6 +35,7 @@ export type ProbeOptions = {
   apps: string[];
   relayer: string | null;
   chainId?: number;
+  pool?: string;
   maxHeadAge: number;
   minExecutorEth: number;
   minRunwayDays: number;
@@ -200,7 +201,10 @@ export async function checkSite(
 /** The checks on /relay/health. */
 export function evaluateHealth(
   health: any,
-  options: Pick<ProbeOptions, "chainId" | "maxHeadAge" | "minExecutorEth">,
+  options: Pick<
+    ProbeOptions,
+    "chainId" | "pool" | "maxHeadAge" | "minExecutorEth"
+  >,
 ): Check[] {
   const checks: Check[] = [];
   checks.push({
@@ -216,6 +220,14 @@ export function evaluateHealth(
       name: "relayer chain",
       ok: health?.chainId === options.chainId,
       detail: `serves chain ${health?.chainId}, expected ${options.chainId}`,
+    });
+  if (options.pool)
+    checks.push({
+      name: "relayer pool",
+      ok:
+        typeof health?.pool === "string" &&
+        health.pool.toLowerCase() === options.pool.toLowerCase(),
+      detail: `serves pool ${health?.pool}, expected ${options.pool}`,
     });
   checks.push({
     name: "relayer signing",
@@ -320,21 +332,17 @@ export async function probe(
         },
       )
     : null;
+  // Handle an immediate outage even when site files take longer to download.
+  const results = Promise.allSettled([health, metrics]);
   for (const site of sites) checks.push(...(await site));
-  for (const [name, pending] of [
-    ["relayer health", health],
-    ["relayer metrics", metrics],
-  ] as const) {
-    if (!pending) continue;
-    try {
-      checks.push(...(await pending));
-    } catch (error) {
+  for (const [i, result] of (await results).entries()) {
+    if (result.status === "fulfilled") checks.push(...(result.value ?? []));
+    else
       checks.push({
-        name,
+        name: i === 0 ? "relayer health" : "relayer metrics",
         ok: false,
-        detail: `unreachable: ${(error as Error).message}`,
+        detail: `unreachable: ${result.reason.message}`,
       });
-    }
   }
   return checks;
 }
@@ -362,6 +370,22 @@ function releaseFiles(document: any): Record<string, string> {
     }
   }
   return files;
+}
+
+// Use the operator's local copy of the verified release.
+function mainnetPool(document: any) {
+  const pools = new Set<string>();
+  for (const file of document?.manifest?.deployments ?? [])
+    for (const { chainId, contracts, pool } of file.deployments)
+      if (chainId === 1 && contracts.length) pools.add(pool.toLowerCase());
+  const [pool] = pools;
+  if (
+    pools.size !== 1 ||
+    !/^0x[0-9a-f]{40}$/.test(pool) ||
+    /^0x0{40}$/.test(pool)
+  )
+    throw new Error("Supply --manifest with one Ethereum pool");
+  return pool;
 }
 
 function number(value: string | undefined, fallback: number, flag: string) {
@@ -403,18 +427,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     for (const url of [...apps, ...(relayer === "none" ? [] : [relayer])])
       if (!/^https?:\/\//.test(url))
         throw new Error(`Not an http(s) URL: ${url}`);
-    const files = values.manifest
-      ? releaseFiles(
-          JSON.parse(await readFile(resolve(values.manifest), "utf8")),
-        )
+    if (!apps.length) throw new Error("Supply at least one wallet URL");
+    const chainId =
+      values["chain-id"] === undefined
+        ? undefined
+        : number(values["chain-id"], 0, "--chain-id");
+    const document = values.manifest
+      ? JSON.parse(await readFile(resolve(values.manifest), "utf8"))
       : undefined;
+    const files = values.manifest ? releaseFiles(document) : undefined;
     options = {
       apps,
       relayer: relayer === "none" ? null : relayer,
-      chainId:
-        values["chain-id"] === undefined
-          ? undefined
-          : number(values["chain-id"], 0, "--chain-id"),
+      chainId,
+      pool: chainId === 1 ? mainnetPool(document) : undefined,
       maxHeadAge: number(
         values["max-head-age"],
         DEFAULTS.maxHeadAge,

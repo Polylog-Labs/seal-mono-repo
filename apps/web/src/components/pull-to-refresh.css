@@ -1,0 +1,96 @@
+/* Pull to sync on a phone's Overview (PullToRefresh): the page moves down by --pull-offset
+   and uncovers the seal in a ring that fills with --pull-progress. Phones only. */
+
+.pull-refresh {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .pull-refresh {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    z-index: 5;
+    top: calc(var(--nav-height) + var(--safe-top));
+    left: 0;
+    right: 0;
+    height: var(--pull-offset, 0px);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .pull-refresh-seal {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    opacity: min(1, calc(var(--pull-progress) * 1.6));
+    transform: scale(calc(0.6 + var(--pull-progress) * 0.4));
+  }
+  .pull-refresh-seal > img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+  }
+  .pull-refresh-ring {
+    position: absolute;
+    inset: 0;
+    transform: rotate(-90deg);
+  }
+  .pull-refresh-ring circle {
+    fill: none;
+    stroke-width: 3;
+  }
+  .pull-refresh-track {
+    stroke: var(--border);
+  }
+  .pull-refresh-fill {
+    stroke: var(--blue);
+    stroke-linecap: round;
+  }
+  /* Far enough: the seal pops, and letting go syncs. */
+  .pull-refresh.is-ready .pull-refresh-seal,
+  .pull-refresh.is-syncing .pull-refresh-seal {
+    transform: scale(1.08);
+    transition: transform 160ms cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+  .pull-refresh.is-syncing .pull-refresh-seal {
+    transform: scale(1);
+  }
+  /* Closed: the ring spins while the account syncs. */
+  .pull-refresh.is-syncing .pull-refresh-ring {
+    animation: pull-refresh-spin 700ms linear infinite;
+  }
+
+  /* The page follows the finger. Only while pulling: a transform would otherwise make the page
+     the frame of every fixed panel inside it. */
+  :root[data-pull] .app-shell .app-body > main {
+    transform: translateY(var(--pull-offset, 0px));
+  }
+  /* Under the finger it moves with it; let go, it eases into place. */
+  :root[data-pull="settle"] .app-shell .app-body > main {
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  :root[data-pull="settle"] .pull-refresh {
+    transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes pull-refresh-spin {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .pull-refresh.is-syncing .pull-refresh-ring {
+    animation: none;
+  }
+  :root[data-pull="settle"] .app-shell .app-body > main,
+  :root[data-pull="settle"] .pull-refresh {
+    transition: none;
+  }
+}

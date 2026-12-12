@@ -39,12 +39,11 @@ pub struct Worker {
     pub signer: Option<Secp256k1Signer>,
 }
 
-/// Headroom is a target within the priced envelope, not a second admission cap.
-/// Never exceed the operator's budget or sign below the successful simulation.
-/// The most gas one transaction may use on Ethereum and Sepolia since Fusaka (EIP-7825). Nodes
-/// refuse a transaction with a higher limit, whatever the block has room for.
+/// EIP-7825 execution cap. The Sepolia batch settlement can also reserve state
+/// gas under EIP-8037. See `batch::host::gas_ceiling`.
 pub(crate) const MAX_TRANSACTION_GAS: u64 = 1 << 24;
 
+/// Pad the successful simulation within the operator's priced envelope.
 fn execution_gas(estimate: u64, budget: u64, headroom_bps: u64) -> Result<Option<u64>> {
     let budget = budget.min(MAX_TRANSACTION_GAS);
     if estimate > budget {

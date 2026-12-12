@@ -6,6 +6,28 @@ export type RelayerStatus =
   | "Offline"
   | "Reload needed";
 
+/** The pool-wide nextIndex at an unfinalized block. Only a hint to the idle timer. */
+export interface PoolTip {
+  block: number;
+  timestamp: number;
+  leaves: number;
+}
+
+export function poolTip(value: unknown): PoolTip | undefined {
+  if (!value || typeof value !== "object") return;
+  const { block, timestamp, leaves } = value as PoolTip;
+  if (
+    Number.isSafeInteger(block) &&
+    block > 0 &&
+    Number.isSafeInteger(timestamp) &&
+    timestamp > 0 &&
+    Number.isSafeInteger(leaves) &&
+    leaves >= 0 &&
+    leaves < 2 ** 32
+  )
+    return { block, timestamp, leaves };
+}
+
 /** Offers in /relay/info. A relayer offers a service only when it says `true`. */
 export function relayerOffers(info: unknown): {
   sponsorsCancellations: boolean;

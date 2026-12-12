@@ -9,6 +9,7 @@ import {
   Layers3,
   Lock,
   LockKeyhole,
+  TrendingUp,
 } from "lucide-react";
 import { AnimatedBalance, LiveBalance } from "../LiveBalance";
 import { FinancialValue } from "./FinancialValue";
@@ -19,6 +20,7 @@ import { useCardHighlight } from "../use-card-highlight";
 import type { BalanceSync } from "../overview-status";
 import { en, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
+import "./balance-card.css";
 
 /** Under the balance while the account syncs: a pulsing dot and a word anyone can read. */
 function SyncBadge() {
@@ -287,10 +289,20 @@ export function BalanceCard({
         testId={pool ? "pool-balance" : "private-balance"}
       />
     );
+  // Phones group the figures under the balance. Keep the saved balance status and any
+  // missing price notice visible while the account syncs.
+  const summaryPending = loading || ratesLoading;
+  const summary =
+    !pool &&
+    !locked &&
+    !unavailable &&
+    !disconnected &&
+    (summaryPending || apr !== undefined);
+  const summaryRate = `${((netApy ?? apyFromApr(apr ?? 0)) * 100).toFixed(2)}%`;
   return (
     <section
       ref={highlight}
-      className={`balance-card ${pool ? "pool-balance-card" : ""}`}
+      className={`balance-card ${pool ? "pool-balance-card" : ""}${summary ? " has-summary" : ""}`}
       aria-busy={loading}
     >
       <FlowingBackground variant={pool ? "pool" : "account"} />
@@ -354,6 +366,39 @@ export function BalanceCard({
         </div>
       ) : (
         figure
+      )}
+      {summary && (
+        <p className="balance-summary">
+          {summaryPending ? (
+            <>
+              <span className="is-loading" aria-hidden="true" />
+              <span className="is-loading" aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              <span>
+                <TrendingUp size={15} aria-hidden="true" />
+                {testnet
+                  ? t("{rate} testnet APY", { rate: summaryRate })
+                  : t("{rate} APY", { rate: summaryRate })}
+              </span>
+              <span>
+                {hidden
+                  ? t("•••• a day")
+                  : t("+{amount} a day", {
+                      amount: money(
+                        dailyYieldUsd ?? (balance * (apr ?? 0)) / 365,
+                        2,
+                      ),
+                    })}
+              </span>
+            </>
+          )}
+          <span>
+            <LockKeyhole size={14} aria-hidden="true" />
+            {demo ? t("Demo") : t("Shielded")}
+          </span>
+        </p>
       )}
       {!loading && !locked && valuationNote && (
         <p className="balance-valuation-note">{say(valuationNote)}</p>

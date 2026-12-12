@@ -1,4 +1,4 @@
-//! Follows the pool's finalized logs for `GET /history/logs`.
+//! Follows the pool's finalized logs and its latest note count independently.
 
 use std::{sync::Arc, time::Duration};
 
@@ -18,6 +18,25 @@ pub async fn run(api: Arc<Api>) {
     if api.config.deployment_block.is_none() {
         return;
     }
+    tokio::join!(follow_tip(&api), follow_finalized(&api));
+}
+
+async fn follow_tip(api: &Api) {
+    let rpc = api.rpc.background();
+    let mut blocks = rpc.blocks();
+    loop {
+        let height = *blocks.borrow_and_update();
+        if height > 0 {
+            // A failed read leaves the previous timestamp intact. Wallets ignore stale hints.
+            let _ = api.history.refresh_tip(&rpc, height).await;
+        }
+        if blocks.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn follow_finalized(api: &Api) {
     let seconds = if [31337, 31338, 31339].contains(&api.config.chain_id) {
         LOCAL_FOLLOW_SECONDS
     } else {

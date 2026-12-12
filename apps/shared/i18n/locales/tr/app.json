@@ -166,6 +166,7 @@
   },
   "* Amounts marked * are pool shares of an earning (Aave) position, shown in the asset's units; what they redeem for grows with the position's yield.": "* ile işaretli tutarlar, getiri sağlayan (Aave) bir pozisyonun havuz paylarıdır ve varlığın biriminde gösterilir; karşılığında alınacak miktar pozisyonun getirisiyle artar.",
   "* Inside the pool, payments and balances are held as vault shares of each asset. They are shown in the asset’s units; what they redeem for depends on the vault at the time.": "* Havuzun içinde ödemeler ve bakiyeler, her varlığın kasa payları olarak tutulur. Varlığın birimiyle gösterilirler; karşılığında ne alınacağı o andaki kasaya bağlıdır.",
+  "+{amount} a day": "Günde +{amount}",
   ", done": ", tamamlandı",
   ", failed": ", başarısız",
   ", in progress": ", sürüyor",
@@ -5017,6 +5018,8 @@
   "{percent}% · saved": "{percent}% · kayıtlı",
   "{position} notes": "{position} notları",
   "{position}: one note, the same total.": "{position}: tek not, aynı toplam.",
+  "{rate} APY": "{rate} APY",
+  "{rate} testnet APY": "Test ağı APY {rate}",
   "{reason}. No estimate is shown.": "{reason}. Tahmin gösterilmiyor.",
   "{received} {symbol} from {maker}": "{received} {symbol} · {maker}",
   "{seconds} s": "{seconds} sn",
@@ -5042,6 +5045,7 @@
   "· {amount} in orders": "· {amount} emirlerde",
   "· {held} in orders": "· {held} emirlerde",
   "“Now” is read from the oracle on Ethereum mainnet as you verify. A list can change after a statement is made.": "“Şimdi”, siz doğrularken Ethereum ana ağındaki oracle’dan okunur. Liste, beyan hazırlandıktan sonra değişebilir.",
+  "•••• a day": "Günde ••••",
   "≈ {amount} USDC equivalent": "≈ {amount} USDC karşılığı",
   "✓ checked on chain · ✕ failed · · the owner’s signed claim, which the chain can’t show (for example, which of their notes a withdrawal spent).": "✓ zincirde kontrol edildi · ✕ başarısız · · sahibinin imzalı beyanı; zincir bunu gösteremez (örneğin bir çekimin hangi notlarını harcadığı)."
 }

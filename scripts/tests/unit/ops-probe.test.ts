@@ -26,10 +26,12 @@ const HEADERS = {
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
 };
+const pool = "0x" + "ab".repeat(20);
 const health = (changes: Record<string, unknown> = {}) => ({
   ok: true,
   version: "0.1.0",
   commit: "abc",
+  pool,
   chainId: 1,
   signingPaused: false,
   head: { number: 100, ageSeconds: 6 },
@@ -221,6 +223,11 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
     manifest,
     JSON.stringify({
       manifest: {
+        deployments: [
+          {
+            deployments: [{ chainId: 1, pool, contracts: [{ address: pool }] }],
+          },
+        ],
         site: {
           files: {
             "index.html": createHash("sha256").update(INDEX).digest("hex"),
@@ -271,4 +278,31 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   await run([`site ${url} release`]);
   servedHtml = INDEX;
   await run([]);
+});
+
+test("a different pool on the correct chain fails the relayer check", () => {
+  const expected = options({ pool });
+  assert.deepEqual(
+    failed(evaluateHealth(health({ pool: "0x" + "AB".repeat(20) }), expected)),
+    [],
+  );
+  for (const wrong of [undefined, "0x" + "cd".repeat(20)])
+    assert.deepEqual(
+      failed(evaluateHealth(health({ pool: wrong }), expected)),
+      ["relayer pool"],
+    );
+});
+
+test("rapid service failures are reported while a slower wallet is loading", async () => {
+  const slowSite = (async (url: string) => {
+    if (url === "https://app.example") {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return new Response(INDEX, { headers: HEADERS });
+    }
+    throw new Error("service unavailable");
+  }) as typeof fetch;
+  assert.deepEqual(failed(await probe(options(), slowSite)), [
+    "relayer health",
+    "relayer metrics",
+  ]);
 });

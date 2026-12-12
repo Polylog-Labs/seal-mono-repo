@@ -228,6 +228,48 @@ before initialization to use a dedicated RPC endpoint. The app uses a separate
 public service binding; verify `/relay/info` reports the selected chain and pool
 before generating `VITE_SEAL_RELAYER`.
 
+### Rehearse an executor change
+
+A running instance has one executor and one encrypted journal. A routine upgrade
+keeps both. For a planned replacement, rehearse with two isolated service instances
+on a private fork before scheduling a cutover.
+
+1. Stop accepting new work on the old instance. Let outstanding quotes expire,
+   resolve queued batches, reconcile every signed transaction and confirm the
+   executor nonce at the chosen head. Keep the old identity, fee wallet and
+   journal together for recovery. Stop and fence the old writer.
+2. Select the same verified deployment and a **new** private environment path.
+   With a disposable copy of the database, run the reviewed binary as the service
+   account. The command checks the deployment and applies schema migrations.
+   Leave signing disabled.
+
+   ```sh
+   umask 077
+   SEAL_DEPLOYMENT_RUN="$verified_run" "$service" --env "$new_env" setup --from-env "$old_env"
+   ```
+
+   The old environment must point to the rehearsal infrastructure. The command
+   copies its database URLs, RPC, public origin and bind address. It creates a new
+   journal and signing and submission identities. Confirm the new public executor,
+   certificate, fee settings, operating limits and nonce independently.
+3. Fund only with fork assets for the rehearsal. Start on a separate loopback
+   port. Check the chain, pool and submission key on `/relay/info`, reload the
+   wallet and refresh any client pins. Get a new quote and verify a new payment
+   and payout. Confirm the prior executor nonce stayed unchanged. Record the two
+   public addresses, transaction hashes and nonce observations.
+4. Rehearse rollback by draining and fencing the new writer before resuming
+   the old instance with its **own** environment and journal. Preserve both
+   histories. Reconcile pending transactions again before enabling signing.
+
+This is a manual handover. Automatic key derivation, funding and scheduled
+rotation remain outside this procedure. Keep relayed signing disabled if the
+approved service policy requires those features.
+
+The prover, mirror and database helpers receive selected operating settings from
+the service. Only the setup subprocess receives the explicitly selected database
+and RPC credentials. Keep any executable wrappers free of private credentials
+and avoid loading the service environment from a helper.
+
 ### Restore an existing identity
 
 Stop the previous instance and disable automatic startup there before restoring.

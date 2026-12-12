@@ -562,8 +562,8 @@ pub fn gas_used_without_list(listed: &Value) -> Option<u64> {
     used.checked_add(entries.checked_mul(100)?)
 }
 impl Head {
-    /// This block's number, for the requests that take no hash: block and fee history reads, gas
-    /// estimates, access lists.
+    /// This block's number for block and fee history reads, access lists and
+    /// gas estimates on routes that use a numeric tag.
     pub fn tag(&self) -> String {
         format!("0x{:x}", self.number)
     }
