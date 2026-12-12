@@ -13,7 +13,23 @@ diff -ruN -x LICENSE* upstream/p3-fri-0.9.0-rc.2/Cargo.toml vendor/p3-fri-0.9.0-
 diff -ruN -x LICENSE* upstream/p3-fri-0.9.0-rc.2/src/hiding_pcs.rs vendor/p3-fri-0.9.0-rc.2/src/hiding_pcs.rs
 --- upstream/p3-fri-0.9.0-rc.2/src/hiding_pcs.rs	2006-07-24 05:21:28
 +++ vendor/p3-fri-0.9.0-rc.2/src/hiding_pcs.rs	2026-12-11 10:40:50
-@@ -205,7 +205,7 @@
+@@ -148,6 +148,15 @@
+         }
+     }
+
++    /// Keep large trace extensions as coefficients after masking (vendor/PATCHES.md §5).
++    /// This does not change mask generation or defer the hiding PCS's quotient chunks.
++    #[cfg(feature = "lazy-lde")]
++    #[must_use]
++    pub fn with_lazy_lde(mut self, min_bytes: usize) -> Self {
++        self.inner = self.inner.with_lazy_lde(min_bytes);
++        self
++    }
++
+     fn hiding_budget(&self, extension_degree: usize, num_points: usize) -> Option<usize> {
+         extension_degree
+             .checked_mul(num_points.max(1))?
+@@ -205,7 +214,7 @@
  where
      Val: TwoAdicField + PrimeField64,
      StandardUniform: Distribution<Val>,
@@ -22,16 +38,16 @@ diff -ruN -x LICENSE* upstream/p3-fri-0.9.0-rc.2/src/hiding_pcs.rs vendor/p3-fri
      InputMmcs: Mmcs<Val, MultiProof: Sync, Error: Sync>,
      FriMmcs: Mmcs<Challenge>,
      Challenge: TwoAdicField + ExtensionField<Val>,
-@@ -215,7 +215,7 @@
+@@ -215,7 +224,7 @@
  {
      type Domain = TwoAdicMultiplicativeCoset<Val>;
      type Commitment = InputMmcs::Commitment;
 -    type ProverData = HidingFriPcsProverData<InputMmcs::ProverData<RowMajorMatrix<Val>>>;
 +    type ProverData = HidingFriPcsProverData<InputMmcs::ProverData<crate::CommittedLde<Val>>>;
- 
+
      /// The first item contains the openings of the random polynomials added by this wrapper.
      /// The second item is the usual FRI proof.
-@@ -301,7 +301,7 @@
+@@ -301,7 +310,7 @@
  where
      Val: TwoAdicField + PrimeField64,
      StandardUniform: Distribution<Val>,

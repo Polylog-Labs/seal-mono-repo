@@ -14,15 +14,15 @@
  * The threaded build's shared memory is made here, with the maximum the page asks for
  * (`maxPages`, 64 KiB pages). A shared memory can't move, so the browser reserves its whole
  * maximum up front; the build declares 4 GiB, which iOS (a Home Screen web app above all) refuses.
- * A proof's peak heap is about 0.87 GB for a transact and 1.72 GB for a consolidation on 8 threads,
- * so the page asks for 2 GiB, or 1 GiB where 2 are refused. A reservation the browser refuses,
+ * The page requests a smaller maximum on iOS and selects compact proving even on one thread.
+ * A reservation the browser refuses,
  * and an allocation that fails while proving, are reported as `outOfMemory` (`reserve` for the
  * first) so the page can retry.
  *
  * The page may load the runtime ahead of the proof (src/stark-prover.ts warms one worker in the
  * background), so loading and proving are two messages:
  * In:  {type: "load", pins: {path: {bytes, sha256}}, threads, maxPages}, then
- *      {type: "prove", kind: "transact" | "batch" | "consolidate", witness}
+ *      {type: "prove", kind: "transact" | "batch" | "consolidate", witness, compact}
  * Out: {phase: "loading", threads, build}, {phase: "ready", threads, build, maxPages}, then
  *      {phase: "proving", threads, build} and {result, ms, memoryBytes, threads, build}; or
  *      {error, threadPoolFailed?, outOfMemory?, reserve?} at any point. The WASM memory never
@@ -200,6 +200,7 @@ self.onmessage = async ({ data }: MessageEvent) => {
     }
     if (data?.type !== "prove") throw new Error("Unknown prover message");
     const { kind, witness } = data as { kind: string; witness: unknown };
+    const compact = data.compact === true;
     if (kind !== "transact" && kind !== "batch" && kind !== "consolidate")
       throw new Error("Unknown proof kind");
     if (!runtime) throw new Error("The prover runtime is not loaded");
@@ -216,10 +217,10 @@ self.onmessage = async ({ data }: MessageEvent) => {
     try {
       result =
         kind === "consolidate"
-          ? seal.proveConsolidate(witnessText)
+          ? seal.proveConsolidate(witnessText, compact)
           : kind === "batch"
-            ? seal.proveBatch(witnessText)
-            : seal.proveTransact(witnessText);
+            ? seal.proveBatch(witnessText, compact)
+            : seal.proveTransact(witnessText, compact);
     } catch (error) {
       if (outOfMemory(error))
         throw new OutOfMemory(

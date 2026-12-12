@@ -123,19 +123,29 @@ while IFS= read -r line; do
   file=${line%%:*}; rest=${line#*:}; n=${rest%%:*}
   test_only_source "$file" && continue
   # The definitions themselves.
-  if printf '%s' "${rest#*:}" | grep -qE '^ *pub fn (config_with_rngs|pcs_with_rngs|with_rngs)\('; then continue; fi
+  if printf '%s' "${rest#*:}" | grep -qE '^ *(pub fn (config_with_rngs|pcs_with_rngs|with_rngs|config_with_memory|with_memory)|fn pcs_with_memory)\('; then continue; fi
   fn=$(sed -n "1,${n}p" "$file" | grep -oE '^ *(pub(\(crate\))? )?fn [a-z_0-9]+' | tail -1 | sed -E 's/^ *(pub(\(crate\))? )?fn //')
   if [[ "$line" == *InnerCfg::for_verifier* ]]; then
     case "$file:$fn" in
       crates/seal-agg/src/batch.rs:init|crates/seal-agg/src/child.rs:verify_client) continue ;;
     esac
+  elif [[ "$line" == *with_memory\(* ]]; then
+    # Exact forwarding sites and fresh generators for both browser memory modes.
+    case "$file:$fn:${rest#*:}" in
+      crates/seal-core/src/config.rs:config_with_rngs:*'self.config_with_memory(mask_rng, salt_rng, ProofMemory::Standard)'|\
+      crates/seal-core/src/config.rs:config_with_memory:*'self.pcs_with_memory(mask_rng, salt_rng, memory),'|\
+      crates/seal-core/src/config.rs:pcs_with_rngs:*'self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::Standard)'|\
+      crates/seal-agg/src/cfg.rs:with_rngs:*'Self::with_memory(p, mask_rng, salt_rng, ProofMemory::Standard)'|\
+      crates/seal-wasm/src/lib.rs:direct_config:*'PROFILE.config_with_memory(rand::make_rng(), rand::make_rng(), memory)'|\
+      crates/seal-wasm/src/lib.rs:prove_batch_with_memory:*'InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), memory);') continue ;;
+    esac
   elif allowed_rng_ctor "$file" "$fn"; then
     continue
   fi
   bad_ctor="$bad_ctor$line (in fn $fn)"$'\n'
-done < <(grep -rnE '(config_with_rngs|pcs_with_rngs|with_rngs|InnerCfg::for_verifier)\(' crates --include='*.rs' --exclude-dir=target || true)
+done < <(grep -rnE '(config_with_rngs|pcs_with_rngs|with_rngs|config_with_memory|pcs_with_memory|(^|[^[:alnum:]_])with_memory|InnerCfg::for_verifier)\(' crates --include='*.rs' --exclude-dir=target || true)
 if [ -n "$bad_ctor" ]; then fail "mask/salt generator constructor called outside the vetted entry points:"; printf '%s' "$bad_ctor"
-else ok "mask/salt generators reach proof configurations only through Profile::config, InnerCfg::new_os, fixtures or verification-only code"; fi
+else ok "mask/salt generators come from checked OS constructors, fixtures or verification-only code"; fi
 
 # Every tests_*.rs module is compiled only under #[cfg(test)].
 for f in $(find crates -path crates/target -prune -o -name 'tests_*.rs' -print); do
@@ -175,15 +185,26 @@ if sed -n '/^pub fn note(/,/^}/p' crates/seal-stark-cli/src/notes.rs | grep -q '
   ok "seal note draws from OS randomness"
 else fail "seal note does not use rand::make_rng"; fi
 
-# The browser prover (crates/seal-wasm, SPEC §7): both entry points prove under Profile::config
-# with rand::make_rng, whose getrandom backend on wasm32 is crypto.getRandomValues (wasm_js), and
-# the default wasm32 build has no rayon (single-threaded; rayon only with the `threads` feature).
+# The browser prover (crates/seal-wasm, SPEC §7): all three paths use fresh masks and salts
+# and rand::make_rng, whose getrandom backend on wasm32 is crypto.getRandomValues (wasm_js).
+# The default wasm32 build has no rayon (single-threaded; rayon only with the `threads` feature).
 wasm=crates/seal-wasm/src/lib.rs
-for f in prove_transact_json prove_consolidate_json; do
-  if sed -n "/^pub fn $f(/,/^}/p" "$wasm" | grep -q 'PROFILE.config()' \
-    && sed -n "/^pub fn $f(/,/^}/p" "$wasm" | grep -q 'rand::make_rng()'; then
-    ok "seal-wasm $f proves with OS randomness"
-  else fail "seal-wasm $f does not use OS randomness (PROFILE.config(), rand::make_rng)"; fi
+if ! sed -n '/^fn direct_config(/,/^}/p' "$wasm" | grep -Fq 'PROFILE.config_with_memory(rand::make_rng(), rand::make_rng(), memory)'; then
+  fail "seal-wasm direct_config must draw fresh masks and salts"
+fi
+for op in transact consolidate batch; do
+  f="prove_${op}_with_memory"
+  body=$(sed -n "/^fn $f(/,/^}/p" "$wasm")
+  if [[ "$op" == batch ]]; then
+    config='InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), memory)'
+  else
+    config="$op(&PROFILE, &direct_config(memory), &req, &mut rng)"
+  fi
+  if grep -Fq "$config" <<<"$body" && grep -Fq 'let mut rng: StdRng = rand::make_rng()' <<<"$body" \
+    && sed -n "/^pub fn prove_${op}_json(/,/^}/p" "$wasm" | grep -Fq "$f(" \
+    && sed -n "/^pub fn prove_${op}(/,/^}/p" "$wasm" | grep -Fq "$f("; then
+    ok "seal-wasm $op proves with OS randomness"
+  else fail "seal-wasm $op does not use the checked OS randomness path"; fi
 done
 if grep -qE '^getrandom = .*features = \["wasm_js"\]' crates/seal-wasm/Cargo.toml; then
   ok "seal-wasm draws randomness from crypto.getRandomValues (getrandom wasm_js)"

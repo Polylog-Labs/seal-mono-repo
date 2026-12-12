@@ -44,6 +44,48 @@ pub type Pcs = HidingFriPcs<F, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 pub type Challenger = SerializingChallenger32<F, HashChallenger<u8, ByteHash, 32>>;
 pub type DirectConfig = StarkConfig<Pcs, EF, Challenger>;
 
+/// Storage for a single proof. Both modes commit to the same masked rows with the same salts.
+#[derive(Clone, Copy)]
+pub enum ProofMemory {
+    Standard,
+    #[cfg(feature = "compact-prover")]
+    Compact,
+}
+
+impl ProofMemory {
+    /// Recompute the lowest three layers from the salted leaves on a compact worker.
+    pub const fn pruned_layers(self) -> usize {
+        match self {
+            Self::Standard => 0,
+            #[cfg(feature = "compact-prover")]
+            Self::Compact => 3,
+        }
+    }
+
+    /// Recompute large extensions in blocks. Applies to both direct and batch client proofs.
+    pub fn configure<M, C>(
+        self,
+        pcs: HidingFriPcs<F, Dft, M, C, StdRng>,
+    ) -> HidingFriPcs<F, Dft, M, C, StdRng> {
+        match self {
+            Self::Standard => pcs,
+            #[cfg(feature = "compact-prover")]
+            Self::Compact => pcs.with_lazy_lde(8 << 20),
+        }
+    }
+}
+
+/// The hiding PCS copies the trace into a new matrix when it adds random columns.
+/// Reserving the extension in the original trace grows the WASM heap by hundreds of
+/// MiB before the prover even starts. Linear memory cannot shrink afterwards.
+pub const fn trace_capacity_bits(log_blowup: usize) -> usize {
+    if cfg!(target_arch = "wasm32") {
+        0
+    } else {
+        log_blowup + 1
+    }
+}
+
 /// FRI and grinding parameters of one security profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -121,24 +163,41 @@ impl Profile {
     /// The direct configuration. `mask_rng` and `salt_rng` supply masks and salts; they
     /// must come from OS randomness except in tests (`direct_config`).
     pub fn config_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> DirectConfig {
+        self.config_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+    }
+
+    /// As `config_with_rngs`, with a choice of working memory for the prover.
+    pub fn config_with_memory(
+        &self,
+        mask_rng: StdRng,
+        salt_rng: StdRng,
+        memory: ProofMemory,
+    ) -> DirectConfig {
         DirectConfig::new(
-            self.pcs_with_rngs(mask_rng, salt_rng),
+            self.pcs_with_memory(mask_rng, salt_rng, memory),
             Challenger::from_hasher(vec![], ByteHash {}),
         )
     }
 
     /// The hiding PCS of this profile (Merkle cap height 0: one root per commitment).
     pub fn pcs_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> Pcs {
+        self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+    }
+
+    fn pcs_with_memory(&self, mask_rng: StdRng, salt_rng: StdRng, memory: ProofMemory) -> Pcs {
         let hash = ByteHash {};
         let val_mmcs = ValMmcs::new(FieldHash::new(hash), Compress::new(hash), 0, salt_rng);
+        // The standalone CLI and relayer use upstream Plonky3 without the memory options.
+        #[cfg(feature = "compact-prover")]
+        let val_mmcs = val_mmcs.with_pruned_layers(memory.pruned_layers());
         let challenge_mmcs = ChallengeMmcs::new(val_mmcs.clone());
-        Pcs::new(
+        memory.configure(Pcs::new(
             Dft::default(),
             val_mmcs,
             self.fri_params(challenge_mmcs),
             NUM_RANDOM_CODEWORDS,
             mask_rng,
-        )
+        ))
     }
 
     /// FRI folding arities (log2) of a ZK proof of an AIR with `rows` rows.
