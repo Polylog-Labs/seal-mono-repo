@@ -21,7 +21,7 @@ The UI uses the hash-based SealPool's planning budgets from `config/gas-estimate
 
 Measured at fork block 26,612,054. Gas depends on the EVM rules in force, so measurements under different rules are not interchangeable.
 
-The [11 December measurements](https://github.com/Polylog-Labs/seal-mono-repo/blob/4d69374018e8f1475e84b975f2a9492c3bbd3acc/config/measured-gas.json) remain available for reproducing the earlier receipts in the [whitepaper](../protocol/WHITEPAPER.md).
+The [measurements from block 26,605,792](https://github.com/Polylog-Labs/seal-mono-repo/blob/4d69374018e8f1475e84b975f2a9492c3bbd3acc/config/measured-gas.json) remain available for reproducing the earlier receipts in the [white paper](../public/whitepaper.pdf).
 
 Each conversion starts with two ETH notes under a committed root. The adapter redeems the shares, pays the public fee, and deposits the remainder into the other position in the same transaction. The suite checks the payout, fee, new commitment, minted shares and resulting wallet balances in both directions. The separate root commitment above is a reference for spending recent deposits. Its cost can differ when included in a spend.
 
