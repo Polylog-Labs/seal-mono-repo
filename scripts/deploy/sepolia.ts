@@ -496,7 +496,10 @@ try {
       chainId,
       chainName: "Ethereum Sepolia",
       rpcUrl: profile.rpcUrl,
-      rpcFallbacks: ["https://sepolia.gateway.tenderly.co"],
+      rpcFallbacks: [
+        "https://sepolia.gateway.tenderly.co",
+        "https://ethereum-sepolia.publicnode.com",
+      ],
       rpcPolicy: {
         checkpoint: { number: checkpoint.number, hash: checkpoint.hash },
         maxHeadAgeSeconds: 300,

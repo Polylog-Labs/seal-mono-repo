@@ -92,6 +92,12 @@ provisionally for a short while before that. Anyone reads them: `GET /memos/{mem
 `GET /memos/feed?after=N&limit=M` (`entries`, `next`, `hasMore`, `head`). A store can withhold a
 memo but never alter one.
 
+**Pool changes.** The relayer reads `SealPool.nextIndex()` once per observed block. It includes
+the block number, Unix timestamp and number of leaves in `GET /relay/info` as
+`history.tip` with fields `block`, `timestamp` and `leaves`. This field is null before the
+first successful read. The same unfinalized count goes to every reader. Wallets can use it
+to decide when to sync. Only a sync through the selected RPC confirms the balance.
+
 **History.** The relayer keeps every finalized `SealPool` log from the deployment block and serves
 them at `GET /history/logs?after=N&limit=M`, with the block and hash they reach, so a wallet
 restoring from its 24 words reads the tree from the relayer and only the newest blocks from its

@@ -1,4 +1,6 @@
 import { expect, test } from "./fixtures/test";
+import { id, toBeHex } from "ethers";
+import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json" with { type: "json" };
 import mock from "../test-support/fork-deployment.ts";
 import { createAccount, unlockAccount } from "./fixtures/account-setup";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
@@ -7,11 +9,21 @@ import { fundedSealPool } from "./fixtures/funded-pool";
 /** `FIXTURE_PASSWORD` of fixtures/account-access.ts, which runs in the page. */
 const FIXTURE_PASSWORD = "fixture passphrase with seven plain words";
 
-test("an open account syncs by itself about every block while the page is in view", async ({
+test("an older relayer falls back to checking the pool counter each block", async ({
   page,
 }) => {
   await page.clock.install();
-  await installPool(page, mock);
+  let leaves = 0;
+  let reads = 0;
+  await installPool(page, mock, undefined, (q) => {
+    if (
+      q.method === "eth_call" &&
+      q.params[0].data === id("nextIndex()").slice(0, 10)
+    ) {
+      reads++;
+      return toBeHex(leaves, 32);
+    }
+  });
   await createAccount(page);
   const status = page.locator(".balance-card .earning-status .status-dot");
   await expect(status).toBeVisible();
@@ -30,7 +42,77 @@ test("an open account syncs by itself about every block while the page is in vie
         checks++;
   });
   await page.clock.fastForward(16_000);
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  expect(checks).toBe(0);
+  leaves++;
+  await page.clock.fastForward(16_000);
   await expect.poll(() => checks).toBeGreaterThan(0);
+});
+
+test("a new relayer count wakes an idle account without polling its RPC for logs", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const firstTip = Math.floor(Date.now() / 1000) + 5;
+  let leaves = 0;
+  let reports = 0;
+  await page.route(`${mock.relayerUrl}/relay/info`, async (route) => {
+    const timestamp = await page.evaluate(() => Math.floor(Date.now() / 1000));
+    const tip = {
+      block: mock.sealPool!.deploymentBlock + 3,
+      timestamp: Math.max(firstTip, timestamp - 1),
+      leaves,
+    };
+    await route.fulfill({
+      json: {
+        ...relayInfo.body,
+        chainId: String(mock.chainId),
+        pool: mock.pool,
+        submissionKey: mock.relayerSubmissionKey,
+        history: { fromBlock: mock.sealPool!.deploymentBlock, tip },
+      },
+    });
+    reports++;
+  });
+  let reads = 0;
+  let scans = 0;
+  await installPool(page, mock, undefined, (q) => {
+    if (
+      q.method === "eth_call" &&
+      q.params[0].data === id("nextIndex()").slice(0, 10)
+    )
+      reads++;
+    if (
+      q.method === "eth_getLogs" &&
+      !q.params[0].topics &&
+      q.params[0].address.toLowerCase() === mock.pool.toLowerCase()
+    )
+      scans++;
+  });
+  await createAccount(page);
+  await expect(page.locator(".balance-card .earning-status")).toContainText(
+    "Private balance",
+  );
+  const before = reports;
+  expect(scans).toBeGreaterThan(0);
+  scans = reads = 0;
+  // Keep the count unchanged until both timers have run in either order.
+  await page.clock.fastForward(16_000);
+  await expect.poll(() => reports).toBeGreaterThan(before);
+  // Deliver the response to React and flush the RPC transport's batch timer
+  // before advancing the next 15 seconds in a single jump.
+  await page.clock.runFor(200);
+  expect(scans).toBe(0);
+  expect(reads).toBe(0);
+  leaves = 3;
+  const previous = reports;
+  await page.clock.fastForward(16_000);
+  await expect.poll(() => reports).toBeGreaterThan(previous);
+  await page.clock.runFor(200);
+  // The account timer might have run just before the new report arrived.
+  if (!scans) await page.clock.fastForward(16_000);
+  await expect.poll(() => scans).toBeGreaterThan(0);
+  expect(reads).toBe(0);
 });
 
 test("while an account syncs, a pulsing dot under the balance says so, and a steady one once it has", async ({
