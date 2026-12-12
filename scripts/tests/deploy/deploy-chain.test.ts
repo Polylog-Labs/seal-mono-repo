@@ -129,3 +129,55 @@ test("a temporary rate limit retries the read, while an unsupported method stops
   );
   assert.equal(attempts, 1);
 });
+
+test("a failed canonical block lookup preserves the cause for the operator", async () => {
+  const cause = new Error("replica offline");
+  await assert.rejects(
+    assertPreflightBlock(
+      {
+        getBlockNumber: async () => block.number,
+        async getBlock() {
+          throw cause;
+        },
+      },
+      block,
+      0,
+    ),
+    { message: /Cannot confirm the preflight block/, cause },
+  );
+});
+
+test("receipt reads distinguish replica lag from a permanent error", async (t) => {
+  const rpc = new JsonRpcProvider();
+  t.after(() => rpc.destroy());
+  rpc.getBlockNumber = async () => block.number + 2;
+  const check = (read: (height: number) => Promise<string>) =>
+    readAtOrAfter(rpc, block.number, read, (v) => v === "ready", "Pool", {
+      attempts: 2,
+      delayMs: 0,
+    });
+  const heights: number[] = [];
+  assert.equal(
+    await check(async (height) => {
+      heights.push(height);
+      if (heights.length === 1) throw new Error("header not found");
+      return "ready";
+    }),
+    "ready",
+  );
+  assert.deepEqual(heights, [123, 123]);
+  await assert.rejects(
+    check(async () => "pending"),
+    /Pool: no acceptable result at block 123 after 2 attempts .*pending/,
+  );
+  const permanent = new Error("invalid contract");
+  let attempts = 0;
+  await assert.rejects(
+    check(async () => {
+      ++attempts;
+      throw permanent;
+    }),
+    (error) => error === permanent,
+  );
+  assert.equal(attempts, 1);
+});

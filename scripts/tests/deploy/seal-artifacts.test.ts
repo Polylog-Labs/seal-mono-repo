@@ -40,4 +40,20 @@ test("the deployment and SDK select the same via-IR build across Forge profiles"
     readSealArtifact(root, "SealPool", "other/SealPool.sol"),
     /Missing/,
   );
+
+  await writeFile(
+    join(dir, "SealPool.stage.json"),
+    JSON.stringify({
+      ...creation,
+      ast: { absolutePath: "src/contracts/seal/other/SealPool.sol" },
+    }),
+  );
+  await assert.rejects(
+    readSealCreation(root, "SealPool"),
+    /Multiple sources for SealPool/,
+  );
+  assert.deepEqual(
+    await readSealArtifact(root, "SealPool", "pool/SealPool.sol"),
+    creation,
+  );
 });

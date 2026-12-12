@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -330,4 +330,75 @@ test("preview serves the build's document and worker policies without a source c
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a wallet build emits the document and worker policies and only falls back for the default development catalog", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "seal-wallet-policy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const catalog = { rpcUrl: "https://preview.example" };
+  const base = { rpcUrl: "https://second.example" };
+  await mkdir(join(root, "public"));
+  await writeFile(
+    join(root, "public", "preview-config.json"),
+    JSON.stringify(catalog),
+  );
+  await writeFile(
+    join(root, "public", "preview-base-config.json"),
+    JSON.stringify(base),
+  );
+  const plugin = (development: boolean, path?: string) =>
+    frontendPolicyPlugin({
+      appRoot: root,
+      development,
+      env: { VITE_CONFIG_URL: path },
+    });
+  await assert.rejects(
+    plugin(false, "https://catalog.example").configResolved(),
+    /local deployment catalog/,
+  );
+  await assert.rejects(plugin(true, "/missing.json").configResolved(), {
+    code: "ENOENT",
+  });
+  await assert.rejects(plugin(false, "/missing.json").configResolved(), {
+    code: "ENOENT",
+  });
+  const development = plugin(true);
+  await development.configResolved();
+  const policy = development.transformIndexHtml()[0].attrs.content;
+  assert.match(policy, /https:\/\/preview\.example/);
+  assert.match(policy, /https:\/\/second\.example/);
+
+  const hosted = plugin(false);
+  await hosted.configResolved();
+  const files = new Map<string, string>();
+  Reflect.apply(
+    hosted.generateBundle,
+    {
+      emitFile(asset: { type: string; fileName: string; source: string }) {
+        assert.equal(asset.type, "asset");
+        files.set(asset.fileName, asset.source);
+      },
+    },
+    [],
+  );
+  const expected = frontendPolicy([
+    catalog,
+    base,
+    { rpcUrl: "https://mainnet.base.org" },
+  ]);
+  assert.deepEqual(JSON.parse(files.get("security-headers.json")!), {
+    document: expected.header,
+    proofWorker: expected.worker,
+  });
+});
+
+test("the loopback catalog is usable in an Ethereum rehearsal", () => {
+  const local = {
+    local: true,
+    fork: { chainId: 1 },
+    rpcUrl: "http://localhost:8545",
+  };
+  const policy = frontendPolicy([local], { rehearsal: true });
+  assert.match(policy.header, /http:\/\/localhost:8545/);
+  assert.throws(() => frontendPolicy([local]), /requires reviewed HTTPS/);
 });
