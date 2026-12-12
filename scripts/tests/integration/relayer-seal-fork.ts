@@ -36,6 +36,9 @@
  * The batch aggregates on this machine with the release `seal-stark` (`just measure-gas` builds it).
  * Nothing leaves the machine but the fork's reads of the upstream RPC.
  *
+ * With --direct-expiry, use the first deposit to verify the relayer's
+ * two-slot cutoff against a valid SDK transfer, then stop the fork.
+ *
  * Upstream RPC: `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's `publicRpc`.
  */
 import assert from "node:assert/strict";
@@ -61,6 +64,7 @@ import {
   DEFAULT_BATCH_WINDOW,
   MEMO_BYTES,
   PositionWallet,
+  RelayerError,
   SEAL_POOL,
   batchQuote,
   decodePoolLog,
@@ -87,6 +91,8 @@ import {
 const root = process.cwd();
 const directory = resolve(root, ".local/relayer-seal-fork");
 const writeGas = process.argv.includes("--write-gas");
+const directExpiry = process.argv.includes("--direct-expiry");
+assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
 const exec = promisify(execFile);
 // seal-core's SDK vector accounts (crates/seal-core/testdata/sdk-vectors.json): public test words.
 const ALICE =
@@ -153,7 +159,7 @@ const until = async <T>(
   throw new Error(`Timed out: ${what}`);
 };
 
-try {
+async function run() {
   say("1. the web app's configuration and the relayer agree");
   const info = await get("relay/info");
   assert.equal(info.stack, "hash-based");
@@ -245,8 +251,11 @@ try {
     const out = await alice.deposit(depositor, ETH, amount, 1n);
     deposits.push(out.transactionHash);
   };
-  for (let i = 0; i < 4; i++) await deposit(parseEther("10"));
-  for (let i = 0; i < 9; i++) await deposit(parseEther("1"));
+  await deposit(parseEther("10"));
+  if (!directExpiry) {
+    for (let i = 1; i < 4; i++) await deposit(parseEther("10"));
+    for (let i = 0; i < 9; i++) await deposit(parseEther("1"));
+  }
   const poolAs = new Contract(pool, SEAL_POOL, depositor);
   /** `commitRoot` sent on its own: for the measurement, and to measure a spend without it. */
   const commitRoot = async () =>
@@ -255,6 +264,78 @@ try {
     ))!;
   const rootCommit = await commitRoot();
   console.log(`   commitRoot: ${rootCommit.gasUsed} gas`);
+  if (directExpiry) {
+    say("A valid transfer with one slot left is refused before acceptance");
+    const short = relayClient({
+      url: base,
+      chainId: BigInt(config.chainId),
+      pool,
+      timeoutSeconds: 60,
+      retryAfterLimitSeconds: 0,
+    });
+    const quote = await short.quote("transfer", ETH);
+    const direct = short.relay(quote);
+    const end = Number(direct.deadline);
+    const nonce = () => rpc.getTransactionCount(executor, "pending");
+    const before = await nonce();
+    let simulated = false;
+    const lastSlot: PositionActionRelay = {
+      ...direct,
+      async submit(operation, proof, ...rest) {
+        assert.equal(operation, "transfer");
+        assert.equal(proof.method, "transact");
+        assert.equal(BigInt(proof.expiry), direct.deadline);
+        // The verified head can lead local time by up to 30 seconds. Leave
+        // the wall clock two slots while moving only Anvil into the last one.
+        const timestamp = end - 12;
+        const wait = (timestamp - 27) * 1000 - Date.now();
+        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+        await rpc.send("evm_setIntervalMining", [0]);
+        await rpc.send("evm_setNextBlockTimestamp", [timestamp]);
+        await rpc.send("evm_mine", []);
+        const head = (await rpc.getBlock("latest"))!;
+        assert.equal(head.timestamp, timestamp);
+        assert.equal(
+          await rpc.call({
+            from: executor,
+            to: pool,
+            data: proof.calldata,
+            blockTag: head.number,
+          }),
+          "0x",
+          "the pool verifies the exact transfer at this head",
+        );
+        simulated = true;
+        await direct.submit(operation, proof, ...rest);
+        assert.fail("the expiring transfer received an acceptance response");
+      },
+    };
+    await assert.rejects(
+      alice.transfer(
+        undefined,
+        ETH,
+        parseEther("1"),
+        bob.paymentAddress(),
+        lastSlot,
+      ),
+      (error) =>
+        error instanceof RelayerError &&
+        error.httpStatus === 422 &&
+        error.message === "invalid_intent",
+    );
+    assert.ok(simulated);
+    assert.ok(
+      end - Math.floor(Date.now() / 1000) >= 24,
+      "wall time alone would allow submission",
+    );
+    assert.equal((await short.status(quote.id)).state, "unknown");
+    assert.equal(await nonce(), before, "no executor transaction");
+    console.log(
+      "   verified by the pool, HTTP 422, no journal entry or executor nonce consumed",
+    );
+    return;
+  }
+
   /** Whether `receipt` committed a root inline. */
   const commitsInline = (receipt: TransactionReceipt) =>
     receipt.logs.some(
@@ -1118,6 +1199,10 @@ try {
     console.log("\nWrote config/measured-gas.json");
   }
   console.log("\nThe relayer on the hash-based pool: every flow passed.");
+}
+
+try {
+  await run();
 } finally {
   await env.stop();
 }
