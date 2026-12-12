@@ -1,16 +1,23 @@
-import { useState, type ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, KeyRound } from "lucide-react";
+import type { SavedAccount } from "../../account-profile";
+import { RemovalVerification } from "../../account-removal";
+import { passkeyMethod } from "../../passkey-unlock";
+import {
+  PasskeyIcon,
+  usePasskeySupport,
+  useSavedPasskey,
+} from "./PasskeyUnlock";
+import { SecretField } from "./PasswordFields";
 import { en, say, t } from "../../../../shared/i18n/core";
 import "./clear-account.css";
 
 /**
- * The confirm step before account data leaves this browser, in place (no
- * dialog): a warning, an offer to download the account file first, and a box
- * to tick before the button works. The download doesn't tick it: the box asks
- * for the recovery words, which the file can't open without. Settings' "Clear
- * account data" and the switcher's "Remove from this device" both use it.
+ * Settings and the switcher share this confirmation. A backup acknowledgement
+ * and a fresh password or passkey check are both required, even while unlocked.
  */
 export function RemovalConfirm({
+  accounts,
   label,
   warning,
   check,
@@ -21,6 +28,7 @@ export function RemovalConfirm({
   onCancel,
   className = "",
 }: {
+  accounts: readonly SavedAccount[];
   /** The group's accessible name. */
   label: string;
   warning: ReactNode;
@@ -30,19 +38,75 @@ export function RemovalConfirm({
   saveBackup?: () => Promise<void>;
   confirm: string;
   working: string;
-  onConfirm: () => Promise<void>;
+  onConfirm: (verification: RemovalVerification) => Promise<void>;
   onCancel: () => void;
   className?: string;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const start = () => ({
+    verification: new RemovalVerification(accounts.map(({ id }) => id)),
+    id: accounts[0]?.id,
+  });
+  const [{ verification, id }, setStep] = useState(start);
+  const account = accounts.find((entry) => entry.id === id);
+  const supported = usePasskeySupport();
+  const saved = useSavedPasskey(account?.id);
+  const known = supported === false || (supported && saved !== undefined);
+  const [usePassword, setUsePassword] = useState(false);
+  const [password, setPassword] = useState("");
   const [checked, setChecked] = useState(false);
-  const [working, setWorking] = useState(false);
+  const [working, setWorking] = useState("");
   const [error, setError] = useState("");
+  const passkey = supported && saved && !usePassword ? saved : null;
+  const ready =
+    known && !!account && checked && !working && !!(passkey || password);
+  // The button that opened this group disappears. Keep keyboard navigation here
+  // and reveal the controls if the new form grew past the bottom of the screen.
+  useLayoutEffect(() => {
+    root.current?.focus({ preventScroll: true });
+  }, []);
+  useLayoutEffect(() => {
+    if (known)
+      root.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [known, id, passkey, error]);
   const failed = (failure: unknown, fallback: string) =>
     setError(failure instanceof Error ? failure.message : fallback);
+  async function submit() {
+    if (!ready) return;
+    setError("");
+    setWorking(
+      passkey
+        ? t("Waiting for your passkey…")
+        : t("Checking your device password…"),
+    );
+    setPassword("");
+    try {
+      await verification.verify(passkey ? { passkey } : { password });
+      // The switcher can be dismissed while the platform prompt or password check runs.
+      if (!root.current) return;
+      if (verification.next) {
+        setStep({ verification, id: verification.next });
+        setUsePassword(false);
+        setWorking("");
+        return;
+      }
+      setWorking(workingLabel);
+      await onConfirm(verification);
+    } catch (failure) {
+      // Keep a previous account's successful check on a typo. Restart if the final
+      // directory check or the removal itself failed.
+      if (verification.next !== id) setStep(start());
+      setUsePassword(true);
+      setWorking("");
+      failed(failure, en("The account data could not be removed."));
+    }
+  }
   return (
     <div
+      ref={root}
       className={`clear-account-confirm ${className}`.trim()}
       role="group"
+      tabIndex={-1}
       aria-label={label}
     >
       <p className="clear-account-warning" role="alert">
@@ -53,7 +117,7 @@ export function RemovalConfirm({
         <button
           type="button"
           className="button secondary"
-          disabled={working}
+          disabled={!!working}
           onClick={() => {
             setError("");
             void saveBackup().catch((failure) =>
@@ -68,11 +132,69 @@ export function RemovalConfirm({
         <input
           type="checkbox"
           checked={checked}
-          disabled={working}
-          onChange={(event) => setChecked(event.target.checked)}
+          disabled={!!working}
+          onChange={(event) => {
+            setChecked(event.target.checked);
+            if (!event.target.checked) {
+              setStep(start());
+              setUsePassword(false);
+              setPassword("");
+              setError("");
+            }
+          }}
         />
         {check}
       </label>
+      <div className="removal-auth" aria-busy={!known}>
+        {accounts.length > 1 && account && (
+          <strong role="status">
+            {t("Verify {account}", { account: account.label })}
+          </strong>
+        )}
+        {supported && saved && (
+          <div className="removal-method">
+            <button
+              type="button"
+              disabled={!!working}
+              aria-pressed={!!passkey}
+              onClick={() => {
+                setUsePassword(false);
+                setPassword("");
+                setError("");
+              }}
+            >
+              <PasskeyIcon /> {passkeyMethod() ?? t("Passkey")}
+            </button>
+            <button
+              type="button"
+              disabled={!!working}
+              aria-pressed={usePassword}
+              onClick={() => {
+                setUsePassword(true);
+                setError("");
+              }}
+            >
+              <KeyRound size={16} aria-hidden="true" /> {t("Device password")}
+            </button>
+          </div>
+        )}
+        {known && !passkey && (
+          <SecretField
+            key={id}
+            label={t("Device password")}
+            show={t("Show device password")}
+            hide={t("Hide device password")}
+            value={password}
+            onChange={(value) => {
+              setPassword(value);
+              setError("");
+              setUsePassword(true);
+            }}
+            autoComplete="current-password"
+            disabled={!!working}
+          />
+        )}
+      </div>
       {error && (
         <p className="clear-account-error" role="alert">
           {say(error)}
@@ -82,23 +204,15 @@ export function RemovalConfirm({
         <button
           type="button"
           className="button danger"
-          disabled={!checked || working}
-          onClick={() => {
-            setWorking(true);
-            setError("");
-            // Success hands over to the caller: the page reloads, or this step goes away.
-            void onConfirm().catch((failure) => {
-              setWorking(false);
-              failed(failure, en("The account data could not be removed."));
-            });
-          }}
+          disabled={!ready}
+          onClick={() => void submit()}
         >
-          {working ? workingLabel : confirm}
+          {working || confirm}
         </button>
         <button
           type="button"
           className="text-button"
-          disabled={working}
+          disabled={!!working}
           onClick={onCancel}
         >
           {t("Cancel")}

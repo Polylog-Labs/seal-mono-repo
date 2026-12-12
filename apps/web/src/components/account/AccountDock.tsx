@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { Modal } from "../Modal";
 import { selectedAccount } from "../../account-access";
 import type { AccountAccess } from "../../use-account-access";
@@ -83,6 +84,7 @@ export function AccountDock({
   onOpened?: (session: Session) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const phone = usePhoneLayout();
   const passkeys = usePasskeySupport();
   /** A file picked on the unlock screen, carried into the restore steps. */
   const [restoreFile, setRestoreFile] = useState<File>();
@@ -139,6 +141,7 @@ export function AccountDock({
     (account) => account.id !== switching,
   );
   const openName = accountLabel(access.accounts, switching);
+  const mobileUnlock = phone && panel === "open" && unlockable.length > 0;
   const [title, subtitle] =
     panel === "open" && !unlockable.length
       ? [
@@ -174,17 +177,18 @@ export function AccountDock({
     <Modal
       key={panel}
       title={title}
-      subtitle={subtitle}
+      subtitle={mobileUnlock && !switching ? undefined : subtitle}
       close={close}
       locked={busy}
       compact
       stable
-      className="account-dock"
+      className={mobileUnlock ? "account-dock mobile-unlock" : "account-dock"}
     >
       {panel === "open" &&
         (unlockable.length ? (
           <UnlockAccount
             key={preferred}
+            phone={phone}
             config={config}
             accounts={unlockable}
             preferred={preferred}

@@ -119,19 +119,29 @@ export function AccountSwitcher({
       const start = avatar.current?.getBoundingClientRect().left ?? box?.left;
       if (!box || start === undefined) return;
       const width = panel.current?.getBoundingClientRect().width ?? 340;
-      const top = Math.round(box.bottom + 10);
+      const view = window.visualViewport;
+      const startY = view?.offsetTop ?? 0;
+      const bottom = startY + (view?.height ?? window.innerHeight);
+      // Leave enough of the scrollable panel above the keyboard to confirm or cancel.
+      const top = Math.round(
+        Math.max(startY + 8, Math.min(box.bottom + 10, bottom - 236)),
+      );
       setPlace({
         top,
         left: Math.round(
           Math.max(16, Math.min(start, window.innerWidth - 16 - width)),
         ),
-        maxHeight: Math.max(220, window.innerHeight - top - 16),
+        maxHeight: bottom - top - 16,
       });
     };
     update();
+    window.visualViewport?.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, { capture: true, passive: true });
     return () => {
+      window.visualViewport?.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, { capture: true });
     };
@@ -164,8 +174,9 @@ export function AccountSwitcher({
       return;
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    // Typing a name keeps its caret keys.
-    if ((event.target as HTMLElement).matches('input[type="text"]')) return;
+    // Editing a name or password keeps its caret keys.
+    if ((event.target as HTMLElement).matches('input:not([type="checkbox"])'))
+      return;
     const list = items();
     if (!list.length) return;
     let index = list.indexOf(event.target as HTMLElement);
@@ -477,6 +488,7 @@ export function AccountSwitcher({
                     )}
                     {removing === row.id && (
                       <RemovalConfirm
+                        accounts={[row]}
                         className="account-switcher-remove"
                         label={t("Remove {account} from this device", {
                           account: row.label,
@@ -498,8 +510,8 @@ export function AccountSwitcher({
                         }
                         confirm={t("Remove")}
                         working={t("Removing…")}
-                        onConfirm={async () => {
-                          await access.remove(row.id);
+                        onConfirm={async (verification) => {
+                          await access.remove(row.id, verification);
                           setRemoving(undefined);
                           setNotice({
                             text: en`${row.label} removed from this device.`,

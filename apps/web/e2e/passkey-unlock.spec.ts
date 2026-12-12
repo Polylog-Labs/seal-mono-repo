@@ -7,6 +7,7 @@ import {
   DEVICE_PASSWORD,
   lockAccount,
   openAccountDock,
+  shot,
   unlockAccount,
 } from "./fixtures/account-setup";
 import { navigateMobile } from "./mobile-navigation";
@@ -14,12 +15,16 @@ import { navigateMobile } from "./mobile-navigation";
 /**
  * Passkey unlock with Chromium's virtual authenticator (CDP WebAuthn), which evaluates PRF
  * (hmac-secret) as a platform passkey does. A passkey needs a hostname for its RP ID, so these
- * tests open the dev server at localhost instead of 127.0.0.1. Run with SEAL_TEST_URL.
+ * tests open the configured dev server at localhost instead of 127.0.0.1.
  * WebKit has no virtual authenticator: the iPhone test runs Chromium with the iPhone's agent.
  */
-const base = new URL(process.env.SEAL_TEST_URL || "http://127.0.0.1:5173");
-base.hostname = "localhost";
-test.use({ baseURL: base.origin });
+test.use({
+  baseURL: async ({ baseURL }, use) => {
+    const base = new URL(baseURL!);
+    base.hostname = "localhost";
+    await use(base.origin);
+  },
+});
 
 async function authenticator(page: Page, prf = true) {
   const cdp = await page.context().newCDPSession(page);
@@ -253,30 +258,147 @@ test("a passkey without PRF: nothing is turned on, and the password still unlock
   await passwordUnlock(page);
 });
 
-test("an iPhone's unlock says Face ID", async ({ browser }) => {
-  test.setTimeout(180_000);
-  const { defaultBrowserType: _, ...iPhone } = devices["iPhone 15"];
-  const context = await browser.newContext(iPhone);
-  const page = await context.newPage();
-  try {
-    await authenticator(page);
-    await installPool(page, mock);
-    await createAccount(page, { passkeyOffer: "keep" });
-    const offer = accountDock(page);
-    await offer
-      .getByRole("button", { name: "Turn on Face ID", exact: true })
-      .click();
-    await expect(offer.getByText("Face ID unlock is on.")).toBeVisible();
-    await offer.getByRole("button", { name: "Done", exact: true }).click();
-    await lockAccount(page);
-    const dock = await openAccountDock(page);
-    await dock
-      .getByRole("button", { name: "Unlock with Face ID", exact: true })
-      .click();
-    await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
-  } finally {
-    await context.close();
-  }
+for (const refuse of [false, true]) {
+  test(`an iPhone offers Face ID first and checks ${refuse ? "the password after a cancelled prompt" : "Face ID again"} to clear account data`, async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const { defaultBrowserType: _, ...iPhone } = devices["iPhone 15"];
+    const context = await browser.newContext({
+      ...iPhone,
+      deviceScaleFactor: 1,
+      colorScheme: refuse ? "light" : "dark",
+    });
+    const page = await context.newPage();
+    try {
+      const passkeys = await authenticator(page);
+      await installPool(page, mock);
+      await createAccount(page, { passkeyOffer: "keep" });
+      const offer = accountDock(page);
+      await offer
+        .getByRole("button", { name: "Turn on Face ID", exact: true })
+        .click();
+      await expect(offer.getByText("Face ID unlock is on.")).toBeVisible();
+      await offer.getByRole("button", { name: "Done", exact: true }).click();
+      await lockAccount(page);
+      const dock = await openAccountDock(page);
+      const faceId = dock.getByRole("button", {
+        name: "Unlock with Face ID",
+        exact: true,
+      });
+      const password = dock.getByLabel("Device password", { exact: true });
+      await expect(faceId).toBeVisible();
+      await expect(password).toHaveCount(0);
+      await expect(dock.getByLabel("Restore from recovery file")).toBeVisible();
+      const create = dock.getByRole("button", { name: "Create a new account" });
+      const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+      await page.evaluate(() => document.fonts.ready);
+      const expectOptionsInReach = async () => {
+        const last = (await create.boundingBox())!;
+        expect(last.height).toBeGreaterThanOrEqual(44);
+        expect(last.y + last.height).toBeLessThan((await nav.boundingBox())!.y);
+        await expect(create).toBeInViewport({ ratio: 1 });
+      };
+      await expectOptionsInReach();
+      await shot(page, "phone-face-id");
+      await dock.getByRole("button", { name: "Use device password" }).tap();
+      await expect(password).toBeFocused();
+      await expect(password).toHaveCSS("font-size", "16px");
+      await expectOptionsInReach();
+      await shot(page, "phone-password");
+      await faceId.tap();
+      await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+
+      // Even an account just opened with Face ID requires a new, successful prompt.
+      await settings(page);
+      const section = page.locator(".clear-account");
+      await section.getByRole("button", { name: "Clear account data" }).tap();
+      const confirm = section.getByRole("group", { name: "Confirm clearing" });
+      const method = confirm.getByRole("button", {
+        name: "Face ID",
+        exact: true,
+      });
+      const clear = confirm.getByRole("button", { name: "Clear account data" });
+      await expect(method).toHaveAttribute("aria-pressed", "true");
+      await expect(clear).toBeDisabled();
+      await confirm.getByRole("checkbox").check();
+      const button = (await clear.boundingBox())!;
+      expect(button.y + button.height).toBeLessThan(
+        (await nav.boundingBox())!.y,
+      );
+      await shot(page, "phone-remove");
+      if (refuse) {
+        await passkeys.refuse(true);
+        await clear.tap();
+        await expect(confirm.locator(".clear-account-error")).toContainText(
+          "Nothing was changed",
+        );
+        await expect(
+          confirm.getByLabel("Device password", { exact: true }),
+        ).toBeVisible();
+        await expect(clear).toBeDisabled();
+        expect(await savedPasskey(page)).toBeDefined();
+        await confirm
+          .getByLabel("Device password", { exact: true })
+          .fill(DEVICE_PASSWORD);
+      }
+      const reloaded = page.waitForEvent("load");
+      await clear.tap();
+      await reloaded;
+      await expect(
+        page.getByRole("navigation", { name: "Mobile navigation" }),
+      ).toBeVisible();
+      await settings(page);
+      await expect(page.locator(".clear-account-start")).toBeDisabled();
+    } finally {
+      await context.close();
+    }
+  });
+}
+test("a locked account survives a cancelled removal and can be removed on a fresh passkey prompt", async ({
+  page,
+}) => {
+  await authenticator(page);
+  await installPool(page, mock);
+  await createAccount(page, { passkeyOffer: "keep" });
+  const offer = accountDock(page);
+  await offer.getByRole("button", { name: /^Turn on / }).click();
+  await offer.getByRole("button", { name: "Done", exact: true }).click();
+  await lockAccount(page);
+  await page.locator(".balance-card .account-switcher-trigger").click();
+  const accounts = page.getByRole("dialog", {
+    name: "Accounts on this device",
+  });
+  await accounts.getByRole("button", { name: "Options for Account 1" }).click();
+  await accounts
+    .getByRole("button", { name: "Remove from this device" })
+    .click();
+  const confirm = accounts.getByRole("group", {
+    name: "Remove Account 1 from this device",
+  });
+  await confirm.getByRole("checkbox").check();
+  const remove = confirm.getByRole("button", { name: "Remove", exact: true });
+  const passkey = confirm.locator(".removal-method button").first();
+  await expect(passkey).toHaveAttribute("aria-pressed", "true");
+  // Cancel just this request. The next tap uses the original virtual authenticator.
+  await page.evaluate(() => {
+    const credentials = navigator.credentials;
+    const get = credentials.get.bind(credentials);
+    credentials.get = (options) => {
+      Reflect.deleteProperty(credentials, "get");
+      return get({ ...options, signal: AbortSignal.abort() });
+    };
+  });
+  await remove.click();
+  await expect(confirm.locator(".clear-account-error")).toContainText(
+    "Nothing was changed",
+  );
+  await expect(remove).toBeDisabled();
+  expect(await savedPasskey(page)).toBeDefined();
+  await passkey.click();
+  await remove.click();
+  await expect(page.locator(".account-switcher-trigger")).toHaveCount(0);
+  expect(await savedPasskey(page)).toBeUndefined();
 });
 
 test("declining the offer leaves the password only, and it isn't offered again", async ({

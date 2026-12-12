@@ -4,11 +4,18 @@
 }
 .clear-account-confirm {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 12px;
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
+}
+.clear-account .clear-account-confirm {
+  scroll-margin-block-start: calc(var(--nav-height, 64px) + 12px);
+  scroll-margin-block-end: calc(
+    var(--mobile-nav-space, 0px) + var(--storage-reminder-space, 0px) + 12px
+  );
 }
 .clear-account-warning {
   display: flex;
@@ -34,9 +41,64 @@
   cursor: pointer;
 }
 .clear-account-check input {
+  flex: none;
   width: 16px;
   height: 16px;
   accent-color: var(--red, #f87171);
+}
+.removal-auth {
+  display: grid;
+  gap: 10px;
+  width: min(100%, 400px);
+  min-width: 0;
+  min-height: 50px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.removal-method {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--input);
+}
+.removal-method button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.removal-method button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow:
+    0 1px 4px rgb(0 0 0 / 12%),
+    inset 0 0 0 1px var(--border);
+  color: var(--text);
+}
+.removal-method svg {
+  flex: none;
+}
+.removal-auth .secret-input input {
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  font-size: 16px !important;
+  color: var(--text);
 }
 .clear-account-error {
   margin: 0;
@@ -46,7 +108,13 @@
 .clear-account-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.clear-account-actions button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
 }
 .button.danger {
   border: 1px solid color-mix(in srgb, var(--red, #f87171) 60%, transparent);

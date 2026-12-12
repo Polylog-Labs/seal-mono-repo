@@ -276,6 +276,19 @@ for (const width of [1440, 390])
     await confirm
       .getByLabel("I have this account’s recovery words or recovery file.")
       .check();
+    // The open account's remembered key is enough to switch, never enough to remove.
+    await expect(remove).toBeDisabled();
+    const password = confirm.getByLabel("Device password", { exact: true });
+    await password.fill("not the device password");
+    await remove.click();
+    await expect(confirm.locator(".clear-account-error")).toContainText(
+      "That password doesn’t open this account",
+    );
+    await expect(rows(page)).toHaveCount(2);
+    await expect(header(page)).toHaveText("Rainy day");
+    await expect(password).toHaveValue("");
+    await expect(remove).toBeDisabled();
+    await password.fill(DEVICE);
     await remove.click();
     await expect(panel.getByRole("status")).toHaveText(
       "Account 2 removed from this device.",
@@ -377,8 +390,21 @@ test("clearing account data leaves only this browser's settings", async ({
       "I have the recovery words or recovery file of every account here.",
     )
     .check();
+  const clear = confirm.getByRole("button", { name: "Clear account data" });
+  await expect(clear).toBeDisabled();
+  const password = confirm.getByLabel("Device password", { exact: true });
+  await password.fill("not the device password");
+  await clear.click();
+  await expect(confirm.locator(".clear-account-error")).toContainText(
+    "That password doesn’t open this account",
+  );
+  await expect(
+    confirm.getByRole("button", { name: "Download account file first" }),
+  ).toBeVisible();
+  await expect(clear).toBeDisabled();
+  await password.fill(DEVICE);
   const reloaded = page.waitForEvent("load");
-  await confirm.getByRole("button", { name: "Clear account data" }).click();
+  await clear.click();
   await reloaded;
   const left = await page.evaluate(async () => ({
     ...(
