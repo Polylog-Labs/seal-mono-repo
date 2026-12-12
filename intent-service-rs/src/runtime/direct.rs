@@ -275,6 +275,8 @@ pub enum BatchSent {
         gas: u64,
         max_fee: primitives::U256,
         priority: primitives::U256,
+        /// In a block, short of the confirmations policy asks: there is nothing to replace.
+        confirming: bool,
     },
     /// Mined with the confirmations policy asks, by this hash, or its nonce taken by another
     /// transaction (`success` false, no gas, a zero `input`). `input` is the keccak of the mined
@@ -2564,7 +2566,10 @@ pub(crate) mod tests {
         chain.block_number.store(100, Ordering::SeqCst);
         assert!(matches!(
             engine.batch(BatchCommand::Poll).await.unwrap(),
-            BatchSent::Pending { .. }
+            BatchSent::Pending {
+                confirming: true,
+                ..
+            }
         ));
         chain.block_number.store(101, Ordering::SeqCst);
         let BatchSent::Mined {
