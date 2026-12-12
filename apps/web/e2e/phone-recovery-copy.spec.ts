@@ -81,6 +81,41 @@ test("phone: leaving the page while the recovery file downloads keeps the save",
   await createAndCheckAfterLeaving(page, { duringSave: true });
 });
 
+test("phone: a chosen file waits for this account to reopen before the check", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const { create, file } = await toCheckStep(page);
+  const check = create.getByRole("button", {
+    name: "Check recovery file",
+    exact: true,
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await create.locator(".file-picker").tap();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pagehide", { persisted: true }),
+    );
+  });
+  await (await chooser).setFiles(file);
+  await expect(create.locator(".file-picker")).toContainText(
+    "Choose a different file",
+  );
+  // The file is selected, but the closed session cannot save its verification.
+  await expect(check).toBeDisabled();
+  await check.evaluate((button) =>
+    (button as HTMLButtonElement).form!.requestSubmit(),
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  await expect(check).toBeEnabled({ timeout: 30_000 });
+  await expect(create.getByRole("alert")).toHaveCount(0);
+  await finishCheck(page);
+});
+
 test("phone: a tap on the recovery file opens the file chooser, and the words work too", async ({
   page,
 }) => {
