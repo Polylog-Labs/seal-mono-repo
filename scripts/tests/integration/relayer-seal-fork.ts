@@ -88,6 +88,7 @@ import {
   measuredGasDigest,
   measuredGasSourceFiles,
 } from "../../lib/measured-gas-sources.ts";
+import { ethereumRelayOracles } from "../../lib/ethereum-relay-oracles.ts";
 import {
   MAINNET,
   devKey,
@@ -585,6 +586,57 @@ async function run() {
   assert.equal(pricing.operations.convert.gasSource, source);
   assert.equal(pricing.operations.convert.gas, pricedGas);
   console.log(`   conversion pricing: ${source}, ${pricedGas} gas`);
+  // Profitable quotes round up to the smallest USDC unit even when the
+  // fee is paid in ETH. Recompute both legs from the feeds at the quoted block.
+  const checkConversionFee = async (
+    quote: RelayQuote,
+    network: bigint,
+    total: bigint,
+  ) => {
+    const cost = quote.networkCost;
+    assert.equal(cost.priceSource, "onchain-feeds");
+    const blockTag = Number(cost.blockNumber);
+    assert.equal((await rpc.getBlock(blockTag))?.hash, cost.blockHash);
+    const feedPrice = async ({
+      address,
+      decimals,
+    }: {
+      address: string;
+      decimals: number;
+    }) => {
+      const feed = new Contract(
+        address,
+        [
+          "function decimals() view returns (uint8)",
+          "function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)",
+        ],
+        rpc,
+      );
+      const [, answer] = await feed.latestRoundData({ blockTag });
+      assert.ok(answer > 0n);
+      assert.equal(Number(await feed.decimals({ blockTag })), decimals);
+      return BigInt(answer) * 10n ** BigInt(18 - decimals);
+    };
+    const policy = ethereumRelayOracles();
+    const usdc = Object.values(policy.assets).find(
+      (asset) => asset.symbol === "USDC",
+    )!;
+    const [ethUsd, usdcUsd] = await Promise.all([
+      feedPrice(policy.nativeUsd[0]),
+      feedPrice(usdc.usd[0]),
+    ]);
+    const ceil = (n: bigint, d: bigint) => (n + d - 1n) / d;
+    const unit = 10n ** 18n;
+    const micros = 10n ** BigInt(usdc.decimals);
+    const asUsdc = (wei: bigint) =>
+      ceil(ceil(wei * ethUsd, unit) * micros, usdcUsd);
+    const charged = asUsdc(total);
+    const fee = ceil(ceil(charged * usdcUsd, micros) * unit, ethUsd);
+    assert.equal(cost.estimatedUsdc, asUsdc(network).toString());
+    assert.equal(cost.usdcAmount, charged.toString());
+    assert.equal(cost.feeTokenAmount, fee.toString());
+    assert.equal(quote.fee, fee.toString());
+  };
   const dave = wallet("dave", DAVE);
   const convert = async (from: string, to: string) => {
     const input = (await dave.balances()).find((b) => b.position.id === from);
@@ -608,7 +660,7 @@ async function run() {
     assert.equal(cost.gasSource, source);
     assert.equal(cost.gas, pricedGas);
     assert.equal(cost.claimWei, "0");
-    // With neither a fee note nor a root commitment the charge is entirely in wei.
+    // There is no fee note or root charge on either leg.
     const network = BigInt(pricedGas) * BigInt(String(cost.gasPriceWei));
     const service =
       (network * BigInt(String(cost.serviceMarkupBps)) + 9_999n) / 10_000n +
@@ -616,7 +668,7 @@ async function run() {
     assert.equal(cost.executionWei, network.toString());
     assert.equal(cost.totalWei, network.toString());
     assert.equal(cost.serviceWei, service.toString());
-    assert.equal(BigInt(quote.fee), network + service);
+    await checkConversionFee(quote, network, network + service);
     const result = await relayed(quote);
     assert.equal(result.receipts.length, 1);
     const receipt = result.receipts[0];

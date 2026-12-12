@@ -25,7 +25,7 @@ The [11 December measurements](https://github.com/Polylog-Labs/seal-mono-repo/bl
 
 Each conversion starts with two ETH notes under a committed root. The adapter redeems the shares, pays the public fee, and deposits the remainder into the other position in the same transaction. The suite checks the payout, fee, new commitment, minted shares and resulting wallet balances in both directions. The separate root commitment above is a reference for spending recent deposits. Its cost can differ when included in a spend.
 
-The relayer prices a conversion from the more expensive direction with its standard 15% allowance, or 5,693,217 gas in this run. The executor reserves 6,250,000 gas. The test requires at least 25% headroom over each measured receipt. The wallet keeps its independent 6,000,000 gas planning budget before markup and any root charge.
+The relayer prices a conversion from the more expensive direction with its standard 15% allowance, or 5,693,217 gas in this run. The executor reserves 6,250,000 gas. The test requires at least 25% headroom over each measured receipt. The wallet keeps its independent 6,000,000 gas planning budget before markup and any root charge. For ETH fees the profitable relayer values the charge after markup in USDC, rounds up to the next micro-USDC and converts back to wei. The test reads both price feeds at the quoted block and checks the resulting fee against the payout.
 
 ### Why a private action costs about 4.4 million gas
 
