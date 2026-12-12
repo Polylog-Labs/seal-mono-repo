@@ -138,7 +138,8 @@ export function RecoveryFileSteps({
   const touch = touchDevice();
   const savedHint = touch ? savedFilesHint() : undefined;
   async function act(label: string, action: () => Promise<void>) {
-    if (working) return;
+    // The file chooser can return a selection before pageshow reopens this account.
+    if (working || session.locked) return;
     setWorking(label);
     setError("");
     onBusy(true);
@@ -176,7 +177,7 @@ export function RecoveryFileSteps({
           <button
             type="button"
             className={`button full-width ${saved ? "secondary" : "primary"}`}
-            disabled={!!working}
+            disabled={!!working || session.locked}
             onClick={() =>
               void act(en("Preparing your recovery file…"), async () => {
                 const { filename, savedAt } = await downloadRecoveryFile(
@@ -302,7 +303,9 @@ export function RecoveryFileSteps({
           </button>
           <button
             className="button primary full-width"
-            disabled={(typing ? !typed.trim() : !file) || !!working}
+            disabled={
+              session.locked || (typing ? !typed.trim() : !file) || !!working
+            }
           >
             {t("Check recovery file")}
           </button>
