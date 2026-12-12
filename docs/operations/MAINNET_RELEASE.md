@@ -8,7 +8,7 @@ Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-d
 
 ## Launch decision
 
-**Keep deposits closed.** The 12 December 2026 rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
+**Keep deposits closed.** The recorded fork rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
 
 Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
 
@@ -39,7 +39,7 @@ Import the file into the configured Safe. Compare the chain, pool address and ea
 
 ## Candidate manifest
 
-The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,321,747. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints returned HTTP 502 at 10:44 UTC on 12 December. Rerun `just check-sepolia-release` after recovery. Chain-1 deployment and approvals remain pending.
+The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
 
 | Contract | Sepolia address | Runtime evidence |
 | --- | --- | --- |

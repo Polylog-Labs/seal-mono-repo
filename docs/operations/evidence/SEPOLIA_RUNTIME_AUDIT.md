@@ -1,8 +1,10 @@
 # Sepolia runtime and deployment audit
 
-**Staging failed the release check on 12 December 2026.** At 10:44 UTC both `/relay/health` and `/relay/info` returned HTTP 502 from the rehearsal host. At 09:31 UTC both had returned 200 for the configured pool, with signing enabled in test-subsidy mode and a 16-slot batch route. The service then reported revision `a92e587`. Neither observation establishes which executable is installed. [Machine-readable snapshot](sepolia-runtime-audit.json)
+**The relayer recovered, but the revision check failed.** At 12:17 UTC, both `/relay/health` and `/relay/info` returned HTTP 200 for the configured pool. Health reported `c6644c9`. The [recorded check](sepolia-runtime-audit.json) ran at `8e322366d5af04cdefd795b7a90dd9670a58faad`. The relayer sources, contracts, Sepolia configuration and prover files are identical on these revisions. The installed executable still needs independent verification.
 
-The read-only comparison at commit `6107654356b5053c7d6cb4170fdf3a71a911c1de` used the contract sources from `c6644c9f52bf96806ea0459759a2b6613b2852e5`. It pinned Sepolia chain 11155111 to finalized block **12,321,747**, hash `0xabb7a71b19fba397bb985b90c89f998d16b29fc650fd4991afe0ef18105f8c8a`. The pool was `0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3`.
+Both endpoints had responded at 09:31 UTC with the service reporting `a92e587`. Both returned [HTTP 502 at 10:44 UTC](https://github.com/Polylog-Labs/seal-mono-repo/blob/8e322366d5af04cdefd795b7a90dd9670a58faad/docs/operations/evidence/sepolia-runtime-audit.json). They responded again at 11:49 and 12:17 UTC. The cause of the outage and the funded settlement rehearsal remain open in [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
+
+The read-only check used Sepolia chain 11155111, finalized block **12,322,192**, hash `0xdfc1514b16aecea1d922b385a41e1ba0b83447a7187d936536b8489c2c738621`, and pool `0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3`.
 
 | Check | Result |
 | --- | --- |
@@ -11,7 +13,7 @@ The read-only comparison at commit `6107654356b5053c7d6cb4170fdf3a71a911c1de` us
 | Configuration | 44 reads matched, including the verifier getters and registered positions |
 | Creation code | 18 Sepolia creation-bytecode pins matched |
 | Hosted wallet | The configuration and the five [prover files](../../../releases/prover/seal-wasm/manifest.json) matched in size and SHA-256 |
-| Relayer | Both HTTP requests failed. Recovery, binary identity and live settlement remain open |
+| Relayer | Both endpoints matched the pool. The reported revision differed from the checkout |
 
 ## Direct transfer verifier
 
@@ -36,7 +38,7 @@ The command builds the contracts, checks the current finalized block and recheck
 To repeat only the chain comparison at the recorded block after building, use an RPC with historical state.
 
 ```sh
-python3 scripts/hash-based/audit-sepolia-runtime.py 0xbc03d3
+python3 scripts/hash-based/audit-sepolia-runtime.py 0xbc0590
 ```
 
-Restore service and repeat the checks on the frozen candidate. The [funded wallet rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) still needs receipts from at least five wallets, a mixed batch including a skipped row, and a holder-signed withdrawal during relayer downtime. Record the changes to balances, fees, shares and nullifiers for each enabled route.
+Repeat the checks on the frozen candidate and verify continuity through a relayer restart. The [funded wallet rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) still needs receipts from at least five wallets, a mixed batch including a skipped row, and a holder-signed withdrawal during relayer downtime. Record the changes to balances, fees, shares and nullifiers for each enabled route.

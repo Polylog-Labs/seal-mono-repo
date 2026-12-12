@@ -1,7 +1,7 @@
 {
   "chain_id": 11155111,
-  "block": 12321747,
-  "block_hash": "0xabb7a71b19fba397bb985b90c89f998d16b29fc650fd4991afe0ef18105f8c8a",
+  "block": 12322192,
+  "block_hash": "0xdfc1514b16aecea1d922b385a41e1ba0b83447a7187d936536b8489c2c738621",
   "runtimes": [
     {
       "name": "SepoliaAaveV3",
@@ -1309,14 +1309,13 @@
       "status": "matched"
     }
   ],
-  "source": "6107654356b5053c7d6cb4170fdf3a71a911c1de",
-  "checkedAt": "2026-12-12T10:44:40.328Z",
+  "source": "8e322366d5af04cdefd795b7a90dd9670a58faad",
+  "checkedAt": "2026-12-12T12:17:58.563Z",
   "pool": "0x0b81b27c1f6be9e38e3c26a1704733a8605525d3",
   "journalSha256": "d59a9671fd6ce2b8b8de1032b3533b056908b5f37986be25aebe08662fb0fb2c",
   "configSha256": "b196f4d42e8293ced282b0fc27bdc367f11d01dc0689a69cc40dff2153e4b3e4",
   "failed": [
-    "https://intent.sealpool.app/relay/health",
-    "https://intent.sealpool.app/relay/info"
+    "https://intent.sealpool.app/relay/health"
   ],
   "hosted": {
     "url": "https://app.sealpool.app/testnet-config.json",
@@ -1364,12 +1363,30 @@
   ],
   "health": {
     "url": "https://intent.sealpool.app/relay/health",
-    "status": 502,
+    "status": 200,
+    "revision": "c6644c9",
+    "sameRevision": false,
+    "sameDeployment": true,
+    "serving": true,
     "matched": false
   },
   "info": {
     "url": "https://intent.sealpool.app/relay/info",
-    "status": 502,
-    "matched": false
+    "status": 200,
+    "sameDeployment": true,
+    "batch": {
+      "slots": 16,
+      "tiers": [
+        4,
+        8,
+        16
+      ],
+      "windows": [
+        3600,
+        14400,
+        43200
+      ]
+    },
+    "matched": true
   }
 }
