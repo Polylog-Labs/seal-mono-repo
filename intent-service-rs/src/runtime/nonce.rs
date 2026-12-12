@@ -525,6 +525,85 @@ mod tests {
         server.abort();
     }
 
+    /// The proof, its fee quote and its signed transaction stay identical.
+    /// Only the canonical block moves from two inclusion slots to one.
+    #[tokio::test]
+    async fn one_slot_left_stops_admission_replay_and_replacement_but_not_receipts() {
+        let (worker, _, chain, server) = fixture().await;
+        let config = &worker.config;
+        let rpc = &worker.rpc;
+        let mut quote = support::quote(config, rpc, "transfer").await;
+        // Both new block times fit the RPC's 30-second clock-skew allowance.
+        // Local time alone still allows execution at either block.
+        let end = now() + 42;
+        quote.deadline = end.to_string();
+        support::authenticate(&mut quote);
+        let payload = support::payload(config, &quote);
+        let evaluate = async || {
+            worker::evaluate_direct(
+                config,
+                rpc,
+                support::direct_input(config, &payload),
+                &worker.quote_key,
+                &worker.submission_key,
+                &worker.fee_key,
+                worker.signer.as_ref(),
+            )
+            .await
+            .unwrap()
+        };
+        let mut signed = evaluate().await;
+        assert_eq!(signed["state"], "signed");
+        signed["budgetDay"] = json!(now() / 86400);
+        // Make a fee bump eligible on the next pass through nonce recovery.
+        signed["signedAt"] = json!(now() - RETRY_SECONDS - 1);
+        let saved = || DirectSigned {
+            raw: signed["raw"].as_str().unwrap().into(),
+            quote: serde_json::from_value(signed["quote"].clone()).unwrap(),
+            cost: signed["cost"].as_str().unwrap().into(),
+            priced_gas: signed["pricedGas"].as_u64(),
+        };
+        chain.head_at(101, end - 24);
+        let sent = worker::recover_direct(config, rpc, saved(), &worker.quote_key)
+            .await
+            .unwrap();
+        assert_eq!(sent["state"], "broadcast");
+        assert_eq!(sent["hash"], signed["hash"]);
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        chain.head_at(102, end - 12);
+        assert!(quote.has_direct_window(now()).unwrap());
+        let admission = evaluate().await;
+        assert_eq!(admission["state"], "rejected");
+        assert_eq!(admission["reason"], "expired");
+        assert!(admission.get("raw").is_none());
+        let recover = async || {
+            plan(&worker, &signed, false, U256::ZERO, U256::ZERO)
+                .await
+                .unwrap()
+        };
+        let Plan::Status(rejected) = recover().await else {
+            panic!("replacement signed")
+        };
+        assert_eq!(rejected["state"], "rejected");
+        assert_eq!(rejected["reason"], "expired");
+        assert_eq!(rejected["hash"], signed["hash"]);
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        // The first broadcast can have landed even though the RPC did not
+        // return its receipt until the rebroadcast window had closed.
+        let hash = signed["hash"].as_str().unwrap();
+        let mut mined = receipt(hash);
+        mined["blockNumber"] = json!("0x65");
+        mined["blockHash"] = json!(format!("0x{:064x}", 101));
+        chain.receipts.lock().unwrap().insert(hash.into(), mined);
+        let Plan::Status(settled) = recover().await else {
+            panic!("confirmed transaction retried")
+        };
+        assert_eq!(settled["state"], "confirmed");
+        assert_eq!(settled["hash"], signed["hash"]);
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn fee_replacement_preserves_call_and_nonce_and_reconciles_either_hash_after_restart() {
         let (worker, saved, chain, server) = fixture().await;

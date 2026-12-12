@@ -111,6 +111,10 @@ runtime pin for the pool. Select a deployment with these fields using `SEAL_TEST
 relayer against it; `/local-config.json` and `/relay/info` name the same pool and submission key.
 `just test-relayer-fork` runs relayed transfers, a withdrawal and a consolidation there with real
 proofs, and `just measure-gas` writes their gas to `config/measured-gas.json`.
+Use `just test-relayer-fork --direct-expiry` to check the cutoff separately. The fork advances
+to twelve seconds before the signed deadline while the host clock still allows at least 24
+seconds. The test calls the pool with the actual transfer proof and requires the relayer to
+return HTTP 422 without recording the intent or using an executor nonce.
 
 ## Running on a fresh host
 
