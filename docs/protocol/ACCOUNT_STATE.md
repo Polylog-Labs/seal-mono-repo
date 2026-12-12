@@ -111,4 +111,4 @@ An account already on this browser is merged, never replaced. With no file and n
 
 ## Privacy and limits
 
-The relayer receives proofs and public action data, and, for backups, fixed-size ciphertext it can't open or link. The chain stores commitments, nullifiers and memo hashes, never account documents. The document and every copy of it are encrypted with AES-256-GCM under a 256-bit key from the words, which a quantum computer does not break.
+The relayer receives proofs and public action data. [Backups](../guides/BACKUP.md) use fixed-size encrypted copies with separate slot identifiers. Network addresses and the timing of uploads, reads and erasures can still link requests. The chain stores commitments, nullifiers and memo hashes. The account document is encrypted offchain with AES-256-GCM under a key derived from the recovery words. Anyone with the words can decrypt a copy.
