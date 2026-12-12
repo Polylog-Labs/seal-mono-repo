@@ -1,0 +1,8 @@
+name = "sealpool"
+version = "0.1.0"
+defaultTargets = ["SealPool"]
+
+[[lean_lib]]
+name = "SealPool"
+# Any warning fails the build, `declaration uses 'sorry'` included.
+leanOptions = { warningAsError = true }

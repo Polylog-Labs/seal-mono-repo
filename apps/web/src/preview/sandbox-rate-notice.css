@@ -1,0 +1,11 @@
+/* Only a rates problem shows: current or loading rates take no room. */
+.sandbox-rate-notice:has(.public-rate-status.is-current),
+.sandbox-rate-notice:has(.rate-refreshing) {
+  display: none;
+}
+.sandbox-rate-notice {
+  margin-bottom: 16px;
+}
+.sandbox-rate-notice > .public-rate-status {
+  margin: 0;
+}

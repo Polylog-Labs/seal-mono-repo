@@ -1,0 +1,30 @@
+.language-picker {
+  position: relative;
+  display: inline-flex;
+}
+/* Against the icon before it, so the bar keeps its tabs at 1440px. */
+.topnav-fold > .language-picker {
+  margin-left: -10px;
+}
+.language-menu {
+  --menu-line: var(--border);
+  --menu-panel: var(--surface);
+  --menu-ink: var(--text);
+}
+/* In the bar's menu it lines up with the menu's right edge: the icon's own place may be too near
+   the screen's. */
+.nav-menu-footer {
+  position: relative;
+}
+.nav-menu-footer > .language-picker {
+  position: static;
+}
+.language-failed {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: max-content;
+  max-width: 220px;
+  color: var(--muted);
+  font-size: 12px;
+}

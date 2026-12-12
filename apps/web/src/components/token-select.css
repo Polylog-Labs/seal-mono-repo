@@ -1,0 +1,300 @@
+.swap-token-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--action-border, #294365);
+  border-radius: 24px;
+  background: var(--action-selected, #172e4a);
+  color: var(--action-text, #e4edfa);
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.swap-token-select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.swap-token-select .token-badge {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.swap-token-select .token-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.token-select-menu.searchable-token-menu {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--action-border, #294365);
+  border-radius: 18px;
+  background: var(--action-surface, #0d1d35);
+  color: var(--action-text, #e4edfa);
+  box-shadow: 0 16px 48px #0004;
+}
+.token-menu-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 12px;
+  font-size: 13px;
+}
+.network-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--action-border, #294365);
+  border-radius: 6px;
+  padding: 3px 7px;
+  color: var(--action-muted, #9db0ca);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.network-badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #729bff;
+}
+/* Search: one filled pill, the icon inside it on the left, a soft ring on focus. */
+.token-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  margin: 0;
+  padding: 0 18px 0 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--token-search-fill, var(--surface-soft, #10223b));
+  color: var(--action-muted, #9db0ca);
+  flex-shrink: 0;
+  cursor: text;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.token-search:hover {
+  border-color: var(--action-border, #294365);
+}
+.token-search:focus-within {
+  border-color: color-mix(in srgb, var(--blue, #69a7ff) 55%, transparent);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--blue, #69a7ff) 16%, transparent);
+}
+.token-search svg {
+  flex: none;
+}
+.token-search input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--action-text, #edf5ff);
+  font: inherit;
+  font-size: 15px;
+}
+.token-search input:focus-visible {
+  outline: none;
+}
+.token-search input::placeholder {
+  color: var(--action-muted, #9db0ca);
+  opacity: 1;
+}
+/* The dark theme's soft surface is nearly its card: the field takes the input's deeper fill. */
+[data-theme="blue"] .token-search {
+  --token-search-fill: var(--input);
+}
+.token-options {
+  overflow-y: auto;
+  min-height: 0;
+  margin: 8px -4px -4px;
+  overscroll-behavior: contain;
+}
+/* The tokens not held, after the ones held. */
+.token-options-divider {
+  margin: 6px 8px 2px;
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--action-border, #294365);
+  color: var(--action-muted, #9db0ca);
+  font-size: 12px;
+  font-weight: 600;
+}
+.searchable-token-menu .token-options [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 8px;
+  min-height: 60px;
+  text-align: left;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.searchable-token-menu .token-options [role="option"]:hover,
+.searchable-token-menu .token-options [role="option"]:focus-visible {
+  background: var(--action-hover, #17304f);
+  outline: none;
+}
+.token-options .token-badge {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.token-options .token-badge img {
+  width: 100%;
+  height: 100%;
+}
+.token-options .token-option-name {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.token-option-name strong {
+  font-size: 14px;
+}
+.token-option-name small {
+  color: var(--action-muted, #9db0ca);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.token-options .token-select-balance {
+  display: grid;
+  gap: 3px;
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  max-width: 130px;
+  overflow: hidden;
+}
+.token-select-balance small {
+  color: var(--action-muted, #9db0ca);
+  font-size: 10px;
+}
+.token-select-balance strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.token-option-check {
+  display: flex;
+  width: 16px;
+  flex: 0 0 16px;
+  color: #6aaaff;
+}
+.token-empty {
+  padding: 12px 8px;
+  font-size: 13px;
+  color: var(--action-muted, #9db0ca);
+}
+
+/* ---------- yield-bearing (Aave) versions: same symbol, with a sprout ---------- */
+.token-badge.earning {
+  position: relative;
+  overflow: visible;
+}
+.token-badge.earning > img {
+  border-radius: 50%;
+}
+.token-sprout {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #16a34a;
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.token-badge.small .token-sprout {
+  right: -4px;
+  bottom: -4px;
+  width: 13px;
+  height: 13px;
+}
+.token-badge.small .token-sprout svg {
+  width: 9px;
+  height: 9px;
+}
+.token-earning-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 6px 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+[data-theme="blue"] .token-earning-tag {
+  color: #4ade80;
+}
+
+/* Name takes the room; balance and check keep only what they need. */
+.searchable-token-menu .token-options [role="option"] > .token-option-name {
+  flex: 1 1 auto;
+}
+.searchable-token-menu .token-options [role="option"] > .token-select-balance {
+  flex: 0 0 auto;
+  max-width: none;
+}
+.searchable-token-menu .token-options [role="option"] > .token-option-check {
+  flex: 0 0 16px;
+  width: 16px;
+}
+.token-select-balance strong {
+  white-space: nowrap;
+}
+/* Some row styles set spans to block; keep the sprout's glyph centred. */
+.token-badge > .token-sprout {
+  display: grid !important;
+  place-items: center;
+  padding: 0;
+  margin: 0;
+  line-height: 0;
+}
+.token-badge > .token-sprout > svg {
+  display: block;
+  margin: 0;
+}

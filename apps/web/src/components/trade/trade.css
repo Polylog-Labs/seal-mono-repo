@@ -1,0 +1,1209 @@
+/* Trade surfaces: swap card, limit price, order book ladder, orders table. */
+
+/* ---------- pill tabs and chips ---------- */
+.swap-order-tabs {
+  gap: 2px;
+}
+.swap-order-tabs button {
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  font-size: 15px;
+  font-weight: 550;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+.swap-order-tabs button:not([aria-pressed="true"]):not(:disabled):hover {
+  color: var(--text);
+}
+.swap-order-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--surface-soft);
+  font-weight: 650;
+}
+
+/* ---------- limit price ---------- */
+.limit-price-panel {
+  margin-bottom: 4px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--input);
+  border: 1px solid transparent;
+  transition: border-color var(--ease-fast);
+}
+.limit-price-panel:focus-within {
+  border-color: var(--edge);
+}
+.limit-price-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.limit-price-label label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.limit-price-label strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.limit-price-invert {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.limit-price-invert:hover,
+.limit-price-invert[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.limit-price-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 10px;
+}
+.limit-price-line input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--display);
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.limit-price-line input::placeholder {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.limit-price-quote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.limit-price-market {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.swap-page-ticket .limit-order-fields {
+  display: block;
+  margin-block: 10px 12px;
+  padding-inline: 6px;
+}
+.swap-page-ticket .limit-order-fields p {
+  margin: 10px 0 0;
+}
+
+/* ---------- swap card and its pop-out market panel ---------- */
+.swap-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 16px;
+  margin: 20px auto 0;
+}
+.swap-page > .swap-page-ticket {
+  flex: 0 1 480px;
+  width: 100%;
+  max-width: 480px;
+  margin: 0;
+  border-radius: var(--radius-xl);
+}
+.swap-market-toggle[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+/* Open: the book takes the card's height beside it, orders span both below. */
+.app-shell main > .swap-page.swap-page-with-market {
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 480px);
+  justify-content: center;
+  align-items: stretch;
+  gap: 16px;
+}
+.swap-page-with-market > .swap-page-ticket {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  max-width: none;
+}
+.market-panel {
+  grid-column: 1;
+  grid-row: 1;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  animation: market-in 160ms cubic-bezier(0.17, 0.67, 0.45, 1);
+}
+/* Out of flow, so the swap card alone sets the row's height. */
+.market-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+}
+.swap-page-orders {
+  grid-column: 1 / 3;
+  grid-row: 2;
+  min-width: 0;
+  animation: market-in 160ms cubic-bezier(0.17, 0.67, 0.45, 1);
+}
+.swap-page-orders > .orders-panel {
+  margin: 0;
+  max-width: none;
+  border-radius: var(--radius-xl);
+}
+.order-book-fit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.order-book-fit .book-side {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.order-book-fit .book-asks {
+  justify-content: flex-end;
+}
+/* Rows share any leftover height, so the ladder always fills the card. */
+.order-book-fit .book-row {
+  flex: 1 0 23px;
+  height: auto;
+  max-height: 34px;
+}
+.order-book-fit .book-empty {
+  margin: auto 0;
+}
+@keyframes market-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .market-panel,
+  .swap-page-orders {
+    animation: none;
+  }
+}
+@media (max-width: 900px) {
+  .app-shell main > .swap-page.swap-page-with-market {
+    grid-template-columns: minmax(0, 480px);
+  }
+  .swap-page-with-market > * {
+    grid-column: 1 !important;
+    grid-row: auto !important;
+  }
+  .swap-page-with-market > .swap-page-ticket {
+    order: 1;
+  }
+  .swap-page-with-market > .market-panel {
+    order: 3;
+    height: 420px;
+  }
+  .swap-page-with-market > .swap-page-orders {
+    order: 4;
+  }
+}
+.market-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 16px 12px;
+}
+.market-panel-tag {
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-soft);
+  font-size: 11px !important;
+}
+.market-panel-head span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.market-panel-head strong {
+  font-family: var(--display);
+  font-size: 24px;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.market-panel-head small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- order book ladder ---------- */
+.order-book {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.book-head,
+.book-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  align-items: center;
+  padding: 0 16px;
+}
+.book-head {
+  padding-block: 6px;
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.book-head > :not(:first-child),
+.book-row > span:not(.book-depth):not(.book-price) {
+  text-align: right;
+}
+.book-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-block: 4px;
+}
+.book-row {
+  position: relative;
+  width: 100%;
+  height: 23px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.book-row:disabled {
+  cursor: default;
+}
+.book-row:not(:disabled):hover {
+  font-weight: 650;
+  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
+}
+.book-depth {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transition: transform 200ms ease-out;
+  pointer-events: none;
+}
+.book-row > :not(.book-depth) {
+  position: relative;
+}
+.book-bid .book-depth {
+  background: var(--buy-soft);
+}
+.book-ask .book-depth {
+  background: var(--sell-soft);
+}
+.book-bid .book-price {
+  color: var(--buy);
+}
+.book-ask .book-price {
+  color: var(--sell);
+}
+.book-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.book-mine {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f0a900;
+}
+.book-spread {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 26px;
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+}
+.book-spread strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.book-empty,
+.book-note {
+  margin: 0;
+  padding: 10px 16px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.book-empty {
+  padding-block: 28px;
+  text-align: center;
+  font-size: 12px;
+}
+
+/* ---------- orders table ---------- */
+.orders-panel {
+  width: 100%;
+  max-width: 1100px;
+  margin: 24px auto 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  outline: none;
+}
+.orders-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 14px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+.orders-tabs [role="tablist"] {
+  display: flex;
+  align-self: stretch;
+}
+.orders-tabs [role="tab"] {
+  position: relative;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.orders-tabs [role="tab"]:hover {
+  color: var(--text);
+}
+.orders-tabs [role="tab"][aria-selected="true"] {
+  color: var(--text);
+  font-weight: 650;
+}
+.orders-tabs [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.orders-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.orders-table {
+  overflow-x: auto;
+}
+.orders-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.orders-table th,
+.orders-table td {
+  padding: 8px 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.orders-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--surface-soft) 55%, transparent);
+}
+.orders-table tbody tr {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.orders-table tbody tr:hover {
+  background: color-mix(in srgb, var(--surface-soft) 45%, transparent);
+}
+.orders-table .num {
+  font-weight: 600;
+}
+/* " · from Aave": which balance, quieter than the amount. */
+.orders-table .order-balance {
+  color: var(--muted);
+  font-weight: 500;
+  cursor: help;
+}
+.orders-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.orders-table .orders-actions {
+  text-align: right;
+}
+.orders-row-actions {
+  display: inline-flex;
+  gap: 14px;
+}
+.orders-action,
+.orders-cancel-all {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.orders-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.orders-action:not(:disabled):hover,
+.orders-cancel-all:hover {
+  text-decoration: underline;
+}
+.orders-cancel,
+.orders-cancel-all {
+  color: var(--sell);
+}
+.order-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.order-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.order-open {
+  color: var(--blue);
+}
+.order-done {
+  color: var(--buy);
+}
+.order-warn {
+  color: #b7791f;
+}
+.order-muted {
+  color: var(--muted);
+}
+.orders-loading {
+  display: grid;
+  gap: 12px;
+  padding: 26px 20px;
+}
+.orders-loading .balance-skeleton {
+  width: 100%;
+  height: 18px;
+}
+.orders-loading .balance-skeleton + .balance-skeleton {
+  width: 62%;
+}
+.orders-empty {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  padding: 34px 20px;
+  text-align: center;
+}
+.orders-empty strong {
+  font-size: 14px;
+}
+.orders-empty span {
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.orders-panel > .form-error {
+  margin: 10px 14px;
+}
+@media (max-width: 760px) {
+  .limit-price-line input {
+    font-size: 26px;
+  }
+}
+
+/* Settle over older, more specific swap rules. */
+.app-shell main > .swap-page {
+  width: 100%;
+  max-width: none;
+  flex-wrap: nowrap;
+}
+.app-shell .limit-price-line input {
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  font-size: 32px !important;
+}
+@media (max-width: 900px) {
+  .app-shell main > .swap-page {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---------- open-order count on the chart button ---------- */
+.swap-market-toggle {
+  position: relative;
+}
+.swap-market-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--blue);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* ---------- the swap page's own dock: review and proof beside the ticket ---------- */
+.swap-page > .swap-page-dock.side-dock,
+.swap-page > .swap-page-dock.side-dock:has(> .dock-panel:not([hidden])) {
+  /* In the page's flow: it scrolls with the ticket rather than staying pinned. */
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  align-self: start;
+}
+.swap-page > .swap-page-dock:not(:has(> .dock-panel:not([hidden]))) {
+  display: none;
+}
+/* The panel is as tall as what it shows and never scrolls: if a stage needs
+   more room than the swap card's row it runs down below it. It holds no floor
+   (not the card's height, nor an earlier, taller stage's), so the review never
+   ends in empty space. */
+.swap-page > .swap-page-dock.side-dock:has(> .dock-panel:not([hidden])) {
+  position: relative;
+  /* Above the page beside it: nothing of the ticket or the orders (a disabled button's opacity
+     makes a layer of its own) ever paints over the panel. */
+  z-index: 1;
+  align-self: stretch;
+  min-height: 0;
+}
+.swap-page > .swap-page-dock > .dock-panel {
+  position: absolute;
+  inset: 0;
+}
+.swap-page > .swap-page-dock > .dock-panel > .modal {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  display: flex;
+  flex-direction: column;
+}
+.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
+  padding-bottom: var(--dock-overflow, 0px);
+}
+/* The swap in progress, sent and filled: gliding between sizes (useSmoothHeight), with a plain
+   edge. */
+.swap-page > .swap-page-dock > .dock-panel > .modal.swap-status-panel {
+  overflow: clip !important;
+}
+.swap-page-dock .modal.swap-status-panel > .modal-content {
+  flex: none;
+}
+/* A stage's actions sit at its end. */
+.swap-page-dock .modal > .modal-content,
+.swap-page-dock .modal > .modal-content > .action-review-form,
+.swap-page-dock .limit-order-stage,
+.swap-page-dock .demo-proof-status {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.swap-page-dock .modal > .modal-content > .funds-review {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.swap-page-dock .limit-order-actions,
+.swap-page-dock .demo-proof-footer,
+.swap-page-dock .action-review-form > .action-feedback,
+.swap-page-dock .funds-review > .action-feedback {
+  margin-top: auto;
+}
+/* Room between the terms and the buttons, however full the panel is. */
+.swap-page-dock .funds-review > .action-feedback {
+  padding-top: 18px;
+}
+/* Compact proof progress beside the ticket. */
+.swap-page-dock .limit-order-stage {
+  margin-top: 12px;
+  gap: 12px;
+}
+.swap-page-dock .demo-proof-status {
+  margin: 0;
+  gap: 12px;
+}
+.swap-page-dock .proof-feedback {
+  margin: 0;
+}
+.swap-page-dock .proof-progress-track {
+  margin-bottom: 4px;
+}
+.swap-page-dock .submission-status {
+  margin-top: 0;
+}
+.swap-page-dock .demo-proof-footer {
+  gap: 10px;
+  padding-top: 4px;
+}
+/* Ticket and panel side by side, centred together. */
+.app-shell
+  main
+  > .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+  justify-content: center;
+  align-items: start;
+  gap: 16px;
+}
+.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden]))
+  > .swap-page-ticket {
+  grid-column: 1;
+  grid-row: 1;
+  max-width: none;
+}
+.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden]))
+  > .swap-page-dock {
+  grid-column: 2;
+  grid-row: 1;
+}
+/* With the book open: book, ticket, panel. The panel may run down past the
+   ticket, alongside the orders. The ticket keeps its full width (narrower,
+   its header's buttons run under the panel); the book and the panel share
+   what is left. */
+.app-shell
+  main
+  > .swap-page.swap-page-with-market:has(
+    > .swap-page-dock > .dock-panel:not([hidden])
+  ) {
+  grid-template-columns:
+    minmax(260px, 380px) 480px
+    minmax(320px, 440px);
+  align-items: stretch;
+}
+.swap-page.swap-page-with-market:has(
+    > .swap-page-dock > .dock-panel:not([hidden])
+  )
+  > .swap-page-ticket {
+  grid-column: 2;
+}
+.swap-page.swap-page-with-market:has(
+    > .swap-page-dock > .dock-panel:not([hidden])
+  )
+  > .swap-page-dock {
+  grid-column: 3;
+  grid-row: 1;
+}
+@media (max-width: 1240px) {
+  /* Not enough room for three: the book waits while the panel is open. */
+  .app-shell
+    main
+    > .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    ) {
+    grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+  }
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .market-panel {
+    display: none;
+  }
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .swap-page-ticket {
+    grid-column: 1;
+  }
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .swap-page-dock {
+    grid-column: 2;
+  }
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .swap-page-orders {
+    grid-column: 1 / 3;
+  }
+  /* The orders span both columns here, under the panel too, so the panel
+     can't run down past the ticket: it stays in the row, which holds all of
+     it, and the orders start below it. */
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .swap-page-dock {
+    display: grid;
+  }
+  .swap-page.swap-page-with-market:has(
+      > .swap-page-dock > .dock-panel:not([hidden])
+    )
+    > .swap-page-dock
+    > .dock-panel {
+    position: relative;
+    inset: auto;
+    align-self: start;
+  }
+}
+
+/* ---------- the swap review beside the ticket: compact, nothing repeated ---------- */
+.swap-page-dock .action-review-form > .demo-proof-status,
+.swap-page-dock .modal > .modal-content > .action-review-form {
+  flex: 1 0 auto !important;
+}
+.swap-page-dock .swap-from-ticket .modal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 14px;
+  padding-right: 40px;
+}
+.swap-page-dock .swap-from-ticket .modal-header h2,
+.swap-page-dock .swap-from-ticket .swap-header-meta {
+  margin: 0;
+}
+.swap-page-dock .swap-from-ticket .action-review-form,
+.swap-page-dock .swap-from-ticket .transaction-body,
+.swap-page-dock .swap-from-ticket .action-review {
+  gap: 10px !important;
+}
+.swap-page-dock .swap-from-ticket .action-fields {
+  margin: 0;
+  padding: 0;
+}
+.swap-page-dock .swap-from-ticket .swap-route-line {
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+}
+.swap-page-dock .swap-from-ticket .swap-route-line .swap-quote-clock {
+  padding: 0;
+}
+.swap-page-dock .swap-from-ticket .relay-quote.swap-review {
+  margin: 0;
+  padding: 12px 14px;
+}
+.swap-page-dock .swap-from-ticket .relay-quote-heading {
+  margin-bottom: 8px;
+}
+.swap-page-dock .swap-from-ticket .swap-summary {
+  gap: 6px;
+}
+.swap-page-dock .swap-from-ticket .demo-fee-summary {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.swap-page-dock .swap-from-ticket .submission-choice legend {
+  margin-bottom: 6px;
+}
+.swap-page-dock .swap-from-ticket .submission-explanation,
+.swap-page-dock .swap-from-ticket .submission-options label span > small {
+  display: none;
+}
+.swap-page-dock .swap-from-ticket .submission-options label {
+  min-height: 0;
+  padding: 9px 12px;
+  align-items: center;
+}
+.swap-page-dock .swap-from-ticket .network-cost-row {
+  margin: 0;
+  padding: 0 2px;
+}
+.swap-page-dock .swap-from-ticket .swap-submit {
+  width: 100%;
+}
+/* Proof progress stacks at the top; its actions sit at the bottom. */
+.swap-page-dock .demo-proof-status {
+  justify-content: flex-start !important;
+}
+.swap-page-dock .demo-proof-status > .proof-feedback {
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+}
+.swap-page-dock .swap-from-ticket .relay-recovery {
+  margin: 0;
+  padding: 9px 12px;
+  align-items: center;
+}
+.swap-page-dock .swap-from-ticket .relay-recovery p {
+  display: none;
+}
+.swap-page-dock .swap-from-ticket .action-feedback {
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* ---------- earn-yield setting ---------- */
+.earn-yield-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 12px;
+}
+.swap-settings-popover .slippage-choice + .earn-yield-setting {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.earn-yield-setting label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  cursor: pointer;
+}
+.earn-yield-setting label > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #16a34a;
+}
+[data-theme="blue"] .earn-yield-setting label > svg {
+  color: #4ade80;
+}
+.earn-yield-setting label span {
+  display: grid;
+  gap: 2px;
+}
+.earn-yield-setting strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.earn-yield-setting small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  cursor: pointer;
+  transition: background var(--ease-fast, 120ms ease);
+}
+.switch > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform var(--ease-fast, 120ms ease);
+}
+.switch[aria-checked="true"] {
+  background: #16a34a;
+}
+.switch[aria-checked="true"] > span {
+  transform: translateX(16px);
+}
+.switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Overview: assets span the row and size to their rows; the projection
+   opens in the side panel. */
+.overview-middle.overview-assets {
+  grid-template-columns: minmax(0, 1fr);
+}
+.overview-assets > .compact-assets {
+  contain: none;
+  overflow: visible;
+  /* The Overview shows every position (its list doesn't scroll), so the card grows with it: the
+     phone rule's fixed 440px height let the last rows spill out below the card. */
+  height: auto;
+}
+.overview-assets > .compact-assets .asset-list-scroll {
+  flex: none;
+  overflow: visible;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  column-gap: 36px;
+}
+.overview-assets > .compact-assets .asset-row-shell,
+.overview-assets > .compact-assets .asset-row {
+  border-bottom: 0;
+}
+.overview-assets .assets-panel .panel-heading {
+  gap: 10px;
+}
+.overview-growth-toggle {
+  margin-left: auto;
+}
+/* In the side panel the dialog has the title; the panel drops its own frame. */
+.growth-dialog .growth-panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.growth-dialog .growth-panel > header,
+.growth-dialog .growth-panel > .panel-heading {
+  display: none;
+}
+
+/* ---------- Overview assets as a table, one asset per row ---------- */
+.asset-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.asset-table th {
+  padding: 0 12px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.asset-table td {
+  padding: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  font-size: 14px;
+  vertical-align: middle;
+}
+.asset-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.asset-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--surface-soft) 60%, transparent);
+}
+.asset-table th:first-child,
+.asset-table td:first-child {
+  padding-left: 4px;
+}
+.asset-table th:last-child,
+.asset-table td:last-child {
+  padding-right: 4px;
+}
+.asset-table-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.asset-table-name > span {
+  display: grid;
+  gap: 1px;
+}
+.asset-table-name strong {
+  font-size: 14.5px;
+}
+.asset-table-name small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.asset-table-name:hover strong {
+  color: var(--blue);
+}
+.asset-table-number {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.asset-table-earning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #16a34a;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+[data-theme="blue"] .asset-table-earning {
+  color: #4ade80;
+}
+.asset-table-muted {
+  color: var(--muted);
+}
+.asset-table .earn-yield-nudge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.asset-table-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.asset-table-actions .button {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.assets-table-panel > .asset-list-scroll {
+  display: block !important;
+}
+.assets-table-panel > .asset-footer {
+  padding-top: 14px;
+  /* Closer to the card's bottom edge than the panel's own padding puts it. */
+  margin-bottom: -8px;
+}
+@media (max-width: 760px) {
+  .asset-table thead {
+    display: none;
+  }
+  .asset-table,
+  .asset-table tbody {
+    display: block;
+  }
+  .asset-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  }
+  .asset-table td {
+    padding: 0;
+    border: 0;
+  }
+  .asset-table td:nth-child(2),
+  .asset-table td:nth-child(3) {
+    text-align: right;
+  }
+  .asset-table td:nth-child(3) {
+    grid-column: 2;
+  }
+  .asset-table td:nth-child(4) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .asset-table td:last-child {
+    grid-column: 1 / -1;
+  }
+  .asset-table-actions {
+    justify-content: stretch;
+  }
+  .asset-table-actions .button {
+    flex: 1;
+  }
+}
+
+/* The part of the balance open orders hold, beside the free balance. */
+.swap-held {
+  color: var(--muted);
+  font-size: inherit;
+  white-space: nowrap;
+}
+
+/* "2 private proofs ⓘ · Use 99.63 for 1", quietly under the sell amount. */
+.swap-sell-note .swap-proofs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.swap-sell-note .review-note-tip {
+  display: inline-flex;
+  margin: 0 4px 0 4px;
+  color: var(--muted);
+  cursor: help;
+}
+.swap-sell-note .review-note-tip:hover,
+.swap-sell-note .review-note-tip:focus-visible {
+  color: var(--text);
+}
+.swap-proofs-use {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.swap-proofs-use:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.swap-proofs-use:disabled {
+  color: var(--muted);
+  cursor: default;
+}

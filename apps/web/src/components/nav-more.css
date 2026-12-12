@@ -1,0 +1,36 @@
+/* The top bar's "More ⌄": a tab of the bar in words, like Hyperliquid's, holding its secondary
+   pages. Phones keep the six dots for the tools; their pages are in the bottom bar's More. */
+.nav-menu-trigger.nav-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  margin: 0;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  box-shadow: none;
+  color: var(--nav-text);
+  font-size: 14.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+.nav-menu-trigger.nav-more > svg {
+  transition: transform var(--ease-fast);
+}
+.nav-menu-trigger.nav-more[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.nav-menu-trigger.nav-more:hover,
+.nav-menu-trigger.nav-more.active {
+  color: var(--text);
+  background: var(--nav-active);
+}
+.nav-menu-link {
+  justify-content: space-between;
+  text-decoration: none;
+}

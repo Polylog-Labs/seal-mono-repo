@@ -1,0 +1,67 @@
+name: Supply chain
+# Dependency policy for the code SEAL ships: Rust licences, advisories and sources (cargo-deny,
+# config/deny.toml) and known vulnerabilities in every npm and Cargo lockfile (OSV, config/osv-scanner.toml).
+on:
+  # Manual only: run it from the Actions tab when needed (GitHub minutes cost money).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Pins, cargo-deny and OSV
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUST_TOOLCHAIN: "1.94.1"
+      CARGO_DENY_VERSION: "0.20.2"
+      OSV_SCANNER_VERSION: "v2.7.1"
+      # sha256 of osv-scanner_linux_amd64 from the release's osv-scanner_SHA256SUMS.
+      OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: config/node-version
+
+      # Every Action is pinned to a commit, the Node and Rust pins agree, Kubo is pinned.
+      - name: Check pins
+        run: node --experimental-strip-types --test scripts/tests/unit/supply-chain.test.ts
+
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: cargo-deny-cache
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_DENY_VERSION }}-${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-deny
+        run: |
+          if ! cargo-deny --version 2>/dev/null | grep -qx "cargo-deny $CARGO_DENY_VERSION"; then
+            cargo +"$RUST_TOOLCHAIN" install --locked --force "cargo-deny@$CARGO_DENY_VERSION"
+          fi
+          cargo-deny --version
+      - name: cargo-deny (licences, advisories, bans, sources)
+        run: |
+          cargo +"$RUST_TOOLCHAIN" deny --manifest-path intent-service-rs/Cargo.toml --config config/deny.toml check
+          cargo +"$RUST_TOOLCHAIN" deny --manifest-path seal-cli/Cargo.toml --config config/deny.toml check
+          cargo +"$RUST_TOOLCHAIN" deny --manifest-path crates/Cargo.toml --workspace --config config/deny.toml check
+
+      - name: OSV (npm and Cargo lockfiles)
+        run: |
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 2 -o "$scanner" \
+            "https://github.com/google/osv-scanner/releases/download/$OSV_SCANNER_VERSION/osv-scanner_linux_amd64"
+          echo "$OSV_SCANNER_SHA256  $scanner" | sha256sum --check --strict
+          chmod +x "$scanner"
+          "$scanner" scan source --config config/osv-scanner.toml \
+            --lockfile config/npm/package-lock.json \
+            --lockfile intent-service-rs/Cargo.lock \
+            --lockfile seal-cli/Cargo.lock \
+            --lockfile crates/Cargo.lock

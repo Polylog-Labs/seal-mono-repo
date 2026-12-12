@@ -1,0 +1,785 @@
+/* Shield: the landing page's action card, in the app's theme. */
+.shield-page {
+  --action-border: var(--border);
+  --action-track: var(--input);
+  --action-selected: var(--blue-soft);
+  --action-hover: var(--surface-soft);
+  --action-surface: var(--surface);
+  --action-text: var(--text);
+  --action-muted: var(--muted);
+  display: grid;
+  gap: 24px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 8px auto 0;
+}
+.shield-header {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.shield-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 650;
+}
+.shield-header h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(32px, 4vw, 46px);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+.shield-header > p {
+  max-width: 640px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/*
+ * Two columns of equal height. The card sets the height, or the review when
+ * it is taller. Pool activity (.shield-fill) takes whatever room the other
+ * column leaves, so neither column ends in empty space: beside the card it
+ * fills the guidance panel, under the card it fills the gap a review leaves.
+ */
+.shield-main {
+  display: grid;
+  grid-template-columns: minmax(0, 470px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 20px;
+}
+.shield-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.shield-account {
+  flex: none;
+}
+/* Size containment: it adds no height of its own, it only takes spare room. */
+.shield-fill {
+  flex: 1 1 0;
+  min-height: 0;
+  container: shield-fill / size;
+  overflow: hidden;
+}
+.shield-fill > * {
+  height: 100%;
+}
+/* Too little room for a row: show nothing rather than a sliver. */
+@container shield-fill (max-height: 120px) {
+  .shield-main .shield-fill > * {
+    display: none;
+  }
+}
+.shield-column > .shield-fill > .panel {
+  height: calc(100% - 16px);
+  margin-top: 16px;
+}
+.shield-side > .shield-when {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.shield-when .shield-activity {
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.shield-fineprint {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* A review or proof replaces the guidance and grows the row if it is taller. */
+.shield-side > .shield-dock.side-dock,
+.shield-side > .shield-dock.side-dock:has(> .dock-panel:not([hidden])) {
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  animation: none;
+}
+.shield-side > .shield-dock:not(:has(> .dock-panel:not([hidden]))) {
+  display: none;
+}
+.shield-side > .shield-dock:has(> .dock-panel:not([hidden])) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  /* Two open panels (an address, then the unlock it asks for) sit apart like the page's cards. */
+  gap: 20px;
+}
+.shield-side:has(> .shield-dock > .dock-panel:not([hidden])) > .shield-when {
+  display: none;
+}
+.shield-side > .shield-dock > .dock-panel {
+  position: static;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.shield-side > .shield-dock > .dock-panel > .modal {
+  flex: 1 0 auto;
+  height: auto !important;
+  min-height: var(--panel-floor, 0px) !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+/* ---------- the card ---------- */
+.shield-account {
+  --card-edge-gradient: conic-gradient(
+    from var(--card-edge-angle, 315deg),
+    var(--highlight),
+    var(--edge) 28deg,
+    var(--border) 72deg 135deg,
+    var(--edge) 164deg,
+    var(--highlight) 180deg,
+    var(--edge) 208deg,
+    var(--border) 252deg 315deg,
+    var(--edge) 344deg,
+    var(--highlight)
+  );
+  position: relative;
+  min-width: 0;
+  border-radius: 22px;
+  scroll-margin-top: 90px;
+}
+.shield-account::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 22px;
+  background: var(--card-edge-gradient);
+  filter: blur(12px);
+  opacity: 0.18;
+  pointer-events: none;
+}
+.shield-card {
+  position: relative;
+  padding: 26px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--card-edge-gradient) border-box;
+  box-shadow:
+    inset 0 1px 0 #ffffff08,
+    var(--edge-shadow);
+}
+.shield-card .action-tabs {
+  padding: 4px;
+}
+.shield-card .action-tabs button {
+  min-height: 38px;
+  font-size: 13px;
+}
+.shield-card .action-tabs button[aria-selected="true"] {
+  background: linear-gradient(180deg, var(--button-top), var(--button));
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 #ffffff40,
+    0 0 0 1px #6ba6ff40,
+    0 2px 8px #2059e824;
+}
+.shield-card .action-card-content {
+  padding-top: 24px;
+}
+.shield-card form {
+  display: grid;
+  gap: 14px;
+}
+.shield-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.shield-card-heading h3 {
+  margin: 0 0 6px;
+  font-size: 25px;
+  letter-spacing: -0.025em;
+}
+.shield-card-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.shield-card-heading img {
+  width: 60px;
+  height: 60px;
+  object-fit: contain;
+}
+/* A deposit from the wallet, or from an exchange to a one-time address. */
+.shield-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+}
+.shield-source button {
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.shield-source button[aria-pressed="true"] {
+  background: var(--blue-soft);
+  color: var(--text);
+}
+.shield-source button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.shield-exchange {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.exchange-deposit-account {
+  display: grid;
+  gap: 10px;
+}
+.shield-exchange .exchange-deposit-code {
+  font-size: 13px;
+}
+.shield-amount {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--input);
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.shield-amount:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.shield-amount-label,
+.shield-amount-row,
+.shield-route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shield-amount-label {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.shield-max {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.shield-max:not(:disabled):hover {
+  color: var(--blue);
+}
+.shield-amount-row input {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.shield-amount-row input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
+.shield-route {
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.shield-route strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+.shield-route strong svg {
+  color: #16a34a;
+}
+.shield-timing-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+/* A long verdict wraps in its own column and leaves the amount beside it. */
+.shield-timing-inline > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.shield-timing-inline .text-button {
+  font-size: 12.5px;
+}
+/* Under the verdict: the wait is advice, never a condition. */
+.shield-timing-inline > small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.shield-warnings {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+  color: #b7791f;
+  font-size: 12px;
+}
+.shield-funding-status {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.shield-funding-status p {
+  margin: 0;
+}
+[data-theme="blue"] .shield-warnings {
+  color: #fbbf24;
+}
+.shield-cta {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 14px;
+  font-size: 16px;
+}
+.shield-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.is-wait {
+  --tone: #d97706;
+}
+.is-soon {
+  --tone: var(--blue);
+}
+.is-good {
+  --tone: #16a34a;
+}
+[data-theme="blue"] .is-good {
+  --tone: #4ade80;
+}
+[data-theme="blue"] .is-wait {
+  --tone: #fbbf24;
+}
+/* Only a good time is said in colour. Advice to wait keeps plain text, so it never reads as a block. */
+.shield-timing-inline > svg,
+.shield-timing-inline.is-good > span {
+  color: var(--tone);
+}
+.shield-timing-inline > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* The badge's info button takes its tone, a little softer. */
+.shield-pill .info-tooltip-trigger button,
+.shield-timing-inline .info-tooltip-trigger button {
+  color: inherit;
+  opacity: 0.75;
+}
+.shield-pill .info-tooltip-trigger button:hover,
+.shield-pill .info-tooltip-trigger button:focus-visible,
+.shield-timing-inline .info-tooltip-trigger button:hover,
+.shield-timing-inline .info-tooltip-trigger button:focus-visible {
+  color: inherit;
+  opacity: 1;
+}
+
+/* ---------- panels ---------- */
+.shield-panel {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+}
+.shield-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.shield-panel-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.shield-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 650;
+}
+.shield-meters {
+  display: grid;
+  gap: 14px;
+}
+.shield-meter-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.shield-meter-label strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.shield-meter-label small {
+  color: var(--muted);
+  font-weight: 500;
+}
+.shield-meter {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+.shield-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--blue), #16a34a);
+  transition: width 300ms ease;
+}
+.shield-advice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.shield-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.shield-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.shield-activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.shield-activity-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.shield-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.shield-stats > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.shield-stats dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.shield-stats > span {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  font-size: 11px;
+}
+/* Whole rows only: rows that do not fit wrap into a clipped second column. */
+.shield-events {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shield-events li {
+  flex: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 2px;
+  box-sizing: border-box;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.shield-events li:first-child {
+  border-top: 0;
+}
+.shield-event-icon {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.shield-event-icon.is-deposit {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #16a34a;
+}
+.shield-event-icon.is-withdraw {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.shield-event-icon.is-action {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.shield-event-amount em {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 500;
+}
+.shield-event-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.shield-event-main strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.shield-event-main small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.shield-you {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.shield-event-amount {
+  margin-left: auto;
+  display: grid;
+  justify-items: end;
+  font-size: 13.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.shield-event-amount small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+/* Its transaction on the explorer: public anyway. */
+.shield-event-link {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.shield-event-link:hover,
+.shield-event-link:focus-visible {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.shield-empty {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+/* Stacked: activity is an ordinary list after the guidance. */
+@media (max-width: 1020px) {
+  .shield-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .shield-account {
+    max-width: 520px;
+  }
+  .shield-column > .shield-fill {
+    display: none;
+  }
+  .shield-when .shield-fill {
+    flex: none;
+    container-type: normal;
+    overflow: visible;
+  }
+  .shield-when .shield-fill > *,
+  .shield-events {
+    flex: none;
+    height: auto;
+    flex-wrap: nowrap;
+    overflow: visible;
+  }
+  .shield-events li:nth-child(n + 9) {
+    display: none;
+  }
+}
+
+/* Global input styles box every input; this one is a large bare number. */
+.shield-page .shield-amount-row input {
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  font-size: 36px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.03em;
+}
+
+/* ---------- balance, Max and the position a withdrawal pays from ---------- */
+.shield-balance-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  color: var(--muted);
+}
+/* The card's rows never grow wider than the card, whatever the balance line says. */
+.shield-card form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shield-balance {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: right;
+}
+.shield-card .shield-max-chip {
+  margin: 0;
+  border: 0;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.shield-card .shield-max-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.shield-card .funds-shortfall {
+  margin-top: 0;
+}
+
+/* Placeholders while the pool's activity loads (the shimmer is .balance-skeleton's). */
+.shield-skeleton-label {
+  width: 150px;
+  height: 13px;
+}
+.shield-skeleton-count {
+  width: 44px;
+  height: 13px;
+}
+.shield-skeleton-meter {
+  display: block;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+}
+.shield-skeleton-stat {
+  width: 18px;
+  height: 12px;
+  vertical-align: -1px;
+}
+.shield-skeleton-title {
+  width: 110px;
+  height: 13px;
+}
+.shield-skeleton-time {
+  width: 64px;
+  height: 11px;
+  margin-top: 4px;
+}
+.shield-event-icon.balance-skeleton {
+  border-radius: 50%;
+}
+.shield-skeleton-amount {
+  margin-left: auto;
+  width: 72px;
+  height: 14px;
+}

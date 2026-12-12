@@ -1,0 +1,655 @@
+# A Lean model of `SealPool`
+
+`just formally-verify` checks this model with Lean 4.36 and no Mathlib. Warnings,
+including `declaration uses 'sorry'`, fail the build. All eleven statements in
+`SealPool/Goals.lean` have proofs under their stated premises. The correspondence
+between this model and deployed code, verifier extraction and the cryptographic
+assumptions are separate obligations.
+
+After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
+to print the axiom dependencies of the eleven proofs, the combined exit and claim
+results, four concrete examples and the frontier proofs. The only dependencies reported are Lean's
+`propext`, `Quot.sound` and, for some results, `Classical.choice`.
+
+The model includes the following pool rules.
+* anyone may submit any proof, and `consolidate` has no submitter gate (#36);
+* no position has a deposit cap, and there is no `ETH_TVL_CAP` (#37);
+* a pending note's nullifier key hashes its leaf index, `nkPend(pre, index, scope)`
+  (OPEN_QUESTIONS Q10).
+
+## What is modelled
+
+* **State** (`State.lean`): leaves, the commitment of each root (`rootTime`, where 0 is unknown),
+  spent nullifiers, shares per position, listed positions, the ETH credits for `claim`, the
+  pool's token and aToken balances. Three ghost fields record what the chain does not:
+  the opening of each leaf (`notes`), every accepted proof with its extracted witness and time
+  (`accepted`), and every payment (`payments`).
+* **Transitions** (`Step.lean`): one `Step` constructor per external function, which are
+  `registerPosition`, `deposit`, `commitRoot`, `transact`, `transactForAction`, `consolidate`,
+  `settleVerified` and `claim`, plus `donate` and `accrue` for balances raised from outside. A call
+  that reverts is no step.
+  * Adapters are callers: an adapter's transaction is a sequence of these steps with the
+    adapter as `msg.sender`.
+  * `Reachable` is the closure from the constructor's state, with nondecreasing time.
+* **Relations** (`Relation.lean`): the transact relation R (SPEC §2.3) and the consolidation
+  relation (§6.3), over integers.
+* **Hashes** (`Hash.lean`): Poseidon1-16 is an abstract `out : Block D → D` on the blocks the
+  protocol hashes, one constructor per tag of SPEC §1.1 plus compress's untagged input.
+
+## SPEC sections and their definitions
+
+| SPEC | Lean |
+|---|---|
+| §0.2 `out`, `compress` | `Block`, `Hash`, `compress` (`Hash.lean`) |
+| §0.3 tree, zero subtrees | `zeroAt`, `nodeAt`, `rootOf`, `TreeBlock` (`Hash.lean`) |
+| §0.3 incremental frontier | `Frontier.fold_root`, `Frontier.insertLeaves_agree` (`Frontier.lean`) |
+| §0.3 membership | `climb`, `MemberPath`; `member_pathOf` (completeness), `member_binding` (`Merkle.lean`) |
+| §0.4 `commitRoot`, known roots | `commit`, `useRoot`, `Step.commitRoot`, `currentRoot`, `initState` |
+| §1.1 tags | `Block` constructors, `Block.tagged`, `CollisionFreeOn` |
+| §1.2 keys | `pkOf` |
+| §1.3 positions, shares, Aave rate | `positionId`, `tokenOf`, `modeOf`, `ValidPosition`, `depositShares`, `aaveAssets` |
+| §1.4 precommitments, commitments | `preOf`, `cmBlock`, `cmOf`, `Step.deposit` |
+| §1.5 nullifiers | `Input.nkBlock`, `Input.X`, `Input.nf` |
+| §1.6 scope | `Deployment.scope`, the scope checks of `TxStep`, `ConsStep`, `SlotChecks` |
+| §1.7 pending notes, refunds | `pendPreOf`, `Input.pre`, `Input.Valid`, the refund checks of `TxStep` and `SlotStale` |
+| §2.2 public values, `ctx` | `TxStmt`, `CtxArgs`, `Deployment.ctxHash`; premise K240 is `CtxBinding` |
+| §2.3 relation R | `Input.Valid`, `RTransact` |
+| §4.1 `transact`, `transactForAction` | `TxStep`, `settleTx`, `payout`, `redeem`, `pay`, `relayerOr`, `Step.transact`, `Step.transactForAction` |
+| §4.2 ETH in Aave mode, `claim` | `pay` (a failed push is credited), `Step.claim`, `pendingOf` |
+| §4.9 listing | `Step.registerPosition`, `Deployment.listable`; `registered_monotone` |
+| §4.13 memos | `CtxArgs.memoHash` (only its hash is on chain) |
+| §6.2 consolidation public values | `ConsStmt` |
+| §6.3 consolidation relation | `RConsolidate` |
+| §6.10 `consolidate` | `ConsStep`, `Step.consolidate` |
+| §B.4 batch settlement | `BATCH_TAG`, `Slot`, `BatchSide`, `SlotChecks` (static reverts), `SlotSkips`, `SlotStale`, `AaveSkips`, `aaveCount`, `Settle`, `Step.settleVerified`; `batch_pays_only_settled` |
+
+## Premises
+
+Every premise is a hypothesis about one history, never an axiom, and never a statement about all
+proofs or all hash inputs (`Premises.lean`).
+
+* **`Extracted dep s`**: the ghost witness of each accepted proof satisfies the relation for
+  its statement. This premise implies that each statement has *some* valid witness
+  (`Extracted.noVerifierFailure`). Ordinary soundness bounds acceptance of a statement with
+  no witness. Knowledge soundness must additionally produce a valid witness from a successful
+  prover. The model assumes the recorded witnesses, and FV-3 (#42) tracks the missing link
+  to the real protocol. For a batch the premise is per settled slot.
+* **`HashPremises dep s`** has three parts:
+  * `out` has no collision among the blocks the history hashes (`Observed`: the accepted
+    witnesses, the leaves' openings, the tree of every prefix of the leaves). The comparison is
+    tagged block against tagged block, and compress input against compress input
+    (`CollisionFreeOn`, OPEN_QUESTIONS Q9).
+  * An observed outer note commitment with an in-range share amount differs from the empty leaf.
+  * Share limbs are injective below 2^128.
+* **`CtxBinding dep S`**: premise K240, the truncated `ctx` keccak, has no collision on the
+  contexts `S`.
+
+The premises are satisfiable. `Example.termHash`, the free term algebra, has an injective
+`out` that never gives zero.
+
+### Environment
+
+The model assumes the following about the world outside the pool:
+* Tokens move exactly the amounts asked. The pool's balance checks reject fee-on-transfer
+  tokens, and the model has no such tokens.
+* Aave's `supply` and `withdraw` move exactly the amount asked, or fail (`Env.aaveFails`).
+* aToken balances fall only through the pool's own withdrawals. They rise through `accrue`.
+* An ETH push fails exactly when `Env.pushFails` says so, or when the pool's ETH balance is
+  short. In either case the amount is credited to `pending`.
+
+### Abstractions
+
+* The pool state uses `rootOf` over all leaves. [Frontier.lean](SealPool/Frontier.lean)
+  proves the equivalence of the incremental frontier algorithm and this full tree. The
+  proof treats compression as a function. It does not verify EVM storage layout, the
+  generated Poseidon code or the assembly that calls the path hasher.
+* Lanes are not encoded:
+  * a digest or key is one `D`, and a scope is one `Nat`;
+  * the canonicity checks (`< p`), the limb split of `ctx`, scope and asset, and the
+    KoalaBear-to-integer lift are not modelled (FV-2, #41).
+* The verifiers are not modelled. A proof-carrying step is allowed for any statement, and the
+  witness is a ghost argument.
+* A batch pays each slot's fee separately. The contract sums a run of slots with the same
+  relayer and token into one payment, which has the same total.
+* Gas and the root proof of a batch are not modelled.
+
+### Conditions for a direct exit
+
+`directWithdrawal` constructs the model's steps for a positive ordinary note in
+an idle position. A holder needs the note opening and key, the leaf index and enough
+tree data to build a path, a distinct fresh dummy nullifier, room for three outputs
+and a nonzero recipient. The call sequence assumes a root the pool can commit and
+use. A real exit also requires an honest prover for the deployed keys, a verifier
+that accepts the resulting proof, a gas-paying account, inclusion before expiry
+and an asset that transfers the exact amount. The note must stay live through
+execution. A recipient that rejects ETH must later be able to call `claim` and
+receive ETH.
+
+The Aave theorem bounds the redemption against the recorded aToken balance.
+Withdrawal still depends on reserve liquidity and availability. In `SealPool.sol`,
+a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
+skips such a row, as it does when the redemption cannot cover its fee. An inexact
+receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
+## Goals (over reachable states)
+
+| Goal | Statement | Status |
+|---|---|---|
+| 1 Authorization | `Goal_authorization` | **proved** (`authorization`) |
+| 1 Refund delay | `Goal_refundDelay` | **proved** (`refundDelay`) |
+| 1 Refund per payment | `Goal_refundPerPayment` | **proved** (`refundPerPayment`, Q10) |
+| 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
+| 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
+| 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
+| 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
+| 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
+| 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
+| 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
+
+Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
+
+**Other proved results:**
+* Merkle completeness and binding (`member_pathOf`, `member_binding`).
+* `Frontier.fold_root` computes the same count and root by successive insertions
+  from the empty frontier for every list of at most 2^32 − 1 commitments. No
+  collision-resistance assumption is needed. `Frontier.insertLeaves_agree` also
+  proves agreement on failure at capacity for a sequence of outputs.
+  `Frontier.reachable_root` derives the bound from `Reachable`, including batches
+  with skipped rows, and equates the replayed root to the state's `currentRoot`. The
+  [Foundry comparison](../../seal-pool/packages/contracts/test/seal/SealPoolFrontier.t.sol)
+  checks the real pool's occupied branches, current root and committed roots against
+  a bottom-up rebuild after each of 33 deposits, including repeated commitments.
+  Synthetic frontier states exercise a 31-level carry, the final insertion and
+  rollback of the first two outputs and both nullifiers when a third output
+  exceeds capacity. These tests use the real Poseidon contracts and the pool
+  test suite's mock proof verifier.
+* `SpendBinding.authorizedOpening` binds an enabled input of the spend relation to the
+  creator's note at its Merkle index. Under collision resistance on the compared blocks,
+  exclusion of the empty leaf, and injective share encoding within range, the position
+  and share count agree and the witness key authorizes the ordinary spend, claim or refund.
+  `History.reachable` supplies the corresponding snapshot for each accepted proof,
+  including consolidation and settlements that skip rows. It uses extraction to
+  show that the commitment list matches the creator openings and that every opening
+  is in range. The timestamp of a recorded root is at least the insertion time of
+  every note in its prefix.
+* `History.opening` uses the observed blocks, the hash premises and extraction to
+  bind each enabled input to its indexed note in the final log. Both the spending
+  key and the refund delay follow from this opening. A later duplicate commitment
+  cannot borrow the earlier payment's timestamp.
+* `SpendBinding.sameLeafNullifier` proves that two enabled relation inputs spending the same
+  leaf at successive append-only snapshots produce the same nullifier in one scope. A pending
+  claim and refund may use different keys. The proof uses the observed hash blocks and
+  excludes an empty opening in the earlier snapshot.
+* Two leaves of one pending commitment have two nullifiers (`pendingNullifier_perLeaf`, Q10).
+  In every reachable state, `nfInv_reachable` identifies the marked nullifiers exactly
+  with those of accepted proofs. Under witness extraction and collision resistance on
+  the observed blocks plus the two blocks of the candidate nullifier, a matching mark
+  must come from an enabled input consuming this index (`LiveNullifiers.lean`). That
+  excludes both a pending claim or refund at another index and any dummy input.
+* Listing is add-only (`registered_monotone`), and spent nullifiers stay spent
+  (`spent_monotone`).
+* `SingleSpending.lean` preserves input order and multiplicity when filtering
+  the public nullifier log down to enabled inputs. Two spends of the same index
+  have comparable root snapshots and the same nullifier, contradicting
+  `nullifiersOnce`.
+* `Conservation.lean` matches each enabled input to the position and shares of
+  its indexed note. Disabled inputs contribute zero. Removing each consumed index
+  exactly once from the sum of all notes leaves the outstanding supply of that
+  position. This also proves an individual live note fits in the supply.
+* `IdleBacking.lean` proves that each idle balance still covers outstanding shares and all
+  ETH credits at every step. A redemption reserves enough for both the recipient and the
+  fee. A failed ETH push converts the amount to a credit. A successful `claim` removes
+  exactly that caller's credits, even if several payments had to be deferred.
+  `claimReady` constructs this step for any nonzero credit whose caller accepts ETH and
+  proves that every other caller retains their balance.
+* `DirectExit.execute` constructs `commitRoot` and a fee-free `transact` from any
+  sender. The contract-level goal assumes sufficient shares, balance, tree capacity
+  and fresh nullifiers. For a note in the protocol's share range, `DirectExit.valid`
+  proves that this same transaction has a witness satisfying `RTransact`. The path
+  is computed from the current leaves.
+* `directWithdrawal` combines these results with `History.reachable`, `conservation`,
+  `exitUnspent` and `backingIdle`. Given the live, positive idle note and its opening,
+  the hash and extraction premises, capacity and a distinct fresh dummy, it derives
+  the committed leaf, share range, sufficient supply, balance coverage and freshness
+  of the real nullifier. The final state is reachable,
+  the shares are burned, the nullifier is marked, and exactly one payment is added.
+  A failed ETH push adds the payment to that recipient's credit.
+* A per-call description of every step's effect on the bookkeeping (`step_spec`, `settle_spec`).
+
+**Non-vacuity.** `Example.run` holds for any hash whose `out` is injective and never gives zero.
+`Example.nonvacuous` instantiates it with no hypotheses left. The run is: list token 5 as idle,
+deposit 100, `commitRoot`, a private transfer of 60 with a dummy input, then a withdraw of the 60
+to address 3 against the uncommitted root. It is reachable, `Extracted` and `HashPremises`
+hold, and the only payment is 60 of token 5 to address 3. The consumed indices are
+exactly `[0, 1]` with no repeats and 40 live shares remain in position 5.
+
+`Example.oneClaimed` instantiates both live-note results with no remaining assumptions.
+Two deposits of 100 shares have identical pending commitments. The recipient spends the
+first leaf into ordinary notes of 60 and 40 shares. Only index 0 is consumed. Its pending
+nullifier is marked, while the second payment and the ordinary 40-share change note have
+unmarked nullifiers.
+
+`Example.refundAtDeadline` refunds the first of two identical commitments against
+a root committed before the second deposit. The first refund occurs exactly at the
+delay boundary. The newer payment is still too young to refund and its nullifier
+remains unmarked.
+
+`Example.deferredExit` uses the same term hash to demonstrate a withdrawal of
+100 ETH units from a sender distinct from the depositor and the recipient. The
+recipient first rejects ETH and then successfully claims the entire credit.
+The example has a valid transaction witness and no remaining premises.
+
+## Circuit integrity and witness hiding
+
+`SealPool.OpeningBinding.openingCollision` reduces two distinct serialized leaves
+at the same index, height and root to a collision among the actual hash inputs
+of the two paths. This includes the Keccak child ordering and 32-byte digest
+split. For both direct P100T circuits, `SealStark.CompressedQueries.binding`
+extracts these paths from two accepted compressed query bundles. Their draws
+and sibling streams may differ. If any two queried rows have the same tree,
+projected address and root but different bytes, the theorem identifies a pair
+of distinct inputs on the paths with the same hash. The model checks repeated
+rows, consumes the input trees' siblings in triples, then consumes each FRI
+tree's siblings in order and requires the cursor to reach the end.
+
+From `arklib/`, run
+`lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal`
+to replay four direct Rust proofs and a 16-slot settlement proof. The checker
+derives the Fiat–Shamir challenges from
+public values, proof bytes and the runtime data contract's domain separators.
+For direct proofs it checks field rejection sampling, the 22-bit query grinding
+witness and all seventeen query draws against the saved transcript. It then reconstructs DEEP
+evaluations, omitted FRI values and the final evaluation using the derived
+challenges. It hashes the resulting leaves using VCVio's Keccak and checks
+all six transact or seven consolidate roots. The build compares the generated
+sorting and Merkle procedures with their source template. A proof relating
+their EVM memory operations to the functional frontier is still required.
+
+For the settlement proof the replay checks the 24-bit grinding witness and
+keeps the 20 raw 32-bit transcript draws. It clears the saved query words in
+both path claims to all ones, reconstructs them from the low 24 bits of the
+draws and compares each entire claim head with its fixture. It runs the
+duplicate-row checks before checking both split paths and the inline path,
+including consumption of the sibling streams.
+
+`SealPool.ShareRows.scheduledConservation` proves that the input shares equal the
+output shares plus the public payout for transact (2 inputs, 3 outputs) and
+consolidate (8 inputs, 1 output, zero payout). The proof follows each share register
+through eight range rows, sums the signed commitment rows modulo KoalaBear and
+applies `SealPool.ShareCarries.sharesConserved` to lift the carry equations to
+integer equality. The Rust integration test `share_schedules` checks the Lean
+row positions, offsets and selectors against both AIRs' periodic columns.
+
+`Soundness.lean` checks the numerical terms in SOUNDNESS §5 for direct transact
+at P100T. At agreement threshold 17295 the Johnson list bound is 286. Each
+individual term clears 105 bits. The interactive sum has its own, lower bound.
+
+Build the separate Lean package in `arklib/` with `lake build` in that directory.
+It pins ArkLib and its dependencies in its Lake manifest.
+
+* `SealStark.ShareGates.conservation` derives the row theorem from KoalaBear
+  field equations, including Booleanity of the 16 range lanes and 21 carry bits.
+  It reuses the primality certificate and field from ArkLib's CompPoly dependency.
+  Its conclusion supplies the balance equation used by the note-binding proof.
+* `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
+  equations for either direct P100T circuit. It derives the final gate of
+  `NotePath.InputRows` from path data, the corresponding trace registers
+  and vanishing of all eight exported lanes. The two transact inputs use
+  rows 39 and 87. The eight consolidation inputs use offset 45 in each
+  64-row block. The proof checks every consolidation selector entry.
+  `checks_iff`, `reject_changed_lane` and `witness` characterize the gates
+  and give both a rejection result and a construction for arbitrary
+  public words. From `arklib/`, run `lake env lean ../evidence/DirectRootAxioms.lean`.
+  [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#6-1-empty-merkle-leaves-and-backing).
+* `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.
+  At each enabled input it follows the commitment into a 32-level path, reconstructs
+  the index from two 16-bit counters and looks up the creator's note. The eight
+  range-checked limbs encode its exact 128-bit share count. The sum of those
+  amounts equals the amounts in the public output commitments plus the payout,
+  or the rows yield a compared commitment collision or an aligned path collision.
+  The theorem uses the range, accumulation and carry equations to derive the
+  balance and the input commitment gate to exclude a missing leaf. It assumes
+  openings for the public output commitments. The Rust `note_gates` test
+  checks the commitment equations and their activation rows in both direct
+  symbolic AIRs. Extracting such a trace from verifier acceptance
+  remains open.
+* `SealStark.EmptyLeaf.rectangle` places every valid note opening of the
+  zero sentinel in the counted input and output sets for the truncated
+  permutation. `budget` gives probability at most q / 2^119 for q ≤ 2^100
+  fresh observations of a uniform permutation in either direction, including
+  the final block. This gives a conditional ideal-permutation estimate for
+  the concrete empty-leaf assumption discussed in SOUNDNESS §6.1.
+* `SealStark.OwnerRows.authorized_at` follows an enabled input from the
+  spending key to the creator's opening at the authenticated index. For an
+  ordinary note or pending claim, the key hashes to the recipient. For a
+  pending refund it hashes to the refund key. A disagreement gives two
+  distinct compared hash inputs with the same digest. The theorem assumes
+  a satisfying set of modeled rows and the creator's opening at the
+  authenticated position. The input commitment gate excludes the zero
+  sentinel for enabled inputs. If the opened leaf differs from the snapshot leaf,
+  `SealStark.NoteAuthentication.snapshot` identifies distinct inputs with
+  equal digest at the same height on the two depth-32 paths. The symbolic AIR tests check the key, tag,
+  flag and forwarding equations and their activation for both direct schedules.
+* `SealStark.PendingNullifier.certified` also follows the pending key from
+  NKP through the C register to the public NF. The creator's pending tag
+  forces the pending bit unless the compared openings collide. Both index
+  limbs are recovered from the 32 path bits. For a claim and a refund at
+  the same index in append-only snapshots, `claim_refund` proves that the
+  public nullifiers agree and that each spending key hashes to the party
+  selected by the refund bit, or gives a collision among the compared
+  ownership or note blocks. Both spends use the same five public scope lanes.
+* `SealStark.OrdinaryNullifier.certified` checks ordinary nullifier derivation
+  in transact and consolidation. The transact C register crosses seven
+  transitions. Consolidation feeds the key directly into NF and selects the
+  correct public digest with its eight periodic coefficients. For the same
+  ordinary leaf, position and scope, `same_leaf` gives equal public nullifiers
+  across either schedule or a collision in the compared PK, ownership or
+  note-commitment blocks. The test checks all eight consolidation selectors
+  at each input's NF row against the symbolic AIR and periodic columns.
+* `SealStark.PermutationRows.canonical_digest` proves that every satisfying
+  Poseidon1-16 row has the digest obtained by solving its equations in column
+  order. The Rust test checks all 148 permutation assertions in both direct
+  symbolic AIRs. Each equates a new column to an expression that reads only
+  earlier columns of the same row. This gives a unique solution for every
+  16-lane input.
+* `SealStark.PoseidonRows.digest_eq_hash` proves that the 148 dense
+  equations force columns 148–155 to equal the first eight lanes of the
+  4/20/4 Poseidon1 permutation, for every input and every set of round
+  constants. At each full round the row commits all post-MDS lanes. At
+  each partial round it commits only lane zero's cube. The Rust test
+  constructs the dense equations from the pinned round constants and
+  circulant column. Its symbolic compiler assigns every equation the same
+  expression node as the corresponding equation in each direct AIR and
+  Plonky3's optimized AIR. This link relies on the compiler's normalization
+  of field expressions. Native machine code and generated Solidity still
+  require refinement. `PoseidonRows.output_note_opens` applies this result to
+  consecutive CM1 and CM rows. Under the active lane, range and publication
+  equations, the public digest opens to a note with the trace asset and the
+  integer share amount reconstructed from the eight 16-bit limbs.
+* `PoseidonRows.permute_bijective` checks the inverse of the concrete
+  KoalaBear MDS matrix and proves that every round is bijective on the full
+  state. `digest_fiber_card` gives exactly `p^8` unrestricted inputs for each
+  eight-lane digest, including zero. An enabled positive-share note opening
+  the empty leaf would have to satisfy the additional note encoding and
+  nested commitment constraints analyzed in `EmptyLeaf`.
+* `SealStark.LogUp.root_budget` bounds a false field balance or a denominator
+  pole for a fixed list of unbalanced settlement traces under independent
+  uniform quintic challenges. It uses ArkLib's signed net multiplicities,
+  counts at most 154 candidate traces of at most 2^20 terms and proves the
+  exceptional fraction is at most 2^-124. Separate lemmas model additive and
+  exclusive fraction pins, accumulator transitions and missing table entries.
+  The recursive setup and key builder check per-bus payload widths and the
+  declared query-weight height bound. Per-AIR weight and selector constraints,
+  joint list extraction and adaptive Fiat–Shamir security remain obligations.
+  `SealStark.LogUpTranscript.root_challenges` transfers the bound to both
+  consecutive quintics from a fresh first digest and the same refill oracle.
+  It adds at most 2^-136 for exhausting 32 words and (3c+3)/2^256 for refill
+  inputs that repeat or hit a fixed prior cache of size at most c. The build
+  checks the sampler bodies and draw order against the generated 16-slot root verifier.
+* `SealStark.transactBatching` and `SealStark.consolidateBatching` specialize
+  ArkLib's Johnson curve theorem to both direct P100T circuits. Transact batches
+  498 opening words on 524288 positions with agreement threshold 17295.
+  Consolidation batches 496 opening words on 1048576 positions with threshold
+  34816. For each circuit, outside one exceptional set, every candidate meeting
+  its agreement threshold has exact power agreement. A uniform challenge in a
+  field of size p^5 lands in that circuit's exceptional set with probability
+  at most 2^-105. `SealStark.KoalaDomains` instantiates the field, its cardinality
+  and the two generator-shifted evaluation domains with CompPoly's KoalaBear
+  and its quintic extension X^5 + X^2 − 1. It also proves the eight quotient
+  coset nodes are distinct and nonzero for both direct trace sizes.
+* `SealStark.KoalaDomains.batchClient` proves the same 2^-105 opening-batching bound
+  for the 498 reductions on the 262144-position P100 client domain at threshold 11926.
+  `SealStark.QuerySampling.batchClientTuples` counts the low-bit query and grinding
+  samples that succeed for any fixed agreement set below that threshold. Their fraction
+  among independent uniform field draws is at most 2^-105 for one attempt.
+* `SealStark.traceMaskCoupling` proves the witness-independence step for a single
+  trace column in ZK §5 L2. For two witness polynomials it constructs a bijection
+  on all degree-bounded masks that preserves the observed residue. Uniform masks
+  therefore give identical distributions for these observations. The observation
+  polynomial must be monic, coprime to the trace vanishing polynomial, and have
+  degree within the mask budget.
+* `SealStark.OpeningSimulator.simulates` gives a public simulator for the
+  joint trace and quotient data openings at fixed points and challenges. It
+  interpolates the public AIR quotient over the query points and the whole
+  conjugacy class of the out-of-domain challenge, then splits its coefficients
+  in the commitment basis and samples the correlated chunk masks. The proof
+  couples all columns and chunks even when a query lies on a chunk coset.
+
+* `SealStark.ClientOpenings.dataOpenings` instantiates that simulator with the physical
+  client domains, five coefficient lanes and eight chunk nodes. The witness-dependent
+  premise is the AIR quotient identity on the observations and their conjugates.
+* `QuotientDomain.matchesAIR` derives that premise for all three client profiles
+  from trace-row satisfaction, the folded numerator's degree bound, and correct
+  quotient-coordinate interpolation on the shifted 8N-point domain.
+  `QuotientVerifier.masked_stage` proves that prefix/suffix products and Horner
+  recombination of the five masked lanes evaluate the same unmasked quotient.
+  Lean checks the 32 runtime QS and QC entries for the direct keys. The fixture
+  replay recomputes the quotient and checks its relation to Rust's recorded
+  folded numerator. `sampled_check` bounds a false identity passing one fresh
+  challenge, assuming fixed degree-bounded candidates. The complete Rust AIR
+  evaluator and compiled constraint-stage memory operations need refinement.
+  `ConstraintFold.two_rounds` connects this check to all 486 transact or
+  394 consolidation assertions at every trace row, with one fixed trace
+  family before the constraint challenge and a second challenge for testing
+  the resulting identities.
+* `SealStark.ClientOpenings.splitProfileSamples` splits the raw evaluations of a
+  randomizer column at all 2N rows into its revealed residue and its free quotient.
+  `SealStark.RandomizerOpenings.fibre` proves the quotient stays uniform conditional
+  on its actual openings. Repeated query indices impose one constraint.
+* `SealStark.FriSimulator.viewGivenOpenings` proves the distribution of the initial
+  FRI polynomial for fixed challenges, query positions and other columns. Five
+  independently sampled randomizer columns give one uniform extension polynomial
+  after their openings have been fixed. The equality holds under any fixed function
+  of the initial polynomial. The public sampler uses the revealed column openings.
+
+* `SealStark.ClientFri.foldedRows_eq` connects the field formulas for arities 2, 4
+  and 8 to ArkLib's FRI word fold on the KoalaBear subgroup. It accounts for the
+  generator table, bit-reversed storage and the twiddles used at each stage.
+  `FriSoundness.computedRoundFailure` bounds the probability that output agreement
+  fails to lift in one round by 2^-114 under a uniform challenge, across the
+  transact, consolidate and batch-client schedules.
+* `SealStark.BatchStatement.prefix_binding` and `packed_binding` bind every
+  settled slot and column to its position in an extracted root statement
+  unless the two serialized preimages collide under Keccak. They cover an
+  arbitrary byte suffix after the active prefix, including repeated padding.
+  `canonical_split` identifies the pair of 16-bit limbs at K from its
+  canonical reconstruction constraint. `encode_decode` inverts the packed
+  Montgomery conversion on canonical u32s. The fixture replay reproduces
+  the sixteen-slot statement digest and all sixteen root limbs from 1,216 public
+  field values. Extraction of the recursive children and correctness of the
+  Keccak circuit and EVM bytecode remain obligations.
+
+* `SealStark.RootReductions.settlement` bounds a shared batching challenge
+  across all six settlement root tables. It accounts for each opening point and
+  matrix width in the two verifier sums and reuses ArkLib's exact power agreement
+  for the Johnson and constant-code cases. At most a 2^-102 fraction of uniform
+  quintics are exceptional. `RootReductions.keccak` adds the fresh-draw sampling
+  error once. `RootOpenings.settlement` reconstructs one polynomial for every
+  opened column on its candidate's agreement set. That polynomial takes all
+  claimed out-of-domain values of the column if those points avoid the set.
+  The root-key tests reconstruct the six power counts from the PCS
+  claims and check the heights and agreement thresholds in the theorem.
+  The `root_openings` integration test decodes the committed Solidity data
+  contracts and checks each matrix, claim, point group and height descriptor
+  against the root key and its calldata layout. `RootReductions.group_by_point`
+  verifies the algebra of summing by point, and `next_row_sum` verifies the
+  multiplier used to reuse a matrix row for its second opening.
+* `SealStark.RootFri.lift` proves the corresponding bound of 2^-111 per round
+  for the eight rounds in the 16-slot settlement key. It lifts agreement
+  through the ordinary fold and a lower-height word added with the same challenge.
+  `RootFri.root_start`, `root_pair_inverse` and `inverse_table` verify the root
+  loop's bit-reversed subgroup indices, disjoint exponent fields and byte-indexed
+  inverse-generator lookup in field arithmetic. Rust tests check the Lean arities,
+  degree bounds and thresholds against the client profiles and the settlement key.
+
+* `SealStark.KeccakSampling.quintic_uniform` counts arbitrary retry prefixes
+  for five coordinates from independent words. `packed_lane` proves that the
+  51-bit packing used by the Solidity verifier recovers every coefficient.
+* The [Fiat–Shamir probe](evidence/FIAT_SHAMIR_PROBE.md) checks the newer
+  ArkLib transfer theorem in a separate checkout and traces direct P100T
+  withdrawal. `DigestExperiment.bridge` compares the bounded alpha draw to
+  a cached quintic for any adaptive client, including raw digest queries
+  and shared refills. `SamplerFuel.common_simulator` uses a single
+  simulator at all finite retry limits of at least three blocks.
+  The next typed challenge, `zeta`, the deployed verifier loop,
+  extraction and query accounting across rounds remain open.
+* `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
+  query indices on the two direct profiles and the 16-slot root key. It counts the
+  verifier's three digest blocks and charges prior cache hits in the classical
+  random-oracle model. `KeccakChallenge.direct_transact` and `direct_consolidate`
+  transfer ArkLib's batching guarantee to a fresh Keccak challenge.
+  `AgreementQueries.direct_candidates` bounds success against any polynomial
+  in a fixed candidate family at all seventeen direct-verifier query positions.
+  The shared hash-refill error is charged once for the entire family.
+  `adaptive_direct_candidates` bounds repeated fresh nonce trials when the next
+  family depends on earlier digest blocks and both refill answers enter the cache.
+  `NonceSearch.fixed_prefix` allows repeated nonce inputs and arbitrary
+  inspection of the refill table for one fixed prefix and candidate family.
+  `NonceSearch.direct` connects that search to the direct polynomial checks.
+  `FriSoundness.direct_keccak_fold` and `RootFri.keccak_fold` transfer the
+  corresponding agreement bounds for each computed FRI fold.
+  `KeccakChallenge.base_field` bounds the exceptional subfield draw for the
+  direct opening simulator. The hypotheses and numerical bounds are in
+  SOUNDNESS §4.5 and ZK §5.
+
+* `SealStark.RootClaimIndices.same_query` proves that both claim heads read
+  the same masked draw at every index. The 640-byte copies begin at byte 96
+  in the input head and byte 256 in the FRI head. The proofs preserve every
+  root and leaf for arbitrary initial query words. `evaluated` supplies both
+  index premises of `RootSplit.EvaluatedClaims` given the duplicate-row checks.
+  The build checks the generated draw loop, memory offsets, copies and path
+  bounds.
+* `SealStark.RootDuplicateRows.evaluated` discharges the remaining duplicate
+  premises from a successful scan over the sorted tags. For the 24 input
+  slots, the low byte selects the original digest and the high bits select
+  the row at each of six heights. The eight FRI rounds use cumulative arity
+  shifts. The build checks the generated sort, scan, digest lookup, all 24
+  `D_SLOT` shifts and the FRI schedule. `inline_rows` and `split_rows` apply
+  the corresponding path theorems. The split conclusion retains the possible
+  hash collision. To review the assumptions, run
+  `lake env lean ../evidence/RootOpeningAxioms.lean` from `arklib/`.
+  The EVM refinement still needs to connect these reads and writes to live
+  memory, including preservation of the indices and the origin of the digests.
+* `SealStark.RootQueryRows` links the 20 settlement queries to all eight
+  physical FRI row addresses. The build reads the arity, height and lower-word
+  selectors from the root data contract and checks the generated `revmax`
+  routine. `deep_row` identifies the lower-height DEEP exponent at each row.
+  `binding` reduces conflicting openings in two accepted FRI suffixes to a
+  collision on the modeled hash. Its premise starts after the input MMCS proof.
+  `RootFoldBytes.binding` extends this to different first-pass butterfly
+  outputs with common inverse-domain input and weights. The parsed `fold2_raw`
+  and `wide_red` use only the authenticated 40-byte pair and the ten weight
+  words. The final load’s twelve trailing bytes have no effect.
+  `RootRowWrite` checks the generated `wr_le` and `to_monty` routines and
+  the ordered copies of the sibling bytes. `initial` recovers the canonical
+  initial DEEP coefficient from the leaf, and `binding` gives a collision
+  for two different carried values at one authenticated row and slot.
+  `RootButterfly.raw_result` and `packed_result` identify the output of the
+  generated pair routines on raw limbs and packed field elements, respectively.
+  With the challenge weight table in memory, `field_output` gives the
+  unnormalized quintic butterfly. The lane bounds cover all four-byte inputs.
+
+* `SealStark.PackedProduct.ef_mul_correct` links the shared `ef_mul.yul` to
+  CompPoly multiplication on all canonical pairs of packed quintics.
+  `ef_sqr_correct` proves correctness of the optimized square.
+  `SealVerifierMul` parses both Yul procedures into 256-bit word operations
+  and checks their bodies and field constants across six generated Solidity sources.
+* `SealStark.PowerTables.stored` checks the 3,584 big-endian u32 entries in the
+  two direct verifiers' generated root-power tables against CompPoly's KoalaBear
+  generators. `literal_query` proves that the parsed table reader and exponentiation
+  produce the DEEP point for every transcript word. `candidate_test` connects
+  this point to the one-trial agreement bound, and `fold_point` identifies the
+  inverse start point used by each FRI fold. The memory model gives all cells
+  outside the two copied tables arbitrary contents.
+* `SealStark.CalldataField.decoded_arithmetic` proves that operands read from
+  calldata meet the multiplication and squaring preconditions. The decoder
+  handles arbitrary byte addresses and EVM zero padding.
+* `SealStark.CalldataScan.checkCanon_iff` relates the generated 32-byte carry
+  test and four-byte tail to a specification over individual residues.
+  `profile_opening_bytes` proves that a checked, in-bounds opening has a unique
+  twenty-byte encoding. The build checks both transcript scan sites and their
+  offsets and counts in transact, consolidate and the 16-slot root verifier.
+
+* `SealStark.SaltQueries.direct_leaf_count` counts assignments of hidden salts for
+  which adaptive queries to two coupled byte oracles give different views. For
+  L designated five-residue salts and t queries its bound is L·t/p^5. It assumes
+  an independent reference interaction and agreement off the designated leaf
+  preimages. ArkLib's pinned BCS module describes the transform and provides
+  no composition theorem for these hypotheses.
+* `SealStark.LeafCache.fresh_root` uses VCVio's shared, lazily sampled random
+  oracle. Given fresh distinct direct leaf inputs, it moves the sampling of
+  independent leaf digests ahead of Merkle hashing and preserves every subsequent
+  oracle call and the final cache. `LeafOracle.preparation_failure` uses ArkLib's
+  birthday bound to count salt assignments violating freshness or injectivity.
+  `hidden_oracle_budget` and `profile_repeats` cover all leaves for both direct
+  clients. `LeafDisclosure.fixed_disclosure` bounds the difference in observer
+  outputs from programming all serialized leaves or only a fixed disclosed set.
+  The observer may see the computed roots and arbitrary authentication siblings.
+  `SelectedOpenings.selected_count` permits shared-oracle queries before the
+  observer selects rows and again after disclosure. `QueryPositions.direct_budget`
+  counts the physical input and FRI rows selected by the direct profiles.
+  ZK §7 gives the probability bounds and conditioning assumptions.
+* `AdaptiveData.simulates` constructs the trace and quotient simulator when the
+  seventeen queries depend on the early data. `QueryDomain.direct_data` proves
+  equality for each selected trace and quotient row at its bit-reversed exponent.
+  `QueryDomain.reverses_draw` verifies the parsed Yul index reversal using CompPoly.
+* The [direct transcript inventory](evidence/WITHDRAW_TRANSCRIPT.md)
+  replays challenges and query indices and partitions all four direct
+  fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
+  first challenge for fresh, distinct leaf keys in a shared random oracle.
+  `TraceAlpha.fresh_stage` delays installing those keys until after the
+  challenge, preserving the continuation and final cache. `DigestRoute.mixed`
+  interleaves adaptive raw calls, private coins and both bounded direct
+  samplers. For `Q` public requests it proves at most `Q` recognized
+  first-digest calls and `Q * max 1 fuel` total digest calls.
+  `SamplerReply.direct_bound` bounds exhaustion or a chosen exceptional
+  set for one fresh call under a fixed refill cache, with at least three
+  digest calls available. It covers the stopping rule and the response
+  used by the withdrawal probe. `ChallengeView.direct` simulates that
+  one draw from an ideal quintic, bounding the distance even when the
+  observer sees the first digest and the entire refill table. The sampler
+  enumerates a finite preimage. Efficient simulation, joint simulation of
+  adaptive openings without the private keys and a single consistent
+  ideal simulation across multiple challenge keys remain open.
+* `AdaptiveFri.simulates` couples the whole initial client FRI polynomial,
+  early trace/chunk/randomizer openings and later queried residues when the
+  row selector sees that polynomial. `ClientFriWord.schedule` includes current
+  and next trace openings and all eight chunks, with the extra codeword lanes
+  held fixed. `AdaptiveFri.extensions` chooses the public simulator correction
+  independently of the witness. Both results fix good ζ and α and use independent
+  ideal polynomial tapes. `AdaptiveFri.adaptive_batch` permits α to be selected
+  from the preceding openings whenever the selection rule returns a good challenge.
+  `QueryDomain.direct_fri_row` specializes the late view to all seventeen physical
+  query draws. Honest degree bounds and the AIR identity are explicit.
+* `ProverCoins.prover_advantage` uses the PRG game from ArkLib's pinned
+  VCVio dependency. It bounds a distinguisher on the client's five finite
+  randomness streams by five single-stream advantages. The mask generator
+  derives child seeds for trace and quotient and keeps the randomizer on
+  its own stream. The salt generator derives the FRI seed and keeps the
+  input-tree salts. `ProverSampling.words_uniform` proves exact uniformity
+  of any tuple drawn from ideal u32s with Plonky3's high-bit rejection and
+  Montgomery decoding. The finite-prefix theorems give equal counts for
+  all successful tuples and an exhaustion bound of k / 2^168 at 24k words.
+  Rust tests replay the field sampler against committed masks and salts
+  and check the total draws in all three release profiles.
+* `TraceRows.interpolate_trace` derives the trace mask representation from the actual
+  alternating subgroup positions. `TraceRows.simulate_samples` proves the joint adaptive
+  simulation on the original ideal field samples. The Rust batch PCS test
+  checks the recovered trace and codeword rows against their expected draw order.
+* `QuotientMask.normalizer_at_shift`, `last_coeff` and `buffer_mask` identify the
+  coefficient updates in the hiding PCS with its masked quotient polynomial. The
+  eight-chunk Rust regression checks each data lane against its sampled mask and
+  recomposes the quotient on the batch client domain. A separate regression reopens
+  every row of the randomizer commitment and checks all ten lanes against their draws.
+
+Client zero knowledge still needs refinement of the AIR and DEEP implementation and
+a joint simulation of salted commitments and adaptively derived transcript challenges
+under the implemented randomness source. Knowledge soundness still needs an extractor
+for the complete protocol, including DEEP-ALI, authenticated FRI queries and the
+generated verifier's remaining field routines and their call sites. For recursion it also needs refinement of the generated LogUp constraints,
+binding of incoming words to the committed lower tables, and composition across the
+deployed tree. The pool model assumes extraction in `Premises.lean`.
+
+The [direct-withdrawal rehearsal](evidence/DIRECT_WITHDRAW.md) records one fork
+execution against the modeled root commitment, nullifier updates, and payout.

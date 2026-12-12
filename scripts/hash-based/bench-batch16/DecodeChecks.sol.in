@@ -1,0 +1,25 @@
+    function test_decode_fixture_and_boundary_values() public view {
+        uint256[608] memory v;
+        for (uint256 i; i < v.length; ++i) v[i] = uint256(keccak256(abi.encode(i))) % 2130706433;
+        v[0] = 0;
+        v[1] = 1;
+        v[v.length - 1] = 2130706432;
+        bytes memory encoded = montgomery(v);
+        for (uint256 s; s < v.length / 76; ++s) {
+            uint256[76] memory decoded = h.decoded(encoded, s);
+            for (uint256 k; k < 76; ++k) assertEq(decoded[k], v[76*s+k]);
+        }
+    }
+
+    function test_decode_rejects_noncanonical_in_each_lane() public {
+        bytes memory data = new bytes(16 * 76 * 4);
+        for (uint256 i = 1212; i < 1216; ++i) {
+            data[4*i] = 0x01;
+            data[4*i+3] = 0x7f;
+            vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, i));
+            h.decoded(data, 15);
+            data[4*i] = 0;
+            data[4*i+3] = 0;
+        }
+    }
+}

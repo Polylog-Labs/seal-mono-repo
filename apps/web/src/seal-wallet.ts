@@ -1,0 +1,560 @@
+/**
+ * The account's `PositionWallet` on the hash-based pool (`@seal-pool/sdk/stark`), built from:
+ * - the account's 24 recovery words, and the vault's `sealWallet` slot for what the words can't
+ *   rebuild (`sealWalletStorage` in `wallet-storage.ts`);
+ * - `prove` from the page's STARK worker (`stark-prover.ts`), and the prover's synchronous
+ *   `helpers` from `loadHelpers()`;
+ * - the pool's history in this device's pool-history store (`history-store.ts`), shared by every
+ *   wallet of the pool and never kept in the account document;
+ * - the relayer's memo store, when the deployment's relayer serves the hash-based pool.
+ *
+ * Actions are sent by the funding wallet (self-submitted). Relayed submission (`relayClient`)
+ * stays off until the relayer serves the hash-based routes.
+ */
+import {
+  PoolHistory,
+  PositionWallet,
+  batchQuote,
+  relayBatches,
+  relayClient,
+  type MemoStore,
+  type PoolPosition,
+  type PositionActionRelay,
+  type Prove,
+  type RelayQuote,
+  type BatchTier,
+  type BatchWindow,
+  type StarkHelpers,
+  type TransactionProgress,
+} from "@seal-pool/sdk/stark";
+import { checkMainnetFee } from "./relay-fee-ceiling";
+import { accountRpc } from "./rpc";
+import { assertUnlocked } from "./storage";
+import { sealWalletStorage } from "./wallet-storage";
+import {
+  loadHelpers,
+  proveBatch,
+  proveConsolidate,
+  proveTransact,
+  type StarkProgress,
+  type StarkProofProgress,
+} from "./stark-prover";
+import type {
+  Config,
+  ProofProgress,
+  Progress,
+  SealPoolDeployment,
+  Session,
+} from "./types";
+import { SealAccountWallet } from "./seal-account";
+import { en } from "../../shared/i18n/core";
+import {
+  advanceAction,
+  failAction,
+  relayAccepted,
+  updateActionProgress,
+} from "./action-progress";
+import { errorText, RelayerDownError, relayerUnreachable } from "./errors";
+import { browserHistoryStore } from "./seal-history-store";
+import { batchRouteOffered } from "./batch-settlement";
+
+/** The deployment's hash-based pool, or undefined on a network that has not moved to it. */
+export function sealPoolOf(config: Config): SealPoolDeployment | undefined {
+  return config.sealPool;
+}
+
+export function sealPositions(config: Config): PoolPosition[] {
+  return config.sealPool?.positions ?? [];
+}
+
+/** One history per pool on this page: every wallet of the pool reads the same logs. */
+const histories = new Map<string, PoolHistory>();
+export function poolHistoryFor(config: Config) {
+  const seal = config.sealPool!;
+  const key = `${config.chainId}:${seal.pool.toLowerCase()}:${config.rpcUrl}`;
+  let history = histories.get(key);
+  if (!history) {
+    history = new PoolHistory({
+      chainId: config.chainId,
+      pool: seal.pool,
+      deploymentBlock: seal.deploymentBlock,
+      provider: accountRpc(config),
+      store: browserHistoryStore(config.chainId, seal.pool),
+    });
+    histories.set(key, history);
+  }
+  return history;
+}
+
+/**
+ * The relayer's memo store, when the deployment's relayer serves this hash-based pool
+ * (`/relay/info` says so). Otherwise none: incoming payments then arrive by their payment file
+ * or link, and the wallet's own memos stay unpublished.
+ */
+const relayers = new Map<string, Promise<MemoStore | undefined>>();
+export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
+  const seal = config.sealPool;
+  if (!seal || !config.relayerUrl) return Promise.resolve(undefined);
+  const key = `${config.relayerUrl}:${seal.pool.toLowerCase()}`;
+  let found = relayers.get(key);
+  if (!found) {
+    const client = relayClient({
+      url: config.relayerUrl,
+      chainId: BigInt(config.chainId),
+      pool: seal.pool,
+    });
+    found = client
+      .info()
+      .then(() => client.memos)
+      .catch(() => {
+        // One failed read (a phone waking, a dropped connection) is asked again next time.
+        relayers.delete(key);
+        return undefined;
+      });
+    relayers.set(key, found);
+  }
+  return found;
+}
+
+/**
+ * One reviewed fee quote covers one proof. Extra consolidation fees require their own review.
+ * `newRoot`: the notes the action spends are newer than every committed root, so its transaction
+ * commits the pool's current root inline and the fee prices that in
+ * (`PositionWallet.commitsRoot`).
+ */
+export async function fundsRelay(
+  config: Config,
+  operation: "transfer" | "withdraw" | "convert" | "consolidate",
+  position: string,
+  chainTime: bigint,
+  newRoot = false,
+) {
+  if (!config.sealPool || !config.relayerUrl || !config.relayerSubmissionKey)
+    throw new Error("This network has no configured private relayer.");
+  const client = relayClient({
+    url: config.relayerUrl,
+    chainId: BigInt(config.chainId),
+    pool: config.sealPool.pool,
+  });
+  const info = await client.info();
+  if (
+    info.submissionKey !== config.relayerSubmissionKey ||
+    !info.operations.includes(operation)
+  )
+    throw new Error(
+      "The relayer configuration changed. Refresh before trying again.",
+    );
+  const quote = await client.quote(operation, position, { newRoot });
+  if (
+    quote.transport !== "private-queue" ||
+    quote.submissionKey !== info.submissionKey ||
+    quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
+    BigInt(quote.fee) < 0n ||
+    BigInt(quote.deadline) <= chainTime ||
+    BigInt(quote.deadline) > chainTime + 960n
+  )
+    throw new Error("The relayer returned an invalid or expired fee quote.");
+  await checkMainnetFee(
+    config,
+    operation,
+    position,
+    BigInt(quote.fee),
+    newRoot,
+  );
+  return reviewedRelay(config, client, quote);
+}
+
+/** What the relayer step says when the relayer didn't answer the submission. */
+export const RELAYER_UNREACHABLE_STEP = en("The relayer is temporarily down");
+
+/** No answer from the relayer: a network failure, a timeout, or its gateway's 502, 503 or 504. */
+export function submissionUnreachable(error: unknown) {
+  return (
+    relayerUnreachable(error) ||
+    (error instanceof Error && /^Relayer: 50[234]$/.test(error.message))
+  );
+}
+
+/**
+ * `relay`, its submission followed on the action's steps (`action-progress.ts`): sending, the
+ * relayer accepting it (its status id, its transaction once known, the message it carries), or
+ * the relayer not answering or refusing it.
+ */
+export function followedRelay(
+  relay: PositionActionRelay,
+  statusId: string,
+): PositionActionRelay {
+  return {
+    ...relay,
+    submit: async (operation, proof, memo, paying, conversionPrecommitment) => {
+      updateActionProgress((progress) => advanceAction(progress, "sending"));
+      try {
+        const sent = await relay.submit(
+          operation,
+          proof,
+          memo,
+          paying,
+          conversionPrecommitment,
+        );
+        updateActionProgress((progress) =>
+          relayAccepted(progress, {
+            statusId,
+            transactionHash: sent?.transactionHash,
+            memo,
+          }),
+        );
+        return sent;
+      } catch (error) {
+        const unreachable = submissionUnreachable(error);
+        updateActionProgress((progress) =>
+          failAction(
+            progress,
+            unreachable ? RELAYER_UNREACHABLE_STEP : errorText(error),
+          ),
+        );
+        if (unreachable) throw new RelayerDownError();
+        throw error;
+      }
+    },
+  };
+}
+
+/**
+ * A reviewed relay, each submission followed on the action's steps (`followedRelay`). Quoted
+ * again (`requote`) when the wallet finds its notes need the inline commit priced in: a batch slot
+ * stays a batch slot of the same tier, waiting no longer than it may over the current root.
+ */
+function reviewedRelay(
+  config: Config,
+  client: ReturnType<typeof relayClient>,
+  quote: RelayQuote,
+  timeoutSeconds?: BatchWindow,
+): PositionActionRelay {
+  const reviewed = (relay: PositionActionRelay): PositionActionRelay => ({
+    ...followedRelay(relay, relay.quoteId ?? quote.id),
+    next: undefined,
+    requote: async (newRoot) => {
+      // The SDK keeps the operation, position and tier, but the replacement
+      // quote has its own fee. Reprice it before returning it to the prover.
+      const next = await relay.requote!(newRoot);
+      const amount = next.publicFee ?? next.fee?.shares;
+      if (amount === undefined)
+        throw new Error("The replacement quote has no fee.");
+      await checkMainnetFee(
+        config,
+        quote.operation,
+        quote.feePosition,
+        quote.route === "batch"
+          ? [{ tier: quote.tier, fee: String(amount) }]
+          : amount,
+        newRoot,
+      );
+      return reviewed(next);
+    },
+  });
+  return reviewed(client.relay(quote, { timeoutSeconds }));
+}
+
+/** The relayer's batch route as `/relay/info` lists it, for an action it batches. */
+export interface BatchRoute {
+  tiers: BatchTier[];
+  defaultTier: BatchTier;
+  windows: BatchWindow[];
+}
+
+/**
+ * Whether the deployment's relayer batches `operation`: only where the deployment names its batch
+ * settlement (`batchRouteOffered`) and `/relay/info` lists `operation` under `batch`
+ * (`relayBatches`), with the tiers and waits it quotes. Undefined otherwise, so the review shows
+ * the direct route alone.
+ */
+export async function batchRoute(
+  config: Config,
+  operation: "transfer" | "withdraw",
+): Promise<BatchRoute | undefined> {
+  if (
+    !batchRouteOffered(config) ||
+    !config.sealPool ||
+    !config.relayerUrl ||
+    !config.relayerSubmissionKey
+  )
+    return undefined;
+  const info = await batchClient(config).info();
+  if (
+    info.submissionKey !== config.relayerSubmissionKey ||
+    !info.batch ||
+    !relayBatches(info, operation)
+  )
+    return undefined;
+  return {
+    tiers: info.batch.tiers,
+    defaultTier: info.batch.defaultTier,
+    windows: info.batch.windows,
+  };
+}
+
+const batchClient = (config: Config) =>
+  relayClient({
+    url: config.relayerUrl!,
+    chainId: BigInt(config.chainId),
+    pool: config.sealPool!.pool,
+  });
+
+/** A batch slot quoted for an action: its relay, fee tier and wait. */
+export interface BatchSlotRelay {
+  relay: PositionActionRelay;
+  tier: BatchTier;
+  window: BatchWindow;
+}
+
+/**
+ * The relayer's batch slots for an action, beside its direct quote (`fundsRelay`), from one
+ * request: a quote for every fee tier at every wait the relayer offers (`batchQuotes`), each
+ * checked to be the relayer's, for its tier, ending within its wait. `slot` is the one of a tier
+ * and wait, or undefined where the relayer (or `batchRoute`) offers none. Only where the relayer
+ * batches the action (`batchRoute`), else undefined.
+ */
+export async function batchRelays(
+  config: Config,
+  operation: "transfer" | "withdraw",
+  position: string,
+  chainTime: bigint,
+  {
+    newRoot = false,
+    route: known,
+  }: {
+    newRoot?: boolean;
+    /** The route as `batchRoute` read it just now, so it isn't read again. */
+    route?: BatchRoute;
+  } = {},
+): Promise<
+  | {
+      route: BatchRoute;
+      slot(tier: BatchTier, window: BatchWindow): BatchSlotRelay | undefined;
+    }
+  | undefined
+> {
+  const route = known ?? (await batchRoute(config, operation));
+  if (!route) return undefined;
+  const client = batchClient(config);
+  const [info, quotes] = await Promise.all([
+    client.info(),
+    client.batchQuotes(operation, position, { newRoot }),
+  ]);
+  for (const { window, quote } of quotes)
+    if (
+      quote.route !== "batch" ||
+      quote.transport !== "private-queue" ||
+      quote.submissionKey !== info.submissionKey ||
+      quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
+      BigInt(quote.fee) < 0n ||
+      BigInt(quote.deadline) <= chainTime ||
+      BigInt(quote.deadline) > chainTime + BigInt(window) + 360n
+    )
+      throw new Error("The relayer returned an invalid or expired fee quote.");
+  await checkMainnetFee(
+    config,
+    operation,
+    position,
+    quotes.map(({ quote }) => quote),
+    newRoot,
+  );
+  const made = new Map<string, BatchSlotRelay>();
+  return {
+    route,
+    slot(tier, window) {
+      if (!route.tiers.includes(tier) || !route.windows.includes(window))
+        return undefined;
+      const key = `${tier}:${window}`;
+      let slot = made.get(key);
+      const quote = slot ? undefined : batchQuote(quotes, tier, window);
+      if (quote) {
+        slot = {
+          relay: reviewedRelay(config, client, quote, window),
+          tier,
+          window,
+        };
+        made.set(key, slot);
+      }
+      return slot;
+    },
+  };
+}
+
+/**
+ * The relayer's batch slot for an action at fee `tier`, waiting at most `window` seconds
+ * (`batchRelays`): only where the relayer batches it, else undefined. Throws where the relayer
+ * doesn't offer that tier or wait.
+ */
+export async function batchRelay(
+  config: Config,
+  operation: "transfer" | "withdraw",
+  position: string,
+  chainTime: bigint,
+  {
+    newRoot = false,
+    tier,
+    window,
+    route,
+  }: {
+    newRoot?: boolean;
+    tier?: BatchTier;
+    window?: BatchWindow;
+    /** The route as `batchRoute` read it just now, so it isn't read again. */
+    route?: BatchRoute;
+  } = {},
+): Promise<BatchSlotRelay | undefined> {
+  const slots = await batchRelays(config, operation, position, chainTime, {
+    newRoot,
+    route,
+  });
+  if (!slots) return undefined;
+  const slot = slots.slot(
+    tier ?? slots.route.defaultTier,
+    window ?? slots.route.windows[0],
+  );
+  if (!slot)
+    throw new Error("The relayer doesn’t offer this batch tier or wait.");
+  return slot;
+}
+
+/** The deployment's relayer, for following its batch slots (`SealAccountWallet.followBatch`). */
+export function batchFollower(config: Config) {
+  if (!config.sealPool || !config.relayerUrl)
+    throw new Error("This network has no configured private relayer.");
+  return relayClient({
+    url: config.relayerUrl,
+    chainId: BigInt(config.chainId),
+    pool: config.sealPool.pool,
+  });
+}
+
+export interface SealWalletHooks {
+  /** Each stage of an action, for its progress line. */
+  onStage?: TransactionProgress;
+  /** Each proof's progress in the worker: loading the runtime, then proving. */
+  onProof?: StarkProgress;
+  /** Stops a proof that is running (the worker is terminated). */
+  signal?: () => AbortSignal | undefined;
+}
+
+/** The STARK worker as the SDK's `Prove`, reporting to `hooks`. */
+export function browserProve(session: Session, hooks: SealWalletHooks): Prove {
+  return (async (
+    kind: "transact" | "batch" | "consolidate",
+    witness: unknown,
+  ) => {
+    assertUnlocked(session);
+    const proof =
+      kind === "consolidate"
+        ? await proveConsolidate(
+            witness as Parameters<typeof proveConsolidate>[0],
+            hooks.onProof,
+            hooks.signal?.(),
+          )
+        : kind === "batch"
+          ? await proveBatch(
+              witness as Parameters<typeof proveBatch>[0],
+              hooks.onProof,
+              hooks.signal?.(),
+            )
+          : await proveTransact(
+              witness as Parameters<typeof proveTransact>[0],
+              hooks.onProof,
+              hooks.signal?.(),
+            );
+    assertUnlocked(session);
+    return {
+      result: proof.result,
+      ms: proof.ms,
+      memoryBytes: proof.memoryBytes,
+      threads: proof.threads,
+    };
+  }) as Prove;
+}
+
+/** The open account's wallet on the deployment's hash-based pool. */
+export async function createSealWallet(
+  config: Config,
+  session: Session,
+  hooks: SealWalletHooks = {},
+) {
+  const seal = sealPoolOf(config);
+  if (!seal) throw new Error("This network has no hash-based pool yet.");
+  const [helpers, memos] = await Promise.all([
+    loadHelpers(),
+    memoStoreFor(config),
+  ]);
+  const storage = await sealWalletStorage(session, {
+    chainId: config.chainId,
+    pool: seal.pool,
+  });
+  return new PositionWallet({
+    chainId: BigInt(config.chainId),
+    pool: seal.pool,
+    deploymentBlock: seal.deploymentBlock,
+    positions: seal.positions,
+    adapters: {
+      intent: seal.intentAdapter,
+      rfq: seal.rfqAdapter,
+      convert: seal.convertAdapter,
+      deposit: seal.depositAdapter,
+      depositAddressFactory: seal.depositAddressFactory,
+    },
+    rpc: accountRpc(config),
+    words: storage.words,
+    helpers: helpers as unknown as StarkHelpers,
+    prove: browserProve(session, hooks),
+    proofsVerifiedByProver: true,
+    memos,
+    // Cancel stops an order waiting for the root it asked for, before it sends anything more.
+    signal: hooks.signal,
+    history: poolHistoryFor(config),
+    state: storage.state,
+    save: storage.save,
+    onTransactionProgress: (stage) => hooks.onStage?.(stage),
+  });
+}
+
+const STAGES: Record<Parameters<TransactionProgress>[0], string> = {
+  approve: en("Approve the token in your wallet."),
+  proving: en("Generating your private proof…"),
+  wallet: en("Confirm the transaction in your wallet."),
+  relay: en("Sending it through the relayer…"),
+  confirming: en("Waiting for network confirmation…"),
+  syncing: en("Updating your private balance…"),
+};
+/**
+ * A STARK worker report as the proof status reads it: loading the runtime, then proving, with the
+ * threads it proves on, why it is one thread when it is, and how long proving should take.
+ */
+export function proofProgress(progress: StarkProofProgress): ProofProgress {
+  return {
+    id: progress.id,
+    status: progress.status,
+    elapsedMs: progress.elapsedMs,
+    provingElapsedMs: progress.provingElapsedMs,
+    estimatedComputeMs: progress.estimatedComputeMs,
+    threads: progress.threads,
+    singleThreadReason: progress.singleThreadReason,
+    phase: progress.phase,
+  };
+}
+
+/**
+ * The open account on the deployment's hash-based pool, reporting each stage and proof to
+ * `progress`. `signal` stops a proof that is running.
+ */
+export async function createSealAccount(
+  config: Config,
+  session: Session,
+  progress: Progress,
+  signal?: () => AbortSignal | undefined,
+) {
+  const sdk = await createSealWallet(config, session, {
+    onStage: (stage) => progress(STAGES[stage], undefined, undefined, stage),
+    onProof: (message, proof) => progress(message, proofProgress(proof)),
+    signal,
+  });
+  return new SealAccountWallet(sdk, accountRpc(config));
+}

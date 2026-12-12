@@ -1,0 +1,345 @@
+/* Shared finishing details; the existing layout and theme remain the foundation. */
+:root {
+  --control-target: 44px;
+  --section-gap: 20px;
+}
+
+.panel-heading h2,
+.card-top h2 {
+  text-wrap: balance;
+}
+.panel-heading > .tag,
+.panel-heading > .example-tag {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+.panel-heading .tag,
+.panel-heading .example-tag {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.asset-values,
+.balance-card-bottom strong,
+.public-rate-status {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .topbar-actions {
+    min-width: 0;
+  }
+}
+.public-rate-status {
+  padding: 14px 18px;
+  gap: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  margin-bottom: var(--section-gap);
+  color: var(--muted);
+}
+.public-rate-status.is-current {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+}
+.public-rate-status-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  line-height: 1.6;
+}
+.public-rate-status-copy > span {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+.public-rate-status-copy small {
+  font-size: 11px;
+}
+.public-rate-status .text-button {
+  min-height: var(--control-target);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.rate-refreshing {
+  animation: spin 1.2s linear infinite;
+}
+.overview-rates .public-rate-status {
+  margin: 16px 0 0;
+}
+.connection-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: var(--section-gap);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+.connection-notice > svg {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.connection-notice p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.app-shell footer {
+  color: var(--muted);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.footer-resources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.footer-resources a,
+.footer-resources .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control-target);
+  font-size: 11px;
+  color: var(--muted);
+}
+.footer-resources a:hover,
+.footer-resources .text-button:hover {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+summary:focus-visible {
+  outline: 3px solid #589cff;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.modal .close-modal {
+  min-width: var(--control-target);
+  min-height: var(--control-target);
+}
+.modal-header h2 {
+  padding-right: 24px;
+}
+
+@media (max-width: 760px) {
+  .balance-card-bottom > div > span {
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .earning-status {
+    font-size: 12px;
+    flex-wrap: wrap;
+    line-height: 1.6;
+  }
+  .estimated-label {
+    font-size: 10px;
+  }
+  .balance-visibility {
+    min-width: var(--control-target);
+    min-height: var(--control-target);
+  }
+  .public-rate-status {
+    flex-direction: row;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .public-rate-status > svg {
+    margin-top: 4px;
+  }
+  .public-rate-status-copy {
+    display: grid;
+    gap: 0;
+  }
+  .public-rate-status .text-button {
+    align-self: center;
+    font-size: 11px;
+  }
+  /* The bottom navigation's height: what it covers of the page's bottom edge. Whatever sits
+     above the bar (the footer's padding, toasts, notices, sticky actions) is measured from it. */
+  :root {
+    --mobile-nav-space: calc(70px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-nav {
+    height: var(--mobile-nav-space);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-nav button {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: var(--control-target);
+  }
+  .mobile-nav button > span:not(.nav-count) {
+    font-size: 11px;
+  }
+  .mobile-nav .nav-count {
+    position: absolute;
+    top: 0;
+    left: calc(50% + 7px);
+    min-width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0 4px;
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    border-radius: 5px;
+  }
+  .app-shell footer {
+    padding-bottom: calc(var(--mobile-nav-space) + 24px);
+  }
+  .footer-resources {
+    justify-content: center;
+    gap: 0 18px;
+  }
+  .toast {
+    bottom: calc(var(--mobile-nav-space) + 16px);
+  }
+}
+
+.loading-status {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.proof-progress-track.is-indeterminate > span {
+  animation: proof-travel 1.8s ease-in-out infinite alternate;
+}
+.proof-progress-caption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.proof-swimmer {
+  flex: 0 0 32px;
+  object-fit: contain;
+}
+.x-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.x-link > span {
+  font-size: 20px;
+}
+@keyframes proof-travel {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(185%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .proof-progress-track.is-indeterminate > span,
+  .proof-swimmer {
+    animation: none;
+  }
+}
+
+.reference-yields {
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.reference-yields > p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.8;
+}
+.testnet-rate-details {
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.testnet-rate-details summary {
+  cursor: pointer;
+}
+.overview-settings-grid {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+.overview-settings-grid > .overview-settings {
+  margin-bottom: 0;
+}
+.overview-settings .appearance-control {
+  width: fit-content;
+  max-width: 100%;
+}
+.settings-panel .setting-row > div {
+  min-width: 0;
+}
+.settings-panel .setting-row > button,
+.settings-panel .appearance-control {
+  flex-shrink: 0;
+}
+.settings-panel .setting-row p {
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 760px) {
+  .overview-settings-grid {
+    gap: 18px;
+  }
+  .settings-panel .setting-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}
+.app-shell .main-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.app-shell .topbar {
+  flex-shrink: 0;
+}
+.app-shell main {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+}
+.app-shell main > * {
+  flex-shrink: 0;
+}
+.app-shell main > footer {
+  margin-top: auto;
+  padding-top: 40px;
+}
+
+/* Offline: a symbol in the top bar, and no broken-image icons. */
+.offline-pill {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, #f2b45a 45%, var(--border));
+  border-radius: 50%;
+  background: color-mix(in srgb, #f2b45a 14%, var(--surface));
+  color: #f2b45a;
+  cursor: help;
+}
+:root[data-theme="light"] .offline-pill {
+  color: #a5640c;
+}
+img[data-load-failed] {
+  visibility: hidden;
+}

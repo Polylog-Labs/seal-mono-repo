@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "preview": true,
+  "local": false,
+  "deploymentId": "preview-base",
+  "chainId": 8453,
+  "chainName": "Base",
+  "rpcUrl": "https://base-mainnet.public.blastapi.io",
+  "aavePool": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
+  "tokens": [
+    {
+      "symbol": "USDC",
+      "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 6,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": true
+    },
+    {
+      "symbol": "WETH",
+      "address": "0x4200000000000000000000000000000000000006",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    },
+    {
+      "symbol": "wstETH",
+      "address": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452",
+      "pool": "0x0000000000000000000000000000000000000000",
+      "vault": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "scope": "0",
+      "deploymentBlock": 0,
+      "mode": "aave",
+      "stablecoin": false
+    }
+  ],
+  "pool": "0x0000000000000000000000000000000000000000",
+  "feePolicy": "timelocked-v1",
+  "protocolFees": {
+    "stableSwapBps": 0,
+    "otherSwapBps": 0
+  },
+  "marketSwap": {
+    "factory": "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+    "quoter": "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
+    "pools": [
+      {
+        "tokenA": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "tokenB": "0x4200000000000000000000000000000000000006",
+        "fee": 500,
+        "pool": "0xd0b53D9277642d899DF5C87A3966A349A798F224"
+      },
+      {
+        "tokenA": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452",
+        "tokenB": "0x4200000000000000000000000000000000000006",
+        "fee": 100,
+        "pool": "0x20E068D76f9E90b90604500B84c7e19dCB923e7e"
+      }
+    ]
+  }
+}

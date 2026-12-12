@@ -1,0 +1,5 @@
+import ArkLib.Interactive.FiatShamir.KnowledgeSoundness
+
+-- Run in a separate ArkLib checkout at 9d8fd8f4b91c2d9846a397b53af9addfb07138bd.
+#check Interactive.Verifier.fiatShamir_knowledgeSoundness_of_rbrKnowledgeSoundness
+#print axioms Interactive.Verifier.fiatShamir_knowledgeSoundness_of_rbrKnowledgeSoundness

@@ -1,0 +1,7 @@
+# SEAL security contact (RFC 9116).
+# Release owner: confirm mailbox coverage and rehearse acknowledgement before mainnet.
+Contact: mailto:security@sealpool.app
+Policy: https://github.com/Polylog-Labs/seal-mono-repo/blob/main/SECURITY.md#reporting-a-vulnerability
+Expires: 2027-05-25T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://sealpool.app/.well-known/security.txt

@@ -1,0 +1,366 @@
+import { markBackupRestorePending } from "../../account-auto-backup";
+import { useState } from "react";
+import { Check, KeyRound } from "lucide-react";
+import {
+  listAccountRecords,
+  restorePrivateAccount,
+} from "../../private-account";
+import { nextAccountName } from "../../account-names";
+import {
+  normalizeRootPhrase,
+  readRecoveryFile,
+  vaultKeysFromPhrase,
+} from "../../account-root";
+import { deriveBackupKeys } from "../../account-backup-crypto";
+import { backupRelayers, fetchAllBackups } from "../../account-backup-relayer";
+import { recordBackup, recordPasswordCheck } from "../../account-backup-status";
+import {
+  DevicePasswordFields,
+  secretInput,
+  type NewPassword,
+} from "./PasswordFields";
+import {
+  accountError,
+  readChosenFile,
+  readRecoveryBytes,
+} from "./account-actions";
+import {
+  FilePicker,
+  FlowSteps,
+  RECOVERY_FILE_HINT,
+  RECOVERY_FILE_TOUCH_HINT,
+  RESTORE_FILE_TYPES,
+  touchDevice,
+  Working,
+} from "./AccountFlowParts";
+import type { DeviceKey } from "../../account-session";
+import { noteDevicePassword } from "../../weak-device-password";
+import type { Config, Session } from "../../types";
+import { en, plural, say, t } from "../../../../shared/i18n/core";
+
+const STEPS = [
+  en("Recovery words"),
+  en("Device password"),
+  en("Done"),
+] as const;
+/** Account files are JSON; the recovery file is a PDF, a page (.html) or its text. */
+const accountFile = (file: File) =>
+  /\.json$/i.test(file.name) || file.type === "application/json";
+
+interface Found {
+  phrase: string;
+  id: string;
+  backups: { text: string; storedAt: number }[];
+  backupNote?: string;
+  retry: boolean;
+}
+
+/**
+ * Restore on any device and any copy of SEAL, in this order: the recovery words (the file
+ * dropped in, or typed), then every encrypted backup copy the words open (found on the relayers
+ * by a slot the words derive), then the chain itself, walked from the words on the first sync.
+ * Only the words are needed; nothing about them is sent.
+ */
+export function RestoreAccountFlow({
+  config,
+  device,
+  current,
+  onBusy,
+  beforeMerge,
+  onRestored,
+  done,
+  initialFile,
+}: {
+  config: Config;
+  /** The device password's key, held while an account is unlocked: no password to choose. */
+  device: DeviceKey | null;
+  current: Session | null;
+  onBusy: (busy: boolean) => void;
+  beforeMerge: () => void;
+  onRestored: (
+    session: Session,
+    vaultKey: Uint8Array,
+    device: DeviceKey,
+  ) => Promise<void>;
+  done: () => void;
+  /** Picked before this panel opened (the unlock screen's file button). */
+  initialFile?: File;
+}) {
+  const [step, setStep] = useState(0);
+  const [file, setFile] = useState<File | undefined>(() =>
+    initialFile && !accountFile(initialFile) ? initialFile : undefined,
+  );
+  const [extra, setExtra] = useState<File | undefined>(() =>
+    initialFile && accountFile(initialFile) ? initialFile : undefined,
+  );
+  /** One picker takes either file: an account file is kept for the next step. */
+  const choose = (chosen: File | undefined) => {
+    if (chosen && accountFile(chosen)) setExtra(chosen);
+    else setFile(chosen);
+  };
+  const [typed, setTyped] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [found, setFound] = useState<Found>();
+  const [chosen, setChosen] = useState<NewPassword>({
+    password: "",
+    ready: false,
+  });
+  const [working, setWorking] = useState("");
+  const [error, setError] = useState("");
+  const [restored, setRestored] = useState<{
+    merged: boolean;
+    skipped: number;
+    reasons: string[];
+  }>();
+  async function act(label: string, action: () => Promise<void>) {
+    if (working) return;
+    setWorking(label);
+    setError("");
+    onBusy(true);
+    try {
+      await action();
+    } catch (failure) {
+      setError(accountError(failure));
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
+  return (
+    <div className="account-flow">
+      <FlowSteps steps={STEPS} current={step} />
+      {step === 0 && (
+        <form
+          className="account-step"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(
+              en("Reading your recovery words on this device…"),
+              async () => {
+                const phrase = typing
+                  ? normalizeRootPhrase(typed)
+                  : await readRecoveryFile(await readRecoveryBytes(file));
+                const { root, keys } = await vaultKeysFromPhrase(phrase);
+                const id = keys.accountId!;
+                setWorking(en("Looking for your encrypted backup…"));
+                let backups: Found["backups"] = [];
+                let backupNote: string | undefined;
+                let retry = false;
+                try {
+                  const relayers = await backupRelayers(config);
+                  const keys = await deriveBackupKeys(root.backupSecret);
+                  const result = await fetchAllBackups(keys, relayers);
+                  backups = result.copies;
+                  retry = result.unavailable.length > 0;
+                  if (!retry && !backups.length)
+                    backupNote = en(
+                      "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.",
+                    );
+                } catch {
+                  retry = true;
+                }
+                if (retry)
+                  backupNote = en(
+                    "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
+                  );
+                setFound({ phrase, id, backups, backupNote, retry });
+                setTyped("");
+                setStep(1);
+              },
+            );
+          }}
+        >
+          <span className="account-step-icon">
+            <KeyRound size={22} />
+          </span>
+          <p className="account-lede">
+            {touchDevice()
+              ? t(
+                  "Choose your recovery file, or type your 24 recovery words. They are read on this device only.",
+                )
+              : t(
+                  "Drop your recovery file here, or type your 24 recovery words. They are read on this device only.",
+                )}
+          </p>
+          {typing ? (
+            <label className="field">
+              <span>{t("Your 24 recovery words, in order")}</span>
+              <textarea
+                rows={4}
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                disabled={!!working}
+                autoComplete="off"
+                {...secretInput}
+              />
+            </label>
+          ) : (
+            <FilePicker
+              label={t("Your recovery file")}
+              hint={RECOVERY_FILE_HINT}
+              touchHint={RECOVERY_FILE_TOUCH_HINT}
+              accept={RESTORE_FILE_TYPES}
+              file={file}
+              onChange={choose}
+              disabled={!!working}
+            />
+          )}
+          {extra && (
+            <p className="field-note" role="status">
+              {t(
+                "Account file {name} will be merged in. It opens with your recovery words. Add your recovery PDF or type the words.",
+                { name: extra.name },
+              )}
+            </p>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!working}
+            onClick={() => {
+              setTyping(!typing);
+              setError("");
+            }}
+          >
+            {typing
+              ? t("Use my recovery file instead")
+              : t("Type the words instead")}
+          </button>
+          <button
+            className="button primary full-width"
+            disabled={(typing ? !typed.trim() : !file) || !!working}
+          >
+            {t("Continue")}
+          </button>
+        </form>
+      )}
+      {step === 1 && found && (
+        <form
+          className="account-step"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(en("Restoring your account…"), async () => {
+              const files = found.backups.map((b) => b.text);
+              const chosenFile = extra && (await readChosenFile(extra));
+              const result = await restorePrivateAccount(
+                config,
+                found.phrase,
+                device ?? chosen.password,
+                {
+                  current,
+                  beforeMerge,
+                  files,
+                  chosenFile,
+                  name: nextAccountName(await listAccountRecords()),
+                },
+              );
+              if (found.retry) await markBackupRestorePending(result.session);
+              found.phrase = "";
+              const newest = Math.max(
+                0,
+                ...found.backups.flatMap((b, i) =>
+                  result.skippedCopies.has(i) ? [] : [b.storedAt],
+                ),
+              );
+              if (newest) recordBackup(result.session, newest, "relayer");
+              recordPasswordCheck(result.session.address);
+              setRestored({
+                merged: result.merged,
+                skipped: result.skipped,
+                reasons: [...new Set(result.skippedCopies.values())],
+              });
+              await onRestored(result.session, result.vaultKey, result.device);
+              // A weak new password is allowed; SEAL keeps offering to change it.
+              if (!device)
+                noteDevicePassword(chosen.password, result.device.kdf);
+              setStep(2);
+            });
+          }}
+        >
+          <p className="account-lede">
+            {found.backups.length
+              ? plural(
+                  found.backups.length,
+                  "Account {id}… · # backup copy found",
+                  "Account {id}… · # backup copies found",
+                  { id: found.id.slice(0, 10) },
+                )
+              : t("Account {id}…", { id: found.id.slice(0, 10) })}
+          </p>
+          {found.backupNote && (
+            <p className="field-note">{say(found.backupNote)}</p>
+          )}
+          {device ? (
+            <p>
+              {t(
+                "Your device password unlocks it, as it does your other accounts.",
+              )}
+            </p>
+          ) : (
+            <>
+              <p>
+                {t(
+                  "Choose a device password. It locks your accounts in this browser only.",
+                )}
+              </p>
+              <DevicePasswordFields onChange={setChosen} disabled={!!working} />
+            </>
+          )}
+          <details open={Boolean(extra)}>
+            <summary>{t("Add an account file too")}</summary>
+            <FilePicker
+              label={t("Account file (optional)")}
+              file={extra}
+              onChange={setExtra}
+              disabled={!!working}
+            />
+          </details>
+          <button
+            className="button primary full-width"
+            disabled={(!device && !chosen.ready) || !!working}
+          >
+            {t("Restore account")}
+          </button>
+        </form>
+      )}
+      {step === 2 && restored && (
+        <div className="account-step">
+          <p className="account-success" role="status">
+            <Check size={16} />{" "}
+            {restored.merged
+              ? t("Restored and merged with what this device had.")
+              : t("Account restored.")}
+          </p>
+          {restored.skipped > 0 && (
+            <p className="field-note">
+              {plural(
+                restored.skipped,
+                "Skipped one unreadable backup copy.",
+                "Skipped # unreadable backup copies.",
+              )}{" "}
+              {restored.reasons.map((reason) => say(reason)).join(" ")}
+            </p>
+          )}
+          <p>
+            {t(
+              "SEAL now reads the chain from your recovery words to bring back everything the blockchain records for you. This can take a minute.",
+            )}
+          </p>
+          <button
+            type="button"
+            className="button primary full-width"
+            onClick={done}
+          >
+            {t("Done")}
+          </button>
+        </div>
+      )}
+      {working && <Working label={working} />}
+      {error && (
+        <p className="form-error" role="alert">
+          {say(error)}
+        </p>
+      )}
+    </div>
+  );
+}

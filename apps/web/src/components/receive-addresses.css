@@ -1,0 +1,471 @@
+/* Receive dock: the address to share, addresses per payer, and send choices. */
+.receive-addresses {
+  display: grid;
+  gap: 18px;
+}
+.receive-share {
+  display: grid;
+  gap: 12px;
+}
+.receive-share-head {
+  display: grid;
+  gap: 2px;
+}
+.receive-share-head strong {
+  font-size: 15px;
+}
+.receive-share-head span,
+.receive-owners-head p,
+.receive-new small,
+.receive-auto-move small,
+.send-choice-advice {
+  margin: 0 0 8px;
+}
+.send-choice small,
+.send-public small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.receive-owners {
+  display: grid;
+  gap: 10px;
+}
+.receive-share {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.receive-owners-head h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.receive-owners-head p {
+  margin: 0;
+}
+.receive-owners ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.receive-owners li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+}
+.receive-owners li.is-shown {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.receive-owner-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 700;
+}
+.receive-owner-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.receive-owner-main strong,
+.receive-owner-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.receive-owner-main small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.receive-owner-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.receive-new {
+  display: grid;
+  gap: 6px;
+}
+.receive-new label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.receive-new-row {
+  display: flex;
+  gap: 8px;
+}
+.receive-new-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+.receive-new-row input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.receive-auto-move,
+.send-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.receive-auto-move input,
+.send-choice input {
+  flex: none;
+  margin-top: 3px;
+  accent-color: var(--blue);
+}
+.receive-auto-move span,
+.send-choice span {
+  display: grid;
+  gap: 2px;
+}
+.receive-auto-move strong {
+  font-size: 14px;
+}
+.receive-moving {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* ---------- send: how the money arrives ---------- */
+.send-mode {
+  margin-bottom: 4px;
+}
+.send-choice {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.send-choice legend {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.send-choice label {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+}
+.send-choice label:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.send-choice label:has(input:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.send-choice strong {
+  font-size: 14px;
+}
+.send-recipient-match {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.send-recipient-match strong {
+  color: var(--text);
+}
+.send-public {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.send-link-options {
+  display: grid;
+  gap: 8px;
+}
+.send-link-options select {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+/* ---------- overview: money at other addresses ---------- */
+.owner-balances {
+  display: grid;
+  gap: 10px;
+}
+.owner-balances ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.owner-balances li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.owner-balances li > span {
+  display: grid;
+  flex: 1;
+  min-width: 160px;
+}
+.owner-balances small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- claim a payment link ---------- */
+.claim-link {
+  display: grid;
+  gap: 14px;
+}
+.claim-link-amount {
+  display: grid;
+  gap: 2px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  text-align: center;
+}
+.claim-link-amount strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.claim-link-amount small,
+.claim-link p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.claim-link p {
+  margin: 0;
+}
+
+@media (max-width: 520px) {
+  .receive-owners li {
+    flex-wrap: wrap;
+  }
+  .receive-owner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .receive-new-row {
+    flex-direction: column;
+  }
+}
+
+/* ---------- a SEAL address, shown as a person ---------- */
+.seal-address-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.seal-address-chip-text {
+  display: grid;
+  min-width: 0;
+  text-align: left;
+}
+.seal-address-chip-text strong,
+.seal-address-chip-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seal-address-chip-text strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.seal-address-chip-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.seal-address-chip .copy-control {
+  margin-left: auto;
+}
+.transfer-recipient-chosen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--blue);
+  border-radius: 12px;
+  background: var(--blue-soft);
+}
+.transfer-recipient-chosen .seal-address-chip {
+  flex: 1;
+}
+.transfer-recipient-entry {
+  display: flex;
+  gap: 8px;
+}
+.transfer-recipient-entry .transfer-address {
+  flex: 1;
+  min-width: 0;
+}
+.transfer-recipient-entry .icon-only {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.transfer-contacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.transfer-contacts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.transfer-contacts button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.transfer-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+}
+.transfer-mode button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.transfer-mode button[aria-pressed="true"] {
+  background: var(--blue-soft);
+  color: var(--text);
+}
+.transfer-mode button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.transfer-receive-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--input);
+}
+
+/* ---------- removing an address from the list ---------- */
+.receive-owners li.is-confirming {
+  flex-wrap: wrap;
+}
+.receive-owner-confirm {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.receive-owner-confirm p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.receive-owner-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.receive-returned {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.receive-returned span {
+  flex: 1;
+  min-width: 0;
+}
+.receive-returned .icon-button {
+  flex: none;
+  color: var(--muted);
+}
+.receive-removed summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.receive-removed summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.receive-removed > p {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.receive-removed > .form-error {
+  margin-bottom: 0;
+}
+.receive-removed li {
+  background: transparent;
+}

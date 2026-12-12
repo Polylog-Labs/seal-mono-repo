@@ -1,0 +1,26 @@
+/* Automatic backup: quiet notes in the dock and settings. Theme tokens only. */
+.account-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.account-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--blue);
+}
+.account-flow .account-note span {
+  min-width: 0;
+}
+.notification-item .notification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

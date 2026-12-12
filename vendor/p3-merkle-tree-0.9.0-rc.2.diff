@@ -1,0 +1,422 @@
+diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/builder.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/builder.rs
+--- upstream/p3-merkle-tree-0.9.0-rc.2/src/builder.rs	2006-07-24 05:21:28
++++ vendor/p3-merkle-tree-0.9.0-rc.2/src/builder.rs	2026-12-11 10:40:50
+@@ -188,6 +188,13 @@
+     pub(crate) computed: usize,
+ }
+ 
++/// seal (vendor/PATCHES.md §5): one block's piece of a layer, in the layer or, for a layer
++/// [`TreeBuilder::build_skipping`] does not keep, a buffer of this length the block allocates.
++enum Piece<'a, D> {
++    Borrowed(&'a mut [D]),
++    Owned(usize),
++}
++
+ /// Builds every digest layer of one tree.
+ ///
+ /// It holds the plan and the two hash functions, and is shared read-only by every task.
+@@ -288,21 +295,47 @@
+         self.layers[1..].iter().map(|layer| layer.arity).collect()
+     }
+ 
++    /// The layers in the plan.
++    pub(crate) fn num_layers(&self) -> usize {
++        self.layers.len()
++    }
++
+     /// Hash every layer and return them, the leaf digests first and the root last.
+-    pub(crate) fn build(&self) -> Vec<Vec<[PW::Value; DIGEST_ELEMS]>> {
++    ///
++    /// seal (vendor/PATCHES.md §5): with `skip`, a layer below `skip` is returned empty when
++    /// only its own pass reads it. Each block of the pass then hashes its piece of that layer
++    /// into a buffer of its own and frees it, so the layer is never whole in memory. With
++    /// `skip = 0` this is upstream's `build`.
++    pub(crate) fn build_skipping(&self, skip: usize) -> Vec<Vec<[PW::Value; DIGEST_ELEMS]>> {
++        // Each pass covers a contiguous band of layers, lowest first.
++        let mut bands = Vec::new();
++        let mut lo = 0;
++        while lo < self.layers.len() {
++            let (blocks, hi) = self.pass_shape(lo);
++            bands.push((lo, hi, blocks));
++            lo = hi + 1;
++        }
++        // A band's top layer is read by the next pass, so only the layers under it can go.
++        let transient = (0..self.layers.len())
++            .map(|l| l < skip && bands.iter().any(|&(lo, hi, _)| lo <= l && l < hi))
++            .collect_vec();
++
+         // Every layer is allocated up front, so each pass writes into disjoint pieces of them.
+         let mut digests: Vec<_> = self
+             .layers
+             .iter()
+-            .map(|layer| default_digest_layer(padded_len(layer.computed, N)))
++            .zip(&transient)
++            .map(|(layer, &gone)| {
++                if gone {
++                    Vec::new()
++                } else {
++                    default_digest_layer(padded_len(layer.computed, N))
++                }
++            })
+             .collect();
+ 
+-        // Each pass covers a contiguous band of layers, lowest first.
+-        let mut lo = 0;
+-        while lo < self.layers.len() {
+-            let (blocks, hi) = self.pass_shape(lo);
+-            self.run_pass(&mut digests, lo..=hi, blocks);
+-            lo = hi + 1;
++        for (lo, hi, blocks) in bands {
++            self.run_pass(&mut digests, lo..=hi, blocks, &transient);
+         }
+ 
+         digests
+@@ -416,6 +449,7 @@
+         digests: &mut [Vec<[PW::Value; DIGEST_ELEMS]>],
+         band: RangeInclusive<usize>,
+         blocks: usize,
++        transient: &[bool],
+     ) {
+         let (lo, hi) = (*band.start(), *band.end());
+         let group = Self::group();
+@@ -436,10 +470,21 @@
+         let count = self.layers[hi].computed.div_ceil(sizes[hi - lo]);
+ 
+         // Cut every layer into one piece per block, block-major.
+-        let mut pieces: Vec<Vec<&mut [[PW::Value; DIGEST_ELEMS]]>> = (0..count)
++        //
++        // seal: a transient layer's piece is only a length; its block allocates it.
++        let mut pieces: Vec<Vec<Piece<'_, [PW::Value; DIGEST_ELEMS]>>> = (0..count)
+             .map(|_| Vec::with_capacity(band_layers.len()))
+             .collect();
+-        for (layer, &size) in band_layers.iter_mut().zip(&sizes) {
++        for (offset, (layer, &size)) in band_layers.iter_mut().zip(&sizes).enumerate() {
++            if transient[lo + offset] {
++                let mut rest = padded_len(self.layers[lo + offset].computed, N);
++                for (j, block) in pieces.iter_mut().enumerate() {
++                    let take = if j + 1 == count { rest } else { size.min(rest) };
++                    block.push(Piece::Owned(take));
++                    rest -= take;
++                }
++                continue;
++            }
+             let mut rest = layer.as_mut_slice();
+             for (j, block) in pieces.iter_mut().enumerate() {
+                 // The last block also takes the padding tail of every layer below the top.
+@@ -449,7 +494,7 @@
+                     size.min(rest.len())
+                 };
+                 let (piece, tail) = mem::take(&mut rest).split_at_mut(take);
+-                block.push(piece);
++                block.push(Piece::Borrowed(piece));
+                 rest = tail;
+             }
+         }
+@@ -457,7 +502,22 @@
+         // One set of staging buffers per worker, reused by every block it runs.
+         let fill =
+             |scratch: &mut Scratch<P::Value, PW::Value>,
+-             (j, mut block): (usize, Vec<&mut [[PW::Value; DIGEST_ELEMS]]>)| {
++             (j, block): (usize, Vec<Piece<'_, [PW::Value; DIGEST_ELEMS]>>)| {
++                let mut owned: Vec<Vec<[PW::Value; DIGEST_ELEMS]>> = block
++                    .iter()
++                    .map(|piece| match piece {
++                        Piece::Owned(len) => default_digest_layer(*len),
++                        Piece::Borrowed(_) => Vec::new(),
++                    })
++                    .collect();
++                let mut block: Vec<&mut [[PW::Value; DIGEST_ELEMS]]> = block
++                    .into_iter()
++                    .zip(owned.iter_mut())
++                    .map(|(piece, buffer)| match piece {
++                        Piece::Borrowed(slice) => slice,
++                        Piece::Owned(_) => buffer.as_mut_slice(),
++                    })
++                    .collect();
+                 for (offset, l) in (lo..=hi).enumerate() {
+                     let layer = &self.layers[l];
+                     let first = j * sizes[offset];
+diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs
+--- upstream/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs	2006-07-24 05:21:28
++++ vendor/p3-merkle-tree-0.9.0-rc.2/src/merkle_tree.rs	2026-12-11 10:48:39
+@@ -61,6 +61,11 @@
+     /// when a matrix injection falls between N-ary levels.
+     pub(crate) arity_schedule: Vec<usize>,
+ 
++    /// seal (vendor/PATCHES.md §5): the bottom layers that are not kept. Their digests are
++    /// recomputed from the leaves when an opening needs one ([`Self::digest_at`]).
++    #[serde(default)]
++    pub(crate) pruned: usize,
++
+     /// Zero-sized marker that binds the generic `F` but occupies no space.
+     _phantom: PhantomData<F>,
+ }
+@@ -100,6 +105,29 @@
+             + PseudoCompressionFunction<[PW; DIGEST_ELEMS], N>
+             + Sync,
+     {
++        Self::new_pruned::<P, PW, H, C>(h, c, leaves, 0, 0)
++    }
++
++    /// seal (vendor/PATCHES.md §5): [`Self::new`] for a tree that `MerkleTreeMmcs` prunes by
++    /// `layers` below a cap of `cap_height`. The layers it drops are never held whole while
++    /// the tree is built; the tree is otherwise that of `new`.
++    pub(crate) fn new_pruned<P, PW, H, C>(
++        h: &H,
++        c: &C,
++        leaves: Vec<M>,
++        layers: usize,
++        cap_height: usize,
++    ) -> Self
++    where
++        P: PackedValue<Value = F>,
++        PW: PackedValue<Value = W>,
++        H: CryptographicHasher<F, [W; DIGEST_ELEMS]>
++            + CryptographicHasher<P, [PW; DIGEST_ELEMS]>
++            + Sync,
++        C: PseudoCompressionFunction<[W; DIGEST_ELEMS], N>
++            + PseudoCompressionFunction<[PW; DIGEST_ELEMS], N>
++            + Sync,
++    {
+         assert!(!leaves.is_empty(), "No matrices given?");
+         const {
+             assert!(N >= 2, "Arity N must be at least 2");
+@@ -119,15 +147,26 @@
+         }
+ 
+         // The plan borrows the matrices, so it lives only until the layers are built.
+-        let (digest_layers, arity_schedule) = {
++        let (digest_layers, arity_schedule, skip) = {
+             let builder = TreeBuilder::<P, PW, H, C, M, N, DIGEST_ELEMS>::new(h, c, &leaves);
+-            (builder.build(), builder.arity_schedule())
++            let num_layers = builder.num_layers();
++            let cap = cap_height.min(num_layers.saturating_sub(1));
++            let skip = prune_depth(
++                layers,
++                num_layers.saturating_sub(1 + cap),
++                num_layers,
++                &leaves,
++                &builder.arity_schedule(),
++            );
++            (builder.build_skipping(skip), builder.arity_schedule(), skip)
+         };
+ 
++        // The layers below `skip` are not all kept; `digest_at` recomputes them until `prune`.
+         Self {
+             leaves,
+             digest_layers,
+             arity_schedule,
++            pruned: skip,
+             _phantom: PhantomData,
+         }
+     }
+@@ -179,6 +218,89 @@
+     pub const fn num_layers(&self) -> usize {
+         self.digest_layers.len()
+     }
++
++    /// seal (vendor/PATCHES.md §5): how many bottom digest layers this tree does not keep.
++    #[must_use]
++    pub const fn pruned_layers(&self) -> usize {
++        self.pruned
++    }
++
++    /// seal (vendor/PATCHES.md §5): drop the bottom `layers` digest layers, at most up to the
++    /// last layer an opening reads (`keep_from`). Only binary trees of power-of-two heights are
++    /// pruned, where a node's subtree is exactly a run of leaves; any other tree is kept whole.
++    pub(crate) fn prune(&mut self, layers: usize, keep_from: usize)
++    where
++        W: Default,
++    {
++        let p = prune_depth(
++            layers,
++            keep_from,
++            self.digest_layers.len(),
++            &self.leaves,
++            &self.arity_schedule,
++        );
++        // A tree from `new_pruned` lacks some layers below its depth, so pruning must agree.
++        debug_assert!(
++            self.pruned == 0 || self.pruned == p,
++            "built without layers below {}, pruned to {p}",
++            self.pruned
++        );
++        if p == 0 {
++            return;
++        }
++        for layer in &mut self.digest_layers[..p] {
++            *layer = Vec::new();
++        }
++        self.pruned = p;
++    }
++
++    /// Digest `i` of layer `layer`: stored, or recomputed from the leaves as the builder
++    /// defines it (tallest matrices hashed into layer 0; each matrix of height `2^l` hashed and
++    /// compressed into layer `l` after the fold, in commitment order).
++    pub(crate) fn digest_at<H, C>(&self, h: &H, c: &C, layer: usize, i: usize) -> [W; DIGEST_ELEMS]
++    where
++        W: Default + Copy,
++        H: CryptographicHasher<F, [W; DIGEST_ELEMS]>,
++        C: PseudoCompressionFunction<[W; DIGEST_ELEMS], N>,
++    {
++        if layer >= self.pruned {
++            return self.digest_layers[layer][i];
++        }
++        let max_height = self.leaves.iter().map(Matrix::height).max().unwrap_or(0);
++        let height = max_height >> layer;
++        let rows = |r: usize| {
++            let mut found = false;
++            let values: Vec<F> = self
++                .leaves
++                .iter()
++                .filter(|m| m.height() == height)
++                .flat_map(|m| {
++                    found = true;
++                    m.row_slice(r).expect("row in range").to_vec()
++                })
++                .collect();
++            found.then(|| h.hash_iter(values))
++        };
++        if layer == 0 {
++            return rows(i).expect("the tallest matrices make layer 0");
++        }
++        let zero = [W::default(); DIGEST_ELEMS];
++        let left = self.digest_at(h, c, layer - 1, 2 * i);
++        let right = self.digest_at(h, c, layer - 1, 2 * i + 1);
++        let folded = c.compress(core::array::from_fn(|n| match n {
++            0 => left,
++            1 => right,
++            _ => zero,
++        }));
++        match rows(i) {
++            None => folded,
++            Some(row) => c.compress(core::array::from_fn(|n| match n {
++                0 => folded,
++                1 => row,
++                _ => zero,
++            })),
++        }
++    }
+ }
+ 
+ /// Select the compression arity for the current layer.
+@@ -213,6 +335,27 @@
+ ///   single full N-to-1 compression to produce the root. This is safe
+ ///   because the extra slots are filled with the default digest — the same
+ ///   value that `compress` would use as padding internally.
++/// seal (vendor/PATCHES.md §5): how many bottom layers [`MerkleTree::prune`] drops: `layers`,
++/// at most up to `keep_from` and below the root, and none unless the tree is binary there and
++/// every matrix height is a power of two.
++pub(crate) fn prune_depth<F: Send + Sync + Clone, M: Matrix<F>>(
++    layers: usize,
++    keep_from: usize,
++    num_layers: usize,
++    leaves: &[M],
++    arity_schedule: &[usize],
++) -> usize {
++    let p = layers.min(keep_from).min(num_layers.saturating_sub(1));
++    if p == 0
++        || !leaves.iter().all(|m| m.height().is_power_of_two())
++        || arity_schedule.iter().take(p).any(|&a| a != 2)
++    {
++        0
++    } else {
++        p
++    }
++}
++
+ pub(crate) const fn padded_len(raw_len: usize, n: usize) -> usize {
+     if raw_len <= 1 {
+         raw_len
+diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/mmcs/batch.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/mmcs/batch.rs
+--- upstream/p3-merkle-tree-0.9.0-rc.2/src/mmcs/batch.rs	2006-07-24 05:21:28
++++ vendor/p3-merkle-tree-0.9.0-rc.2/src/mmcs/batch.rs	2026-12-11 10:40:50
+@@ -53,13 +53,25 @@
+             Err(err) => panic!("{err}"),
+         }
+ 
+-        let tree = MerkleTree::new::<P, PW, H, C>(&self.hash, &self.compress, inputs);
++        // seal (vendor/PATCHES.md §5): the layers `prune` drops are not kept while building.
++        let mut tree = MerkleTree::new_pruned::<P, PW, H, C>(
++            &self.hash,
++            &self.compress,
++            inputs,
++            self.prune_layers,
++            self.cap_height,
++        );
+ 
+         // Make cap_height fit this tree (small trees during FRI folding may have fewer layers)
+         let num_layers = tree.num_layers();
+         let effective_cap_height = self.cap_height.min(num_layers.saturating_sub(1));
+ 
+         let cap = tree.cap(effective_cap_height);
++        // seal (vendor/PATCHES.md §5): the cap and every layer above it stay.
++        tree.prune(
++            self.prune_layers,
++            num_layers.saturating_sub(1 + effective_cap_height),
++        );
+         (cap, tree)
+     }
+ 
+@@ -111,7 +123,12 @@
+             let pos_in_group = idx % step;
+             for k in 0..step {
+                 if k != pos_in_group {
+-                    proof.push(prover_data.digest_layers[layer_idx][group_start + k]);
++                    proof.push(prover_data.digest_at(
++                        &self.hash,
++                        &self.compress,
++                        layer_idx,
++                        group_start + k,
++                    ));
+                 }
+             }
+             idx /= step;
+diff -ruN -x LICENSE* upstream/p3-merkle-tree-0.9.0-rc.2/src/mmcs/mod.rs vendor/p3-merkle-tree-0.9.0-rc.2/src/mmcs/mod.rs
+--- upstream/p3-merkle-tree-0.9.0-rc.2/src/mmcs/mod.rs	2006-07-24 05:21:28
++++ vendor/p3-merkle-tree-0.9.0-rc.2/src/mmcs/mod.rs	2026-12-11 10:40:50
+@@ -94,6 +94,9 @@
+     /// while a cap_height of h uses 2^h hashes from h levels below the root.
+     cap_height: usize,
+ 
++    /// seal (vendor/PATCHES.md §5): bottom digest layers each tree drops after it is built.
++    prune_layers: usize,
++
+     /// Phantom type to associate `P` and `PW` without storing values.
+     _phantom: PhantomData<(P, PW)>,
+ }
+@@ -150,10 +153,20 @@
+             hash,
+             compress,
+             cap_height,
++            prune_layers: 0,
+             _phantom: PhantomData,
+         }
+     }
+ 
++    /// seal (vendor/PATCHES.md §5): keep each tree's digests only from layer `layers` up, and
++    /// recompute a lower digest from the leaves when an opening needs it. Commitments and
++    /// openings are unchanged; a tree's memory falls by about `1 - 2^-layers`.
++    #[must_use]
++    pub const fn with_pruned_layers(mut self, layers: usize) -> Self {
++        self.prune_layers = layers;
++        self
++    }
++
+     pub const fn cap_height(&self) -> usize {
+         self.cap_height
+     }
+@@ -487,7 +500,12 @@
+                     // Emit every child in the group except the queried one.
+                     for k in 0..step {
+                         if k != pos_in_group {
+-                            siblings.push(prover_data.digest_layers[layer_idx][group_start + k]);
++                            siblings.push(prover_data.digest_at(
++                                &self.hash,
++                                &self.compress,
++                                layer_idx,
++                                group_start + k,
++                            ));
+                         }
+                     }
+                     // Move to the parent index for the next level.

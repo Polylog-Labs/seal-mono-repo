@@ -1,0 +1,546 @@
+.account-activity-panel {
+  min-width: 0;
+  margin-top: 0;
+}
+.account-activity-panel > .panel-heading {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.account-activity-panel > .panel-heading .activity-scope {
+  margin: 0;
+}
+/* Totals, which are also the filter: one tile per kind with its count. */
+.activity-totals {
+  margin-bottom: 8px;
+}
+.activity-totals-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.activity-totals-tiles button {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.activity-totals-tiles button:hover {
+  border-color: var(--border-strong, var(--muted));
+}
+.activity-totals-tiles button strong {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.activity-totals-tiles button span {
+  font-size: 12.5px;
+}
+.activity-totals-tiles button[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.activity-totals-tiles button[aria-pressed="true"] strong {
+  color: var(--blue);
+}
+.activity-totals-caption {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.account-activity-panel > .panel-heading .icon-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.account-activity-filters {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.account-activity-filters button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-size: 13px;
+  min-height: 44px;
+}
+.account-activity-filters button:focus-visible {
+  outline-offset: -3px;
+}
+.account-activity-filters button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.account-activity-list .activity-row {
+  display: grid;
+  /* The status column fits its text: "Not published · no proof" never runs
+     over the amount beside it. */
+  grid-template-columns: 33px minmax(0, 1fr) 72px 128px minmax(88px, auto);
+  gap: 16px;
+  min-height: 64px;
+  padding: 12px 0;
+}
+.account-activity-list.without-status .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 128px;
+}
+/* The whole row toggles its details. The other rows keep the chevron column empty. */
+.account-activity-list.with-open .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 128px minmax(88px, auto) 16px;
+}
+.account-activity-list.with-open.without-status .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 128px 16px;
+}
+.account-activity-list .activity-row.is-openable {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.account-activity-list .activity-row.is-openable::before {
+  content: "";
+  position: absolute;
+  inset: 3px -12px;
+  z-index: -1;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.account-activity-list .activity-row.is-openable:hover {
+  filter: none;
+}
+.account-activity-list .activity-row.is-openable:hover::before,
+.account-activity-list .activity-row.is-openable[aria-expanded="true"]::before {
+  opacity: 1;
+}
+/* The row whose detail is open: as the app marks a chosen tile. */
+.account-activity-list .activity-row.is-openable[aria-expanded="true"]::before {
+  background: var(--blue-soft);
+}
+.account-activity-list .activity-row.is-openable:focus-visible {
+  outline-offset: 0;
+  border-radius: 12px;
+}
+.account-activity-list .activity-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--muted);
+  transition: color 120ms ease;
+}
+.account-activity-list .activity-row.is-openable:hover .activity-chevron,
+.account-activity-list
+  .activity-row.is-openable[aria-expanded="true"]
+  .activity-chevron {
+  color: var(--text);
+}
+.account-activity-list .activity-chevron svg {
+  transition: transform 120ms ease;
+}
+.account-activity-list
+  .activity-row[aria-expanded="true"]
+  .activity-chevron
+  svg {
+  transform: rotate(90deg);
+}
+.account-activity-list .activity-row-group {
+  border-bottom: 1px solid var(--border);
+}
+.account-activity-list .activity-row-group:last-child {
+  border-bottom: 0;
+}
+/* An open row and its details are one panel: one background, the details straight under the
+   row's text column (past its 33 px icon and 16 px gap), with no box of their own. */
+.account-activity-list .activity-row-group.is-open {
+  position: relative;
+  isolation: isolate;
+}
+.account-activity-list .activity-row-group.is-open::before {
+  content: "";
+  position: absolute;
+  inset: 3px -12px;
+  z-index: -1;
+  border-radius: 12px;
+  background: var(--blue-soft);
+}
+.account-activity-list
+  .activity-row-group.is-open
+  .activity-row.is-openable[aria-expanded="true"]::before {
+  opacity: 0;
+}
+.activity-row-details {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 680px;
+  margin: 0 0 0 49px;
+  padding: 2px 0 20px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-activity-list .activity-chevron svg {
+    transition: none;
+  }
+}
+/* Pool rows link their transaction on the explorer: a quiet icon beside the row, outside the
+   row's own button, so each keeps its own focus and click. */
+.account-activity-list.with-links .activity-row-linked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.account-activity-list.with-links .activity-row-linked:last-child {
+  border-bottom: 0;
+}
+.account-activity-list.with-links .activity-row-linked > .activity-row {
+  border-bottom: 0;
+}
+.activity-explorer-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+a.activity-explorer-link:hover,
+a.activity-explorer-link:focus-visible {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.account-activity-list .activity-icon.private {
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+.account-activity-list .activity-amount.is-concealed strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+.account-activity-list .activity-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-activity-list .activity-date {
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.account-activity-list .activity-amount {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.account-activity-status {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--green);
+  white-space: nowrap;
+}
+.account-activity-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.account-pool-table > div {
+  display: grid;
+  grid-template-columns: 42px 1fr 1fr auto;
+  gap: 18px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 24px 0;
+  font-size: 14px;
+}
+.account-pool-table > div > div {
+  display: grid;
+  gap: 7px;
+}
+.account-pool-table span:not(.token-badge) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-pool-table a {
+  color: var(--blue);
+  font-size: 13px;
+}
+.account-pool-table > div > strong {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .account-activity-panel {
+    margin-top: 0;
+    padding: 16px 16px 6px;
+  }
+  /* A phone has no room to spare beside it: the row's full width. */
+  .activity-row-details {
+    max-width: none;
+    margin-left: 0;
+    padding: 2px 0 16px;
+  }
+  .account-activity-filters button {
+    font-size: 12px;
+    padding: 9px 12px;
+  }
+  .activity-totals-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .activity-totals-tiles button {
+    min-height: 56px;
+    padding: 8px 12px;
+  }
+  .activity-totals-tiles button strong {
+    font-size: 18px;
+  }
+  .account-activity-list .activity-row,
+  .account-activity-list.without-status .activity-row {
+    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto);
+    grid-template-areas:
+      "icon description amount"
+      ". date status";
+    gap: 8px 10px;
+  }
+  .account-activity-list.with-open .activity-row,
+  .account-activity-list.with-open.without-status .activity-row {
+    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto) 14px;
+    grid-template-areas:
+      "icon description amount chevron"
+      ". date status chevron";
+  }
+  .account-activity-list .activity-chevron {
+    grid-area: chevron;
+  }
+  .account-activity-list.with-links .activity-row-linked {
+    grid-template-columns: minmax(0, 1fr) 40px;
+    gap: 4px;
+  }
+  .activity-explorer-link {
+    width: 40px;
+    height: 40px;
+  }
+  .account-activity-list .activity-icon {
+    grid-area: icon;
+  }
+  .account-activity-list .activity-description {
+    grid-area: description;
+  }
+  .account-activity-list .activity-amount {
+    grid-area: amount;
+  }
+  .account-activity-list .activity-date {
+    grid-area: date;
+    display: block;
+    text-align: left;
+  }
+  /* Pool rows already say "4 min ago": the date line adds nothing on a phone. */
+  .account-activity-list.without-status .activity-date {
+    display: none;
+  }
+  .account-activity-status {
+    grid-area: status;
+    font-size: 10px;
+  }
+  .account-pool-table > div {
+    grid-template-columns: 38px 1fr auto;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .account-pool-table a {
+    grid-column: 2/4;
+    margin-top: -2px;
+  }
+  .account-pool-table .token-badge {
+    grid-row: 1/3;
+  }
+  .account-pool-table > div > strong {
+    align-self: start;
+    margin-top: 3px;
+  }
+}
+
+.account-activity-status.is-pending {
+  color: var(--muted);
+}
+
+/* A swap's row: both tokens' logos overlapping (what it sold behind what it bought), a small
+   swap mark where a transfer has its arrow, and both amounts. */
+.token-pair {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.token-pair .token-badge {
+  position: absolute;
+  width: 68%;
+  height: 68%;
+  font-size: 12px;
+}
+.token-pair .token-badge:first-child {
+  top: 0;
+  left: 0;
+}
+.token-pair .token-badge:last-child {
+  right: 0;
+  bottom: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.token-pair .token-pair-unknown {
+  border: 1px dashed var(--border);
+  background: var(--surface-soft);
+}
+.account-activity-list .activity-icon.is-swap {
+  position: relative;
+  background: none;
+  border-radius: 0;
+}
+.account-activity-list .activity-icon.is-token {
+  position: relative;
+  background: none;
+  border-radius: 0;
+}
+.account-activity-list .activity-icon.is-token .token-badge {
+  width: 100%;
+  height: 100%;
+}
+.activity-kind-mark.positive {
+  color: var(--green);
+  background: #eaf8f3;
+}
+[data-theme="blue"] .activity-kind-mark.positive {
+  background: #15382f;
+}
+.activity-swap-mark {
+  position: absolute;
+  left: -3px;
+  bottom: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+/* Two amounts need a wider column, the same width in every row so all stay aligned. */
+.account-activity-list.with-swaps .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 236px minmax(88px, auto);
+}
+.account-activity-list.with-swaps.without-status .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 236px;
+}
+.account-activity-list.with-swaps.with-open .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 236px minmax(88px, auto) 16px;
+}
+.account-activity-list.with-swaps.with-open.without-status .activity-row {
+  grid-template-columns: 33px minmax(0, 1fr) 72px 236px 16px;
+}
+.activity-swap-amounts strong {
+  display: block;
+}
+/* Not the amount column's second line (`.activity-amount span`): parts of one line. */
+.account-activity-list .activity-swap-amounts strong span {
+  display: inline;
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+}
+/* Each side keeps to one line; a long pair breaks after the arrow. */
+.account-activity-list .activity-swap-amounts .activity-swap-sold,
+.account-activity-list .activity-swap-amounts .activity-swap-bought {
+  white-space: nowrap;
+}
+.account-activity-list .activity-swap-amounts .activity-swap-arrow {
+  margin: 0 2px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.account-activity-list
+  .activity-swap-amounts
+  .activity-swap-bought.is-received {
+  color: var(--green);
+}
+.account-activity-list .activity-swap-amounts .is-unknown,
+.account-activity-list .activity-swap-amounts .activity-swap-min {
+  color: var(--muted);
+  font-weight: 450;
+}
+.account-activity-list .activity-swap-amounts .activity-swap-min {
+  font-size: 0.85em;
+}
+@media (max-width: 1100px) and (min-width: 761px) {
+  .account-activity-list.with-swaps .activity-row {
+    grid-template-columns: 33px minmax(0, 1fr) 64px 200px minmax(88px, auto);
+  }
+  .account-activity-list.with-swaps.with-open .activity-row {
+    grid-template-columns: 33px minmax(0, 1fr) 64px 200px minmax(88px, auto) 16px;
+  }
+}
+/* A phone: "−3,000 DAI" over "+2,998.71 USDC", in the row's amount column. */
+@media (max-width: 760px) {
+  .account-activity-list.with-swaps .activity-row,
+  .account-activity-list.with-swaps.without-status .activity-row {
+    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto);
+  }
+  .account-activity-list.with-swaps.with-open .activity-row,
+  .account-activity-list.with-swaps.with-open.without-status .activity-row {
+    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto) 14px;
+  }
+  .activity-swap-amounts strong {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+  }
+  .account-activity-list .activity-swap-amounts .activity-swap-arrow {
+    display: none;
+  }
+  .activity-swap-sold::before {
+    content: "−";
+  }
+  .activity-swap-bought.is-received::before,
+  .activity-swap-bought.is-minimum::before {
+    content: "+";
+  }
+  .activity-swap-sold.is-unknown::before {
+    content: none;
+  }
+}

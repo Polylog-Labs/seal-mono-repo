@@ -1,0 +1,70 @@
+name = "seal-stark-arklib"
+version = "0.1.0"
+defaultTargets = ["SealStark", "CheckCompressedProofs"]
+
+[[require]]
+name = "sealpool"
+path = ".."
+
+[[require]]
+name = "Arklib"
+git = "https://github.com/Verified-zkEVM/ArkLib.git"
+rev = "44d1d1d4bf507a2119a8ecd498a821f0804fa70e"
+
+[[input_file]]
+name = "efMulYul"
+path = "../../../crates/seal-core/src/evm/templates/ef_mul.yul"
+text = true
+
+[[input_file]]
+name = "fieldYul"
+path = "../../../crates/seal-core/src/evm/templates/field.yul"
+text = true
+
+[[input_file]]
+name = "directYul"
+path = "../../../crates/seal-core/src/evm/templates/Verifier.sol.tmpl"
+text = true
+
+[[input_file]]
+name = "merkleYul"
+path = "../../../crates/seal-core/src/evm/templates/merkle.yul"
+text = true
+
+[[input_dir]]
+name = "verifierSources"
+path = "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers"
+text = true
+
+[[input_file]]
+name = "rootPathChecks"
+path = "../../../crates/seal-agg/src/evm/path_checks.yul"
+text = true
+
+[[input_file]]
+name = "rootPathClaims"
+path = "../../../crates/seal-agg/src/evm/path_claims.yul"
+text = true
+
+[[input_file]]
+name = "rootPathEntry"
+path = "../../../crates/seal-agg/src/evm/path_entry.sol.tmpl"
+text = true
+
+[[input_file]]
+name = "batchSettlement"
+path = "../../../seal-pool/packages/contracts/src/contracts/seal/settlement/BatchSettlement.sol"
+text = true
+
+[[lean_lib]]
+name = "SealVerifierMul"
+needs = ["efMulYul", "fieldYul", "directYul", "merkleYul", "verifierSources", "rootPathChecks", "rootPathClaims", "rootPathEntry", "batchSettlement"]
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "SealStark"
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "CheckCompressedProofs"
+leanOptions = { warningAsError = true }

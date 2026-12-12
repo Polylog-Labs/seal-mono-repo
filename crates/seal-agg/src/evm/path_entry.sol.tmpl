@@ -1,0 +1,26 @@
+    // A claim covers the roots, all Fiat-Shamir indices and every opened leaf digest in order.
+    // Namespaces distinguish input-tree claims from FRI-tree claims. Each cache belongs to this key.
+    mapping(bool fri => mapping(bytes32 claim => bool)) public authenticated;
+
+    function verify(bytes calldata proof, uint256[16] calldata statement) external view returns (bool) {
+        if (proof.length != CD_SIBLINGS) {
+            this.evaluate(0, proof, statement);
+            return true;
+        }
+        (bytes32 inputs, bytes32 fri) = this.evaluate(6, proof, statement);
+        return authenticated[false][inputs] && authenticated[true][fri];
+    }
+
+    function authenticate(bool fri, bytes calldata opening) external {
+        uint256[16] memory unused;
+        (bytes32 claim,) = this.evaluate(fri ? 8 : 7, opening, unused);
+        authenticated[fri][claim] = true;
+    }
+
+    function evaluate(uint256 stage, bytes calldata proof, uint256[16] calldata statement)
+        external view returns (bytes32, bytes32)
+    {
+        require(stage == 0 || (stage >= 6 && stage <= 8));
+        _verify(proof, statement, stage);
+        return (bytes32(0), bytes32(0));
+    }

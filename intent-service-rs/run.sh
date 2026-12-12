@@ -1,0 +1,130 @@
+#!/bin/sh
+# Starts the intent service for `make run`: prepares its database, then runs it in the foreground.
+# For `make reset` it runs that command in the service's place.
+#   run.sh PRIVATE_ENV_FILE [--subsidize]
+#   run.sh PRIVATE_ENV_FILE reset [--execute ...]
+# Set SEAL_TESTNET_RUN to the deployment directory, or install its files under config/sepolia.
+# Started as root for a private environment another account owns, the service runs as that
+# account, from a root-owned copy it can read, so its keys, journal and database keep their owner.
+set -eu
+
+env_file=$1
+shift
+root=$(pwd)
+case "$env_file" in /*) ;; *) env_file="$root/$env_file" ;; esac
+binary="$root/intent-service-rs/target/release/seal-intent-service"
+run_dir=${SEAL_DEPLOYMENT_RUN:-${SEAL_TESTNET_RUN:-}}
+saved_run=0
+if [ -z "$run_dir" ]; then
+    run_dir="$root/config/sepolia"
+    if [ -f "$env_file" ] && grep -q '^SEAL_DEPLOYMENT_RUN=' "$env_file"; then saved_run=1; fi
+fi
+# Reported by /relay/health, so a status page shows which release is running.
+SEAL_COMMIT=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
+export SEAL_COMMIT
+# Every relayer hosts the app: the published release, else a local `make site` build, over Tor and
+# IPFS where they are installed (docs/operations/MIRRORS.md). SEAL_MIRROR=0 in the private
+# environment turns it off.
+SEAL_MIRROR=${SEAL_MIRROR:-auto}
+SEAL_SITE_RELEASE=${SEAL_SITE_RELEASE:-"$root/releases/site/release.json"}
+SEAL_SITE_LOCAL=${SEAL_SITE_LOCAL:-"$root/.local/site"}
+export SEAL_MIRROR SEAL_SITE_RELEASE SEAL_SITE_LOCAL
+
+test -f "$env_file" || {
+	echo "No $env_file. Run make init once to create the executor and its settings."
+	exit 1
+}
+owner=$(stat -c %U "$env_file" 2>/dev/null || stat -f %Su "$env_file")
+
+if [ "$(id -u)" -ne 0 ] || [ "$owner" = root ]; then
+    if [ "$saved_run" = 1 ]; then
+        run_dir=$("$binary" --env "$env_file" deployment-directory)
+    fi
+	if [ "${1:-}" = reset ]; then
+		SEAL_TESTNET_RUN=$run_dir exec "$binary" --env "$env_file" "$@"
+	fi
+	SEAL_TESTNET_RUN=$run_dir "$binary" --env "$env_file" prepare-run
+	"$binary" --env "$env_file" postgres
+	SEAL_TESTNET_RUN=$run_dir exec "$binary" --env "$env_file" run "$@"
+fi
+
+# Root, for another account's state. The copy lives where only root can write, so that account
+# cannot redirect what root installs.
+copy=/usr/local/lib/seal-intent-service
+install -d -m 0755 "$copy" "$copy/run"
+install -m 0755 "$binary" "$copy/seal-intent-service"
+if [ "$saved_run" = 1 ]; then
+    run_dir=$(cd "$copy" && runuser -u "$owner" -- "$copy/seal-intent-service" --env "$env_file" deployment-directory)
+fi
+for name in mainnet-config.json testnet-config.json relayer-pins.json summary.json; do
+    if [ "$saved_run" = 1 ] && [ "$run_dir" != "$root/config/ethereum" ]; then
+        # A user-selected source must be readable by that same account.
+        if runuser -u "$owner" -- test -f "$run_dir/$name"; then
+            runuser -u "$owner" -- cat -- "$run_dir/$name" > "$copy/run/$name.tmp"
+            chmod 0644 "$copy/run/$name.tmp"
+            mv "$copy/run/$name.tmp" "$copy/run/$name"
+        else
+            rm -f "$copy/run/$name"
+        fi
+    elif [ -f "$run_dir/$name" ]; then
+		install -m 0644 "$run_dir/$name" "$copy/run/$name"
+	else
+		rm -f "$copy/run/$name"
+	fi
+done
+if [ -f "$SEAL_SITE_RELEASE" ]; then
+	install -m 0644 "$SEAL_SITE_RELEASE" "$copy/run/site-release.json"
+else
+	rm -f "$copy/run/site-release.json"
+fi
+# The measured gas quotes price. Without it (an empty path) they price each action's configured
+# gas budget.
+measured=
+if [ -f "$root/config/measured-gas.json" ]; then
+	install -m 0644 "$root/config/measured-gas.json" "$copy/run/measured-gas.json"
+	measured="$copy/run/measured-gas.json"
+else
+	rm -f "$copy/run/measured-gas.json"
+fi
+# `seal`, which the relayer runs to prove: its Sepolia maker's trades and its fee-note claims.
+# SEAL_CLI in the private environment names another binary.
+cli=
+if [ -f "$root/seal-cli/target/release/seal" ]; then
+	install -m 0755 "$root/seal-cli/target/release/seal" "$copy/seal"
+	cli="$copy/seal"
+else
+	rm -f "$copy/seal"
+fi
+# `seal-stark`, which checks and aggregates batch slots, and the 16-slot root key it aggregates
+# with. SEAL_STARK_BIN and SEAL_BATCH_ROOT_KEY in the private environment name others.
+stark=
+if [ -f "$root/crates/target/release/seal-stark" ]; then
+	install -m 0755 "$root/crates/target/release/seal-stark" "$copy/seal-stark"
+	stark="$copy/seal-stark"
+else
+	rm -f "$copy/seal-stark"
+fi
+root_key=
+if [ -f "$root/seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key" ]; then
+	install -m 0644 "$root/seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key" "$copy/root16.key"
+	root_key="$copy/root16.key"
+else
+	rm -f "$copy/root16.key"
+fi
+home=$(getent passwd "$owner" | cut -d: -f6)
+cd "$copy"
+as_owner() {
+	runuser -u "$owner" -- env HOME="$home" SEAL_DEPLOYMENT_RUN="$copy/run" SEAL_TESTNET_RUN="$copy/run" SEAL_COMMIT="$SEAL_COMMIT" \
+		SEAL_MEASURED_GAS="$measured" ${cli:+SEAL_CLI="$cli"} ${stark:+SEAL_STARK_BIN="$stark"} \
+		${root_key:+SEAL_BATCH_ROOT_KEY="$root_key"} \
+		SEAL_MIRROR="$SEAL_MIRROR" SEAL_SITE_RELEASE="$copy/run/site-release.json" \
+		SEAL_SITE_LOCAL="$SEAL_SITE_LOCAL" "$copy/seal-intent-service" --env "$env_file" "$@"
+}
+if [ "${1:-}" = reset ]; then
+	as_owner "$@"
+	exit
+fi
+as_owner prepare-run
+as_owner postgres
+echo "Running the intent service as $owner, the owner of $env_file."
+as_owner run "$@"

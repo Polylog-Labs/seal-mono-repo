@@ -1,0 +1,295 @@
+# TypeScript
+
+# Lint the TypeScript with oxlint (config/oxlint.json).
+[group('lint')]
+lint-typescript *args:
+    npm --prefix config/npm exec --yes --package=oxlint@1.94.0 -- oxlint --config config/oxlint.json . "$@"
+
+# Format with Prettier. In docs, follow a `> [!NOTE]` marker with a line holding only `>` (just test-docs checks).
+[group('lint')]
+format *args:
+    prettier --write apps/web/src apps/web/e2e scripts docs README.md config/npm/package.json "$@"
+
+# Typecheck the SDK build and the wallet.
+[group('test')]
+typecheck: build-sdk typecheck-web
+
+# Typecheck the wallet (apps/web).
+[group('test')]
+typecheck-web *args:
+    npm --prefix apps/web run typecheck -- "$@"
+
+# Repository, CI planner, frontend policy, mirror, probe, release manifest, testnet and relayer-wire tests.
+[group('test')]
+test-repository *args: build-sdk
+    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
+
+# Deployment journal, solver custody and listing code-hash tests.
+[group('test')]
+test-deploy *args:
+    {{node}} --test scripts/tests/unit/deploy-journal.test.ts scripts/tests/unit/solver-custody.test.ts scripts/tests/unit/listing-code-hash.test.ts "$@"
+
+# Run the SDK's unit tests.
+[group('test')]
+test-sdk *args:
+    npm --prefix seal-pool/packages/sdk run test -- "$@"
+
+# Run the wallet's unit tests (Vitest).
+[group('test')]
+test-web *args:
+    npm --prefix apps/web run test -- "$@"
+
+# Run the landing page's unit tests.
+[group('test')]
+test-landing *args:
+    npm --prefix config/npm exec -- vitest run --root apps/landing --exclude 'e2e/**' "$@"
+
+# Test the documentation site: navigation, prerendered pages, search, links and routes.
+[group('test')]
+test-docs *args:
+    {{node}} --test docs/prerender.test.ts "$@"
+
+# Check the pinned production toolchain versions.
+[group('test')]
+check-production-toolchain *args:
+    {{node}} scripts/tests/checks/check-production-toolchain.ts "$@"
+
+# Build the contracts, typecheck, run just test and build the hosted wallet.
+[group('test')]
+check-local: setup-contracts build-contracts typecheck test build-web
+
+# Browser suites (Playwright, apps/web)
+
+# Run the wallet's default Playwright suite against the local fork stack.
+[group('browser')]
+test-e2e *args:
+    npm --prefix apps/web run test:e2e -- "$@"
+
+# Run the Playwright suite against vite preview of an isolated build (no chain or relayer).
+[group('browser')]
+test-preview *args:
+    npm --prefix apps/web run test:preview -- "$@"
+
+# Run the Playwright interaction suite.
+[group('browser')]
+test-ui *args:
+    npm --prefix apps/web run test:ui -- "$@"
+
+# The hash-based prover in Chromium under vite dev and vite preview (cross-origin isolation, threads).
+[group('browser')]
+test-stark-prover *args: build-sdk
+    npm --prefix apps/web run test:stark-prover -- "$@"
+
+# Solidity
+
+# Check the contracts' formatting with forge fmt.
+[group('contracts')]
+format-solidity-check *args:
+    forge fmt --root seal-pool/packages/contracts --check "$@"
+
+# Lint the contracts with solhint (config/solhint.json).
+[group('contracts')]
+lint-solidity *args:
+    solhint --config config/solhint.json --ignore-path config/solhintignore 'seal-pool/packages/contracts/src/contracts/**/*.sol' --max-warnings 0 "$@"
+
+# Run the Solidity suites (test/seal: verifiers, hasher, pool, adapters, invariants).
+[group('contracts')]
+test-contracts *args: setup-contracts
+    cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' "$@"
+
+# Run the Solidity suites without the invariant campaigns.
+[group('contracts')]
+test-contracts-unit *args: setup-contracts
+    cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*.t.sol' --no-match-path 'test/seal/*Invariant.t.sol' "$@"
+
+# Run the invariant campaigns with the longer security profile.
+[group('contracts')]
+test-contracts-invariants *args: setup-contracts
+    FOUNDRY_PROFILE=security forge test --root seal-pool/packages/contracts --match-path 'test/seal/*Invariant.t.sol' "$@"
+
+# Show unfiltered compiler diagnostics against config/solc-warning-exceptions.json.
+[group('contracts')]
+test-contracts-warnings *args: setup-contracts
+    {{node}} scripts/tests/checks/check-solc-warnings.ts "$@"
+
+# Run the adapter suite on a mainnet fork (ETH_RPC_URL).
+[group('contracts')]
+test-intents-fork *args:
+    forge test --root seal-pool/packages/contracts --match-contract '^AdaptersForkTest$' "$@"
+
+# Run Slither over the contracts.
+[group('contracts')]
+audit-contracts *args: setup-contracts
+    cd seal-pool/packages/contracts && uvx --from slither-analyzer==0.11.6 slither . "$@"
+
+# Hash-based stack (crates/). Its recipes run cargo from crates/ to use crates/rust-toolchain.toml.
+
+# Exceptions are scoped to one file each. Also: seeds only in fixtures, OS randomness, the
+# verifier's dependencies, EIP-170.
+[doc('Audit the hash-based stack: no elliptic curves or pairings in the proof system or the pool.')]
+[group('prover')]
+audit-pool: setup-contracts
+    scripts/hash-based/audit.sh
+
+# Regenerate the hash-based verifiers and vectors and fail if they differ from the committed files,
+# or if the ABIs in seal-pool/packages/sdk/src/abi differ from the forge build (just export-abis).
+[doc('Fail if the generated verifiers, vectors or SDK ABIs differ from the committed files.')]
+[group('prover')]
+check-generated: generate-verifiers build-contracts
+    {{node}} scripts/build/export-abis.ts --check
+    git diff --exit-code -- \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/Poseidon1KB16.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/generated \
+      seal-pool/packages/contracts/test/fixtures/seal/poseidon1.json \
+      seal-pool/packages/contracts/test/fixtures/seal/domains.json \
+      docs/hash-based/SPEC.md \
+      crates/seal-core/testdata/sdk-vectors.json \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/TransactVerifierP100T.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/TransactConstraintsP100T.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/RootVerifierTransact16P100.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateVerifierP100T.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol
+
+# Check hash-based circuit soundness and zero-knowledge theorems with the pinned ArkLib dependencies.
+[group('prover')]
+formally-verify-stark-arklib:
+    cd formal-verification/hash-based/arklib && lake build
+    cd formal-verification/hash-based/arklib && lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
+
+# Check the pinned hash-based browser prover (releases/prover/seal-wasm) against its manifest and sources.
+[group('prover')]
+check-stark-prover:
+    {{node}} scripts/build/release-stark-prover.ts --check
+
+# rustfmt; clippy natively, for the relayer's verifier and hashes alone and for wasm32; forge with
+# --deny notes (src/contracts/seal and their suites in test/seal).
+[doc('Fail on any Rust warning or any compiler warning or lint note in the hash-based contracts.')]
+[group('prover')]
+lint-crates: setup-contracts
+    cd crates && cargo fmt --check
+    cd crates && cargo clippy --release --locked --all-targets -- -D warnings
+    cd crates && cargo clippy --release --locked -p seal-core --no-default-features --features verifier --lib --test verify -- -D warnings
+    cd crates && cargo clippy --release --locked -p seal-core --no-default-features --features hash --lib --test hash -- -D warnings
+    cd crates && cargo clippy --release --locked -p seal-wasm --target wasm32-unknown-unknown -- -D warnings
+    cd seal-pool/packages/contracts && forge build --force --deny notes src/contracts/seal test/seal
+
+# Also the relayer's native verifier and hashes alone (seal-core --features verifier, hash).
+[doc('Run the Rust tests of crates/ (release).')]
+[group('prover')]
+test-crates-rust *args:
+    cd crates && cargo test --release --locked "$@"
+    cd crates && cargo test --release --locked -p seal-core --no-default-features --features verifier --test verify
+    cd crates && cargo test --release --locked -p seal-core --no-default-features --features hash --test hash
+
+# Lint, Rust, Solidity, memo formats, demos, the WASM prover under Node, the audit, the Lean model.
+[doc("Run all hash-based checks except the Anvil end to end (hash-based-seal's `make test`).")]
+[group('prover')]
+test-crates: lint-crates test-crates-rust test-contracts test-memo demo-transact demo-consolidate test-prover-wasm audit-pool formally-verify
+
+# Memo formats (clients/memo, Node 22): the envelope and the hint against seal-pool-mono's vectors.
+[group('prover')]
+test-memo:
+    cd clients/memo && { [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund; } && npm test
+
+# Then pack @seal-pool/prover and import it by name.
+[doc('Prove a transfer and a consolidation with the WASM prover under Node and verify both in forge.')]
+[group('prover')]
+test-prover-wasm: setup-contracts
+    scripts/hash-based/test-wasm.sh
+    scripts/hash-based/wasm-package.sh
+
+[doc('Verify the wallet’s pinned prover and submit fresh transfer and consolidation proofs to the compiled EVM verifiers.')]
+[group('prover')]
+test-release-prover: setup-contracts
+    scripts/hash-based/test-wasm.sh --release
+
+# BROWSERS="chromium" narrows it.
+[doc('Prove in Chromium, Firefox and WebKit (Playwright) with the browser prover and settle on Anvil.')]
+[group('prover')]
+hb-test-prover-browser: setup-contracts
+    scripts/hash-based/e2e-browser.sh
+
+# Deposits, sponsored deposit, transfer, relayed withdraw, Aave yield, intent, RFQ,
+# consolidation, recovery (deposit hints of a direct and a sponsored deposit and a swept deposit
+# address included) and replays.
+[doc('Run the hash-based pool end to end on Anvil with the real verifiers.')]
+[group('prover')]
+test-pool-e2e: setup-contracts
+    scripts/hash-based/e2e.sh
+
+# One 16-slot aggregation (about 4.4 GB with --scratch off, or E2E_SCRATCH=DIR).
+[doc('Settle a batch of 8 withdrawals on Anvil in the four transactions of BatchSettlement.')]
+[group('prover')]
+test-pool-e2e-batch: setup-contracts
+    scripts/hash-based/e2e-batch.sh
+
+# Mainnet-fork suites. They use ETHEREUM_MAINNET_RPC, else the Ethereum profile's public RPC.
+
+# Deploy the hash-based stack on an Anvil mainnet fork, list its positions, check sizes and gas.
+[group('fork')]
+test-seal-fork *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
+
+# The Sepolia release on an Anvil fork of Sepolia, deployed by scripts/deploy/sepolia.ts --rehearse:
+# USDC and ETH deposited into the mock Aave market, 30 days of interest, withdrawn with it.
+[group('fork')]
+test-sepolia-fork *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"
+
+# The relayer on the hash-based pool, as `just dev-fork --maker off` starts it: relayed transfer,
+# claim, withdrawal and consolidation with real proofs, the keeper, the memo store, and a recovery
+# from the words and the relayer's history.
+[doc('Run the relayer on the hash-based pool on an Anvil mainnet fork with real proofs.')]
+[group('fork')]
+test-relayer-fork *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/relayer-seal-fork.ts "$@"
+
+# Measure mixed withdrawals through the profitable batch route. Requires an Ethereum archive RPC.
+[group('fork')]
+test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
+    {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
+
+# Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
+[group('fork')]
+test-statement-fork *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/statement-fork.ts "$@"
+
+# The SDK's hash-based PositionWallet (@seal-pool/sdk/stark) on an Anvil mainnet fork, real proofs.
+[group('fork')]
+test-stark-sdk *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/stark-sdk-fork.ts "$@"
+
+# Relayer (intent-service-rs) and account CLI (seal-cli). Both build with the stable 1.94.1
+# toolchain, as the relayer's launcher does.
+
+# Run the relayer's Rust tests.
+[group('relayer')]
+test-intent-service *args:
+    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml "$@"
+
+# Type-check the local relayer launcher, build the release relayer and run its Rust tests.
+[group('relayer')]
+test-relayer *args: build-sdk
+    tsc -p scripts/tsconfig.relayer.json
+    cargo +1.94.1 build --release --locked --manifest-path intent-service-rs/Cargo.toml
+    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml "$@"
+
+# Run the relayer's PostgreSQL delivery tests (ignored by default).
+[group('relayer')]
+test-relayer-delivery *args:
+    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml delivery_postgres -- --ignored "$@"
+
+# Run the relayer's direct-mode tests.
+[group('relayer')]
+test-relayer-direct *args:
+    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml direct "$@"
+
+# The account CLI (seal-cli, binary `seal`) on the hash-based stack: rustfmt, clippy, its unit tests
+# and its Anvil suite (deposit, payments, refund, consolidation, recovery, RFQ, intents, fees)
+# against the hash-based contracts.
+[doc('Lint and test the account CLI, against Anvil with the hash-based contracts.')]
+[group('relayer')]
+test-seal-cli *args: build-contracts
+    cargo +1.94.1 fmt --check --manifest-path seal-cli/Cargo.toml
+    cargo +1.94.1 clippy --locked --all-targets --manifest-path seal-cli/Cargo.toml -- -D warnings
+    cargo +1.94.1 test --locked --manifest-path seal-cli/Cargo.toml "$@"

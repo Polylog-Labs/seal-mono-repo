@@ -1,0 +1,514 @@
+/* Account flows in the side dock and the account settings section.
+   Colours come from the theme tokens, so both themes follow automatically. */
+.account-dock,
+.account-security {
+  --account-warn: #a5640c;
+  --account-warn-soft: #fff6e6;
+  --account-warn-edge: #f2d9a8;
+}
+[data-theme="blue"] .account-dock,
+[data-theme="blue"] .account-security {
+  --account-warn: #f2b45a;
+  --account-warn-soft: #2a1f0e;
+  --account-warn-edge: #5a4320;
+}
+
+.account-flow,
+.account-flow > form,
+.account-step {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.account-flow p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.account-flow p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.account-flow .account-warning,
+.account-flow .account-warning strong {
+  color: var(--danger-text);
+}
+.account-flow .account-lede {
+  font-size: 13px;
+}
+.account-step h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+}
+.account-step-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.account-flow .button {
+  min-height: 44px;
+}
+.account-flow .button.small-button {
+  min-height: 34px;
+}
+.account-flow .form-error {
+  margin: 0;
+}
+.account-flow .progress-inline {
+  margin: 0;
+}
+.account-flow .text-button,
+.account-security .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  background: none;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+.account-back {
+  justify-self: center;
+}
+
+/* Step indicator */
+.flow-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.flow-steps li {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding-top: 8px;
+  border-top: 3px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 0;
+}
+.flow-steps li.done {
+  border-top-color: var(--blue);
+}
+.flow-steps li.current {
+  border-top-color: var(--blue);
+  color: var(--text);
+}
+.flow-step-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-size: 10px;
+}
+.flow-steps li.done .flow-step-mark,
+.flow-steps li.current .flow-step-mark {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+.flow-step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* Choosing a password */
+.new-password {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.secret-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.secret-field > label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.secret-input {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.secret-input input {
+  padding-right: 46px !important;
+  min-height: 44px;
+  font-size: 14px !important;
+}
+.secret-input .icon-button {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.field-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.account-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--green) !important;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.account-success svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* File picker: the label is the target; the input stays focusable. */
+.file-picker {
+  position: relative;
+}
+.file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-picker label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 12px 14px;
+  border: 1px dashed var(--edge);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--blue);
+  cursor: pointer;
+}
+.file-picker label.chosen,
+.file-picker.touch label {
+  /* A dashed edge reads as a drop target; a phone has nothing to drop. */
+  border-style: solid;
+}
+.file-picker:focus-within label {
+  outline: 3px solid #589cff;
+  outline-offset: 2px;
+}
+.file-picker label span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.file-picker strong {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-picker small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* First visit */
+.account-choices {
+  display: grid;
+  gap: 10px;
+}
+.account-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--blue);
+  text-align: left;
+}
+.account-choice.primary {
+  border-color: var(--edge);
+  background: var(--blue-soft);
+}
+.account-choice:hover {
+  border-color: var(--highlight);
+}
+.account-choice span {
+  display: grid;
+  gap: 4px;
+}
+.account-choice strong {
+  font-size: 14px;
+  color: var(--text);
+}
+.account-choice small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.account-choice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Unlock */
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.account-picker {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.account-picker legend {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.account-picker label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+.account-picker label:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.account-picker small {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+/* Settings section */
+.account-security .account-setting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.account-security .setting-row .button {
+  white-space: nowrap;
+}
+/* The text asks for a readable width before it shrinks: when the buttons beside it leave less,
+   the row wraps (phones) and the buttons go below. With a zero basis the row never wrapped, and
+   the text was squeezed to a word, or a letter, per line. */
+.account-security .setting-row > div:first-child {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+/* A row whose buttons carry long labels: text above, buttons below, labels wrap. */
+.account-security .setting-row.setting-row-stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+.account-security .setting-row-stacked .account-setting-actions {
+  justify-content: flex-start;
+}
+.account-security .setting-row-stacked .button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.account-security .backup-outdated {
+  color: var(--account-warn);
+}
+.auto-lock-choices {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.auto-lock-choices > button {
+  min-width: 56px;
+  white-space: nowrap;
+}
+.auto-lock-choices > button[aria-checked="true"] {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.account-security .form-error {
+  margin: 12px 0 0;
+}
+
+/* Backup reminder line */
+@media (max-width: 640px) {
+  .account-security .account-setting-actions {
+    justify-content: flex-start;
+  }
+  .flow-step-label {
+    font-size: 10px;
+  }
+}
+
+.account-warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--danger-border, #fda29b);
+  background: var(--danger-surface, #fef3f2);
+  color: var(--danger-text, #7a271a);
+}
+.file-picker.drag-over label {
+  outline: 2px dashed currentColor;
+  outline-offset: 2px;
+}
+.account-steps-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* A file input shown as a button: the invisible input takes the tap (phones can't drag). */
+.file-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.file-button input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-button[aria-disabled="true"] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.file-button:focus-within {
+  outline: 3px solid #589cff;
+  outline-offset: 2px;
+}
+.unlock-help {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.unlock-help summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+.unlock-help ul {
+  margin: 0 0 4px;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.unlock-help strong {
+  color: var(--text);
+}
+.unlock-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.unlock-or::before,
+.unlock-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* How hard a new device password is to guess */
+.password-strength {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.password-meter {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+.password-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--danger-border);
+  transition:
+    width 160ms ease,
+    background-color 160ms ease;
+}
+.password-strength[data-level="fair"] .password-meter > span {
+  background: var(--blue);
+}
+.password-strength[data-level="strong"] .password-meter > span {
+  background: var(--green);
+}
+.password-strength[data-level="strong"] .field-note {
+  color: var(--green);
+}
+.new-password .password-suggest {
+  justify-self: start;
+}
+@media (prefers-reduced-motion: reduce) {
+  .password-meter > span {
+    transition: none;
+  }
+}
+.setting-row .setting-warning {
+  margin-top: 4px;
+  color: var(--danger-text);
+}

@@ -1,0 +1,64 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { Bootstrap } from "./Bootstrap";
+import { applyAppearance, readAppearance } from "./use-theme";
+import {
+  reloadOnResumeIntoNewRelease,
+  reloadOnStaleRelease,
+} from "./stale-release";
+import { forgetRetiredKeys } from "./account-clear";
+import {
+  followLanguage,
+  showLanguage,
+  startingLanguage,
+  useLocale,
+} from "./language";
+import "./styles.css";
+import "../../shared/languages.css";
+import "./preview/preview.css";
+import "./wallet-home.css";
+import "./ui-polish.css";
+import "./transaction-layout.css";
+import "./mobile-improvements.css";
+import "./info-tooltip.css";
+import "./swap-dialog.css";
+import "./chips.css";
+import "./compact-modals.css";
+import "./account-polish.css";
+import "./shell.css";
+import "./mobile-fit.css";
+applyAppearance(readAppearance());
+// What earlier releases kept outside the account vault, where removing an account can't reach.
+forgetRetiredKeys();
+// A tab left open across a deploy reloads instead of silently failing to open panels.
+reloadOnStaleRelease();
+// A Home Screen app resumed after a while reloads into the live release (iOS keeps old pages).
+reloadOnResumeIntoNewRelease();
+// /verify checks an account statement without an account (docs/guides/STATEMENTS.md).
+const VerifyStatementPage = React.lazy(
+  () => import("./components/VerifyStatementPage"),
+);
+const verifying = /^\/verify\/?$/.test(location.pathname);
+/** Renders everything again in a newly chosen language, keeping all state. */
+function App() {
+  useLocale();
+  return verifying ? (
+    <React.Suspense fallback={null}>
+      <VerifyStatementPage />
+    </React.Suspense>
+  ) : (
+    <Bootstrap />
+  );
+}
+const start = () =>
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+followLanguage();
+// The chosen language loads before the first render, so English never flashes. If it can't
+// load, the app starts in English.
+const language = startingLanguage();
+if (language === "en") start();
+else void showLanguage(language).then(start, start);

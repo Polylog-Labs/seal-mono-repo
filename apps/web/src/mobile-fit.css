@@ -1,0 +1,407 @@
+/*
+ * Phone fit. Loaded after every other global sheet.
+ *
+ * iOS zooms the page into any editable field under 16px when it gets focus, and leaves it
+ * zoomed, so the page looks cut off on both sides. At phone widths every editable field is at
+ * least 16px. The large amount fields keep their own (larger) sizes.
+ */
+@media (max-width: 760px) {
+  :is(
+      input:not(
+          [type="checkbox"],
+          [type="radio"],
+          [type="range"],
+          [type="file"],
+          [type="color"],
+          [type="hidden"],
+          [type="button"],
+          [type="submit"],
+          [type="reset"],
+          [type="image"]
+        ),
+      textarea,
+      select
+    ):not([readonly]):not(
+      .amount-input input,
+      .swap-amount-input,
+      .shield-amount-row input,
+      .limit-price-line input
+    ) {
+    font-size: 16px !important;
+  }
+  /* Focused and selected for a press-and-hold copy: iOS would zoom into it too. */
+  :root .copy-manual {
+    font-size: 16px;
+  }
+}
+
+/* ---------- Phone layout ----------
+   Selectors start with :root: page and dock stylesheets load after this one (with their chunk),
+   and a tie in specificity would go to them. */
+@media (max-width: 760px) {
+  /* Receive: the address chip and its copy button share a row while they fit; on a narrow phone
+     the button drops below at full width instead of breaking "Copy my address" over two lines. */
+  :root .transfer-receive-address {
+    flex-wrap: wrap;
+  }
+  :root .transfer-receive-address > :first-child {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  :root .transfer-receive-address > .copy-control {
+    display: flex;
+    flex: 1 0 auto;
+  }
+  :root .transfer-receive-address > .copy-control > .button {
+    flex: 1;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  /* Share sits beside Copy, on the copy button's row. */
+  :root .transfer-receive-address > .transfer-receive-share {
+    flex: 0 0 auto;
+    align-self: flex-start;
+  }
+}
+/* Swap, Limit and Private quotes, the quote clock and settings on one row down to 360 px: the
+   clock keeps its ring and drops the seconds, which the ring already shows. */
+@media (max-width: 400px) {
+  :root .swap-ticket-header .swap-order-tabs button {
+    padding-inline: 7px;
+  }
+  :root .swap-ticket-header .swap-quote-clock {
+    min-width: 44px;
+    padding-inline: 0;
+  }
+  :root .swap-ticket-header .swap-refresh-time {
+    display: none;
+  }
+}
+
+/* ---------- Touch targets: 44 px on phones (Apple HIG, WCAG 2.5.5) ---------- */
+@media (max-width: 760px) and (pointer: coarse) {
+  :root .topnav .topbar-actions,
+  :root .topnav .topnav-fold {
+    gap: 6px;
+  }
+  :root .topnav .brand {
+    min-height: 44px;
+  }
+  :root .topnav-icon,
+  :root .topnav-deposit {
+    width: 44px;
+    height: 44px;
+  }
+  :root .topbar-actions .connect-button,
+  :root .topbar-actions .network-tag {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :root .secret-input .icon-button {
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Segmented controls and tabs. */
+  :root .shield-card .action-tabs button,
+  :root .modal .action-tabs button,
+  :root .transfer-mode button,
+  :root .activity-scope button,
+  :root .appearance-control button,
+  :root .swap-ticket-header .swap-order-tabs button {
+    min-height: 44px;
+  }
+
+  /* Icon buttons. */
+  :root .transfer-receive-address .copy-control > .button,
+  :root .transfer-receive-address > .transfer-receive-share {
+    min-height: 44px;
+  }
+  :root .position-refresh,
+  :root .overview-growth-toggle,
+  :root .swap-settings-toggle,
+  :root .swap-ticket-header .swap-quote-clock {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :root .swap-reverse {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Text buttons standing on their own line. */
+  :root .account-links .text-button,
+  :root .account-flow > .text-button,
+  :root .account-step > .text-button,
+  :root .panel-heading .text-button,
+  :root .deposit-earning .text-button,
+  :root .setting-row .text-button,
+  :root .protocol-fees-pool {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* Small controls inside dense rows keep their look; an invisible margin takes the tap. */
+  :root .chip,
+  :root .shield-max,
+  :root .swap-half,
+  :root .limit-price-invert,
+  :root .info-tooltip-trigger button,
+  :root .protocol-fee-details > summary,
+  :root .shield-empty .text-button,
+  :root .webkit-notice-link {
+    position: relative;
+  }
+  :root .chip::after,
+  :root .shield-max::after,
+  :root .swap-half::after,
+  :root .limit-price-invert::after,
+  :root .info-tooltip-trigger button::after,
+  :root .protocol-fee-details > summary::after,
+  :root .shield-empty .text-button::after,
+  :root .webkit-notice-link::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* ---------- Clear of the header on phones ----------
+   The header's backdrop fades out below it; on a phone, the page and the docked panel start below
+   that fade, so no card's top edge sits in it. */
+@media (max-width: 760px) {
+  :root .app-shell .topbar.topnav::before {
+    inset: 0 0 -12px;
+  }
+  :root .app-shell .app-body > main {
+    padding-top: 14px;
+  }
+  :root .side-dock:has(> .dock-panel:not([hidden])) {
+    --dock-start-room: 18px;
+    padding-top: var(--dock-start-room);
+  }
+}
+/* A phone's header is taller (its 44 px buttons, 12 px above and below): the docked panel, which
+   starts at the nav height, starts below it too. */
+@media (max-width: 480px) {
+  :root {
+    --nav-height: 76px;
+  }
+}
+
+/* ---------- A ticket's action in reach on a phone ----------
+   The bottom navigation is fixed over the page's bottom edge, and a ticket with a quote, a limit
+   price or private quotes runs past it: its action sat under the navigation, so there seemed to
+   be none. On a phone it sticks just above the navigation (above the keyboard while one is open,
+   when the navigation steps aside: keyboard-inset.ts) and settles into the card at its end. */
+@media (max-width: 760px) {
+  :root .swap-page-ticket .swap-page-review {
+    position: sticky;
+    /* Above the storage reminder too, while one shows (BackupReminder.tsx). */
+    bottom: calc(
+      var(--mobile-nav-space, 70px) + 10px + var(--storage-reminder-space, 0px)
+    );
+    z-index: 3;
+  }
+  :root[data-keyboard="open"] .swap-page-ticket .swap-page-review {
+    bottom: calc(var(--keyboard-inset, 0px) + 10px);
+  }
+  /* Rows that pass behind it fade out above it instead of being cut mid-line. Where it rests in
+     the card, the fade is the card's own colour and can't be seen. */
+  :root .swap-page-ticket .swap-page-review::before {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 22px;
+    background: linear-gradient(to bottom, transparent, var(--surface));
+    pointer-events: none;
+  }
+  :root[data-keyboard="open"] .mobile-nav {
+    display: none;
+  }
+  /* Opaque while it can't be pressed yet: the card's rows pass underneath it. */
+  :root .swap-page-ticket .swap-page-review:disabled {
+    opacity: 1;
+    border-color: transparent;
+    background: color-mix(in srgb, var(--button) 40%, var(--surface));
+    color: color-mix(in srgb, #fff 85%, var(--button));
+    box-shadow: none;
+  }
+}
+
+/* ---------- A docked panel's actions in reach on a phone ----------
+   A review, and the Deposit, Withdraw and Send panels before it, take the page's place in the
+   dock, and their terms run past the bottom navigation: the confirm (or Review…) sat at the end,
+   out of sight under the navigation until scrolled to. On a phone the row sticks just above the
+   navigation (above the keyboard while one is open) while the rest scrolls behind it, and settles
+   at the card's end. Its bottom padding is traded for margin and the fade above it is
+   no taller than the gap above it, so at rest the card looks as it did.
+   A sticky row stops at its scroller's padding: the dock's room under its panel (the navigation
+   and 32px, as shell.css has it) is named here, and the offset steps the row back down past it. */
+@media (max-width: 760px) {
+  :root .side-dock:has(> .dock-panel:not([hidden])) {
+    --dock-end-room: calc(var(--mobile-nav-space, 70px) + 32px);
+    padding-bottom: var(--dock-end-room);
+  }
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal
+    :is(.funds-review, .transaction-form)
+    > .action-feedback {
+    position: sticky;
+    bottom: calc(var(--mobile-nav-space, 70px) - var(--dock-end-room));
+    z-index: 2;
+    margin-bottom: -12px;
+    padding-bottom: 12px;
+    background: var(--surface);
+  }
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal
+    :is(.funds-review, .transaction-form)
+    > .action-feedback::before {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 12px;
+    background: linear-gradient(transparent, var(--surface));
+    pointer-events: none;
+  }
+  :root[data-keyboard="open"]
+    .side-dock
+    > .dock-panel
+    > .modal
+    :is(.funds-review, .transaction-form)
+    > .action-feedback {
+    bottom: calc(var(--keyboard-inset, 0px) - var(--dock-end-room));
+  }
+}
+
+/* ---------- A review's ✕ in reach on a phone or tablet ----------
+   A review has no Cancel: its ✕ closes it, back to the ticket or form. Where the dock is a page of
+   its own, a long review scrolled its title and ✕ up out of sight, and with them the way back.
+   There the title and the ✕ stick at the top of the dock while the terms scroll behind them (on
+   a phone the confirm stays pinned above the navigation, as above); at rest the panel looks as it
+   did.
+   The title's backing reaches up through the dock's room above its panel (`--dock-start-room`,
+   which a sticky box stops short of, as at the bottom), so nothing shows above it. The ✕ leaves its
+   absolute spot for a sticky one at the start of the panel's column; its margins put it back 13 px
+   from the panel's top and 14 px from its right, measured against the padding named here. */
+@media (max-width: 1020px) {
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal:has(> .modal-content > .funds-review) {
+    --review-pad-top: 22px;
+    --review-pad-right: 22px;
+    --review-close-top: calc(13px - var(--review-pad-top));
+    padding-top: var(--review-pad-top);
+    padding-right: var(--review-pad-right);
+  }
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal:has(> .modal-content > .funds-review)
+    > .modal-header {
+    position: sticky;
+    top: calc(-1 * var(--dock-start-room));
+    z-index: 2;
+    margin-top: calc(-1 * var(--dock-start-room));
+    padding-top: var(--dock-start-room);
+    background: var(--surface);
+  }
+  /* A short fade under it, no taller than the gap at rest between the title and the terms. */
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal:has(> .modal-content > .funds-review)
+    > .modal-header::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    height: 6px;
+    background: linear-gradient(var(--surface), transparent);
+    pointer-events: none;
+  }
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal:has(> .modal-content > .funds-review)
+    > .close-modal {
+    position: sticky;
+    top: var(--review-close-top);
+    right: auto;
+    flex: none;
+    align-self: flex-end;
+    width: var(--control-target);
+    height: var(--control-target);
+    margin: var(--review-close-top) calc(14px - var(--review-pad-right))
+      calc(-1 * (var(--control-target) + var(--review-close-top))) 0;
+  }
+}
+@media (max-width: 760px) {
+  :root
+    .side-dock
+    > .dock-panel
+    > .modal:has(> .modal-content > .funds-review) {
+    --review-pad-top: 24px;
+    --review-pad-right: 20px;
+  }
+}
+
+/* ---------- The welcome card on a phone ----------
+   "Already have an account? Open or restore it" ran on one line into the seals' picture. It wraps
+   within the text column, and the picture is a little smaller, so the two keep clear. */
+@media (max-width: 760px) {
+  :root .peace-actions .text-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.35;
+  }
+  :root .peace-actions .peace-link-action {
+    display: block;
+  }
+  :root .peace-card .privacy-mascot {
+    width: 42%;
+    max-width: 150px;
+    height: auto;
+  }
+}
+
+/* ---------- The sandbox on a phone ----------
+   The network button shows a flask in place of the chain's logo. Start empty and Reset demo
+   are in Settings. */
+.network-tag .network-logo-sandbox {
+  display: none;
+}
+@media (max-width: 760px) {
+  :root .network-tag .network-logo-sandbox {
+    display: block;
+    box-sizing: border-box;
+    width: 26px;
+    height: 26px;
+    padding: 5px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent);
+    border-radius: 50%;
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+  :root .network-tag .network-logo-sandbox ~ .network-logo {
+    display: none;
+  }
+}

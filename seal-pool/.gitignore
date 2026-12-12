@@ -1,0 +1,11 @@
+node_modules
+packages/contracts/out/
+packages/contracts/cache/
+packages/contracts/broadcast/
+packages/contracts/build/
+packages/*/dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

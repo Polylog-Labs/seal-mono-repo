@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Deposit progress fixture</title>
+    <style>
+      /* The shell's dock: beside the page on a wide screen, the page itself on a narrow one. */
+      .fixture-dock {
+        width: min(468px, 46vw);
+        margin: 28px 20px 24px auto;
+      }
+      @media (max-width: 1020px) {
+        .fixture-dock {
+          width: auto;
+          margin: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./deposit-progress.tsx"></script>
+  </body>
+</html>

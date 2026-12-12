@@ -1,0 +1,35 @@
+{
+  "proofScheme": "hash-based",
+  "notice": "Hash-based SealPool planning budgets: the measured mainnet-fork receipts in config/measured-gas.json with at least headroomBps over each, rounded up. Deposits and withdrawals also allow for an Aave position. Not upper bounds: final transactions are simulated.",
+  "approvalGas": 70000,
+  "headroomBps": 12000,
+  "gas": {
+    "deposit": 400000,
+    "transfer": 5600000,
+    "claim": 5400000,
+    "withdraw": 5500000,
+    "convert": 6000000,
+    "consolidate": 11000000
+  },
+  "unsignedBytes": {
+    "approval": 256,
+    "deposit": 512,
+    "transfer": 98304,
+    "claim": 98304,
+    "withdraw": 98304,
+    "convert": 98304,
+    "consolidate": 196608
+  },
+  "basis": {
+    "sourceDigest": "218d49aa17bc013832218fd832703dce2c811e990fc4d984897a7ebbb93e8bcc",
+    "measurements": {
+      "deposit": ["deposit-idle"],
+      "transfer": ["transfer-2-relayed"],
+      "claim": ["transfer-1-relayed"],
+      "withdraw": ["withdraw-2-relayed"],
+      "convert": ["convert-idle-aave-2-relayed", "convert-aave-idle-2-relayed"],
+      "consolidate": ["consolidate-relayed"]
+    },
+    "method": "Each budget covers its most expensive listed receipt times headroomBps / 10000, rounded up. A consolidation includes the fee transaction and the merge. scripts/lib/action-gas.ts --check fails once a measurement outgrows its budget."
+  }
+}

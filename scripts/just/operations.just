@@ -1,0 +1,60 @@
+# Print the repository release version. Pass --verify-tag to check the tag at HEAD.
+[group('release')]
+release-version *args:
+    @{{node}} scripts/release/version.ts "$@"
+
+# Package the built wallet as a relayer-served mirror site (run just build-web first).
+[group('release')]
+mirror-package *args:
+    {{node}} scripts/mirror/package.ts "$@"
+
+# Point an ENS name at the published site release. A dry run unless --broadcast.
+[group('release')]
+mirror-ens *args:
+    {{node}} scripts/mirror/publish-ens.ts "$@"
+
+# Create the relayer's executor and its settings (make init).
+[group('relayer')]
+intent-init *args:
+    make init "$@"
+
+# Build and start the relayer (make run).
+[group('relayer')]
+intent-run *args:
+    make run "$@"
+
+# Migrate the relayer's transfer and intent-book schema as the database owner (make delivery-migrate).
+[group('relayer')]
+relayer-delivery-migrate *args:
+    make delivery-migrate "$@"
+
+# Measure the relayed actions' gas on an Anvil mainnet fork and write config/measured-gas.json.
+[group('relayer')]
+measure-gas *args: build-sdk build-contracts build-stark-cli
+    {{node}} scripts/tests/integration/relayer-seal-fork.ts --write-gas "$@"
+
+# Aggregate 2–16 wallet proofs live and verify the root. Pass --count N.
+[group('prover')]
+demo-batch *args:
+    scripts/hash-based/demo-batch.sh "$@"
+
+# Prove two fresh consolidations (8 -> 1, and 3 + 5 dummies -> 1); Rust only.
+[group('prover')]
+demo-consolidate:
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- demo-consolidate
+
+# Prove a fresh transfer and withdraw, verify both in Rust and the withdraw in the EVM.
+[group('prover')]
+demo-transact *args: setup-contracts
+    scripts/hash-based/demo-transact.sh "$@"
+
+# Regenerate the hash-based verifiers, hasher, test vectors, SPEC domain tables and SDK vectors.
+[group('prover')]
+generate-verifiers:
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sol-hasher
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sol-transact
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sol-root --key ../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key --name RootTransact16P100 --paths 1
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sol-consolidate
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- vectors
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-domains
+    cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sdk-vectors

@@ -1,0 +1,345 @@
+import { useId, useState } from "react";
+import { Download, FileUp, KeyRound, Lock } from "lucide-react";
+import { backupAge, useBackupState } from "../../account-backup-status";
+import {
+  AUTO_LOCK_CHOICES,
+  autoLockMinutes,
+  setAutoLockMinutes,
+} from "../../account-session";
+import { accountError, downloadAccountFile } from "./account-actions";
+import { AutoBackupSettings } from "./AutoBackupSettings";
+import { PasskeySettingRow } from "./PasskeyUnlock";
+import { usePersistentStorage } from "../../account-auto-backup";
+import type { AccountPanel } from "./AccountDock";
+import { AccountAvatar } from "./AccountAvatar";
+import { sealAddressLabel } from "../SealAddressChip";
+import { accountLabel, useSavedAccounts } from "../../saved-accounts";
+import { useWeakDevicePassword } from "../../weak-device-password";
+import type { Session } from "../../types";
+import { en, say, t } from "../../../../shared/i18n/core";
+import "./account-dock.css";
+
+/**
+ * Settings → Account: the backup's age, the password, auto-lock and Lock. Self-contained so it can sit anywhere on the page.
+ */
+export function AccountSecuritySettings({
+  session,
+  hasAccounts,
+  openPanel,
+  lock,
+  disabled = false,
+}: {
+  /** The open account, or null while locked. */
+  session: Session | null;
+  hasAccounts: boolean;
+  openPanel: (panel: AccountPanel) => void;
+  /** Opens the AML page, where reports are made. */
+  lock: () => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const { state } = useBackupState(session);
+  const [minutes, setMinutes] = useState(autoLockMinutes);
+  const weak = useWeakDevicePassword();
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const privateSession = session?.vault.access ? session : null;
+  const persistent = usePersistentStorage();
+  const { accounts } = useSavedAccounts();
+  const account = accounts.find(
+    (saved) => saved.id === privateSession?.address,
+  );
+  const name = accountLabel(accounts, privateSession?.address);
+  // Locked: the one account saved here, by name; with several, any of them.
+  const only = accounts.length === 1 ? accounts[0].label : undefined;
+  async function run(action: () => Promise<void>) {
+    if (working) return;
+    setWorking(true);
+    setError("");
+    try {
+      await action();
+    } catch (failure) {
+      setError(accountError(failure));
+    } finally {
+      setWorking(false);
+    }
+  }
+  const busy = disabled || working;
+  return (
+    <section
+      className="panel settings-panel account-security"
+      aria-labelledby={`${id}-title`}
+    >
+      <div className="panel-heading">
+        <h2 id={`${id}-title`}>{t("Account and backup")}</h2>
+      </div>
+      {!privateSession ? (
+        <div className="setting-row">
+          <div>
+            <strong>
+              {hasAccounts
+                ? t("Account locked")
+                : t("No account on this device")}
+            </strong>
+            <p>
+              {hasAccounts
+                ? only === undefined
+                  ? t(
+                      "Unlock an account to see its backup and change how it opens.",
+                    )
+                  : t(
+                      "Unlock {account} to see its backup and change how it opens.",
+                      { account: only },
+                    )
+                : t(
+                    "Create an account, or restore one with its recovery words.",
+                  )}
+            </p>
+          </div>
+          <div className="account-setting-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => openPanel("open")}
+            >
+              <KeyRound size={15} />{" "}
+              {hasAccounts ? t("Unlock") : t("Get started")}
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => openPanel("restore")}
+            >
+              <FileUp size={15} /> {t("Restore with recovery words")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {account && (
+            <div className="setting-row account-identity">
+              <AccountAvatar account={account} size={36} />
+              <div>
+                <strong>{account.label}</strong>
+                <p>
+                  {account.address
+                    ? t("{address} · open in this tab", {
+                        address: sealAddressLabel(account.address),
+                      })
+                    : t("Open in this tab")}
+                </p>
+              </div>
+            </div>
+          )}
+          <div className="setting-row">
+            <div>
+              <strong>{t("Recovery file")}</strong>
+              <p
+                className={
+                  privateSession.vault.recoveryVerifiedAt
+                    ? undefined
+                    : "backup-outdated"
+                }
+              >
+                {privateSession.vault.recoveryVerifiedAt
+                  ? t(
+                      "Checked {age}. Your 24 words restore this account anywhere.",
+                      {
+                        age: say(
+                          backupAge(privateSession.vault.recoveryVerifiedAt),
+                        ),
+                      },
+                    )
+                  : t(
+                      "Not checked yet. Save it and drop it back in before your first deposit.",
+                    )}
+              </p>
+            </div>
+            <div className="account-setting-actions">
+              <button
+                type="button"
+                className={`button ${privateSession.vault.recoveryVerifiedAt ? "secondary" : "primary"}`}
+                disabled={busy}
+                onClick={() => openPanel("recovery-file")}
+              >
+                <Download size={15} />{" "}
+                {privateSession.vault.recoveryVerifiedAt
+                  ? t("Save or check again")
+                  : t("Save and check")}
+              </button>
+            </div>
+          </div>
+          {persistent === false && (
+            <p className="account-note" role="note">
+              {t(
+                "This browser may clear SEAL’s data when it runs low on space. Your recovery file and encrypted backup still restore everything; installing SEAL as an app usually keeps the data.",
+              )}
+            </p>
+          )}
+          <div className="setting-row">
+            <div>
+              <strong>{t("Account file")}</strong>
+              <p
+                className={
+                  state.kind === "outdated" ? "backup-outdated" : undefined
+                }
+                aria-live="polite"
+              >
+                {state.kind === "none"
+                  ? t("Not saved from this device yet.")
+                  : state.kind === "current"
+                    ? t("Up to date · saved {age}.", {
+                        age: say(backupAge(state.savedAt)),
+                      })
+                    : t(
+                        "Outdated · saved {age}; your account has changed since.",
+                        { age: say(backupAge(state.savedAt)) },
+                      )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`button ${state.kind === "current" ? "secondary" : "primary"}`}
+              disabled={busy}
+              onClick={() =>
+                void run(() => downloadAccountFile(privateSession))
+              }
+            >
+              <Download size={15} /> {t("Download")}
+            </button>
+          </div>
+          <AutoBackupSettings
+            session={privateSession}
+            openPanel={openPanel}
+            disabled={busy}
+          />
+          <div className="setting-row">
+            <div>
+              <strong>{t("Device password")}</strong>
+              <p>
+                {t(
+                  "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
+                )}
+              </p>
+              {weak && (
+                <p className="field-note setting-warning" role="status">
+                  {t(
+                    "Easy to guess. Change it: it guards your recovery words in this browser.",
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="account-setting-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("change-password")}
+              >
+                {t("Change device password")}
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => openPanel("check-password")}
+              >
+                {t("Test it")}
+              </button>
+            </div>
+          </div>
+          <PasskeySettingRow
+            session={privateSession}
+            turnOn={() => openPanel("passkey")}
+            disabled={busy}
+          />
+          <div className="setting-row">
+            <div>
+              <strong id={`${id}-lock`}>{t("Auto-lock")}</strong>
+              <p>
+                {t(
+                  "Locks after this long with no activity in any SEAL tab, and when you close the last one. A reload keeps it open.",
+                )}
+              </p>
+            </div>
+            <div
+              className="auto-lock-choices segmented-control"
+              role="radiogroup"
+              aria-labelledby={`${id}-lock`}
+            >
+              {AUTO_LOCK_CHOICES.map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  role="radio"
+                  aria-checked={minutes === choice}
+                  disabled={busy}
+                  onClick={() => {
+                    try {
+                      setAutoLockMinutes(choice);
+                      setMinutes(choice);
+                    } catch {
+                      setError(en("This browser couldn’t save the setting."));
+                    }
+                  }}
+                >
+                  {choice < 60
+                    ? t("{minutes} min", { minutes: choice })
+                    : t("1 h")}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>{t("Lock now")}</strong>
+              <p>
+                {name === undefined
+                  ? t(
+                      "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
+                    )
+                  : t(
+                      "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
+                      { account: name },
+                    )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={lock}
+            >
+              <Lock size={15} /> {t("Lock")}
+            </button>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>{t("Restore")}</strong>
+              <p>
+                {t(
+                  "Opens another account with its recovery words, or merges this account’s backups and files again.",
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => openPanel("restore")}
+            >
+              <FileUp size={15} /> {t("Restore")}
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {say(error)}
+        </p>
+      )}
+    </section>
+  );
+}

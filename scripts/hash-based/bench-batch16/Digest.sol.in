@@ -1,0 +1,13 @@
+    function _digest(uint256[N] memory pv, uint256 at) private pure returns (bytes32 d) {
+        // All callers select one of the six eight-word digest fields. Check the last
+        // index once before reading the fixed-size group from the decoded slot.
+        assert(at <= N - DIGEST);
+        assembly ("memory-safe") {
+            let p := add(pv, shl(5, at))
+            let a := or(shl(32, mload(p)), mload(add(p, 32)))
+            let b := or(shl(32, mload(add(p, 64))), mload(add(p, 96)))
+            let c := or(shl(32, mload(add(p, 128))), mload(add(p, 160)))
+            let e := or(shl(32, mload(add(p, 192))), mload(add(p, 224)))
+            d := or(shl(128, or(shl(64, a), b)), or(shl(64, c), e))
+        }
+    }

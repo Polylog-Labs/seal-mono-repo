@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/deposit-addresses",
+    "body": {
+      "terms": {
+        "position": "0x0000000000000000000000005ea1000000000000000000000000000000000101",
+        "precommitment": "0x0102030401020304010203040102030401020304010203040102030401020304",
+        "hint": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "maxFee": "3000000",
+        "maxFeeBps": 200,
+        "rescuer": "0x4444444444444444444444444444444444444444"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "address": "0xd6330b0b78920735fe79102c708dbec5918febe7",
+    "state": "watching",
+    "expiresAt": 1800086400,
+    "funded": false,
+    "sweeps": 0
+  }
+}

@@ -1,0 +1,83 @@
+.swap-review-sections {
+  display: contents;
+}
+/* Laptop windows beside a wallet sidebar: reduce the layout, not its scroll access. */
+@media (min-width: 761px) and (max-height: 800px) {
+  .swap-review-sections[data-section="amounts"]
+    .swap-detail:not(.swap-detail-primary),
+  .swap-review-sections[data-section="amounts"] .relay-recovery,
+  .swap-review-sections[data-section="fees"] .swap-detail-primary,
+  .swap-review-sections .relay-quote-heading {
+    display: none;
+  }
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .modal-panels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .modal-panel-tabs {
+    display: flex;
+    gap: 8px;
+  }
+  .action-review-modal .modal-panel-tabs button {
+    flex: 1;
+    padding: 10px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-soft);
+  }
+  .action-review-modal .modal-panel-tabs button[aria-pressed="true"] {
+    color: var(--blue);
+    border-color: var(--blue);
+    background: var(--blue-soft);
+  }
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .modal-panels[data-step="0"]
+    > :nth-child(3),
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .modal-panels[data-step="1"]
+    > :nth-child(2),
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .transaction-details:not(.transaction-in-progress):has(
+      .modal-panels[data-step="0"]
+    )
+    ~ .action-feedback {
+    display: none;
+  }
+  .action-review-modal:not(.deposit-modal):not(.receive-action-modal)
+    .modal-panels[data-step="0"]
+    > .modal-panel-next {
+    display: flex;
+    position: static;
+    width: 100%;
+  }
+}
+
+/* The card can be narrow at any desktop width; reserve space for the illustration. */
+@media (min-width: 761px) {
+  .peace-card {
+    display: flex;
+    flex-direction: column;
+  }
+  .peace-card .peace-text {
+    padding-bottom: 8px;
+  }
+  :root .peace-card .privacy-mascot {
+    position: relative;
+    align-self: flex-end;
+    /* 250px made the Overview's two top cards about 20% taller than they need to be. */
+    width: 150px;
+    max-width: 100%;
+    height: auto;
+    margin-top: auto;
+    right: 0;
+    bottom: 0;
+  }
+  /* The wide two-seal picture sits lower and a little in from the edge. */
+  :root .peace-card-long .privacy-mascot {
+    right: 56px;
+    bottom: -30px;
+  }
+}

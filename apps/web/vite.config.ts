@@ -1,0 +1,210 @@
+import { defineConfig, loadEnv } from "vite";
+import { starkProverVersion } from "../../scripts/build/stark-prover-version.ts";
+import { frontendPolicyPlugin } from "../../scripts/lib/frontend-policy.ts";
+import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
+import {
+  depositScreeningEnabled,
+  serveDepositScreening,
+} from "./server/deposit-screening.ts";
+import marketHandler from "./server/market.ts";
+import sepoliaRpc from "./server/sepolia-rpc.ts";
+import type { Connect, Plugin } from "vite";
+import { createHash } from "node:crypto";
+import { cpSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+const marketMiddleware =
+  (enabled: boolean, testnetConfig?: string): Connect.NextHandleFunction =>
+  (request, response, next) => {
+    if (
+      testnetConfig &&
+      request.url?.split("?")[0] === "/" + basename(testnetConfig)
+    ) {
+      response.setHeader("Content-Type", "application/json");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(readFileSync(testnetConfig));
+      return;
+    }
+    if (request.url === "/api/deposit-screening") {
+      void serveDepositScreening(request, response, enabled).catch(next);
+      return;
+    }
+    if (request.url?.split("?")[0] === "/api/sepolia-rpc") {
+      void sepoliaRpc(request, response).catch(next);
+      return;
+    }
+    if (request.url?.split("?")[0] !== "/api/market") return next();
+    void marketHandler(request, response).catch(next);
+  };
+/** public/ files that run or configure code: workers, prover scripts, WebAssembly, runtime config. */
+const RUNS_CODE = /\.(?:js|mjs|wasm|json|webmanifest)$/;
+// Vite's public directory is also used by local dev servers. Only ship the
+// pinned runtime, static site assets and the build's selected deployment.
+const siteAssets = new Set([
+  ".well-known",
+  "fonts",
+  "illustrations",
+  "tokens",
+  "prover",
+  "unlock-worker.js",
+  "manifest.webmanifest",
+  "apple-touch-icon.png",
+  "seal-app-192.png",
+  "seal-app-512.png",
+  "seal-brand-small.webp",
+  "seal-icon.png",
+  "seal-pool-social.png",
+  "seal-social.png",
+  "preview-config.json",
+  "preview-base-config.json",
+]);
+/**
+ * Names this build in index.html (`<meta name="seal-build">`): a hash of the page, of every file
+ * Vite emitted, and of the public/ files that run or configure code, by name and content. An
+ * honest new release (and a stale tab's reload into it) is not handed the unlock of an older one
+ * (src/account-session.ts); code already running in the origin can still claim any build. The
+ * development server writes none and reads as "development".
+ */
+const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
+  const included = (name: string) =>
+    siteAssets.has(name) || (name === configName && !testnetConfig);
+  let publicDir = "";
+  return {
+    name: "seal-build-identity",
+    configResolved(config) {
+      publicDir = config.publicDir;
+    },
+    writeBundle(options) {
+      if (!options.dir || !publicDir) return;
+      if (testnetConfig) cpSync(testnetConfig, join(options.dir, configName));
+      for (const entry of readdirSync(publicDir)) {
+        if (included(entry))
+          cpSync(join(publicDir, entry), join(options.dir, entry), {
+            recursive: true,
+          });
+      }
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle }) {
+        if (!bundle) return;
+        const hash = createHash("sha256").update(html);
+        for (const name of Object.keys(bundle).sort()) {
+          const file = bundle[name];
+          hash.update(`\0${name}\0`);
+          hash.update(file.type === "chunk" ? file.code : file.source);
+        }
+        const publicCode = publicDir
+          ? readdirSync(publicDir, { recursive: true, encoding: "utf8" })
+              .filter(
+                (name) =>
+                  included(name.split(/[\\/]/, 1)[0]) && RUNS_CODE.test(name),
+              )
+              .sort()
+          : [];
+        if (testnetConfig) {
+          hash.update(`\0public/${configName}\0`);
+          hash.update(readFileSync(testnetConfig));
+        }
+        for (const name of publicCode) {
+          hash.update(`\0public/${name}\0`);
+          hash.update(readFileSync(join(publicDir, name)));
+        }
+        return [
+          {
+            tag: "meta",
+            attrs: {
+              name: "seal-build",
+              content: hash.digest("hex").slice(0, 32),
+            },
+            injectTo: "head-prepend",
+          },
+        ];
+      },
+    },
+  };
+};
+const appRoot = fileURLToPath(new URL("./", import.meta.url));
+export default defineConfig(({ command, mode, isPreview }) => {
+  const env = { ...loadEnv(mode, appRoot, "VITE_"), ...process.env };
+  const screening = depositScreeningEnabled(env);
+  const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
+  const testnetConfig =
+    configName === "mainnet-config.json"
+      ? join(process.env.SEAL_WALLET_REHEARSAL_RUN || fileURLToPath(new URL("../../config/ethereum", import.meta.url)), configName)
+      : configName === "testnet-config.json"
+        ? join(
+            process.env.SEAL_TESTNET_RUN ||
+              fileURLToPath(new URL("../../config/sepolia", import.meta.url)),
+            configName,
+          )
+        : undefined;
+
+  return {
+    define: {
+      // Where this build serves its prover: /prover/<version>/ (scripts/build/stark-prover-version.ts).
+      "import.meta.env.VITE_STARK_PROVER": JSON.stringify(starkProverVersion()),
+      "import.meta.env.VITE_DEPOSIT_SCREENING": JSON.stringify(
+        screening ? "true" : "false",
+      ),
+    },
+    plugins: [
+      react(),
+      buildIdentity(configName, testnetConfig),
+      frontendPolicyPlugin({
+        appRoot,
+        env,
+        testnetConfig,
+        previewServer: Boolean(isPreview),
+        development: command === "serve" && !isPreview,
+      }),
+      {
+        name: "seal-market-api",
+        configureServer(server) {
+          server.middlewares.use(marketMiddleware(screening, testnetConfig));
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use(marketMiddleware(screening));
+        },
+      },
+    ],
+    worker: {
+      rollupOptions: {
+        output: {
+          entryFileNames: "assets/workers/[name]-[hash].js",
+          chunkFileNames: "assets/workers/[name]-[hash].js",
+        },
+      },
+    },
+    build: {
+      copyPublicDir: false,
+      manifest: true,
+    },
+    server: {
+      fs: { allow: [fileURLToPath(new URL("../../", import.meta.url))] },
+      cors: false,
+      port: 5173,
+      strictPort: true,
+      // Long proof qualification runs must survive unrelated source rebuilds.
+      hmr: process.env.SEAL_DISABLE_HMR === "1" ? false : undefined,
+      watch:
+        process.env.SEAL_DISABLE_HMR === "1"
+          ? null
+          : {
+              ignored: [
+                "**/playwright-report/**",
+                "**/playwright-report-*/**",
+                "**/test-results/**",
+                "**/test-results-*/**",
+                "**/e2e/**",
+                "**/*.test.ts",
+              ],
+            },
+    },
+    preview: { cors: false },
+    test: {
+      include: ["src/**/*.test.{ts,tsx}", "server/**/*.test.ts"],
+      setupFiles: ["./src/test-storage-setup.ts"],
+    },
+  };
+});

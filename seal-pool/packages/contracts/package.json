@@ -1,0 +1,14 @@
+{
+  "name": "@seal-pool/contracts",
+  "version": "0.1.0",
+  "description": "Solidity contracts for the privacy-preserving yield vault",
+  "license": "MIT",
+  "scripts": {
+    "build": "forge build",
+    "test": "forge test --match-path \"test/seal/*\"",
+    "format:check": "forge fmt --check",
+    "lint": "just lint-solidity",
+    "lint:fix": "forge fmt"
+  },
+  "type": "module"
+}

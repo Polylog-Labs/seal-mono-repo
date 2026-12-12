@@ -1,0 +1,366 @@
+diff -ru upstream/recursion/src/backend/fri.rs vendor/p3-recursion-3a69ba6/src/backend/fri.rs
+--- upstream/recursion/src/backend/fri.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/backend/fri.rs	2026-12-10 01:29:12
+@@ -2514,6 +2514,22 @@
+                 checked_statement_targets(consumed, source, builder)
+             }
+ 
++            fn verified_statement_base_targets(
++                &self,
++                result: &Self::VerifierResult,
++                source: &TrustedChildStatementLayout,
++            ) -> Result<Vec<crate::Target>, VerificationError> {
++                let consumed = match &result.inner {
++                    FriVerifierResult::UniStark(builder, ..) => {
++                        ConsumedStatementTargets::Uni(&builder.air_public_targets)
++                    }
++                    FriVerifierResult::BatchStark(builder, ..) => {
++                        ConsumedStatementTargets::Batch(&builder.air_public_targets)
++                    }
++                };
++                crate::prepared::checked_statement_base_targets(consumed, source).map(<[_]>::to_vec)
++            }
++
+             fn constrain_trusted_preprocessing(
+                 &self,
+                 circuit: &mut CircuitBuilder<SC::Challenge>,
+diff -ru upstream/recursion/src/backend/mod.rs vendor/p3-recursion-3a69ba6/src/backend/mod.rs
+--- upstream/recursion/src/backend/mod.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/backend/mod.rs	2026-12-10 01:29:12
+@@ -24,6 +24,15 @@
+     _marker: PhantomData<F>,
+ }
+ 
++// PATCH(seal, vendor/PATCHES.md §4, change 3): read-only access to the raw verifier result,
++// so a caller can feed the child statement targets (the ones `verified_statement_targets`
++// selects) into further gadgets instead of only re-exporting them.
++impl<R, C, F> CheckedVerifierResult<R, C, F> {
++    pub const fn inner(&self) -> &R {
++        &self.inner
++    }
++}
++
+ impl<R, C, F> CheckedVerifierResult<R, C, F> {
+     pub(crate) const fn new(
+         inner: R,
+diff -ru upstream/recursion/src/pcs/mmcs.rs vendor/p3-recursion-3a69ba6/src/pcs/mmcs.rs
+--- upstream/recursion/src/pcs/mmcs.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/mmcs.rs	2026-12-10 01:29:12
+@@ -56,6 +56,38 @@
+         })
+ }
+ 
++// PATCH(seal, vendor/PATCHES.md §4): claim hiding-MMCS salts through the ALU.
++//
++// Salts are circuit private inputs whose only consumer is the leaf hash. With a D=1 permutation
++// over an extension field (`use_per_base_lift`, e.g. KoalaBear D5 + Poseidon1-16) the sponge
++// takes each lifted base coefficient as a lane directly, so no ALU op ever reads a salt and
++// `Circuit::generate_preprocessed_columns` fails with `UnclaimedPrivateInput`. The D4 path is
++// unaffected: it packs coefficients with `recompose_base_coeffs_to_ext_via_alu`, which is how
++// upstream claims hash-only private inputs. Here each salt is the operand of one extra ALU row,
++// `s * 2`, whose output is discarded (the builder folds `s * 1` and `s + 0` away; the optimizer
++// only deduplicates and fuses, so the row survives). That row is the salt's bus creator; the
++// sponge still absorbs `s` itself, so the hashed value is unchanged, and the Poseidon input
++// lookup still holds it to the base field. Cost: one ALU row per salt element per opening.
++fn claim_salts_for_lifted_absorb<F, EF>(
++    circuit: &mut CircuitBuilder<EF>,
++    permutation_config: &PermConfig,
++    salt: &[Target],
++) -> Vec<Target>
++where
++    F: Field,
++    EF: ExtensionField<F>,
++{
++    if permutation_config.d() == 1 && <EF as BasedVectorSpace<F>>::DIMENSION > 1 {
++        let two = circuit.define_const(EF::TWO);
++        for &s in salt {
++            let _claim = circuit.mul(s, two);
++        }
++        salt.to_vec()
++    } else {
++        salt.to_vec()
++    }
++}
++
+ /// Hash base field coefficients using overwrite-mode sponge (matching native PaddingFreeSponge).
+ ///
+ /// Native `PaddingFreeSponge` uses "overwrite mode": when absorbing a partial chunk,
+@@ -224,6 +256,28 @@
+         .collect()
+ }
+ 
++/// PATCH(seal, vendor/PATCHES.md §4, change 4): hash base-field targets exactly as the native
++/// `PaddingFreeSponge` over the same permutation does (zero initial state, overwrite mode),
++/// returning the `rate` digest targets. Used to compress aggregation statements.
++pub fn hash_base_targets<F, EF>(
++    circuit: &mut CircuitBuilder<EF>,
++    permutation_config: &PermConfig,
++    values: &[Target],
++) -> Result<Vec<Target>, CircuitBuilderError>
++where
++    F: Field + PrimeField64,
++    EF: ExtensionField<F>,
++{
++    add_hash_base_coeffs_overwrite::<F, EF>(
++        circuit,
++        permutation_config,
++        values,
++        true,
++        BaseCoeffPacking::Alu,
++        false,
++    )
++}
++
+ /// Hash extension field elements directly (no recompose). Use when values are already
+ /// extension elements (e.g. FRI commit-phase evals). Absorbs in chunks of `rate_ext`.
+ ///
+@@ -515,10 +569,17 @@
+         // that matrix's coefficients before the next matrix in the height group.
+         let all_base_coeffs: Vec<Target> = heights_tallest_first
+             .peeking_take_while(|(_, dims)| dims.height.next_power_of_two() == curr_height)
+-            .flat_map(|(mat_idx, _)| {
+-                let mut coeffs: Vec<Target> = opened_base_coeffs[mat_idx].clone();
++            .map(|(mat_idx, _)| (mat_idx, opened_base_coeffs[mat_idx].clone()))
++            .collect::<Vec<_>>()
++            .into_iter()
++            .flat_map(|(mat_idx, mut coeffs)| {
+                 if let Some(salts) = salts {
+-                    coeffs.extend(salts[mat_idx].iter().copied());
++                    // PATCH(seal): see `claim_salts_for_lifted_absorb`.
++                    coeffs.extend(claim_salts_for_lifted_absorb::<F, EF>(
++                        circuit,
++                        &permutation_config,
++                        &salts[mat_idx],
++                    ));
+                 }
+                 coeffs
+             })
+@@ -628,7 +689,12 @@
+                     };
+                     all_base.extend(coeffs);
+                 }
+-                all_base.extend(salts[mat_idx].iter().copied());
++                // PATCH(seal): see `claim_salts_for_lifted_absorb`.
++                all_base.extend(claim_salts_for_lifted_absorb::<F, EF>(
++                    circuit,
++                    &permutation_config,
++                    &salts[mat_idx],
++                ));
+             }
+             add_hash_base_coeffs_overwrite::<F, EF>(
+                 circuit,
+diff -ru upstream/recursion/src/pcs/mod.rs vendor/p3-recursion-3a69ba6/src/pcs/mod.rs
+--- upstream/recursion/src/pcs/mod.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/mod.rs	2026-12-10 01:29:12
+@@ -16,7 +16,7 @@
+     ValidatedFriContext, Witness, fri_proof_num_queries, verify_fri_circuit,
+ };
+ pub use mmcs::{
+-    FriQueryLayout, FriQueryPaths, convert_merkle_proof_to_siblings, replay_fri_query_layout,
++    FriQueryLayout, FriQueryPaths, convert_merkle_proof_to_siblings, hash_base_targets, replay_fri_query_layout,
+     restore_fri_query_paths, restore_hiding_fri_query_paths, restore_whir_query_paths,
+     set_fri_mmcs_private_data, set_fri_mmcs_private_data_arity4, set_whir_mmcs_private_data,
+     verify_batch_circuit, verify_batch_circuit_arity4, verify_batch_circuit_from_extension_opened,
+diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/prepared/mod.rs
+--- upstream/recursion/src/prepared/mod.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/prepared/mod.rs	2026-12-10 01:29:12
+@@ -54,7 +54,7 @@
+ use p3_lookup::logup::LogUpGadget;
+ use p3_uni_stark::{StarkGenericConfig, Val};
+ pub use trusted::{
+-    TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource,
++    PairExports, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource,
+ };
+ 
+ use crate::recursion::{PcsRecursionBackend, RecursionInput};
+@@ -78,7 +78,7 @@
+ }
+ 
+ impl TrustedChildStatementLayout {
+-    pub(crate) fn uni(
++    pub fn uni(
+         public_values_len: usize,
+         schema: StatementSchema,
+     ) -> Result<Self, VerificationError> {
+@@ -101,7 +101,7 @@
+         })
+     }
+ 
+-    pub(crate) fn batch(layout: &StatementLayout) -> Self {
++    pub fn batch(layout: &StatementLayout) -> Self {
+         Self {
+             kind: TrustedChildStatementKind::Batch,
+             schema: layout.schema().clone(),
+@@ -137,6 +137,22 @@
+     source: &TrustedChildStatementLayout,
+     builder: &CircuitBuilder<F>,
+ ) -> Result<VerifiedStatementTargets<F>, VerificationError> {
++    let targets = checked_statement_base_targets(consumed, source)?;
++    // SAFETY: `targets` are selected directly from the audited verifier result built in
++    // `builder`; the checks in `checked_statement_base_targets` bind their branch, table,
++    // flattened length, and source schema.
++    unsafe {
++        VerifiedStatementTargets::new_unchecked(builder, source.schema.clone(), targets.to_vec())
++    }
++    .map_err(VerificationError::CircuitBuilder)
++}
++
++/// PATCH(seal, vendor/PATCHES.md §4, change 4): the checked selection of
++/// [`checked_statement_targets`], as the consumed targets themselves.
++pub(crate) fn checked_statement_base_targets<'a>(
++    consumed: ConsumedStatementTargets<'a>,
++    source: &TrustedChildStatementLayout,
++) -> Result<&'a [crate::Target], VerificationError> {
+     let targets = match (consumed, source.kind) {
+         (ConsumedStatementTargets::Uni(targets), TrustedChildStatementKind::Uni) => targets,
+         (ConsumedStatementTargets::Batch(_), TrustedChildStatementKind::Uni)
+@@ -166,12 +182,7 @@
+             targets.len()
+         )));
+     }
+-    // SAFETY: `targets` are selected directly from the audited verifier result built in
+-    // `builder`; the checks above bind their branch, table, flattened length, and source schema.
+-    unsafe {
+-        VerifiedStatementTargets::new_unchecked(builder, source.schema.clone(), targets.to_vec())
+-    }
+-    .map_err(VerificationError::CircuitBuilder)
++    Ok(targets)
+ }
+ 
+ /// Explicit opt-in for recursive commitment targets whose complete native identity can be
+@@ -333,6 +344,19 @@
+         source: &TrustedChildStatementLayout,
+         builder: &CircuitBuilder<SC::Challenge>,
+     ) -> Result<VerifiedStatementTargets<SC::Challenge>, VerificationError>;
++
++    /// PATCH(seal, vendor/PATCHES.md §4, change 4): the same checked targets as
++    /// [`Self::verified_statement_targets`], for a parent that exports a function of them
++    /// (`TrustedPreparedAggregation::new_with_exports`) instead of installing them unchanged.
++    fn verified_statement_base_targets(
++        &self,
++        _result: &Self::VerifierResult,
++        _source: &TrustedChildStatementLayout,
++    ) -> Result<Vec<crate::Target>, VerificationError> {
++        Err(VerificationError::InvalidProofShape(
++            "this backend does not expose verified statement targets".into(),
++        ))
++    }
+ 
+     /// Constrain the preprocessing commitment allocated by `result` to `expected`, including
+     /// enforcing equal presence and the complete commitment's exact root/limb cardinality.
+diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/src/prepared/trusted.rs
+--- upstream/recursion/src/prepared/trusted.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/prepared/trusted.rs	2026-12-10 01:29:12
+@@ -27,6 +27,15 @@
+ use crate::traits::RecursiveAir;
+ use crate::verifier::VerificationError;
+ 
++/// PATCH(seal, vendor/PATCHES.md §4, change 4): builds a parent statement from the checked left and
++/// right child statement targets, in the parent's builder.
++pub type PairExports<'f, EF> = dyn FnOnce(
++        &mut p3_circuit::CircuitBuilder<EF>,
++        &[crate::Target],
++        &[crate::Target],
++    ) -> Result<alloc::vec::Vec<p3_circuit::StatementExport>, VerificationError>
++    + 'f;
++
+ /// Trusted construction source for a child relation fixed inside a recursive verifier circuit.
+ ///
+ /// The configuration and preprocessing commitment are owned by the source. A batch source owns
+@@ -377,0 +387,8 @@
++    /// PATCH(seal, vendor/PATCHES.md §4, change 5): inspect the compiled circuit and
++    /// the child verifier result together to audit the Statement wiring.
++    pub const fn compiled_verifier(
++        &self,
++    ) -> (&Circuit<InSC::Challenge>, &<B as PcsRecursionBackend<InSC, A, D>>::VerifierResult) {
++        (&self.circuit, &self.result)
++    }
++
+@@ -513,9 +530,23 @@
+         backend: B,
+         params: ProveNextLayerParams,
+     ) -> Result<Self, VerificationError> {
+-        Self::new_with_composition(left, right, output_config, backend, params, None)
++        Self::new_with_composition(left, right, output_config, backend, params, None, None)
+     }
+ 
++    /// PATCH(seal, vendor/PATCHES.md §4, change 4): a trusted merger whose statement is
++    /// `exports(left targets, right targets)`, built in this circuit, instead of the ordered
++    /// concatenation. The targets are the ones `verified_statement_targets` selects.
++    pub fn new_with_exports(
++        left: TrustedPreparedSource<'left_air, '_, InSC, A1>,
++        right: TrustedPreparedSource<'right_air, '_, InSC, A2>,
++        output_config: OutSC,
++        backend: B,
++        params: ProveNextLayerParams,
++        exports: alloc::boxed::Box<PairExports<'_, InSC::Challenge>>,
++    ) -> Result<Self, VerificationError> {
++        Self::new_with_composition(left, right, output_config, backend, params, None, Some(exports))
++    }
++
+     /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
+     /// The child relation determines the meaning of its count; this constructor compiles
+     /// coefficientwise continuity and integer-safe count addition into the parent relation.
+@@ -527,7 +558,7 @@
+         params: ProveNextLayerParams,
+         layout: StateTransitionLayout,
+     ) -> Result<Self, VerificationError> {
+-        Self::new_with_composition(left, right, output_config, backend, params, Some(layout))
++        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None)
+     }
+ 
+     #[allow(
+@@ -541,6 +572,7 @@
+         backend: B,
+         params: ProveNextLayerParams,
+         state_transition_layout: Option<StateTransitionLayout>,
++        exports: Option<alloc::boxed::Box<PairExports<'_, InSC::Challenge>>>,
+     ) -> Result<Self, VerificationError> {
+         preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
+         preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
+@@ -630,7 +662,25 @@
+                 &right_statement,
+                 &builder,
+             )?;
+-        let output_schema = if let Some(layout) = &state_transition_layout {
++        let output_schema = if let Some(exports) = exports {
++            let left_base =
++                <B as TrustedPcsRecursionBackend<InSC, A1, D>>::verified_statement_base_targets(
++                    &backend,
++                    &left_result,
++                    &left_statement,
++                )?;
++            let right_base =
++                <B as TrustedPcsRecursionBackend<InSC, A2, D>>::verified_statement_base_targets(
++                    &backend,
++                    &right_result,
++                    &right_statement,
++                )?;
++            drop((left_targets, right_targets));
++            let exports = exports(&mut builder, &left_base, &right_base)?;
++            builder
++                .set_statement_exports::<Val<InSC>>(&exports)
++                .map_err(VerificationError::CircuitBuilder)?
++        } else if let Some(layout) = &state_transition_layout {
+             VerifiedStatementTargets::install_state_transition::<Val<InSC>>(
+                 left_targets,
+                 right_targets,
+@@ -671,6 +721,18 @@
+         })
+     }
+ 
++    /// PATCH(seal, vendor/PATCHES.md §4, change 5): inspect the compiled circuit and
++    /// the child verifier results together to audit the Statement wiring.
++    pub const fn compiled_verifiers(
++        &self,
++    ) -> (
++        &Circuit<InSC::Challenge>,
++        &<B as PcsRecursionBackend<InSC, A1, D>>::VerifierResult,
++        &<B as PcsRecursionBackend<InSC, A2, D>>::VerifierResult,
++    ) {
++        (&self.circuit, &self.left_result, &self.right_result)
++    }
++
+     /// Validate both witness-only inputs before either result packs witness values.
+     pub fn check_inputs(
+         &self,

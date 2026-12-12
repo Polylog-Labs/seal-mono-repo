@@ -1,0 +1,50 @@
+@import "./style.css";
+
+.legal-wrap {
+  width: min(680px, calc(100% - 40px));
+  margin-inline: auto;
+}
+.legal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-block: 32px;
+}
+.legal-header .wordmark {
+  font-size: 35px;
+}
+.legal-header > a:last-child,
+.legal-date,
+.legal-footer {
+  color: var(--muted);
+  font-size: 13px;
+}
+.legal-copy {
+  padding-block: 32px;
+}
+.legal-copy h1 {
+  font-size: clamp(32px, 6vw, 44px);
+}
+.legal-copy p {
+  margin-top: 20px;
+}
+.legal-copy .legal-date {
+  margin-top: 12px;
+}
+.legal-copy a,
+.legal-footer a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.legal-copy a {
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+.legal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  padding-block: 24px 40px;
+}

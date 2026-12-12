@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "SEAL · Your private account",
+  "short_name": "SEAL",
+  "description": "Send and earn privately from a shielded balance.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafd",
+  "theme_color": "#f8fafd",
+  "icons": [
+    { "src": "/seal-app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/seal-app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}

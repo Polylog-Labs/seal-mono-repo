@@ -1,0 +1,173 @@
+/*
+ * The storage reminder floats over the page, never in it, so pages keep their places: bottom
+ * right on wide screens; on a phone just above the bottom navigation, clear of the controls at
+ * the top of each page. There a ticket's pinned action rises above it (mobile-fit.css). It steps
+ * aside while a docked panel (a review, a deposit) is open, and on a phone while the keyboard is.
+ */
+.storage-reminder {
+  position: fixed;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 80;
+  width: min(400px, calc(100vw - 48px));
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 32px #02122930;
+  animation: storage-reminder-in 220ms ease-out;
+}
+/* A docked panel (a review, a proof, a deposit) has the person's attention, and the reminder
+   would sit over it: it steps aside until the panel closes, at every width. */
+:root:has(.dock-panel:not([hidden])) .storage-reminder {
+  display: none;
+}
+@keyframes storage-reminder-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .storage-reminder {
+    animation: none;
+  }
+}
+@media (max-width: 760px) {
+  .storage-reminder {
+    right: 12px;
+    bottom: calc(var(--mobile-nav-space, 70px) + 8px);
+    left: 12px;
+    width: auto;
+  }
+  :root[data-keyboard="open"] .storage-reminder {
+    display: none;
+  }
+}
+.webkit-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 4px 10px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.webkit-notice-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--blue);
+}
+.webkit-notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.webkit-notice-body p {
+  margin: 0;
+}
+.webkit-notice-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.webkit-notice-steps {
+  margin: 6px 0 2px;
+  padding-left: 20px;
+  color: var(--muted);
+}
+.webkit-notice-steps li + li {
+  margin-top: 2px;
+}
+.webkit-notice-steps svg {
+  vertical-align: -2px;
+  color: var(--text);
+}
+.webkit-notice-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px 0 -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.webkit-notice-close:hover,
+.webkit-notice-close:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+/* The account-file reminder: what's at stake in a line, then Download, auto-backup, Later. */
+.backup-nudge {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.backup-nudge > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--blue);
+}
+.backup-nudge-text {
+  flex: 1;
+  min-width: 0;
+}
+.backup-nudge-text strong {
+  display: block;
+  font-size: 14px;
+}
+.backup-nudge-text p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+.backup-nudge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.backup-nudge-actions .button {
+  min-height: 36px;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+.backup-nudge-actions .button svg {
+  vertical-align: -3px;
+}
+.backup-nudge-later {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 0 6px;
+  color: var(--muted);
+}
+.backup-nudge-error {
+  color: var(--danger-text);
+}
+@media (max-width: 760px) {
+  .backup-nudge {
+    padding: 10px 12px;
+    font-size: 12.5px;
+  }
+  .backup-nudge-text strong {
+    font-size: 13.5px;
+  }
+  .backup-nudge-actions {
+    margin-top: 8px;
+  }
+}

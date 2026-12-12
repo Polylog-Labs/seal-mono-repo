@@ -1,0 +1,449 @@
+{
+  "version": 1,
+  "chainId": "1",
+  "networkFees": {
+    "model": "ethereum"
+  },
+  "nativeUsd": {
+    "address": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+    "decimals": 8,
+    "maxAgeSeconds": 3960,
+    "referenceName": "ETH / USD",
+    "referencePath": "eth-usd",
+    "heartbeatSeconds": 3600,
+    "deviationPercent": 0.5
+  },
+  "assets": {
+    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": {
+      "decimals": 6,
+      "symbol": "USDC",
+      "usd": {
+        "address": "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6",
+        "decimals": 8,
+        "maxAgeSeconds": 91080,
+        "referenceName": "USDC / USD",
+        "referencePath": "usdc-usd",
+        "heartbeatSeconds": 82800,
+        "deviationPercent": 0.25
+      }
+    },
+    "0xdAC17F958D2ee523a2206206994597C13D831ec7": {
+      "decimals": 6,
+      "symbol": "USDT",
+      "usd": {
+        "address": "0x3E7d1eAB13ad0104d2750B8863b489D65364e32D",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "USDT / USD",
+        "referencePath": "usdt-usd",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 0.25
+      }
+    },
+    "0x6B175474E89094C44Da98b954EedeAC495271d0F": {
+      "decimals": 18,
+      "symbol": "DAI",
+      "usd": {
+        "address": "0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9",
+        "decimals": 8,
+        "maxAgeSeconds": 3960,
+        "referenceName": "DAI / USD",
+        "referencePath": "dai-usd",
+        "heartbeatSeconds": 3600,
+        "deviationPercent": 0.25
+      }
+    },
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": {
+      "decimals": 18,
+      "symbol": "WETH",
+      "nativeWrapped": true
+    },
+    "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599": {
+      "decimals": 8,
+      "symbol": "WBTC",
+      "usd": [
+        {
+          "address": "0xfdFD9C85aD200c506Cf9e21F1FD8dd01932FBB23",
+          "decimals": 8,
+          "maxAgeSeconds": 95040,
+          "referenceName": "WBTC / BTC",
+          "referencePath": "wbtc-btc",
+          "heartbeatSeconds": 86400,
+          "deviationPercent": 0.5
+        },
+        {
+          "address": "0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c",
+          "decimals": 8,
+          "maxAgeSeconds": 3960,
+          "referenceName": "BTC / USD",
+          "referencePath": "btc-usd",
+          "heartbeatSeconds": 3600,
+          "deviationPercent": 0.5
+        }
+      ]
+    },
+    "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0": {
+      "decimals": 18,
+      "symbol": "wstETH",
+      "usd": {
+        "address": "0x164b276057258d81941e97B0a900D4C7B358bCe0",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "wstETH / USD Calculated",
+        "referencePath": "wsteth-usd-calculated",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 0.5
+      }
+    },
+    "0x514910771AF9Ca656af840dff83E8264EcF986CA": {
+      "decimals": 18,
+      "symbol": "LINK",
+      "usd": {
+        "address": "0x2c1d072e956AFFC0D435Cb7AC38EF18d24d9127c",
+        "decimals": 8,
+        "maxAgeSeconds": 3960,
+        "referenceName": "LINK / USD",
+        "referencePath": "link-usd",
+        "heartbeatSeconds": 3600,
+        "deviationPercent": 0.5
+      }
+    },
+    "0xdC035D45d973E3EC169d2276DDab16f1e407384F": {
+      "decimals": 18,
+      "symbol": "USDS",
+      "usd": {
+        "address": "0xfF30586cD0F29eD462364C7e81375FC0C71219b1",
+        "decimals": 8,
+        "maxAgeSeconds": 91080,
+        "referenceName": "USDS / USD",
+        "referencePath": "usds-usd",
+        "heartbeatSeconds": 82800,
+        "deviationPercent": 0.3
+      }
+    },
+    "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf": {
+      "decimals": 8,
+      "symbol": "cbBTC",
+      "usd": {
+        "address": "0x2665701293fCbEB223D11A08D826563EDcCE423A",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "cbBTC / USD",
+        "referencePath": "cbbtc-usd",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 2
+      }
+    },
+    "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3": {
+      "decimals": 18,
+      "symbol": "USDe",
+      "usd": {
+        "address": "0xa569d910839Ae8865Da8F8e70FfFb0cBA869F961",
+        "decimals": 8,
+        "maxAgeSeconds": 91080,
+        "referenceName": "USDe / USD",
+        "referencePath": "usde-usd",
+        "heartbeatSeconds": 82800,
+        "deviationPercent": 0.5
+      }
+    },
+    "0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee": {
+      "decimals": 18,
+      "symbol": "weETH",
+      "usd": [
+        {
+          "address": "0x5c9C449BbC9a6075A2c061dF312a35fd1E05fF22",
+          "decimals": 18,
+          "maxAgeSeconds": 95040,
+          "referenceName": "weETH / ETH",
+          "referencePath": "weeth-eth",
+          "heartbeatSeconds": 86400,
+          "deviationPercent": 0.5
+        },
+        {
+          "address": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+          "decimals": 8,
+          "maxAgeSeconds": 3960,
+          "referenceName": "ETH / USD",
+          "referencePath": "eth-usd",
+          "heartbeatSeconds": 3600,
+          "deviationPercent": 0.5
+        }
+      ]
+    },
+    "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984": {
+      "decimals": 18,
+      "symbol": "UNI",
+      "usd": {
+        "address": "0x553303d460EE0afB37EdFf9bE42922D8FF63220e",
+        "decimals": 8,
+        "maxAgeSeconds": 3960,
+        "referenceName": "UNI / USD",
+        "referencePath": "uni-usd",
+        "heartbeatSeconds": 3600,
+        "deviationPercent": 1
+      }
+    },
+    "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8": {
+      "decimals": 6,
+      "symbol": "PYUSD",
+      "usd": {
+        "address": "0x8f1dF6D7F2db73eECE86a18b4381F4707b918FB1",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "PYUSD / USD",
+        "referencePath": "pyusd-usd",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 0.3
+      }
+    },
+    "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c": {
+      "decimals": 6,
+      "symbol": "EURC",
+      "usd": {
+        "address": "0x04F84020Fdf10d9ee64D1dcC2986EDF2F556DA11",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "EURC / USD",
+        "referencePath": "eurc-usd",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 0.3
+      }
+    }
+  },
+  "referenceData": {
+    "url": "https://reference-data-directory.vercel.app/feeds-mainnet.json",
+    "sha256": "d144719dceeeaf2c619f0622e7cd0616739c043558852401eb2b175f8992f9fc",
+    "selected": [
+      {
+        "name": "ETH / USD",
+        "path": "eth-usd",
+        "proxyAddress": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0x7d4E742018fb52E48b08BE73d041C18B21de6Fb5",
+        "heartbeat": 3600,
+        "threshold": 0.5,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "attributeType": "cex_price",
+          "baseAsset": "ETH",
+          "baseAssetClic": "ETH_CR",
+          "baseAssetEntityId": "crypto-ETH",
+          "blockchainName": "Ethereum",
+          "clicProductName": "ETH/USD-RefPrice-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Reference",
+          "productType": "Price",
+          "productTypeCode": "RefPrice",
+          "quoteAsset": "USD",
+          "quoteAssetClic": "USD_FX",
+          "quoteAssetEntityId": "forex-USD"
+        }
+      },
+      {
+        "name": "USDC / USD",
+        "path": "usdc-usd",
+        "proxyAddress": "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0xc9E1a09622afdB659913fefE800fEaE5DBbFe9d7",
+        "heartbeat": 82800,
+        "threshold": 0.25,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "assetSubClass": "Stablecoin",
+          "attributeType": "cex_price",
+          "baseAsset": "USDC",
+          "baseAssetClic": "USDC_CR",
+          "baseAssetEntityId": "crypto-USDC",
+          "blockchainName": "Ethereum",
+          "clicProductName": "USDC/USD-RefPrice-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Reference",
+          "productType": "Price",
+          "productTypeCode": "RefPrice",
+          "quoteAsset": "USD",
+          "quoteAssetClic": "USD_FX",
+          "quoteAssetEntityId": "forex-USD",
+          "underlyingAsset": "USD",
+          "underlyingAssetClic": "USD_FX"
+        }
+      },
+      {
+        "name": "USDT / USD",
+        "path": "usdt-usd",
+        "proxyAddress": "0x3E7d1eAB13ad0104d2750B8863b489D65364e32D",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0x0d5F4aADf3fde31BBB55dB5F42C080F18aD54Df5",
+        "heartbeat": 86400,
+        "threshold": 0.25,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "assetSubClass": "Stablecoin",
+          "attributeType": "cex_price",
+          "baseAsset": "USDT",
+          "baseAssetClic": "USDT_CR",
+          "baseAssetEntityId": "crypto-USDT",
+          "blockchainName": "Ethereum",
+          "clicProductName": "USDT/USD-RefPrice-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Reference",
+          "productType": "Price",
+          "productTypeCode": "RefPrice",
+          "quoteAsset": "USD",
+          "quoteAssetClic": "USD_FX",
+          "quoteAssetEntityId": "forex-USD",
+          "underlyingAsset": "USD",
+          "underlyingAssetClic": "USD_FX"
+        }
+      },
+      {
+        "name": "WBTC / BTC",
+        "path": "wbtc-btc",
+        "proxyAddress": "0xfdFD9C85aD200c506Cf9e21F1FD8dd01932FBB23",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0xA5e3A55cEa42B86560a5215094981c300899199D",
+        "heartbeat": 86400,
+        "threshold": 0.5,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "assetSubClass": "Pegged Asset",
+          "attributeType": "cex_price",
+          "baseAsset": "WBTC",
+          "baseAssetClic": "WBTC_CR",
+          "baseAssetEntityId": "crypto-WBTC",
+          "blockchainName": "Ethereum",
+          "clicProductName": "WBTC/BTC-RefPrice-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Reference",
+          "productType": "Price",
+          "productTypeCode": "RefPrice",
+          "quoteAsset": "BTC",
+          "quoteAssetClic": "BTC_CR",
+          "quoteAssetEntityId": "crypto-BTC",
+          "underlyingAsset": "BTC",
+          "underlyingAssetClic": "BTC_CR"
+        }
+      },
+      {
+        "name": "BTC / USD",
+        "path": "btc-usd",
+        "proxyAddress": "0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0x4a3411ac2948B33c69666B35cc6d055B27Ea84f1",
+        "heartbeat": 3600,
+        "threshold": 0.5,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "attributeType": "cex_price",
+          "baseAsset": "BTC",
+          "baseAssetEntityId": "crypto-BTC",
+          "blockchainName": "Ethereum",
+          "clicProductName": "BTC/USD-RefPrice-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Reference",
+          "productType": "Price",
+          "productTypeCode": "RefPrice",
+          "quoteAsset": "USD",
+          "quoteAssetClic": "USD_FX",
+          "quoteAssetEntityId": "forex-USD"
+        }
+      },
+      {
+        "name": "wstETH / USD Calculated",
+        "path": "wsteth-usd-calculated",
+        "proxyAddress": "0x164b276057258d81941e97B0a900D4C7B358bCe0",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0xD37190eC18fEfE85F4a0fCdEb8Bc220A47093457",
+        "heartbeat": 86400,
+        "threshold": 0.5,
+        "decimals": 8,
+        "docs": {
+          "assetClass": "Crypto",
+          "assetSubClass": "Pegged Asset",
+          "attributeType": "calculated",
+          "baseAsset": "WSTETH",
+          "baseAssetClic": "WSTETH_CR",
+          "baseAssetEntityId": "crypto-WSTETH",
+          "blockchainName": "Ethereum",
+          "clicProductName": "WSTETH/USD-Calculated-DF-Ethereum-001",
+          "deliveryChannelCode": "DF",
+          "marketHours": "Crypto",
+          "productSubType": "Calculated",
+          "productType": "Price",
+          "productTypeCode": "Calculated",
+          "quoteAsset": "USD",
+          "quoteAssetClic": "USD_FX",
+          "quoteAssetEntityId": "forex-USD"
+        }
+      },
+      {
+        "name": "DAI / USD",
+        "path": "dai-usd",
+        "proxyAddress": "0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9",
+        "secondaryProxyAddress": null,
+        "contractAddress": "0x709783ab12b65fD6cd948214EEe6448f3BdD72A3",
+        "heartbeat": 3600,
+        "threshold": 0.25,
+        "decimals": 8,
+        "verified": "Read onchain: description() is \"DAI / USD\", decimals() is 8, aggregator() is the contractAddress. Added for the relayer treasury's DAI route; not in the hashed reference snapshot above."
+      }
+    ],
+    "additionalSnapshot": {
+      "sha256": "00566b28c0be010b5f9d7e1d87f3ee83a343075ecda332e280405cb74aa7a93c",
+      "checkedBlocks": [
+        26492534,
+        26523198
+      ],
+      "selected": [
+        {
+          "path": "link-usd",
+          "contractAddress": "0x96d6e33B411dc1f4E3F1e894A5A5d9CE0F96738D"
+        },
+        {
+          "path": "usds-usd",
+          "contractAddress": "0x592700e4FcDd674dC54d2681DED3B63f54F63f9A"
+        },
+        {
+          "path": "cbbtc-usd",
+          "contractAddress": "0x5e2420cACE3650622f62B2713B2B3727FC8bCDd1"
+        },
+        {
+          "path": "usde-usd",
+          "contractAddress": "0xcC16f670129f965b396f2e81312F6e339FFDB18e"
+        },
+        {
+          "path": "weeth-eth",
+          "contractAddress": "0x0F316F6b0c2e2eBE3C3a8b23F6c61009238D51fD"
+        },
+        {
+          "path": "uni-usd",
+          "contractAddress": "0xdEf8C51d7c1040637A198efFc39613865B32EA51"
+        },
+        {
+          "path": "pyusd-usd",
+          "contractAddress": "0x39E31761911b9aaBAEF5fb81B18Fd1C24a60E884"
+        },
+        {
+          "path": "eurc-usd",
+          "contractAddress": "0xA674a0fD742F37BD5077AFc90D1E82485c91989C"
+        }
+      ]
+    }
+  },
+  "sources": [
+    "https://github.com/smartcontractkit/documentation/blob/main/src/features/data/chains.ts",
+    "https://docs.chain.link/data-feeds/api-reference",
+    "https://docs.chain.link/data-feeds/l2-sequencer-feeds"
+  ],
+  "notice": "Candidate feed and freshness policy for read-only qualification. Does not approve feeds, risk, signing or operating budgets. Calculated wstETH prices may not reflect a secondary-market or bridge discount."
+}

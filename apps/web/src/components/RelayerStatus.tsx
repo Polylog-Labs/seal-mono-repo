@@ -1,0 +1,199 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  relayerOffers,
+  relayerStatus,
+  type RelayerStatus as Status,
+} from "../relayer-availability";
+import { healthyRelayers } from "../relayer-pool";
+import type { Config } from "../types";
+import { t } from "../../../shared/i18n/core";
+
+export const RelayerAvailabilityContext = createContext<{
+  status: Status;
+  operations?: string[];
+  orderMatching?: boolean;
+  /** From /relay/info: whether the relayer pays for private cancellations.
+   * Undefined when the relayer does not say. */
+  sponsorsCancellations?: boolean;
+  /** From /relay/info: the relayer accepts a transfer's payment envelopes
+   * with the submission and delivers them itself. */
+  transferEnvelopes?: boolean;
+  /** A relayer is set for this deployment: without one, Offline is no news. */
+  configured?: boolean;
+  /** Checks the relayer again now, instead of at the next 30-second check. */
+  retry?: () => void;
+}>({ status: "Offline" });
+
+/** Whether the relayer answered its last check, and a way to check again now. */
+export function useRelayerConnection() {
+  const {
+    status,
+    configured = false,
+    retry,
+  } = useContext(RelayerAvailabilityContext);
+  return { status, configured, retry };
+}
+
+/** What the reachable relayer offers beyond its operations list. */
+export function useRelayerOffers() {
+  const { status, sponsorsCancellations, transferEnvelopes } = useContext(
+    RelayerAvailabilityContext,
+  );
+  return status === "Reachable"
+    ? { sponsorsCancellations, transferEnvelopes }
+    : {};
+}
+
+export function useRelayerAvailability(operation: string, configured: boolean) {
+  const { status, operations, orderMatching } = useContext(
+    RelayerAvailabilityContext,
+  );
+  return (
+    configured &&
+    status === "Reachable" &&
+    (!operations || operations.includes(operation)) &&
+    (operation !== "order" || orderMatching === true)
+  );
+}
+
+export function RelayerStatusProvider({
+  url,
+  chainId,
+  pool,
+  submissionKey,
+  config,
+  children,
+}: {
+  url?: string;
+  chainId: number;
+  pool: string;
+  submissionKey?: string;
+  /** With the deployment, the other relayers in its list stand in while `url` is down. */
+  config?: Config;
+  children: ReactNode;
+}) {
+  const [status, setStatus] = useState<Status>("Checking");
+  const [attempt, setAttempt] = useState(0);
+  const [operations, setOperations] = useState<string[]>();
+  const [orderMatching, setOrderMatching] = useState(false);
+  const [offers, setOffers] = useState<{
+    sponsorsCancellations?: boolean;
+    transferEnvelopes?: boolean;
+  }>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    setStatus("Checking");
+    setOperations(undefined);
+    setOrderMatching(false);
+    setOffers({});
+    async function check() {
+      let next: Status = "Offline";
+      try {
+        if (url) {
+          const response = await fetch(`${url.replace(/\/$/, "")}/relay/info`, {
+            cache: "no-store",
+            redirect: "error",
+            signal: AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(8000),
+            ]),
+          });
+          if (response.ok) {
+            const info = await response.json();
+            next = relayerStatus(info, { chainId, pool, submissionKey });
+            if (next === "Reachable" && !controller.signal.aborted) {
+              setOperations(
+                Array.isArray(info.operations) &&
+                  info.stack === "hash-based" &&
+                  info.mode !== "simulate" &&
+                  config?.sealPool?.depositAdapter
+                  ? [...new Set<string>([...info.operations, "deposit"])]
+                  : info.operations,
+              );
+              setOrderMatching(info.orderMatching === true);
+              setOffers(relayerOffers(info));
+            }
+          }
+        }
+      } catch {
+        /* A failed health check is displayed as offline. */
+      }
+      if (next !== "Reachable" && config && !controller.signal.aborted) {
+        // The main relayer is down or changed its key: any other healthy relayer will do.
+        const primary = url ? new URL(url).origin : undefined;
+        const others = (await healthyRelayers(config).catch(() => [])).filter(
+          (relayer) => relayer.url !== primary,
+        );
+        if (others.length && !controller.signal.aborted) {
+          next = "Reachable";
+          setOperations([
+            ...new Set(others.flatMap((relayer) => relayer.operations)),
+          ]);
+          setOffers({
+            sponsorsCancellations: false,
+            transferEnvelopes: false,
+          });
+        }
+      }
+      if (!controller.signal.aborted) {
+        setStatus(next);
+        timer = setTimeout(check, 30000);
+      }
+    }
+    void check();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [url, chainId, pool, submissionKey, config, attempt]);
+  return (
+    <RelayerAvailabilityContext.Provider
+      value={{
+        status,
+        operations,
+        orderMatching,
+        ...offers,
+        configured: Boolean(url),
+        retry: () => setAttempt((count) => count + 1),
+      }}
+    >
+      {children}
+    </RelayerAvailabilityContext.Provider>
+  );
+}
+
+export function RelayerStatus() {
+  const { status } = useContext(RelayerAvailabilityContext);
+  const label = {
+    Checking: t("Checking"),
+    Reachable: t("Reachable"),
+    Offline: t("Offline"),
+    "Reload needed": t("Reload needed"),
+  }[status];
+  return (
+    <small
+      role="status"
+      title={
+        status === "Reload needed"
+          ? t(
+              "The service is available. Finish any pending action, then reload to verify its current encryption key.",
+            )
+          : t(
+              "API availability. Quotes determine fees and execution eligibility.",
+            )
+      }
+      style={{
+        color: status === "Reachable" ? "var(--accent, #27ae60)" : undefined,
+      }}
+    >
+      · {label}
+    </small>
+  );
+}

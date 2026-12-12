@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/relay/rfq/trades/0x4149d50a30f11722f5c21feac7556df89e89787c371b0c834740ba48b89cd075"
+  },
+  "status": 200,
+  "body": {
+    "tradeHash": "0x4149d50a30f11722f5c21feac7556df89e89787c371b0c834740ba48b89cd075",
+    "state": "refused",
+    "reason": "price_moved",
+    "terms": {
+      "makerNote": "0x3650cfc46dceb71071aa38c05a8454585eab7b1b72d5f0d719bdd495093c0c49",
+      "takerNote": "0x32eec80f020198096426699d7aee797b65ee2a9c3a2d07120322604f641c5a0b",
+      "deadline": "1800000090",
+      "nonce": "0x5f70fef67a903cdff67e456f146be4144a4089af86611c8db8b67a56b4e394df"
+    }
+  }
+}

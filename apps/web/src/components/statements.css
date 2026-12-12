@@ -1,0 +1,1014 @@
+/* Account statements: the flow in the account dock and the /verify page. The preview follows
+   the PDF's layout: a summary, the balances, then a compact table of entries. */
+.statement-flow,
+.statement-verify {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+/* What to include: one card per choice, as the account picker; a choice's own fields open inside
+   its card. */
+.statement-scope,
+.statement-details {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.statement-scope legend,
+.statement-details legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.statement-details legend span {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.statement-choice {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.statement-choice[data-selected] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.statement-choice > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.statement-choice > label > input {
+  flex: none;
+  margin: 2px 0 0;
+}
+.statement-choice > label > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.statement-choice strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+.statement-choice small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.statement-choice-fields {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 14px 38px;
+}
+/* Field labels as elsewhere in the account dock: small, above their input. */
+.statement-choice-fields label,
+.statement-details > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.statement-choice-fields input:not([type="checkbox"]),
+.statement-details input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-weight: 400;
+}
+.statement-choice-fields .statement-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.statement-details {
+  gap: 12px;
+}
+/* The /verify page's pasted-text field. */
+.statement-fields {
+  display: grid;
+  gap: 6px;
+}
+.statement-fields input,
+.statement-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.statement-dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@media (max-width: 400px) {
+  .statement-dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .statement-choice-fields {
+    padding-left: 14px;
+  }
+}
+.statement-reveals {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.statement-reveals h3,
+.statement-section h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.statement-reveals ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* The statement itself: a summary, the balances, the entries and the screening. Its width is its
+   card's (inline-size containment), never its table's: a wide card shows a table, a narrow one
+   (a phone, the verifier's column) one card per entry. */
+.statement-view {
+  container: statement / inline-size;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.statement-view h4,
+.statement-view p,
+.statement-view dl,
+.statement-view dd,
+.statement-view ul {
+  margin: 0;
+}
+.statement-view h4 {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.statement-view code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.statement-part {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.statement-summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  line-height: 1.45;
+}
+.statement-summary dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.statement-summary dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.statement-number,
+.statement-amount,
+.statement-when {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Balances: one compact row each, the logo, the token and its position, the amount at the right. */
+.statement-balances {
+  display: grid;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.statement-balance {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+.statement-balance + .statement-balance {
+  border-top: 1px solid var(--border);
+}
+.statement-balance .token-badge.small {
+  font-size: 13px;
+}
+.statement-badge-unknown {
+  border: 1px dashed var(--border);
+}
+.statement-balance-name {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+.statement-balance-name strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.statement-balance-name small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.statement-balance > .statement-amount {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+.statement-amount sup {
+  margin-left: 1px;
+  color: var(--muted);
+  font-size: 0.8em;
+}
+.statement-asset {
+  color: var(--muted);
+}
+
+/* An address, short, with its copy. */
+.statement-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+.statement-address code {
+  white-space: nowrap;
+}
+.statement-address button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.statement-address button:hover {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+/* The entries. The scroller is a last resort: the table fits a wide card, and a narrow one shows
+   cards. */
+.statement-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+.statement-activity {
+  width: 100%;
+  border-collapse: collapse;
+}
+.statement-activity th {
+  padding: 7px 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.statement-activity th:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.statement-activity th:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.statement-activity td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  line-height: 1.45;
+}
+.statement-activity tr:last-child td {
+  border-bottom: 0;
+}
+.statement-activity .num {
+  text-align: right;
+}
+.statement-when > span,
+.statement-what > *,
+.statement-activity td.num > span {
+  display: block;
+}
+.statement-date {
+  white-space: nowrap;
+}
+.statement-time {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.statement-what {
+  min-width: 140px;
+}
+.statement-what strong {
+  font-weight: 600;
+}
+.statement-what .statement-address {
+  display: flex;
+  margin-top: 1px;
+}
+.statement-role {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.statement-activity td.num .statement-amount {
+  white-space: nowrap;
+}
+.statement-none {
+  color: var(--muted);
+}
+.statement-tx {
+  width: 1%;
+}
+.statement-tx .activity-detail-links li {
+  min-height: 30px;
+}
+.statement-tx .activity-detail-links a,
+.statement-tx .activity-detail-hash {
+  min-height: 28px;
+}
+.statement-tx .activity-detail-copy {
+  width: 30px;
+  height: 28px;
+}
+
+/* A narrow card: one card per entry, its type and date on top, Out and In labelled, then its
+   transaction. A side the entry doesn't have (a deposit's Out) is left out. */
+@container statement (max-width: 720px) {
+  .statement-activity,
+  .statement-activity tbody {
+    display: block;
+  }
+  .statement-activity thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .statement-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .statement-entry:first-child {
+    padding-top: 0;
+  }
+  .statement-entry:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .statement-activity td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .statement-what {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .statement-when {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .statement-activity td.num {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .statement-activity td.num::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .statement-activity td.num > span {
+    grid-column: 2;
+    text-align: right;
+  }
+  .statement-activity td.num:has(> .statement-none) {
+    display: none;
+  }
+  .statement-tx {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+}
+
+.statement-footnote {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* The screening: each funding address and its answers. */
+.statement-screening {
+  display: grid;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.statement-screening li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 8px 12px;
+}
+.statement-screening li + li {
+  border-top: 1px solid var(--border);
+}
+.statement-answers {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.statement-answers [data-listed] {
+  font-weight: 650;
+  color: var(--danger-text, #dc2626);
+}
+
+/* Checks, on /verify. */
+.statement-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.statement-check.verified span[aria-hidden] {
+  color: var(--green, #16a34a);
+}
+.statement-check.failed {
+  color: var(--danger-text, #dc2626);
+}
+.statement-check.claimed {
+  color: var(--muted);
+}
+.statement-verdict {
+  display: grid;
+  gap: 4px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  overflow-wrap: anywhere;
+}
+.statement-verdict > strong {
+  font-size: 18px;
+}
+.statement-verdict p,
+.statement-verdict ul {
+  margin: 0;
+}
+.statement-verdict ul {
+  padding-left: 18px;
+}
+.statement-verdict.valid {
+  background: rgba(22, 163, 74, 0.1);
+  border-color: rgba(22, 163, 74, 0.35);
+}
+.statement-verdict.valid > strong {
+  color: var(--green, #16a34a);
+}
+.statement-verdict.invalid {
+  background: var(--danger-surface, rgba(220, 38, 38, 0.1));
+  border-color: var(--danger-border, rgba(220, 38, 38, 0.35));
+  color: var(--danger-text, #dc2626);
+}
+.statement-pdf-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.statement-verify-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  box-sizing: border-box;
+}
+.statement-drop {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  border: 2px dashed var(--border, rgba(127, 127, 127, 0.4));
+  border-radius: 12px;
+  padding: 24px 16px;
+  text-align: center;
+  cursor: pointer;
+}
+.statement-drop small {
+  color: var(--muted);
+}
+.statement-drop.active {
+  border-style: solid;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* /verify is the AML page: what a statement is for, above the check. */
+.aml-intro {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+.aml-intro h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.aml-intro p {
+  margin: 0;
+  line-height: 1.55;
+}
+.aml-points {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.55;
+}
+.aml-make {
+  color: var(--muted);
+}
+.aml-intro a {
+  color: var(--blue, #1764d9);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.statement-verify-heading {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+.statement-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.statement-details > label > span > span {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* The shared check: the in-app AML page and /verify. */
+.statement-verifier {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.statement-verifier > p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+/* The app's AML page (More → AML): generation and verification sit side by side on wide screens. */
+.aml-page {
+  display: grid;
+  gap: 24px;
+  width: 100%;
+  max-width: 1060px;
+  margin: 10px auto 32px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.aml-page-header {
+  display: grid;
+  gap: 6px;
+}
+.aml-page-header h2 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 30px);
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+}
+.aml-page-header p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.aml-page h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+.aml-columns {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.report-generator {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+@container (min-width: 820px) {
+  .aml-columns {
+    grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+  }
+  .aml-page:not([data-account="open"]) .aml-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .aml-columns:has(.statement-privacy:last-child) {
+    align-items: stretch;
+  }
+  /* Pair the two top cards. The generated report preview gets its own row. */
+  .aml-columns:has(.statement-privacy:last-child) > .report-generator {
+    display: contents;
+  }
+  .aml-columns:has(.statement-privacy:last-child) > .report-generator > .report-preview {
+    grid-column: 1 / -1;
+  }
+  .aml-columns:has(.statement-privacy:last-child) > .aml-verify {
+    grid-area: 1 / 2;
+    grid-template-rows: auto 1fr;
+  }
+  .aml-columns:has(.statement-privacy:last-child) .statement-verifier {
+    grid-template-rows: minmax(86px, 1fr) auto;
+  }
+  .aml-page:not([data-account="open"]) .aml-generate {
+    align-content: space-between;
+  }
+}
+.aml-generate,
+.aml-verify {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  min-width: 0;
+}
+.aml-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.aml-card-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.aml-generate p,
+.aml-card-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.aml-card-head p {
+  margin-top: 4px;
+}
+.aml-generate .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.aml-generate > .button:not(.full-width) {
+  justify-self: start;
+  min-width: 0;
+  white-space: normal;
+}
+.aml-generate .button svg {
+  flex: none;
+}
+/* What to include: three compact choices side by side when there is room. */
+.report-scope {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.report-scope legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.report-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.report-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.report-choice[data-selected] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.report-choice > input {
+  flex: none;
+  margin: 2px 0 0;
+}
+.report-choice > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.report-choice strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.report-choice small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.report-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.report-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.report-fields input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  font-weight: 400;
+}
+.report-fields .statement-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+/* "Add a name or reference" and "Advanced": closed until asked for. */
+.report-more {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.report-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.report-more > summary::-webkit-details-marker {
+  display: none;
+}
+.report-more > summary > svg {
+  color: var(--muted);
+  transition: transform var(--ease-fast, 120ms ease);
+}
+.report-more[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.report-more[open] > summary + * {
+  margin-top: 10px;
+}
+.report-progress {
+  font-size: 13px;
+  color: var(--text);
+}
+.report-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(22, 163, 74, 0.08);
+  border: 1px solid rgba(22, 163, 74, 0.3);
+}
+.report-result p {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.report-preview {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  min-width: 0;
+}
+.report-reveals {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.aml-verify .statement-verifier {
+  gap: 12px;
+}
+.aml-verify .statement-verifier > p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.aml-verify .statement-drop {
+  position: relative;
+  min-height: 86px;
+  align-content: center;
+  padding: 12px;
+  border: 1px dashed color-mix(in srgb, var(--blue) 48%, var(--border));
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+.aml-verify .statement-drop:is(:hover, :focus-within, .active) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.aml-verify .statement-drop small {
+  font-size: 12px;
+}
+.aml-verify .statement-drop:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.statement-drop-action,
+.aml-verify .statement-privacy {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.statement-drop-action {
+  align-items: center;
+  color: var(--blue);
+  font-weight: 650;
+}
+.statement-drop-action svg,
+.statement-privacy svg {
+  flex: none;
+}
+.statement-privacy svg {
+  align-self: center;
+}
+.aml-verify .statement-privacy {
+  font-size: 12px;
+  color: var(--muted);
+}
+.statement-rpc-fields {
+  display: grid;
+  gap: 10px;
+}
+.aml-explainer {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+}
+.aml-report-table {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.aml-report-table table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.aml-report-table th,
+.aml-report-table td {
+  padding: 12px 20px;
+  text-align: left;
+  vertical-align: top;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.aml-report-table thead {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.aml-report-table thead th {
+  font-size: 12px;
+  font-weight: 600;
+}
+.aml-report-table th:first-child {
+  width: 22%;
+}
+.aml-report-table tbody tr {
+  border-top: 1px solid var(--border);
+}
+.aml-report-table tbody th {
+  font-weight: 650;
+}
+.aml-topic {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  gap: 4px;
+}
+.aml-topic-number {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.aml-report-table td {
+  color: var(--muted);
+}
+.aml-explainer a {
+  color: var(--blue, #1764d9);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .aml-page {
+    gap: 18px;
+    margin-top: 4px;
+  }
+  .aml-generate > .button {
+    width: 100%;
+  }
+  .aml-generate,
+  .aml-verify,
+  .report-preview {
+    padding: 16px;
+  }
+  .aml-report-table th,
+  .aml-report-table td {
+    padding: 10px 12px;
+  }
+  .aml-report-table th:first-child {
+    width: max(31%, 124px);
+  }
+  .aml-verify input:not([type="file"]),
+  .aml-generate .report-fields input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+}

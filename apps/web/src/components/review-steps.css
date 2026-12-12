@@ -1,0 +1,72 @@
+/* Steps one confirmation runs: numbered, then ticked off as they finish. */
+.review-steps {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  list-style: none;
+}
+.review-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.review-step-marker {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 700;
+}
+.review-steps li[data-state="done"] .review-step-marker {
+  background: color-mix(in srgb, #16a34a 16%, transparent);
+  color: #15803d;
+}
+[data-theme="blue"] .review-steps li[data-state="done"] .review-step-marker {
+  color: #4ade80;
+}
+.review-steps li[data-state="waiting"] {
+  opacity: 0.6;
+}
+.review-steps li[data-state="failed"] .review-step-marker {
+  background: color-mix(in srgb, #b44848 16%, transparent);
+  color: #b44848;
+}
+[data-theme="blue"] .review-steps li[data-state="failed"] .review-step-marker {
+  color: #f6a4a4;
+}
+.review-step-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.review-step-text strong {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.review-step-text small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.review-step-spin {
+  animation: review-step-spin 900ms linear infinite;
+}
+@keyframes review-step-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-step-spin {
+    animation: none;
+  }
+}

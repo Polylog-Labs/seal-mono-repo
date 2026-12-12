@@ -1,0 +1,17 @@
+{
+  "name": "seal-memo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Client-side memo formats for SealPool, delivered off chain (docs/SPEC.md §4.13): the sealed envelope of X-Wing (seal-pool-mono) and the recovery hint. Never a dependency of the contracts or of seal-core / seal-stark-cli.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/memo.test.ts"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
+  }
+}

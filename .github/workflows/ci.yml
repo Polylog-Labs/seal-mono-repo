@@ -1,0 +1,60 @@
+name: Monorepo checks
+# Keep automatic runs to release inputs. Run the full TypeScript suite locally or manually.
+on:
+  push:
+    branches: [main]
+    paths: &release-inputs
+      - .github/workflows/ci.yml
+      - config/node-version
+      - scripts/build/release-stark-prover.ts
+      - scripts/hash-based/wasm.sh
+      - releases/prover/seal-wasm/**
+      - crates/Cargo.*
+      - crates/rust-toolchain.toml
+      - crates/seal-*/Cargo.toml
+      - crates/seal-*/src/**
+      - "!crates/seal-stark-cli/**"
+      - crates/seal-wasm/js/types.d.ts
+      - vendor/p3-*.diff
+      - crates/seal-core/testdata/sdk-vectors.json
+      - docs/public/spec/seal-vectors.json
+      - scripts/lib/action-gas.ts
+      - config/action-gas.json
+      - config/gas-estimates.json
+      - config/measured-gas.json
+  pull_request:
+    branches: [dev]
+    paths: *release-inputs
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 15 || 1 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: config/node-version
+      - name: Check prover files, gas budgets and SDK vectors
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          node --experimental-strip-types scripts/build/release-stark-prover.ts --check
+          node --experimental-strip-types scripts/lib/action-gas.ts --check
+          cmp crates/seal-core/testdata/sdk-vectors.json docs/public/spec/seal-vectors.json
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          just-version: 1.59.0
+      - name: Run the full TypeScript suite
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          just install
+          just ci

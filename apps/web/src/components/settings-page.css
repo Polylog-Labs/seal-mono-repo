@@ -1,0 +1,65 @@
+/* Settings page layout. Scoped to .settings-page so shared rules stay as they are. */
+.settings-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+  width: min(100%, 880px);
+  margin-inline: auto;
+}
+.settings-page > * {
+  min-width: 0;
+}
+.settings-page > .advanced-settings {
+  align-self: stretch;
+}
+
+.settings-page .panel-heading + .demo-settings-description {
+  margin-top: 0;
+}
+
+/* Protocol fees: title and tag on the left, the Pool link on the right. */
+.settings-page .protocol-fees-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-page .protocol-fees-pool {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 7px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Dev: always last. Arrivals from "Settings → Dev" links land below the bar. */
+.settings-dev {
+  scroll-margin-top: calc(var(--nav-height, 64px) + 16px);
+}
+
+@media (max-width: 760px) {
+  .settings-page {
+    gap: 18px;
+  }
+  .settings-page .setting-row > div:first-child {
+    min-width: 145px;
+  }
+}
+@media (max-width: 640px) {
+  .settings-page .protocol-fees > .panel-heading {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+}
+/* Beside an open dock, the page is as wide as the settings column, so the two sit together,
+   centred, with the usual gap between cards instead of the page's spare width. */
+@media (min-width: 1021px) {
+  .app-body:has(> .side-dock > .dock-panel:not([hidden]))
+    > main:has(.settings-page) {
+    flex: 0 1 calc(880px + 32px + 18px);
+    /* Not main's own auto margins: they would take the spare width back. */
+    margin-inline: 0;
+  }
+}

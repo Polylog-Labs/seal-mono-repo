@@ -1,0 +1,8 @@
+SEAL contracts - Built by Polylog Labs. Secured by toolenchik.
+
+The project-owned Solidity files, deployment scripts and tests in this package
+use the MIT License in LICENSE. Their SPDX headers identify that license.
+
+Dependencies installed in lib or node_modules retain their upstream licenses.
+
+LICENSES.md at the repository root lists the licenses of the other packages.

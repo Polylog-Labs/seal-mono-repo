@@ -1,0 +1,29 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/deposits",
+    "body": {
+      "request": {
+        "owner": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+        "position": "0x5ea1000000000000000000000000000000000101",
+        "amount": "100000000",
+        "precommitment": "0x0102030401020304010203040102030401020304010203040102030401020304",
+        "minShares": "99000000",
+        "memoHash": "0xabababababababababababababababababababababababababababababababab",
+        "hint": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "executor": "0xd8291e50e2e68fb2c70d77ccdc707d291a89f209",
+        "maxFee": "250000",
+        "nonce": "0",
+        "deadline": "1800000600",
+        "recoveryHash": "0x04066a60667151b647fc28cb6f5cda4605c8a73e7f02292c229351d01fd4aceb"
+      },
+      "signature": "0x338b5671ef2d870555dfc551fac84617e6cad6238be96dbd2f8f2b90038f22ec4f5bced80695ee0c2062e0f7636e3c0c0bcfc1f86c699537e263fe04384187591c",
+      "permitSignature": "0x"
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "unsupported_format",
+    "message": "This request format is unsupported. Update the app and try again."
+  }
+}

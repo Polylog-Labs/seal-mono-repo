@@ -1,0 +1,113 @@
+/* Russian is all in Onest: DM Sans has no Cyrillic, and two fonts in one line look uneven. */
+@font-face {
+  font-family: "Onest";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/onest.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Onest";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/onest-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Onest";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/onest-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02CC,
+    U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0;
+}
+:root:lang(ru) {
+  --sans: "Onest", sans-serif;
+  --display: "Onest", sans-serif;
+}
+/* Chinese, Japanese and Korean use the system's fonts, whose glyphs need their own spacing. */
+:root:is(:lang(zh-CN), :lang(ja), :lang(ko)) * {
+  letter-spacing: normal !important;
+}
+:root:lang(ko) {
+  word-break: keep-all;
+}
+
+/* The language menu: links on the landing page, buttons in the app, one look. */
+:is(.language-list, .language-menu) {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 10px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  width: 172px;
+  max-width: calc(100vw - 32px);
+  max-height: min(380px, 70vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--menu-line);
+  border-radius: 14px;
+  background: var(--menu-panel);
+  box-shadow:
+    0 2px 6px #00152c14,
+    0 18px 48px #00152c33;
+  transform-origin: top right;
+}
+:is(.language-list a, .language-menu button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 1;
+  text-align: left;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+:is(.language-list a, .language-menu button):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+  color: var(--menu-ink);
+}
+:is(.language-list a[aria-current], .language-menu [aria-checked="true"]) {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--menu-ink);
+  font-weight: 600;
+}
+/* A check drawn from a corner of a box. */
+:is(
+    .language-list a[aria-current],
+    .language-menu [aria-checked="true"]
+  )::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin: -3px 3px 0 0;
+  border: solid var(--blue);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .language-select[open] .language-list,
+  .language-menu {
+    animation: language-open 0.14s ease-out;
+  }
+  @keyframes language-open {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
+}

@@ -1,0 +1,17 @@
+    function _batchSlot(bytes calldata v, uint256 s) private pure returns (uint256[76] memory pv) {
+        uint256 bad;
+        assembly ("memory-safe") {
+            let src := add(v.offset, mul(s, 304))
+            for { let i := 0 } lt(i, 76) { i := add(i, 1) } {
+                let w := shr(224, calldataload(add(src, mul(i, 4))))
+                w := or(or(shl(24, and(w, 0xff)), shl(8, and(w, 0xff00))),
+                        or(and(shr(8, w), 0xff00), shr(24, w)))
+                if iszero(lt(w, 2130706433)) {
+                    bad := add(add(mul(s, 76), i), 1)
+                    break
+                }
+                mstore(add(pv, shl(5, i)), mulmod(w, 1057030144, 2130706433))
+            }
+        }
+        if (bad != 0) revert TransactPV.NonCanonicalValue(bad - 1);
+    }

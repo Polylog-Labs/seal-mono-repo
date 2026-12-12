@@ -1,0 +1,909 @@
+/**
+ * Relayers and the memo store, by the relayer's wire contract on the hash-based pool
+ * (`scripts/tests/fixtures/relayer-wire/hash-based/types.ts`, #558; operator guide
+ * docs/operations/SIMPLE_RELAYER.md).
+ *
+ * A relayed action binds `relayer = quote.relayer` and `expiry = quote.deadline`.
+ * A withdrawal or conversion pays `fee = quote.fee` out of `publicOut`; every other transact
+ * (a pending, link or direct payment, a claim, a refund, a split) is a `transfer` whose output 2 is
+ * the relayer's fee note `noteCommitment(feePosition, fee, feeNote.pre)` in the spent position; a
+ * `consolidate` is a `transfer`-shaped transact paying the fee note, then the consolidation.
+ * A conversion binds its destination and owner precommitment to the conversion adapter.
+ *
+ * Every action carries a 1,502-byte memo; the proof binds `memoHash = keccak256(memo)`, and
+ * receivers fetch memos from the store by that hash (SPEC §4.13).
+ *
+ * An action whose notes no committed root holds proves against the pool's current root, which its
+ * transaction commits inline; its quote is asked with `newRoot` and prices that commit's gas in
+ * the one fee. A limit order, filled later, needs a committed root instead (`IntentRequest`).
+ *
+ * A relayer with batch settlement (`RelayInfo.batch`) also quotes the batch route for payments,
+ * claims, refunds and withdrawals (`isBatchable`): the action is proved as a batch slot
+ * (`proveBatch`, bound to `BATCH_TAG`), sent in the same sealed submission, and waits in the
+ * relayer's queue (`RelayStatus.state`: `queued`, `aggregating`, `settling`, then `settled`, or
+ * `skipped`, `released` or `expired`) until the batch's fees cover its cost, for at most the
+ * quote's deadline. Its quote names a fee tier (`BATCH_TIERS`: the slot pays its share of a batch
+ * of that many slots) and how long it may wait (`BATCH_WINDOWS`, bound as its deadline); one
+ * request answers a quote for every tier at every wait (`batchQuotes`). The
+ * relayer's queue, its gas against its 30-day median and its forecasts are public
+ * (`GET /relay/batch`, `RelayBatchState`). Sending it on the direct route instead spends the same notes, so the pool
+ * runs only one of the two, and a slot whose notes were spent is skipped and never charged.
+ */
+import { admittedFetch } from "../admission.js";
+import { MEMO_BYTES, memoHash as hashOf } from "./memo.js";
+import {
+  BATCH_TIERS,
+  BATCH_WINDOWS,
+  DEFAULT_BATCH_WINDOW,
+  FRESH_ROOT_BATCH_WINDOW,
+  isBatchTier,
+  isBatchWindow,
+  RELAY_BATCH_OPERATIONS,
+  RELAY_OPERATIONS,
+  relayEnqueue,
+  relayPaysPublicFee,
+  relaySizeClass,
+  type RelayBatchQuote,
+  type RelayItem,
+  type RelayOperation,
+  type RelayQuote,
+  type RelayRoute,
+  type BatchTier,
+  type BatchWindow,
+} from "./relayEnvelope.js";
+import type {
+  BatchSlotResult,
+  ConsolidateResult,
+  TransactResult,
+} from "./types.js";
+
+export type {
+  RelayOperation,
+  RelayQuote,
+  RelayRoute,
+} from "./relayEnvelope.js";
+
+/**
+ * A relayer, for one action (one quote). The wallet binds `executor` and `deadline` in the proof's
+ * context, pays the fee the quote names, and hands the proof and memo to `submit`.
+ */
+export interface PositionActionRelay {
+  /**
+   * `batch`: the wallet proves a batch slot (`proveBatch`) and the relayer queues it for its
+   * batch; absent or `direct`: one transaction for one proof.
+   */
+  route?: RelayRoute;
+  /** A batch slot's fee tier and how long it may wait, as its quote was asked. */
+  tier?: BatchTier;
+  timeoutSeconds?: BatchWindow;
+  /** The quote's id: also the id of its status (`relayClient().status`). */
+  quoteId?: string;
+  /** The address that submits: bound as `relayer` in the proof's context. */
+  executor: string;
+  /** The quote's deadline: bound as every action's `expiry`. */
+  deadline: bigint;
+  /** The position the fee is paid in: the spent position. */
+  feePosition?: string;
+  /** A private fee note (output 2): the relayer's `pre` and the shares. */
+  fee?: { precommitment: string; shares: bigint };
+  /** A withdrawal or conversion's public fee, in token units out of `publicOut`. */
+  publicFee?: bigint;
+  /**
+   * The fee prices the inline commit of the pool's current root (the quote was asked with
+   * `newRoot`): the proof may name that root.
+   */
+  newRoot?: boolean;
+  /** The same action quoted again, with or without the inline commit priced in. */
+  requote?(newRoot: boolean): Promise<PositionActionRelay>;
+  /**
+   * Sends the proved action and its memo; a consolidation also carries the transact that pays its
+   * fee (`paying`). Resolves once the relayer accepted it, with the transaction when it knows it
+   * (and a batch slot's status, `queued`); the wallet then follows the chain, not the relayer.
+   */
+  submit(
+    operation: RelayOperation,
+    proof: TransactResult | BatchSlotResult | ConsolidateResult,
+    memo: string,
+    paying?: { proof: TransactResult; memo: string },
+    conversionPrecommitment?: string,
+  ): Promise<{ transactionHash?: string; status?: RelayStatus } | void>;
+  /** A relay for another action of the same flow (a quote serves one submission). */
+  next?(
+    operation: RelayOperation,
+    position: string,
+    options?: { newRoot?: boolean },
+  ): Promise<PositionActionRelay>;
+}
+
+/** Memos by their hash. */
+export interface MemoStore {
+  /** The memo bound by `memoHash`, or undefined when the store has none. */
+  get(memoHash: string): Promise<string | undefined>;
+  /** Keeps a memo; the store indexes it by its own `keccak256`. */
+  put(memo: string): Promise<void>;
+}
+
+/** Memo reads a wallet keeps in flight at once while it scans the pool's logs. */
+export const MEMO_READS_AT_ONCE = 8;
+
+/**
+ * The memos bound by `hashes`, in the same order, read `atOnce` at a time. A memo the store
+ * lacks, or one whose read fails, is undefined. Every reader asks for every log's memo, so
+ * reading them side by side reveals nothing the same reads one by one would not.
+ */
+export async function readMemos(
+  store: MemoStore,
+  hashes: readonly string[],
+  atOnce = MEMO_READS_AT_ONCE,
+): Promise<(string | undefined)[]> {
+  const memos = new Array<string | undefined>(hashes.length);
+  let next = 0;
+  const reader = async () => {
+    while (next < hashes.length) {
+      const index = next++;
+      memos[index] = await store.get(hashes[index]).catch(() => undefined);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(Math.max(1, atOnce), hashes.length) },
+      reader,
+    ),
+  );
+  return memos;
+}
+
+/** A store in memory: for tests, and for a wallet that delivers memos itself. */
+export function memoryMemoStore(): MemoStore & { size(): number } {
+  const memos = new Map<string, string>();
+  return {
+    get: async (hash) => memos.get(hash.toLowerCase()),
+    put: async (memo) => {
+      memos.set(hashOf(memo), memo.toLowerCase());
+    },
+    size: () => memos.size,
+  };
+}
+
+const withSlash = (base: string) => (base.endsWith("/") ? base : `${base}/`);
+const hex = (b: Uint8Array) =>
+  `0x${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
+const unhex = (s: string) =>
+  Uint8Array.from(
+    (s.startsWith("0x") ? s.slice(2) : s).match(/../g) ?? [],
+    (x) => parseInt(x, 16),
+  );
+
+/**
+ * The relayer's memo store over HTTP: `GET /memos/{memoHash}` and `PUT /memos/{memoHash}`, the
+ * memo's 1,502 bytes as `application/octet-stream`. A memo is accepted only if it hashes to the
+ * bound value, so a store can withhold a memo but never alter one.
+ */
+export function httpMemoStore(
+  base: string,
+  request: typeof fetch = fetch,
+): MemoStore {
+  const url = (hash: string) =>
+    new URL(`memos/${hash.toLowerCase()}`, withSlash(base)).toString();
+  return {
+    async get(hash) {
+      const response = await request(url(hash));
+      if (response.status === 404) return undefined;
+      if (!response.ok) throw new Error(`Memo store: ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length !== MEMO_BYTES) return undefined;
+      const memo = hex(bytes);
+      return hashOf(memo) === hash.toLowerCase() ? memo : undefined;
+    },
+    async put(memo) {
+      const bytes = unhex(memo);
+      if (bytes.length !== MEMO_BYTES) throw new Error("A memo is 1,502 bytes");
+      // A write carries the relayer's admission work, as every other write does.
+      const response = await admittedFetch(request, url(hashOf(memo)), {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream" },
+        body: bytes,
+      });
+      if (!response.ok) throw new Error(`Memo store: ${response.status}`);
+    },
+  };
+}
+
+/** `GET /relay/info`, the fields the wallet reads. */
+export interface RelayInfo {
+  stack: "hash-based";
+  chainId: string;
+  pool: string;
+  relayer: string;
+  submissionKey: string;
+  operations: RelayOperation[];
+  /**
+   * Present only when the relayer settles batches on this deployment (`readRelayBatchInfo`): slots
+   * per batch, its fee tiers and default, the waits it quotes, and the operations it batches.
+   */
+  batch?: RelayBatchInfo;
+}
+export interface RelayBatchInfo {
+  slots: number;
+  operations: RelayOperation[];
+  tiers: BatchTier[];
+  defaultTier: BatchTier;
+  windows: BatchWindow[];
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** A list of distinct values each `allowed`, at least one, in ascending order. */
+const ascending = <T>(value: unknown, allowed: readonly T[]): value is T[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every(
+    (item, i) =>
+      allowed.includes(item as T) &&
+      (i === 0 || (value[i - 1] as number) < item),
+  );
+
+/**
+ * `/relay/info`'s `batch` section as the wallet reads it, or undefined when it is missing or does
+ * not hold together (the route is then not offered): slots 1–16, operations of
+ * `RELAY_BATCH_OPERATIONS`, tiers of `BATCH_TIERS` with the default among them, and waits of
+ * `BATCH_WINDOWS`.
+ */
+export function readRelayBatchInfo(value: unknown): RelayBatchInfo | undefined {
+  if (!isObject(value)) return undefined;
+  const { slots, operations, tiers, defaultTier, windows } = value;
+  if (
+    !Number.isInteger(slots) ||
+    (slots as number) < 1 ||
+    (slots as number) > 16 ||
+    !Array.isArray(operations) ||
+    !operations.length ||
+    !operations.every((op) => RELAY_BATCH_OPERATIONS.includes(op)) ||
+    !ascending(tiers, BATCH_TIERS) ||
+    !isBatchTier(defaultTier) ||
+    !tiers.includes(defaultTier) ||
+    !ascending(windows, BATCH_WINDOWS)
+  )
+    return undefined;
+  return {
+    slots: slots as number,
+    operations: [...new Set(operations as RelayOperation[])],
+    tiers: [...tiers],
+    defaultTier,
+    windows: [...windows],
+  };
+}
+
+/** The relayer's gas, judged against its 30-day median (`RelayBatchState.gas`), in wei. */
+export interface RelayBatchGas {
+  /** The start price fees are judged at now: the next base fee plus 12.5% and the tip. */
+  priceWei: bigint;
+  /** The next base fee (Ethereum mainnet's on Sepolia). */
+  baseFeeWei: bigint;
+  /** The median of hourly median base fees over 30 days; null until any samples. */
+  median30dWei: bigint | null;
+  /** Hourly samples behind the median. */
+  hours: number;
+  /** Unix seconds of the oldest sample; null when none. */
+  since: number | null;
+  source: "ethereum-mainnet" | "chain";
+}
+/** One forecast of `GET /relay/batch`: a slot of `tier` that may wait `window` seconds. */
+export interface RelayBatchForecast {
+  tier: BatchTier;
+  window: BatchWindow;
+  /** Seconds until such a slot likely settles; null without recent arrivals. */
+  etaSeconds: number | null;
+  /** The chance it settles before its deadline, 0–1. */
+  probability: number;
+}
+/** The relayer's batch queue now, `GET /relay/batch` with the route on. */
+export interface RelayBatchLive {
+  enabled: true;
+  operations: RelayOperation[];
+  slots: number;
+  tiers: BatchTier[];
+  defaultTier: BatchTier;
+  windows: BatchWindow[];
+  marginBps: number;
+  /** The block the state was read at, and when (Unix seconds). */
+  block: number;
+  updatedAt: number;
+  queue: {
+    /** Live slots waiting, not counting a batch in flight. */
+    queued: number;
+    oldestWaitSeconds: number | null;
+    /** The queued fees over the batch's cost with its margin at the start price, ×10,000. */
+    coverageBps: number;
+    /** The start price at or below which the queued slots are covered; null when empty. */
+    triggerGasPriceWei: bigint | null;
+    /** More slots of each tier needed to cover the batch at today's price; null past 16. */
+    toFill: Record<BatchTier, number | null>;
+    /** The earliest slot deadline (Unix seconds); null when empty. */
+    nextDeadline: number | null;
+  };
+  inFlight: {
+    stage: "aggregating" | "settling";
+    slots: number;
+    startedAt: number;
+    etaSeconds: number | null;
+  } | null;
+  gas: RelayBatchGas;
+  forecast: RelayBatchForecast[];
+  history: {
+    admitted24h: number;
+    settled24h: number;
+    batches24h: number;
+    medianWaitSeconds: number | null;
+    lastSettledAt: number | null;
+    aggregationSeconds: number | null;
+  };
+}
+/** `GET /relay/batch` with the route off: why, and the gas when the relayer still reads it. */
+export interface RelayBatchOff {
+  enabled: false;
+  reason?: string;
+  gas?: RelayBatchGas;
+}
+export type RelayBatchState = RelayBatchLive | RelayBatchOff;
+
+const count = (value: unknown, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= 0 &&
+  (value as number) <= max;
+const countOrNull = (value: unknown) => value === null || count(value);
+const wei = (value: unknown) =>
+  typeof value === "string" && /^(0|[1-9][0-9]{0,77})$/.test(value);
+const weiOrNull = (value: unknown) => value === null || wei(value);
+
+function readGas(value: unknown): RelayBatchGas {
+  if (
+    !isObject(value) ||
+    !wei(value.priceWei) ||
+    !wei(value.baseFeeWei) ||
+    !weiOrNull(value.median30dWei) ||
+    !count(value.hours) ||
+    !countOrNull(value.since) ||
+    !["ethereum-mainnet", "chain"].includes(value.source as string)
+  )
+    throw new Error("Invalid relayer batch gas.");
+  return {
+    priceWei: BigInt(value.priceWei as string),
+    baseFeeWei: BigInt(value.baseFeeWei as string),
+    median30dWei:
+      value.median30dWei === null ? null : BigInt(value.median30dWei as string),
+    hours: value.hours as number,
+    since: value.since as number | null,
+    source: value.source as RelayBatchGas["source"],
+  };
+}
+
+/**
+ * `GET /relay/batch` as the wallet reads it, or an error when it doesn't hold together: every
+ * count a whole number, every wei amount a decimal string, tiers and waits the route's own,
+ * a forecast for listed ones with a probability in [0, 1]. With the route off, only why (and the
+ * gas, when present) is read.
+ */
+export function validateRelayBatchState(value: unknown): RelayBatchState {
+  const fail = (): never => {
+    throw new Error("Invalid relayer batch state.");
+  };
+  if (!isObject(value) || typeof value.enabled !== "boolean") return fail();
+  if (!value.enabled) {
+    if (value.reason !== undefined && typeof value.reason !== "string") fail();
+    return {
+      enabled: false,
+      ...(typeof value.reason === "string" ? { reason: value.reason } : {}),
+      ...(value.gas !== undefined ? { gas: readGas(value.gas) } : {}),
+    };
+  }
+  const info = readRelayBatchInfo(value);
+  const { queue, inFlight, forecast, history } = value;
+  if (
+    !info ||
+    !count(value.marginBps, 100_000) ||
+    !count(value.block) ||
+    !count(value.updatedAt) ||
+    !isObject(queue) ||
+    !isObject(history) ||
+    !Array.isArray(forecast) ||
+    (inFlight !== null && !isObject(inFlight))
+  )
+    return fail();
+  const toFill = queue.toFill as Record<string, unknown> | undefined;
+  if (
+    !count(queue.queued) ||
+    !countOrNull(queue.oldestWaitSeconds) ||
+    !count(queue.coverageBps) ||
+    !weiOrNull(queue.triggerGasPriceWei) ||
+    !countOrNull(queue.nextDeadline) ||
+    !isObject(toFill) ||
+    !BATCH_TIERS.every((tier) => countOrNull(toFill[String(tier)] ?? null))
+  )
+    fail();
+  if (
+    inFlight &&
+    (!["aggregating", "settling"].includes(inFlight.stage as string) ||
+      !count(inFlight.slots, 16) ||
+      !count(inFlight.startedAt) ||
+      !countOrNull(inFlight.etaSeconds ?? null))
+  )
+    fail();
+  for (const entry of forecast)
+    if (
+      !isObject(entry) ||
+      !isBatchTier(entry.tier) ||
+      !info.tiers.includes(entry.tier) ||
+      !isBatchWindow(entry.window) ||
+      !info.windows.includes(entry.window) ||
+      !countOrNull(entry.etaSeconds) ||
+      typeof entry.probability !== "number" ||
+      !(entry.probability >= 0 && entry.probability <= 1)
+    )
+      fail();
+  if (
+    !count(history.admitted24h) ||
+    !count(history.settled24h) ||
+    !count(history.batches24h) ||
+    !countOrNull(history.medianWaitSeconds) ||
+    !countOrNull(history.lastSettledAt) ||
+    !countOrNull(history.aggregationSeconds)
+  )
+    fail();
+  return {
+    enabled: true,
+    ...info,
+    marginBps: value.marginBps as number,
+    block: value.block as number,
+    updatedAt: value.updatedAt as number,
+    queue: {
+      queued: queue.queued as number,
+      oldestWaitSeconds: queue.oldestWaitSeconds as number | null,
+      coverageBps: queue.coverageBps as number,
+      triggerGasPriceWei:
+        queue.triggerGasPriceWei === null
+          ? null
+          : BigInt(queue.triggerGasPriceWei as string),
+      toFill: Object.fromEntries(
+        BATCH_TIERS.map((tier) => [tier, toFill?.[String(tier)] ?? null]),
+      ) as Record<BatchTier, number | null>,
+      nextDeadline: queue.nextDeadline as number | null,
+    },
+    inFlight: inFlight
+      ? {
+          stage: inFlight.stage as "aggregating" | "settling",
+          slots: inFlight.slots as number,
+          startedAt: inFlight.startedAt as number,
+          etaSeconds: (inFlight.etaSeconds ?? null) as number | null,
+        }
+      : null,
+    gas: readGas(value.gas),
+    forecast: (forecast as Record<string, unknown>[]).map((entry) => ({
+      tier: entry.tier as BatchTier,
+      window: entry.window as BatchWindow,
+      etaSeconds: entry.etaSeconds as number | null,
+      probability: entry.probability as number,
+    })),
+    history: {
+      admitted24h: history.admitted24h as number,
+      settled24h: history.settled24h as number,
+      batches24h: history.batches24h as number,
+      medianWaitSeconds: history.medianWaitSeconds as number | null,
+      lastSettledAt: history.lastSettledAt as number | null,
+      aggregationSeconds: history.aggregationSeconds as number | null,
+    },
+  };
+}
+
+/**
+ * A batch slot's state at the relayer: waiting for enough fees (`queued`), in an aggregate
+ * (`aggregating`), in its settlement transactions (`settling`), then final: `settled`, `skipped`
+ * by the pool or the relayer (`reason` says why, such as a note spent first), `released`
+ * (dropped before it could settle in time, never charged) or `expired`.
+ */
+export type BatchSlotState =
+  | "queued"
+  | "aggregating"
+  | "settling"
+  | "settled"
+  | "skipped"
+  | "released"
+  | "expired";
+export const FINAL_BATCH_SLOT_STATES: readonly BatchSlotState[] = [
+  "settled",
+  "skipped",
+  "released",
+  "expired",
+];
+/** Whether a batch slot in `state` waits no more: settled, or dropped and never charged. */
+export const isFinalBatchSlot = (state: string) =>
+  (FINAL_BATCH_SLOT_STATES as readonly string[]).includes(state);
+
+/** `GET /relay/status/{quote.id}`. */
+export interface RelayStatus {
+  /** A direct action's state, or a batch slot's (`BatchSlotState`). */
+  state: string;
+  executionState?: string;
+  transactionHash?: string;
+  /** Why a batch slot was skipped. */
+  reason?: string;
+  followUp?: { kind: "consolidate"; state: string; transactionHash?: string };
+}
+
+/**
+ * Whether the relayer settles `operation` on the batch route: the relay operations of
+ * `RELAY_BATCH_OPERATIONS` that `info.batch` lists.
+ */
+export function relayBatches(
+  info: Pick<RelayInfo, "batch">,
+  operation: RelayOperation,
+): boolean {
+  return (
+    RELAY_BATCH_OPERATIONS.includes(operation) &&
+    !!info.batch?.operations.includes(operation)
+  );
+}
+
+/**
+ * A relayer's answer that is not a success: its HTTP status (`httpStatus`, not `status`, which
+ * apps read as a JSON-RPC outage's), and its message when it sent one.
+ */
+export class RelayerError extends Error {
+  override name = "RelayerError";
+  constructor(
+    readonly httpStatus: number,
+    message: string,
+    /** Why, when the relayer says: a refused simulation's contract error (`UnknownRoot`). */
+    readonly reason?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The longest a relay client waits out the relayer's `Retry-After` for one request, in all. */
+export const RETRY_AFTER_LIMIT_SECONDS = 60;
+
+/**
+ * The seconds a `Retry-After` header asks for (RFC 9110 §10.2.3): a delay in seconds, or an
+ * HTTP date (a date already past is 0). Undefined when the header is missing or neither.
+ */
+export function retryAfterSeconds(
+  value: string | null | undefined,
+  now = Date.now(),
+): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) return Number(text);
+  // Each HTTP date form opens with the day's name.
+  const at = /^[A-Za-z]{3}/.test(text) ? Date.parse(text) : NaN;
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(0, Math.ceil((at - now) / 1000));
+}
+
+/** Resolves after `ms`, or rejects with the signal's reason once one of `signals` aborts. */
+function pause(ms: number, signals: (AbortSignal | undefined)[]) {
+  const live = signals.filter((s): s is AbortSignal => !!s);
+  return new Promise<void>((resolve, reject) => {
+    const aborted = live.find((s) => s.aborted);
+    if (aborted) return reject(aborted.reason);
+    const stop = (signal: AbortSignal) => () => {
+      clearTimeout(timer);
+      done();
+      reject(signal.reason);
+    };
+    const stops = live.map((s) => [s, stop(s)] as const);
+    const done = () =>
+      stops.forEach(([s, f]) => s.removeEventListener("abort", f));
+    const timer = setTimeout(() => {
+      done();
+      resolve();
+    }, ms);
+    stops.forEach(([s, f]) => s.addEventListener("abort", f, { once: true }));
+  });
+}
+
+/**
+ * `request`, made to wait out a 429's `Retry-After` and then send the same request again. The
+ * relayer refuses a write it has not admitted (one per client every 15 s) before it spends the
+ * request's admission work, so the request is sent again as it was. Waits at most `limitSeconds`
+ * for one request in all; a 429 asking for longer, or without a `Retry-After`, is returned as it
+ * is. `signal` (or the request's own) stops the wait with its reason.
+ */
+export function retryingFetch(
+  request: typeof fetch,
+  options: { limitSeconds?: number; signal?: AbortSignal } = {},
+): typeof fetch {
+  const limit = options.limitSeconds ?? RETRY_AFTER_LIMIT_SECONDS;
+  return async (input, init) => {
+    let waited = 0;
+    for (;;) {
+      options.signal?.throwIfAborted();
+      const response = await request(input, init);
+      if (response.status !== 429) return response;
+      const seconds = retryAfterSeconds(response.headers.get("retry-after"));
+      // Each wait counts at least a second, so a relayer answering "0" is not asked forever.
+      if (seconds === undefined || waited + Math.max(1, seconds) > limit)
+        return response;
+      await response.body?.cancel().catch(() => undefined);
+      // A quarter second past the relayer's whole second, so the retry lands after its window.
+      await pause(seconds * 1000 + 250, [
+        options.signal,
+        init?.signal ?? undefined,
+      ]);
+      waited += Math.max(1, seconds);
+    }
+  };
+}
+
+/** The quote of `tier` waiting `window` among a batch answer's slots (`batchQuotes`), if any. */
+export const batchQuote = (
+  quotes: readonly RelayBatchQuote[],
+  tier: BatchTier,
+  window: BatchWindow,
+): RelayQuote | undefined =>
+  quotes.find((slot) => slot.quote.tier === tier && slot.window === window)
+    ?.quote;
+
+/** Throws unless `quote` is the relayer's for `operation` on `route` as it was asked. */
+function checkQuote(
+  quote: RelayQuote,
+  operation: RelayOperation,
+  feePosition: string,
+  newRoot: boolean,
+  route: RelayRoute,
+  chain: { chainId: bigint; pool: string },
+) {
+  if (
+    BigInt(quote.chainId) !== chain.chainId ||
+    quote.pool.toLowerCase() !== chain.pool.toLowerCase() ||
+    quote.operation !== operation ||
+    BigInt(quote.feePosition) !== BigInt(feePosition) ||
+    quote.sizeClass !== relaySizeClass(operation, route) ||
+    Boolean(quote.feeNote) === relayPaysPublicFee(operation) ||
+    quote.newRoot !== newRoot ||
+    (quote.route ?? "direct") !== route ||
+    (route === "batch" ? !isBatchTier(quote.tier) : quote.tier !== undefined)
+  )
+    throw new Error("The relayer quoted another action");
+}
+
+/**
+ * A relayer over HTTP. `quote` asks for one action's fee, with the inline commit of the pool's
+ * current root priced in for `newRoot`, and `batchQuotes` for every batch slot of one at once;
+ * `relay` turns a quote into the `PositionActionRelay` the wallet proves for.
+ *
+ * A request the relayer refuses with 429 is sent again after its `Retry-After`, waiting at most
+ * `retryAfterLimitSeconds` (`RETRY_AFTER_LIMIT_SECONDS`) for it in all; `signal` stops a wait.
+ */
+export function relayClient(options: {
+  url: string;
+  chainId: bigint;
+  pool: string;
+  fetch?: typeof fetch;
+  timeoutSeconds?: number;
+  retryAfterLimitSeconds?: number;
+  signal?: AbortSignal;
+}) {
+  const request = retryingFetch(options.fetch ?? fetch, {
+    limitSeconds: options.retryAfterLimitSeconds,
+    signal: options.signal,
+  });
+  const at = (path: string) => new URL(path, withSlash(options.url)).toString();
+  async function json<T>(response: Response): Promise<T> {
+    const body = (await response.json().catch(() => ({}))) as T & {
+      error?: string;
+      message?: string;
+      reason?: unknown;
+    };
+    if (!response.ok)
+      throw new RelayerError(
+        response.status,
+        body.message ?? body.error ?? `Relayer: ${response.status}`,
+        typeof body.reason === "string" ? body.reason : undefined,
+      );
+    return body;
+  }
+  const post = async <T>(path: string, body: unknown) =>
+    json<T>(
+      await admittedFetch(request, at(path), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const client = {
+    async info(): Promise<RelayInfo> {
+      const { batch, ...info } = await json<RelayInfo>(
+        await request(at("relay/info")),
+      );
+      if (
+        info.stack !== "hash-based" ||
+        BigInt(info.chainId) !== options.chainId ||
+        info.pool.toLowerCase() !== options.pool.toLowerCase()
+      )
+        throw new Error("This relayer serves another pool");
+      const read = readRelayBatchInfo(batch);
+      return read ? { ...info, batch: read } : info;
+    },
+    /** The relayer's batch queue now (`GET /relay/batch`), checked (`validateRelayBatchState`). */
+    async batch(): Promise<RelayBatchState> {
+      return validateRelayBatchState(
+        await json<unknown>(await request(at("relay/batch"))),
+      );
+    },
+    /**
+     * One action's fee on the direct route, lasting the client's `timeoutSeconds`. With `newRoot`
+     * it prices the inline commit of the pool's current root, for an action whose notes no
+     * committed root holds.
+     */
+    async quote(
+      operation: RelayOperation,
+      feePosition: string,
+      { newRoot = false }: { newRoot?: boolean } = {},
+    ): Promise<RelayQuote> {
+      if (!RELAY_OPERATIONS.includes(operation))
+        throw new Error(`The relayer does not submit ${operation}`);
+      const quote = await post<RelayQuote>("relay/quote", {
+        operation,
+        feePosition,
+        timeoutSeconds: options.timeoutSeconds ?? 600,
+        ...(newRoot ? { newRoot } : {}),
+      });
+      checkQuote(quote, operation, feePosition, newRoot, "direct", options);
+      return quote;
+    },
+    /**
+     * The batch route's slots for an action (a payment, claim, refund or withdrawal), from one
+     * request: a quote for every fee tier at every wait the relayer offers
+     * (`RelayBatchInfo.windows`), each its own quote, whose deadline is its wait away
+     * (`batchQuote` finds one). With `newRoot` each prices the inline commit, as `quote` does.
+     */
+    async batchQuotes(
+      operation: RelayOperation,
+      feePosition: string,
+      { newRoot = false }: { newRoot?: boolean } = {},
+    ): Promise<RelayBatchQuote[]> {
+      if (!RELAY_BATCH_OPERATIONS.includes(operation))
+        throw new Error(`The relayer does not batch ${operation}`);
+      const { quotes } = await post<{ quotes?: unknown }>("relay/quote", {
+        operation,
+        feePosition,
+        route: "batch",
+        ...(newRoot ? { newRoot } : {}),
+      });
+      if (!Array.isArray(quotes) || quotes.length === 0)
+        throw new Error("The relayer quoted no batch slot");
+      const seen = new Set<string>();
+      for (const slot of quotes as RelayBatchQuote[]) {
+        const key = `${slot?.quote?.tier}:${slot?.window}`;
+        if (
+          !isBatchWindow(slot?.window) ||
+          !isBatchTier(slot?.quote?.tier) ||
+          seen.has(key)
+        )
+          throw new Error("The relayer quoted another action");
+        seen.add(key);
+        checkQuote(
+          slot.quote,
+          operation,
+          feePosition,
+          newRoot,
+          "batch",
+          options,
+        );
+      }
+      return quotes as RelayBatchQuote[];
+    },
+    /**
+     * The relay a wallet proves for under `quote`: its fee, which prices the inline commit when
+     * the quote was asked with `newRoot`. A consolidation run first (`next`) is quoted on its
+     * own. A batch quote's relay keeps the wait it was asked with (`timeoutSeconds`), so a quote
+     * again (`requote`) asks the same, but never more than `FRESH_ROOT_BATCH_WINDOW` with the
+     * inline commit.
+     */
+    relay(
+      quote: RelayQuote,
+      { timeoutSeconds }: { timeoutSeconds?: BatchWindow } = {},
+    ): PositionActionRelay {
+      const operation = quote.operation;
+      const fee = BigInt(quote.fee);
+      const route = quote.route ?? "direct";
+      const batch = route === "batch";
+      const wait = timeoutSeconds ?? DEFAULT_BATCH_WINDOW;
+      return {
+        route,
+        ...(batch ? { tier: quote.tier, timeoutSeconds: wait } : {}),
+        quoteId: quote.id,
+        executor: quote.relayer,
+        deadline: BigInt(quote.deadline),
+        feePosition: quote.feePosition,
+        newRoot: quote.newRoot,
+        ...(relayPaysPublicFee(operation)
+          ? { publicFee: fee }
+          : { fee: { precommitment: quote.feeNote!.pre, shares: fee } }),
+        submit: async (
+          operation,
+          proof,
+          memo,
+          paying,
+          conversionPrecommitment,
+        ) => {
+          if (operation !== quote.operation)
+            throw new Error(
+              `The quote is for ${quote.operation}, not ${operation}`,
+            );
+          const items: RelayItem[] = paying
+            ? [paying, { proof, memo }]
+            : [{ proof, memo, conversionPrecommitment }];
+          const status = await post<RelayStatus>(
+            "relay/submit",
+            relayEnqueue(quote, items),
+          );
+          return { transactionHash: status.transactionHash, status };
+        },
+        requote: async (newRoot) => {
+          if (!batch)
+            return client.relay(
+              await client.quote(operation, quote.feePosition, { newRoot }),
+            );
+          const again: BatchWindow =
+            newRoot && wait > FRESH_ROOT_BATCH_WINDOW
+              ? FRESH_ROOT_BATCH_WINDOW
+              : wait;
+          const slot = batchQuote(
+            await client.batchQuotes(operation, quote.feePosition, {
+              newRoot,
+            }),
+            quote.tier!,
+            again,
+          );
+          if (!slot)
+            throw new Error("The relayer no longer offers this batch slot");
+          return client.relay(slot, { timeoutSeconds: again });
+        },
+        next: async (next, position, { newRoot = false } = {}) =>
+          client.relay(await client.quote(next, position, { newRoot })),
+      };
+    },
+    status: async (id: string) =>
+      json<RelayStatus>(
+        await request(at(`relay/status/${encodeURIComponent(id)}`)),
+      ),
+    /**
+     * Follows a batch slot (`quote.id`) until it is final (`isFinalBatchSlot`), reporting each
+     * state it sees to `onStatus`. Polls every `pollMilliseconds` (5,000); `signal` stops it with
+     * its reason. A failed poll is tried again at the next interval.
+     */
+    async followBatch(
+      id: string,
+      {
+        pollMilliseconds = 5000,
+        signal,
+        onStatus,
+      }: {
+        pollMilliseconds?: number;
+        signal?: AbortSignal;
+        onStatus?: (status: RelayStatus) => void;
+      } = {},
+    ): Promise<RelayStatus> {
+      let last: string | undefined;
+      for (;;) {
+        signal?.throwIfAborted();
+        const status = await client.status(id).catch((error: unknown) => {
+          // A slot the relayer no longer knows is final for it; other errors are retried.
+          if (error instanceof RelayerError && error.httpStatus === 404)
+            throw error;
+          return undefined;
+        });
+        if (status && status.state !== last) {
+          last = status.state;
+          onStatus?.(status);
+        }
+        if (status && isFinalBatchSlot(status.state)) return status;
+        await pause(pollMilliseconds, [signal]);
+      }
+    },
+    memos: httpMemoStore(options.url, request),
+  };
+  return client;
+}

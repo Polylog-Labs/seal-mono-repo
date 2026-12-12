@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/relay/quote",
+    "body": {
+      "operation": "swap",
+      "feePosition": "0x0000000000000000000000005ea1000000000000000000000000000000000101"
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "unsupported_operation",
+    "message": "Operations are withdraw, transfer, consolidate and convert. A direct payment, a pending payment, a claim, a refund and a split are transfers."
+  }
+}

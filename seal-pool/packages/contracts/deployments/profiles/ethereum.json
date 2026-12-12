@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "chainId": 1,
+  "networkFees": {
+    "model": "ethereum"
+  },
+  "name": "ethereum",
+  "enabled": true,
+  "forkBlock": 26492534,
+  "forkBlockHash": "0xe9306f35ec1d2e169a4c94e57c7586fa8eba2d1ddd781cc1d1617185c987dff1",
+  "rpcEnvironment": "ETHEREUM_MAINNET_RPC",
+  "publicRpc": "https://eth-mainnet.public.blastapi.io",
+  "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+  "uniswapFactory": "0x1F98431c8aD98523631AE4a59f267346ea31F984",
+  "quoter": "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
+  "poolDelaySeconds": 172800,
+  "assets": [
+    {
+      "symbol": "USDC",
+      "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "decimals": 6,
+      "modes": ["aave"],
+      "aToken": "0x98C23E9d8f34FEFb1B7BD6a91B7FF122F4e16F5c",
+      "rehearsal": {
+        "tradeAmount": "100000000",
+        "depositAmount": "1000000000"
+      }
+    },
+    {
+      "symbol": "USDT",
+      "address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "decimals": 6,
+      "modes": ["aave"],
+      "aToken": "0x23878914EFE38d27C4D67Ab83ed1b93A74D4086a",
+      "rehearsal": {
+        "tradeAmount": "100000000",
+        "depositAmount": "1000000000"
+      }
+    },
+    {
+      "symbol": "WETH",
+      "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "decimals": 18,
+      "modes": ["aave", "idle"],
+      "aToken": "0x4d5F47FA6A74757f35C14fD3a6Ef8E3C9BC514E8",
+      "rehearsal": {
+        "tradeAmount": "50000000000000000",
+        "depositAmount": "500000000000000000"
+      }
+    },
+    {
+      "symbol": "WBTC",
+      "address": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+      "decimals": 8,
+      "modes": ["idle"],
+      "rehearsal": {
+        "tradeAmount": "100000",
+        "depositAmount": "1000000"
+      }
+    },
+    {
+      "symbol": "wstETH",
+      "address": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+      "decimals": 18,
+      "modes": ["idle"],
+      "rehearsal": {
+        "tradeAmount": "50000000000000000",
+        "depositAmount": "500000000000000000"
+      }
+    }
+  ],
+  "swaps": [
+    {
+      "tokenA": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "tokenB": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "fee": 100,
+      "pool": "0x3416cF6C708Da44DB2624D63ea0AAef7113527C6"
+    },
+    {
+      "tokenA": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "fee": 500,
+      "pool": "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640"
+    },
+    {
+      "tokenA": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "fee": 500,
+      "pool": "0x11b815efB8f581194ae79006d24E0d814B7697F6"
+    },
+    {
+      "tokenA": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+      "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "fee": 3000,
+      "pool": "0xCBCdF9626bC03E24f779434178A73a0B4bad62eD"
+    },
+    {
+      "tokenA": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+      "tokenB": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "fee": 100,
+      "pool": "0x109830a1AAaD605BbF02a9dFA7B0B92EC2FB7dAa"
+    }
+  ],
+  "sources": ["https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Ethereum.sol", "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments"],
+  "notice": "Ethereum launch listing. Integration references are pinned for deployment verification.",
+  "authorities": {
+    "poolManager": "0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9"
+  },
+  "multisigs": {
+    "version": "1.4.1",
+    "saltNonce": 1
+  },
+  "verifiers": {
+    "withdraw": "0x0000000000000000000000000000000000000000",
+    "transfer": "0x0000000000000000000000000000000000000000",
+    "settle": "0x0000000000000000000000000000000000000000",
+    "direct": "0x0000000000000000000000000000000000000000",
+    "artifactManifestHash": "0x0aa87f81e3306c99916f4d6291313ffd890e054efd7a0b667146bbea710a8a9d"
+  },
+  "permitAssets": ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
+  "externalRecipe": {
+    "router": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+    "codeHash": "0x6ec798e80f3a19de650826338677604e54d6664f44a33b53a20b22b1939f402e"
+  },
+  "deployment": {
+    "hardfork": "osaka",
+    "forkId": "0x07c9462e",
+    "txGasCap": 16777216,
+    "maxBlockGasFraction": 0.5,
+    "confirmations": 2,
+    "creationCodeHashes": {
+      "Poseidon1KB16": "0x8b8f9e72491a303ae2e6eca7e4f65dd11c34386ca2aea8c297768492effff767",
+      "TransactP100TData": "0x6c1f18305aad642b6cb1bb83d7d30ff4c21d78c9293df63c944fb2172daf2642",
+      "TransactVerifierP100T": "0x1cb26308b7242e294d4f269fe2af588d75a12f9de6692e6c602c604a21aedbea",
+      "ConsolidateP100TData": "0x5705d0494b8dbfa30d45b690c03aef386982b150f7f0c956c41d5a3e40f13636",
+      "ConsolidateVerifierP100T": "0xcbab1d93e21e29173ceb75115497eae8b9c96351d14bba74cb955bcf4ab54bac",
+      "RootTransact16P100Data0": "0x3dea7a51f351e7f6484df26ee7c2c2631a7e7ca819cd79d18026e32c1ad58311",
+      "RootTransact16P100Data1": "0x01455cb9ec8c2f2dad7578db70b2af027faea589474a1aa36628d91db0c4c6c1",
+      "RootTransact16P100Data2": "0x574a5efaf5850255c388f7e550c1117f37aea2ef1957fd6ba068f01dccc123df",
+      "RootVerifierTransact16P100": "0xcce6b09564ed014cc3f61b69a58656d8123867f2fd1a49deb2b94dff8d56bb7c",
+      "BatchSettlement": "0x905b7324136b8152447bca1e7b4a5d8e73ebe585b11b2840dfa3760ea327b35a",
+      "SealPool": "0xf21c37b9daec76481e77fcfb7eaf9b3d35e51d0607f2e651a9499a357f9e1bc2",
+      "IntentAdapter": "0xbc43dafafde1c059d442c82cce74464905d1249572ddf2a5e9aec11b74055fea",
+      "RfqAdapter": "0x45658b4e286871bc33ff4d9b66202af0d5f64e150ad40eba6742eeb6de99ad65",
+      "DepositAdapter": "0x6c7b3bfa9bd6d13e4466086ecc153edfda29786f3e9807db43e4ec2752913692",
+      "CallAdapter": "0x12ccce6edfbc554a3601e8b63d2f18640b90de006c640974911464c5ac5a7db4",
+      "ConvertAdapter": "0xf3f16fd3e78ef88529260373aa1785512e9ff21504d56fc1fd800a9b4e925720",
+      "SealRouteSolver": "0x793a74dbc721683166c71e626a0110a5eb95e253276232fc7339c73d4083f29e",
+      "SealDepositAddressFactory": "0x7e64fd49952983c981d3637554bd18aa80344282b2d94064f01ffe4c7e099ada"
+    },
+    "codeHashes": {
+      "block": 26492534,
+      "blockHash": "0xe9306f35ec1d2e169a4c94e57c7586fa8eba2d1ddd781cc1d1617185c987dff1",
+      "contracts": {
+        "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2": {
+          "name": "Aave V3 Pool (proxy)",
+          "codeHash": "0x96107dc4006b4c7fecd1827cfb275ffeef31e6194cd50466f85f8eb24ccf2679",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x4295Fe69b3e978Eb511e4558B4407AD871612fCb",
+            "codeHash": "0xe334f592d8ff872871487568216f48dfbe98822bbf8c9c2ec55242db3a07028e"
+          }
+        },
+        "0x1F98431c8aD98523631AE4a59f267346ea31F984": {
+          "name": "Uniswap V3 factory",
+          "codeHash": "0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69"
+        },
+        "0x61fFE014bA17989E743c5F6cB21bF9697530B21e": {
+          "name": "Uniswap V3 QuoterV2",
+          "codeHash": "0x06148f47d0f41a68d3bc970030a7150e5d608cfbc28d372440a2e41ce543d92b"
+        },
+        "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45": {
+          "name": "Uniswap SwapRouter02",
+          "codeHash": "0x6ec798e80f3a19de650826338677604e54d6664f44a33b53a20b22b1939f402e"
+        },
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": {
+          "name": "USDC (proxy)",
+          "codeHash": "0xd80d4b7c890cb9d6a4893e6b52bc34b56b25335cb13716e0d1d31383e6b41505",
+          "implementation": {
+            "slot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+            "address": "0x43506849D7C04F9138D1A2050bbF3A0c054402dd",
+            "codeHash": "0xcdfb7d322961af3acae7a8f7ee8b69c205b36f576cc5b077f170c7eb8ecbe3ea"
+          }
+        },
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7": {
+          "name": "USDT",
+          "codeHash": "0xb44fb4e949d0f78f87f79ee46428f23a2a5713ce6fc6e0beb3dda78c2ac1ea55",
+          "requiredZeroGetters": [
+            "deprecated()",
+            "basisPointsRate()",
+            "maximumFee()"
+          ]
+        },
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": {
+          "name": "WETH",
+          "codeHash": "0xd0a06b12ac47863b5c7be4185c2deaad1c61557033f56c7d4ea74429cbb25e23"
+        },
+        "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599": {
+          "name": "WBTC",
+          "codeHash": "0x131ff5c755b710d543ea70fede2eb38e5d15b1456df0ae932ba12e2786f7e5df"
+        },
+        "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0": {
+          "name": "wstETH",
+          "codeHash": "0x630181884786c962140041cffa3acffbf39d8c93bde1a62b7b55046e57400557"
+        },
+        "0x3416cF6C708Da44DB2624D63ea0AAef7113527C6": {
+          "name": "Uniswap V3 USDC/USDT 0.01%",
+          "codeHash": "0x2ff673bacc60a73fc85c678888296c6bce3de2a9d7475c032fe7aa6e0eacba86"
+        },
+        "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640": {
+          "name": "Uniswap V3 USDC/WETH 0.05%",
+          "codeHash": "0xa981b66c747a3d9fa29d7e200d5faaa2826960523d0e5a0df8148e8868c480b4"
+        },
+        "0x11b815efB8f581194ae79006d24E0d814B7697F6": {
+          "name": "Uniswap V3 WETH/USDT 0.05%",
+          "codeHash": "0x54f2b4c90d2939269a9d3ea8a3081dce03328c947d54bf3d98b2820922840b35"
+        },
+        "0xCBCdF9626bC03E24f779434178A73a0B4bad62eD": {
+          "name": "Uniswap V3 WBTC/WETH 0.3%",
+          "codeHash": "0x385084b66be309c0ba96c1488cf8999e306533675a3826b64bf5b3c8f4949ae1"
+        },
+        "0x109830a1AAaD605BbF02a9dFA7B0B92EC2FB7dAa": {
+          "name": "Uniswap V3 wstETH/WETH 0.01%",
+          "codeHash": "0x759cdaadad37345b62152ff2f67dfa7f01091fb28ab16033d52bf6ec357912d3"
+        },
+        "0x98C23E9d8f34FEFb1B7BD6a91B7FF122F4e16F5c": {
+          "name": "Aave USDC receipt (proxy)",
+          "codeHash": "0x82c6d153799b3226525e3b7ec27b843ef44c5f6bca21fcf8b3c80db61ba64881",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0xadC45Df3cf1584624C97338BEF33363BF5b97AdA",
+            "codeHash": "0x3bd38f9cd664b4169375c69f362dc585ed97adf6da6f8b6d5569ecb8690d9eb5"
+          }
+        },
+        "0x23878914EFE38d27C4D67Ab83ed1b93A74D4086a": {
+          "name": "Aave USDT receipt (proxy)",
+          "codeHash": "0x82c6d153799b3226525e3b7ec27b843ef44c5f6bca21fcf8b3c80db61ba64881",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0xadC45Df3cf1584624C97338BEF33363BF5b97AdA",
+            "codeHash": "0x3bd38f9cd664b4169375c69f362dc585ed97adf6da6f8b6d5569ecb8690d9eb5"
+          }
+        },
+        "0x4d5F47FA6A74757f35C14fD3a6Ef8E3C9BC514E8": {
+          "name": "Aave WETH receipt (proxy)",
+          "codeHash": "0x82c6d153799b3226525e3b7ec27b843ef44c5f6bca21fcf8b3c80db61ba64881",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0xadC45Df3cf1584624C97338BEF33363BF5b97AdA",
+            "codeHash": "0x3bd38f9cd664b4169375c69f362dc585ed97adf6da6f8b6d5569ecb8690d9eb5"
+          }
+        }
+      }
+    },
+    "safe": {
+      "version": "1.5.0",
+      "singleton": "0xFf51A5898e281Db6DfC7855790607438dF2ca44b",
+      "proxyCodeHash": "0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f",
+      "singletonCodeHash": "0xdda019cbd7c867a533a2a86e5c53434fdc50b13122b5a5ddb4a8df61b31c20f2",
+      "fallbackHandlers": ["0x0000000000000000000000000000000000000000", "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4"],
+      "minThreshold": 2
+    }
+  }
+}

@@ -1,0 +1,1045 @@
+.address-qr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  margin: 18px 0;
+  text-align: center;
+}
+.address-qr img {
+  display: block;
+  /* Sized in whole device pixels per module by AddressQr; never stretched. */
+  max-width: none;
+  image-rendering: pixelated;
+  background: #fff;
+}
+.address-qr-steps,
+.address-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 16px;
+}
+.address-qr-steps {
+  gap: 4px;
+}
+.address-qr-steps .icon-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.address-qr-steps span {
+  min-width: 96px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.address-qr p,
+.address-scanner p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.address-qr-placeholder {
+  width: min(100%, 280px);
+  min-height: 240px;
+  display: grid;
+  place-items: center;
+}
+.receive-address > div {
+  min-width: 0;
+  flex: 1;
+}
+.seal-address-kind .scan-address-button {
+  margin-left: auto;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--blue);
+}
+.address-scanner {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin: 8px 0 16px;
+}
+.scanner-heading,
+.scanner-heading strong,
+.scanner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scanner-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.scanner-actions {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.address-scanner video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #102b26;
+}
+.protocol-fees-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 28px;
+  margin: 0;
+}
+.protocol-fees-summary > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.protocol-fees-summary dt {
+  color: var(--muted);
+}
+.protocol-fees-summary dd {
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.protocol-fees > .panel-heading {
+  margin-bottom: 16px;
+}
+.protocol-fee-details {
+  margin-top: 12px;
+}
+.protocol-fee-details > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 13px;
+}
+.protocol-fee-details > p {
+  margin: 12px 0;
+  line-height: 1.6;
+}
+.proof-progress-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 16px;
+  margin-bottom: 14px;
+}
+.proof-progress-label strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.proof-progress-track.seal-progress-track {
+  position: relative;
+  height: 8px;
+  margin: 16px 18px 20px;
+  overflow: visible;
+  border-radius: 999px;
+}
+.seal-progress-track > .proof-progress-fill {
+  border-radius: inherit;
+  transition: width 600ms ease-out;
+}
+.seal-progress-track .proof-seal-position {
+  position: absolute;
+  top: calc(50% - 3px);
+  width: 36px;
+  height: 36px;
+  background: none;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  transition: left 600ms ease-out;
+}
+/* Clipped to the progress, never scaled: a scaled fill squashed its rounded left end flat. */
+.seal-progress-track.seal-progress-animated > .proof-progress-fill {
+  width: 100%;
+  clip-path: inset(
+    0 calc(100% - var(--seal-progress-position)) 0 0 round 999px
+  );
+}
+.seal-progress-motion {
+  position: absolute;
+  inset: 0;
+  transform: translateX(var(--seal-progress-position));
+  pointer-events: none;
+}
+.seal-progress-motion > .proof-seal-position {
+  left: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .seal-progress-track.seal-progress-animated > .proof-progress-fill {
+    transition: clip-path 1s ease-out;
+  }
+  .seal-progress-motion {
+    transition: transform 1s ease-out;
+    will-change: transform;
+  }
+}
+.proof-seal-position .proof-swimmer {
+  display: block;
+  width: 36px;
+  height: 36px;
+  animation: proof-seal-swim 1.6s ease-in-out infinite;
+}
+@keyframes proof-seal-swim {
+  0%,
+  100% {
+    transform: translateY(1px) rotate(4deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(-6deg);
+  }
+}
+.seal-progress-track.is-complete .proof-swimmer {
+  animation: none;
+}
+.seal-loader {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.seal-loader > img {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.seal-loader-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--border);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 1.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .seal-loader-ring {
+    animation: none;
+  }
+}
+.proof-progress-caption {
+  display: block;
+}
+.backup-actions {
+  gap: 12px;
+}
+.wallet-modal .wallet-options {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+}
+.wallet-modal .wallet-options .wallet-option {
+  margin: 0;
+}
+.wallet-modal .setting-row {
+  padding-block: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.wallet-modal .setting-row p {
+  margin: 6px 0 0;
+}
+.wallet-modal .setting-row select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+.modal.modal-stable.wallet-modal {
+  width: min(540px, calc(100vw - 32px));
+}
+.wallet-modal .modal-bottom-note {
+  margin-top: 12px;
+}
+.wallet-modal .modal-content > .button {
+  width: 100%;
+  margin-top: 12px;
+}
+@media (max-width: 640px) {
+  .protocol-fees-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .protocol-fees-summary > div {
+    padding-block: 9px;
+    font-size: 12px;
+  }
+  /* A long value ("No protocol fee" in Russian) wraps on the right rather than squeezing the
+     name beside it into a narrow column. */
+  .protocol-fees-summary dd {
+    max-width: 50%;
+    white-space: normal;
+    text-align: right;
+  }
+  .protocol-fees .panel-heading {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .backup-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .backup-actions .button,
+  .backup-actions .text-button {
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    justify-content: center;
+  }
+  .settings-panel .setting-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .settings-panel .setting-row > div {
+    min-width: 0;
+  }
+  .wallet-modal .button,
+  .wallet-modal .wallet-option {
+    min-height: 48px;
+  }
+  .receive-address {
+    flex-wrap: wrap;
+  }
+  .receive-tabs button {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seal-progress-track > .proof-progress-fill,
+  .seal-progress-track > .proof-seal-position {
+    transition: none;
+  }
+  .proof-seal-position .proof-swimmer {
+    animation: none;
+  }
+}
+
+.copy-control {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 100%;
+}
+.copy-control:has(.full-width),
+.copy-control:has(.full) {
+  display: flex;
+  width: 100%;
+}
+.copy-feedback,
+.clipboard-status {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+/* CopyButton after a failed copy: the text itself, selected, to copy by hand. */
+.copy-manual {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.4;
+  word-break: break-all;
+  resize: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.copy-feedback:empty,
+.clipboard-status:empty {
+  display: none;
+}
+.paste-address {
+  min-height: 44px;
+  gap: 8px;
+  margin-top: 6px;
+}
+.seal-address-field > .paste-address {
+  align-self: center;
+  margin: 0 12px 0 0;
+}
+.seal-address-field > .clipboard-status,
+.seal-address-field > .form-error {
+  margin: 0 16px 12px;
+}
+.transfer-share {
+  margin: 20px 0;
+}
+.transfer-share .fine-print {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.transfer-share > .note-sharing-guidance {
+  margin: 0 0 16px;
+}
+.transfer-share > .button + .fine-print {
+  margin: 10px 0 16px;
+}
+.transfer-share .share-grid {
+  margin: 12px 0;
+}
+.transfer-qr-image {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+.transfer-qr-image > img {
+  display: block;
+  width: min(100%, 320px);
+  height: auto;
+}
+.transfer-qr-image > .share-grid {
+  width: 100%;
+}
+.choose-qr-photo {
+  margin: 12px 0;
+  min-height: 48px;
+}
+@media (max-width: 640px) {
+  .toast {
+    font-size: 13px;
+  }
+  .transfer-share .share-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .transfer-share .button {
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+
+.modal.modal-stable,
+.modal.modal-compact.modal-stable {
+  height: min(820px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal.modal-stable.wallet-modal,
+.modal.modal-stable.fee-details-modal {
+  height: min(680px, calc(100dvh - 32px));
+}
+.modal-stable > .modal-content {
+  flex: 1;
+  min-height: 0;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+.modal .close-modal {
+  z-index: 3;
+}
+
+.modal.modal-stable.transaction-modal:has(
+    .transaction-in-progress:not([open])
+  ) {
+  width: min(800px, calc(100vw - 32px));
+  height: auto;
+}
+.transaction-modal:has(.transaction-in-progress:not([open])) > .modal-content {
+  flex: 0 1 auto;
+  overflow-y: auto;
+}
+.transaction-modal:has(.transaction-in-progress:not([open]))
+  .action-review-form {
+  flex: none;
+  overflow: visible;
+}
+.transaction-modal:has(.transaction-in-progress) .action-feedback {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  align-self: stretch;
+  margin-block: 24px 0;
+  padding-top: 0;
+  border: 0;
+}
+.transaction-modal:has(.transaction-in-progress:not([open])) .proof-feedback {
+  display: block;
+  margin: 0;
+}
+.transaction-modal:has(.transaction-in-progress:not([open]))
+  .transaction-modal:has(.transaction-in-progress:not([open]))
+  .submission-status {
+  margin-top: 24px;
+}
+.modal.modal-stable.transaction-modal.transfer-complete-modal {
+  width: min(720px, calc(100vw - 32px));
+  height: auto;
+}
+.transfer-complete-modal .transfer-success > p,
+.transfer-complete-modal .note-sharing-guidance {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.transfer-complete-modal .transfer-share {
+  margin-top: 20px;
+}
+.transfer-complete-modal .transfer-mascot {
+  width: min(280px, 100%);
+  height: 140px;
+}
+.modal-stable > .modal-footer {
+  flex: none;
+  margin-top: auto;
+  position: static;
+}
+.transaction-modal > .modal-content,
+.transaction-modal .action-review-form {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.transaction-modal .action-feedback {
+  flex: none;
+  margin-top: auto;
+  padding-top: 12px;
+  max-height: none;
+  overflow: visible;
+  gap: 8px;
+}
+.demo-swap-dialog .action-review-form > :is(.demo-proof-status, .demo-success) {
+  min-height: 0;
+  overflow-y: auto;
+}
+/* Keep the progress display and its actions in one compact column. */
+.modal.demo-swap-dialog > .modal-content:has(.demo-proof-status) {
+  overflow-y: auto;
+}
+.modal.demo-swap-dialog
+  .modal-content
+  > .action-review-form:has(> .demo-proof-status) {
+  display: flex;
+  min-height: 0;
+}
+.demo-swap-dialog .action-review-form > .demo-proof-status {
+  display: grid;
+  gap: 20px;
+  flex: none;
+  overflow: visible;
+  margin: 0;
+}
+.demo-swap-dialog .demo-proof-status > .fine-print {
+  margin: 0;
+}
+.demo-swap-dialog .demo-proof-status .proof-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.demo-swap-dialog .demo-proof-status .proof-status {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.demo-swap-dialog .demo-proof-footer {
+  display: grid;
+  flex: none;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.demo-swap-dialog .demo-proof-footer > * {
+  margin: 0;
+}
+.demo-swap-dialog .demo-proof-footer > .button {
+  width: 100%;
+}
+.transaction-modal .transaction-body {
+  overflow: visible;
+  max-height: none;
+}
+.transaction-modal .modal-header {
+  position: relative;
+  padding-right: 30px;
+}
+.transaction-modal .modal-illustration,
+.transaction-modal .modal-symbol {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+}
+.transaction-modal .modal-header:has(.modal-illustration) > h2,
+.transaction-modal .modal-header:has(.modal-symbol) > h2,
+.transaction-modal .modal-header:has(.modal-illustration) > p,
+.transaction-modal .modal-header:has(.modal-symbol) > p {
+  margin-left: 64px;
+}
+.transaction-modal .modal-subtitle {
+  margin-bottom: 18px;
+}
+.transaction-modal .relay-quote .relay-total:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.transaction-modal .deposit-progress {
+  padding: 10px 12px;
+}
+.transaction-modal .deposit-progress p {
+  margin-bottom: 0;
+}
+.deposit-modal .transaction-form .token-selector {
+  margin-bottom: 18px;
+}
+.deposit-modal .transaction-body .relay-recovery {
+  margin-block: 10px;
+  padding: 10px 12px;
+}
+.fee-details-modal .relay-details {
+  display: grid;
+  gap: 14px;
+  padding: 0;
+  border: 0;
+}
+.fee-details-modal .relay-details p {
+  margin-block: 10px;
+}
+
+.modal-panel-tabs,
+.modal-panel-next {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .modal.modal-stable,
+  .modal.modal-compact.modal-stable {
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 18px 16px;
+  }
+  .transaction-modal .transaction-body {
+    gap: 14px;
+  }
+  .modal-panels .modal-panel-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+  }
+  .modal-panel-tabs button {
+    flex: 1;
+    padding: 10px 6px;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .modal-panel-tabs button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--text);
+  }
+  /* Step-by-step only outside the dock: it is one column at every width, shows
+     both steps and has no step switcher. */
+  .modal-panels[data-step="0"]:not(.dock-panel *) > :nth-child(3),
+  .modal-panels[data-step="1"]:not(.dock-panel *) > :nth-child(2) {
+    display: none !important;
+  }
+  .modal-panels[data-step="0"] > .modal-panel-next {
+    display: flex;
+    position: absolute;
+    bottom: 20px;
+    left: 16px;
+    right: 16px;
+    min-height: 44px;
+  }
+  .transaction-details:not(.transaction-in-progress):not(.dock-panel *):has(
+      .modal-panels[data-step="0"]
+    )
+    ~ .action-feedback,
+  .modal-panels[data-step="0"]:not(.dock-panel *) ~ .action-feedback {
+    visibility: hidden;
+  }
+  .modal-panels > .action-review {
+    border: 0;
+    padding: 0;
+  }
+
+  .transaction-modal .action-review {
+    padding-top: 12px;
+  }
+  .deposit-modal .token-selector {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .deposit-modal .token-selector button {
+    height: 38px;
+    font-size: 11px;
+  }
+  .deposit-modal .transaction-form .token-selector {
+    margin-bottom: 12px;
+  }
+  .deposit-modal .amount-input {
+    padding-block: 10px;
+  }
+  .deposit-modal .submission-explanation {
+    margin-block: 8px;
+    font-size: 11px;
+  }
+  .deposit-modal .submission-options label {
+    padding: 8px;
+  }
+  .deposit-modal .relay-quote {
+    padding: 10px;
+  }
+  .deposit-modal .relay-quote-heading {
+    margin-bottom: 8px;
+  }
+  .deposit-modal .relay-quote dl {
+    gap: 6px;
+  }
+  .deposit-modal .relay-details dl > div {
+    font-size: 12px;
+  }
+  .deposit-modal .modal-bottom-note {
+    line-height: 1.5;
+    text-align: center;
+  }
+}
+
+.modal.help-modal {
+  width: min(880px, calc(100vw - 32px));
+}
+.help-modal .modal-symbol {
+  display: none;
+}
+.help-modal .help-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 8px;
+}
+.help-modal .help-steps > div {
+  margin: 0;
+  gap: 12px;
+}
+.help-modal .help-steps h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.help-modal .help-steps p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+}
+.help-modal .form-callout {
+  margin-top: 20px;
+  padding: 12px;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .help-modal .help-steps {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .help-modal .help-steps p {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .help-modal .help-steps h3 {
+    font-size: 14px;
+    margin-bottom: 4px;
+  }
+}
+
+.modal.modal-stable.help-modal {
+  height: min(700px, calc(100dvh - 32px));
+  width: min(760px, calc(100vw - 32px));
+  max-width: 760px;
+}
+.help-modal .help-steps > .fine-print {
+  grid-column: 1 / -1;
+}
+.account-dialog.modal-stable .modal-content:has(> .demo-receive) {
+  overflow: visible;
+}
+@media (max-width: 760px) {
+  .demo-receive {
+    gap: 12px;
+  }
+  .demo-receive .demo-drop {
+    min-height: 108px;
+    padding: 12px;
+    gap: 6px;
+  }
+  .demo-receive .demo-incoming {
+    padding: 12px;
+    gap: 8px;
+  }
+  .demo-receive > .fine-print {
+    margin-block: 0;
+  }
+  .demo-receive textarea {
+    min-height: 70px;
+  }
+}
+@media (max-width: 760px) {
+  .modal.modal-stable.help-modal {
+    height: calc(100dvh - 24px);
+  }
+  .help-modal .modal-header {
+    margin-bottom: 12px;
+  }
+  .help-modal .modal-subtitle {
+    margin-bottom: 12px;
+  }
+  .help-modal .help-steps {
+    gap: 12px;
+  }
+  .help-modal .form-callout {
+    margin-top: 12px;
+    font-size: 11px;
+  }
+  .help-modal .form-callout p {
+    margin: 0;
+  }
+}
+/* A compact swap ticket, with the same amount cards in review. */
+.swap-ticket-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 0 8px 8px;
+}
+.swap-ticket-tab {
+  border-radius: 20px;
+  background: var(--bg);
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.swap-quote-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+}
+.swap-quote-clock:disabled {
+  opacity: 0.6;
+}
+.swap-quote-clock svg {
+  flex-shrink: 0;
+}
+.swap-quote-clock circle {
+  fill: none;
+  stroke-width: 2;
+}
+.swap-clock-track {
+  stroke: var(--border);
+}
+.swap-clock-progress {
+  stroke: var(--blue);
+  transform: rotate(-90deg);
+  transform-origin: center;
+  stroke-linecap: round;
+  transition: stroke-dasharray 250ms linear;
+}
+.swap-ticket-header {
+  position: relative;
+}
+.swap-settings-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(340px, 100%);
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
+  color: var(--text);
+  box-shadow: 0 12px 36px #02122940;
+  outline: none;
+}
+.swap-settings-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.swap-settings-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.swap-settings-popover .slippage-choice {
+  margin: 0;
+}
+.swap-settings-popover .slippage-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.swap-settings-popover .slippage-custom {
+  flex: 1;
+  min-width: 80px;
+}
+.swap-settings-popover .slippage-custom input {
+  min-width: 0;
+  width: 100%;
+}
+.swap-settings-popover .fine-print,
+.swap-settings-popover .form-error {
+  margin-bottom: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.swap-amount-cards {
+  gap: 8px;
+}
+.swap-amount-cards .swap-amount-card {
+  padding: 16px;
+  background: var(--bg);
+  border-color: transparent;
+  border-radius: 18px;
+}
+.swap-amount-cards .swap-amount-card:focus-within {
+  border-color: var(--blue);
+}
+.swap-amount-cards .swap-card-label {
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.swap-amount-cards .swap-token-select {
+  background: var(--surface-soft);
+  border-color: transparent;
+  padding: 7px 9px;
+}
+.swap-amount-cards .swap-reverse {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  justify-self: center;
+  margin: -23px 0;
+  background: var(--surface-soft);
+  border-color: var(--surface);
+  color: var(--text);
+}
+.swap-balance-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.swap-usd {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.swap-output-note {
+  text-align: right;
+  font-size: 11px;
+}
+.swap-total-debit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px -16px -16px;
+  padding: 9px 16px 12px;
+  border-radius: 0 0 18px 18px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+.swap-total-debit strong {
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.swap-ticket-rate {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.swap-ticket-rate .text-button {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.swap-page-ticket .swap-privacy-note {
+  padding: 8px 0 6px;
+  font-size: 11px;
+}
+.swap-page-ticket .swap-privacy-note > span {
+  font-size: inherit;
+}
+@media (max-width: 480px) {
+  .swap-ticket-header {
+    gap: 6px;
+    padding-inline: 0;
+  }
+  .swap-page-ticket {
+    padding: 8px;
+  }
+  .swap-amount-cards .swap-amount-line {
+    gap: 6px;
+  }
+  .swap-amount-cards .swap-card-foot {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .swap-amount-cards .swap-amount-input,
+  .swap-amount-cards .swap-output-value {
+    font-size: 27px;
+  }
+  .swap-amount-cards .swap-token-select {
+    padding: 6px;
+    gap: 4px;
+  }
+  .swap-amount-cards .swap-token-select strong {
+    font-size: 14px;
+  }
+}
+
+/* Between an order's two proofs the bar waits at its halfway mark: it breathes, so it reads as
+   working, not stuck, while the clock keeps running under it. */
+.proof-loading-waiting .proof-progress-fill {
+  animation: proof-waiting 1.6s ease-in-out infinite;
+}
+@keyframes proof-waiting {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .proof-loading-waiting .proof-progress-fill {
+    animation: none;
+  }
+}

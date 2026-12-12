@@ -1,0 +1,275 @@
+/* Details below an open Activity row: the amounts first, then where it stands, the other facts,
+   its transactions and a quiet line on what it means. */
+.activity-detail {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.activity-detail h4,
+.activity-detail p,
+.activity-detail dl,
+.activity-detail dd {
+  margin: 0;
+}
+.activity-detail-head {
+  display: grid;
+  gap: 4px;
+}
+.activity-detail h4 {
+  font-size: 14px;
+  font-weight: 650;
+}
+/* "● Filled · Wed, Dec 10, 2026, 5:37 PM · Limit" */
+.activity-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* The dot ends the part before it, so a wrapped line never starts with one. */
+.activity-detail-meta > :not(:last-child)::after {
+  content: "·" / "";
+  margin: 0 7px;
+  color: var(--muted);
+}
+/* The status is a flex row whose gap already spaces its dot. */
+.activity-detail-meta .account-activity-status::after {
+  margin-left: 1px;
+  font-weight: 400;
+}
+.activity-detail-meta .account-activity-status {
+  font-size: 12px;
+  font-weight: 600;
+}
+.activity-detail-meta time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small labels over their values, here and in the facts. */
+.activity-detail-lead dt,
+.activity-detail-facts dt {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.activity-detail-lead dd,
+.activity-detail-facts dd {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.activity-detail .is-amount {
+  font-variant-numeric: tabular-nums;
+}
+.activity-detail dd.is-unknown {
+  color: var(--muted);
+}
+
+/* The headline: one amount, or two sides with an arrow between. */
+.activity-detail-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.activity-detail-lead.is-pair {
+  grid-template-columns: minmax(0, max-content) 20px minmax(0, max-content);
+  align-items: end;
+  gap: 0 16px;
+}
+.activity-detail-lead > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.activity-detail-lead.is-pair > div + div {
+  grid-column: 3;
+}
+.activity-detail-lead.is-pair::after {
+  content: "→" / "";
+  grid-row: 1;
+  grid-column: 2;
+  align-self: end;
+  justify-self: center;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 28px;
+}
+.activity-detail-lead dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.activity-detail-lead dd.is-amount {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+/* What a finished swap bought, in green as its row has it. */
+.activity-detail-lead.is-pair.is-done > div + div dd.is-amount {
+  color: var(--green);
+}
+.activity-detail-lead .token-badge.small {
+  flex: 0 0 24px;
+  font-size: 13px;
+}
+.activity-detail-lead dd > span {
+  min-width: 0;
+}
+
+/* Everything else: label over value, as many columns as fit. */
+.activity-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.activity-detail-facts > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.activity-detail-facts dd {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+/* Transactions: small chips, each its explorer link and a copy. */
+.activity-detail-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.activity-detail-links li {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.activity-detail-links a,
+.activity-detail-hash {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 4px 0 11px;
+  border-radius: 9px 0 0 9px;
+}
+.activity-detail-links a {
+  color: var(--blue);
+}
+.activity-detail-links a:hover {
+  background: var(--surface-soft);
+}
+.activity-detail-links a > span,
+.activity-detail-hash > span {
+  font-weight: 600;
+}
+.activity-detail-links a > span {
+  color: var(--text);
+}
+.activity-detail-links code {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.activity-detail-links a:hover code {
+  color: var(--text);
+}
+.activity-detail-copy {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0 9px 9px 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.activity-detail-copy:hover {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.activity-detail-links a:focus-visible,
+.activity-detail-copy:focus-visible {
+  outline-offset: -2px;
+}
+.activity-detail-copy-error {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* What it means: a caption, not a heading. */
+.activity-detail-summary {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  .activity-detail {
+    gap: 14px;
+  }
+  .activity-detail-lead.is-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .activity-detail-lead.is-pair > div + div {
+    grid-column: 1;
+  }
+  .activity-detail-lead.is-pair::after {
+    content: "↓" / "";
+    grid-row: 2;
+    grid-column: 1;
+    justify-self: start;
+    width: 24px;
+    margin: 2px 0;
+    text-align: center;
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .activity-detail-lead.is-pair > div + div {
+    grid-row: 3;
+  }
+  .activity-detail-lead dd.is-amount {
+    font-size: 18px;
+  }
+  .activity-detail-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .activity-detail-links li {
+    min-height: 40px;
+  }
+  .activity-detail-links a,
+  .activity-detail-hash {
+    min-height: 38px;
+  }
+  .activity-detail-copy {
+    width: 40px;
+    height: 38px;
+  }
+}

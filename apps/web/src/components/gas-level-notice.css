@@ -1,0 +1,17 @@
+/* Gas more than 20% over its 24-hour median: one quiet line in a small warning tone. */
+.gas-level-notice {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 10px 0 0;
+  color: var(--gas-high, #a15c07);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.gas-level-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+[data-theme="blue"] .gas-level-notice {
+  --gas-high: #f5c26b;
+}

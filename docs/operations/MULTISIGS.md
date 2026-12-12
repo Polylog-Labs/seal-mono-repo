@@ -1,0 +1,36 @@
+# Pool Manager Multisig
+
+One canonical Safe is the **pool manager**: it administers position admission and capped fees, and receives every protocol fee: the intent fill fee. It launches at 0% and is capped at 0.25%. Deposits, withdrawals, transfers, conversions and Aave yield carry no protocol fee. Safe **1.4.1** and **1.5.0** are supported, with a threshold of at least two. No SEAL token is required.
+
+The pool manager address is immutable. Owners and the threshold can change through transactions approved by the Safe's existing quorum. Choose and verify owners out of band, keep keys under independent custody and rehearse losing one signer. SEAL verifier routes are fixed permanently.
+
+## Configured pool manager
+
+The Ethereum profile sets `authorities.poolManager` to **`0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9`**. This is the protocol administration role, exposed as `POOL_MANAGER()` by the contracts. This same address receives every protocol fee. Editing the profile sets the authority for future deployments; the pool's manager is immutable after construction.
+
+A read-only Ethereum check at block **26255939** found a **4-of-6 Safe v1.5.0**, with singleton `0xFf51A5898e281Db6DfC7855790607438dF2ca44b` and fallback handler `0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4`. Deployment and monitoring validate the canonical proxy and singleton runtime hashes, require no modules, transaction guard or module guard, and allow either no fallback handler or the pinned 1.5.0 compatibility handler. The 1.5.0 singleton and handler pins come from [Safe's deployment registry](https://github.com/safe-global/safe-deployments/tree/main/src/assets/v1.5.0).
+
+Only the pool manager **address** is configured. The Safe's owners and the exact threshold are read from the Safe; there is no `multisigs.guardian` signer list or fixed 4-of-6 requirement. Authorized signer changes and threshold changes remain valid as long as the Safe still requires at least two signatures.
+
+## Add, remove or replace signers
+
+Safe already implements [adding owners](https://docs.safe.global/reference-smart-account/owners/addOwnerWithThreshold), [removing owners](https://docs.safe.global/reference-smart-account/owners/removeOwner) and replacing them. The existing owners approve a Safe self-call. A new signer cannot grant itself access, and one signer cannot make a change under a 2-of-3 threshold.
+
+## Changing what controls the pool manager
+
+The pool manager **address** is immutable. The contracts only check that a call comes from it, and they pay every collected fee to it. They do not check what that address is or who controls it. Because the address is a Safe, its controllers can change without any SEAL contract change, as long as the Safe's existing quorum approves each step:
+
+- **A governance module.** The owners enable a module, such as a governor contract, that can run Safe transactions after a vote. The owners can stay as a backstop or be removed later.
+- **A contract as the only owner.** The owners replace themselves with a governance or timelock contract, at threshold 1. After that, only that contract can act for the pool manager.
+- **A new implementation.** The Safe is a proxy. Its owners can point it at different code through a delegatecall, so the address keeps its role but stops being a Safe. This loses Safe's audited code and tooling.
+- **Forwarding fees.** Fees land at the pool manager address. A Safe transaction, or a module limited to that call, can forward them to any other contract, such as one that distributes them.
+
+Whoever controls the address gets every pool manager power: listing positions, add-only, and setting the intent fee within the 25 bps cap, with 14 days' notice for increases. Receiving fees cannot be separated from these powers without a contract change. Even under different control, the pool manager still cannot move user funds, pause anything or change the SEAL contracts. A governance contract that can be captured by a vote should sit behind a timelock.
+
+Deployment and monitoring (`scripts/lib/deploy-chain.ts`) currently reject a pool manager Safe with modules, guards, a threshold below two or an unpinned singleton. Adopting any of the options above means updating those checks and this page in the same change.
+
+## Fee collection
+
+Anyone can trigger accrued fee collection, but the recipient is always `POOL_MANAGER()`. Claims cannot redirect funds or sweep user backing. A failed fee transfer rolls back the claim without blocking user exits.
+
+There is no separate fee-recipient argument, getter or rotation function. A deployment record and its verified source inputs describe the contracts deployed at that address; editing a network profile does not change their onchain behavior.

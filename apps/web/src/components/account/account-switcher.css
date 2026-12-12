@@ -1,0 +1,437 @@
+/* An account's picture: its main address's identicon, round, as in a wallet. */
+.account-avatar {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  line-height: 0;
+}
+.account-avatar > .address-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.account-avatar-placeholder {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
+}
+.account-avatar-lock {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #2153ba;
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+/* Outranks generic header rules (`.card-top span`), which would make it a block with a top
+   margin and recolour the glyph: the lock then sat in the badge's top-left corner. */
+.account-avatar > .account-avatar-lock {
+  display: grid;
+  margin: 0;
+  color: #fff;
+}
+.topnav-deposit .account-avatar-lock {
+  width: 17px;
+  height: 17px;
+  box-shadow: 0 0 0 2px var(--blue-soft);
+}
+/* On a phone the button keeps only its icon: here, the account's picture. */
+.topnav-deposit > span.account-avatar {
+  display: inline-grid;
+}
+
+/* The overview card's header: "Account 1 ⌄", its address under it. */
+.card-account-avatar {
+  flex: none;
+  display: grid;
+  cursor: pointer;
+}
+/* Outranks `.card-top span`, which made the picture a block with a top margin: the
+   placeholder's glyph then sat in the circle's top-left corner instead of its centre. */
+.card-top .account-avatar {
+  display: inline-grid;
+  margin: 0;
+}
+.balance-card .account-avatar-placeholder {
+  background: #8ebbff15;
+  color: #a5cafd;
+  box-shadow: inset 0 0 0 1px #8ebbff19;
+}
+.balance-card .account-avatar-lock {
+  box-shadow: 0 0 0 2px #0d192b;
+}
+.account-switcher {
+  display: grid;
+  flex: 1 1 auto;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+}
+.card-top .account-switcher h2 {
+  max-width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+.account-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* The padding pokes out past the text's edge, so the hover fits around it. */
+  max-width: calc(100% + 14px);
+  margin: -3px -7px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--ease-fast);
+}
+.card-top .account-switcher-trigger .account-switcher-label {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-switcher-trigger > svg {
+  flex: none;
+  color: #98b5d8;
+  transition: transform var(--ease-fast);
+}
+.account-switcher-trigger[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.account-switcher-trigger:hover,
+.account-switcher-trigger[aria-expanded="true"] {
+  background: #ffffff12;
+}
+.account-switcher-trigger:focus-visible {
+  outline: 2px solid #a5cafd;
+  outline-offset: 1px;
+}
+.card-top .account-switcher-address {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  margin: 0;
+  font-size: 12px;
+}
+.card-top .account-switcher-address > span {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+}
+.account-switcher-copy {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #98b5d8;
+  cursor: pointer;
+}
+.account-switcher-copy:hover {
+  background: #ffffff12;
+  color: #fff;
+}
+.account-switcher-copy:focus-visible {
+  outline: 2px solid #a5cafd;
+  outline-offset: 0;
+}
+
+/* The dropdown: every account on this device, then a new or an existing one. */
+.account-switcher-panel {
+  position: fixed;
+  z-index: 70;
+  display: grid;
+  align-content: start;
+  width: min(352px, calc(100vw - 32px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 16px);
+  background: var(--surface);
+  box-shadow: 0 12px 42px #00152c26;
+  color: var(--text);
+  animation: nav-menu-in 120ms cubic-bezier(0.17, 0.67, 0.45, 1);
+}
+[data-theme="blue"] .account-switcher-panel {
+  box-shadow: 0 16px 48px #0000007a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-switcher-panel {
+    animation: none;
+  }
+}
+.account-switcher-heading {
+  margin: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.account-switcher-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.account-switcher-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-md, 12px);
+}
+.account-switcher-item.is-open {
+  background: var(--nav-active);
+}
+.account-switcher-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md, 12px);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.account-switcher-text {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+.account-switcher-text strong,
+.account-switcher-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-switcher-text strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.account-switcher-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.account-switcher-check {
+  flex: none;
+  color: var(--blue);
+}
+.account-switcher-more {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+/* A row highlights as one piece: its account button and its ⋮ never light up half of it. */
+.account-switcher-item:has(
+    > .account-switcher-account:hover,
+    > .account-switcher-account:focus-visible,
+    > .account-switcher-more:hover,
+    > .account-switcher-more:focus-visible,
+    > .account-switcher-more[aria-expanded="true"]
+  ) {
+  background: var(--surface-soft);
+}
+.account-switcher-item:has(
+    > .account-switcher-account:hover,
+    > .account-switcher-more:hover
+  )
+  .account-switcher-more,
+.account-switcher-more:focus-visible,
+.account-switcher-more[aria-expanded="true"] {
+  color: var(--text);
+}
+.account-switcher-account:focus-visible,
+.account-switcher-more:focus-visible,
+.account-switcher-action:focus-visible {
+  outline-offset: -2px;
+}
+.account-switcher-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 1px;
+  margin: 0 6px 6px 46px;
+}
+.account-switcher-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.account-switcher-action > svg {
+  flex: none;
+  color: var(--muted);
+}
+.account-switcher-action:hover:not(:disabled),
+.account-switcher-action:focus-visible {
+  background: var(--surface-soft);
+}
+.account-switcher-action:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.account-switcher-action.danger,
+.account-switcher-action.danger > svg {
+  color: var(--danger-text);
+}
+.account-switcher-rename {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+.account-switcher-rename input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--blue);
+  border-radius: 9px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.account-switcher-rename .small-button {
+  flex: none;
+}
+.account-switcher-rename .text-button {
+  flex: none;
+  padding: 0 2px;
+}
+.clear-account-confirm.account-switcher-remove {
+  grid-column: 1 / -1;
+  gap: 10px;
+  margin: 2px 8px 10px;
+  padding-top: 0;
+  border-top: 0;
+}
+.account-switcher-remove .clear-account-warning {
+  font-size: 12.5px;
+}
+.account-switcher-remove .clear-account-check {
+  align-items: flex-start;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.account-switcher-remove .clear-account-check input {
+  flex: none;
+  margin-top: 1px;
+}
+.account-switcher-footer {
+  display: grid;
+  gap: 1px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.account-switcher-notice {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.account-switcher-notice:not(:empty) {
+  padding-block: 6px 4px;
+}
+.account-switcher-notice.is-alert {
+  color: var(--danger-text);
+}
+
+/* The unlock screen's account picker: each account's picture beside its name. */
+.account-picker-entry {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.account-picker-entry strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Transfers: your other accounts, as recipients. */
+.transfer-accounts button {
+  padding-left: 4px;
+}
+.account-picker-one {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 13px;
+}
+.account-picker-one small {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+/* Settings → Account: which account this section is about. */
+.setting-row.account-identity {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.setting-row.account-identity strong {
+  font-size: 14px;
+}
+.transfer-accounts {
+  align-items: center;
+}
+.transfer-group-label {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}

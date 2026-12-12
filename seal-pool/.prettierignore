@@ -1,0 +1,6 @@
+node_modules/
+target/
+packages/*/dist/
+packages/circuits/build/
+packages/circuits/trusted-setup/
+packages/contracts/out*/

@@ -1,0 +1,40 @@
+{
+  "name": "@seal-pool/prover",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The seal browser prover (docs/SPEC.md §7): transact and consolidate proofs in a Web Worker, WASM threads when the page is cross-origin isolated, and a single-threaded Node entry",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./prover.d.ts",
+      "default": "./prover.js"
+    },
+    "./worker": "./worker.js",
+    "./node": {
+      "types": "./node.d.ts",
+      "default": "./node.js"
+    },
+    "./types.d.ts": "./types.d.ts",
+    "./pkg/*": "./pkg/*",
+    "./pkg-threads/*": "./pkg-threads/*",
+    "./package.json": "./package.json"
+  },
+  "types": "./prover.d.ts",
+  "files": [
+    "prover.js",
+    "prover.d.ts",
+    "worker.js",
+    "node.js",
+    "node.d.ts",
+    "types.d.ts",
+    "pkg/",
+    "pkg-threads/"
+  ],
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

@@ -1,0 +1,215 @@
+.modal.modal-compact.transaction-complete {
+  width: min(520px, calc(100vw - 24px));
+  height: auto;
+  max-height: calc(100dvh - 24px);
+  padding: 24px;
+}
+.transaction-complete .modal-header {
+  margin: 0 0 20px;
+}
+.transaction-complete .modal-content {
+  overflow-y: auto;
+}
+.transaction-completion {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.transaction-completion-icon {
+  display: grid;
+  place-items: center;
+  height: 52px;
+  width: 52px;
+  background: color-mix(in srgb, var(--green) 12%, var(--surface));
+  color: var(--green);
+  border-radius: 50%;
+  flex: none;
+  margin: 0;
+}
+.transaction-completion h3 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.6px;
+}
+.transaction-completion-receipt {
+  width: 100%;
+  padding: 18px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.transaction-completion-receipt > span,
+.transaction-completion-receipt p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.transaction-completion-receipt strong {
+  display: block;
+  margin: 8px 0;
+  font-size: clamp(22px, 4vw, 28px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.transaction-completion-receipt p {
+  margin: 0;
+}
+.transaction-completion-proof {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.transaction-completion-proof svg {
+  flex: none;
+  color: var(--green);
+}
+.transaction-completion-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.transaction-completion-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--green);
+}
+.transaction-completion .button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 4px;
+}
+
+.transaction-completion-details {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 14px 6px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  text-align: left;
+}
+.transaction-completion-details > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+.transaction-completion-details dt {
+  color: var(--muted);
+}
+.transaction-completion-details dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.transaction-completion-details dd small {
+  display: block;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.transaction-payment-link {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+.transaction-payment-link label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.transaction-payment-link > div {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+}
+.transaction-payment-link input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--text);
+  font: 12px var(--mono);
+  text-overflow: ellipsis;
+}
+.transaction-payment-link .copy-control {
+  flex: none;
+}
+.transaction-payment-link .button {
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+/*
+ * In a side panel that keeps its height, the receipt sits in the middle of
+ * the space and the button at the bottom, instead of leaving a gap below.
+ */
+.dock-panel > .modal.transaction-complete {
+  display: flex;
+  flex-direction: column;
+}
+.dock-panel > .modal.transaction-complete > .modal-content {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.dock-panel .transaction-completion {
+  flex: 1 0 auto;
+  gap: 18px;
+}
+.dock-panel .transaction-completion-icon {
+  margin-top: auto;
+}
+.dock-panel .transaction-completion > .button {
+  margin-top: auto;
+}
+.dock-panel .transaction-completion > .button,
+.dock-panel .transaction-completion > .text-button {
+  flex: none;
+}
+
+/*
+ * Auto-close: a slim bar that empties, paused while the panel is in use. It
+ * runs across the top in the flow, so the check mark below always clears it.
+ */
+.transaction-completion-timer {
+  align-self: stretch;
+  flex: none;
+  height: 3px;
+  margin-bottom: 6px;
+  border-radius: 3px;
+  background: var(--blue);
+  transform-origin: left center;
+  animation: transaction-completion-timer linear forwards;
+  opacity: 0.8;
+}
+.transaction-completion:hover .transaction-completion-timer,
+.transaction-completion:focus-within .transaction-completion-timer {
+  animation-play-state: paused;
+}
+@keyframes transaction-completion-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

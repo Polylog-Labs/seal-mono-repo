@@ -1,0 +1,325 @@
+// A proof names the newest committed root when it holds the notes, else the pool's current root,
+// which its own transaction commits inline. A leaf landing first leaves that root behind: the
+// relayer's simulation refuses it (`UnknownRoot`) and the wallet proves again. A refund needs an
+// old committed root; an order filled later commits one first.
+import { describe, expect, it, vi } from "vitest";
+import { JsonRpcProvider, toBeHex } from "ethers";
+import { loadNodeProver } from "./testProver.js";
+import { PoolView, type PoolEvent } from "./history.js";
+import { RelayerError, type PositionActionRelay } from "./relay.js";
+import { InsufficientSharesError } from "./planner.js";
+import {
+  PositionWallet,
+  RefundNotReadyError,
+  emptyPositionWalletState,
+  staleRoot,
+  type HeldNote,
+} from "./wallet.js";
+
+const h = await loadNodeProver();
+const WORDS =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+const CHAIN = 11155111n;
+const POOL = "0x00000000000000000000000000000000000000a1";
+const USDC = {
+  id: "0x0000000000000000000000000000000000000000000000000000000000000011",
+  token: "0x0000000000000000000000000000000000000011",
+  mode: 0,
+  symbol: "USDC",
+  decimals: 6,
+} as const;
+const hex = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+
+/** The pool with `leaves` deposits and roots committed over each of `roots` leaves. */
+const pool = (leaves: number, ...roots: number[]) =>
+  new PoolView({ number: 7, hash: "0x07", timestamp: 1_000 }, [
+    ...Array.from(
+      { length: leaves },
+      (_, i): PoolEvent => ({
+        event: "Deposit",
+        positionId: USDC.id,
+        cm: hex(0x1000 + i),
+        leaf: i,
+        amount: "1",
+        shares: "1",
+        hint: hex(0),
+        block: 1,
+        index: i,
+        tx: "0x",
+      }),
+    ),
+    ...roots.map(
+      (n, i): PoolEvent => ({
+        event: "RootCommitted",
+        root: hex(i + 1),
+        leaves: n,
+        block: 2,
+        index: i,
+        tx: "0x",
+      }),
+    ),
+  ]);
+const currentOf = (leaves: number) => hex(0xc000 + leaves);
+
+/** A wallet whose syncs read `views` in turn, over a pool contract that answers from them. */
+function wallet(views: PoolView[], prove = vi.fn()) {
+  const w = new PositionWallet({
+    chainId: CHAIN,
+    pool: POOL,
+    deploymentBlock: 0,
+    positions: [USDC as never],
+    rpc: new JsonRpcProvider("http://127.0.0.1:1"),
+    words: WORDS,
+    helpers: h as never,
+    prove: prove as never,
+    proofsVerifiedByProver: true,
+    state: emptyPositionWalletState(CHAIN, POOL),
+    save: async () => {},
+    pollMilliseconds: 1,
+  });
+  let syncs = 0;
+  let last = views[0];
+  w.sync = async () => (last = views[Math.min(syncs++, views.length - 1)]);
+  const rootTimes = new Map<string, bigint>();
+  (w as unknown as { pool: unknown }).pool = {
+    currentRoot: async () => currentOf(last.leaves.length),
+    nextIndex: async () => BigInt(last.leaves.length),
+    rootTime: async (root: string) => rootTimes.get(root) ?? 0n,
+  };
+  const internals = w as unknown as {
+    rootNow(
+      view: PoolView,
+      index: number,
+    ): Promise<{ root: string; leaves: number; fresh: boolean }>;
+    refundRoot(view: PoolView, index: number): Promise<{ root: string }>;
+    rootCommitted(
+      view: PoolView,
+      index: number,
+      commit?: () => Promise<unknown>,
+    ): Promise<{ root: { leaves: number } }>;
+    spendable(): HeldNote[];
+    landed(): Promise<PoolView>;
+    last: PoolView;
+  };
+  return { w, internals, rootTimes, syncs: () => syncs };
+}
+
+const note = (index: number, shares: bigint) =>
+  ({
+    index,
+    shares,
+    position: USDC.id,
+    nf: hex(0xf000 + index),
+    cm: hex(0x1000 + index),
+    file: {},
+    spent: false,
+    kind: "note",
+    source: "words",
+  }) as unknown as HeldNote;
+
+describe("the root a proof names", () => {
+  it("names the newest committed root when it holds the notes: no commit to pay", async () => {
+    const { internals } = wallet([pool(62, 59, 62)]);
+    await expect(internals.rootNow(pool(62, 59, 62), 40)).resolves.toEqual({
+      root: hex(2),
+      leaves: 62,
+      block: 2,
+      fresh: false,
+    });
+  });
+
+  it("names the pool's current, uncommitted root for newer notes", async () => {
+    const view = pool(64, 59);
+    const { internals } = wallet([view]);
+    await expect(internals.rootNow(view, 61)).resolves.toEqual({
+      root: currentOf(64),
+      leaves: 64,
+      fresh: true,
+    });
+  });
+
+  it("proves against the current root and again when a leaf landed first", async () => {
+    const first = pool(64, 59);
+    // A deposit lands before the relayer simulates: the proof's root is left behind.
+    const later = pool(65, 59);
+    const prove = vi.fn(
+      async (_kind: string, witness: { leaves: string[] }) => {
+        const count = witness.leaves[0].split(" ").length - 1;
+        return {
+          result: {
+            root: currentOf(count),
+            nf: [hex(0xf000 + 61), hex(0xe000)],
+            cm: [hex(0xa000 + count), hex(0xa100), hex(0xa200)],
+            expiry: "2000",
+            calldata: "0x",
+          },
+          ms: 1,
+        };
+      },
+    );
+    const { w, internals } = wallet([first, first, later, later], prove);
+    internals.spendable = () => [note(61, 100n)];
+    internals.landed = async () => later;
+    const submit = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new RelayerError(422, "simulation_failed", "UnknownRoot"),
+      )
+      .mockResolvedValue({ transactionHash: "0xabc" });
+    const relay: PositionActionRelay = {
+      executor: "0x00000000000000000000000000000000000000b2",
+      deadline: 2000n,
+      feePosition: USDC.id,
+      fee: { precommitment: hex(9), shares: 3n },
+      newRoot: true,
+      submit,
+    };
+    const out = await w.split(undefined, USDC.id, 50n, relay);
+    expect(out.transactionHash).toBe("0xabc");
+    expect(prove).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(out.root).toEqual({ root: currentOf(65), leaves: 65, fresh: true });
+    // The refused proof's record is gone; only the one sent is kept.
+    expect(w.inFlight()).toHaveLength(1);
+  });
+
+  it("asks the relayer again with the inline commit priced in when the notes are new", async () => {
+    const view = pool(64, 59);
+    const prove = vi.fn(async () => ({
+      result: {
+        root: currentOf(64),
+        nf: [hex(0xf000 + 61), hex(0xe000)],
+        cm: [hex(0xa000), hex(0xa100), hex(0xa200)],
+        expiry: "2000",
+        calldata: "0x",
+      },
+      ms: 1,
+    }));
+    const { w, internals } = wallet([view], prove);
+    internals.spendable = () => [note(61, 100n)];
+    internals.landed = async () => view;
+    const submit = vi.fn(async () => ({ transactionHash: "0x1" }));
+    const priced: PositionActionRelay = {
+      executor: "0x00000000000000000000000000000000000000b2",
+      deadline: 2000n,
+      feePosition: USDC.id,
+      fee: { precommitment: hex(9), shares: 8n },
+      newRoot: true,
+      submit,
+    };
+    const requote = vi.fn(async () => priced);
+    await w.split(undefined, USDC.id, 50n, {
+      ...priced,
+      fee: { precommitment: hex(9), shares: 3n },
+      newRoot: false,
+      requote,
+    });
+    expect(requote).toHaveBeenCalledWith(true);
+    expect((prove.mock.calls as unknown[][])[0][1]).toMatchObject({
+      feeShares: "8",
+    });
+  });
+
+  it("tells a stale root from other refusals", () => {
+    expect(
+      staleRoot(new RelayerError(422, "simulation_failed", "UnknownRoot")),
+    ).toBe(true);
+    expect(
+      staleRoot(new RelayerError(422, "simulation_failed", "AlreadySpent")),
+    ).toBe(false);
+    // A signer's estimate carries the decoded revert.
+    expect(staleRoot({ revert: { name: "UnknownRoot" } })).toBe(true);
+    expect(staleRoot(new Error("insufficient funds"))).toBe(false);
+  });
+});
+
+describe("refunds and orders", () => {
+  it("a refund names the oldest committed root once it is seven days old", async () => {
+    const view = pool(64, 59, 62);
+    const { internals, rootTimes } = wallet([view]);
+    rootTimes.set(hex(2), 100n);
+    // 62 holds note 60; committed at 100, so open from 100 + 7 days.
+    await expect(internals.refundRoot(view, 60)).rejects.toMatchObject({
+      availableAt: 100n + 604_800n,
+      started: true,
+    });
+    const late = new PoolView(
+      { number: 7, hash: "0x07", timestamp: 700_000 },
+      view.logs,
+    );
+    await expect(internals.refundRoot(late, 60)).resolves.toMatchObject({
+      root: hex(2),
+    });
+  });
+
+  it("a refund whose note no committed root holds has not started its seven days", async () => {
+    const view = pool(64, 59);
+    const { internals } = wallet([view]);
+    const failure = await internals
+      .refundRoot(view, 61)
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(RefundNotReadyError);
+    expect(failure).toMatchObject({ started: false });
+  });
+
+  it("an order filled later commits a root first, once, and waits for it", async () => {
+    const { internals } = wallet([pool(64, 59), pool(64, 59, 64)]);
+    const commit = vi.fn(async () => undefined);
+    const { root } = await internals.rootCommitted(pool(64, 59), 61, commit);
+    expect(root.leaves).toBe(64);
+    expect(commit).toHaveBeenCalledTimes(1);
+    const none = vi.fn();
+    await internals.rootCommitted(pool(64, 59, 64), 61, none);
+    expect(none).not.toHaveBeenCalled();
+  });
+});
+
+describe("picking notes", () => {
+  const pick = (view: PoolView, notes: HeldNote[], shares: bigint) =>
+    (
+      wallet([pool(0)]).w as unknown as {
+        pick(
+          view: PoolView,
+          position: string,
+          notes: HeldNote[],
+          shares: bigint,
+        ): HeldNote[];
+      }
+    ).pick(view, USDC.id, notes, shares);
+
+  it("too few free shares name the position, for the app to say it in the token", () => {
+    const failure = (() => {
+      try {
+        pick(pool(0, 59), [note(12, 30n)], 31n);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(failure).toBeInstanceOf(InsufficientSharesError);
+    expect(failure).toMatchObject({
+      available: 30n,
+      wanted: 31n,
+      position: toBeHex(BigInt(USDC.id), 32),
+    });
+  });
+
+  it("prefers notes a committed root holds when they are enough", () => {
+    // 61 is the fresh change of a payment, not committed yet; 12 and 40 are.
+    const notes = [note(61, 70n), note(40, 50n), note(12, 30n)];
+    expect(pick(pool(0, 59), notes, 25n).map((n) => n.index)).toEqual([12]);
+    expect(pick(pool(0, 59), notes, 60n).map((n) => n.index)).toEqual([40, 12]);
+    expect(pick(pool(0, 59), notes, 90n).map((n) => n.index)).toEqual([61, 40]);
+  });
+
+  it("says when a spend commits the current root inline", () => {
+    const { w, internals } = wallet([pool(0)]);
+    internals.spendable = () => [note(61, 70n), note(40, 50n), note(12, 30n)];
+    internals.last = pool(0, 59);
+    expect(w.commitsRoot(USDC.id, 60n)).toBe(false);
+    expect(w.commitsRoot(USDC.id, 90n)).toBe(true);
+    internals.last = pool(0, 59, 62);
+    expect(w.commitsRoot(USDC.id, 90n)).toBe(false);
+    // Only a consolidation first holds it: its note is new.
+    expect(w.commitsRoot(USDC.id, 140n)).toBe(true);
+  });
+});

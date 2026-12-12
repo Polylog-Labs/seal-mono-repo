@@ -1,0 +1,347 @@
+.intent-directory {
+  width: 100%;
+  max-width: 1060px;
+  margin: 10px auto 32px;
+  color: var(--text);
+  font-size: 13px;
+}
+.relay-heading,
+.relay-identity,
+.relay-guide,
+.relay-status,
+.relay-fill-count,
+.relay-source-note,
+.relay-evidence-dialog header,
+.relay-evidence-dialog a {
+  display: flex;
+  align-items: center;
+}
+.relay-heading {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.relay-heading h2,
+.relay-evidence-dialog h2 {
+  margin: 0;
+  letter-spacing: -0.035em;
+}
+.relay-heading h2 {
+  font-size: clamp(24px, 3vw, 30px);
+  line-height: 1.15;
+}
+.relay-guide {
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.relay-guide:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.relay-directory-panel {
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.intent-directory table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.intent-directory th,
+.intent-directory td {
+  padding: 16px 12px;
+  text-align: right;
+  vertical-align: middle;
+}
+.intent-directory thead {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.intent-directory thead th {
+  padding-block: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: top;
+}
+@media (min-width: 701px) {
+  .intent-directory tr > :first-child {
+    width: 37%;
+    text-align: left;
+    padding-left: 20px;
+  }
+  .intent-directory tr > :nth-child(2) {
+    width: 18%;
+    text-align: left;
+  }
+  .intent-directory tr > :nth-child(3) {
+    width: 17%;
+  }
+  .intent-directory tr > :last-child {
+    padding-right: 20px;
+  }
+}
+.intent-directory tbody tr {
+  border-top: 1px solid var(--border);
+}
+.relay-identity {
+  gap: 12px;
+}
+.relay-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  color: var(--blue);
+  border-radius: 9px;
+  background: var(--blue-soft);
+}
+.relay-url {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.relay-identity small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.relay-status {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.relay-status::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.relay-status[data-live="true"] {
+  color: var(--green);
+}
+.relay-fill-count {
+  gap: 3px;
+  justify-content: flex-end;
+  margin-left: auto;
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  padding: 0 3px;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 600;
+}
+.relay-fill-window {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.intent-directory td > .relay-fill-window {
+  display: none;
+}
+.relay-directory-panel td > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
+  min-height: 32px;
+  gap: 3px;
+  color: var(--blue);
+}
+.relay-directory-panel td > a:hover,
+.relay-fill-count:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.relay-source-note {
+  margin: 0;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.relay-source-note svg {
+  flex: none;
+}
+.relay-evidence-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  margin: auto;
+  max-height: 85dvh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 64px #0004;
+  font-size: 13px;
+}
+.relay-evidence-dialog::backdrop {
+  background: rgb(4 12 24 / 62%);
+}
+.relay-evidence-dialog header {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.relay-evidence-dialog h2 {
+  font-size: 20px;
+}
+.relay-evidence-dialog header p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+.relay-evidence-body {
+  padding: 16px 22px 20px;
+}
+.relay-result {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.relay-result strong {
+  margin-right: 4px;
+  font-size: 26px;
+  color: var(--text);
+}
+.relay-evidence-body dl {
+  margin: 0;
+}
+.relay-evidence-body dl > div,
+.relay-evidence-body li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  padding-block: 6px;
+}
+.relay-evidence-body dt {
+  flex: none;
+  color: var(--muted);
+}
+.relay-evidence-body dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.relay-evidence-body a {
+  gap: 4px;
+  color: var(--blue);
+}
+.relay-evidence-body code {
+  font: 12px var(--mono);
+}
+.relay-evidence-body ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.relay-evidence-body li {
+  overflow-wrap: anywhere;
+}
+.relay-evidence-body h3,
+.relay-evidence-note {
+  margin: 14px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.relay-evidence-body h3 {
+  font-size: 14px;
+}
+.relay-evidence-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 700px) {
+  .intent-directory thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .intent-directory table,
+  .intent-directory tbody {
+    display: block;
+  }
+  .intent-directory tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 16px;
+    gap: 14px 8px;
+  }
+  .intent-directory tbody tr:first-child {
+    border-top: 0;
+  }
+  .intent-directory tbody tr > * {
+    width: auto;
+    padding: 0;
+    text-align: left;
+  }
+  .intent-directory th[scope="row"] {
+    grid-column: span 2;
+  }
+  .relay-identity {
+    gap: 8px;
+  }
+  .relay-status-cell {
+    align-self: center;
+    justify-self: end;
+  }
+  .intent-directory td[data-label]::before {
+    content: attr(data-label) / "";
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .intent-directory td[data-label] > a,
+  .relay-fill-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+  }
+  .intent-directory td > .relay-fill-window {
+    display: block;
+    margin-top: 0;
+  }
+  .relay-source-note {
+    padding: 11px 16px;
+    align-items: flex-start;
+  }
+  .relay-source-note svg {
+    margin-top: 2px;
+  }
+  .relay-source-note span span {
+    display: block;
+  }
+  .intent-directory .relay-empty {
+    grid-column: 1 / -1;
+  }
+}

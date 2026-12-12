@@ -1,0 +1,1073 @@
+import { en } from "../../shared/i18n/core";
+import {
+  AccountFileError,
+  UnsupportedAccountFormatError,
+  WrongPasswordError,
+  importVaultKey,
+  newKdf,
+  openAccountFile,
+  parseSealedAccountFile,
+  sealAccountFile,
+  unwrapVaultKeyBytes,
+  validateHeader,
+  validateKdf,
+  wrapVaultKey,
+  type AccountFileHeader,
+  type AccountKdf,
+} from "./account-file";
+import type { DeviceKey } from "./account-session";
+import {
+  createRootPhrase,
+  normalizeRootPhrase,
+  readRecoveryFile,
+  vaultKeysFromPhrase,
+} from "./account-root";
+import { backupLogKey, newBackupLog } from "./account-backup-relayer";
+import { deriveWrappingKey } from "./account-kdf";
+import {
+  accountStorageKeys,
+  readAccountStorage,
+  writeAccountStorage,
+} from "./account-storage";
+import { rememberAccount } from "./account-access";
+import { cleanAccountName, isGenericName } from "./account-names";
+import { accountStorageKey } from "./device-unlock";
+import {
+  STACK,
+  encodeAccountDocument,
+  mergeDocuments,
+  readAccountDocument,
+  type AccountDocument,
+  type PoolEntry,
+} from "./account-document";
+import {
+  deploymentPool,
+  entryOf,
+  registryEntries,
+  retainRegistryEntries,
+} from "./multichain-account";
+import {
+  accountLocks,
+  assertUnlocked,
+  decryptVault,
+  mergeAccountVault,
+  newVault,
+  openIndependentAccount,
+  poolEntryOf,
+  replaceVault,
+  saveVault,
+  savesSettled,
+  vaultOfEntry,
+  vaultWords,
+} from "./storage";
+import { recoveryDigest } from "./account-backup-status";
+import {
+  forgetPasskeyCredential,
+  validatePasskeyUnlock,
+  wrapForPasskey,
+  type NewPasskey,
+  type PasskeyUnlock,
+} from "./passkey-unlock";
+import { BackupTooLargeError, MAX_BACKUP_FILE } from "./account-backup-crypto";
+import type { AccountVault, Config, Session } from "./types";
+
+/**
+ * Private accounts: 24 recovery words are the root (docs/protocol/ACCOUNT_STATE.md). Every key,
+ * and the vault key that encrypts this device's copy and every account file, derives from them.
+ * One short device password wraps every account's vault key on this device only (one Argon2id salt
+ * for all, so the key it derives opens each of them).
+ * Nothing here talks to a server, and neither the words nor the device password leave the device.
+ */
+export const DEFAULT_ACCOUNT_NAME = "Private account";
+const ACCESS = "seal:account-access:";
+const accessKey = (id: string) => `${ACCESS}${id}`;
+
+/** What this device keeps to unlock an account without its file. */
+export interface AccessRecord {
+  format: "seal-account-access";
+  version: 2;
+  id: string;
+  name: string;
+  createdAt: number;
+  /** Exactly the header of the newest account file: Argon2id-wrapped vault key. */
+  password: AccountFileHeader;
+  /** The same vault key wrapped under this device's passkey, if passkey unlock is on (passkey-unlock.ts). */
+  passkey?: PasskeyUnlock;
+}
+export interface SavedPrivateAccount {
+  id: string;
+  name: string;
+}
+/** How this device's copy is opened: its device password, the only way in. */
+export type AccountUnlock = { password: string };
+/** The decrypted contents of an account file (account-file.ts, version 4). */
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && /^0x[\da-f]{40}$/.test(value);
+const validName = (value: unknown): value is string =>
+  typeof value === "string" && Boolean(value.trim()) && value.length <= 64;
+
+function validateRecord(value: unknown, id?: string): AccessRecord {
+  const record = value as AccessRecord;
+  if (
+    !record ||
+    record.format !== "seal-account-access" ||
+    record.version !== 2 ||
+    !isId(record.id) ||
+    (id !== undefined && record.id !== id) ||
+    !validName(record.name) ||
+    !Number.isSafeInteger(record.createdAt)
+  )
+    throw new Error("Saved account access on this device is damaged.");
+  if (
+    Object.keys(record).some(
+      (key) =>
+        ![
+          "format",
+          "version",
+          "id",
+          "name",
+          "createdAt",
+          "password",
+          "passkey",
+        ].includes(key),
+    )
+  )
+    throw new Error("Unsupported saved account access format.");
+  const { passkey, ...rest } = record;
+  return {
+    ...rest,
+    password: validateHeader(record.password),
+    ...(passkey === undefined
+      ? {}
+      : { passkey: validatePasskeyUnlock(passkey) }),
+  };
+}
+
+export async function readAccessRecord(id: string) {
+  const stored = await readAccountStorage(accessKey(id));
+  return stored ? validateRecord(JSON.parse(stored), id) : null;
+}
+const accessListeners = new Set<(id: string) => void>();
+/** Calls `listener` with the account's id after this tab changes its access record. */
+export function onAccessRecordChange(listener: (id: string) => void) {
+  accessListeners.add(listener);
+  return () => void accessListeners.delete(listener);
+}
+/** Longest wait for another tab's change to an access record, which takes a moment. */
+const ACCESS_LOCK_WAIT_MS = 30_000;
+/**
+ * The only way an access record changes: under its Web Lock, `change` gets the record as it is
+ * now (null if there is none) and returns what to write, or null to leave it. Two tabs never
+ * write back an older copy over each other, such as a rename putting back the old password.
+ * With `replaceDamaged` (creating or restoring the account), a record this version can't read
+ * counts as none, so the new one replaces it.
+ */
+async function updateAccessRecord(
+  id: string,
+  change: (
+    record: AccessRecord | null,
+  ) => AccessRecord | null | Promise<AccessRecord | null>,
+  {
+    guard,
+    replaceDamaged = false,
+  }: { guard?: () => void; replaceDamaged?: boolean } = {},
+) {
+  const signal = AbortSignal.timeout(ACCESS_LOCK_WAIT_MS);
+  try {
+    return await accountLocks().request(accessKey(id), { signal }, async () => {
+      const current = replaceDamaged
+        ? await readAccessRecord(id).catch(() => null)
+        : await readAccessRecord(id);
+      const next = await change(current);
+      if (!next) return null;
+      await writeAccountStorage(
+        accessKey(id),
+        JSON.stringify(validateRecord(next, id)),
+        guard,
+      );
+      for (const listener of accessListeners) listener(id);
+      return next;
+    });
+  } catch (error) {
+    // A tab the browser froze while it held the lock never lets go.
+    if (signal.aborted && error === signal.reason)
+      throw new Error(
+        "Another SEAL tab is still changing this account. Close other SEAL tabs, then try again.",
+      );
+    throw error;
+  }
+}
+
+/** Accounts this browser can unlock, newest first, with when each was made. Public fields only. */
+export async function listAccountRecords(): Promise<
+  (SavedPrivateAccount & { createdAt: number })[]
+> {
+  const accounts: (SavedPrivateAccount & { createdAt: number })[] = [];
+  for (const key of accountStorageKeys()) {
+    if (!key.startsWith(ACCESS)) continue;
+    try {
+      const record = await readAccessRecord(key.slice(ACCESS.length));
+      if (record)
+        accounts.push({
+          id: record.id,
+          name: record.name,
+          createdAt: record.createdAt,
+        });
+    } catch {
+      /* A damaged record is skipped; restoring its file replaces it. */
+    }
+  }
+  return accounts.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Accounts this browser can unlock, newest first. Reads public fields only. */
+export async function listPrivateAccounts(): Promise<SavedPrivateAccount[]> {
+  return (await listAccountRecords()).map(
+    ({ createdAt: _, ...account }) => account,
+  );
+}
+
+/** Every access record saved here. A damaged one is skipped. */
+async function accessRecords(): Promise<AccessRecord[]> {
+  const records: AccessRecord[] = [];
+  for (const key of accountStorageKeys()) {
+    if (!key.startsWith(ACCESS)) continue;
+    const record = await readAccessRecord(key.slice(ACCESS.length)).catch(
+      () => null,
+    );
+    if (record) records.push(record);
+  }
+  return records.sort((a, b) => b.createdAt - a.createdAt);
+}
+/** The same Argon2id parameters and salt: the same password derives the same key. */
+export function sameKdf(a: AccountKdf, b: AccountKdf) {
+  const [x, y] = [validateKdf(a), validateKdf(b)];
+  return (
+    x.salt === y.salt &&
+    x.memoryKiB === y.memoryKiB &&
+    x.passes === y.passes &&
+    x.parallelism === y.parallelism
+  );
+}
+/** `raw`, this account's vault key, wrapped under the device password's key. */
+const wrapForDevice = (raw: Uint8Array, device: DeviceKey) =>
+  wrapVaultKey(raw, device.key, device.kdf);
+
+/**
+ * The device password's key, checked against an account saved here: for an account created or
+ * added while every account is locked. Wrong for all of them: `WrongPasswordError`.
+ */
+export async function deviceKeyFromPassword(
+  password: string,
+): Promise<DeviceKey> {
+  const tried: AccountKdf[] = [];
+  for (const record of await accessRecords()) {
+    const kdf = record.password.kdf;
+    if (tried.some((done) => sameKdf(done, kdf))) continue;
+    tried.push(kdf);
+    const key = await deriveWrappingKey(password, kdf);
+    try {
+      (await unwrapVaultKeyBytes(record.password, key)).fill(0);
+      return { kdf, key };
+    } catch (error) {
+      if (!(error instanceof WrongPasswordError)) throw error;
+    }
+  }
+  throw new WrongPasswordError();
+}
+
+/**
+ * Opens account `id` with the device password's key held since the last unlock: switching asks
+ * for nothing. Null if this account isn't wrapped under that key yet (it kept a password of its
+ * own from before); its password is then asked once.
+ */
+export async function openWithDeviceKey(
+  config: Config,
+  id: string,
+  device: DeviceKey,
+) {
+  const record = await readAccessRecord(id);
+  if (!record || !sameKdf(record.password.kdf, device.kdf)) return null;
+  let raw: Uint8Array;
+  try {
+    raw = await unwrapVaultKeyBytes(record.password, device.key);
+  } catch (error) {
+    if (error instanceof WrongPasswordError) return null;
+    throw error;
+  }
+  try {
+    const session = await openPrivateAccount(
+      config,
+      record,
+      await importVaultKey(raw),
+    );
+    return { session, vaultKey: raw };
+  } catch (error) {
+    raw.fill(0);
+    throw error;
+  }
+}
+
+/**
+ * Re-wraps account `id` under the device password's key, so it opens with it from now on. `raw`
+ * must be this account's vault key, as an unlock of it just produced. The caller zeroes it.
+ */
+export async function adoptDeviceKey(
+  id: string,
+  raw: Uint8Array,
+  device: DeviceKey,
+) {
+  await updateAccessRecord(id, async (record) =>
+    !record || sameKdf(record.password.kdf, device.kdf)
+      ? null
+      : { ...record, password: await wrapForDevice(raw, device) },
+  );
+}
+
+/**
+ * After an unlock: every other account the same password opens, but under a salt of its own (made
+ * before accounts shared one), moves to the device password's key. Others keep their own password
+ * until they are opened once. Returns how many moved.
+ */
+export async function shareDevicePassword(password: string, device: DeviceKey) {
+  let moved = 0;
+  for (const record of await accessRecords()) {
+    if (sameKdf(record.password.kdf, device.kdf)) continue;
+    let raw: Uint8Array;
+    try {
+      raw = await unwrapVaultKeyBytes(
+        record.password,
+        await deriveWrappingKey(password, record.password.kdf),
+      );
+    } catch {
+      continue;
+    }
+    try {
+      await adoptDeviceKey(record.id, raw, device);
+      moved++;
+    } finally {
+      raw.fill(0);
+    }
+  }
+  return moved;
+}
+
+/**
+ * Renames an account saved here. The access record takes the name at once, so account files carry
+ * it; the vault takes it now if the account is open, otherwise the next time it opens. Keys, the
+ * password and the account's address never change.
+ */
+export async function renamePrivateAccount(
+  id: string,
+  name: string,
+  open?: Session | null,
+) {
+  const clean = cleanAccountName(name);
+  const session = open?.address === id && open.vault.access ? open : null;
+  await updateAccessRecord(id, (record) => {
+    if (!record) throw new Error("This account isn’t saved on this device.");
+    if (session) assertUnlocked(session);
+    return record.name === clean ? null : { ...record, name: clean };
+  });
+  if (session && session.vault.access!.name !== clean) {
+    session.vault.access = { ...session.vault.access!, name: clean };
+    session.name = clean;
+    await saveVault(session);
+  }
+  return clean;
+}
+
+/**
+ * The raw vault key, reached by this device's password. The caller zeroes it. This is the only
+ * way to re-wrap the key, so changing the password always needs the current one.
+ */
+export async function unlockVaultKeyBytes(
+  record: AccessRecord,
+  unlock: AccountUnlock,
+): Promise<Uint8Array> {
+  return unwrapVaultKeyBytes(
+    record.password,
+    await deriveWrappingKey(unlock.password, record.password.kdf),
+  );
+}
+
+/** Opens this network's copy of an account, creating it from another network's if needed. */
+/** Opens this network's copy of an account, creating it from another network's if needed. */
+export async function openPrivateAccount(
+  config: Config,
+  record: AccessRecord,
+  vaultKey: CryptoKey,
+): Promise<Session> {
+  const storageKey = accountStorageKey(config, record.id);
+  let initial: AccountVault | undefined;
+  const open = (encrypted: string) =>
+    decryptVault(encrypted, vaultKey).catch((error) => {
+      throw error instanceof Error && error.name === "OperationError"
+        ? new Error("Saved account data doesn’t match its access record.")
+        : error;
+    });
+  const saved = await readAccountStorage(storageKey);
+  if (saved) initial = await open(saved);
+  else
+    for (const context of accountStorageKeys()) {
+      if (
+        !/^seal:account:v1:/.test(context) ||
+        !context.endsWith(`:${record.id}`)
+      )
+        continue;
+      const encrypted = await readAccountStorage(context);
+      if (!encrypted) continue;
+      // Another network's copy gives the keys; its records stay with that network.
+      const other = await open(encrypted);
+      initial = newVault(other.keys, {
+        access: other.access,
+        createdAt: other.createdAt,
+      });
+      break;
+    }
+  if (!initial)
+    throw new Error(
+      "This account’s data is missing on this device. Restore it from your account file.",
+    );
+  if (initial.access?.kind !== "private" || initial.access.id !== record.id)
+    throw new Error("Saved account data doesn’t match its access record.");
+  const session = await openIndependentAccount(config, initial, vaultKey);
+  try {
+    // Renamed while locked: the vault takes the name this device shows.
+    if (session.vault.access && session.vault.access.name !== record.name) {
+      session.vault.access = { ...session.vault.access, name: record.name };
+      session.name = record.name;
+    }
+    await saveVault(session);
+    rememberAccount(config, session);
+    return session;
+  } catch (error) {
+    session.releaseLock?.();
+    throw error;
+  }
+}
+
+export async function unlockPrivateAccount(
+  config: Config,
+  id: string,
+  unlock: AccountUnlock,
+  signal?: AbortSignal,
+) {
+  const record = await readAccessRecord(id);
+  if (!record)
+    throw new Error(
+      "This account isn’t saved on this device. Restore it from your account file.",
+    );
+  const device: DeviceKey = {
+    kdf: record.password.kdf,
+    key: await deriveWrappingKey(unlock.password, record.password.kdf),
+  };
+  const raw = await unwrapVaultKeyBytes(record.password, device.key);
+  try {
+    signal?.throwIfAborted();
+    const session = await openPrivateAccount(
+      config,
+      record,
+      await importVaultKey(raw),
+    );
+    return { session, vaultKey: raw, device };
+  } catch (error) {
+    raw.fill(0);
+    throw error;
+  }
+}
+
+/**
+ * The device password's key for account `id`, checked against its access record: the proof that
+ * passkey unlock asks for before it is set up. Wrong: `WrongPasswordError`.
+ */
+export async function checkedDeviceKey(
+  id: string,
+  password: string,
+): Promise<DeviceKey> {
+  const record = await readAccessRecord(id);
+  if (!record) throw new Error("This account isn’t saved on this device.");
+  const device = {
+    kdf: record.password.kdf,
+    key: await deriveWrappingKey(password, record.password.kdf),
+  };
+  (await unwrapVaultKeyBytes(record.password, device.key)).fill(0);
+  return device;
+}
+
+/**
+ * Turns passkey unlock on for the open account (passkey-unlock.ts): `made`, a passkey just made for
+ * it, with its PRF output `prf`, wraps the vault key that `device` (the device password's key,
+ * checked or held since it was typed) unwraps. The device password keeps working. A passkey set
+ * up before is replaced. On failure the new passkey is reported unknown to the platform.
+ */
+export async function savePasskeyUnlock(
+  session: Session,
+  device: DeviceKey,
+  made: NewPasskey,
+  prf: Uint8Array,
+) {
+  let raw: Uint8Array | undefined;
+  try {
+    assertUnlocked(session);
+    if (made.account !== session.address)
+      throw new Error("This passkey was made for another account.");
+    const record = await readAccessRecord(session.address);
+    if (!record) throw new Error("This account isn’t saved on this device.");
+    if (!sameKdf(device.kdf, record.password.kdf))
+      throw new Error("Enter your device password to turn on passkey unlock.");
+    raw = await unwrapVaultKeyBytes(record.password, device.key);
+    await opensSavedVault(session, raw);
+    const passkey = await wrapForPasskey(made, prf, raw);
+    let replaced: string | undefined;
+    await updateAccessRecord(
+      record.id,
+      (latest) => {
+        if (!latest)
+          throw new Error("This account isn’t saved on this device.");
+        replaced = latest.passkey?.credentialId;
+        return { ...latest, passkey };
+      },
+      { guard: () => assertUnlocked(session) },
+    );
+    if (replaced && replaced !== passkey.credentialId)
+      void forgetPasskeyCredential(replaced);
+    return passkey;
+  } catch (error) {
+    // Made but not saved: the platform may drop it.
+    void forgetPasskeyCredential(made.credentialId);
+    throw error;
+  } finally {
+    raw?.fill(0);
+  }
+}
+
+/** Turns passkey unlock off: the wrapped key goes; the device password still opens the account. */
+export async function disablePasskeyUnlock(id: string) {
+  let removed: string | undefined;
+  await updateAccessRecord(id, (record) => {
+    if (!record?.passkey) return null;
+    removed = record.passkey.credentialId;
+    const { passkey: _, ...rest } = record;
+    return rest;
+  });
+  if (removed) await forgetPasskeyCredential(removed);
+}
+
+/** True if the password opens this device's copy. Checked locally; nothing is sent. */
+export async function checkPassword(id: string, password: string) {
+  const record = await readAccessRecord(id);
+  if (!record) throw new Error("This account isn’t saved on this device.");
+  try {
+    (await unlockVaultKeyBytes(record, { password })).fill(0);
+    return true;
+  } catch (error) {
+    if (error instanceof WrongPasswordError) return false;
+    throw error;
+  }
+}
+
+/** A new account, held in memory until it is saved on this device. */
+export interface NewAccount {
+  config: Config;
+  id: string;
+  name: string;
+  createdAt: number;
+  vault: AccountVault;
+  header: AccountFileHeader;
+  vaultKey: CryptoKey;
+  /** The vault key's bytes (derived from the words), kept until the account is saved. */
+  rawKey: Uint8Array;
+  /** The 24 recovery words: shown once in the recovery file, kept in the vault as entropy. */
+  phrase: string;
+  /** Words drawn on this device, so no relayer can hold a copy yet. */
+  fresh: boolean;
+  /** The device password's key, which wraps this account's vault key. */
+  device: DeviceKey;
+}
+
+/** A vault for an account whose keys come from `phrase`. */
+async function rootVault(phrase: string, name: string, createdAt: number) {
+  const { root, keys } = await vaultKeysFromPhrase(phrase);
+  const id = keys.accountId!;
+  const vault = newVault(keys, {
+    access: { kind: "private", id, name },
+    createdAt,
+  });
+  return { root, vault, id };
+}
+
+/**
+ * The setup check: the dropped file is this account's recovery file (the PDF it saved), or the
+ * words typed from it where a phone can't pick the file. Read locally; nothing is sent. Marks the
+ * account ready for its first deposit.
+ */
+export async function verifyRecoveryFile(
+  session: Session,
+  file: Uint8Array | string,
+) {
+  assertUnlocked(session);
+  const phrase = await readRecoveryFile(file);
+  const { keys } = await vaultKeysFromPhrase(phrase);
+  if (keys.accountId !== session.vault.keys.accountId)
+    throw new Error(
+      typeof file === "string"
+        ? "Those words belong to a different account. Type the words from the file you just saved."
+        : "That recovery file belongs to a different account. Choose the file you just saved.",
+    );
+  session.vault.recoveryVerifiedAt = Date.now();
+  await saveVault(session);
+}
+
+/** The recovery words of an unlocked account, for saving its recovery file again. */
+export async function recoveryPhrase(session: Session) {
+  assertUnlocked(session);
+  return vaultWords(session.vault);
+}
+
+/** Opens an account file with the vault key its words derive, as a restore would. */
+export async function readAccountFile(text: string, vaultKey: CryptoKey) {
+  const file = parseSealedAccountFile(text);
+  const document = readAccountDocument(await openAccountFile(file, vaultKey));
+  return { file, document };
+}
+
+/**
+ * A new account: fresh recovery words, their vault key wrapped by the device password on this
+ * device: a new one for the first account, else the key the device password derives (held while
+ * unlocked, or from `deviceKeyFromPassword`). Nothing is saved until `finishNewAccount`.
+ */
+export async function prepareNewAccount(
+  config: Config,
+  devicePassword: string | DeviceKey,
+  options: {
+    name?: string;
+    cost?: { memoryKiB: number; passes: number };
+    phrase?: string;
+  } = {},
+): Promise<NewAccount> {
+  const name = (options.name ?? DEFAULT_ACCOUNT_NAME).trim();
+  if (!validName(name)) throw new Error("Choose a name of 1–64 characters.");
+  const phrase = normalizeRootPhrase(options.phrase ?? createRootPhrase());
+  const createdAt = Date.now();
+  const { root, vault, id } = await rootVault(phrase, name, createdAt);
+  // Fresh words have received nothing: every payment from the first sync on is news. Words the
+  // caller brought may have, so their first sync counts what is there as seen.
+  if (!options.phrase) vault.announcedPayments = [];
+  const rawKey = new Uint8Array(root.vaultKey);
+  try {
+    const device = await deviceKeyFor(devicePassword, options.cost);
+    const header = await wrapForDevice(rawKey, device);
+    return {
+      config,
+      id,
+      name,
+      createdAt,
+      vault,
+      header,
+      vaultKey: await importVaultKey(rawKey),
+      rawKey,
+      phrase,
+      fresh: !options.phrase,
+      device,
+    };
+  } catch (error) {
+    rawKey.fill(0);
+    throw error;
+  }
+}
+
+/** A password given for a device with no account yet gets a fresh salt. */
+async function deviceKeyFor(
+  access: string | DeviceKey,
+  cost?: { memoryKiB: number; passes: number },
+): Promise<DeviceKey> {
+  if (typeof access !== "string") return access;
+  const kdf = newKdf(cost);
+  return { kdf, key: await deriveWrappingKey(access, kdf) };
+}
+
+export async function finishNewAccount(account: NewAccount): Promise<Session> {
+  const session = await openIndependentAccount(
+    account.config,
+    account.vault,
+    account.vaultKey,
+  );
+  try {
+    await saveVault(session);
+    // Its first copy goes to slot 0 without searching the relayers for older ones.
+    if (account.fresh)
+      await writeAccountStorage(
+        backupLogKey(account.id),
+        JSON.stringify(newBackupLog()),
+      );
+    // Written last, so a device lists only accounts it can fully open.
+    await updateAccessRecord(
+      account.id,
+      () => ({
+        format: "seal-account-access",
+        version: 2,
+        id: account.id,
+        name: account.name,
+        createdAt: account.createdAt,
+        password: account.header,
+      }),
+      { guard: () => assertUnlocked(session), replaceDamaged: true },
+    );
+    rememberAccount(account.config, session);
+    return session;
+  } catch (error) {
+    session.releaseLock?.();
+    throw error;
+  }
+}
+
+export function discardNewAccount(account: NewAccount | undefined) {
+  account?.rawKey.fill(0);
+}
+
+/**
+ * Restores from the 24 words on any device and origin (docs/protocol/ACCOUNT_STATE.md#restore).
+ * The words and the chain give back every note the account made itself; the account files and
+ * backup copies the same words open add what they can't (received notes, requests, payments sent,
+ * intents, RFQ legs, actions in flight). Their documents are merged into this device's copy: this
+ * deployment's entry into its vault, the others into the registry until their deployment opens.
+ * Report unreadable relayer copies individually and continue with every readable copy. A file
+ * explicitly selected by the user must open. An existing account is merged and unlocks with
+ * the new device password.
+ */
+export async function restorePrivateAccount(
+  config: Config,
+  phrase: string,
+  devicePassword: string | DeviceKey,
+  options: RestoreOptions = {},
+) {
+  const result = await restoreAccount(config, phrase, devicePassword, options);
+  return { ...result, device: result.device! };
+}
+
+interface RestoreOptions {
+  current?: Session | null;
+  beforeMerge?: () => void;
+  /** Backup copies, as text. */
+  files?: string[];
+  /** The account file the user chose, as text. */
+  chosenFile?: string;
+  cost?: { memoryKiB: number; passes: number };
+  /** The name for an account new to this device whose files name none of their own. */
+  name?: string;
+}
+
+/** `restorePrivateAccount`; with no device password, this device's access record is kept as is. */
+async function restoreAccount(
+  config: Config,
+  phrase: string,
+  devicePassword: string | DeviceKey | null,
+  options: RestoreOptions = {},
+) {
+  const normalized = normalizeRootPhrase(phrase);
+  const fresh = await rootVault(normalized, DEFAULT_ACCOUNT_NAME, Date.now());
+  const raw = new Uint8Array(fresh.root.vaultKey);
+  try {
+    const vaultKey = await importVaultKey(raw);
+    const id = fresh.id;
+    const existing = await readAccessRecord(id).catch(() => null);
+    const opened: AccountDocument[] = [];
+    const skippedCopies = new Map<number, string>();
+    for (const [index, text] of (options.files ?? []).entries())
+      try {
+        opened.push((await readAccountFile(text, vaultKey)).document);
+      } catch (error) {
+        skippedCopies.set(
+          index,
+          error instanceof AccountFileError
+            ? error.message
+            : en("This account file is damaged."),
+        );
+      }
+    if (options.chosenFile !== undefined)
+      opened.push(
+        (await readAccountFile(options.chosenFile, vaultKey)).document,
+      );
+    const document = opened.reduce((a, b) => mergeDocuments(a, b), {
+      stack: STACK,
+      exportedAt: 0,
+      pools: [],
+    } as AccountDocument);
+    const fromFiles = opened.map((o) => o.name).filter(Boolean) as string[];
+    const name =
+      existing?.name ??
+      fromFiles.find((saved) => !isGenericName(saved)) ??
+      (options.name ? cleanAccountName(options.name) : undefined) ??
+      fromFiles.find(Boolean) ??
+      DEFAULT_ACCOUNT_NAME;
+    const createdAt = Math.min(
+      existing?.createdAt ?? Date.now(),
+      ...opened.flatMap((o) =>
+        o.createdAt === undefined ? [] : [o.createdAt],
+      ),
+    );
+    fresh.vault.access = { kind: "private", id, name };
+    fresh.vault.createdAt = createdAt;
+    if (devicePassword === null && !existing)
+      throw new Error("This account isn’t saved on this device.");
+    const device =
+      devicePassword === null
+        ? null
+        : await deviceKeyFor(devicePassword, options.cost);
+    const record: AccessRecord = {
+      format: "seal-account-access",
+      version: 2,
+      id,
+      name,
+      createdAt,
+      password: device ? await wrapForDevice(raw, device) : existing!.password,
+    };
+    const current = options.current?.address === id ? options.current : null;
+    let session: Session;
+    if (current) {
+      assertUnlocked(current);
+      options.beforeMerge?.();
+      session = current;
+    } else
+      session = await openIndependentAccount(config, fresh.vault, vaultKey);
+    try {
+      // Merged and put in place in one step, with nothing awaited in between: a wallet of the open
+      // account that saves meanwhile merges into the result (wallet-storage.ts).
+      let vault = session.vault;
+      const mine = entryOf(
+        document.pools,
+        session.storageKey,
+        vault.sealWallet ?? deploymentPool(config),
+      );
+      if (mine)
+        vault = mergeAccountVault(vault, vaultOfEntry(vault, mine), config);
+      // A copy is never trusted to be current: every memo is read again. The notes themselves
+      // come back from the words and the pool's logs at every sync.
+      if (vault.sealWallet)
+        vault = {
+          ...vault,
+          sealWallet: { ...vault.sealWallet, memosScanned: 0 },
+        };
+      replaceVault(session, vault);
+      const others = document.pools.filter((entry) => entry !== mine);
+      await retainRegistryEntries(id, vaultKey, others, () =>
+        assertUnlocked(session),
+      );
+      session.accountSyncStatus = "checking";
+      // New to this device: what the account received before is history, not news. Its first
+      // sync counts every payment it holds as seen (payment-arrivals.ts).
+      if (!current && !existing) delete session.vault.announcedPayments;
+      session.vault.recoveryVerifiedAt ??= Date.now();
+      // Copies made before a rename carry the old name: this device's name wins.
+      session.vault.access = { kind: "private", id, name };
+      session.name = name;
+      await saveVault(session);
+      // A rename since `existing` was read keeps its name: this device's name wins.
+      if (devicePassword !== null)
+        await updateAccessRecord(
+          id,
+          // The vault key is the words', so a passkey set up here still opens it.
+          (latest) =>
+            latest
+              ? { ...record, name: latest.name, passkey: latest.passkey }
+              : record,
+          { guard: () => assertUnlocked(session), replaceDamaged: true },
+        );
+      rememberAccount(config, session);
+    } catch (error) {
+      if (!current) session.releaseLock?.();
+      throw error;
+    }
+    return {
+      session,
+      vaultKey: raw,
+      device,
+      exportedAt: document.exportedAt,
+      merged: Boolean(current || existing || opened.length),
+      skipped: skippedCopies.size,
+      skippedCopies,
+    };
+  } catch (error) {
+    raw.fill(0);
+    throw error;
+  }
+}
+
+/** Merge relayer documents into the still-unlocked account using its existing access method. */
+export async function mergeRecoveredBackups(
+  config: Config,
+  session: Session,
+  files: string[],
+  guard: () => void,
+) {
+  const restored = await restoreAccount(
+    config,
+    await recoveryPhrase(session),
+    null,
+    {
+      current: session,
+      files,
+      beforeMerge: guard,
+    },
+  );
+  restored.vaultKey.fill(0);
+  return restored.skippedCopies;
+}
+
+/** The vault key the words derive, if they open this device's copy of account `id`. */
+export async function unlockWithWords(id: string, phrase: string) {
+  const { root, keys } = await vaultKeysFromPhrase(phrase);
+  if (keys.accountId !== id)
+    throw new Error("These recovery words belong to a different account.");
+  return new Uint8Array(root.vaultKey);
+}
+
+/**
+ * A fresh account file (account-file.ts): the account document of every pool this browser holds
+ * the account on, from each deployment's saved vault and the registry. It saves what this tab holds
+ * first. Needs no password: only the recovery words (or this unlocked device) open it. With
+ * `relayer`, it must fit a relayer backup's fixed size (`BackupTooLargeError`). `digest` is the
+ * recovery digest of this deployment's copy (account-backup-status.ts).
+ */
+export async function exportAccountFile(
+  session: Session,
+  { relayer = false }: { relayer?: boolean } = {},
+) {
+  assertUnlocked(session);
+  const record = await readAccessRecord(session.address);
+  if (!record)
+    throw new Error("This account’s access record is missing on this device.");
+  await saveVault(session);
+  await savesSettled(session.storageKey);
+  const digest = recoveryDigest(session.vault);
+  const pools: PoolEntry[] = [];
+  for (const context of accountStorageKeys()) {
+    if (
+      !/^seal:account:v1:/.test(context) ||
+      !context.endsWith(`:${session.address}`)
+    )
+      continue;
+    let vault = session.vault;
+    if (context !== session.storageKey) {
+      const stored = await readAccountStorage(context);
+      if (!stored) continue;
+      try {
+        vault = await decryptVault(stored, session.encryptionKey);
+      } catch (error) {
+        // A copy with an unsupported format holds nothing this file can carry.
+        if (error instanceof UnsupportedAccountFormatError) continue;
+        throw error;
+      }
+    }
+    const entry = poolEntryOf(vault, context);
+    if (entry) pools.push(entry);
+  }
+  const exportedAt = Date.now();
+  const document = mergeDocuments(
+    {
+      stack: STACK,
+      exportedAt,
+      name: record.name,
+      createdAt: record.createdAt,
+      pools,
+    },
+    {
+      stack: STACK,
+      exportedAt,
+      pools: await registryEntries(session.address, session.encryptionKey),
+    },
+  );
+  const text = await sealAccountFile(
+    session.encryptionKey,
+    encodeAccountDocument(document),
+  );
+  const size = new TextEncoder().encode(text).length;
+  if (relayer && size > MAX_BACKUP_FILE) throw new BackupTooLargeError();
+  // Prove the file opens before anyone relies on it.
+  await readAccountFile(text, session.encryptionKey);
+  assertUnlocked(session);
+  return {
+    text,
+    exportedAt,
+    digest,
+    /** The file's size, for the relayer backup's fullness. */
+    headBytes: relayer ? size : undefined,
+  };
+}
+
+/** The key must open this device's saved copy before anything is re-wrapped. */
+async function opensSavedVault(session: Session, raw: Uint8Array) {
+  const saved = await readAccountStorage(session.storageKey);
+  if (!saved) throw new Error("Save the account before changing its access.");
+  try {
+    await decryptVault(saved, await importVaultKey(raw));
+  } catch {
+    throw new Error("Saved account access doesn’t match this account.");
+  }
+}
+
+export async function changePassword(
+  session: Session,
+  unlock: AccountUnlock | { phrase: string },
+  password: string,
+  options: {
+    cost?: { memoryKiB: number; passes: number };
+    /** The current device password's key, if held: it opens the other accounts. */
+    device?: DeviceKey | null;
+  } = {},
+): Promise<DeviceKey> {
+  assertUnlocked(session);
+  const record = await readAccessRecord(session.address);
+  if (!record) throw new Error("This account isn’t saved on this device.");
+  const current: DeviceKey | null =
+    "phrase" in unlock
+      ? options.device && sameKdf(options.device.kdf, record.password.kdf)
+        ? options.device
+        : null
+      : {
+          kdf: record.password.kdf,
+          key: await deriveWrappingKey(unlock.password, record.password.kdf),
+        };
+  const raw =
+    "phrase" in unlock
+      ? await unlockWithWords(session.address, unlock.phrase)
+      : await unwrapVaultKeyBytes(record.password, current!.key);
+  try {
+    await opensSavedVault(session, raw);
+    const next = await deviceKeyFor(password, options.cost);
+    // The other accounts first, this one last: an interrupted change leaves some accounts on
+    // each password, and an account still on the old one moves over the first time it opens.
+    // Each record is read again under its lock: a rename made meanwhile keeps its name.
+    if (current)
+      for (const other of await accessRecords()) {
+        if (other.id === record.id) continue;
+        await updateAccessRecord(
+          other.id,
+          async (latest) => {
+            if (!latest || !sameKdf(latest.password.kdf, current.kdf))
+              return null;
+            const key = await unwrapVaultKeyBytes(latest.password, current.key);
+            try {
+              return { ...latest, password: await wrapForDevice(key, next) };
+            } finally {
+              key.fill(0);
+            }
+          },
+          { guard: () => assertUnlocked(session) },
+        );
+      }
+    await updateAccessRecord(
+      record.id,
+      async (latest) => {
+        if (!latest)
+          throw new Error("This account isn’t saved on this device.");
+        return { ...latest, password: await wrapForDevice(raw, next) };
+      },
+      { guard: () => assertUnlocked(session) },
+    );
+    return next;
+  } finally {
+    raw.fill(0);
+  }
+}

@@ -1,0 +1,248 @@
+{
+ "synthetic": true,
+ "decoder": "macOS Vision",
+ "frame": "1080×1920",
+ "draw": "640 px",
+ "rows": [
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld",
+   "fill": 0.75,
+   "pxPerModule": 9.53,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld",
+   "fill": 0.5,
+   "pxPerModule": 6.35,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld",
+   "fill": 0.35,
+   "pxPerModule": 4.45,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld, dim",
+   "fill": 0.75,
+   "pxPerModule": 9.53,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld, dim",
+   "fill": 0.5,
+   "pxPerModule": 6.35,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "today-pre-M",
+   "condition": "handheld, dim",
+   "fill": 0.35,
+   "pxPerModule": 4.45,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.75,
+   "pxPerModule": 6.09,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.5,
+   "pxPerModule": 4.06,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.35,
+   "pxPerModule": 2.84,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.75,
+   "pxPerModule": 6.09,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.5,
+   "pxPerModule": 4.06,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.35,
+   "pxPerModule": 2.84,
+   "passed": 2,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld, dim",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld, dim",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b32-M",
+   "condition": "handheld, dim",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 0,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld, dim",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld, dim",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "xwing-pre-b64-L",
+   "condition": "handheld, dim",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 0,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.75,
+   "pxPerModule": 5.44,
+   "passed": 12,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.5,
+   "pxPerModule": 3.62,
+   "passed": 11,
+   "trials": 12
+  },
+  {
+   "candidate": "mlkem1024-pre-b32-L",
+   "condition": "handheld, dim",
+   "fill": 0.35,
+   "pxPerModule": 2.54,
+   "passed": 0,
+   "trials": 12
+  }
+ ]
+}

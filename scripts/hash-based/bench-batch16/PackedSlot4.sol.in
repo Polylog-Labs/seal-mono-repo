@@ -1,0 +1,34 @@
+    function _batchSlot(bytes calldata v, uint256 s) private pure returns (uint256[76] memory pv) {
+        uint256 bad;
+        assembly ("memory-safe") {
+            let src := add(v.offset, mul(s, 304))
+            // Nineteen groups of four field elements per slot. Reverse bytes within
+            // each u32 in parallel, then convert each Montgomery value to canonical.
+            for { let i := 0 } lt(i, 76) { i := add(i, 4) } {
+                let w := shr(128, calldataload(add(src, shl(2, i))))
+                let m := 0x00ff00ff00ff00ff00ff00ff00ff00ff
+                w := or(shl(8, and(w, m)), and(shr(8, w), m))
+                m := 0x0000ffff0000ffff0000ffff0000ffff
+                w := or(shl(16, and(w, m)), and(shr(16, w), m))
+                let x0 := shr(96, w)
+                let x1 := and(shr(64, w), 0xffffffff)
+                let x2 := and(shr(32, w), 0xffffffff)
+                let x3 := and(w, 0xffffffff)
+                if iszero(and(and(lt(x0, P), lt(x1, P)), and(lt(x2, P), lt(x3, P)))) {
+                    let lane := 0
+                    for { } lt(shr(96, w), P) { } {
+                        lane := add(lane, 1)
+                        w := and(shl(32, w), 0xffffffffffffffffffffffffffffffff)
+                    }
+                    bad := add(add(add(mul(s, 76), i), lane), 1)
+                    break
+                }
+                let dst := add(pv, shl(5, i))
+                mstore(dst, mulmod(x0, 1057030144, P))
+                mstore(add(dst, 32), mulmod(x1, 1057030144, P))
+                mstore(add(dst, 64), mulmod(x2, 1057030144, P))
+                mstore(add(dst, 96), mulmod(x3, 1057030144, P))
+            }
+        }
+        if (bad != 0) revert TransactPV.NonCanonicalValue(bad - 1);
+    }

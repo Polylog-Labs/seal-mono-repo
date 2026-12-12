@@ -1,0 +1,24 @@
+# OSV policy for every npm and Cargo lockfile (.github/workflows/supply-chain.yml). OSV reads
+# lockfiles without resolving features or targets, so it also reports crates that are listed in a
+# Cargo.lock but never built; cargo-deny (deny.toml) checks the real build graph. Each accepted
+# advisory names what removes it, and matches the `advisories.ignore` list in deny.toml where
+# both report it. Ignoring an ID also ignores its aliases (GHSA, CVE). A new advisory fails.
+
+# Waiting on upstream releases (see deny.toml).
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0387"
+reason = "Alloy still depends on k256 and crypto-bigint 0.5.5. The CLI and relayer use libsecp256k1 for secret-key operations. Remove once Alloy takes the fix in 0.7.6 or later."
+
+# Listed in a Cargo.lock but never built: `cargo tree -i <crate> --target all` finds no path in
+# intent-service-rs, seal-cli or account-state. Recheck when a dependency or feature changes.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono unmaintained notice; in Cargo.lock only, not built"
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0388"
+reason = "derivative unmaintained notice; in Cargo.lock only, not built"
+
+# Unmaintained notices, no known vulnerability.
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste unmaintained notice; a proc-macro used by alloy and arkworks"

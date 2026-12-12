@@ -1,0 +1,111 @@
+{
+  "environment": "Local Anvil Ethereum fork",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26608237,
+    "blockHash": "0x97fc6d444ab439f1a32e76a28fe734531cbf8b55b8bd8c14c1902bcfc7b20922"
+  },
+  "deploymentSource": "b5ab1fe3bd957a2582d1f60d2416ac9607bc4e72",
+  "planSha256": "1c09333f49a5cf8fcb7f7a05c4f37b3b149a9a07157774040190d2c3d6170884",
+  "pool": "0x10E27D5B3107676d2820062F238CdAB5617DCEe1",
+  "safe": "0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9",
+  "activation": {
+    "hash": "0x6756cfc21962343e5b74020089b6967f16762c790298c2d22192f76cd3148936",
+    "block": 26608477,
+    "positions": 7
+  },
+  "intentFeeBps": 0,
+  "creationReceipts": [
+    {
+      "step": "Poseidon1KB16",
+      "hash": "0xf35c99413c419d868a9a6944472d43955cd5b3e0a71e7629de23fd0743861532",
+      "blockHash": "0x15e7d5089224a2959b70b1148c2a75874e1d72c4fc1cfc248366bcbc9dcfe430"
+    },
+    {
+      "step": "TransactP100TData",
+      "hash": "0x3b74513d60b0fd218494a885b73a8bf509570236b2202db3882b839dc8232bc4",
+      "blockHash": "0x54f4dd2452dade938e7f08dcd854af7df278cde9e5c699235d1aefc201dc3369"
+    },
+    {
+      "step": "TransactVerifierP100T",
+      "hash": "0x86c299b87a3a9fa407679cb4bdffa409e4ac62aaeb4800c276132ac35e548690",
+      "blockHash": "0x235912c09bd130ddc7f5da7ca3fabf4804119198e8d85ccaa6abfc658f282366"
+    },
+    {
+      "step": "ConsolidateP100TData",
+      "hash": "0xde1545216226abfd10bdd4cf7cca595519d8c271b6dad0dedd8bdb8edd30532b",
+      "blockHash": "0x7b1124f5126d94bc6bf565afe0edb8fbbc2be00d3bce1e3a481668400d9dc8e7"
+    },
+    {
+      "step": "ConsolidateVerifierP100T",
+      "hash": "0x376bd15da228102d6eb42a78a275ea24e2744ccb750599d39c170b90c06a05a5",
+      "blockHash": "0x0f26f7176d4f83957a8851a80360ea72c323d11742bce62736e474840ed6891e"
+    },
+    {
+      "step": "RootTransact16P100Data0",
+      "hash": "0xbf23ecca2f67d7b438ebd3ec6617d999c249b101374b069919511926b1a9c8d2",
+      "blockHash": "0x7cd6e50e7cab41ae7b01381ede635d4790725affd5d5390c86d093104b170637"
+    },
+    {
+      "step": "RootTransact16P100Data1",
+      "hash": "0xa733ad8adf0c8f97c41ce657627e000d9da33fa026f91c3b672baf93dc86b251",
+      "blockHash": "0x53a50cae084e89070fe8709c2fc8a6bed3f620a61ba27fa0134556adde77688e"
+    },
+    {
+      "step": "RootTransact16P100Data2",
+      "hash": "0x85838b3f82fb5f81d4a927116b35b3346c99f2bbe6d206386c6ef5c43a7d1074",
+      "blockHash": "0xd8d64c057878f26e57639f20dbc450a0b19147991c10cfbb07a7ff02856395aa"
+    },
+    {
+      "step": "RootVerifierTransact16P100",
+      "hash": "0xc59808ce84ee0174e7bf781edb480cde92a9be7f767471486636a7ae4360dabc",
+      "blockHash": "0xc841c28b3a72816587b02ad862c9e6ad00b4da3aa73aa2dc6f69be903a4ac6d3"
+    },
+    {
+      "step": "BatchSettlement",
+      "hash": "0x31e62aec0553b3f98e4f1267d9963a6853d68147e8f400022669792679f7320c",
+      "blockHash": "0x00fed098078e39c85b11ab093fcf04a712d70d2085ce5d0e4b161c219029d2ad"
+    },
+    {
+      "step": "SealPool",
+      "hash": "0x6e5b603c2ad9d21a85f7c39a3f3e938deff1193080487aecc129bdd24dfb0d7f",
+      "blockHash": "0xf05d522883525dc68565d75af71fef809f5a7550dd83a2606bbbe4fb38c5dbdb"
+    },
+    {
+      "step": "IntentAdapter",
+      "hash": "0xc5c2d34ac52707c1f9bd15f65d524a0c2969610b282ca280d9924ac84f1dfece",
+      "blockHash": "0x86a9bdfcdae11b72bf886acd96e5b1cf94b6bffcb12b84834d8d39ea96d0f600"
+    },
+    {
+      "step": "RfqAdapter",
+      "hash": "0x2d01913af734f95520e538d04edda5956790ef36e0cffa15e3113b2efb7eea8c",
+      "blockHash": "0xcb796c10565f6ff93e9b0417b670838fa28059006340858e7d632c761e180353"
+    },
+    {
+      "step": "DepositAdapter",
+      "hash": "0x3219fa1a4152d80fa340654d81551a859c8ee665ba6bb977e564d9b1c2fc04da",
+      "blockHash": "0x2f900f4d7965d42b2a4257548a687afb87e934f8dc20fc7131a1963921ce93c4"
+    },
+    {
+      "step": "CallAdapter",
+      "hash": "0x0910585a0e063d4c5363475022d0d94536605b54dfb5fa98144104a9148c78fb",
+      "blockHash": "0xa0fec5686d1cf828043e7bac47e5647e3250a72da670f8fdbb4a053b731f00ff"
+    },
+    {
+      "step": "ConvertAdapter",
+      "hash": "0xfc00ccb60f2da012edb996439db1277e61e770d6b351e9170d3f70447ddd8643",
+      "blockHash": "0xa572f1bc072fbfe5905a613185e991f69f199fc68de387e2c0438b6f5424da00"
+    },
+    {
+      "step": "SealRouteSolver",
+      "hash": "0x8e46de49c605a9f71b14db2aca2e19ae4af51e739a903c16ab8daf22ace3ddf9",
+      "blockHash": "0x230aa3b8f2dc7d1a3eaf7cc50f4fc812b548114cabb594407b70552005369a8f"
+    },
+    {
+      "step": "SealDepositAddressFactory",
+      "hash": "0x1562c83310e626cf7f9b8fada2104654a116e000688e6fdb353504cd72afef7b",
+      "blockHash": "0x27a477b8e4647efbdbae85a9ae318e68121b64038495278586b35a11f04cf365"
+    }
+  ],
+  "runtimePins": 38
+}

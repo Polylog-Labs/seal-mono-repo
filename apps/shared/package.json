@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "i18n": "node --experimental-strip-types ../../scripts/i18n/report.ts"
+  }
+}

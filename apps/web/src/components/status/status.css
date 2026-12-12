@@ -1,0 +1,204 @@
+.status-page {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 8px auto 24px;
+}
+.status-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.status-header h2 {
+  margin: 0 0 6px;
+  font-size: clamp(26px, 3vw, 34px);
+  letter-spacing: -0.03em;
+}
+.status-overall {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 13px;
+  font-weight: 650;
+}
+.status-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  font-size: 13px;
+}
+.status-page .is-good {
+  --tone: #16a34a;
+}
+.status-page .is-warn {
+  --tone: #d97706;
+}
+.status-page .is-bad {
+  --tone: #dc2626;
+}
+.status-page .is-unknown {
+  --tone: var(--muted);
+}
+[data-theme="blue"] .status-page .is-good {
+  --tone: #4ade80;
+}
+[data-theme="blue"] .status-page .is-warn {
+  --tone: #fbbf24;
+}
+[data-theme="blue"] .status-page .is-bad {
+  --tone: #f87171;
+}
+/* Scoped: the balance card's status dot shares the class, and has no tone. */
+.status-page .status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 16px;
+}
+.status-card {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px 20px;
+}
+.status-card > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.status-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.status-card-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.status-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  color: var(--tone);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: right;
+}
+.status-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.status-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+.status-card dt {
+  color: var(--muted);
+}
+.status-card dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.status-mirrors {
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl, 20px);
+  background: var(--surface);
+}
+.status-mirrors h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.status-mirrors > p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.status-mirrors ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 8px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.status-mirrors li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  font-size: 13.5px;
+}
+.status-mirrors li > svg {
+  color: var(--muted);
+}
+.status-mirror-name {
+  font-weight: 600;
+}
+.status-mirror-detail {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.status-mirror-addresses {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  font-size: 13px;
+}
+.status-mirror-addresses > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.status-mirror-addresses dt {
+  color: var(--muted);
+}
+.status-mirror-addresses dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Executor, pool and solver addresses open on Etherscan (Sepolia Etherscan on testnet). */
+.status-card a.status-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--blue);
+  text-underline-offset: 3px;
+}
+.status-card a.status-address:hover {
+  text-decoration: underline;
+}

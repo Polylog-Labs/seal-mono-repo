@@ -1,0 +1,3050 @@
+/**
+ * `PositionWallet` on the hash-based pool (docs/hash-based/SPEC.md): one account of 24 words on
+ * one `SealPool`. It mirrors seal-cli's account model (`seal-cli/src/wallet.rs`, `ops.rs`):
+ *
+ * - **Notes from the words.** Every deposit, change, note to self, credit and payment link the
+ *   account makes derives from its words and the action's first nullifier, and its hint is on chain
+ *   (§1.2, §4.13). Each sync rebuilds them with the prover's `rebuild` over the pool's logs
+ *   (§4.14); nothing about them is saved.
+ * - **What the words cannot rebuild** is saved in the account document (`PositionWalletState`):
+ *   notes received from others or paid to precommitments the account handed out, the request
+ *   nonces behind those precommitments, payments sent to other keys (to reclaim them), intents and
+ *   RFQ legs (whose notes stay reserved), and actions in flight.
+ * - **The pool's history** (the leaves every proof needs, the nullifiers, the roots) is public and
+ *   kept per pool by `PoolHistory`, never in the account document.
+ * - **Proofs** are made by the injected `prove` (the page's worker, or `@seal-pool/prover/node`),
+ *   checked with the native verifier, and only then sent: by the caller's signer straight to the
+ *   pool or adapter, or by a relayer (`PositionActionRelay`).
+ * - **Roots.** A proof names a root that holds its notes, by when it runs (§1.7, §4.2):
+ *   - its notes are all under the newest committed root (`RootCommitted`): that root, at no cost;
+ *   - otherwise, an action that runs at once (a send, a withdrawal, a claim, a combine, a market
+ *     swap, an RFQ leg) names the pool's current root, read from the chain at the synced head and
+ *     built from the synced tree; its own transaction commits it inline, and a relayer's fee
+ *     prices that in (`PositionActionRelay.newRoot`). A leaf landing before it does leaves that
+ *     root behind: the relayer's simulation (or the signer's estimate) refuses it with
+ *     `UnknownRoot`, and the wallet proves again against the new current root, at most
+ *     `STALE_ROOT_RETRIES` times;
+ *   - an order filled later (a limit order) needs a committed root, since the current one will
+ *     have moved by then: one `commitRoot()` is sent first, once, as the order's own request
+ *     (`IntentRequest.rootCommit`);
+ *   - a refund names the oldest committed root over its note, at least seven days old.
+ * - **Planning.** A transact spends at most two notes of one position; a consolidation merges at
+ *   most eight. When only more notes together hold an amount, the wallet consolidates the largest
+ *   eight first, as many times as needed (`planner.ts`). Notes a committed root already holds go
+ *   first when they are enough, so a spend pays no commit.
+ *
+ * No Poseidon1 or KoalaBear arithmetic happens here: every key, secret, precommitment, commitment
+ * and nullifier comes from the prover's helpers.
+ */
+import {
+  Contract,
+  ZeroAddress,
+  ZeroHash,
+  getAddress,
+  hexlify,
+  randomBytes,
+  type Provider,
+  type Signer,
+} from "ethers";
+import {
+  CONVERT_ADAPTER,
+  ERC20,
+  RFQ_ADAPTER,
+  SEAL_POOL,
+  SEAL_POOL_ABI,
+} from "./abi.js";
+import { convertHash } from "./convert.js";
+import {
+  PoolHistory,
+  type PoolEvent,
+  type PoolHistoryStore,
+  type PoolView,
+} from "./history.js";
+import {
+  inFlightId,
+  inFlightView,
+  isFinalInFlight,
+  reconcileInFlightRecords,
+  reservedByInFlight,
+  holdsNotes,
+  inFlightOwnNotes,
+  sentTransactionHash,
+  upsertInFlight,
+  type InFlightOperation,
+  type InFlightRecord,
+  type InFlightState,
+} from "./inFlight.js";
+import {
+  intentHash,
+  validateIntentTerms,
+  type Intent,
+  type IntentTerms,
+} from "./intent.js";
+import {
+  decodeSealAddress,
+  encodeSealAddress,
+  type SealAddress,
+} from "./address.js";
+import {
+  coverMemo,
+  memoHash as hashMemo,
+  openNoteMemo,
+  randomBlind,
+  sealNoteMemo,
+  wordKeys,
+  type WordKeys,
+} from "./memo.js";
+import {
+  InsufficientSharesError,
+  pickInputs,
+  MAX_CONSOLIDATE_INPUTS,
+  namedNotes,
+} from "./planner.js";
+import {
+  otherMode,
+  positionHex,
+  positionOf,
+  type PoolPosition,
+} from "./position.js";
+import {
+  isFinalBatchSlot,
+  readMemos,
+  type MemoStore,
+  type PositionActionRelay,
+  type RelayOperation,
+  type RelayStatus,
+  RelayerError,
+} from "./relay.js";
+import {
+  FRESH_ROOT_BATCH_WINDOW,
+  relayPaysPublicFee,
+  type BatchTier,
+  type BatchWindow,
+} from "./relayEnvelope.js";
+import { rfqLegData, rfqTradeHash, type RfqLeg, type RfqTerms } from "./rfq.js";
+import type {
+  BatchSlotResult,
+  ConsolidateResult,
+  ConsolidateWitness,
+  NoteFile,
+  Prove,
+  StarkHelpers,
+  TransactResult,
+  TransactWitness,
+} from "./types.js";
+
+/** A pool log that can carry a memo. */
+type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
+/** Memos read before any is opened: bounds what one sync holds while it reads side by side. */
+const MEMO_WINDOW = 64;
+
+/** Seconds a proof stays valid after the latest block. */
+export const EXPIRY_SECONDS = 3600;
+/** A refund names a root committed at least this long before (`REFUND_DELAY`, §1.7). */
+export const REFUND_DELAY = 7n * 24n * 3600n;
+export const PAYMENT_FORMAT = "seal-payment";
+export const STACK = "hash-based";
+
+/** A pending note's opening (§1.7). */
+export interface PendingOpening {
+  recipientPk: string;
+  refundPk: string;
+  rho: number[];
+}
+/** A note the words do not rebuild (seal-cli's `NoteRecord`). */
+export interface StoredNote {
+  position: string;
+  shares: string;
+  cm: string;
+  /** The blinding behind the precommitment, for an ordinary note of the account's key. */
+  blind?: number[];
+  /** Another spending key than the account's: a payment link's one-time key. */
+  sk?: number[];
+  pending?: PendingOpening;
+  source: "received" | "direct" | "rfq" | "link";
+}
+/** A precommitment the account handed out (seal-cli's `Request`). */
+export interface PaymentRequest {
+  /** The 16-byte request nonce, 0x hex: `request.rho` derives from it. */
+  nonce: string;
+  pre: string;
+  purpose: "direct" | "rfq";
+  position?: string;
+  /** An RFQ precommitment reserves its order until this chain time. */
+  until?: number;
+}
+/** A payment the account sent (seal-cli's `SentPayment`). */
+export interface SentPayment {
+  kind: "pending" | "link" | "direct";
+  position: string;
+  shares: string;
+  cm: string;
+  pending?: PendingOpening;
+  precommitment?: string;
+  /** A direct payment's receiver: the SEAL address's `pk`. */
+  recipientPk?: string;
+  /** A direct payment's blind, drawn for it (role 6). */
+  blind?: number[];
+  linkSk?: number[];
+  memo?: string;
+  tx?: string;
+}
+export interface IntentRecord {
+  id: string;
+  adapter: string;
+  intent: Intent;
+  nullifiers: string[];
+  receivePre: string;
+  expiresAt: number;
+  /** The transaction that cancelled it, or "pending" while its cancellation is on its way. */
+  cancelled?: string;
+}
+export interface LegRecord {
+  tradeHash: string;
+  deadline: number;
+  nullifiers: string[];
+  /** The note the counterparty pays this account. */
+  receives: string;
+}
+/** An incoming payment a memo announced that the account cannot open alone (a pending note). */
+export interface AnnouncedPayment {
+  cm: string;
+  position: string;
+  shares: string;
+  precommitment: string;
+  memoHash: string;
+}
+
+/** The account document's part of a position wallet. */
+export interface PositionWalletState {
+  stack: typeof STACK;
+  chainId: string;
+  pool: string;
+  notes: StoredNote[];
+  requests: PaymentRequest[];
+  sent: SentPayment[];
+  intents: IntentRecord[];
+  legs: LegRecord[];
+  inFlight: InFlightRecord[];
+  /** Incoming pending payments announced by memos, waiting for their payment file. */
+  announced: AnnouncedPayment[];
+  /** Pool logs whose memos were read. */
+  memosScanned: number;
+}
+
+/** A payment file (seal-cli's `payment send` / `link` / `direct` output). */
+export interface PositionPaymentFile {
+  format: typeof PAYMENT_FORMAT;
+  stack: typeof STACK;
+  chainId: number;
+  pool: string;
+  kind: "pending" | "link" | "direct";
+  position: string;
+  shares: string;
+  commitment: string;
+  pending?: PendingOpening;
+  linkSk?: number[];
+  precommitment?: string;
+  /** A direct payment's blind: the receiver rebuilds `precommitment` from it and its own `pk`. */
+  blind?: number[];
+  memo?: string;
+}
+export type PositionDirectFile = PositionPaymentFile & { kind: "direct" };
+
+export type HeldKind = "note" | "claimable" | "refundable";
+/** A note the account holds or sent and may refund, found among the pool's leaves. */
+export interface HeldNote {
+  file: NoteFile;
+  position: string;
+  shares: bigint;
+  index: number;
+  cm: string;
+  nf: string;
+  spent: boolean;
+  kind: HeldKind;
+  source: "words" | "link" | StoredNote["source"] | "sent";
+}
+
+/** What one action in flight does to the balance of its position (`inFlightFunds`), in shares. */
+export interface InFlightFunds {
+  /** The in-flight record. */
+  id: string;
+  operation: InFlightOperation;
+  position: string;
+  /** The account's ordinary notes it spends: on their way out, spendable by nothing else. */
+  spends: bigint;
+  /** The notes it makes for the account itself, not yet in the pool: its change. */
+  change: bigint;
+  /** A batch slot waiting for its batch, where the others are on the direct route. */
+  batch: boolean;
+}
+
+/**
+ * The root a proof names and the leaves under it. `fresh`: the pool's current root, not
+ * committed yet, which the proof's own transaction commits inline.
+ */
+export interface ProofRoot {
+  root: string;
+  leaves: number;
+  fresh: boolean;
+}
+
+/** Where a payment goes: a SEAL address, as text or decoded. */
+export type PositionPaymentRecipient = string | SealAddress;
+/** Where a reclaimable transfer goes: a SEAL address, or a link. */
+export type PositionTransferRecipient = PositionPaymentRecipient | "link";
+
+const recipientAddress = (to: PositionPaymentRecipient): SealAddress =>
+  typeof to === "string" ? decodeSealAddress(to) : to;
+
+export interface TransactionProgress {
+  (
+    stage:
+      | "approve"
+      | "proving"
+      | "wallet"
+      | "relay"
+      | "confirming"
+      | "syncing",
+  ): void;
+}
+
+export interface PositionWalletOptions {
+  chainId: bigint;
+  pool: string;
+  deploymentBlock: number;
+  positions: PoolPosition[];
+  /** The pool's adapters from the deployment configuration: never from a relayer. */
+  adapters?: {
+    intent?: string;
+    rfq?: string;
+    convert?: string;
+    deposit?: string;
+    depositAddressFactory?: string;
+  };
+  rpc: Provider;
+  /** The account's 24 recovery words. */
+  words: string;
+  helpers: StarkHelpers;
+  prove: Prove;
+  /** The trusted prover verifies the returned proof itself, such as inside a Web Worker. */
+  proofsVerifiedByProver?: true;
+  /** The memo store: incoming payments are found by the `memoHash` of each action. */
+  memos?: MemoStore;
+  /** The pool's history, shared by every wallet of the pool. */
+  history?: PoolHistory;
+  /** Where a history the wallet makes itself keeps the pool's logs. */
+  historyStore?: PoolHistoryStore;
+  state?: PositionWalletState;
+  /** Must durably save the whole state before resolving. */
+  save: (state: PositionWalletState) => Promise<void>;
+  /**
+   * Cancels the action under way, read when it starts: an order waiting for the root it asked
+   * for stops at once with the signal's reason and sends nothing more.
+   */
+  signal?: () => AbortSignal | undefined;
+  /** How often a relayed action's landing is checked, milliseconds (2,000). */
+  pollMilliseconds?: number;
+  expirySeconds?: number;
+  onTransactionProgress?: TransactionProgress;
+  /** Each proof, once made and checked. */
+  onProof?: (
+    kind: "transact" | "batch" | "consolidate",
+    proof: { ms: number; threads?: number; memoryBytes?: number },
+  ) => void;
+}
+
+/** The result of a spend. */
+export interface SpendResult {
+  transactionHash?: string;
+  /** A batch slot (`BatchSlotResult`) when the relay's route is `batch`. */
+  proof: TransactResult | BatchSlotResult;
+  /**
+   * A batch slot the relayer queued: its in-flight record and quote. It settles later: follow it
+   * with `followBatch`, or prove it again on the direct route with `sendNow`.
+   */
+  batch?: BatchSlotQueued;
+  /** Proving time of the spend itself, milliseconds. */
+  ms: number;
+  /** Consolidations run first. */
+  consolidations: ConsolidationResult[];
+}
+/** A batch slot in the relayer's queue (`SpendResult.batch`). */
+export interface BatchSlotQueued {
+  /** The in-flight record (`inFlight()`), for `followBatch` and `sendNow`. */
+  inFlightId: string;
+  /** The quote's id: its status at the relayer (`relayClient().status`). */
+  quoteId?: string;
+  /** Chain time after which the slot can no longer settle (the quote's deadline). */
+  deadline: bigint;
+  /** The relayer's status when it accepted the slot (`queued`). */
+  status?: RelayStatus;
+  /** Its fee tier and how long it may wait, as its quote was asked. */
+  tier?: BatchTier;
+  window?: BatchWindow;
+}
+
+export interface ConsolidationResult {
+  transactionHash?: string;
+  proof: ConsolidateResult;
+  ms: number;
+  notes: number;
+  shares: bigint;
+}
+
+/**
+ * A refund opens seven days after the first committed root that holds its note (§1.7). `started`
+ * is false while no committed root holds it yet: the seven days then start with the next action
+ * anyone proves against the pool's current root, or the `commitRoot()` a signer sends, and
+ * `availableAt` is the earliest they can end.
+ */
+export class RefundNotReadyError extends Error {
+  override name = "RefundNotReadyError";
+  constructor(
+    readonly availableAt: bigint,
+    readonly started = true,
+  ) {
+    super(
+      started
+        ? `This payment can be reclaimed from ${availableAt} (unix time), once a root holding it is seven days old.`
+        : `This payment can be reclaimed seven days after the pool next commits its tree, ${availableAt} (unix time) at the earliest.`,
+    );
+  }
+}
+export class NeedsConsolidationError extends Error {
+  override name = "NeedsConsolidationError";
+  constructor(readonly position: string) {
+    super("No two notes hold this amount: consolidate the position first.");
+  }
+}
+
+/**
+ * Times an action proved against the pool's current root is proved again when a leaf landed
+ * first and left that root behind (`UnknownRoot`), before the error is the caller's.
+ */
+export const STALE_ROOT_RETRIES = 2;
+/** How far a batch quote's deadline may run past the synced head's hour, over the current root. */
+const FRESH_ROOT_SLACK = 600n;
+/** The longest an order waits for the root it asked to commit to show in the pool's logs. */
+export const COMMIT_WAIT_SECONDS = 120;
+
+/** The selector of the pool's (and the intent adapter's) `UnknownRoot()` error. */
+const UNKNOWN_ROOT = SEAL_POOL.getError("UnknownRoot")!.selector.toLowerCase();
+/**
+ * Whether `error` is the pool refusing a root that is neither committed nor current: from a
+ * relayer (`simulation_failed`, reason `UnknownRoot`) or from a signer's gas estimate.
+ */
+export function staleRoot(error: unknown): boolean {
+  if (error instanceof RelayerError) return error.reason === "UnknownRoot";
+  const seen = new Set<unknown>();
+  const look = (e: unknown, depth: number): boolean => {
+    if (!e || typeof e !== "object" || seen.has(e) || depth > 4) return false;
+    seen.add(e);
+    const found = e as {
+      data?: unknown;
+      message?: unknown;
+      shortMessage?: unknown;
+      revert?: { name?: unknown };
+      error?: unknown;
+      info?: unknown;
+    };
+    if (found.revert?.name === "UnknownRoot") return true;
+    if (
+      typeof found.data === "string" &&
+      found.data.toLowerCase().startsWith(UNKNOWN_ROOT)
+    )
+      return true;
+    for (const text of [found.message, found.shortMessage])
+      if (
+        typeof text === "string" &&
+        (text.includes("UnknownRoot") ||
+          text.toLowerCase().includes(UNKNOWN_ROOT))
+      )
+        return true;
+    return look(found.error, depth + 1) || look(found.info, depth + 1);
+  };
+  return look(error, 0);
+}
+
+const lower = (s: string) => s.toLowerCase();
+/** `work`, or the signal's reason as soon as it aborts. */
+function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    work
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+/** Waits `ms`, or rejects with the signal's reason as soon as it aborts. */
+function pause(ms: number, signal?: AbortSignal) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return abortable(
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+    signal,
+  ).finally(() => clearTimeout(timer));
+}
+const sumShares = (notes: readonly { shares: bigint }[]) =>
+  notes.reduce((s, n) => s + n.shares, 0n);
+const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
+
+/** The relayer's name for an action. */
+export function relayOperation(operation: InFlightOperation): RelayOperation {
+  if (
+    operation === "withdraw" ||
+    operation === "consolidate" ||
+    operation === "convert"
+  )
+    return operation;
+  if (operation === "rfq")
+    throw new Error(`The relayer does not submit ${operation}`);
+  return "transfer";
+}
+
+/**
+ * The actions a relayer may settle in a batch: payments and sends (`transfer` to an address or a
+ * link, `direct`), claims (collecting a payment, claiming a link), refunds (`reclaim`, cancelling
+ * a link) and withdrawals (idle or Aave positions). Never swaps, orders and their `split`, RFQ
+ * legs, adapter calls, conversions or consolidations: those keep the direct route. The relayer
+ * enforces the same list, and the pool's batch route only settles proofs bound to `BATCH_TAG`.
+ */
+export const BATCHABLE_OPERATIONS: readonly InFlightOperation[] = [
+  "withdraw",
+  "transfer",
+  "direct",
+  "claim",
+  "reclaim",
+];
+/** Whether an action may go on the relayer's batch route (`BATCHABLE_OPERATIONS`). */
+export function isBatchable(operation: InFlightOperation | "intent"): boolean {
+  return (BATCHABLE_OPERATIONS as readonly string[]).includes(operation);
+}
+
+export function emptyPositionWalletState(
+  chainId: bigint,
+  pool: string,
+): PositionWalletState {
+  return {
+    stack: STACK,
+    chainId: chainId.toString(),
+    pool: lower(getAddress(pool)),
+    notes: [],
+    requests: [],
+    sent: [],
+    intents: [],
+    legs: [],
+    inFlight: [],
+    announced: [],
+    memosScanned: 0,
+  };
+}
+
+export class PositionWallet {
+  readonly state: PositionWalletState;
+  readonly options: PositionWalletOptions;
+  readonly history: PoolHistory;
+  readonly pool: Contract;
+  readonly keys: WordKeys;
+  /** The account's `pk`, the same on every pool. */
+  readonly pk: string;
+  /** The pool's five scope elements (§1.6). */
+  readonly scope: number[];
+  private readonly sk: number[];
+  private busy = false;
+  private last?: PoolView;
+  /** Chain time of the last sync. */
+  chainTime = 0n;
+
+  constructor(options: PositionWalletOptions) {
+    this.options = options;
+    const pool = lower(getAddress(options.pool));
+    if (
+      options.state &&
+      (options.state.stack !== STACK ||
+        options.state.chainId !== options.chainId.toString() ||
+        lower(options.state.pool) !== pool)
+    )
+      throw new Error("This account state belongs to another pool");
+    this.state =
+      options.state ?? emptyPositionWalletState(options.chainId, pool);
+    this.keys = wordKeys(options.words);
+    const { helpers } = options;
+    this.pk = helpers.accountPk(this.keys.words);
+    this.sk = helpers.depositNote(this.keys.words, options.chainId, pool).sk;
+    this.scope = helpers.scope(options.chainId, pool);
+    this.pool = new Contract(pool, SEAL_POOL_ABI, options.rpc);
+    this.history =
+      options.history ??
+      new PoolHistory({
+        chainId: Number(options.chainId),
+        pool,
+        deploymentBlock: options.deploymentBlock,
+        provider: options.rpc,
+        store: options.historyStore,
+      });
+  }
+
+  // ------------------------------------------------------------------- account
+
+  /**
+   * The account's SEAL address: its key and its viewing key (SPEC §4.13). The same on every
+   * network.
+   */
+  paymentAddress(): string {
+    return encodeSealAddress({
+      pk: this.pk,
+      viewingKey: this.keys.viewing.publicKey,
+    });
+  }
+  get viewingPublicKey() {
+    return this.keys.viewing.publicKey;
+  }
+  private get words() {
+    return this.keys.words;
+  }
+  private get chainId() {
+    return this.options.chainId;
+  }
+  private get poolAddress() {
+    return this.state.pool;
+  }
+  private async save() {
+    await this.options.save(structuredClone(this.state));
+  }
+  position(id: string): PoolPosition {
+    const p = this.options.positions.find((p) => BigInt(p.id) === BigInt(id));
+    if (!p) throw new Error("Unknown pool position");
+    return p;
+  }
+  private progress(stage: Parameters<TransactionProgress>[0]) {
+    this.options.onTransactionProgress?.(stage);
+  }
+
+  private async exclusive<T>(action: () => Promise<T>) {
+    if (this.busy) throw new Error("Wait for the current position operation");
+    this.busy = true;
+    try {
+      return await action();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------- sync
+
+  /**
+   * Reads the pool's new logs, rebuilds the account's notes, reads new memos and reconciles the
+   * actions in flight. Returns the pool's view.
+   */
+  async sync(): Promise<PoolView> {
+    const view = await this.history.sync();
+    this.last = view;
+    this.chainTime = BigInt(view.time);
+    let changed = await this.scanMemos(view);
+    changed =
+      reconcileInFlightRecords(this.state.inFlight, {
+        chainTime: this.chainTime,
+        spent: (nf) => view.isSpent(nf),
+        inserted: (cm) => view.indexOf(cm) !== undefined,
+        spentBy: (nf) => view.spentBy(nf),
+      }) || changed;
+    if (changed) await this.save();
+    return view;
+  }
+
+  /** Reads every pool log from the deployment again and every memo: recovery from the words. */
+  async rebuild(): Promise<PoolView> {
+    await this.history.reset();
+    this.state.memosScanned = 0;
+    return this.sync();
+  }
+
+  private async view() {
+    return this.last ?? this.sync();
+  }
+
+  /** Incoming payments: the memo of each action, fetched by its `memoHash`, opened if it is ours. */
+  private async scanMemos(view: PoolView) {
+    const store = this.options.memos;
+    if (!store) return false;
+    let changed = false;
+    const logs = view.logs;
+    const carrying = logs
+      .slice(this.state.memosScanned)
+      .filter(
+        (log) =>
+          (log.event === "Transact" || log.event === "Consolidate") &&
+          BigInt(log.memoHash) !== 0n,
+      ) as MemoLog[];
+    // Read side by side, a window at a time, and open them in log order.
+    for (let start = 0; start < carrying.length; start += MEMO_WINDOW) {
+      const window = carrying.slice(start, start + MEMO_WINDOW);
+      const memos = await readMemos(
+        store,
+        window.map((log) => log.memoHash),
+      );
+      for (const [at, log] of window.entries()) {
+        if (this.openMemo(log, memos[at])) changed = true;
+      }
+    }
+    if (this.state.memosScanned !== logs.length) {
+      this.state.memosScanned = logs.length;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Takes in the note `memo` announces, if it is ours and its log created it. */
+  private openMemo(log: MemoLog, memo: string | undefined): boolean {
+    if (!memo || hashMemo(memo) !== log.memoHash) return false;
+    const note = openNoteMemo(
+      this.keys.viewing,
+      this.chainId,
+      this.poolAddress,
+      memo,
+    );
+    if (!note) return false;
+    const outputs = log.event === "Transact" ? log.cm : [log.cm];
+    const cm = this.options.helpers.noteCommitment(
+      note.position,
+      note.shares.toString(),
+      note.precommitment,
+    );
+    if (!outputs.includes(cm)) return false;
+    // A direct payment: an ordinary note to this account's key with the blind its sender drew
+    // (role 6), or to a precommitment the account handed out (an RFQ leg's).
+    const direct = this.directNote(
+      note.precommitment,
+      note.position,
+      note.shares,
+      note.blind,
+    );
+    if (direct) return this.addNote(direct);
+    // A role-6 memo whose blind does not rebuild its precommitment with this key carries nothing.
+    if (note.blind) return false;
+    if (
+      this.state.notes.some((n) => n.cm === cm) ||
+      this.state.sent.some((s) => s.cm === cm)
+    )
+      return false;
+    // A pending payment to this account's key whose memo carries its opening (role 5): claimable
+    // at once, as if its payment file had been imported.
+    const opening = note.pending && {
+      recipientPk: this.pk,
+      refundPk: note.pending.refundPk,
+      rho: note.pending.rho,
+    };
+    if (
+      opening &&
+      lower(
+        this.options.helpers.pendPre(
+          opening.recipientPk,
+          opening.refundPk,
+          opening.rho,
+        ),
+      ) === lower(note.precommitment)
+    ) {
+      this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
+      this.addNote({
+        position: positionHex(note.position),
+        shares: note.shares.toString(),
+        cm: lower(cm),
+        pending: opening,
+        source: "received",
+      });
+      return true;
+    }
+    if (this.state.announced.some((a) => a.cm === cm)) return false;
+    this.state.announced.push({
+      cm,
+      position: note.position,
+      shares: note.shares.toString(),
+      precommitment: note.precommitment,
+      memoHash: log.memoHash,
+    });
+    return true;
+  }
+
+  /** Every note the account holds or sent and may refund, spent or not. */
+  notes(view: PoolView): HeldNote[] {
+    const { helpers } = this.options;
+    const out = new Map<number, HeldNote>();
+    const listed = new Set(view.positions.map((p) => BigInt(p)));
+    const rebuilt = helpers.rebuild(
+      this.words,
+      this.chainId,
+      this.poolAddress,
+      JSON.stringify(view.rebuildLogs()),
+    );
+    for (const { index, spent, note } of rebuilt.notes) {
+      if (!note.position || !note.shares || !note.cm) continue;
+      if (!listed.has(BigInt(note.position))) continue;
+      const pending = note.recipientPk !== undefined;
+      out.set(index, {
+        file: note,
+        position: positionHex(note.position),
+        shares: BigInt(note.shares),
+        index,
+        cm: lower(note.cm),
+        nf: this.nullifierOf(note, lower(note.cm), index),
+        spent,
+        kind: pending ? "refundable" : "note",
+        source: pending ? "link" : "words",
+      });
+    }
+    const stored: [StoredNote, HeldNote["source"]][] = this.state.notes.map(
+      (n) => [n, n.source],
+    );
+    for (const s of this.state.sent)
+      if (s.pending)
+        stored.push([
+          {
+            position: s.position,
+            shares: s.shares,
+            cm: s.cm,
+            pending: s.pending,
+            source: "received",
+          },
+          "sent",
+        ]);
+    for (const [record, origin] of stored) {
+      if (!listed.has(BigInt(record.position))) continue;
+      const file = this.storedFile(record);
+      // One record opens every leaf that holds its commitment: two equal payments to one request
+      // are two notes with one record (`addNote` keeps one per commitment).
+      for (const index of view.indicesOf(record.cm)) {
+        // A link's own key claims it at once, so a link this account sent and then imported (to
+        // cancel it) is claimable, not only refundable after seven days.
+        const linkKey = origin === "link" && !!record.sk;
+        if (
+          out.has(index) &&
+          !(linkKey && out.get(index)!.kind === "refundable")
+        )
+          continue;
+        const nf = this.nullifierOf(file, lower(record.cm), index);
+        out.set(index, {
+          file,
+          position: positionHex(record.position),
+          shares: BigInt(record.shares),
+          index,
+          cm: lower(record.cm),
+          nf,
+          spent: view.isSpent(nf),
+          kind: !record.pending
+            ? "note"
+            : origin === "sent"
+              ? "refundable"
+              : "claimable",
+          source: origin,
+        });
+      }
+    }
+    return [...out.values()].sort((a, b) => a.index - b.index);
+  }
+
+  private storedFile(record: StoredNote): NoteFile {
+    const { helpers } = this.options;
+    const sk = record.sk ?? this.sk;
+    const file: NoteFile = {
+      sk,
+      blind: record.blind ?? zeroBlind(),
+      position: positionHex(record.position),
+      shares: record.shares,
+      ...(record.pending ?? {}),
+    };
+    const pre = record.pending
+      ? helpers.pendPre(
+          record.pending.recipientPk,
+          record.pending.refundPk,
+          record.pending.rho,
+        )
+      : helpers.precommitment(this.pk, file.blind);
+    const cm = helpers.noteCommitment(file.position!, record.shares, pre);
+    if (lower(cm) !== lower(record.cm))
+      throw new Error(
+        `A stored note does not match its commitment ${record.cm}`,
+      );
+    return { ...file, cm };
+  }
+
+  private nullifierOf(file: NoteFile, cm: string, index: number) {
+    const { helpers } = this.options;
+    if (file.recipientPk && file.refundPk && file.rho)
+      return lower(
+        helpers.pendingNullifier(
+          helpers.pendPre(file.recipientPk, file.refundPk, file.rho),
+          cm,
+          index,
+          this.scope,
+        ),
+      );
+    return lower(helpers.nullifier(file.sk, cm, index, this.scope));
+  }
+
+  /** Nullifiers and commitments that open intents, live RFQ legs and actions in flight hold. */
+  private reserved(view: PoolView) {
+    const now = view.time;
+    const nfs = new Set<string>();
+    for (const i of this.state.intents)
+      if (!i.cancelled && i.expiresAt >= now)
+        i.nullifiers.forEach((n) => nfs.add(n));
+    for (const l of this.state.legs)
+      if (l.deadline >= now) l.nullifiers.forEach((n) => nfs.add(n));
+    const inFlight = reservedByInFlight(this.state.inFlight, BigInt(now));
+    return { nfs, inFlight };
+  }
+
+  /** An unspent, non-empty ordinary note of this account's own key. */
+  private ownNote(n: HeldNote) {
+    return (
+      n.kind === "note" &&
+      !n.spent &&
+      n.shares > 0n &&
+      n.file.sk.every((x, i) => x === this.sk[i])
+    );
+  }
+
+  /** Unspent, unreserved ordinary notes of `position`, largest first. */
+  spendable(view: PoolView, position: string): HeldNote[] {
+    const id = BigInt(position);
+    const { nfs, inFlight } = this.reserved(view);
+    return this.notes(view)
+      .filter(
+        (n) =>
+          BigInt(n.position) === id &&
+          this.ownNote(n) &&
+          !nfs.has(n.nf) &&
+          !inFlight.has(n.nf),
+      )
+      .sort((a, b) =>
+        a.shares === b.shares
+          ? a.index - b.index
+          : a.shares > b.shares
+            ? -1
+            : 1,
+      );
+  }
+
+  /**
+   * `pickInputs` over `notes` of `position`, from those a committed root already holds when they
+   * are enough: a proof over them names the newest committed root, and its transaction pays no
+   * commit. Too few free shares throw `InsufficientSharesError` naming the position.
+   */
+  private pick(
+    view: PoolView,
+    position: string,
+    notes: HeldNote[],
+    shares: bigint,
+  ) {
+    const leaves = view.roots.at(-1)?.leaves ?? 0;
+    const held = notes.filter((n) => n.index < leaves);
+    if (held.length < notes.length && sumShares(held) >= shares) {
+      const picked = pickInputs(held, shares);
+      if (picked) return picked;
+    }
+    try {
+      return pickInputs(notes, shares);
+    } catch (error) {
+      if (error instanceof InsufficientSharesError)
+        throw new InsufficientSharesError(
+          error.available,
+          error.wanted,
+          positionHex(position),
+        );
+      throw error;
+    }
+  }
+
+  /**
+   * Whether a spend of `shares` of `position` (or of the `named` notes) names the pool's current,
+   * uncommitted root, which its own transaction then commits: the notes the wallet would pick now
+   * are not all under the newest committed root, or only a consolidation first would hold the
+   * amount. A relayer's quote for it prices that commit in (`newRoot`); an order filled later
+   * commits one first (`IntentRequest.rootCommit`). Read from the last sync; false before one.
+   */
+  commitsRoot(position: string, shares: bigint, named?: readonly string[]) {
+    const view = this.last;
+    if (!view) return false;
+    const notes = this.spendable(view, position);
+    let inputs: HeldNote[] | undefined;
+    try {
+      inputs = named
+        ? namedNotes(notes, named)
+        : this.pick(view, position, notes, shares);
+    } catch {
+      return false;
+    }
+    if (!inputs?.length) return true;
+    return !view.committedRoot(Math.max(...inputs.map((n) => n.index)) + 1);
+  }
+
+  /**
+   * What each action in flight does to the balance while it holds its notes (`holdsNotes`): the
+   * account's ordinary notes it spends (`spends`, in shares), on their way out and no longer
+   * spendable, and the notes it makes for the account itself (`change`, `inFlightOwnNotes`),
+   * counted in their place until it lands or ends. Only actions that spend ordinary notes of the
+   * account: a claim's or a reclaim's note is in no balance until it lands. An output already in
+   * the pool is counted there, not here. Read from `view`, a sync's.
+   */
+  inFlightFunds(view: PoolView): InFlightFunds[] {
+    const chainTime = BigInt(view.time);
+    const own = this.notes(view).filter((n) => this.ownNote(n));
+    const out: InFlightFunds[] = [];
+    for (const record of this.state.inFlight) {
+      if (!holdsNotes(record, chainTime)) continue;
+      const nullifiers = new Set(record.nullifiers.map(lower));
+      const inputs = own.filter((n) => nullifiers.has(n.nf));
+      if (!inputs.length) continue;
+      const change = inFlightOwnNotes(record).filter(
+        (n) =>
+          BigInt(n.position) === BigInt(inputs[0].position) &&
+          view.indexOf(n.cm) === undefined,
+      );
+      out.push({
+        id: record.id,
+        operation: record.operation,
+        position: inputs[0].position,
+        spends: sumShares(inputs),
+        change: change.reduce((sum, n) => sum + n.shares, 0n),
+        batch: record.route === "batch",
+      });
+    }
+    return out;
+  }
+
+  /** Spendable shares per listed position. */
+  async balances(): Promise<
+    { position: PoolPosition; shares: bigint; notes: number }[]
+  > {
+    const view = await this.sync();
+    return this.options.positions.map((position) => {
+      const notes = this.spendable(view, position.id);
+      return { position, shares: sumShares(notes), notes: notes.length };
+    });
+  }
+
+  /** Incoming payments to claim and outgoing payments to reclaim, with when a refund opens. */
+  async payments() {
+    const view = await this.sync();
+    const out = [];
+    for (const n of this.notes(view))
+      if (n.kind !== "note")
+        out.push({
+          direction:
+            n.kind === "claimable"
+              ? ("incoming" as const)
+              : ("outgoing" as const),
+          status: n.spent
+            ? ("spent" as const)
+            : n.kind === "claimable"
+              ? ("claimable" as const)
+              : ("pending" as const),
+          commitment: n.cm,
+          position: n.position,
+          shares: n.shares,
+          refundableAt:
+            n.kind === "refundable" && !n.spent
+              ? await this.refundableAt(view, n.index)
+              : undefined,
+        });
+    return out;
+  }
+
+  /** When a refund of the note at `index` opens: a root holding it, seven days after its commit. */
+  private async refundableAt(view: PoolView, index: number) {
+    const root = view.firstRoot(index + 1);
+    if (!root) return undefined;
+    return (await this.pool.rootTime(root.root)) + REFUND_DELAY;
+  }
+
+  // -------------------------------------------------------------- proving core
+
+  /**
+   * The root a proof over notes up to `index` names when it runs at once: the newest committed
+   * root when it holds them (no commit to pay), else the pool's current root, which the proof's
+   * own transaction commits inline (`fresh`). The current root is read from the pool at the synced
+   * head, so it is the root of exactly the synced leaves.
+   */
+  private async rootNow(view: PoolView, index: number): Promise<ProofRoot> {
+    const committed = view.committedRoot(index + 1);
+    if (committed) return { ...committed, fresh: false };
+    const leaves = view.leaves.length;
+    const [root, next]: [string, bigint] = await Promise.all([
+      this.pool.currentRoot({ blockTag: view.head.number }),
+      this.pool.nextIndex({ blockTag: view.head.number }),
+    ]);
+    if (Number(next) !== leaves)
+      throw new Error("The pool's tree does not match its logs: sync again");
+    return { root: lower(root), leaves, fresh: true };
+  }
+
+  /**
+   * A committed root over notes up to `index`, for an order filled later. When none holds them,
+   * `commit` sends one `commitRoot()` first (the signer's), and the wallet follows the pool's logs until it shows, at most `COMMIT_WAIT_SECONDS`.
+   * The action's `signal` stops the wait at once, with its reason.
+   */
+  private async rootCommitted(
+    view: PoolView,
+    index: number,
+    commit: (() => Promise<unknown>) | undefined,
+  ): Promise<{ view: PoolView; root: ProofRoot }> {
+    const committed = view.committedRoot(index + 1);
+    if (committed) return { view, root: { ...committed, fresh: false } };
+    if (!commit)
+      throw new Error(
+        "An order filled later needs its notes under a committed root: give it a commit (rootCommit).",
+      );
+    const signal = this.options.signal?.();
+    signal?.throwIfAborted();
+    await abortable(commit(), signal);
+    const started = Date.now();
+    for (;;) {
+      // An RPC that fails one read mid-wait is read again at the next poll.
+      let failed: unknown;
+      const next = await abortable(
+        this.sync().catch((error) => {
+          failed = error;
+          return undefined;
+        }),
+        signal,
+      );
+      const found = next?.committedRoot(index + 1);
+      if (next && found)
+        return { view: next, root: { ...found, fresh: false } };
+      if (Date.now() - started >= COMMIT_WAIT_SECONDS * 1000) {
+        if (failed) throw failed;
+        throw new Error(
+          "Your notes weren't ready for the order in time. Nothing was placed: try again.",
+        );
+      }
+      await pause(this.options.pollMilliseconds ?? 2000, signal);
+    }
+  }
+
+  /**
+   * The oldest committed root over the note at `index`, once it is seven days old (§1.7). A
+   * refund can never name the current root: its inline commit would date the root now, and the
+   * pool refuses that as too early. While no committed root holds the note, its seven days have
+   * not started: a signer commits one now (`commitRoot()`, its gas the signer's); without one, the
+   * next action anyone proves against the pool's current root commits one.
+   */
+  private async refundRoot(
+    view: PoolView,
+    index: number,
+    signer?: Signer,
+  ): Promise<ProofRoot> {
+    const root = view.firstRoot(index + 1);
+    if (!root) {
+      if (!signer)
+        throw new RefundNotReadyError(BigInt(view.time) + REFUND_DELAY, false);
+      await this.send(signer, {
+        to: this.poolAddress,
+        data: SEAL_POOL.encodeFunctionData("commitRoot"),
+      });
+      const next = await this.sync();
+      throw new RefundNotReadyError(BigInt(next.time) + REFUND_DELAY);
+    }
+    const from = (await this.pool.rootTime(root.root)) + REFUND_DELAY;
+    if (from > BigInt(view.time)) throw new RefundNotReadyError(from);
+    return { ...root, fresh: false };
+  }
+
+  /**
+   * `relay`, quoted again with the inline commit priced in when a proof over `inputs` names the
+   * pool's current root and its quote did not price one (`newRoot`). Unchanged otherwise: a quote
+   * that priced a commit the proof turns out not to need is paid as quoted.
+   */
+  private async relayFor(
+    view: PoolView,
+    inputs: readonly HeldNote[],
+    relay: PositionActionRelay | undefined,
+  ) {
+    if (!relay || relay.newRoot || !inputs.length) return relay;
+    const max = Math.max(...inputs.map((n) => n.index));
+    if (view.committedRoot(max + 1)) return relay;
+    if (!relay.requote)
+      throw new Error(
+        "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+      );
+    return relay.requote(true);
+  }
+
+  private expiry(view: PoolView, relay?: PositionActionRelay) {
+    // A relayed action binds the quote's deadline exactly.
+    if (relay) return Number(relay.deadline);
+    return view.time + (this.options.expirySeconds ?? EXPIRY_SECONDS);
+  }
+
+  private async proveTransact(witness: TransactWitness) {
+    this.progress("proving");
+    const reply = await this.options.prove("transact", witness);
+    const r = reply.result;
+    if (
+      !this.options.proofsVerifiedByProver &&
+      !this.options.helpers.verifyTransact(r.proof, r.publicValues)
+    )
+      throw new Error("The transact proof does not verify");
+    this.options.onProof?.("transact", reply);
+    return reply;
+  }
+
+  private async proveBatch(witness: TransactWitness) {
+    this.progress("proving");
+    const reply = await this.options.prove("batch", witness);
+    const r = reply.result;
+    if (r.method !== "batch")
+      throw new Error("The prover returned a direct proof for a batch slot");
+    if (
+      !this.options.proofsVerifiedByProver &&
+      !this.options.helpers.verifyBatch(r.proof, r.publicValues)
+    )
+      throw new Error("The batch slot proof does not verify");
+    this.options.onProof?.("batch", reply);
+    return reply;
+  }
+
+  private async proveConsolidate(witness: ConsolidateWitness) {
+    this.progress("proving");
+    const reply = await this.options.prove("consolidate", witness);
+    const r = reply.result;
+    if (
+      !this.options.proofsVerifiedByProver &&
+      !this.options.helpers.verifyConsolidate(r.proof, r.publicValues)
+    )
+      throw new Error("The consolidation proof does not verify");
+    this.options.onProof?.("consolidate", reply);
+    return reply;
+  }
+
+  /** A memo that carries no note, sealed to the account itself. */
+  private cover() {
+    return coverMemo(this.keys.viewing.publicKey);
+  }
+
+  /**
+   * Proves a transact over `inputs`, records it in flight, and sends it: through `relay`, or with
+   * `signer` to `call.to` (the pool by default). The root is the newest committed one when it
+   * holds the notes, else the pool's current root, committed inline (`rootNow`); a refund's is
+   * its seven-day-old root, an order's (`later`) a committed one. A proof against the current root
+   * that a leaf landing first left behind is proved again, at most `STALE_ROOT_RETRIES` times.
+   */
+  private async spend(options: {
+    view: PoolView;
+    inputs: HeldNote[];
+    /** `intent` and other proofs that are only proved here (`proveOnly`) are never recorded. */
+    operation: InFlightOperation | "intent";
+    signer?: Signer;
+    relay?: PositionActionRelay;
+    witness: Partial<TransactWitness>;
+    memo?: string;
+    refund?: boolean;
+    conversionPrecommitment?: string;
+    /** An adapter call built from the proof; the pool's own call by default. */
+    call?: (r: TransactResult) => { to: string; data: string };
+    /** Prove only: record nothing and send nothing. */
+    proveOnly?: boolean;
+    /** The root to name, chosen by the caller (a consolidation's fee transact shares its root). */
+    root?: ProofRoot;
+    /**
+     * Runs later (an order): names a committed root, and `commit` sends one first when none
+     * holds the notes.
+     */
+    later?: boolean;
+    commit?: () => Promise<unknown>;
+  }): Promise<{
+    result: TransactResult | BatchSlotResult;
+    memo: string;
+    ms: number;
+    view: PoolView;
+    root: ProofRoot;
+    transactionHash?: string;
+    batch?: BatchSlotQueued;
+  }> {
+    const { inputs, relay } = options;
+    const batch = relay?.route === "batch";
+    if (batch && (!isBatchable(options.operation) || options.call))
+      throw new Error(`A ${options.operation} is never batched`);
+    if (batch && options.witness.actionHash !== undefined)
+      throw new Error("A batch slot binds the batch tag, not an action");
+    if (inputs.length < 1 || inputs.length > 2)
+      throw new Error("A transact spends one or two notes");
+    if (new Set(inputs.map((n) => BigInt(n.position))).size !== 1)
+      throw new Error("A transact spends one position");
+    if (
+      relay?.feePosition !== undefined &&
+      BigInt(relay.feePosition) !== BigInt(inputs[0].position)
+    )
+      throw new Error("The relayer's fee is quoted in another position");
+    const max = Math.max(...inputs.map((n) => n.index));
+    let view = options.view;
+    const memo = options.memo ?? this.cover();
+    for (let attempt = 0; ; attempt++) {
+      let root: ProofRoot;
+      if (options.root) root = options.root;
+      else if (options.refund)
+        root = await this.refundRoot(view, max, options.signer);
+      else if (options.later)
+        ({ view, root } = await this.rootCommitted(view, max, options.commit));
+      else root = await this.rootNow(view, max);
+      if (root.fresh && relay && !relay.newRoot)
+        throw new Error(
+          "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+        );
+      // A slot naming the current root settles only while no leaf lands before its batch commits
+      // it: it may not wait longer than an hour (the relayer's clock may run a little ahead).
+      if (
+        batch &&
+        root.fresh &&
+        relay!.deadline >
+          BigInt(view.time) + BigInt(FRESH_ROOT_BATCH_WINDOW) + FRESH_ROOT_SLACK
+      )
+        throw new Error(
+          "These notes are newer than every committed root, so the batch can wait at most an hour for them: choose 1 hour.",
+        );
+      const witness: TransactWitness = {
+        chainId: Number(this.chainId),
+        pool: this.poolAddress,
+        expiry: this.expiry(view, relay),
+        words: this.words,
+        in: inputs.map((n) => n.file),
+        inIndex: inputs.map((n) => n.index),
+        leaves: view.witnessLeaves(root.leaves),
+        ...(relay ? { relayer: getAddress(relay.executor) } : {}),
+        ...(relay?.fee
+          ? {
+              feePre: relay.fee.precommitment,
+              feeShares: relay.fee.shares.toString(),
+            }
+          : {}),
+        ...(options.refund ? { refund: true } : {}),
+        memo,
+        ...options.witness,
+      };
+      const reply = batch
+        ? await this.proveBatch(witness)
+        : await this.proveTransact(witness);
+      const result: TransactResult | BatchSlotResult = reply.result;
+      if (lower(result.root) !== lower(root.root))
+        throw new Error("The pool's root does not match its logs: sync again");
+      if (lower(result.nf[0]) !== inputs[0].nf)
+        throw new Error("The proof spends another note than planned");
+      if (options.proveOnly || options.operation === "intent")
+        return { result, memo, ms: reply.ms, view, root };
+      const call =
+        result.method === "batch"
+          ? // A batch slot has no call of its own: the relayer settles it in its batch.
+            { to: this.poolAddress, data: "0x" }
+          : (options.call?.(result) ?? {
+              to: this.poolAddress,
+              data: result.calldata,
+            });
+      try {
+        const sent = await this.dispatch({
+          operation: options.operation,
+          nullifiers: result.nf,
+          commitments: result.cm,
+          notes: inputs.map((n) => n.cm),
+          deadline: BigInt(result.expiry),
+          proof: result,
+          memo,
+          signer: options.signer,
+          relay,
+          call,
+          conversionPrecommitment: options.conversionPrecommitment,
+          ...(batch
+            ? {
+                resend: {
+                  witness: options.witness,
+                  ...(options.refund ? { refund: true as const } : {}),
+                },
+              }
+            : {}),
+        });
+        return {
+          result,
+          memo,
+          ms: reply.ms,
+          view,
+          root,
+          transactionHash: sent.transactionHash,
+          ...(sent.batch ? { batch: sent.batch } : {}),
+        };
+      } catch (error) {
+        if (!(await this.reprove(error, root, attempt, inputs))) throw error;
+        view = await this.sync();
+      }
+    }
+  }
+
+  /**
+   * Whether a proof refused with `error` is proved again: it named the pool's current root (not
+   * one the caller chose), a leaf landed first and left that root behind (`staleRoot`), it has
+   * been proved fewer than `STALE_ROOT_RETRIES` times again, and its notes are still unspent.
+   */
+  private async reprove(
+    error: unknown,
+    root: ProofRoot,
+    attempt: number,
+    inputs: readonly HeldNote[],
+  ) {
+    if (!root.fresh || attempt >= STALE_ROOT_RETRIES || !staleRoot(error))
+      return false;
+    const view = await this.sync();
+    return inputs.every((n) => !view.isSpent(n.nf));
+  }
+
+  /** Records an action in flight, then sends it; follows the chain until it lands. */
+  private async dispatch(options: {
+    operation: InFlightOperation;
+    nullifiers: string[];
+    commitments: string[];
+    notes: string[];
+    deadline: bigint;
+    proof: TransactResult | BatchSlotResult | ConsolidateResult;
+    memo: string;
+    /** A relayed consolidation's fee transact, sent first. */
+    paying?: { proof: TransactResult; memo: string };
+    conversionPrecommitment?: string;
+    signer?: Signer;
+    relay?: PositionActionRelay;
+    call: { to: string; data: string };
+    /** A batch slot's witness fields, for `sendNow`. */
+    resend?: InFlightRecord["resend"];
+  }): Promise<{ transactionHash?: string; batch?: BatchSlotQueued }> {
+    const { paying } = options;
+    const nullifiers = [...(paying?.proof.nf ?? []), ...options.nullifiers].map(
+      lower,
+    );
+    const commitments = [
+      ...(paying?.proof.cm ?? []),
+      ...options.commitments,
+    ].map(lower);
+    const id = inFlightId(nullifiers, commitments);
+    const now = Date.now();
+    upsertInFlight(this.state.inFlight, {
+      id,
+      operation: options.operation,
+      state: "proved",
+      createdAt: now,
+      updatedAt: now,
+      deadline: options.deadline,
+      nullifiers,
+      commitments,
+      notes: options.notes.map(lower),
+      via: options.relay ? "relayer" : "wallet",
+      relayer: options.relay?.executor,
+      ...(options.relay?.quoteId ? { quoteId: options.relay.quoteId } : {}),
+      ...(options.relay?.route === "batch"
+        ? { route: "batch" as const, resend: options.resend }
+        : {}),
+      request: {
+        operation: options.operation,
+        proof: options.proof,
+        memo: options.memo,
+        ...(paying ? { paying } : {}),
+        ...(options.conversionPrecommitment !== undefined
+          ? { conversionPrecommitment: options.conversionPrecommitment }
+          : {}),
+      },
+    });
+    await this.save();
+    let transactionHash: string | undefined;
+    if (options.relay) {
+      // The relayer carries the memos to its store.
+      this.progress("relay");
+      await this.markInFlight(id, "submitted");
+      let sent;
+      try {
+        sent = await options.relay.submit(
+          relayOperation(options.operation),
+          options.proof,
+          options.memo,
+          paying,
+          options.conversionPrecommitment,
+        );
+      } catch (error) {
+        // Refused before anything was signed: the wallet proves it again, or the error is final.
+        if (staleRoot(error)) await this.dropInFlight(id);
+        throw error;
+      }
+      transactionHash = sent?.transactionHash;
+      if (transactionHash)
+        await this.markInFlight(id, "broadcast", { transactionHash });
+      if (options.relay.route === "batch")
+        // Queued: it settles with the relayer's batch, up to its deadline (`followBatch`).
+        return {
+          batch: {
+            inFlightId: id,
+            quoteId: options.relay.quoteId,
+            deadline: options.deadline,
+            ...(sent?.status ? { status: sent.status } : {}),
+            ...(options.relay.tier ? { tier: options.relay.tier } : {}),
+            ...(options.relay.timeoutSeconds
+              ? { window: options.relay.timeoutSeconds }
+              : {}),
+          },
+        };
+      this.progress("confirming");
+      await this.landed(id, commitments, options.deadline);
+    } else {
+      if (!options.signer) throw new Error("Give a signer or a relayer");
+      await this.options.memos?.put(options.memo);
+      try {
+        transactionHash = await this.send(options.signer, options.call, () =>
+          this.markInFlight(id, "submitted"),
+        );
+      } catch (error) {
+        const sent = sentTransactionHash(error);
+        if (sent)
+          await this.markInFlight(id, "broadcast", { transactionHash: sent });
+        else if (staleRoot(error)) await this.dropInFlight(id);
+        else await this.cancelInFlight(id);
+        throw error;
+      }
+      await this.markInFlight(id, "broadcast", { transactionHash });
+      this.progress("syncing");
+      await this.sync();
+    }
+    return { transactionHash };
+  }
+
+  /** Follows the chain until every commitment of a relayed action is in the pool. */
+  private async landed(id: string, commitments: string[], deadline: bigint) {
+    for (;;) {
+      const view = await this.sync();
+      if (commitments.every((cm) => view.indexOf(cm) !== undefined))
+        return view;
+      if (BigInt(view.time) > deadline) {
+        await this.cancelInFlight(id);
+        throw new Error(
+          "The relayed action expired before it landed. Nothing moved.",
+        );
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, this.options.pollMilliseconds ?? 2000),
+      );
+    }
+  }
+
+  /** Sends a call with `signer` and waits for its receipt; reverts throw. */
+  private async send(
+    signer: Signer,
+    call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
+    before?: () => Promise<void>,
+  ): Promise<string> {
+    await before?.();
+    this.progress("wallet");
+    const tx = await signer.sendTransaction({
+      ...call,
+      value: call.value ?? 0n,
+    });
+    this.progress("confirming");
+    const receipt = await tx.wait();
+    if (!receipt || receipt.status !== 1)
+      throw new Error(`Transaction ${tx.hash} reverted`);
+    return receipt.hash;
+  }
+
+  /**
+   * Merges up to eight ordinary notes of one position into one (§6). Through a relayer, a
+   * transact first pays its fee note from one more note of the position (the smallest outside the
+   * merge, else the smallest of it), and both go in one submission. Both name one root: when any
+   * of their notes is newer than the newest committed root, the pool's current root, which the
+   * fee transact commits inline and the consolidation then finds committed.
+   */
+  private async consolidateNotes(
+    view: PoolView,
+    merged: HeldNote[],
+    signer?: Signer,
+    relay?: PositionActionRelay,
+  ): Promise<{ view: PoolView; step: ConsolidationResult }> {
+    for (let attempt = 0; ; attempt++) {
+      let notes = merged;
+      let payer: HeldNote | undefined;
+      let paying: { proof: TransactResult; memo: string } | undefined;
+      if (relay) {
+        if (!relay.fee)
+          throw new Error("A relayed consolidation pays a fee note");
+        // The fee note's payer, and a quote that prices the commit when their root is new.
+        for (;;) {
+          const fee = relay.fee!.shares;
+          const others = this.spendable(view, merged[0].position)
+            .filter(
+              (n) =>
+                !merged.some((m) => m.index === n.index) && n.shares >= fee,
+            )
+            .sort((a, b) =>
+              a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : 0,
+            );
+          payer = others[0];
+          notes = merged;
+          if (!payer) {
+            const inside = [...merged]
+              .filter((n) => n.shares >= fee)
+              .sort((a, b) =>
+                a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : 0,
+              );
+            payer = inside[0];
+            if (!payer || merged.length < 3)
+              throw new Error(
+                "No note of this position pays the relayer's consolidation fee",
+              );
+            notes = merged.filter((n) => n.index !== payer!.index);
+          }
+          const next = await this.relayFor(view, [...notes, payer], relay);
+          if (next === relay) break;
+          relay = next!;
+        }
+      }
+      if (notes.length < 2 || notes.length > MAX_CONSOLIDATE_INPUTS)
+        throw new Error("A consolidation merges two to eight notes");
+      const all = payer ? [...notes, payer] : notes;
+      const root = await this.rootNow(
+        view,
+        Math.max(...all.map((n) => n.index)),
+      );
+      if (root.fresh && relay && !relay.newRoot)
+        throw new Error(
+          "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+        );
+      if (relay && payer) {
+        const proved = await this.spend({
+          view,
+          inputs: [payer],
+          operation: "consolidate",
+          relay,
+          witness: { hintOp: "split" },
+          proveOnly: true,
+          root,
+        });
+        if (proved.result.method === "batch")
+          throw new Error("A consolidation's fee transact is never batched");
+        paying = { proof: proved.result, memo: proved.memo };
+      }
+      const memo = this.cover();
+      const reply = await this.proveConsolidate({
+        chainId: Number(this.chainId),
+        pool: this.poolAddress,
+        expiry: this.expiry(view, relay),
+        words: this.words,
+        in: notes.map((n) => n.file),
+        inIndex: notes.map((n) => n.index),
+        leaves: view.witnessLeaves(root.leaves),
+        memo,
+        ...(relay ? { relayer: getAddress(relay.executor) } : {}),
+      });
+      const result = reply.result;
+      if (lower(result.root) !== lower(root.root))
+        throw new Error("The pool's root does not match its logs: sync again");
+      let transactionHash: string | undefined;
+      try {
+        ({ transactionHash } = await this.dispatch({
+          operation: "consolidate",
+          nullifiers: result.nf,
+          commitments: [result.cm],
+          notes: [
+            ...notes.map((n) => n.cm),
+            ...(paying ? [paying.proof.nf[0]] : []),
+          ],
+          deadline: BigInt(result.expiry),
+          proof: result,
+          memo,
+          paying,
+          signer,
+          relay,
+          call: { to: this.poolAddress, data: result.calldata },
+        }));
+      } catch (error) {
+        if (!(await this.reprove(error, root, attempt, all))) throw error;
+        view = await this.sync();
+        continue;
+      }
+      return {
+        view: await this.view(),
+        step: {
+          transactionHash,
+          proof: result,
+          ms: reply.ms,
+          notes: notes.length,
+          shares: sumShares(notes),
+        },
+      };
+    }
+  }
+
+  /**
+   * One or two notes of `position` holding `amount(relay)` (the amount and, when the inputs pay it,
+   * the relayer's fee): consolidates the largest eight first while only more notes together hold
+   * it (seal-cli's `inputs_for`). Through a relayer each consolidation needs its own quote
+   * (`relay.next`). Returns the relay to prove with: `relay`, or its quote again with the inline
+   * commit priced in when the inputs name the pool's current root (`relayFor`).
+   */
+  private async inputsFor(
+    view: PoolView,
+    position: string,
+    amount: (relay: PositionActionRelay | undefined) => bigint,
+    signer: Signer | undefined,
+    relay: PositionActionRelay | undefined,
+    steps: ConsolidationResult[],
+    named?: readonly string[],
+  ): Promise<{
+    view: PoolView;
+    inputs: HeldNote[];
+    relay: PositionActionRelay | undefined;
+  }> {
+    for (;;) {
+      const shares = amount(relay);
+      let inputs: HeldNote[] | undefined;
+      if (named) {
+        inputs = namedNotes(this.spendable(view, position), named);
+        if (
+          inputs.length < 1 ||
+          inputs.length > 2 ||
+          sumShares(inputs) < shares
+        )
+          throw new Error(
+            "Name one or two spendable notes that hold the amount",
+          );
+      } else {
+        const notes = this.spendable(view, position);
+        inputs = this.pick(view, position, notes, shares);
+        if (!inputs) {
+          if (relay && !relay.next) throw new NeedsConsolidationError(position);
+          const eight = notes.slice(0, MAX_CONSOLIDATE_INPUTS);
+          const merged = await this.consolidateNotes(
+            view,
+            eight,
+            signer,
+            relay &&
+              (await relay.next!("consolidate", position, {
+                newRoot: !view.committedRoot(
+                  Math.max(...eight.map((n) => n.index)) + 1,
+                ),
+              })),
+          );
+          steps.push(merged.step);
+          view = merged.view;
+          continue;
+        }
+      }
+      const next = await this.relayFor(view, inputs, relay);
+      if (next === relay) return { view, inputs, relay };
+      // Quoted again with the commit: its fee is higher, so the inputs are picked again.
+      relay = next;
+    }
+  }
+
+  /** The secret of `kind` for the action whose first nullifier is `nf0`, and its precommitment. */
+  private creditPre(nf0: string) {
+    const { helpers } = this.options;
+    return helpers.precommitment(
+      this.pk,
+      helpers.noteSecret(
+        this.words,
+        this.chainId,
+        this.poolAddress,
+        "credit.rho",
+        nf0,
+        0,
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------- actions
+
+  /** Public commitment and recovery hint for a deposit funded by another signer or a relayer. */
+  prepareDepositNote() {
+    const note = this.options.helpers.depositNote(
+      this.words,
+      this.chainId,
+      this.poolAddress,
+    );
+    if (!note.pre) throw new Error("Could not prepare a deposit note");
+    return { precommitment: note.pre, hint: note.depositHint ?? ZeroHash };
+  }
+
+  /**
+   * Deposits `assets` of the position's token into a note of the account, with the deposit hint
+   * that lets the words find it (§4.13). ETH is sent as value; an ERC-20 is approved first.
+   */
+  async deposit(
+    signer: Signer,
+    position: string,
+    assets: bigint,
+    minimumShares: bigint,
+  ) {
+    return this.exclusive(async () => {
+      if (assets <= 0n) throw new Error("Deposit a positive amount");
+      const { token, mode } = positionOf(position);
+      this.position(position);
+      const modeId = mode === "aave" ? 1 : 0;
+      const note = this.prepareDepositNote();
+      if (token !== ZeroAddress) {
+        const owner = await signer.getAddress();
+        const erc20 = new Contract(token, ERC20, this.options.rpc);
+        const allowance: bigint = await erc20.allowance(
+          owner,
+          this.poolAddress,
+        );
+        if (allowance < assets) {
+          this.progress("approve");
+          if (allowance !== 0n)
+            await this.send(signer, {
+              to: token,
+              data: ERC20.encodeFunctionData("approve", [this.poolAddress, 0n]),
+            });
+          await this.send(signer, {
+            to: token,
+            data: ERC20.encodeFunctionData("approve", [
+              this.poolAddress,
+              assets,
+            ]),
+          });
+        }
+      }
+      const quote: bigint = await this.pool.previewDeposit(
+        token,
+        modeId,
+        assets,
+      );
+      if (quote < minimumShares)
+        throw new Error(
+          `The deposit now gets ${quote} shares, fewer than the minimum ${minimumShares}`,
+        );
+      const deposit = {
+        to: this.poolAddress,
+        data: SEAL_POOL.encodeFunctionData("deposit", [
+          token,
+          assets,
+          note.precommitment,
+          modeId,
+          note.hint,
+        ]),
+        value: token === ZeroAddress ? assets : 0n,
+      };
+      // An intervening append can change the tree writes needed by the deposit.
+      const estimatedGas = await signer.estimateGas(deposit);
+      const hash = await this.send(signer, {
+        ...deposit,
+        gasLimit: (estimatedGas * 125n + 99n) / 100n,
+      });
+      const receipt = await this.options.rpc.getTransactionReceipt(hash);
+      const event = receipt?.logs
+        .filter((l) => lower(l.address) === this.poolAddress)
+        .map((l) => SEAL_POOL.parseLog(l))
+        .find((l) => l?.name === "Deposit");
+      if (!event) throw new Error("The deposit's log is missing");
+      this.progress("syncing");
+      await this.sync();
+      return {
+        transactionHash: hash,
+        commitment: lower(event.args.commitment),
+        index: Number(event.args.index),
+        shares: BigInt(event.args.shares),
+        hint: note.hint,
+      };
+    });
+  }
+
+  /**
+   * Withdraws `shares` of `position` to `recipient`. A relayed withdrawal pays the relayer's public
+   * fee out of the shares. `minAssets` bounds the payout (Aave positions convert at payout).
+   * `notes` names its one or two inputs by commitment (`partitionInputs`), else they are picked.
+   */
+  async withdraw(
+    signer: Signer | undefined,
+    position: string,
+    shares: bigint,
+    recipient: string,
+    minAssets: bigint,
+    relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
+  ): Promise<SpendResult> {
+    return this.exclusive(async () => {
+      if (shares <= 0n) throw new Error("Withdraw a positive number of shares");
+      const steps: ConsolidationResult[] = [];
+      const start = await this.sync();
+      const found = await this.inputsFor(
+        start,
+        position,
+        () => shares,
+        signer,
+        relay,
+        steps,
+        notes,
+      );
+      const { view, inputs } = found;
+      relay = found.relay;
+      const quote: bigint = await this.pool.previewRedeem(
+        BigInt(position),
+        shares,
+      );
+      if (quote < minAssets)
+        throw new Error(
+          `The withdrawal now pays ${quote}, less than the minimum ${minAssets}`,
+        );
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "withdraw",
+        signer,
+        relay,
+        witness: {
+          publicOut: shares.toString(),
+          recipient: getAddress(recipient),
+          ...(relay?.publicFee ? { fee: relay.publicFee.toString() } : {}),
+          hintOp: "withdraw",
+        },
+      });
+      return { ...out, proof: out.result, consolidations: steps };
+    });
+  }
+
+  /**
+   * Pays `shares` of `position` as a pending note (§1.7): to a SEAL address's key, which the
+   * receiver claims and the sender may reclaim after seven days, or to a payment link (`"link"`),
+   * a one-time key whose file the holder imports and claims. Returns the payment file. `notes`
+   * names its one or two inputs by commitment (`partitionInputs`), else they are picked.
+   */
+  async transfer(
+    signer: Signer | undefined,
+    position: string,
+    shares: bigint,
+    to: PositionTransferRecipient,
+    relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
+  ) {
+    return this.exclusive(async () => {
+      if (shares <= 0n) throw new Error("Pay a positive number of shares");
+      const steps: ConsolidationResult[] = [];
+      const start = await this.sync();
+      const found = await this.inputsFor(
+        start,
+        position,
+        (r) => shares + (r?.fee?.shares ?? 0n),
+        signer,
+        relay,
+        steps,
+        notes,
+      );
+      const { view, inputs } = found;
+      relay = found.relay;
+      const id = positionHex(position);
+      const { helpers } = this.options;
+      let memo: string | undefined;
+      let witness: Partial<TransactWitness>;
+      if (to === "link")
+        witness = { toLink: true, toShares: shares.toString() };
+      else {
+        const receiver = recipientAddress(to);
+        const rho = helpers.noteSecret(
+          this.words,
+          this.chainId,
+          this.poolAddress,
+          "payment.rho",
+          inputs[0].nf,
+          0,
+        );
+        const pre = helpers.pendPre(receiver.pk, this.pk, rho);
+        // The memo carries the note's refund key and rho, so the receiver claims it with its own
+        // key and no payment file (role 5, SPEC §4.13).
+        memo = sealNoteMemo(
+          receiver.viewingKey,
+          this.chainId,
+          this.poolAddress,
+          {
+            position: id,
+            shares,
+            precommitment: pre,
+            pending: { refundPk: this.pk, rho },
+          },
+        );
+        witness = { toPendingPk: receiver.pk, toShares: shares.toString() };
+      }
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "transfer",
+        signer,
+        relay,
+        witness,
+        memo,
+      });
+      const note = to === "link" ? out.result.linkNote : out.result.paymentNote;
+      if (!note?.recipientPk || !note.refundPk || !note.rho)
+        throw new Error("The prover returned no payment note");
+      const record: SentPayment = {
+        kind: to === "link" ? "link" : "pending",
+        position: id,
+        shares: shares.toString(),
+        cm: lower(out.result.cm[0]),
+        pending: {
+          recipientPk: note.recipientPk,
+          refundPk: note.refundPk,
+          rho: note.rho,
+        },
+        ...(to === "link" ? { linkSk: note.sk } : {}),
+        ...(memo ? { memo } : {}),
+        tx: out.transactionHash,
+      };
+      this.state.sent.push(record);
+      await this.save();
+      return {
+        ...out,
+        proof: out.result,
+        consolidations: steps,
+        commitment: record.cm,
+        file: this.paymentFile(record),
+      };
+    });
+  }
+
+  /**
+   * A final payment: an ordinary note to `out(TAG_PRE ‖ pk ‖ blind)` with the SEAL address's `pk` and
+   * a blind drawn for this payment (§1.4), so equal payments to one address get unrelated
+   * commitments. Its memo (role 6), sealed to the address's viewing key, carries the note and the
+   * blind, so the receiver finds it in the memo store and spends it with no claim; the file carries
+   * the same for delivery by hand. It cannot be reclaimed. The sender knows the note's opening but
+   * not its nullifier, which needs the receiver's `sk`. `notes` names its one or two inputs by
+   * commitment (`partitionInputs`), else they are picked.
+   */
+  async directSend(
+    signer: Signer | undefined,
+    position: string,
+    shares: bigint,
+    to: PositionPaymentRecipient,
+    relay?: PositionActionRelay,
+    { notes }: { notes?: readonly string[] } = {},
+  ) {
+    return this.exclusive(async () => {
+      if (shares <= 0n) throw new Error("Pay a positive number of shares");
+      const recipient = recipientAddress(to);
+      const steps: ConsolidationResult[] = [];
+      const start = await this.sync();
+      const found = await this.inputsFor(
+        start,
+        position,
+        (r) => shares + (r?.fee?.shares ?? 0n),
+        signer,
+        relay,
+        steps,
+        notes,
+      );
+      const { view, inputs } = found;
+      relay = found.relay;
+      const id = positionHex(position);
+      const blind = randomBlind();
+      const pre = lower(
+        this.options.helpers.precommitment(recipient.pk, blind),
+      );
+      const memo = sealNoteMemo(
+        recipient.viewingKey,
+        this.chainId,
+        this.poolAddress,
+        { position: id, shares, precommitment: pre, blind },
+      );
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "direct",
+        signer,
+        relay,
+        witness: {
+          toPre: pre,
+          toShares: shares.toString(),
+          hintOp: "direct",
+        },
+        memo,
+      });
+      const record: SentPayment = {
+        kind: "direct",
+        position: id,
+        shares: shares.toString(),
+        cm: lower(out.result.cm[0]),
+        precommitment: pre,
+        recipientPk: lower(recipient.pk),
+        blind,
+        memo,
+        tx: out.transactionHash,
+      };
+      this.state.sent.push(record);
+      await this.save();
+      return {
+        ...out,
+        proof: out.result,
+        consolidations: steps,
+        commitment: record.cm,
+        file: this.paymentFile(record) as PositionDirectFile,
+      };
+    });
+  }
+
+  /**
+   * Pays `shares` of `position` to the account itself, as one exact note (output 0), and returns
+   * its commitment: for example to make an order-sized note. `notes` names the inputs.
+   */
+  async split(
+    signer: Signer | undefined,
+    position: string,
+    shares: bigint,
+    relay?: PositionActionRelay,
+    options: { notes?: readonly string[] } = {},
+  ) {
+    return this.exclusive(async () => {
+      const steps: ConsolidationResult[] = [];
+      const start = await this.sync();
+      // A relayed split pays its fee from the inputs too.
+      const found = await this.inputsFor(
+        start,
+        position,
+        (r) => shares + (r?.fee?.shares ?? 0n),
+        signer,
+        relay,
+        steps,
+        options.notes,
+      );
+      const { view, inputs } = found;
+      relay = found.relay;
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "split",
+        signer,
+        relay,
+        witness: { toSelf: true, toShares: shares.toString(), hintOp: "split" },
+      });
+      return {
+        ...out,
+        proof: out.result,
+        consolidations: steps,
+        commitment: lower(out.result.cm[0]),
+      };
+    });
+  }
+
+  /** Claims a received pending payment (or a payment link) into an ordinary note of the account. */
+  async claim(
+    signer: Signer | undefined,
+    commitment: string,
+    relay?: PositionActionRelay,
+  ) {
+    return this.settlePending(signer, commitment, false, relay);
+  }
+
+  /**
+   * Takes back a pending payment the account sent, once a root holding it is seven days old
+   * (§1.7). Before then it throws `RefundNotReadyError` with the time it opens, and commits a root
+   * over the payment if none holds it yet.
+   */
+  async reclaim(
+    signer: Signer | undefined,
+    commitment: string,
+    relay?: PositionActionRelay,
+  ) {
+    return this.settlePending(signer, commitment, true, relay);
+  }
+
+  private async settlePending(
+    signer: Signer | undefined,
+    commitment: string,
+    refund: boolean,
+    relay?: PositionActionRelay,
+  ): Promise<SpendResult & { commitment: string }> {
+    return this.exclusive(async () => {
+      const view = await this.sync();
+      const cm = lower(commitment);
+      const note = this.notes(view).find((n) => n.cm === cm);
+      if (!note) throw new Error("This account holds no such payment");
+      if (note.spent)
+        throw new Error("This payment is already claimed or reclaimed");
+      if (note.kind !== (refund ? "refundable" : "claimable"))
+        throw new Error(
+          `This account may not ${refund ? "reclaim" : "claim"} this payment`,
+        );
+      // A refund's root is seven days old, so only a claim can need the commit priced in.
+      if (!refund) relay = await this.relayFor(view, [note], relay);
+      const out = await this.spend({
+        view,
+        inputs: [note],
+        operation: refund ? "reclaim" : "claim",
+        signer,
+        relay,
+        refund,
+        witness: refund ? { hintOp: "refund" } : { hintOp: "split" },
+      });
+      return {
+        ...out,
+        proof: out.result,
+        consolidations: [],
+        commitment: lower(out.result.cm[1]),
+      };
+    });
+  }
+
+  /** Merges up to eight notes of `position` (the largest) into one, by one consolidation proof. */
+  async consolidate(
+    signer: Signer | undefined,
+    position: string,
+    relay?: PositionActionRelay,
+  ) {
+    return this.exclusive(async () => {
+      const view = await this.sync();
+      const notes = this.spendable(view, position).slice(
+        0,
+        MAX_CONSOLIDATE_INPUTS,
+      );
+      if (notes.length < 2)
+        throw new Error("This position holds fewer than two notes");
+      return (await this.consolidateNotes(view, notes, signer, relay)).step;
+    });
+  }
+
+  /**
+   * Converts `shares` of `source` into the same token's other position through `ConvertAdapter`
+   * (§4.11). The converted note's precommitment derives from the proof's first nullifier.
+   * When relayed, the adapter receives the redeemed assets after the proof-bound fee.
+   */
+  async convert(
+    signer: Signer | undefined,
+    source: string,
+    destination: string,
+    shares: bigint,
+    minShares: bigint,
+    relay?: PositionActionRelay,
+  ) {
+    return this.exclusive(async () => {
+      const adapter = this.options.adapters?.convert;
+      if (!adapter)
+        throw new Error("This deployment has no conversion adapter");
+      if (BigInt(destination) !== BigInt(otherMode(source)))
+        throw new Error("A conversion goes to the same token's other position");
+      if (
+        relay &&
+        (relay.publicFee === undefined || relay.publicFee < 0n || relay.fee)
+      )
+        throw new Error(
+          "A sponsored conversion pays its fee from the converted asset",
+        );
+      const steps: ConsolidationResult[] = [];
+      const start = await this.sync();
+      const found = await this.inputsFor(
+        start,
+        source,
+        () => shares,
+        signer,
+        relay,
+        steps,
+      );
+      const { view, inputs } = found;
+      relay = found.relay;
+      const owner = this.creditPre(inputs[0].nf);
+      const action = convertHash(this.chainId, adapter, destination, owner);
+      const { token, mode } = positionOf(destination);
+      const assets: bigint = await this.pool.previewRedeem(
+        BigInt(source),
+        shares,
+      );
+      const fee = relay?.publicFee ?? 0n;
+      if (relay && assets <= fee)
+        throw new Error("The conversion does not cover the relay fee");
+      const quote: bigint = await this.pool.previewDeposit(
+        token,
+        mode === "aave" ? 1 : 0,
+        assets - fee,
+      );
+      if (quote < minShares)
+        throw new Error(
+          `The conversion now gets ${quote} shares, fewer than the minimum ${minShares}`,
+        );
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "convert",
+        signer,
+        relay,
+        conversionPrecommitment: relay && owner,
+        witness: {
+          publicOut: shares.toString(),
+          recipient: getAddress(adapter),
+          fee: fee.toString(),
+          actionHash: action,
+          hintOp: "conversion",
+        },
+        call: (r) => ({
+          to: adapter,
+          data: CONVERT_ADAPTER.encodeFunctionData("convert", [
+            r.proof,
+            r.publicValues,
+            r.relayer,
+            BigInt(r.fee),
+            BigInt(destination),
+            owner,
+            r.memoHash,
+            r.hint,
+            r.expiry,
+          ]),
+        }),
+      });
+      return {
+        ...out,
+        proof: out.result,
+        consolidations: steps,
+        ownerPrecommitment: owner,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------- intents
+
+  /**
+   * Proves an intent (§4.3) without saving or sending anything: the sale of `sellShares` of
+   * `sellPosition` for at least `endAmount` of `buyPosition`, credited to a precommitment derived
+   * from the proof's first nullifier. Needs one or two notes that hold the amount
+   * (`NeedsConsolidationError` otherwise): `split` an exact note first to sell only it.
+   */
+  async prepareIntent(request: IntentRequest): Promise<PreparedIntent> {
+    return this.exclusive(() => this.proveIntent(request));
+  }
+
+  private async proveIntent(request: IntentRequest): Promise<PreparedIntent> {
+    const adapter = this.options.adapters?.intent;
+    if (!adapter) throw new Error("This deployment has no intent adapter");
+    const view = await this.sync();
+    this.position(request.buyPosition);
+    const notes = this.spendable(view, request.sellPosition);
+    const choose = (extra: bigint) => {
+      if (!request.notes)
+        return this.pick(
+          view,
+          request.sellPosition,
+          notes,
+          request.sellShares + extra,
+        );
+      const named = namedNotes(notes, request.notes);
+      if (sumShares(named) < request.sellShares + extra)
+        throw new Error("The named notes don't hold the order and its fee");
+      return named;
+    };
+    let inputs = choose(0n);
+    if (!inputs) throw new NeedsConsolidationError(request.sellPosition);
+    // A limit order whose notes no committed root holds commits one first; the relayer's commit
+    // is paid by the order's own fee note (output 2), so its notes hold that too.
+    const under = (picked: HeldNote[]) =>
+      !!view.committedRoot(Math.max(...picked.map((n) => n.index)) + 1);
+    let paying: { precommitment: string; shares: bigint } | undefined;
+    if (!request.market && !under(inputs) && request.rootCommit?.fee) {
+      paying = request.rootCommit.fee;
+      inputs = choose(paying.shares);
+      if (!inputs) throw new NeedsConsolidationError(request.sellPosition);
+      // Notes a committed root holds after all: no commit, and no fee.
+      if (under(inputs)) {
+        paying = undefined;
+        inputs = choose(0n)!;
+      }
+    }
+    const terms: IntentTerms = {
+      sellPosition: positionHex(request.sellPosition),
+      sellShares: request.sellShares,
+      buyPosition: positionHex(request.buyPosition),
+      startAmount: request.startAmount,
+      endAmount: request.endAmount,
+      auctionStart: request.auctionStart,
+      auctionEnd: request.auctionEnd,
+      expiresAt: request.expiresAt,
+      receivePrecommitment: this.creditPre(inputs[0].nf),
+      nonce: hexlify(randomBytes(32)),
+    };
+    validateIntentTerms(terms, this.chainTime);
+    const id = intentHash(this.chainId, adapter, terms);
+    const out = await this.spend({
+      view,
+      inputs,
+      operation: "intent",
+      witness: {
+        publicOut: request.sellShares.toString(),
+        recipient: getAddress(adapter),
+        actionHash: id,
+        expiry: Number(request.expiresAt),
+        hintOp: "intent",
+        ...(paying
+          ? {
+              feePre: paying.precommitment,
+              feeShares: paying.shares.toString(),
+            }
+          : {}),
+      },
+      proveOnly: true,
+      later: !request.market,
+      commit: request.rootCommit?.commit,
+    });
+    const r = out.result;
+    return {
+      request,
+      id,
+      adapter,
+      terms,
+      intent: {
+        terms,
+        proof: r.proof,
+        pv: r.publicValues.map(BigInt),
+        memoHash: r.memoHash,
+        hint: r.hint,
+      },
+      nullifiers: r.nf.map(lower),
+      notes: inputs.map((n) => n.cm),
+      ms: out.ms,
+    };
+  }
+
+  /**
+   * Saves an intent so its notes stay reserved until it fills, is cancelled or expires, and
+   * returns it for an order hub or solver (`IntentAdapter.fill`). Proves it unless `prepared` is
+   * given.
+   */
+  async placeIntent(
+    request: IntentRequest,
+    { prepared }: { prepared?: PreparedIntent } = {},
+  ): Promise<PreparedIntent> {
+    return this.exclusive(async () => {
+      const placed =
+        prepared && prepared.request === request
+          ? prepared
+          : await this.proveIntent(request);
+      this.state.intents.push({
+        id: placed.id,
+        adapter: placed.adapter,
+        intent: placed.intent,
+        nullifiers: placed.nullifiers,
+        receivePre: placed.terms.receivePrecommitment,
+        expiresAt: Number(placed.terms.expiresAt),
+      });
+      await this.save();
+      return placed;
+    });
+  }
+
+  /** The account's intents and their status, from the chain. */
+  async intents() {
+    const view = await this.sync();
+    return this.state.intents.map((i) => {
+      const filled = i.nullifiers.some((n) => view.isSpent(n)) && !i.cancelled;
+      const status: "open" | "cancelled" | "filled" | "expired" = i.cancelled
+        ? "cancelled"
+        : filled
+          ? "filled"
+          : i.expiresAt < view.time
+            ? "expired"
+            : "open";
+      return { ...i, status };
+    });
+  }
+
+  /** Cancels an intent by spending one of its notes in a payment to the account itself. */
+  async cancelIntent(
+    signer: Signer | undefined,
+    id: string,
+    relay?: PositionActionRelay,
+  ) {
+    return this.exclusive(async () => {
+      const record = this.state.intents.find((i) => i.id === id);
+      if (!record) throw new Error("No such intent");
+      const view = await this.sync();
+      const note = this.notes(view).find(
+        (n) => record.nullifiers.includes(n.nf) && !n.spent,
+      );
+      if (!note)
+        throw new Error(
+          "The intent's notes are spent: it was filled or cancelled",
+        );
+      record.cancelled = "pending";
+      try {
+        relay = await this.relayFor(view, [note], relay);
+        const out = await this.spend({
+          view,
+          inputs: [note],
+          operation: "split",
+          signer,
+          relay,
+          witness: { hintOp: "split" },
+        });
+        record.cancelled = out.transactionHash ?? "relayed";
+        await this.save();
+        return out;
+      } catch (error) {
+        record.cancelled = undefined;
+        await this.save();
+        throw error;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------- direct and RFQ
+
+  /** A precommitment for a payer: `request.rho` of a fresh 16-byte nonce, kept in the state. */
+  private async request(purpose: PaymentRequest["purpose"], until?: number) {
+    const nonce = hexlify(randomBytes(16));
+    const pre = lower(
+      this.options.helpers.requestPre(
+        this.words,
+        this.chainId,
+        this.poolAddress,
+        nonce,
+      ),
+    );
+    this.state.requests.push({
+      nonce,
+      pre,
+      purpose,
+      ...(until ? { until } : {}),
+    });
+    await this.save();
+    return {
+      precommitment: pre,
+      viewingPublicKey: this.keys.viewing.publicKey,
+    };
+  }
+
+  /** A precommitment the RFQ counterparty pays, held for `holdSeconds` of chain time. */
+  async rfqReceive(holdSeconds = 3600n) {
+    const view = await this.view();
+    return this.request("rfq", view.time + Number(holdSeconds));
+  }
+
+  /**
+   * The ordinary note of a direct payment to `precommitment`: one to this account's key with the
+   * `blind` its sender drew (role 6), or to a precommitment the account handed out. Undefined
+   * otherwise.
+   */
+  private directNote(
+    precommitment: string,
+    position: string,
+    shares: bigint,
+    blind?: number[],
+  ): StoredNote | undefined {
+    const { helpers } = this.options;
+    if (blind)
+      return lower(helpers.precommitment(this.pk, blind)) ===
+        lower(precommitment)
+        ? {
+            position: positionHex(position),
+            shares: shares.toString(),
+            cm: lower(
+              helpers.noteCommitment(
+                positionHex(position),
+                shares.toString(),
+                precommitment,
+              ),
+            ),
+            blind,
+            source: "direct",
+          }
+        : undefined;
+    const request = this.state.requests.find(
+      (r) => lower(r.pre) === lower(precommitment),
+    );
+    return request && this.requestNote(request, position, shares, "direct");
+  }
+
+  private requestNote(
+    request: PaymentRequest,
+    position: string,
+    shares: bigint,
+    source: StoredNote["source"],
+  ): StoredNote {
+    const { helpers } = this.options;
+    const blind = helpers.noteSecret(
+      this.words,
+      this.chainId,
+      this.poolAddress,
+      "request.rho",
+      request.nonce,
+      0,
+    );
+    if (lower(helpers.precommitment(this.pk, blind)) !== lower(request.pre))
+      throw new Error("The precommitment is not this account's");
+    return {
+      position: positionHex(position),
+      shares: shares.toString(),
+      cm: lower(
+        helpers.noteCommitment(
+          positionHex(position),
+          shares.toString(),
+          request.pre,
+        ),
+      ),
+      blind,
+      source,
+    };
+  }
+
+  private addNote(note: StoredNote) {
+    if (this.state.notes.some((n) => n.cm === note.cm)) return false;
+    this.state.notes.push(note);
+    return true;
+  }
+
+  /**
+   * Proves one leg of an RFQ trade (§4.4): output 0 pays the counterparty `pay.shares` of the
+   * spent position to its precommitment, and the counterparty's leg pays this account
+   * `receive.shares` to the precommitment `rfqReceive` handed out. Both legs bind the trade hash;
+   * the leg's notes stay reserved until the deadline.
+   */
+  async proveRfqLeg(request: PositionRfqLegRequest) {
+    return this.exclusive(async () => {
+      const adapter = this.options.adapters?.rfq;
+      if (!adapter) throw new Error("This deployment has no RFQ adapter");
+      const view = await this.sync();
+      if (request.deadline <= view.time)
+        throw new Error("The deadline has passed");
+      const { helpers } = this.options;
+      const ask = this.state.requests.find(
+        (r) =>
+          r.purpose === "rfq" &&
+          lower(r.pre) === lower(request.receive.precommitment),
+      );
+      if (!ask)
+        throw new Error("This account did not hand out that precommitment");
+      const payNote = lower(
+        helpers.noteCommitment(
+          positionHex(request.pay.position),
+          request.pay.shares.toString(),
+          request.pay.precommitment,
+        ),
+      );
+      const received = this.requestNote(
+        ask,
+        request.receive.position,
+        request.receive.shares,
+        "rfq",
+      );
+      const terms: RfqTerms = {
+        makerNote: request.role === "maker" ? received.cm : payNote,
+        takerNote: request.role === "maker" ? payNote : received.cm,
+        deadline: BigInt(request.deadline),
+        nonce: request.nonce,
+      };
+      const tradeHash = rfqTradeHash(this.chainId, adapter, terms);
+      const notes = this.spendable(view, request.pay.position);
+      const inputs = request.notes
+        ? namedNotes(notes, request.notes)
+        : this.pick(view, request.pay.position, notes, request.pay.shares);
+      if (!inputs) throw new NeedsConsolidationError(request.pay.position);
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: "rfq",
+        witness: {
+          toPre: request.pay.precommitment,
+          toShares: request.pay.shares.toString(),
+          recipient: getAddress(adapter),
+          actionHash: tradeHash,
+          expiry: request.deadline,
+          hintOp: "rfq",
+          received: request.receive.shares.toString(),
+        },
+        proveOnly: true,
+      });
+      const r = out.result;
+      if (lower(r.cm[0]) !== payNote)
+        throw new Error("The leg pays another note");
+      const leg: RfqLeg = {
+        proof: r.proof,
+        pv: r.publicValues.map(BigInt),
+        relayer: ZeroAddress,
+        fee: 0n,
+        memoHash: r.memoHash,
+        hint: r.hint,
+      };
+      this.addNote(received);
+      this.state.legs.push({
+        tradeHash,
+        deadline: request.deadline,
+        nullifiers: inputs.map((n) => n.nf),
+        receives: received.cm,
+      });
+      await this.save();
+      return {
+        leg,
+        data: rfqLegData(leg),
+        terms,
+        tradeHash,
+        pays: payNote,
+        receives: received.cm,
+        ms: out.ms,
+      };
+    });
+  }
+
+  /** Settles a pair of legs through the adapter: either party, or anyone, may send it. */
+  async settleRfq(
+    signer: Signer,
+    maker: RfqLeg,
+    taker: RfqLeg,
+    terms: RfqTerms,
+  ) {
+    const adapter = this.options.adapters?.rfq;
+    if (!adapter) throw new Error("This deployment has no RFQ adapter");
+    const tuple = (l: RfqLeg) => [
+      l.proof,
+      l.pv,
+      l.relayer,
+      l.fee,
+      l.memoHash,
+      l.hint,
+    ];
+    const hash = await this.send(signer, {
+      to: adapter,
+      data: RFQ_ADAPTER.encodeFunctionData("settle", [
+        tuple(maker),
+        tuple(taker),
+        [terms.makerNote, terms.takerNote, terms.deadline, terms.nonce],
+      ]),
+    });
+    await this.sync();
+    return hash;
+  }
+
+  // -------------------------------------------------------------- payment files
+
+  private paymentFile(r: SentPayment): PositionPaymentFile {
+    return {
+      format: PAYMENT_FORMAT,
+      stack: STACK,
+      chainId: Number(this.chainId),
+      pool: getAddress(this.poolAddress),
+      kind: r.kind,
+      position: r.position,
+      shares: r.shares,
+      commitment: r.cm,
+      ...(r.pending ? { pending: r.pending } : {}),
+      ...(r.linkSk ? { linkSk: r.linkSk } : {}),
+      ...(r.precommitment ? { precommitment: r.precommitment } : {}),
+      ...(r.blind ? { blind: r.blind } : {}),
+      ...(r.memo ? { memo: r.memo } : {}),
+    };
+  }
+
+  /** The file of a payment the account sent, once it is on chain. */
+  async exportPayment(commitment: string): Promise<PositionPaymentFile> {
+    const record = this.state.sent.find((s) => s.cm === lower(commitment));
+    if (!record) throw new Error("This account sent no such payment");
+    const view = await this.sync();
+    if (view.indexOf(record.cm) === undefined)
+      throw new Error("This payment has not been confirmed onchain");
+    return this.paymentFile(record);
+  }
+  async exportDirect(commitment: string): Promise<PositionDirectFile> {
+    const file = await this.exportPayment(commitment);
+    if (file.kind !== "direct") throw new Error("Not a direct payment");
+    return file as PositionDirectFile;
+  }
+
+  /**
+   * Records a payment to this account from its file: a pending payment or link to claim, or a
+   * direct payment to a precommitment it handed out. Returns whether its note is on chain yet.
+   */
+  async importPayment(file: PositionPaymentFile) {
+    if (
+      file.format !== PAYMENT_FORMAT ||
+      file.stack !== STACK ||
+      BigInt(file.chainId) !== this.chainId ||
+      lower(file.pool) !== this.poolAddress
+    )
+      throw new Error(
+        "This payment belongs to another pool, or is not a payment file",
+      );
+    const { helpers } = this.options;
+    const position = positionHex(file.position);
+    const shares = BigInt(file.shares);
+    const cm = lower(file.commitment);
+    let note: StoredNote;
+    if (file.kind === "direct") {
+      const direct = this.directNote(
+        file.precommitment ?? "",
+        position,
+        shares,
+        file.blind,
+      );
+      if (!direct) throw new Error("This direct payment is to another account");
+      note = direct;
+    } else if (file.kind === "pending" || file.kind === "link") {
+      const p = file.pending;
+      if (!p) throw new Error("The payment's opening is missing");
+      if (file.kind === "pending" && lower(p.recipientPk) !== lower(this.pk))
+        throw new Error("The payment is addressed to another account");
+      if (file.kind === "link" && !file.linkSk)
+        throw new Error("The link's key is missing");
+      const pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
+      if (file.memo) {
+        const opened = openNoteMemo(
+          this.keys.viewing,
+          this.chainId,
+          this.poolAddress,
+          file.memo,
+        );
+        if (
+          !opened ||
+          lower(opened.precommitment) !== lower(pre) ||
+          opened.shares !== shares
+        )
+          throw new Error("The payment's memo does not open to this note");
+      }
+      note = {
+        position,
+        shares: shares.toString(),
+        cm: lower(helpers.noteCommitment(position, shares.toString(), pre)),
+        pending: p,
+        ...(file.kind === "link" ? { sk: file.linkSk } : {}),
+        source: file.kind === "link" ? "link" : "received",
+      };
+    } else throw new Error("Unknown payment kind");
+    if (note.cm !== cm)
+      throw new Error("The payment's commitment does not match");
+    this.addNote(note);
+    this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
+    await this.save();
+    const view = await this.sync();
+    return {
+      commitment: cm,
+      position,
+      shares,
+      onChain: view.indexOf(cm) !== undefined,
+    };
+  }
+  async importDirect(file: PositionDirectFile) {
+    if (file.kind !== "direct") throw new Error("Not a direct payment");
+    return this.importPayment(file);
+  }
+
+  // ---------------------------------------------------------------- in flight
+
+  inFlight() {
+    return [...this.state.inFlight]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((record) => ({
+        ...record,
+        view: inFlightView(record, this.chainTime),
+      }));
+  }
+
+  async markInFlight(
+    id: string,
+    state: Exclude<InFlightState, "proved">,
+    patch: { transactionHash?: string; quoteId?: string } = {},
+  ) {
+    const record = this.state.inFlight.find((r) => r.id === id);
+    if (!record || isFinalInFlight(record.state)) return;
+    record.state = state;
+    if (patch.transactionHash) record.transactionHash = patch.transactionHash;
+    if (patch.quoteId) record.quoteId = patch.quoteId;
+    record.updatedAt = Date.now();
+    await this.save();
+  }
+
+  /** Sends a recorded action again, the same proof and memo, through `relay`. */
+  async retryInFlight(id: string, relay: Pick<PositionActionRelay, "submit">) {
+    const record = this.state.inFlight.find((r) => r.id === id);
+    if (!record?.request || isFinalInFlight(record.state))
+      throw new Error("This action has nothing left to send");
+    if (this.chainTime > record.deadline)
+      throw new Error("This action expired. Nothing moved; start it again.");
+    await this.markInFlight(id, "submitted");
+    const sent = await relay.submit(
+      relayOperation(record.request.operation),
+      record.request.proof,
+      record.request.memo,
+      record.request.paying,
+      record.request.conversionPrecommitment,
+    );
+    if (sent?.transactionHash)
+      await this.markInFlight(id, "broadcast", {
+        transactionHash: sent.transactionHash,
+      });
+  }
+
+  /**
+   * Follows a batch slot in flight (`SpendResult.batch.inFlightId`) until the relayer says it is
+   * final, through `relay.followBatch` (`relayClient()`), reporting each state to `onStatus`.
+   * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
+   * will not settle, so its notes are free again (the record still follows the chain, so a slot
+   * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
+   * skipped and never charged. `signal` stops the wait with its reason and changes nothing.
+   * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
+   * (`sendNow` included) while it does.
+   */
+  async followBatch(
+    id: string,
+    relay: {
+      followBatch(
+        quoteId: string,
+        options?: {
+          pollMilliseconds?: number;
+          signal?: AbortSignal;
+          onStatus?: (status: RelayStatus) => void;
+        },
+      ): Promise<RelayStatus>;
+    },
+    options: {
+      signal?: AbortSignal;
+      onStatus?: (status: RelayStatus) => void;
+      pollMilliseconds?: number;
+    } = {},
+  ): Promise<RelayStatus> {
+    const record = this.state.inFlight.find((r) => r.id === id);
+    if (!record || record.route !== "batch" || !record.quoteId)
+      throw new Error("This action is not waiting in a batch");
+    const status = await relay.followBatch(record.quoteId, options);
+    if (!isFinalBatchSlot(status.state))
+      throw new Error(`The relayer reports ${status.state} as final`);
+    // No position-operation lock: following picks no notes and sends nothing, so several slots
+    // are followed at once, beside an action (a `sendNow`). It syncs and updates only its own
+    // record, as `balances()` syncs; releasing a slot's notes early is safe, since any action
+    // over them spends the same nullifiers. It reports no progress: it runs in the background.
+    if (status.state === "settled") {
+      if (status.transactionHash)
+        await this.markInFlight(id, "broadcast", {
+          transactionHash: status.transactionHash,
+        });
+      await this.landed(id, record.commitments, record.deadline);
+      return status;
+    }
+    await this.sync();
+    // The state may have been read again meanwhile: release the record it holds now.
+    const open = this.state.inFlight.find((r) => r.id === id);
+    if (open && !isFinalInFlight(open.state) && !open.released) {
+      open.released = true;
+      open.updatedAt = Date.now();
+      await this.save();
+    }
+    return status;
+  }
+
+  /**
+   * Proves a batch slot in flight again on the direct route (`relay`, a direct quote for the same
+   * operation and position) over the same notes, and sends it: the same action, settled now. Both
+   * spend the same nullifiers, so the pool runs only one of them; the queued slot is then skipped
+   * by the relayer and never charged. Its fee is the direct quote's, paid from the same notes:
+   * a payment whose notes don't also hold the larger fee is refused here, and nothing moves.
+   */
+  async sendNow(id: string, relay: PositionActionRelay): Promise<SpendResult> {
+    return this.exclusive(async () => {
+      if (relay.route === "batch")
+        throw new Error("Send now goes on the direct route");
+      let view = await this.sync();
+      const record = this.state.inFlight.find((r) => r.id === id);
+      if (
+        !record ||
+        record.route !== "batch" ||
+        !record.resend ||
+        !record.request
+      )
+        throw new Error("This action is not waiting in a batch");
+      if (isFinalInFlight(record.state))
+        throw new Error("This action has already ended");
+      const held = this.notes(view);
+      // The record's nullifiers in order: input 0 first, as its outputs derive from it.
+      const inputs = record.nullifiers
+        .map((nf) => held.find((n) => n.nf === lower(nf)))
+        .filter((n): n is HeldNote => n !== undefined);
+      if (!inputs.length || inputs.some((n) => n.spent))
+        throw new Error("This action's notes are already spent");
+      const refund = record.resend.refund === true;
+      if (!refund) relay = (await this.relayFor(view, inputs, relay))!;
+      const witness = { ...record.resend.witness };
+      if (relayPaysPublicFee(relayOperation(record.operation))) {
+        if (relay.publicFee !== undefined)
+          witness.fee = relay.publicFee.toString();
+        else delete witness.fee;
+      }
+      const out = await this.spend({
+        view,
+        inputs,
+        operation: record.operation,
+        relay,
+        witness,
+        memo: record.request.memo,
+        refund,
+      });
+      view = out.view;
+      return { ...out, proof: out.result, consolidations: [] };
+    });
+  }
+
+  /** Forgets a record nothing was sent for: its proof was refused before it was signed. */
+  private async dropInFlight(id: string) {
+    this.state.inFlight = this.state.inFlight.filter((r) => r.id !== id);
+    await this.save();
+  }
+
+  /** Releases a record's notes. A proof that still lands is recognised by the next sync. */
+  async cancelInFlight(id: string) {
+    const record = this.state.inFlight.find((r) => r.id === id);
+    if (!record || isFinalInFlight(record.state)) return;
+    if (record.state === "proved")
+      this.state.inFlight = this.state.inFlight.filter((r) => r !== record);
+    else {
+      record.notes = [];
+      record.updatedAt = Date.now();
+    }
+    await this.save();
+  }
+}
+
+/** What `placeIntent` proves: one Dutch-auction intent. */
+export interface IntentRequest {
+  sellPosition: string;
+  buyPosition: string;
+  sellShares: bigint;
+  startAmount: bigint;
+  endAmount: bigint;
+  auctionStart: bigint;
+  auctionEnd: bigint;
+  expiresAt: bigint;
+  /** Sell exactly these notes (one or two, by commitment). */
+  notes?: readonly string[];
+  /**
+   * A market swap, filled at once within its short auction: with notes no committed root holds,
+   * it names the pool's current root, and its fill commits that root inline at the solver's gas.
+   * Otherwise (a limit order, filled later) it names a committed root.
+   */
+  market?: boolean;
+  /**
+   * How a limit order whose notes no committed root holds gets one, once, before it is proved:
+   * `commit` sends `commitRoot()` (the signer's transaction), and `fee`, when a relayer is paid
+   * for it, is its fee note, which the order's output 2 pays. Used only when a commit is needed.
+   */
+  rootCommit?: {
+    fee?: { precommitment: string; shares: bigint };
+    commit(): Promise<unknown>;
+  };
+}
+/** An intent proved and not yet saved (`prepareIntent`). */
+export interface PreparedIntent {
+  readonly request: IntentRequest;
+  readonly id: string;
+  readonly adapter: string;
+  readonly terms: IntentTerms;
+  readonly intent: Intent;
+  readonly nullifiers: string[];
+  readonly notes: string[];
+  readonly ms: number;
+}
+/** A leg to prove with `proveRfqLeg`. */
+export interface PositionRfqLegRequest {
+  role: "maker" | "taker";
+  /** The trade's nonce (32 bytes of hex), the request id. */
+  nonce: string;
+  /** `Terms.deadline`, unix seconds. */
+  deadline: number;
+  /** What this leg pays: shares of the spent position, to the counterparty's precommitment. */
+  pay: { position: string; shares: bigint; precommitment: string };
+  /** What the counterparty's leg pays this account, to a precommitment from `rfqReceive`. */
+  receive: { position: string; shares: bigint; precommitment: string };
+  /** Spend exactly these notes. */
+  notes?: readonly string[];
+}

@@ -1,0 +1,132 @@
+# Deposit
+
+A deposit moves a supported token from your public wallet into your private SEAL balance. Lending assets can then earn variable Aave yield; custody assets do not earn lending yield.
+
+Mainnet deposits are not yet available. Use demonstration funds in the sandbox or the selected deployment's test tokens on testnet.
+
+## Make a deposit
+
+1. Open your SEAL account and check the selected network. Connect any supported EVM wallet to fund it; changing funding wallets preserves your SEAL address and balances.
+2. Save and check your [recovery file](RECOVERY.md). No deposit goes through until you have.
+3. Choose **Deposit** in the header, **Deposit** on an asset's row in Overview, or the **Deposit** tab on Shield. The deposit panel opens beside the page.
+4. Choose a [supported asset](NETWORKS.md#support-by-network) and amount.
+5. Approve token spending if requested, then review and confirm the deposit.
+6. Wait for confirmation and account synchronization before using the balance.
+
+## Deposit address screening
+
+The SEAL frontend on Vercel checks funding wallets against the public [eth-labels dataset](https://github.com/dawsbot/eth-labels). A GitHub clone runs with screening off by default. The hosted browser checks locally before review and again before wallet approval or signing. It refuses listed addresses, keeps its last complete list when a refresh fails, and waits for a list before allowing a deposit review on a fresh browser. Relayer operators can separately opt into checks of sponsored-deposit authorizations.
+
+The list includes explorer categories for exploits, attacks, heists, phishing, scams and OFAC, plus account name tags containing “exploiter”. It applies across chains. A label can describe an address associated with an incident, including a compromised wallet. An exact address match says nothing about other wallets or the identity of their owners.
+
+For exchange deposits, the app checks your deposit address and any connected wallet. The relayer checks the derived address at registration and before sweeping. The original exchange customer or sender of an external transfer can be unknown. Screening takes place in these interfaces. The pool contracts remain permissionless and direct CLI deposits follow their usual path.
+
+## Earning or idle
+
+A deposit goes to the asset's Aave vault by default. The form says **Earns yield on Aave**: your deposit is supplied to Aave and starts earning. To hold the deposit without lending yield, choose **Advanced**, then **Idle** under **Deposit into**. An asset without an Aave vault shows the choice at once. You can convert between idle and Aave later from **Deposited positions and conversions** on Overview, or from the asset's panel. See [Earn](EARN.md).
+
+A sufficient existing approval can be reused. Some tokens require resetting an old approval first. Keep native gas for wallet-submitted approvals and deposits.
+
+When the token supports permits and the selected intent service is online and
+supports deposits, **ZK Intent Service** is selected by default to deposit
+without ETH. You can opt out by choosing **Wallet** and paying gas in ETH;
+the form keeps that choice while you edit the amount or asset. Review the
+execution fee in the deposited token, then sign the deposit authorization and,
+if needed, the token permit. Neither signature sends a wallet transaction. The
+service pays network gas and deducts the authorized execution fee from the
+gross deposit; the pool credits all of the remainder. An existing
+allowance to the deposit adapter requires only the deposit signature.
+
+Permit support belongs to a specific token contract and network. Ethereum
+USDC, EURC, PYUSD, wstETH and XAUT accept standard EIP-2612 permits. DAI uses
+a different, boolean authorization format; the standard permit flow must not
+be used for it. USDT, WETH and WBTC use wallet approvals. The app verifies the
+configured permit domain before requesting a signature.
+
+Sepolia's Earn positions use a mock Aave V3 market that pays fixed test rates on Aave's test tokens: 5% for USDC, USDT and DAI, 2% for ETH and 1% for WBTC. Get the [registered test assets](NETWORKS.md#support-by-network) from [Aave’s testnet faucet](https://aave.com/docs/aave-v3/smart-contracts/testing-and-debugging). The app detects permits before requesting a signature. Sepolia WETH uses a wallet approval.
+
+Keep the saved account data while execution is pending. If the page reloads or
+the service response is interrupted, the app reconciles the saved intent with
+the chain. Check or resume that intent before signing a replacement. Closing
+the panel does not cancel an already submitted authorization.
+
+## Deposit addresses
+
+In **Deposit** or **Shield**, choose **Send to an address** and the asset, and send that asset, on
+the network shown, to the address. On Sepolia or a local fork send only test tokens, never real
+funds or an exchange withdrawal. On an Ethereum mainnet release that enables exchange withdrawals,
+you can also withdraw to it from an exchange, choosing Ethereum mainnet as the network.
+
+What you send arrives in the asset's idle position, so it doesn't earn yield by default. Move it to
+Aave from your balance when you want it to.
+
+The address is your own, and it is the same on every device: it comes from your recovery words,
+so a new phone shows the address your laptop showed, with nothing copied between them. A token
+address (USDC, USDT, DAI) keeps working, so you can save it in an exchange's address book and send
+to it again. An ETH address is for one deposit: once it is swept the screen shows your next one. The
+browser remembers the address it showed, so the screen shows it at once the next time, and then
+checks it against the network again.
+
+SEAL tells your relayer about the address each time it shows it, and the relayer sweeps it into your
+private balance once the funds arrive, for the fee. You need no wallet and no ETH for the sweep. Once
+funds arrive, the screen follows them into your private balance.
+
+The relayer watches an address for 30 days after SEAL last showed it, by default. If you send to a
+saved address later than that without opening this screen, the funds wait at the address. They are
+not lost: open **Send to an address** for that asset, and the screen lists them under **Waiting to
+be swept**, tells the relayer again, and offers to sweep them from your wallet for gas only.
+
+If the relayer doesn't sweep deposit addresses, or can't be reached, the screen says so. The deposit
+then waits at the address: sweep it yourself from any wallet on that network, paying only the gas,
+or anyone can sweep it for the fee.
+
+Rules:
+
+- **Send only the token shown, on the displayed network.** An ETH address also takes WETH. A different token sent
+  by mistake isn't lost: it can be rescued with a key from your recovery words.
+- **Ethereum deposit addresses use idle custody.** The Ethereum mainnet factory accepts only registered idle positions. The wallet also requires a supported fee schedule. An address issued by an older factory keeps its original terms. If its Aave reserve refuses supply, the intended token must wait until the reserve can accept the sweep. To fund an Aave position, deposit directly from your wallet or convert from a listed idle position. A refused direct deposit leaves the asset in your wallet.
+- **A token address can be reused, and reuse is public.** Every deposit to one address is tied to the others on chain: anyone can see they went to the same place, and so can the exchange you withdrew from. Each token has one address, the same on all your devices. Any other address you were shown before still works, and every device finds what it received.
+- **One ETH deposit per address.** The first sweep deploys a contract at the address. A wallet that estimates gas can still pay it, but a transfer with a fixed gas limit, as some exchanges send, fails and the sender keeps the ETH. So after each sweep the screen moves on to your next ETH address: send to the one it shows. WETH sent as a token is not affected.
+- **Fee.** Whoever sweeps the address takes a fee, up to the cap in the address's terms (for example 3 USDC, and at
+  most 2% of the deposit). Sweeping it yourself costs only gas.
+
+The address is yours alone: it can only deposit into your private balance. Your recovery words find
+every deposit made through it, even on a new device. The exchange sees where you withdrew to, as with
+any withdrawal.
+
+Asking the relayer to watch the address tells it the address and the internet connection you asked
+from, so it could link addresses asked about from one connection. It learns nothing else about your
+account: the sweep publishes the address and its terms on chain anyway.
+
+Opening the panel also sends address and fee-term queries to your selected RPC: your first five
+addresses for the asset, and five past the last one used. The provider can link queries from the
+same connection. On Ethereum, a deposit appears as soon as the RPC sees it. A new address is only
+given within five of an address whose deposit or sweep Ethereum has finalized, so the wallet may ask
+you to wait for one. This keeps every address discoverable from your recovery words after a chain
+reorganization.
+
+What the browser remembers is the address it shows for each asset. It is encrypted with your
+account's key, like the rest of the account's saved data, and it is not part of your account file:
+another device derives the same address from your recovery words.
+
+## When funds become available
+
+A wallet confirmation prompt is not confirmation onchain. The app checks the confirmed deposit and its private records before making the balance spendable. Cached balances shown during synchronization cannot authorize spending.
+
+Aave reserve capacity, liquidity and token restrictions can limit an operation. The app checks the transaction before submission, but an estimate cannot reserve future capacity.
+
+## What is public
+
+The deposit's submitting address, asset, amount and timing are public. Your private spending keys and account records stay encrypted. Depositing does not make the original wallet history disappear. See [Privacy](PRIVACY.md).
+
+## Costs and payment addresses
+
+Deposits carry no SEAL protocol fee, and none can be added later. Network gas and any authorized execution fees are separate; see [Fees & Costs](FEES.md).
+
+A SEAL payment address is used inside SEAL. Sending an ordinary ERC-20 transfer to it does not create a private payment. Deposit into your own account, then use [Send & Receive](SEND.md).
+
+### Recover a token sent to the wrong deposit address
+
+Open the account that issued the address, choose **Send to an address** and then **Sent the wrong token? Recover it**. Enter the deposit address, the contract address of the token you sent (or `ETH`) and the wallet that should receive it. The app searches this account's first 500 addresses of every asset on your device; **Search further** goes on from there.
+
+Select **Review recovery** and check the asset, full balance in base units and destination. Connect a gas-paying wallet on the same chain and select **Confirm recovery**. The account signs locally with the per-address recovery key. The gas-paying wallet submits the transaction to the factory and the recovery fee is zero. The factory can deploy the deposit address during recovery. For the intended token, including ETH at a WETH address, use the ordinary sweep.

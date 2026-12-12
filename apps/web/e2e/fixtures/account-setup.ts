@@ -1,0 +1,316 @@
+import { readRecoverySheet } from "@seal-pool/sdk";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { mkdir, readFile } from "node:fs/promises";
+import { navigateMobile } from "../mobile-navigation";
+
+/** Writes step screenshots when SEAL_ACCOUNT_SHOTS names a directory. */
+export async function shot(page: Page, name: string) {
+  const dir = process.env.SEAL_ACCOUNT_SHOTS;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  // Docked panels fade in; capture them settled.
+  await page.waitForTimeout(500);
+  const size = page.viewportSize();
+  const theme = await page.evaluate(
+    () => document.documentElement.dataset.theme || "light",
+  );
+  await page.screenshot({
+    path: `${dir}/${name}-${size?.width}-${theme === "blue" ? "dark" : "light"}.png`,
+  });
+}
+
+export const accountDock = (page: Page) => page.locator(".modal.account-dock");
+
+/**
+ * The Overview's way into the account dock: "Unlock account" when an account
+ * is saved here but locked, otherwise "Already have an account? Open or
+ * restore it". Other surfaces (a ticket, a dialog) still say "Open account".
+ */
+export const accountOpener = (page: Page) =>
+  page
+    .getByRole("button", {
+      name: /^(Unlock account|Already have an account\? Open or restore it|Open account)$/,
+    })
+    .first();
+
+/** The account dock from the Overview's opener, or from `opener`. */
+export async function openAccountDock(page: Page, opener?: Locator) {
+  await (opener ?? accountOpener(page)).click();
+  await expect(accountDock(page)).toBeVisible();
+  return accountDock(page);
+}
+
+/** The device password every test account uses. */
+export const DEVICE_PASSWORD = "harbor velvet quantum meadow";
+
+/** Read the same recovery sheet as the wallet. */
+export async function recoveryWords(file: string) {
+  return readRecoverySheet(await readFile(file));
+}
+
+/**
+ * The whole setup as a person does it: a device password, the recovery file saved, then
+ * dropped back in to check it. Returns the device password and the recovery file's path.
+ */
+/**
+ * The password step: a new device password for a device's first account, the device password
+ * while every account is locked, nothing while one is unlocked (they share it).
+ */
+async function fillDevicePassword(scope: Locator, password: string) {
+  const field = scope.getByLabel("Device password", { exact: true });
+  const confirm = scope.getByLabel("Confirm device password", { exact: true });
+  if (await confirm.isVisible()) {
+    await field.fill(password);
+    await confirm.fill(password);
+  } else if (await field.isVisible()) await field.fill(password);
+}
+
+export async function createAccount(
+  page: Page,
+  options: {
+    opener?: Locator;
+    shots?: boolean;
+    opened?: boolean;
+    password?: string;
+    /** Leave before checking the recovery file (deposits then wait for it). */
+    skipCheck?: boolean;
+    /** Leave the passkey unlock offer open (it shows only where passkeys work). */
+    passkeyOffer?: "keep";
+  } = {},
+) {
+  const password = options.password ?? DEVICE_PASSWORD;
+  const dock = options.opened
+    ? accountDock(page)
+    : await openAccountDock(page, options.opener);
+  const start = dock.getByRole("button", { name: /Create a new account/ });
+  if (await start.isVisible()) await start.click();
+  const create = accountDock(page);
+  await expect(
+    create.getByRole("heading", { name: "Create your account" }),
+  ).toBeVisible();
+  await fillDevicePassword(create, password);
+  if (options.shots) await shot(page, "1-create-password");
+  await create
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  await expect(
+    create.getByRole("heading", { name: "Save your recovery file" }),
+  ).toBeVisible({ timeout: 30_000 });
+  // No way forward before the file is saved, except leaving it for later.
+  await expect(
+    create.getByRole("button", { name: "Continue", exact: true }),
+  ).toHaveCount(0);
+  if (options.shots) await shot(page, "2-create-recovery-file");
+  const downloaded = page.waitForEvent("download");
+  await create
+    .getByRole("button", { name: "Save recovery file", exact: true })
+    .click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toMatch(
+    /^seal-account-.+-[A-Z][a-z]{2}-\d{1,2}-\d{4}\.pdf$/,
+  );
+  const file = (await download.path())!;
+  if (options.skipCheck) {
+    await create
+      .getByRole("button", { name: /Do this later/ })
+      .first()
+      .click();
+    await closePasskeyOffer(page, options.passkeyOffer);
+    return { password, file };
+  }
+  await expect(
+    create.getByRole("heading", { name: "Check your recovery file" }),
+  ).toBeVisible();
+  await create
+    .getByLabel("Your recovery file", { exact: true })
+    .setInputFiles(file);
+  if (options.shots) await shot(page, "3-create-check");
+  await create
+    .getByRole("button", { name: "Check recovery file", exact: true })
+    .click();
+  // After the check: print it, then delete the download.
+  await expect(
+    create.getByRole("heading", { name: "Print it, then delete the download" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await create.getByRole("button", { name: "Done", exact: true }).click();
+  await closePasskeyOffer(page, options.passkeyOffer);
+  return { password, file };
+}
+
+/**
+ * Where the browser can unlock with a passkey (a virtual authenticator on localhost), creating or
+ * restoring an account offers it once. "keep" leaves the offer open; otherwise it is declined.
+ */
+export async function closePasskeyOffer(page: Page, offer?: "keep") {
+  const notNow = accountDock(page).getByRole("button", {
+    name: "Not now",
+    exact: true,
+  });
+  await expect
+    .poll(
+      async () =>
+        (await accountDock(page).count()) === 0 || (await notNow.isVisible()),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  if (offer === "keep" && (await notNow.isVisible())) return;
+  if (await notNow.isVisible()) await notNow.click();
+  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** Restore from the start screen, the unlock screen or Settings: the recovery file, a device password. */
+export async function restoreAccount(
+  page: Page,
+  file: string,
+  password = DEVICE_PASSWORD,
+  options: {
+    opener?: Locator;
+    shots?: boolean;
+    opened?: boolean;
+    /** An account file to merge in, as from Settings → Download. */
+    accountFile?: string;
+  } = {},
+) {
+  const dock = options.opened
+    ? accountDock(page)
+    : await openAccountDock(page, options.opener);
+  const restore = dock.getByRole("button", {
+    name: /Restore with recovery words|Use your recovery words/,
+  });
+  if (await restore.first().isVisible()) await restore.first().click();
+  const panel = accountDock(page);
+  await expect(
+    panel.getByRole("heading", { name: "Restore your account" }),
+  ).toBeVisible();
+  await panel
+    .getByLabel("Your recovery file", { exact: true })
+    .setInputFiles(file);
+  if (options.shots) await shot(page, "5-restore-file");
+  await panel.getByRole("button", { name: "Continue", exact: true }).click();
+  // The words found their account (and any backups): the password step is up.
+  await expect(
+    panel.getByRole("button", { name: "Restore account", exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
+  await fillDevicePassword(panel, password);
+  if (options.accountFile) {
+    await panel.getByText("Add an account file too").click();
+    await panel
+      .getByLabel("Account file (optional)", { exact: true })
+      .setInputFiles(options.accountFile);
+  }
+  if (options.shots) await shot(page, "6-restore-password");
+  await panel
+    .getByRole("button", { name: "Restore account", exact: true })
+    .click();
+  await expect(
+    panel.getByText(/Account restored|Restored and merged/),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  if (options.shots) await shot(page, "7-restore-done");
+  await panel.getByRole("button", { name: "Done", exact: true }).click();
+  await closePasskeyOffer(page);
+}
+
+/** A page of the app, from the desktop bar or the phone's navigation. */
+export async function openPage(page: Page, name: string) {
+  const bar = page.getByRole("navigation", { name: "Main navigation" });
+  const phone = page.getByRole("navigation", { name: "Mobile navigation" });
+  await expect(bar.or(phone).first()).toBeVisible();
+  if (await bar.isVisible())
+    await bar.getByRole("button", { name, exact: true }).click();
+  else await navigateMobile(page, name);
+}
+
+/** Opens the detailed deposit panel from an Overview card or asset row. */
+export async function openOverviewDeposit(page: Page) {
+  await openPage(page, "Overview");
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: /^Deposit (assets|an asset|[A-Z][A-Z0-9]*)$/ })
+    .first()
+    .click();
+  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Opens the sandbox's detailed deposit panel from its USDC position. */
+export async function openSandboxDeposit(page: Page) {
+  await openPage(page, "Overview");
+  await page
+    .getByTestId("asset-USDC")
+    .getByRole("button", { name: "Deposit USDC", exact: true })
+    .click();
+  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/**
+ * Settings → Lock, then back to the Overview. A reload alone keeps the account open (until the
+ * auto-lock delay passes with no activity), so a test that wants it locked locks it.
+ */
+export async function lockAccount(page: Page) {
+  const settings = page
+    .getByRole("button", { name: "Settings", exact: true })
+    .first();
+  if (await settings.isVisible()) await settings.click();
+  else await navigateMobile(page, "Settings");
+  const section = page.getByRole("region", { name: "Account and backup" });
+  const lock = section.getByRole("button", { name: "Lock", exact: true });
+  const locked = section.getByText("Account locked", { exact: true });
+  // Already locked: nothing to do.
+  await expect(lock.or(locked).first()).toBeVisible();
+  if (await lock.isVisible()) await lock.click();
+  await expect(locked).toBeVisible();
+  await openPage(page, "Overview");
+}
+
+export async function unlockAccount(
+  page: Page,
+  password = DEVICE_PASSWORD,
+  opener?: Locator,
+) {
+  const dock = await openAccountDock(page, opener);
+  await dock.getByLabel("Device password", { exact: true }).fill(password);
+  await dock.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** Transfers → My private address: the account's public identity. */
+export async function privateAddress(page: Page) {
+  // The overview offers a refresh only once the account has synced.
+  await expect(
+    page.getByRole("button", { name: "Refresh balances", exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
+  await page
+    // "Shielded transfers" in the desktop bar, "Transfers" on a phone.
+    .getByRole("button", { name: /^(Shielded transfers|Transfers)$/ })
+    .first()
+    .click();
+  return readPrivateAddress(page);
+}
+export async function readPrivateAddress(page: Page) {
+  await page.getByRole("tab", { name: "Receive", exact: true }).click();
+  await page
+    .getByRole("button", { name: "My private address", exact: true })
+    .click();
+  const address = await page
+    .getByRole("textbox", { name: "Your private address", exact: true })
+    .inputValue();
+  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  expect(address).toMatch(/^SEAL_[A-Za-z]{1753}$/);
+  return address;
+}
+
+/** Everything the browser keeps for this origin, as "Clear site data" does. */
+export async function clearSiteData(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Storage.clearDataForOrigin", {
+    origin: new URL(page.url()).origin,
+    storageTypes: "all",
+  });
+  await page.evaluate(() => sessionStorage.clear());
+  await cdp.detach();
+}

@@ -1,0 +1,168 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// The prover under iOS's memory limits (playwright.stark-prover.config.ts, WebKit on an iPhone
+// profile): real proofs of the benchmark's synthetic notes (src/benchmark-proofs.ts), checked by
+// the browser's verifier, in a worker whose WebAssembly.Memory acts as iOS's does. A Home Screen
+// web app on iOS refuses the 4 GiB shared memory the threaded build declares, which surfaced as
+// "Out of memory" on every action: proofs now ask for 2 GiB or 1 GiB, fall back to one thread,
+// and never keep a second prover beside the one proving.
+
+/**
+ * Prepends to the prover worker a WebAssembly.Memory that refuses a shared maximum above `refuse`
+ * pages (as iOS refuses the reservation), and gives a shared memory at most `clamp` pages
+ * however much it asks for (so a proof runs out of memory while it proves).
+ */
+async function iosMemory(
+  page: Page,
+  { refuse, clamp }: { refuse?: number; clamp?: number },
+) {
+  await page.route("**/prover/**/stark-prover.js", async (route) => {
+    const response = await route.fetch();
+    const shim = `{
+      const Native = WebAssembly.Memory;
+      const refuse = ${refuse ?? "Infinity"};
+      const clamp = ${clamp ?? "Infinity"};
+      WebAssembly.Memory = function (descriptor) {
+        if (descriptor?.shared) {
+          const maximum = descriptor.maximum ?? 65536;
+          if (maximum > refuse) throw new RangeError("Out of memory");
+          return new Native({ ...descriptor, maximum: Math.min(maximum, clamp) });
+        }
+        return new Native(descriptor);
+      };
+      WebAssembly.Memory.prototype = Native.prototype;
+    }\n`;
+    await route.fulfill({ response, body: shim + (await response.text()) });
+  });
+}
+
+/** Counts the page's prover workers alive at once (the WASM-threads pool's own workers aside). */
+async function countProvers(page: Page) {
+  await page.addInitScript(() => {
+    const Native = Worker;
+    const counts = { live: 0, most: 0, created: 0 };
+    (window as unknown as { provers: typeof counts }).provers = counts;
+    window.Worker = class extends Native {
+      private prover: boolean;
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.prover = String(url).includes("stark-prover");
+        if (!this.prover) return;
+        counts.created++;
+        counts.most = Math.max(counts.most, ++counts.live);
+      }
+      terminate() {
+        if (this.prover) counts.live--;
+        this.prover = false;
+        super.terminate();
+      }
+    };
+  });
+}
+
+type Row = {
+  action: string;
+  threads?: number;
+  reason?: { code: string };
+  memoryBytes?: number;
+  error?: string;
+};
+
+/** Proves each `Action:notes` in turn, with a warm worker held as a page that proves holds it. */
+function prove(page: Page, actions: string[]) {
+  return page.evaluate(async (actions) => {
+    const benchmark = await import("/src/benchmark-proofs.ts");
+    const stark = await import("/src/stark-prover.ts");
+    const release = stark.warmStarkProver();
+    const rows: Row[] = [];
+    try {
+      for (const entry of actions) {
+        const [action, count] = entry.split(":");
+        try {
+          const run = await benchmark.runBenchmarkProof(
+            action as never,
+            Number(count) as never,
+            () => {},
+            new AbortController().signal,
+          );
+          rows.push({
+            action: entry,
+            threads: run.threads,
+            reason: run.singleThreadReason,
+            memoryBytes: run.memoryBytes,
+          });
+        } catch (error) {
+          rows.push({ action: entry, error: String(error) });
+        }
+      }
+    } finally {
+      release();
+    }
+    return {
+      rows,
+      provers: (window as unknown as { provers: { most: number } }).provers,
+    };
+  }, actions);
+}
+
+test.beforeEach(async ({ page }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  await countProvers(page);
+});
+
+test("a swap, a send and a merge prove where only 1 GiB of shared memory is granted", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  await iosMemory(page, { refuse: 16_384 });
+  await page.goto("/");
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+  const { rows, provers } = await prove(page, [
+    "Swap:2",
+    "Send:2",
+    "Combine:8",
+  ]);
+  for (const row of rows) expect(row.error).toBeUndefined();
+  const [swap, send, merge] = rows;
+  // A transact fits 1 GiB on threads; a merge needs 2 GiB, so it runs on one thread.
+  expect(swap.threads).toBeGreaterThan(1);
+  expect(send.threads).toBeGreaterThan(1);
+  expect(swap.memoryBytes).toBeLessThanOrEqual(2 ** 30);
+  expect(merge).toMatchObject({ threads: 1, reason: { code: "memory" } });
+  expect(provers.most).toBe(1);
+  // Remembered on this device: the next page asks for 1 GiB straight away.
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("seal:prover-shared-memory")!),
+    ),
+  ).toMatchObject({ pages: 32_768 });
+});
+
+test("a threaded proof that runs out of memory is proved again on one thread", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  // The reservation succeeds but holds only 512 MiB: the threaded proof fails while it proves.
+  await iosMemory(page, { clamp: 8_192 });
+  await page.goto("/");
+  const { rows, provers } = await prove(page, ["Swap:2"]);
+  expect(rows[0].error).toBeUndefined();
+  expect(rows[0]).toMatchObject({ threads: 1, reason: { code: "memory" } });
+  expect(provers.most).toBe(1);
+});
+
+test("a browser that grants no shared memory proves every kind on one thread", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  await iosMemory(page, { refuse: 0 });
+  await page.goto("/");
+  const { rows, provers } = await prove(page, ["Swap:2", "Combine:2"]);
+  for (const row of rows) {
+    expect(row.error).toBeUndefined();
+    expect(row).toMatchObject({ threads: 1, reason: { code: "memory" } });
+  }
+  expect(provers.most).toBe(1);
+});

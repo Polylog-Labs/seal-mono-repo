@@ -1,0 +1,586 @@
+{
+  "environment": "Ethereum fork",
+  "chainId": 31337,
+  "sourceDigest": "218d49aa17bc013832218fd832703dce2c811e990fc4d984897a7ebbb93e8bcc",
+  "fork": {
+    "chainId": 1,
+    "blockNumber": 26609704,
+    "blockHash": "0xa1916747d9fd2828f2e80f3711dd2d548755bb42c3d55f6bca21aa62e89fc26c"
+  },
+  "pool": "0xf337011eD92ddf4653f9E919A522520cF5D0d101",
+  "batchSettlement": "0x0e5E46590D1Cd16e5A38E92c511198097acDa11B",
+  "signer": "0x3c3fF9760162c1b4CE1567fC6bB961e32126D2F7",
+  "executor": "0xCE2953E6882742cc56285747CF4772402e29ce97",
+  "batches": [
+    {
+      "tier": 4,
+      "rootCommit": {
+        "hash": "0x8398a13b98cebd476ada6c0a6b6d781b9f7593692710ab3198a44259df330341",
+        "gas": 1024207
+      },
+      "digest": "0xa7f8e5ab58a7f9e28575e3fad77622f866bde646247dd4d677cef8bcfab30219",
+      "gas": 16544569,
+      "quotedGas": 20591080,
+      "transactions": [
+        {
+          "method": "authenticateCompact(inputs)",
+          "hash": "0x79a9eb19dbfa1b90ba8398e36ce0f8c0ad5be09042afd6ad365a692d1a4c3299",
+          "block": 26609919,
+          "blockHash": "0xd0fb51fb0c76f508065ec066b73981c3d291f2fcaed999022c61ad4a0b328e3f",
+          "gas": 2479160,
+          "calldataBytes": 61700,
+          "signedBytes": 61815
+        },
+        {
+          "method": "authenticateCompact(fri)",
+          "hash": "0x7b623f931e4931afdb87d033af1dcf6719846dc4e2f018af145eb29711ae06d1",
+          "block": 26609920,
+          "blockHash": "0x8f9ed6de835584ee31bf48da40a5a8b2d69058addb35ebf9d970ae30dd461a10",
+          "gas": 2298620,
+          "calldataBytes": 57188,
+          "signedBytes": 57303
+        },
+        {
+          "method": "certify",
+          "hash": "0xfeffe6ba2b1ada0d733da8042e860cd038b3ac662f075c695ed2db5e65037801",
+          "block": 26609921,
+          "blockHash": "0x95174fde4576cd6c0ad486652b280dc0aaf3a26dbc54cbb4875b1f9b1405729f",
+          "gas": 10378920,
+          "calldataBytes": 80772,
+          "signedBytes": 80889
+        },
+        {
+          "method": "settle",
+          "hash": "0xb75be489164eaa90d6a06dda5861ddd538b714dc68f6831dd62e61f9f6ec7ace",
+          "block": 26609922,
+          "blockHash": "0x09efbad8e434309dbcaa6ebe78f4a74c69e18c4a27711bff9a707bac78e5fda4",
+          "gas": 1387869,
+          "calldataBytes": 2532,
+          "signedBytes": 2647
+        }
+      ],
+      "actions": [
+        {
+          "symbol": "ETH",
+          "mode": "aave",
+          "deposit": "0x9ea6389dbb9e111b587b7beac830b423adb8f1624380ac1fff44856b34bcc7b8",
+          "recipient": "0xf769Df94034d9b7e0811c01c93E82644d20c908d",
+          "shares": "500000000000000000000000",
+          "assets": "500000445932422902",
+          "fee": "5722086427824824",
+          "received": "494278359504598078",
+          "quotedGas": 5197770,
+          "nullifiers": [
+            "0x010a03b41d10dffb64510f075ef402a2250063374a0acb1e58e6e8693509642e",
+            "0x709579060148edc36525a572271ba1e87a6ea8e27d366e410f03d19d02a46c3b"
+          ]
+        },
+        {
+          "symbol": "USDC",
+          "mode": "aave",
+          "deposit": "0xbf138b78d3b01c94cfef08713a8f817341926f29a0520bd14b8a92c7d73cca72",
+          "recipient": "0xB9cC628a5Bb3197500E2002dBc0608a315BEa292",
+          "shares": "500000000000000",
+          "assets": "500001082",
+          "fee": "8573229",
+          "received": "491427853",
+          "quotedGas": 5397770,
+          "nullifiers": [
+            "0x2696d862503cfb133d286f6066895a40080479464c061f7944b031617d62bee9",
+            "0x75ded56f76ddbc1a4a3d7e3d5cb49dc259a8cacc0f98224b7099c8832d387b14"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0x15cd933075a4bbd0d17aa0b41a609e02696cb8389d94b3c08b77230e87b58bae",
+          "recipient": "0x06C9490d8Ff2F084d3c0Fba04B43c8A2AC2C338C",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "5607546714707477",
+          "received": "494392453285292523",
+          "quotedGas": 5097770,
+          "nullifiers": [
+            "0x4eafe6440f42888e389cff1664824ecb1fcda369196bea965b2f9d417164211e",
+            "0x34b482355f55df171a1085a5254deb93012e0a6f2dd44e08745416510e67ee5d"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0x6cf7445aaeae499a7179a7960c1291a72b2913a561322b759b44ef474a0a6c22",
+          "recipient": "0xB04FE762176C6D134998218679e2eBF5544956F3",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "5387546858678898",
+          "received": "494612453141321102",
+          "quotedGas": 4897770,
+          "nullifiers": [
+            "0x3946cf125db821383792388e5e12450174219d822d8ce67272175f055c5c88b4",
+            "0x4385f85b580bd1a674a18619112aa25f1d9b0bf6670b2fa47c6201642337dacf"
+          ]
+        }
+      ]
+    },
+    {
+      "tier": 8,
+      "rootCommit": {
+        "hash": "0x2f700f02188ab7fb71033647e984e4b2685712b8ef45ff0fe7b65c5087cb2595",
+        "gas": 1026343
+      },
+      "digest": "0xd7bafd5ef345d5575a36dfe03fc0b2a3fc9705c41745d52b3e5141faa3984485",
+      "gas": 17379985,
+      "quotedGas": 22507912,
+      "transactions": [
+        {
+          "method": "authenticateCompact(inputs)",
+          "hash": "0x1044d74d53817685e6c4549e940fd032174f880315e3963a4a6e7b43bf328f4e",
+          "block": 26610136,
+          "blockHash": "0x8c8f0804bb2c78979cfd306ecb3cd6eb8dea77c0df93ba8704de7d122ba2af12",
+          "gas": 2433560,
+          "calldataBytes": 60548,
+          "signedBytes": 60663
+        },
+        {
+          "method": "authenticateCompact(fri)",
+          "hash": "0x0f830af1fb600e1a440ef125a7fbeb2620a269618a9b7ef78021255b6f9d7031",
+          "block": 26610137,
+          "blockHash": "0xddb76c0ffa815c7377fded24bf52b118eba689d676068b0138feeb49bd0fe56e",
+          "gas": 2225340,
+          "calldataBytes": 55332,
+          "signedBytes": 55447
+        },
+        {
+          "method": "certify",
+          "hash": "0x0580613ad5977f534caa7e6fccfd12eefab1b1b3f39af32407c28a94f9fe6481",
+          "block": 26610138,
+          "blockHash": "0xcd5036fc5d81a0f2981cda9775c60fec51a5928b3e1fceca903281614f6e5650",
+          "gas": 10379404,
+          "calldataBytes": 80772,
+          "signedBytes": 80889
+        },
+        {
+          "method": "settle",
+          "hash": "0x56cb2b3d7d07259828b092b351d17191760838eee3e01d51e52c4601a173b9b0",
+          "block": 26610139,
+          "blockHash": "0x07ec623e9c2d364804ae91d852424664cbd06857338fdc2583615b499f19e6bd",
+          "gas": 2341681,
+          "calldataBytes": 4516,
+          "signedBytes": 4631
+        }
+      ],
+      "actions": [
+        {
+          "symbol": "USDT",
+          "mode": "aave",
+          "deposit": "0x5649e8ba47b6d355d5659e08143e6717bf4a3f560669aac9855242dab02b13dc",
+          "recipient": "0xf2e25f0CEad6ffeBA405831cB136BB84f9e605C1",
+          "shares": "500000000000000",
+          "assets": "500001103",
+          "fee": "4908619",
+          "received": "495092484",
+          "quotedGas": 3088489,
+          "nullifiers": [
+            "0x19af39991b11e34c0ed76a0e6d26dbfc148f0b9e5c4e1f6630384cb213ad53e4",
+            "0x4ae86f4d0099a6872d5ce85d65438fee7ab8673a26ee9b526fe8baa066325bd1"
+          ]
+        },
+        {
+          "symbol": "USDC",
+          "mode": "aave",
+          "deposit": "0x73a52e109560128ef98077fe2b40035b11039618068069402d680f1afb0a3a24",
+          "recipient": "0xec41a1f3ceE7c107a97B40372B5d78eB2c0C9144",
+          "shares": "499998912002369",
+          "assets": "500001230",
+          "fee": "4905419",
+          "received": "495095811",
+          "quotedGas": 3088489,
+          "nullifiers": [
+            "0x4c11d1dc22e0b0ce36645b581ad77e9a63f6c69a094d0e14762734a327d1ec41",
+            "0x147857436e05ac4c6080134422125b5f58cf5e6c488bd51c5f5a397f7866aa73"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0xa2fe75d005f2c0c4291cbe926f7a1f708dc2c793924bc2a46c292ef829441377",
+          "recipient": "0x9D5251710d6A4280191A259ea1A3Ce00c7f4eE6d",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "3067337836164573",
+          "received": "496932662163835427",
+          "quotedGas": 2788489,
+          "nullifiers": [
+            "0x340e939e4bc4037b4ee8f2d7063ae14e249de1f84db8674323fc03531bb55b4a",
+            "0x7cded7c2720ba6d24685ab510023f3bd0f6726a97a9ce5b1170ebcf762a55c8e"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0x35d9ed3e3263375f2c6ef3b66548a7926d3d0ea52c0188aeb9aa29ba62c48a5f",
+          "recipient": "0x8d7d83c5254EF626f679f5161868d2E175FD5E6C",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "2847337980135994",
+          "received": "497152662019864006",
+          "quotedGas": 2588489,
+          "nullifiers": [
+            "0x202dab4571e1b5194f9120ec110e4d2f4baae4862a6133553c4fa7f748cae809",
+            "0x5539d8436898a7d61157ad201c0d832236c60334007bd8e651d193850dc9ed4c"
+          ]
+        },
+        {
+          "symbol": "WBTC",
+          "mode": "idle",
+          "deposit": "0x251f6cc94db7a6d07a8942619860dbe94d2843363f083f1deb55b318d4ffa7e3",
+          "recipient": "0x1A4cD0dF31D7fc796766c131839e4450CE624655",
+          "shares": "5000000",
+          "assets": "5000000",
+          "fee": "9508",
+          "received": "4990492",
+          "quotedGas": 2788489,
+          "nullifiers": [
+            "0x7137821800b939b31b6c7a7a1856d9be6d69781351d780ed76f153e226fd42ba",
+            "0x7d915f393dec3aeb75a05c67094b9c0374d2c57a7ed7f0d6775a505120474014"
+          ]
+        },
+        {
+          "symbol": "wstETH",
+          "mode": "idle",
+          "deposit": "0xb6a4571cb276ff730e0fd73b2e60df91f1927b6d6d084490d34c96fdb499cee7",
+          "recipient": "0x402d59604f3BCcf20611B93834C565F479311B4b",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "2464799797721904",
+          "received": "497535200202278096",
+          "quotedGas": 2788489,
+          "nullifiers": [
+            "0x09eeec527455fdcd784d0c801d2614f85e4fbd6d15944bce46928288201684b1",
+            "0x474fbf4d7ce6a4e5196ec7360fbc09250c8917c05e52a5633189b0354113b5bf"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0xd29035148e55621f1478fbea3945034df4c4d27ad9faf8d6559637efcc4e0d87",
+          "recipient": "0x61B490Dd21bD1B685B953eb8E9c86E6C56B6B589",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "3067337836164573",
+          "received": "496932662163835427",
+          "quotedGas": 2788489,
+          "nullifiers": [
+            "0x578bfad523954f125ba4fde02eb45a412d60f49b70256b6e07bdf5732654de46",
+            "0x1c45f7eb5b4442856cb7122c30f300cb4dbe7647287bed1038649497142b97ab"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0xfc152b063740c83a5fc44a6a199be8c332a849856763a46c1ee3dd11c8308000",
+          "recipient": "0x4cBBC326362C9216BeDC42a75261a1cbC9717B01",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "2847337980135994",
+          "received": "497152662019864006",
+          "quotedGas": 2588489,
+          "nullifiers": [
+            "0x1e9d0ef66e6110744494b7ff7559ed8a77dbd69b0373c7be5b02a94c6a057865",
+            "0x6659f192507053474c1d151d040d56ac63cd92eb7c12fe946ec5dac53cf70c63"
+          ]
+        }
+      ]
+    },
+    {
+      "tier": 16,
+      "rootCommit": {
+        "hash": "0xf1742bd353f6bdb27c7010f37f4bca7ea3c4f66fc3c79e6d082b2a0e1db4af4b",
+        "gas": 1024207
+      },
+      "digest": "0xf385f6f0b5ac28e5cc54e9ecd9eac4479d4e21ae2f04077c1e9c6645976e8b48",
+      "gas": 19172071,
+      "quotedGas": 25941584,
+      "transactions": [
+        {
+          "method": "authenticateCompact(inputs)",
+          "hash": "0x44e2ff4c1a25ad94e76f46c420f9d397b95be943f0118ba4cac7bec036ee9444",
+          "block": 26610286,
+          "blockHash": "0x981332c286ebd00fcc8df6e1427294454db890872cb4b83c8531e32bdce3e6cd",
+          "gas": 2478650,
+          "calldataBytes": 61700,
+          "signedBytes": 61815
+        },
+        {
+          "method": "authenticateCompact(fri)",
+          "hash": "0xe3507409ac98ef75d369e79807d4d822de88ecf655d650a82ecd5c00006efc8c",
+          "block": 26610287,
+          "blockHash": "0x78c5511328ca7e260c4cc04d13e16d23125d592f9370af59b5029b4c2ac6acb7",
+          "gas": 2304840,
+          "calldataBytes": 57348,
+          "signedBytes": 57463
+        },
+        {
+          "method": "certify",
+          "hash": "0x7043354852a65682f0ddec42ce18accd47cd43f103762a40cd266cf025658ded",
+          "block": 26610289,
+          "blockHash": "0xa2a66c0e68239d219fc2e3b4b1583fc6646dbcdef607a9e67bee9bba5be5284d",
+          "gas": 10378212,
+          "calldataBytes": 80772,
+          "signedBytes": 80889
+        },
+        {
+          "method": "settle",
+          "hash": "0xf6732c09183d29edd03085e7ee1238eb317c845780dc49e132f25016ee84d0cf",
+          "block": 26610290,
+          "blockHash": "0x46507f410ca01c9cf8d926c47e6385f4c3169eff4efa1091db83dc70d000b943",
+          "gas": 4010369,
+          "calldataBytes": 8164,
+          "signedBytes": 8279
+        }
+      ],
+      "actions": [
+        {
+          "symbol": "USDT",
+          "mode": "aave",
+          "deposit": "0x0e046a93984462b5cb9c6956b64a9226420bd57b9e4d69b4b4249c2e81de5dfd",
+          "recipient": "0xAb3206AdA6A22A39f35f560DECFd1Fc9547fc264",
+          "shares": "499998893002453",
+          "assets": "500000649",
+          "fee": "3073518",
+          "received": "496927131",
+          "quotedGas": 1933849,
+          "nullifiers": [
+            "0x6935dd830a8fd24f292d154f5c059bd21b8bf50f59ca252f16feb1b96d618e55",
+            "0x0c9797090dd4ddc21ff7d0cd06b7f6e95a292127177f452e31d856b1245e4fbb"
+          ]
+        },
+        {
+          "symbol": "USDC",
+          "mode": "aave",
+          "deposit": "0x74fe3d9d919ad215689777b3a7ba97d5b9e64ab97d6b8467b0b60f1e069108c8",
+          "recipient": "0x768B22c8696326b774581d057C75394a74Db5DE7",
+          "shares": "499997677009452",
+          "assets": "500000725",
+          "fee": "3071514",
+          "received": "496929211",
+          "quotedGas": 1933849,
+          "nullifiers": [
+            "0x08ba84695eee440e37bb156a088870161cc875d628ab66a825e6f708737f6373",
+            "0x56860dfb036d734534e078b43c71964e2a5a7b6f1f644b107109fefa51fcfcd0"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0xde80df5a5dc3bb045fdf42fc13c2be4fdac1b27fd5d9e259b0bccbbafab27f8a",
+          "recipient": "0xAD81131432E366703B07D9CaB42cbd3454d105c6",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1797233396893121",
+          "received": "498202766603106879",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x6f358c273ef9761850b65ffb24797ca85d7e8b5b66e5abaa2911095f364ed04e",
+            "0x79334c150e2842ec439e6cc44686febc0f60ab1c2c6582ab7ab6a3400370c458"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0xe4f88f627c6a3d17b5a8841ff50d75a2e7d69862142be24af21ca9e42c6670a4",
+          "recipient": "0x18DE54579aCccD0477Ff42F4aB039560E73303e2",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1577233540864542",
+          "received": "498422766459135458",
+          "quotedGas": 1433849,
+          "nullifiers": [
+            "0x7c0b8de41d2266eb413f215665cae58d0813e3f2520c601504c94415600226b1",
+            "0x308848e011b72ad34ef91373408b7aca67d0ca7b67216c41623af2e543738b07"
+          ]
+        },
+        {
+          "symbol": "WBTC",
+          "mode": "idle",
+          "deposit": "0xa28f8e967707b53db37a2427d451c8912f068bc012125ce2dfffe80a844a8898",
+          "recipient": "0xBEAefa14F7Ee0FecAAC44344f53651D73dd08593",
+          "shares": "5000000",
+          "assets": "5000000",
+          "fee": "5571",
+          "received": "4994429",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x1e3c6586785e26d4085db4f6607f14193e6cf0da2f3a2e1f118e31f45523121b",
+            "0x45ec6e5362ca0ff03661cee55f4b3d86631a15492ec6f3fc7dbc17105e9f9724"
+          ]
+        },
+        {
+          "symbol": "wstETH",
+          "mode": "idle",
+          "deposit": "0xe579bd6c466a301dbf88b3f574db6fa99884583f6bf8b523e580e8ea0e91b88a",
+          "recipient": "0xA64881C41a4c63D7A322df209317C74bC88C9BA3",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1444190614053880",
+          "received": "498555809385946120",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x172dcfa70dc962bc70a709403c642d4363a4214201c5fa113954522e404f25d6",
+            "0x26e823501833ce015dba6dfc53d5e44c3b0f576135445fee235a15bc03b37519"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0x5f2f1019f6542ea66256441378c6d9ba830f3c0e8460553925e3f6d450d71956",
+          "recipient": "0x171c728A4c8F0eD81e5371275f5710A60a257aE3",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1797233396893121",
+          "received": "498202766603106879",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x1169a163197cb80903f749fc4ed350a030107db2728d2bb40b9587c75e9d77bd",
+            "0x5d3bf5993fe93fbc19b30c995a1aaba2043db11874cd2c4873897b1b115ecc5e"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0xbe618aa8fa7cb222f0c42e69ffcf1c7a4e2f661b01cf3c5386ff28d0c1f96aa1",
+          "recipient": "0x21cA15b8ddccee90e254e7d547E72A4610348841",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1577233540864542",
+          "received": "498422766459135458",
+          "quotedGas": 1433849,
+          "nullifiers": [
+            "0x75eb2c574fca425b046d2d7177b557ec30a91e0a1918d34430e1806379010f27",
+            "0x3647fb6a6573a38c03fca62836f3b3363e8d3dd91ca4cc8b2433d1b3457b508c"
+          ]
+        },
+        {
+          "symbol": "WBTC",
+          "mode": "idle",
+          "deposit": "0xe31be3a24a859926b03eb6d55bf979d5c05c031d8538add9cb1f3ab19e2dd615",
+          "recipient": "0xab3c9d9D64f9cc016702c95d8b65dfe7EA6e07C9",
+          "shares": "5000000",
+          "assets": "5000000",
+          "fee": "5571",
+          "received": "4994429",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x2d8f3ac6508aa6184f0128f55e7dbcf211cd5ca544e8385d00d20605077696c6",
+            "0x52fb4c877a53c46b25e6ff0c3cd3105a297ecc900b0b44ba10bd91dc4edf3c44"
+          ]
+        },
+        {
+          "symbol": "wstETH",
+          "mode": "idle",
+          "deposit": "0x7a177d5a02ebb4d7b646edb3de224ce6012dfceb5982fc6712aa6d4528199575",
+          "recipient": "0xA6473D5e5CE20c4A827646C221992F9d56F8fE06",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1444190614053880",
+          "received": "498555809385946120",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x4ec944b33bc548da07e9aa596f76bae72d44867f45079b7d5daf0cd71349b6ec",
+            "0x1b1daabc6c738e1074ebb4f061af155d6368d12a5d07b27f1ca34aaf2be9d72f"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0x521319db6a31bc06b178e093a2131cc454f60ec8e7ac80fc012ba31056f87ce3",
+          "recipient": "0xd64B38787DdE0a62aD34Cf6c1F06Df614E7F7807",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1797233396893121",
+          "received": "498202766603106879",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x650ac1e740cb58233865247b198003ab5a1226fe23202ffe4c52c6471de2a606",
+            "0x520d26425ce5262d3bf23b0f73d69d4a373484393be4ed161ffbcab560d831dc"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0x2c16f72414c15990df34e27cd112cf822d5b8530e008d770bc9e0a5286f7e854",
+          "recipient": "0xb021502756731D3584fa9be88D5886F58c19A55A",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1577233540864542",
+          "received": "498422766459135458",
+          "quotedGas": 1433849,
+          "nullifiers": [
+            "0x664607e3351529c821ef34a207789ebc4cf2fda72a82bfe068bef5b91688b804",
+            "0x304ac87818d6112503a6cf9e2d78ea165bd74ca82789754213de2f785e79cc06"
+          ]
+        },
+        {
+          "symbol": "WBTC",
+          "mode": "idle",
+          "deposit": "0x8cf8e1c0d961e6bd1896872ca19611cf11a8fd9eb19f804dc8b64d4996c5e790",
+          "recipient": "0xC449EC04fFCECa0F2817941567549cfA7fda3346",
+          "shares": "5000000",
+          "assets": "5000000",
+          "fee": "5571",
+          "received": "4994429",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x20d0568f3fec01de631becb3275d0ad21d9b8dca3f2646743ef12dae1fa0b3fb",
+            "0x19d2d839463be7487b9926d34aa2f1295e02b60f7307196f6c6a8f1d7e3b45a4"
+          ]
+        },
+        {
+          "symbol": "wstETH",
+          "mode": "idle",
+          "deposit": "0x39751c9ccc24771d8df1c45798b63ae4f58b9a31e1f7eba6be491fed86aeaf77",
+          "recipient": "0x3d836bCB0f70BACfa98E4f157BE24e38cec779c2",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1444190614053880",
+          "received": "498555809385946120",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x75c674d34b0dbe46735a573049d16dec1d48f9cb1c1ae11a1f1d0a294f518de2",
+            "0x2a75637c579b8ef51c95b5f94e883db970e3addd7a004fd70149aa1706b4ca96"
+          ]
+        },
+        {
+          "symbol": "WETH",
+          "mode": "idle",
+          "deposit": "0xe1ef30fd7a658798852ae2e2f802a468d0a29c384ee09dcc363c1ca5003fac08",
+          "recipient": "0x8FE042Cb2cb0A9c1339418AAB9269632Bd06D45A",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1797233396893121",
+          "received": "498202766603106879",
+          "quotedGas": 1633849,
+          "nullifiers": [
+            "0x1dbcbaf7484f3e0f7dceb833222583b159f9b0f46ced4a864a3d14f247667eb5",
+            "0x40e0c5760995c8921843a1c85749b4d52090d34d5e7bfb2b00a1af7728661a01"
+          ]
+        },
+        {
+          "symbol": "ETH",
+          "mode": "idle",
+          "deposit": "0xcc535a5a6ae76f95c0989c7a401218a303958492f6f00f3e10028fb096ec86cb",
+          "recipient": "0xcAd69483b553B207D20c0eC7CbD3b7a39916779b",
+          "shares": "500000000000000000",
+          "assets": "500000000000000000",
+          "fee": "1577233540864542",
+          "received": "498422766459135458",
+          "quotedGas": 1433849,
+          "nullifiers": [
+            "0x0a7a95e9334787703b7d884138c512727d1ac8663785b3b07932acd87de6f7ff",
+            "0x040b97fc34437a9027657e5d460a14ff6177389d5242cb4d6fa5b8b4201e3613"
+          ]
+        }
+      ]
+    }
+  ]
+}

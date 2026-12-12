@@ -1,0 +1,338 @@
+import { expect, it, vi } from "vitest";
+import { Interface, ZeroAddress } from "ethers";
+import { isBatchTier } from "@seal-pool/sdk/stark";
+import mixed from "../../../docs/operations/evidence/ethereum-mixed-batches-fork.json";
+import {
+  checkMainnetFee,
+  checkMainnetRfqFee,
+  feeCeilingWei,
+  feeTokenCeiling,
+} from "./relay-fee-ceiling";
+import { accountRpc } from "./rpc";
+import type { Config } from "./types";
+
+vi.mock("./rpc", () => ({
+  accountRpc: vi.fn(),
+  latestBlock: async () => ({
+    number: 33,
+    timestamp: 100_000,
+    baseFeePerGas: 8n,
+  }),
+}));
+const id = "0x" + "0".repeat(64);
+const pool = "0x" + "1".repeat(40);
+const config = {
+  chainId: 1,
+  sealPool: {
+    pool,
+    positions: [{ id, token: ZeroAddress, mode: "idle", decimals: 18 }],
+  },
+} as unknown as Config;
+
+it("keeps the conversion ceiling at six million gas plus the wallet markup", () => {
+  expect(feeCeilingWei("convert", 10n)).toBe(78_000_000n);
+  expect(
+    feeCeilingWei("convert", 10n, true) - feeCeilingWei("convert", 10n),
+  ).toBe(feeCeilingWei("withdraw", 10n, true) - feeCeilingWei("withdraw", 10n));
+});
+
+it("enforces an exact native ceiling for a background claim, independent of its payment value", async () => {
+  vi.mocked(accountRpc).mockReturnValue({
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  const cap = feeCeilingWei("transfer", 10n) + 1n;
+  await checkMainnetFee(config, "transfer", id, cap);
+  await expect(
+    checkMainnetFee(config, "transfer", id, cap + 1n),
+  ).rejects.toThrow(/exceeds/);
+  expect(feeCeilingWei("transfer", 10n, true)).toBeGreaterThan(cap);
+});
+
+it("converts Aave fee notes at the pinned block and checks payout fees in underlying units", async () => {
+  const iface = new Interface([
+    "function previewDeposit(address,uint256,uint256) view returns(uint256)",
+  ]);
+  const call = vi.fn(async (tx: { data: string; blockTag: number }) => {
+    expect(tx.blockTag).toBe(33);
+    const [token, mode, amount] = iface.decodeFunctionData(
+      "previewDeposit",
+      tx.data,
+    );
+    expect(token).toBe(ZeroAddress);
+    expect(mode).toBe(1n);
+    return iface.encodeFunctionResult("previewDeposit", [amount * 3n]);
+  });
+  vi.mocked(accountRpc).mockReturnValue({
+    call,
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  const aaveId = "0x" + (1n << 160n).toString(16).padStart(64, "0");
+  const aave = {
+    ...config,
+    sealPool: {
+      ...config.sealPool!,
+      positions: config.sealPool!.positions.map((p) => ({
+        ...p,
+        id: aaveId,
+        mode: "aave" as const,
+      })),
+    },
+  };
+  await checkMainnetFee(
+    aave,
+    "transfer",
+    aaveId,
+    feeCeilingWei("transfer", 10n) * 3n + 1n,
+  );
+  await expect(
+    checkMainnetFee(
+      aave,
+      "transfer",
+      aaveId,
+      feeCeilingWei("transfer", 10n) * 3n + 2n,
+    ),
+  ).rejects.toThrow(/exceeds/);
+  for (const operation of ["withdraw", "convert"] as const) {
+    const cap = feeCeilingWei(operation, 10n);
+    await checkMainnetFee(aave, operation, aaveId, cap);
+    await expect(
+      checkMainnetFee(aave, operation, aaveId, cap + 1n),
+    ).rejects.toThrow(/exceeds/);
+  }
+  const expected = feeCeilingWei("deposit", 10n);
+  await checkMainnetFee(aave, "deposit", aaveId, {
+    expected,
+    maximum: expected,
+  });
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it("checks the sponsored deposit quote and the signed cap independently with one gas read", async () => {
+  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  // At a base fee of 8 the next block costs at most 9. The service budgets
+  // 800,000 gas and can sign at 18 plus the same one-wei tip.
+  const expected = (800_000n * 10n * 13n) / 10n;
+  const maximum = (800_000n * 19n * 13n) / 10n;
+  await checkMainnetFee(config, "deposit", id, { expected, maximum });
+  expect(gas).toHaveBeenCalledTimes(1);
+  await expect(checkMainnetFee(config, "deposit", id, maximum)).rejects.toThrow(
+    /Missing deposit/,
+  );
+  await expect(
+    checkMainnetFee(config, "deposit", id, {
+      expected: expected + 1n,
+      maximum,
+    }),
+  ).rejects.toThrow(/exceeds/);
+  await expect(
+    checkMainnetFee(config, "deposit", id, {
+      expected,
+      maximum: maximum + 1n,
+    }),
+  ).rejects.toThrow(/exceeds/);
+});
+
+it("covers the actual per-position gas quotes from all 28 mixed fork withdrawals", () => {
+  expect(mixed.batches.map((batch) => batch.tier)).toEqual([4, 8, 16]);
+  for (const { tier, actions } of mixed.batches) {
+    if (!isBatchTier(tier)) throw new Error("Unknown receipt tier");
+    expect(actions).toHaveLength(tier);
+    for (const { mode, symbol, quotedGas } of actions) {
+      // Only the native/token distinction affects the payout allowance.
+      const token = symbol === "ETH" ? ZeroAddress : pool;
+      const cap = feeCeilingWei("withdraw", 10_000n, false, {
+        tier,
+        token,
+        mode,
+      });
+      expect(cap).toBeGreaterThanOrEqual(BigInt(quotedGas) * 13_000n);
+    }
+  }
+});
+
+it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
+  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  const measured = [
+    [4, 16_269_321n],
+    [8, 17_260_801n],
+    [16, 19_608_000n],
+  ] as const;
+  const quotes = measured.map(([tier, routeGas]) => {
+    const common = ((routeGas + 1_028_479n) * 12n + 9n) / 10n;
+    const slot = (common + BigInt(tier) - 1n) / BigInt(tier);
+    const cap = (slot * 12n * 130n + 99n) / 100n;
+    return { tier, fee: String(cap) };
+  });
+  await checkMainnetFee(config, "withdraw", id, quotes);
+  expect(gas).toHaveBeenCalledTimes(1);
+  for (const quote of quotes) {
+    await expect(
+      checkMainnetFee(config, "withdraw", id, [
+        { ...quote, fee: String(BigInt(quote.fee) + 1n) },
+        ...quotes,
+      ]),
+    ).rejects.toThrow(/exceeds/);
+  }
+});
+
+it("charges token and reserve payout allowances only to the withdrawing slot", () => {
+  const idle = { tier: 16 as const, token: ZeroAddress, mode: "idle" };
+  const token = { ...idle, token: pool };
+  const reserve = { ...token, mode: "aave" };
+  const nativeGas = feeCeilingWei("withdraw", 10n, false, idle);
+  expect(feeCeilingWei("withdraw", 10n, false, token) - nativeGas).toBe(
+    200_000n * 13n,
+  );
+  expect(feeCeilingWei("withdraw", 10n, false, reserve) - nativeGas).toBe(
+    500_000n * 13n,
+  );
+  expect(feeCeilingWei("transfer", 10n, false, reserve)).toBe(
+    feeCeilingWei("transfer", 10n, false, idle),
+  );
+  expect(feeCeilingWei("transfer", 10n, true, reserve)).toBeGreaterThan(
+    feeCeilingWei("transfer", 10n, false, reserve),
+  );
+});
+
+it("rounds a token ceiling in smallest units and rejects a missing price", () => {
+  expect(feeTokenCeiling(10n ** 15n, 6, 2000n, 1n)).toBe(2_000_000n);
+  expect(feeTokenCeiling(1n, 6, 2000n, 1n)).toBe(1n);
+  expect(() => feeTokenCeiling(1n, 6, 2000n, 0n)).toThrow();
+});
+
+it("requires a fresh round for both sides of a USDC withdrawal quote", async () => {
+  const ethFeed = "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419";
+  const token = "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  const position = {
+    id: "0x" + token.slice(2).padStart(64, "0"),
+    symbol: "USDC",
+    token,
+    mode: "idle" as const,
+    decimals: 6,
+  };
+  const usdc = {
+    ...config,
+    sealPool: { ...config.sealPool!, positions: [position] },
+  };
+  const iface = new Interface([
+    "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)",
+  ]);
+  let ethAge = 3960;
+  let usdcAge = 91_080;
+  const call = async (tx: { to: string; blockTag: number }) => {
+    expect(tx.blockTag).toBe(33);
+    const native = tx.to.toLowerCase() === ethFeed;
+    const updated = 100_000 - (native ? ethAge : usdcAge);
+    return iface.encodeFunctionResult("latestRoundData", [
+      7n,
+      (native ? 2000n : 1n) * 10n ** 8n,
+      updated,
+      updated,
+      7n,
+    ]);
+  };
+  vi.mocked(accountRpc).mockReturnValue({
+    call,
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  await checkMainnetFee(usdc, "withdraw", position.id, 1n);
+  ethAge++;
+  await expect(
+    checkMainnetFee(usdc, "withdraw", position.id, 1n),
+  ).rejects.toThrow(/fresh/);
+  ethAge = 0;
+  usdcAge++;
+  await expect(
+    checkMainnetFee(usdc, "withdraw", position.id, 1n),
+  ).rejects.toThrow(/fresh/);
+});
+
+it("requires a disclosed mainnet maker charge and checks its upper bound", async () => {
+  vi.mocked(accountRpc).mockReturnValue({
+    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+  } as never);
+  await expect(checkMainnetRfqFee(config, id)).rejects.toThrow(/disclose/);
+  await checkMainnetRfqFee(config, id, "0");
+  const limit = feeCeilingWei("rfq", 10n);
+  await checkMainnetRfqFee(config, id, String(limit));
+  await expect(
+    checkMainnetRfqFee(config, id, String(limit + 1n)),
+  ).rejects.toThrow(/exceeds/);
+});
+
+it.each(["direct", "batch"] as const)(
+  "checks the %s fee again when a fresh note needs an inline commit",
+  async (route) => {
+    const { fundsRelay, batchRelay } = await import("./seal-wallet");
+    const batch = route === "batch";
+    const operation = batch ? "withdraw" : "transfer";
+    const relayer = "0x" + "2".repeat(40);
+    const submissionKey = "3".repeat(64);
+    const setup = {
+      ...config,
+      relayerUrl: "https://relay.example",
+      relayerSubmissionKey: submissionKey,
+    };
+    const info = {
+      stack: "hash-based",
+      chainId: "1",
+      pool,
+      relayer,
+      operations: [operation],
+      submissionKey,
+    };
+    const tier = 16;
+    const cap = batch
+      ? feeCeilingWei("withdraw", 12n, true, {
+          tier,
+          token: ZeroAddress,
+          mode: "idle",
+        })
+      : feeCeilingWei("transfer", 10n, true) + 1n;
+    const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
+    vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+    let refreshed = cap;
+    // Only the HTTP responses are fixtures. Use the SDK's actual quote and
+    // requote paths, including the reduced wait for a new batch root.
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/relay/info")) return Response.json(info);
+      expect(url).toMatch(/\/relay\/quote$/);
+      const request = JSON.parse(String(init?.body));
+      const newRoot = !!request.newRoot;
+      const window = newRoot ? 3600 : 14400;
+      const quote = {
+        ...info,
+        id: (newRoot ? "4" : "5").repeat(64),
+        operation,
+        feePosition: id,
+        fee: String(newRoot ? refreshed : 1n),
+        ...(batch ? { tier } : { feeNote: { pre: id } }),
+        newRoot,
+        deadline: String(100_000 + (batch ? window : 300)),
+        route,
+        transport: "private-queue",
+        sizeClass: batch ? 196608 : 98304,
+      };
+      return Response.json(batch ? { quotes: [{ quote, window }] } : quote);
+    });
+    try {
+      const initial = batch
+        ? (await batchRelay(setup, "withdraw", id, 100_000n, {
+            tier,
+            window: 14400,
+            route: { tiers: [tier], windows: [3600, 14400], defaultTier: tier },
+          }))!.relay
+        : await fundsRelay(setup, "transfer", id, 100_000n);
+      const accepted = await initial.requote!(true);
+      expect(accepted.publicFee ?? accepted.fee?.shares).toBe(cap);
+      if (batch) expect(accepted.timeoutSeconds).toBe(3600);
+      refreshed++;
+      await expect(initial.requote!(true)).rejects.toThrow(/exceeds/);
+      expect(gas).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

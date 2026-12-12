@@ -1,0 +1,477 @@
+/* Swap-specific hierarchy, loaded after the shared transaction layouts. */
+.swap-dialog .modal-header {
+  margin-bottom: 20px;
+}
+
+.swap-dialog > .modal-content {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.swap-dialog .swap-header-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.swap-dialog .swap-header-meta .modal-subtitle {
+  margin: 0;
+}
+
+.swap-dialog .intent-validity-compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.swap-dialog .intent-validity-compact:has(.intent-race-warning) {
+  flex-basis: 100%;
+}
+
+.swap-dialog .intent-validity-compact > .fine-print {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.swap-dialog .intent-validity-compact > .intent-race-warning {
+  flex-basis: 100%;
+}
+
+.swap-dialog .swap-summary {
+  gap: 10px;
+}
+
+.swap-dialog .swap-summary > .swap-detail-primary {
+  order: -1;
+  padding-block: 3px;
+}
+
+.swap-dialog .swap-detail-primary dt {
+  color: var(--text);
+}
+
+.swap-dialog .swap-detail-primary dd {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.swap-dialog .swap-detail-primary .financial-value-skeleton {
+  width: 112px;
+}
+
+.swap-dialog
+  .swap-summary:has(> .swap-detail-primary)
+  > .swap-detail:not(.swap-detail-primary):first-child {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.swap-dialog .swap-detail:not(.swap-detail-primary) dd {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.swap-dialog .action-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 10px 28px;
+  border-top: 0;
+  margin-top: 20px;
+  padding-top: 0;
+}
+
+.swap-dialog .action-feedback > * {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.swap-dialog .action-feedback > .submission-status,
+.swap-dialog .action-feedback > .form-error,
+.swap-dialog .action-feedback > .fine-print {
+  grid-column: 1 / -1;
+}
+
+.swap-dialog .action-feedback > .button.swap-submit {
+  width: 100%;
+  margin: 0;
+  min-height: 50px;
+}
+
+.swap-dialog .action-feedback > .swap-privacy-note {
+  margin: 0;
+  padding: 0;
+}
+
+.swap-dialog:has(.transaction-in-progress) .action-feedback {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.modal.modal-stable.swap-dialog:has(.transaction-in-progress:not([open])) {
+  width: min(720px, calc(100vw - 32px));
+  height: auto;
+}
+
+/* Place confirmation below the inputs, alongside the taller review column. */
+@media (min-width: 761px) {
+  .swap-dialog
+    .action-review-form:has(.transaction-body:not([hidden])):not(
+      :has(.transaction-in-progress)
+    ) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: min-content minmax(0, 1fr);
+    grid-template-areas:
+      "fields review"
+      "feedback review";
+    align-content: start;
+    gap: 16px 28px;
+  }
+
+  .swap-dialog .transaction-details:not(.transaction-in-progress),
+  .swap-dialog
+    .action-review-form:not(:has(.transaction-in-progress))
+    .transaction-body:not([hidden]) {
+    display: contents;
+  }
+
+  /* Browsers with a details content wrapper must also expose its grid items. */
+  .swap-dialog
+    .transaction-details:not(.transaction-in-progress)::details-content {
+    display: contents;
+  }
+
+  .swap-dialog .action-fields {
+    grid-area: fields;
+  }
+
+  .swap-dialog .action-review {
+    grid-area: review;
+  }
+
+  .swap-dialog .action-feedback {
+    grid-area: feedback;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: start;
+    margin-top: 0;
+  }
+}
+
+.relay-recovery.relay-recovery-neutral {
+  border-color: var(--border);
+  background: var(--surface-soft);
+}
+
+.relay-recovery-neutral > svg,
+.relay-recovery-neutral strong {
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .swap-dialog .action-feedback {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 16px;
+  }
+
+  .swap-dialog .modal-header {
+    margin-bottom: 16px;
+  }
+}
+
+.swap-order-tabs {
+  display: flex;
+  gap: 4px;
+}
+.swap-order-tabs button {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.swap-order-tabs button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--blue-soft);
+  font-weight: 700;
+}
+.swap-order-tabs button:disabled {
+  cursor: not-allowed;
+}
+.limit-order-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-block: 14px;
+  padding-inline: 6px;
+}
+.limit-order-expiry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.limit-order-duration {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-left: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+.limit-order-duration:focus-within {
+  border-color: var(--blue);
+}
+.limit-order-duration input {
+  width: calc(5ch + 16px);
+  min-height: 42px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  appearance: textfield;
+}
+.limit-order-duration input:focus {
+  outline: none;
+}
+.limit-order-duration input::-webkit-inner-spin-button,
+.limit-order-duration input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.limit-order-unit {
+  position: relative;
+}
+.limit-order-unit-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 82px;
+  min-height: 42px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.limit-order-unit-trigger:hover,
+.limit-order-unit-trigger[aria-expanded="true"] {
+  background: var(--action-hover);
+}
+.limit-order-unit-menu {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 124px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px #0004;
+}
+.limit-order-unit-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+}
+.limit-order-unit-menu button[aria-selected="true"] {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.limit-order-unit-menu button:hover {
+  background: var(--action-hover);
+}
+.limit-order-unit-menu button:focus-visible {
+  outline-offset: -3px;
+}
+.limit-order-fields p {
+  flex: 1 1 190px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.modal.modal-compact.limit-order-dialog {
+  width: 480px;
+  max-height: calc(100dvh - 32px);
+  padding: clamp(16px, 5vw, 24px);
+  overscroll-behavior: contain;
+}
+.limit-order-dialog .modal-header {
+  padding-right: 34px;
+  margin-bottom: 16px;
+}
+.limit-order-dialog .modal-subtitle {
+  margin: 3px 0 0;
+}
+.limit-order-pair {
+  position: relative;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.limit-order-pair > svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+}
+.limit-order-amounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px;
+}
+.limit-order-amounts,
+.limit-order-terms,
+.limit-order-dialog dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.limit-order-amounts dt {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.limit-order-amounts dd {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: clamp(14px, 3.8vw, 18px);
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.limit-order-amounts .token-badge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+.limit-order-stage {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.limit-order-terms {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.limit-order-terms > div,
+.limit-order-route {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+}
+.limit-order-terms dd {
+  min-width: 0;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.limit-order-terms .limit-order-total {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 650;
+}
+.limit-order-route {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.limit-order-route strong {
+  color: var(--text);
+  text-align: right;
+}
+.limit-order-note,
+.limit-order-placed {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.limit-order-note svg,
+.limit-order-placed svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.limit-order-placed strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.limit-order-placed p {
+  margin: 2px 0 0;
+}
+.limit-order-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: 8px;
+}
+.limit-order-actions .button {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+.limit-orders-panel {
+  width: 100%;
+  margin-top: 24px;
+  padding: 24px;
+}
+.limit-orders-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.limit-orders-panel th,
+.limit-orders-panel td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.limit-orders-panel .position-table {
+  overflow-x: auto;
+}
+@media (max-width: 600px) {
+  .limit-orders-panel {
+    padding: 18px;
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "name": "seal-pool-mono",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "apps/web",
+    "apps/landing",
+    "seal-pool/packages/sdk",
+    "seal-pool/packages/contracts",
+    "crates/seal-wasm/js"
+  ],
+  "dependencies": {
+    "@vercel/analytics": "2.0.1"
+  },
+  "devDependencies": {
+    "@noble/post-quantum": "0.7.1",
+    "@openzeppelin/contracts": "5.0.2",
+    "@types/node": "22.20.4",
+    "@vitest/mocker": "5.0.5",
+    "marked": "18.0.13",
+    "mermaid": "12.0.0",
+    "prettier": "3.3.3",
+    "solhint": "6.2.4",
+    "typescript": "7.0.2",
+    "vite": "8.3.3",
+    "vitest": "5.0.5",
+    "rolldown": "1.2.11",
+    "ethers": "6.17.0"
+  },
+  "overrides": {
+    "axios": "1.18.1",
+    "underscore": "1.13.8",
+    "ethers": {
+      ".": "$ethers",
+      "ws": "8.23.2"
+    },
+    "@metamask/utils": {
+      "uuid": "11.1.1"
+    },
+    "lodash-es": "4.18.1",
+    "katex": "0.18.2",
+    "dompurify": "3.5.1",
+    "fast-uri": "3.1.9",
+    "solhint": {
+      "glob": "14.0.9"
+    }
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "type": "module",
+  "scripts": {
+    "postinstall": "node --experimental-strip-types ../../scripts/build/link-workspace.ts && node --experimental-strip-types ../../scripts/build/build-proof-workers.ts"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "solc": "0.8.36+commit.8a079791",
+  "foundry": "1.5.1",
+  "compilerSettings": {
+    "optimizer": { "enabled": true, "runs": 200 },
+    "evmVersion": "cancun",
+    "viaIR": false,
+    "metadata": { "bytecodeHash": "none", "appendCBOR": false }
+  }
+}

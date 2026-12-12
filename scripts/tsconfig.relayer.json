@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"],
+    "typeRoots": [
+      "../node_modules/@types",
+      "../seal-pool/packages/sdk/node_modules/@types"
+    ]
+  },
+  "include": [
+    "../node_modules/vite/client.d.ts",
+    "dev/local-intent-service.ts",
+    "tests/integration/relayer-seal-fork.ts",
+    "tests/integration/stark-sdk-fork.ts"
+  ]
+}

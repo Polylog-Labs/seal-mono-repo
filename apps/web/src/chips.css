@@ -1,0 +1,60 @@
+/*
+ * Chips: a few common values side by side, the chosen one pressed (limit price, order expiry,
+ * payment link expiry, Shield amounts). Global, because the Transfers and Shield pages use them
+ * without the trading stylesheet.
+ */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chip {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast),
+    border-color var(--ease-fast);
+}
+.chip:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--edge);
+}
+.chip[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--surface-soft);
+  border-color: var(--edge);
+}
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* An expiry chosen from chips, or a custom amount and unit (ExpiryChips). */
+.expiry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+/* Custom expiry: amount and unit under the chips. */
+.expiry-custom {
+  flex-basis: 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+.expiry-custom .limit-order-expiry {
+  margin: 0;
+}

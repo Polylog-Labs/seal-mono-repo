@@ -1,0 +1,68 @@
+{
+  "chainId": 11155111,
+  "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+  "weth": "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c",
+  "mockAave": {
+    "addressesProvider": "0x012bAC54348C0E635dCAc9D5FB99f06F24136C9A",
+    "faucet": "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D"
+  },
+  "solver": {
+    "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+    "quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3",
+    "wrappedNative": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+    "feeTiers": [100, 500, 3000, 10000],
+    "pollSeconds": 4,
+    "maxFeePerGasWei": "2000000000",
+    "mockMarket": {
+      "router": "0x3e349b5A0995fC94C6f770c84cAdB5cAe21e237a",
+      "quoter": "0xbAb3De14F82FB115981C906cB86362Aa9e46B172",
+      "poolFee": 500,
+      "hub": "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8",
+      "assets": [
+        "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8",
+        "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
+        "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
+        "0x29f2D40B0605204364af54EC677bD022dA425d03"
+      ]
+    }
+  },
+  "assets": [
+    {
+      "symbol": "USDC",
+      "address": "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8",
+      "decimals": 6,
+      "stablecoin": true,
+      "modes": ["idle", "aave"],
+      "aprBps": 500
+    },
+    {
+      "symbol": "USDT",
+      "address": "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
+      "decimals": 6,
+      "stablecoin": true,
+      "modes": ["idle", "aave"],
+      "aprBps": 500
+    },
+    {
+      "symbol": "DAI",
+      "address": "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
+      "decimals": 18,
+      "stablecoin": true,
+      "modes": ["idle", "aave"],
+      "aprBps": 500
+    },
+    {
+      "symbol": "WBTC",
+      "address": "0x29f2D40B0605204364af54EC677bD022dA425d03",
+      "decimals": 8,
+      "stablecoin": false,
+      "modes": ["idle", "aave"],
+      "aprBps": 100
+    }
+  ],
+  "mockMarketPools": [
+    "0x1B0Ef476b5aCD5ec4635228A7d7967961a0e3F33",
+    "0x3852DaD5e08a355dF96c6ebD67a3Ce005203540C",
+    "0xb7a68DA0A884E7cA82237EA370f529313e1b9B48"
+  ]
+}

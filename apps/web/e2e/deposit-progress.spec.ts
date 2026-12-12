@@ -1,0 +1,90 @@
+import { expect, test, type Page } from "./fixtures/test";
+
+/** The docked deposit panel: `?view=` progress, failed or success (fixtures/deposit-progress.tsx). */
+const fixture = (query: string) =>
+  `/e2e/fixtures/deposit-progress.html?${query}`;
+const dark = async (page: Page) => {
+  await page.evaluate(() => localStorage.setItem("seal:appearance", "blue"));
+  await page.reload();
+};
+
+test("a sponsored deposit lists its stages, and the running one says what is happening", async ({
+  page,
+}) => {
+  await page.goto(fixture("stage=send"));
+  const steps = page
+    .getByRole("dialog", { name: "Depositing funds" })
+    .getByRole("list", { name: "Steps" })
+    .getByRole("listitem");
+  await expect(steps).toHaveText([
+    /^Signed in your wallet, done$/,
+    /^Sent to the intent service, done$/,
+    /^Picked up by the intent service, done$/,
+    /^Transaction sent, in progress.*about to send it\.$/,
+    /^5Confirmed on chain, waiting$/,
+    /^6Private balance updated, waiting$/,
+  ]);
+  await expect(steps.nth(3)).toHaveAttribute("data-state", "running");
+});
+
+test("a wallet deposit lists approval, the deposit, confirmation and the balance", async ({
+  page,
+}) => {
+  await page.goto(fixture("kind=wallet&stage=confirm"));
+  const steps = page.getByRole("list", { name: "Steps" }).getByRole("listitem");
+  await expect(steps).toHaveText([
+    /^Token approved, done$/,
+    /^Deposit sent from your wallet, done$/,
+    /^Confirmed on chain, in progress/,
+    /^4Private balance updated, waiting$/,
+  ]);
+});
+
+test("a deposit that fails marks the stage it stopped at, beside the error", async ({
+  page,
+}) => {
+  await page.goto(fixture("view=failed&stage=pickup"));
+  const panel = page.getByRole("dialog", { name: "Request status" });
+  const steps = panel
+    .getByRole("list", { name: "Steps" })
+    .getByRole("listitem");
+  await expect(steps.nth(1)).toHaveAttribute("data-state", "done");
+  await expect(steps.nth(2)).toHaveAttribute("data-state", "failed");
+  await expect(steps.nth(2)).toContainText(
+    "Picked up by the intent service, failed",
+  );
+  await expect(steps.nth(3)).toHaveAttribute("data-state", "waiting");
+  await expect(panel.getByRole("alert")).toContainText(
+    "The intent service did not execute this deposit.",
+  );
+});
+
+for (const theme of ["light", "dark"] as const)
+  test(`the deposit receipt's countdown bar clears its check mark at every width (${theme})`, async ({
+    page,
+  }) => {
+    await page.goto(fixture("view=success"));
+    if (theme === "dark") await dark(page);
+    const panel = page.getByRole("dialog", { name: "Deposit complete" });
+    const title = panel.getByRole("heading", { name: "Deposit complete" });
+    const timer = panel.locator(".transaction-completion-timer");
+    const icon = panel.locator(".transaction-completion-icon");
+    for (const width of [1440, 1024, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(timer).toBeVisible();
+      const [heading, bar, check] = await Promise.all(
+        [title, timer, icon].map(async (part) => (await part.boundingBox())!),
+      );
+      // Title, then the bar, then the check mark: none of them touch.
+      expect(bar.y, `bar below the title at ${width}px`).toBeGreaterThanOrEqual(
+        heading.y + heading.height,
+      );
+      expect(
+        check.y - (bar.y + bar.height),
+        `room between the bar and the check mark at ${width}px`,
+      ).toBeGreaterThanOrEqual(12);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+  });

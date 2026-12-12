@@ -1,0 +1,83 @@
+# Transfer Delivery
+
+On the hash-based pool a payment reaches its receiver as a **memo**
+(docs/hash-based/SPEC.md §4.13). Every action binds `memoHash = keccak256(memo)` in its proof's
+context, and the pool's `Transact` or `Consolidate` event records that hash. The memo itself, a
+1,502-byte X-Wing envelope (format byte `0x02`) sealed to the receiver's viewing key, never goes
+on chain. Every memo has that one size, padded with random bytes, so its length shows neither the
+asset, the amount nor the kind of payment.
+
+The relayer started by `make run` keeps memos in its PostgreSQL database (schema `seal_delivery`,
+[030_memo_store.sql](../../intent-service-rs/migrations/030_memo_store.sql)) and serves them to
+anyone, by hash and as one feed. A store can withhold a memo but never alter one: a memo is
+accepted only when it hashes to the bound value.
+
+## Sender and receiver flow
+
+1. The sender's wallet encrypts the memo and keeps it in its encrypted account before anything is
+   sent. A pending payment also has a payment file, the fallback for a receiver who never sees
+   the memo; the sender can reclaim an unclaimed pending payment after seven days.
+2. A relayed action carries its memo in the sealed submission (`POST /relay/submit`). The relayer
+   stores it once the action is mined. An action the wallet sends itself uploads its memo:
+   `PUT /memos/{memoHash}` with the raw bytes, under admission work.
+3. The receiver fetches the memo of every `Transact` and `Consolidate` event in the pool's logs
+   by `GET /memos/{memoHash}` and tries each with its viewing key. A memo that opens names a
+   note; the wallet checks it against the pool's events before showing it. A reclaimable
+   transfer to a SEAL address carries the pending note's `refundPk` and `rho` in its memo (role
+   5, SPEC §4.13), so the receiver holds it to claim with no payment file. A direct one carries
+   the note's `blind` (role 6), so the note is ready to spend.
+4. Recovery from the 24 words alone needs no memo: each output the words derive carries a
+   symmetric hint on chain, and the wallet rebuilds its notes from the pool's logs, read from the
+   relayer's `GET /history/logs` or its own RPC.
+
+## API and storage
+
+| Route                                      | Answer                                                                                                                                                           |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /memos/{memoHash}`                    | Stores 1,502 bytes of format `0x02` that hash to `memoHash`. `422 memo_mismatch` otherwise. Admission work as every write.                                       |
+| `GET /memos/{memoHash}`                    | The memo's bytes (`application/octet-stream`), backed or provisional, or `404`.                                                                                  |
+| `GET /memos/feed?after=N&limit=M[&wait=S]` | Every backed memo after sequence `N`, with its bytes, as `entries`, `next`, `hasMore` and `head`. A caught-up read may wait up to `S` seconds for the next memo. |
+
+A memo is **backed** once an indexed `Transact` or `Consolidate` of the pool binds its hash: it is
+then kept and joins the feed in the order it was backed. Until then it is **provisional**: it
+expires after an hour, and at most 1,000 wait at once, so uploads nothing binds cannot fill the
+store. A relayer's own actions' memos are backed when their events are indexed.
+
+### Replication
+
+`archivePeers` in the service configuration lists up to eight other relayers as HTTPS origins,
+such as `["https://intent.example.org"]`. The service reads each peer's `GET /memos/feed` from
+where it stopped, checks each memo's form and hash, and keeps those that a finalized event in its
+own history backs, so no peer has to be trusted. One whose event this relayer has not seen yet is
+retried for a few passes, then skipped. The same list names the relayers that copy account
+backups.
+
+### Storage
+
+The quota is 1 GiB of accounted memo data (`seal_delivery.state.max_bytes`). Queries use bound
+parameters, verified TLS and a bounded connection pool; connection details and SQL errors are not
+sent to clients.
+
+## Reading the memo store
+
+Every wallet asks for the memo of every pool log by its hash, eight at a time, whatever payments
+are its own, and tries every memo locally. So the relayer learns that a device uses SEAL, its
+network address and when it is online, but not which payments it receives, or that two payments
+went to the same receiver. The feed serves relayers that copy the store and other readers. Tor
+hides the network address as well.
+
+The relayer sees ciphertext and hashes, never keys or plaintext. It can observe upload timing and
+request metadata. Encryption does not provide network anonymity.
+
+## Activation and verification
+
+`make run` applies the schema on every start; `make delivery-migrate` applies it once as the
+database owner when the service's role may not create tables. `SEAL_TRANSFER_DATABASE_URL`
+optionally selects a separate server credential; otherwise `SEAL_DATABASE_URL` is used. Never
+expose a PostgreSQL URL through a `VITE_*` setting or an HTTP response.
+
+`cargo test --locked --manifest-path intent-service-rs/Cargo.toml memos -- --ignored` runs the
+store against a disposable loopback PostgreSQL (`SEAL_TEST_PG_BIN` selects an installation):
+provisional and backed memos, expiry and the feed. `just test-relayer-fork` checks, on an Anvil
+mainnet fork, that the memos of relayed actions are stored once mined, served by hash and listed
+in the feed, and that a receiver's scan finds a payment through them.

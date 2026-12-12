@@ -1,0 +1,172 @@
+.deposit-to-address {
+  display: grid;
+  gap: 18px;
+}
+.exchange-deposit {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.exchange-deposit h4 {
+  margin: 0;
+}
+.exchange-deposit-address {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  min-width: 0;
+  text-align: center;
+}
+.exchange-deposit-controls {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+.exchange-deposit-controls.with-recovery > .copy-control,
+.exchange-deposit-controls.with-recovery > .button {
+  width: calc(100% - 50px);
+}
+.exchange-deposit-label {
+  margin: 0;
+  text-wrap: balance;
+  color: var(--muted);
+  font-size: 15px;
+}
+.exchange-deposit-label strong {
+  color: var(--text);
+}
+.exchange-deposit-qr {
+  width: 184px;
+  height: 184px;
+  max-width: 100%;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #102b26;
+  display: grid;
+  place-items: center;
+}
+.exchange-deposit-code {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.exchange-deposit-code,
+.exchange-deposit-pending code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.exchange-deposit-address .full-width,
+.deposit-rescue .full-width {
+  margin-top: 0;
+}
+/* Recovery: folded away until it's needed, then three plain fields. */
+.deposit-rescue > summary.button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  cursor: pointer;
+  list-style: none;
+}
+.exchange-deposit-controls .deposit-rescue > summary {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+.deposit-rescue[open] {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.deposit-rescue[open] > summary {
+  color: var(--blue);
+}
+.deposit-rescue summary::-webkit-details-marker {
+  display: none;
+}
+.deposit-rescue fieldset {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.deposit-rescue label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.deposit-rescue input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+.deposit-rescue p {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.exchange-deposit-waiting,
+.exchange-deposit-pending {
+  display: grid;
+  gap: 6px;
+}
+.exchange-deposit-pending p {
+  margin: 0;
+}
+.exchange-deposit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.exchange-deposit-sweep,
+.exchange-deposit-costs {
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+.exchange-deposit-sweep {
+  display: grid;
+  gap: 8px;
+}
+.exchange-deposit-sweep > .review-steps,
+.exchange-deposit-transaction {
+  margin: 0;
+}
+.exchange-deposit-sweep:is([data-state="checking"], [data-state="watching"])
+  .review-steps
+  > li:first-child {
+  opacity: 1;
+}
+.exchange-deposit-transaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-inline: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The sandbox shows a sentence where a live account shows its deposit address. */
+.exchange-deposit-code.demo-deposit-placeholder {
+  font-family: inherit;
+  color: var(--muted);
+  text-align: center;
+}
