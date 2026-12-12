@@ -24,6 +24,7 @@ import SealStark.SamplerReply
 import SealStark.ChallengeView
 import SealStark.RefillTrace
 import SealStark.IdealCache
+import SealStark.LazyDraw
 import SealStark.LeafDisclosure
 import SealStark.PowerTables
 import SealStark.CompressedQueries

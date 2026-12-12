@@ -175,8 +175,8 @@ least two units it consumes five zeros from the next digest, leaves three
 words, and records exactly one refill key.
 
 The result bounds the number of keys whose answers must be retained.
-Conditional sampling still uses a full finite table. A comparison between
-the evolving lazy oracle and these per-prefix experiments remains open.
+Conditional sampling still uses a full finite table. The lazy-oracle
+comparison below accounts for which cells become visible.
 
 ## First missing bridge
 
@@ -235,8 +235,24 @@ output of the original ideal game.
 digest, leaving both caches untouched. For a fresh prefix, `fresh_cost`
 bounds the distance from the fixed-cache sampler to this same ideal
 dispatch by `2^-126 + (2n + 1)/2^256` for at most `n` prior refill keys.
-The continuation can inspect both caches. This still requires a comparison
-with the actual lazy digest oracle and composition across adaptive calls.
+The continuation can inspect both caches.
+
+[LazyDraw](../arklib/SealStark/LazyDraw.lean) connects the fresh-call
+calculation to the real lazy digest oracle. Given any cache missing the
+requested prefix, `fresh` gives equality in distribution of the sampler
+reply **and the resulting oracle state**. Resampling a hidden cell of
+a uniform table models the first miss at a 32-byte input. A cache hit
+draws no new answer, even when a refill repeats a previous digest.
+`project_result` extracts exactly the consumed refill cache. `restored`
+reconstructs the full state from that cache, the prior state and the
+first digest, including on exhaustion. `replay` proves that rerunning
+a stored trace in an extended cache leaves the cache unchanged.
+
+For both prefix layouts, `LazyDraw.direct` compares one fresh lazy draw
+with conditional sampling at the same bound for any continuation that
+receives the encoded response and the entire remaining digest cache.
+The open step is composing this comparison across adaptive clients,
+including raw prefix requests that occur before any typed call.
 
 Let `f = 3 + extra` denote the fuel per typed draw. For `Q` public calls,
 the target permits at most `Q` ideal quintic queries, including any made
@@ -284,7 +300,7 @@ contracts and Forge 1.5.1 on PATH, run
 ```sh
 (cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' \
   --match-contract TransactVerifierP100T --match-test test_transcript_challenges)
-(cd formal-verification/hash-based/arklib && lake build SealStark.IdealCache && \
+(cd formal-verification/hash-based/arklib && lake build SealStark.IdealCache SealStark.LazyDraw && \
   lake env lean ../evidence/FirstAlphaBridge.lean)
 (cd formal-verification/hash-based/arklib && \
   lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal)
