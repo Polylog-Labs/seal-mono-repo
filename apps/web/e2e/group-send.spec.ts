@@ -25,7 +25,10 @@ const to = (seed: number) =>
     viewingPublicKey: xwingPublicKey(new Uint8Array(32).fill(seed), "viewing"),
   });
 
-async function relayer(page: Page, { queued = 0 } = {}) {
+async function relayer(
+  page: Page,
+  { queued = 0, windows = [3600, 14400, 43200], failFresh = false } = {},
+) {
   const state = {
     quotes: [] as {
       id: string;
@@ -58,7 +61,7 @@ async function relayer(page: Page, { queued = 0 } = {}) {
             operations: ["transfer", "withdraw"],
             tiers: [4, 8, 16],
             defaultTier: 8,
-            windows: [3600, 14400, 43200],
+            windows,
           },
         },
       });
@@ -70,7 +73,7 @@ async function relayer(page: Page, { queued = 0 } = {}) {
           slots: 16,
           tiers: [4, 8, 16],
           defaultTier: 8,
-          windows: [3600, 14400, 43200],
+          windows,
           marginBps: 1000,
           block: 100,
           updatedAt: nowS(),
@@ -104,6 +107,7 @@ async function relayer(page: Page, { queued = 0 } = {}) {
       });
     if (path === "/relay/quote") {
       const body = request.postDataJSON();
+      if (failFresh && body.newRoot) return route.fulfill({ status: 503 });
       const quote = (tier?: 4 | 8 | 16, window?: number) => {
         const id = `${tier ? "b" : "d"}${state.quotes.length + 1}`.padEnd(
           64,
@@ -137,7 +141,7 @@ async function relayer(page: Page, { queued = 0 } = {}) {
           body.route === "batch"
             ? {
                 quotes: ([4, 8, 16] as const).flatMap((tier) =>
-                  [3600, 14400, 43200].map((window) => ({
+                  windows.map((window) => ({
                     window,
                     quote: quote(tier, window),
                   })),
@@ -335,6 +339,56 @@ test("notes no committed root holds yet keep the group to an hour", async ({
   // The fresh slot's quote names the current root.
   const fresh = relay.quotes.find((q) => q.id === relay.submitted[1])!;
   expect(fresh).toMatchObject({ newRoot: true, timeoutSeconds: 3600 });
+});
+
+test("longer waits use only notes in a committed root", async ({ page }) => {
+  const relay = await relayer(page, { windows: [14400, 43200] });
+  await page.goto("/e2e/fixtures/group-send.html?notes=20*,20");
+  await fill(page, ["5", "5"]);
+  await group(page).getByRole("button", { name: "Review 2 payments" }).click();
+  const review = reviewed(page);
+  await expect(review.getByRole("note")).toContainText("1 of 2 fit");
+  await expect(review).toContainText("Within 4 hours, in a batch");
+  await expect(review).toContainText(
+    "Only notes in a committed root can join this batch.",
+  );
+  await review.getByRole("button", { name: "Send 1 in a batch" }).click();
+  await expect(row(page, 0)).toContainText("Waiting in a batch");
+  await expect(row(page, 1)).toContainText("Not sent");
+  expect(await sent(page)).toMatchObject([
+    { notes: [cm(2)], fresh: false, window: 14400 },
+  ]);
+  expect(relay.quotes.every((q) => !q.newRoot)).toBe(true);
+  expect(relay.submitted).toHaveLength(1);
+});
+
+test("longer waits do not offer to send uncommitted notes", async ({
+  page,
+}) => {
+  const relay = await relayer(page, { windows: [43200] });
+  await page.goto("/e2e/fixtures/group-send.html?notes=20*,20*");
+  await fill(page, ["5", "5"]);
+  await group(page).getByRole("button", { name: "Review 2 payments" }).click();
+  const review = reviewed(page);
+  await expect(review.getByRole("note")).toContainText("None of these fit");
+  await expect(review).toContainText(
+    "This relayer doesn’t offer a one-hour wait.",
+  );
+  await expect(
+    review.getByRole("button", { name: "Send 0 in a batch" }),
+  ).toBeDisabled();
+  expect(relay.quotes.every((q) => !q.newRoot)).toBe(true);
+  expect(relay.submitted).toEqual([]);
+});
+
+test("a failed quote for the current root ends the loading state", async ({
+  page,
+}) => {
+  await relayer(page, { failFresh: true });
+  await page.goto("/e2e/fixtures/group-send.html?notes=20,20*");
+  await fill(page, ["5", "5"]);
+  await group(page).getByRole("button", { name: "Review 2 payments" }).click();
+  await expect(reviewed(page)).toContainText("No fee for this batch");
 });
 
 test("up to 16 recipients", async ({ page }) => {

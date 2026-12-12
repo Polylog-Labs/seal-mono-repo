@@ -4562,6 +4562,7 @@
   "Your limit orders": "Limit emirleriniz",
   "Your main address can’t be removed.": "Ana adresiniz kaldırılamaz.",
   "Your main balance": "Ana bakiyeniz",
+  "This relayer doesn’t offer a one-hour wait. Only notes in a committed root can join this batch.": "Bu aktarıcı bir saat bekleme seçeneği sunmuyor. Bu toplu işleme yalnızca onaylanmış bir kökte yer alan notlar eklenebilir.",
   "Your newest funds aren’t in a committed root yet, so this can wait an hour at most.": "En yeni fonlarınız henüz onaylanmış bir kökte değil, bu yüzden en fazla bir saat bekleyebilir.",
   "Your notes": "Notlarınız",
   "Your notes are combined first, then this runs: a few proofs.": "Önce notlarınız birleştirilir, sonra bu işlem çalışır: birkaç kanıt.",
