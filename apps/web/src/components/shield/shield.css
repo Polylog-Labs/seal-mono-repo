@@ -707,7 +707,7 @@
   background: transparent !important;
   box-shadow: none !important;
   outline: 0 !important;
-  font-size: 36px !important;
+  font-size: var(--amount-size, 36px) !important;
   font-weight: 600 !important;
   letter-spacing: -0.03em;
 }

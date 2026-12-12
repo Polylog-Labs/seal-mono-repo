@@ -347,3 +347,57 @@ test("up to 16 recipients", async ({ page }) => {
     group(page).getByRole("button", { name: "Up to 16 recipients" }),
   ).toBeDisabled();
 });
+
+test("on a phone, paste, change and remove affect only the chosen recipient", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await relayer(page);
+  await page.goto("/e2e/fixtures/group-send.html");
+  const form = group(page);
+  const rows = form.getByRole("listitem");
+  const first = rows.nth(0);
+  const second = rows.nth(1);
+  await expect(
+    form.getByRole("button", { name: "Scan SEAL address QR code" }),
+  ).toHaveCount(2);
+  await first.getByRole("textbox", { name: "Recipient 1" }).fill("invalid");
+  await expect(first.getByRole("alert")).toBeVisible();
+  await expect(second.getByRole("alert")).toHaveCount(0);
+  await first.getByRole("textbox", { name: "Amount 1" }).fill("2.5");
+  await page.evaluate((address) => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { readText: async () => location.origin + "/#send=" + address },
+    });
+  }, to(1));
+  await first.getByRole("button", { name: "Paste" }).click();
+  await expect(first.getByRole("alert")).toHaveCount(0);
+  await expect(first.locator(".seal-address-chip")).toContainText(
+    "Private SEAL address",
+  );
+  await first.getByRole("button", { name: "Change recipient" }).click();
+  await expect(first.getByRole("textbox", { name: "Recipient 1" })).toHaveValue(
+    "",
+  );
+  await first.getByRole("button", { name: "Paste" }).click();
+  await form.getByRole("button", { name: "Add recipient" }).click();
+  await form.getByRole("textbox", { name: "Recipient 3" }).fill(to(3));
+  await form.getByRole("textbox", { name: "Amount 3" }).fill("4");
+  await second.getByRole("button", { name: "Remove recipient 2" }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(form.locator(".group-send-token")).toHaveText(["USDC", "USDC"]);
+  await expect(form.getByRole("textbox", { name: "Amount 1" })).toHaveValue(
+    "2.5",
+  );
+  await expect(form.getByRole("textbox", { name: "Amount 2" })).toHaveValue(
+    "4",
+  );
+  await form.getByRole("button", { name: "Review 2 payments" }).click();
+  await expect(row(page, 0)).toContainText("2.5 USDC");
+  await expect(row(page, 1)).toContainText("4 USDC");
+  await reviewed(page).getByRole("button", { name: "Edit payments" }).click();
+  await expect(form.locator(".seal-address-chip")).toHaveCount(2);
+  await expect(form.getByRole("textbox", { name: "Amount 1" })).toHaveValue(
+    "2.5",
+  );
+});

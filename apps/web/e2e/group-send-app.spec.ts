@@ -175,8 +175,28 @@ test("the Transfers card sends to several in one batch, each payment with its ow
   ).toBeEnabled();
   // Every tier's fee from one batch answer.
   expect(quotes).toEqual([{ newRoot: false }]);
+  // A three-column tier can squeeze its name to zero as fees arrive on a narrow card.
+  await page.setViewportSize({ width: 320, height: 720 });
+  const labels = tiers.locator(".review-batch-tier");
+  await expect(labels).toHaveCount(3);
+  for (const tier of await labels.all()) {
+    const description = (await tier.locator("small").boundingBox())!;
+    const fee = (await tier.locator(".review-batch-fee").boundingBox())!;
+    expect(fee.y).toBeGreaterThanOrEqual(description.y + description.height);
+    expect(await tier.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  }
   await review.getByRole("button", { name: "Edit payments" }).click();
   await expect(group).toBeVisible();
+  await expect(group.getByRole("heading")).toBeInViewport();
+  const amount = group.getByRole("textbox", { name: "Amount 1" });
+  const before = (await group.boundingBox())!.height;
+  await amount.fill("0.123456");
+  expect(
+    await amount.evaluate((input) => input.scrollWidth <= input.clientWidth),
+  ).toBe(true);
+  expect((await group.boundingBox())!.height).toBe(before);
   await card.getByRole("button", { name: "Send to one recipient" }).click();
   await expect(
     card.getByRole("button", { name: /^Review transfer/ }),
