@@ -41,6 +41,8 @@ does not identify the author or replace release signatures. Run
 
 ## Checks
 
+See the [test guide](scripts/tests/README.md) for suite locations, seed replay and local coverage.
+
 Run the applicable checks locally before merging or pushing to `main`. Use `just ci` for TypeScript lint, typechecking and unit tests. You can also request that suite manually from **Monorepo checks** in GitHub Actions.
 
 For pushes to `main` and pull requests targeting `dev`, [CI](.github/workflows/ci.yml) runs a single job with a one-minute timeout only when its listed inputs change. It checks the pinned prover, gas budgets and SDK vectors without installing project dependencies. Other workflows are manual. Get maintainer approval before adding triggers or heavier jobs.

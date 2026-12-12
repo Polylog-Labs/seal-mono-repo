@@ -3,6 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { createRootPhrase, deriveRootKeys } from "./account-root";
 import {
   emptyPositionWalletState,
+  reservedByInFlight,
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
 import { accountKeyCache, scopeAccountKeyCache } from "./account-key-cache";
@@ -94,7 +95,7 @@ import {
   recordBackup,
   recordPasswordCheck,
 } from "./account-backup-status";
-import { h32, sampleState } from "../test-support/pool-state";
+import { h32, inFlightRecord, sampleState } from "../test-support/pool-state";
 import type { Config, Session } from "./types";
 
 const POOL = "0x00000000000000000000000000000000000000a1";
@@ -446,6 +447,72 @@ it("merges the account file the user chose with the backup copies", async () => 
     received(0xd3),
     received(0xd4),
   ]);
+});
+
+it("restores a pending wallet send without restarting its hold or reopening a mined send", async () => {
+  const { session, phrase } = await create();
+  const state = session.vault.sealWallet!;
+  const note = received(0x66);
+  const pending = inFlightRecord(0x60, "submitted");
+  pending.notes = [note.cm];
+  pending.via = "wallet";
+  delete pending.relayer;
+  delete pending.transactionHash;
+  state.notes.push(note);
+  state.inFlight.push(pending);
+  await saveVault(session);
+  const backup = await exportAccountFile(session, { relayer: true });
+  const folder = await exportAccountFile(session);
+
+  // A newer copy carries a receipt for the same action.
+  const hash = h32(0xc1);
+  state.inFlight = [
+    {
+      ...pending,
+      state: "mined",
+      updatedAt: pending.updatedAt + 1,
+      transactionHash: hash,
+    },
+  ];
+  await saveVault(session);
+  const settled = await exportAccountFile(session, { relayer: true });
+
+  async function restore(options: { files?: string[]; chosenFile?: string }) {
+    await freshDevice();
+    const result = await restorePrivateAccount(config, phrase, password, {
+      cost,
+      ...options,
+    });
+    track(result.session);
+    expect(result.skipped).toBe(0);
+    const { state } = await sealWalletStorage(result.session, SEAL);
+    expect(state.notes).toEqual([note]);
+    return state.inFlight;
+  }
+
+  // The ten-minute grace period starts at the original wallet prompt.
+  const until = BigInt(Math.floor(pending.createdAt / 1000)) + 600n;
+  for (const source of [
+    { files: [backup.text] },
+    { chosenFile: folder.text },
+  ]) {
+    const open = await restore(source);
+    expect(open).toEqual([pending]);
+    expect(reservedByInFlight(open, until)).toContain(note.cm);
+    expect(reservedByInFlight(open, until + 1n).size).toBe(0);
+  }
+  const final = await restore({
+    files: [settled.text, backup.text],
+    chosenFile: folder.text,
+  });
+  expect(final).toEqual([
+    expect.objectContaining({
+      id: pending.id,
+      state: "mined",
+      transactionHash: hash,
+    }),
+  ]);
+  expect(reservedByInFlight(final, until).size).toBe(0);
 });
 
 it("refuses an account file made with other words", async () => {
