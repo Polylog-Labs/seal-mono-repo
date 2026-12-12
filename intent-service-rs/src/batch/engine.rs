@@ -945,11 +945,13 @@ impl<H: Host> Engine<H> {
                     gas,
                     max_fee,
                     priority,
+                    confirming,
                     ..
                 } => {
                     let now = self.host.now();
-                    // A cancel already pending is left to be mined as it is.
-                    if now < signed_at + BUMP_SECONDS || gas == BATCH_CANCEL_GAS {
+                    // One in a block only waits for its confirmations, and a cancel already pending
+                    // is left to be mined as it is.
+                    if confirming || now < signed_at + BUMP_SECONDS || gas == BATCH_CANCEL_GAS {
                         return Ok(());
                     }
                     // Raised only while the fees still cover the higher cap.

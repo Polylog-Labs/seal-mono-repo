@@ -928,6 +928,8 @@ struct Chain {
     /// Proofs `batch-check` now refuses.
     bad_proofs: Vec<String>,
     mine: bool,
+    /// A pending transaction is in a block, short of its confirmations.
+    confirming: bool,
     /// Slots `settle` skips, with the pool's reason codes.
     skips: Vec<(u64, u64)>,
     pending: Option<(BatchCall, B256, u64)>,
@@ -1057,12 +1059,14 @@ impl Host for Fake {
     }
     async fn transaction(&self, command: BatchCommand) -> anyhow::Result<BatchSent> {
         let mut chain = self.chain.lock().unwrap();
-        let pending = |call: &BatchCall, hash: B256, at: u64| BatchSent::Pending {
+        let confirming = chain.confirming;
+        let pending = move |call: &BatchCall, hash: B256, at: u64| BatchSent::Pending {
             hash,
             signed_at: at,
             gas: call.gas,
             max_fee: call.max_fee,
             priority: call.priority,
+            confirming,
         };
         Ok(match command {
             BatchCommand::Send(call) => {
@@ -1324,6 +1328,7 @@ async fn run_with(n: usize, price: u64, change: impl Fn(&mut Slot)) -> Run {
             now: START + n as u64 + super::queue::QUIET_SECONDS,
             price,
             mine: true,
+            confirming: false,
             current: ROOT,
             ..Chain::default()
         })),
@@ -1720,6 +1725,32 @@ async fn an_unmined_transaction_is_bumped_only_while_its_fees_cover_the_higher_c
         let mut chain = r.fake.chain.lock().unwrap();
         chain.now += 40;
         chain.price = 40 * GWEI;
+    }
+    r.tick().await;
+    assert_eq!(r.fake.chain.lock().unwrap().bumps, 1);
+}
+
+#[tokio::test]
+async fn a_transaction_in_a_block_is_never_replaced_while_it_waits_for_confirmations() {
+    let mut r = run(16, 2 * GWEI).await;
+    {
+        let mut chain = r.fake.chain.lock().unwrap();
+        chain.mine = false;
+        chain.confirming = true;
+        chain.price = GWEI / 2;
+    }
+    r.tick().await;
+    assert_eq!(r.sent(), 1);
+    // Past both the time it would be bumped after and the time it would be cancelled after.
+    for seconds in [40, 600] {
+        r.fake.chain.lock().unwrap().now += seconds;
+        r.tick().await;
+    }
+    {
+        let mut chain = r.fake.chain.lock().unwrap();
+        assert_eq!((chain.bumps, chain.cancels), (0, 0));
+        // Its block is reorganized away: it is unmined again, and raised as any other.
+        chain.confirming = false;
     }
     r.tick().await;
     assert_eq!(r.fake.chain.lock().unwrap().bumps, 1);

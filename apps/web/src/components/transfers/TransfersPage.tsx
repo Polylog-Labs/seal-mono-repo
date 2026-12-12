@@ -65,6 +65,7 @@ import "./transfers.css";
 
 export type TransferStatus =
   | "final"
+  | "batch"
   | "unsent"
   | "unclaimed"
   | "expired"
@@ -88,6 +89,7 @@ const STATUS: Record<TransferStatus, { label: string; tone: string }> = {
   confirming: { label: en("Awaiting confirmation"), tone: "soon" },
   spent: { label: en("Spent"), tone: "done" },
   final: { label: en("Sent · final"), tone: "done" },
+  batch: { label: en("Waiting in a batch"), tone: "soon" },
   unclaimed: { label: en("Link not claimed yet"), tone: "soon" },
   expired: { label: en("Link expired"), tone: "wait" },
   cancelled: { label: en("Link cancelled"), tone: "done" },
@@ -246,14 +248,12 @@ export function TransfersPage({
   const named = [...known, ...yours];
   const setDock = usePageDock();
   const [tab, setTab] = useState<"send" | "receive">("send");
-  /** Sending to several in one batch (`several`), in place of the form. */
-  const [group, setGroup] = useState(false);
-  useEffect(() => {
-    if (severalAsked) {
-      setTab("send");
-      setGroup(true);
-    }
-  }, [severalAsked]);
+  /**
+   * Sending to several in one batch (`several`), in place of the form: what it opened with. Kept
+   * while it is open: queuing its payments changes the funds the form would pick next.
+   */
+  const [group, setGroup] =
+    useState<Parameters<NonNullable<typeof several>>[0]>();
   /**
    * The asset picker lists the assets held, by value, as the swap ticket's does (token-picker.ts),
    * and names what each can send now: its positions' free funds (orders and actions in flight
@@ -369,6 +369,22 @@ export function TransfersPage({
     recipientField.kind === "address" && to && !byLink
       ? recipientField.validate(to)
       : undefined;
+  const openGroup = () =>
+    symbol &&
+    setGroup({
+      symbol,
+      position: from?.id,
+      to: byLink || addressError ? "" : to,
+      amount,
+    });
+  useEffect(() => {
+    if (severalAsked) {
+      setTab("send");
+      openGroup();
+    }
+    // Only a review's ask opens it, with what the card holds then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [severalAsked]);
   const [pasteProblem, setPasteProblem] = useState("");
   /** The camera is open to scan the recipient's QR code. */
   const [scanning, setScanning] = useState(false);
@@ -439,16 +455,8 @@ export function TransfersPage({
               className="shield-card"
               animateHeight
             >
-              {tab === "send" && group && several && symbol ? (
-                several(
-                  {
-                    symbol,
-                    position: from?.id,
-                    to: byLink || addressError ? "" : to,
-                    amount,
-                  },
-                  () => setGroup(false),
-                )
+              {tab === "send" && group && several ? (
+                several(group, () => setGroup(undefined))
               ) : tab === "send" ? (
                 <form
                   onSubmit={(event) => {
@@ -783,7 +791,7 @@ export function TransfersPage({
                       type="button"
                       className="text-button transfer-several"
                       disabled={disabled}
-                      onClick={() => setGroup(true)}
+                      onClick={openGroup}
                     >
                       {t("Send to several in one batch")}
                     </button>

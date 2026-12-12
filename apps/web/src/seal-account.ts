@@ -93,7 +93,15 @@ export interface DirectPayment {
   recipientPk?: string;
   file: PositionPaymentFile;
   tx?: string;
+  delivery: SentDelivery;
 }
+
+/**
+ * Where a sent payment stands, as of the last sync: `final` once its output is in the pool. Until
+ * then its in-flight record says whether it waits in a batch (`batch`) or for its own transaction
+ * (`sending`). With neither it never ran: `unsent`.
+ */
+export type SentDelivery = "final" | "batch" | "sending" | "unsent";
 
 /**
  * One of this account's intents with its status, and its terms as the order screens read them
@@ -332,6 +340,17 @@ export class SealAccountWallet {
     const states = new Map<bigint, SentPaymentState>();
     const outgoing: OutgoingPayment[] = [];
     const directs: DirectPayment[] = [];
+    const deliveryOf = (cm: string): SentDelivery => {
+      if (view.indexOf(cm) !== undefined) return "final";
+      const record = this.sdk.state.inFlight.find(
+        (r) =>
+          !r.released &&
+          !isFinalInFlight(r.state) &&
+          r.commitments.some((c) => lower(c) === lower(cm)),
+      );
+      if (!record) return "unsent";
+      return record.route === "batch" ? "batch" : "sending";
+    };
     for (const sent of this.sdk.state.sent) {
       const commitment = BigInt(sent.cm);
       const file = this.fileOf(sent);
@@ -346,6 +365,7 @@ export class SealAccountWallet {
           ...(sent.recipientPk ? { recipientPk: sent.recipientPk } : {}),
           file,
           tx: sent.tx,
+          delivery: deliveryOf(sent.cm),
         });
         continue;
       }

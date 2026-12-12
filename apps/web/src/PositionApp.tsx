@@ -5273,9 +5273,18 @@ export function PositionApp({
         counterparty: to
           ? t("Direct · {name}", { name: to.name })
           : t("Direct · sent to a SEAL address"),
-        status: "final" as const,
-        // Final, so only its file can fix a delivery that never arrived.
-        actions: sharePayment(sent.commitment, index, true),
+        status: (
+          {
+            final: "final",
+            batch: "batch",
+            sending: "confirming",
+            unsent: "unsent",
+          } as const
+        )[sent.delivery],
+        // Once final, only its file can fix a delivery that never arrived.
+        actions:
+          sent.delivery === "final" &&
+          sharePayment(sent.commitment, index, true),
       };
     }),
   ].reverse();
