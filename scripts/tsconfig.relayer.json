@@ -17,6 +17,7 @@
   "include": [
     "../node_modules/vite/client.d.ts",
     "dev/local-intent-service.ts",
-    "tests/integration/relayer-seal-fork.ts"
+    "tests/integration/relayer-seal-fork.ts",
+    "tests/integration/stark-sdk-fork.ts"
   ]
 }

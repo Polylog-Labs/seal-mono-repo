@@ -2,7 +2,7 @@
 
 This checkout supports a local mainnet fork through `just dev-fork`. The hosted production build requires a reviewed deployment. The development wallet fork uses its own chain ID, contract addresses and verifier configuration.
 
-For rehearsal, run the [fork wallet tests](../../scripts/tests/integration/stark-sdk-fork.ts) and [relayer settlement tests](../../scripts/tests/integration/relayer-seal-fork.ts) against the deployment being evaluated. Record its chain ID, pool, verifier and adapter addresses, runtime hashes, deployment block, and settlement receipts before publishing a network configuration.
+Run the [SDK and relayer suites on the recorded deployment](#exercise-the-finalized-pool-in-the-sdk-and-settlement-suites) before exercising the hosted wallet. Record the chain ID, pool, verifier and adapter addresses, runtime hashes, deployment block and settlement receipts before publishing a network configuration.
 
 Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
 
@@ -118,6 +118,22 @@ just build-web --target mainnet --rehearsal "$run" "${fork_args[@]}"
 Save `$run/fork-manifest.json` beside the candidate's test results. Check the commit and source tree, origin block, deployment checkpoint, verification block, contract addresses and runtime hashes. Compare the manager, all seven launch positions and fill fee to the approved launch plan. The manifest binds the verified records to the served wallet configuration, hashes every site file, checks the pinned prover and records the batch root key. Each supplied binary gets a target, size and SHA-256. Resolve every entry in `missingBinaries` and compare these hashes with an independent builder. The names and targets come from the operator.
 
 The fork report has its own format. The release signer rejects it. Keep live chain comparisons and approvals separate. Only copy the report and reviewed evidence out of the private directory. Keep the signed transaction journal private.
+
+#### Exercise the finalized pool in the SDK and settlement suites
+
+Run these commands immediately after building the fork manifest. Keep the chain-ID-1 Anvil node at the manifest’s verification block. Start the operator and the hosted wallet tests afterwards. The rehearsal needs an Ethereum RPC that serves the original fork block. Set `ETHEREUM_MAINNET_RPC` if the profile’s public RPC cannot serve that block.
+
+```sh
+just test-stark-sdk --rehearsal "$run"
+just test-relayer-fork --rehearsal "$run" --direct-expiry
+just test-relayer-fork --rehearsal "$run"
+```
+
+Each suite reads a snapshot from the loopback node and loads it into an independent Anvil process on chain 31337. The suite checks the Ethereum origin, activation block hash, runtime pins and registrations before funding test accounts. The relayer suite mines ten local blocks to populate Anvil’s fee history, then starts a release build of the relayer. Save each log with the manifest. Check the printed deployment commit, manifest digest and pool address.
+
+The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position and checks the fee, payout, share burn and nullifier transitions. Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.
+
+Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
 
 #### Rebuild and compare the L1 verifiers
 

@@ -14,6 +14,7 @@ import {
   ethereumLaunchPositions,
   ethereumWeth,
 } from "../../lib/ethereum-listings.ts";
+import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
 import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
 import {
   ethereumPlanSha256,
@@ -303,8 +304,135 @@ async function forkInventory() {
   await writeFile(binary, "test binary");
   const input = "seal:x86_64-unknown-linux-gnu=" + binary;
   const report = await ethereumForkManifest(site, source, deployed, [input]);
-  return { run, fork, source, deployed, site, config, binary, input, report };
+  return {
+    run,
+    fork,
+    source,
+    deployed,
+    site,
+    config,
+    binary,
+    input,
+    report,
+    provider,
+  };
 }
+
+test("settlement and SDK replicas require the original catalog and an unchanged parent", async () => {
+  const { run, provider, report } = await forkInventory();
+  const path = join(run, "fork-manifest.json");
+  await writeFile(path, JSON.stringify(report));
+  const dump = async (method: string) => {
+    if (method === "anvil_dumpState") return "0x0123";
+    return provider.send(method);
+  };
+  const fork = await rehearsalFork(run, () => ({ ...provider, send: dump }));
+  assert.equal(fork.manifestSha256, sha256Hex(JSON.stringify(report)));
+  assert.equal(fork.block.number, height);
+  assert.equal(fork.origin.number, report.deployment.fork!.number);
+  let advanced = false;
+  await assert.rejects(
+    rehearsalFork(run, () => ({
+      ...provider,
+      send: async (method: string) => {
+        if (method === "anvil_dumpState") advanced = true;
+        return dump(method);
+      },
+      getBlock: async (tag) =>
+        advanced && tag === "latest"
+          ? { number: height + 1, hash: blockHash }
+          : provider.getBlock(tag),
+    })),
+    /advanced during snapshot/,
+  );
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...report,
+      deployment: {
+        ...report.deployment,
+        verifiedAt: { number: height - 1, hash: blockHash },
+      },
+    }),
+  );
+  await assert.rejects(
+    rehearsalFork(run, () => provider),
+    /original fork/,
+  );
+  await assert.rejects(
+    rehearsalFork(directory, () => provider),
+    /loopback/,
+  );
+});
+
+test("a replica preserves roles and launch listings and cannot load into chain 1", async () => {
+  const { run, provider, report } = await forkInventory();
+  await writeFile(join(run, "fork-manifest.json"), JSON.stringify(report));
+  const fork = await rehearsalFork(run, () => ({
+    ...provider,
+    send: async (method: string) =>
+      method === "anvil_dumpState" ? "0x0123" : provider.send(method),
+  }));
+  let loaded = 0;
+  const child = {
+    ...rpc,
+    send: async (method: string, args: unknown[]) => {
+      if (method === "eth_chainId") return "0x7a69";
+      if (method === "web3_clientVersion") return "anvil/v1.5.1";
+      assert.equal(method, "anvil_loadState");
+      assert.deepEqual(args, ["0x0123"]);
+      loaded++;
+      return true;
+    },
+  };
+  await assert.rejects(
+    rehearsalPool(fork, {
+      ...child,
+      send: async (method) => {
+        assert.equal(method, "eth_chainId");
+        return "0x1";
+      },
+    }),
+    /isolated development/,
+  );
+  await assert.rejects(
+    rehearsalPool(fork, { ...child, getBlock: async () => null }),
+    /fork origin/,
+  );
+  assert.equal(loaded, 0);
+  const copy = await rehearsalPool(fork, child);
+  assert.equal(loaded, 1);
+  assert.equal(copy.config.chainId, 31337);
+  assert.equal(copy.config.deploymentBlock, fork.config.deploymentBlock);
+  assert.equal(copy.contracts.pool, getAddress(layout.pool));
+  assert.equal(
+    copy.contracts.batchSettlement,
+    getAddress(layout.batchSettlement),
+  );
+  assert.deepEqual(copy.config.positions, positions);
+  assert.equal(fork.config.chainId, 1);
+  await assert.rejects(
+    rehearsalPool(fork, {
+      ...child,
+      send: async (method, args) =>
+        method === "eth_chainId" && loaded > 1
+          ? "0x1"
+          : child.send(method, args),
+    }),
+    /Snapshot changed/,
+  );
+  await assert.rejects(
+    rehearsalPool(fork, { ...child, getCode: async () => "0x01" }),
+    /runtime mismatch/,
+  );
+  await assert.rejects(
+    rehearsalPool(fork, {
+      ...child,
+      call: async () => state.encodeFunctionResult("registered", [false]),
+    }),
+    /position missing/,
+  );
+});
 
 test("a fork wallet must serve every recorded file even after the head advances", async () => {
   const { site, report, binary, source, deployed, input } =

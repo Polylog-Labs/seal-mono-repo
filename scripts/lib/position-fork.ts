@@ -1,3 +1,4 @@
+import { rehearsalPool, type RehearsalFork } from "./rehearsal-fork.ts";
 import { ethereumRelayOracles } from "./ethereum-relay-oracles.ts";
 /** Deploy SealPool, fund local accounts and start the Rust relayer on an Anvil mainnet fork. */
 import { execFile } from "node:child_process";
@@ -103,6 +104,8 @@ export type MakerMode = "live" | "paper" | "off";
 
 export interface ForkOptions {
   maker?: MakerMode;
+  /** Clone this verified deployment on a private child fork for settlement tests. */
+  rehearsal?: RehearsalFork;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
   /**
@@ -121,6 +124,8 @@ export interface ForkOptions {
   webPort?: number;
   /** Skip the web app (headless tests). */
   web?: boolean;
+  /** Set to false for ETH-only tests to skip ERC-20 balance setup. */
+  fundTokens?: boolean;
   /**
    * Quote from config/measured-gas.json (the default), or from `actionGas` alone while
    * `just measure-gas` measures (`SEAL_MEASURED_GAS=off`).
@@ -277,7 +282,21 @@ export async function startForkEnvironment(
   directory: string,
   options: ForkOptions = {},
 ) {
+  const { rehearsal } = options;
   const chainId = options.chainId ?? FORK_CHAIN_ID;
+  if (
+    rehearsal &&
+    (chainId !== FORK_CHAIN_ID ||
+      options.web !== false ||
+      options.maker !== "off" ||
+      options.block !== undefined ||
+      options.upstream !== undefined ||
+      options.marketRpc !== undefined ||
+      options.measuredGas === false)
+  )
+    throw new Error(
+      "Use a headless settlement rehearsal without fork overrides",
+    );
   if (![31337, 31339].includes(chainId))
     throw new Error("Use a local Ethereum fork chain ID (31337 or 31339).");
   const log = options.log ?? ((line: string) => console.log(line));
@@ -344,7 +363,7 @@ export async function startForkEnvironment(
     throw new Error(
       `RPC port ${options.rpcPort} is in use; choose another with --rpc-port.`,
     );
-  // Everything but Anvil's fork cache is per run: each start deploys a new pool.
+  // Everything but Anvil's fork cache is per run: each suite starts with its own state.
   await mkdir(directory, { recursive: true, mode: 0o700 });
   for (const entry of await readdir(directory))
     if (entry !== "anvil-home")
@@ -356,7 +375,10 @@ export async function startForkEnvironment(
     staticNetwork: true,
     batchMaxCount: 1,
   });
-  const forkBlock = options.block ?? (await source.getBlockNumber()) - 2;
+  const forkBlock =
+    rehearsal?.origin.number ??
+    options.block ??
+    (await source.getBlockNumber()) - 2;
   source.destroy();
   const rpcPort = options.rpcPort || (await freePort());
   const anvil = await startAnvil({
@@ -399,6 +421,12 @@ export async function startForkEnvironment(
       `Anvil ${anvil.version} forked block ${forkBlock} at ${rpcUrl} (chain ${chainId})`,
     );
 
+    const verified = rehearsal && (await rehearsalPool(rehearsal, rpc));
+    if (verified) {
+      // Anvil restores blocks and receipts without its fee history cache.
+      // Produce a complete local window for the relayer's FEE_HISTORY_BLOCKS.
+      await rpc.send("anvil_mine", ["0xa"]);
+    }
     // Public test keys carry EIP-7702 delegations on mainnet; here they are plain, funded EOAs.
     const accounts = Array.from(
       { length: 10 },
@@ -414,60 +442,73 @@ export async function startForkEnvironment(
       }),
     );
 
-    const listed = await Promise.all(
-      FORK_ASSETS.map(async (asset) => {
-        const reserve = await aaveReserve(rpc, MAINNET.aavePool, asset.address);
-        return {
-          symbol: asset.symbol,
-          address: asset.address,
-          decimals: asset.decimals,
-          modes: reserve.live
-            ? (["idle", "aave"] as ("idle" | "aave")[])
-            : (["idle"] as ("idle" | "aave")[]),
-        };
-      }),
-    );
-    step(
-      `Fork markets: ${listed.map((t) => `${t.symbol} ${t.modes.join("/")}`).join(", ")}`,
-    );
-    step("Deploying SealPool and its adapters…");
-    const sealPool = await deployLocalSealPool(rpc, repositoryRoot, {
-      listings: sealListings(
-        listed.map(({ symbol, address, decimals, modes }) => ({
-          symbol,
-          address,
-          decimals,
-          modes,
-        })),
-        MAINNET.weth,
-      ),
-      aavePool: MAINNET.aavePool,
-      weth: MAINNET.weth,
-    });
-    const sealGas = sealPool.journal.reduce(
-      (sum, entry) => sum + BigInt(entry.gas ?? 0),
-      0n,
-    );
-    step(
-      `SealPool ${sealPool.contracts.pool}: ${sealPool.journal.length} contracts (${sealGas.toLocaleString()} gas); ${sealPool.config.positions.length} positions (${sealPool.config.positions.map((p) => `${p.symbol}${p.mode === "aave" ? " Aave" : ""}`).join(", ")})`,
-    );
+    async function deployFixture() {
+      const listed = await Promise.all(
+        FORK_ASSETS.map(async (asset) => {
+          const reserve = await aaveReserve(
+            rpc,
+            MAINNET.aavePool,
+            asset.address,
+          );
+          return {
+            symbol: asset.symbol,
+            address: asset.address,
+            decimals: asset.decimals,
+            modes: reserve.live
+              ? (["idle", "aave"] as ("idle" | "aave")[])
+              : (["idle"] as ("idle" | "aave")[]),
+          };
+        }),
+      );
+      step(
+        `Fork markets: ${listed.map((t) => `${t.symbol} ${t.modes.join("/")}`).join(", ")}`,
+      );
+      step("Deploying SealPool and its adapters…");
+      const sealPool = await deployLocalSealPool(rpc, repositoryRoot, {
+        listings: sealListings(
+          listed.map(({ symbol, address, decimals, modes }) => ({
+            symbol,
+            address,
+            decimals,
+            modes,
+          })),
+          MAINNET.weth,
+        ),
+        aavePool: MAINNET.aavePool,
+        weth: MAINNET.weth,
+      });
+      const sealGas = sealPool.journal.reduce(
+        (sum, entry) => sum + BigInt(entry.gas ?? 0),
+        0n,
+      );
+      step(
+        `SealPool ${sealPool.contracts.pool}: ${sealPool.journal.length} contracts (${sealGas.toLocaleString()} gas); ${sealPool.config.positions.length} positions (${sealPool.config.positions.map((p) => `${p.symbol}${p.mode === "aave" ? " Aave" : ""}`).join(", ")})`,
+      );
+      return sealPool;
+    }
+    const sealPool = verified ?? (await deployFixture());
     const poolAddress = sealPool.contracts.pool;
     const positions = sealPool.config.positions;
-    const fund = tokenFunder(rpc);
-    const funded = [...ROLES.web, ROLES.maker, ...ROLES.free];
-    // The first account finds each token's balance slot; the rest reuse it.
-    await Promise.all(
-      FORK_ASSETS.map(async (asset) => {
-        const amount = parseUnits(asset.fund, asset.decimals);
-        await fund(asset.address, accounts[funded[0]], amount);
-        await Promise.all(
-          funded.slice(1).map((i) => fund(asset.address, accounts[i], amount)),
-        );
-      }),
-    );
-    step(
-      `Funded accounts ${funded.join(", ")} with 10000 ETH and ${FORK_ASSETS.map((a) => `${a.fund} ${a.symbol}`).join(", ")}`,
-    );
+    // Never change token balances on a restored rehearsal.
+    if (!rehearsal && options.fundTokens !== false) {
+      const fund = tokenFunder(rpc);
+      const funded = [...ROLES.web, ROLES.maker, ...ROLES.free];
+      // The first account finds each token's balance slot; the rest reuse it.
+      await Promise.all(
+        FORK_ASSETS.map(async (asset) => {
+          const amount = parseUnits(asset.fund, asset.decimals);
+          await fund(asset.address, accounts[funded[0]], amount);
+          await Promise.all(
+            funded
+              .slice(1)
+              .map((i) => fund(asset.address, accounts[i], amount)),
+          );
+        }),
+      );
+      step(
+        `Funded accounts ${funded.join(", ")} with 10000 ETH and ${FORK_ASSETS.map((a) => `${a.fund} ${a.symbol}`).join(", ")}`,
+      );
+    }
 
     const config: any = {
       version: 1,
@@ -498,6 +539,7 @@ export async function startForkEnvironment(
     const feeds = ethereumRelayOracles(7 * 86_400);
     step("Starting the Rust intent service for the hash-based pool…");
     service = await startLocalIntentService(config, {
+      release: Boolean(rehearsal),
       directory: join(directory, "service"),
       port: relayerPort,
       fork: {

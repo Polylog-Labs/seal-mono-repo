@@ -40,4 +40,7 @@ export function verifyDeploymentRoles(
     "RootTransact16P100Data2",
   ])
     assert.ok(names.has(name), "Missing verifier data contract " + name);
+  return Object.fromEntries(
+    Object.keys(roles).map((field) => [field, getAddress(pool[field])]),
+  ) as Record<keyof typeof roles, string>;
 }

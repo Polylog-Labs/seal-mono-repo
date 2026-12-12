@@ -3,8 +3,8 @@
  * Anvil fork of Ethereum mainnet, with real proofs from the pinned Node prover
  * (`releases/prover/seal-wasm/pkg`).
  *
- * It starts the stack as `just dev-fork` does (`startForkEnvironment`, which deploys
- * the pool with `deployLocalSealPool` and starts the relayer against it), then checks:
+ * By default it deploys a fresh pool as `just dev-fork` does. With `--rehearsal RUN`
+ * it restores the finalized catalog on a separate chain 31337 and runs the release relayer.
  *  1. `/local-config.json` (the configuration the web app is served) and `GET /relay/info` name
  *     the same chain, pool, positions, executor and submission key.
  *  2. Alice's deposits, and a root committed over them (measured on its own here; a wallet's
@@ -44,16 +44,19 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import { tmpdir } from "node:os";
+import { rehearsalFork } from "../../lib/rehearsal-fork.ts";
 import {
   Contract,
   Interface,
   Wallet,
   ZeroAddress,
   getAddress,
+  keccak256,
   parseEther,
   type Log,
   type Provider,
@@ -89,9 +92,26 @@ import {
 } from "../../lib/position-fork.ts";
 
 const root = process.cwd();
-const directory = resolve(root, ".local/relayer-seal-fork");
-const writeGas = process.argv.includes("--write-gas");
-const directExpiry = process.argv.includes("--direct-expiry");
+const { values } = parseArgs({
+  options: {
+    rehearsal: { type: "string" },
+    "write-gas": { type: "boolean" },
+    "direct-expiry": { type: "boolean" },
+  },
+});
+const writeGas = values["write-gas"] ?? false;
+const directExpiry = values["direct-expiry"] ?? false;
+assert.ok(
+  values.rehearsal === undefined || !writeGas,
+  "The rehearsal cannot overwrite gas measurements",
+);
+const rehearsal =
+  values.rehearsal === undefined
+    ? undefined
+    : await rehearsalFork(resolve(values.rehearsal));
+const directory = rehearsal
+  ? await mkdtemp(join(tmpdir(), "seal-relayer-rehearsal-"))
+  : resolve(root, ".local/relayer-seal-fork");
 assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
 const exec = promisify(execFile);
 // seal-core's SDK vector accounts (crates/seal-core/testdata/sdk-vectors.json): public test words.
@@ -122,7 +142,9 @@ async function loadProver(): Promise<Prover> {
 
 const say = (text: string) => console.log(`\n== ${text}`);
 const env = await startForkEnvironment(directory, {
+  rehearsal,
   web: false,
+  fundTokens: false,
   maker: "off",
   // While it measures, the relayer quotes from its `actionGas` budgets.
   measuredGas: !writeGas,
@@ -278,7 +300,15 @@ async function run() {
     const end = Number(direct.deadline);
     const nonce = () => rpc.getTransactionCount(executor, "pending");
     const before = await nonce();
-    let simulated = false;
+    let response: number | undefined;
+    let simulated:
+      | {
+          block: number;
+          blockHash: string;
+          timestamp: number;
+          calldataHash: string;
+        }
+      | undefined;
     const lastSlot: PositionActionRelay = {
       ...direct,
       async submit(operation, proof, ...rest) {
@@ -305,7 +335,13 @@ async function run() {
           "0x",
           "the pool verifies the exact transfer at this head",
         );
-        simulated = true;
+        assert.ok(head.hash);
+        simulated = {
+          block: head.number,
+          blockHash: head.hash,
+          timestamp,
+          calldataHash: keccak256(proof.calldata),
+        };
         await direct.submit(operation, proof, ...rest);
         assert.fail("the expiring transfer received an acceptance response");
       },
@@ -318,18 +354,34 @@ async function run() {
         bob.paymentAddress(),
         lastSlot,
       ),
-      (error) =>
-        error instanceof RelayerError &&
-        error.httpStatus === 422 &&
-        error.message === "invalid_intent",
+      (error) => {
+        if (!(error instanceof RelayerError)) return false;
+        response = error.httpStatus;
+        return error.message === "invalid_intent";
+      },
     );
+    assert.equal(response, 422);
     assert.ok(simulated);
     assert.ok(
       end - Math.floor(Date.now() / 1000) >= 24,
       "wall time alone would allow submission",
     );
-    assert.equal((await short.status(quote.id)).state, "unknown");
-    assert.equal(await nonce(), before, "no executor transaction");
+    const state = (await short.status(quote.id)).state;
+    const after = await nonce();
+    assert.equal(state, "unknown");
+    assert.equal(after, before, "no executor transaction");
+    if (rehearsal)
+      console.log(
+        "DIRECT_EXPIRY " +
+          JSON.stringify({
+            manifestSha256: rehearsal.manifestSha256,
+            ...simulated,
+            deadline: end,
+            response,
+            state,
+            nonce: [before, after],
+          }),
+      );
     console.log(
       "   verified by the pool, HTTP 422, no journal entry or executor nonce consumed",
     );
@@ -1165,6 +1217,40 @@ async function run() {
     );
   }
 
+  if (rehearsal) {
+    const receipt = (tx: TransactionReceipt) => ({
+      hash: tx.hash,
+      block: tx.blockNumber,
+      blockHash: tx.blockHash,
+      to: tx.to,
+      status: tx.status,
+      gas: gas(tx),
+    });
+    const commitReceipt = await rpc.getTransactionReceipt(commitTx.hash);
+    assert.ok(commitReceipt && commitReceipt.status === 1);
+    console.log(
+      "BATCH_SETTLEMENT " +
+        JSON.stringify({
+          manifestSha256: rehearsal.manifestSha256,
+          digest: submitted.args.digest,
+          slots: slots.map(({ name, fee }) => ({ name, fee: fee.toString() })),
+          settled: Number(submitted.args.settled),
+          skipped: Number(submitted.args.skipped),
+          payout: {
+            gross: batchPayout.args.assets.toString(),
+            received: batchReceived.toString(),
+          },
+          root: receipt(commitReceipt),
+          transactions: sent.map((tx, i) => ({
+            method: methods[i],
+            ...receipt(tx),
+            calldataBytes: batchBytes[i],
+          })),
+          settlementGas: batchGasTotal,
+        }),
+    );
+  }
+
   if (writeGas) {
     const files = await measuredGasSourceFiles(root);
     const version = async (tool: string) =>
@@ -1223,4 +1309,7 @@ try {
 } finally {
   await env.stop();
 }
+// Only remove our successful test's private scratch directory. Failed runs
+// retain the logs for diagnosis and the supplied catalog stays untouched.
+if (rehearsal) await rm(directory, { recursive: true, force: true });
 process.exit(0);
