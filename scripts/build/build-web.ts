@@ -1,17 +1,23 @@
 /** Builds files only. Never signs transactions or publishes the website. */
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
+import { ethereumForkManifest, forkSource } from "../release/ethereum-fork.ts";
 import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
-  options: { target: { type: "string" }, rehearsal: { type: "string" } },
+  options: {
+    target: { type: "string" },
+    rehearsal: { type: "string" },
+    "fork-evidence": { type: "boolean" },
+    binary: { type: "string", multiple: true },
+  },
 });
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
@@ -52,16 +58,28 @@ if (values.rehearsal) {
   );
   process.env.SEAL_WALLET_REHEARSAL_RUN = resolve(values.rehearsal);
 }
-if (target === "mainnet")
-  await verifyMainnetDeployment(
-    process.env.SEAL_WALLET_REHEARSAL_RUN ?? resolve(root, "config/ethereum"),
-    undefined,
-    Boolean(values.rehearsal),
-  );
+assert.ok(
+  !values["fork-evidence"] || values.rehearsal,
+  "--fork-evidence requires --rehearsal",
+);
+assert.ok(
+  !values.binary || values["fork-evidence"],
+  "--binary requires --fork-evidence",
+);
 const production = process.env.VERCEL_ENV === "production";
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 if (production) git("diff", "--quiet", "HEAD", "--", ".");
+const source = values["fork-evidence"] ? forkSource(git) : null;
+const verified =
+  target === "mainnet"
+    ? await verifyMainnetDeployment(
+        process.env.SEAL_WALLET_REHEARSAL_RUN ??
+          resolve(root, "config/ethereum"),
+        undefined,
+        Boolean(values.rehearsal),
+      )
+    : null;
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {
@@ -84,6 +102,14 @@ buildWorkspace("@seal-pool/sdk");
 const output = resolve(root, "apps/web/dist");
 buildWorkspace("@seal/web");
 await cleanHostedOutput(output, configUrl.slice(1));
+if (verified) {
+  const wallet = await readFile(resolve(output, "mainnet-config.json"));
+  assert.equal(
+    createHash("sha256").update(wallet).digest("hex"),
+    verified.records["mainnet-config.json"],
+    "Built wallet differs from verified Ethereum deployment",
+  );
+}
 
 // Hash the final emitted bytes for every executable or stylesheet tag in the entry page.
 const indexPath = resolve(output, "index.html");
@@ -119,7 +145,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
   const { document, proofWorker } = JSON.parse(
     await readFile(resolve(output, "security-headers.json"), "utf8"),
   );
-  const { headers } = JSON.parse(
+  const { headers }: typeof import("../../apps/web/vercel.json") = JSON.parse(
     await readFile(resolve(root, "apps/web/vercel.json"), "utf8"),
   );
   const policies = new Map(
@@ -176,6 +202,14 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
       ]),
     ),
   );
+  if (verified) {
+    for (const [file, hash] of Object.entries(verified.records))
+      assert.equal(
+        hashes["config/ethereum/" + file],
+        hash,
+        "Ethereum deployment record changed during build: " + file,
+      );
+  }
   const inputManifest = {
     version: 1,
     target,
@@ -200,4 +234,27 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
     resolve(output, ".well-known/seal-build-inputs.json"),
     JSON.stringify(inputManifest, null, 2) + "\n",
   );
+}
+
+if (source) {
+  assert.ok(values.rehearsal && verified?.fork);
+  const evidence = await ethereumForkManifest(
+    output,
+    source,
+    verified,
+    values.binary ?? [],
+  );
+  assert.deepEqual(
+    forkSource(git),
+    source,
+    "Checkout changed during the fork build",
+  );
+  const path = resolve(values.rehearsal, "fork-manifest.json");
+  const tmp = path + "." + process.pid + ".tmp";
+  await writeFile(tmp, JSON.stringify(evidence, null, 2) + "\n", {
+    flag: "wx",
+    mode: 0o600,
+  });
+  await rename(tmp, path);
+  console.log("Wrote unsigned rehearsal evidence to " + path);
 }

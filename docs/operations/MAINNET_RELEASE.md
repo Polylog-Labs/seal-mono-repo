@@ -100,6 +100,22 @@ After activation, run `node --experimental-strip-types scripts/deploy/ethereum.t
 
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
 
+#### Record one unsigned Ethereum fork manifest
+
+After fork finalization, build from the same clean commit while the local node is running. Keep the private run directory outside the wallet output. Build the three release executables first and use the target triple from the builder.
+
+```sh
+target=$(rustc -vV | awk '/^host: / {print $2}')
+just build-web --target mainnet --rehearsal "$run" --fork-evidence \
+  --binary "seal:$target=seal-cli/target/release/seal" \
+  --binary "seal-intent-service:$target=intent-service-rs/target/release/seal-intent-service" \
+  --binary "seal-stark:$target=crates/target/release/seal-stark"
+```
+
+Save `$run/fork-manifest.json` beside the candidate's test results. Check the commit and source tree, origin block, deployment checkpoint, verification block, contract addresses and runtime hashes. Compare the manager, all seven launch positions and fill fee to the approved launch plan. The manifest binds the verified records to the served wallet configuration, hashes every site file, checks the pinned prover and records the batch root key. Each supplied binary gets a target, size and SHA-256. Resolve every entry in `missingBinaries` and compare these hashes with an independent builder. The names and targets come from the operator.
+
+The fork report has its own format. The release signer rejects it. Keep live chain comparisons and approvals separate. Only copy the report and reviewed evidence out of the private directory. Keep the signed transaction journal private.
+
 #### Rebuild and compare the L1 verifiers
 
 From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.

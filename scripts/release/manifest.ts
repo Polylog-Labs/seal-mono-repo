@@ -89,8 +89,13 @@ export type SignerPolicy = {
 };
 export type BinaryInput = { name: string; target: string | null; path: string };
 
-export const manifestDigest = (manifest: ReleaseManifest) =>
-  sha256Hex(canonicalJson(manifest));
+export function manifestDigest(manifest: ReleaseManifest) {
+  assert.ok(
+    manifest?.format === FORMAT && manifest.version === 2,
+    "Expected a SEAL v2 release manifest",
+  );
+  return sha256Hex(canonicalJson(manifest));
+}
 export const signingMessage = (digest: string) => `${SIGNING_DOMAIN}:${digest}`;
 
 async function walk(directory: string): Promise<string[]> {

@@ -139,9 +139,24 @@ test("hosted relayer settings add only the deployment-bound HTTPS origin to CSP"
     url: "https://relay.example.com",
     submissionKey: "0x" + "34".repeat(1216),
   };
-  const policy = frontendPolicy([deployment], {
-    relayer: JSON.stringify(settings),
-  });
+  const policy = frontendPolicy(
+    [
+      { rpcUrl: "https://fee-oracle.example", chainId: deployment.chainId },
+      { kind: "seal-deployments", deployments: [deployment] },
+    ],
+    {
+      relayer: JSON.stringify(settings),
+    },
+  );
+  assert.ok(policy.header.includes("https://fee-oracle.example"));
+  assert.throws(
+    () =>
+      frontendPolicy(
+        [{ rpcUrl: "https://fee-oracle.example", chainId: deployment.chainId }],
+        { relayer: JSON.stringify(settings) },
+      ),
+    /does not match/,
+  );
   assert.match(policy.header, /https:\/\/relay\.example\.com/);
   assert.throws(
     () =>
