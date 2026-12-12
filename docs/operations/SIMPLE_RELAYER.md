@@ -460,10 +460,36 @@ intent never deletes its memos.
 The local encrypted journal under `.local/testnet-v1/relayer/` holds nonce and
 budget reservations, pending signed bytes, short-lived status records and the
 intent service's own fee-note openings. An uncertain broadcast is recovered by
-replaying its exact bytes. Confirmed/rejected status records expire after a
-day; earned fee notes remain local. Back up `.env` and this directory together.
-Do not copy the same executor to another active host or delete its recovery
-journal to clear pending transactions.
+replaying its exact bytes. The service keeps up to 1,000 recent terminal
+statuses for a day, plus still-valid quote IDs and work that can require
+recovery. Earned fee notes stay local.
+
+## Upgrade and recover the signing journal
+
+Stop the service and back up the entire relayer directory and its matching
+`.env` together before upgrading. Keep both private. Run only one executor
+per wallet. Copy the file with the writer stopped so the copy includes a
+consistent set of commit markers and records.
+
+The service can read the previous encrypted snapshot. Opening it leaves it
+unchanged. The first successful save upgrades the file to `SEALJNL2`. Older
+binaries cannot read the new format. For a rollback, use a compatible build
+with the **latest** journal. Never delete a journal or restore an earlier
+copy to free a nonce. Even a valid older backup may omit signed transactions
+or spending reservations.
+
+Each save normally appends the changes to the encrypted checkpoint and
+syncs them before updating two authenticated commit markers. The service
+waits for both markers to sync before broadcasting. At most 512 edits are
+replayed. A size limit, a deployment switch or an interrupted save can
+trigger a fresh checkpoint sooner. The journal remains one file. The
+`.bak` files created on a deployment switch belong to the previous pool.
+
+After an interruption restart with the same settings and journal. The
+reader accepts only the complete authenticated history up to the committed
+end. If recovery or a save fails, stop signing, preserve the directory,
+check storage and confirm the wallet, network, pool and encryption key.
+Resolve the error before restarting. Do not truncate or edit the file.
 
 ## Enable the memo store
 
