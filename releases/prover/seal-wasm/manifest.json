@@ -4,15 +4,15 @@
   "toolchain": "rustc 1.96.0-nightly (d9563937f 2026-03-03)",
   "wasmBindgen": "0.2.130",
   "wasmPack": "wasm-pack 0.13.1",
-  "compilerHost": "aarch64-apple-darwin",
+  "compilerHost": "x86_64-unknown-linux-gnu",
   "files": {
     "pkg-threads/seal_wasm.js": {
       "bytes": 32005,
       "sha256": "954014625e1800fcb637bc2ce0efbcfc0bdf238972a3cd812cc3010a38a99bc7"
     },
     "pkg-threads/seal_wasm_bg.wasm": {
-      "bytes": 2812749,
-      "sha256": "2d6fb2d163ae1c859c20ec4de78384b35bdac8fb32a6264faeeb56d31c48b6cb"
+      "bytes": 2809636,
+      "sha256": "337901757c2afefc545e00d6d47300c89321fed66730396731c43bf5729417ab"
     },
     "pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": {
       "bytes": 4559,
@@ -23,8 +23,8 @@
       "sha256": "58ff11b192881e48ee8cfa2ddd1c941d558a683557042c6e1cf17d548feb7dcf"
     },
     "pkg/seal_wasm_bg.wasm": {
-      "bytes": 2423394,
-      "sha256": "ecf35b872aca1b435b236c13ecfea676d161f599f9d5d3a92bc676b4700cc92f"
+      "bytes": 2403247,
+      "sha256": "21f544c2b8baa2e51cffc857f5c1e306497306635a0171f605dd8a262ff19111"
     }
   },
   "sources": {
@@ -36,17 +36,17 @@
     "crates/seal-agg/src/bin/batch-bench.rs": "ace3620182fb1158197a89bde984e11048a5464b805755a768dbca232553b8d9",
     "crates/seal-agg/src/cfg.rs": "eaa2dc80cd9bd05beefb76c171f9eebe5880b46ad3e4d506aa5934f78c6563a9",
     "crates/seal-agg/src/child.rs": "859aa388117ba94a3564578cb03c92bace3ebabbcb9ac7fbf9bfb3fb9228f327",
-    "crates/seal-agg/src/evm/RootVerifier.sol.tmpl": "137cef09637cd8dbdc7baa950cd638b98de0f8fc08374daaa30ac08778b0d5db",
+    "crates/seal-agg/src/evm/RootVerifier.sol.tmpl": "8148825c1c4e8ce2b756f6aa0cdc5bae65e0f30ae3210f86863392b536e561cb",
     "crates/seal-agg/src/evm/compile.rs": "fe495feae9b10f4cc14242c68ff4b290be496650f9c4631c1a6e6a1d012cc28a",
     "crates/seal-agg/src/evm/encode.rs": "d7ac411a0ed7188c0601781b41d202e40c8afe7197fdc0c9f8c923cc0342193b",
     "crates/seal-agg/src/evm/key.rs": "a009eb0002be809b3662775405219dc9eb8c55e7ba60e589647f99e047435dbd",
     "crates/seal-agg/src/evm/mod.rs": "0d59d17475d4a8c650f921d5b7cf3a47cf0403fa28aa60601a6f1619968d8819",
-    "crates/seal-agg/src/evm/model.rs": "db64bdb9d0b7131d789144d37ecea9ce25d4b58bd2e9593844739c8f1d5cc250",
+    "crates/seal-agg/src/evm/model.rs": "58b4dbc427926501b66ab1310a1ab0c3e2a9b3f1e778e8063f0a565e379c896a",
     "crates/seal-agg/src/evm/path_checks.yul": "818e92cd24ea66931ca1319463550b31e8407addd775a6bf18bafb771e75de5d",
     "crates/seal-agg/src/evm/path_claims.yul": "504a6483fd60f9ddd0ffede2bb27d977022f495f53e571938c0e212a2cc129d7",
     "crates/seal-agg/src/evm/path_entry.sol.tmpl": "b8d2870fe682ee91dde44efe191d13338fa8266b6eb99a0a9f670fb3ee6ebb7b",
     "crates/seal-agg/src/evm/root_entry.sol.tmpl": "644b581900c98b49eac928bab1c3acde575484facfe8f1294178466866b8d767",
-    "crates/seal-agg/src/evm/sol.rs": "924d7b753695ae55fc7b455c3430bddce6bb90e33e0aa5884caaf423bdd2a429",
+    "crates/seal-agg/src/evm/sol.rs": "327e879ebbe1866a4602901af03aef61077d497af9e4d2417add89a3270dc26f",
     "crates/seal-agg/src/evm/verify.rs": "b066ad4b03658cb98f5921b2506c81c4dc2e302fb9015becaca85397aa72c5fa",
     "crates/seal-agg/src/layer.rs": "8bdd9754aa62fd51658e28c6ec5f70a631ac17041fcd955a595320195f08407e",
     "crates/seal-agg/src/lib.rs": "a99336441d12a97f528e0dce41a9ebcfb5ec2b1fdeaa3ace2e560d0b5df43a64",
@@ -94,17 +94,17 @@
     "crates/seal-core/src/evm/shape.rs": "24fdccb686c7cd278baec547b99c71ff6784f805004467b54203319bef04dc48",
     "crates/seal-core/src/evm/sol.rs": "9ba8df9ff235d085c2c47b48ad02faa56340945817af03f7fecc7fcd893e93e3",
     "crates/seal-core/src/evm/structured.rs": "965d600eda8df4b880d299db46985d9d3e2eef046d0814f844188e8a76ec3833",
-    "crates/seal-core/src/evm/templates/Constraints.sol.tmpl": "2a1191f6f94759de3b23ea62016a86d4a2225df39724f8a49b0c9b6e04e1f1bd",
+    "crates/seal-core/src/evm/templates/Constraints.sol.tmpl": "82fdfb267e85960917158aea4af524811b1c45a7c4e23e062b0cc3a6f4f22e30",
     "crates/seal-core/src/evm/templates/Verifier.sol.tmpl": "c7d096c9d41af4af74775a8a3ebc1322f8df9252eba725717c4d543da195afaa",
     "crates/seal-core/src/evm/templates/ef_mul.yul": "9faa64c75fc5e186b85afa04300287dc296a3ea44fb13de2052894bc647dc4df",
     "crates/seal-core/src/evm/templates/field.yul": "a2b8cc98fec2866dae9eb1272fa0b6d9d4dc2170b8fae506db1bdc8a2552bdba",
     "crates/seal-core/src/evm/templates/fri.yul": "aa278c4414ebd15aaedd87923ca48a5128322940dc564f4ae22f56e8ef500d6e",
     "crates/seal-core/src/evm/templates/merkle.yul": "7c828e57facb0cd1f14649f6c32779f3a3fe6c31ace1fe63be23e91854b6494d",
-    "crates/seal-core/src/evm/tests.rs": "a392e5c4780f04c4f0d3532e43abcc9232f1e266edd5da1922bf68d8f914577f",
+    "crates/seal-core/src/evm/tests.rs": "2c483ab965ce4f21f4828c1c0ee484ee6d36178869dd37ba31fb521967790ee7",
     "crates/seal-core/src/evm/tests_consolidate.rs": "90aef7145b3dc8b4620a39ade3ac351755ea2f26c1d2d101d67e561b86cc9816",
     "crates/seal-core/src/evm/tests_transact.rs": "9372616f29232cb38b8e741abf681e2b93a8ea742cab7050e273d12396f119ce",
     "crates/seal-core/src/evm/transcript.rs": "c0c9f0557a9cea4c71056b5cbe4d1096e5937e36c64a1ac9348dde0f38b544b2",
-    "crates/seal-core/src/evm/verifier_sol.rs": "9a32f42343f0083a4e8af0a4bfdcdca50b8ea31e97e20c312e57083247092cba",
+    "crates/seal-core/src/evm/verifier_sol.rs": "9321a0b4069a711e895e82bf552073bb7dc66e567fe8d57611a58b44c526156d",
     "crates/seal-core/src/evm/verify.rs": "d28f422d5bcb04200e63afb72cf68470d92572f160425e76eb40134bf0f5875d",
     "crates/seal-core/src/hash.rs": "364c41c265e657a9520485295887d33a735ffa86bd5a5918241a92c2de042a5b",
     "crates/seal-core/src/keys.rs": "49141012c9ec86c03c2825b00b679f7514b0550279e03c588a44fa18a072f15d",

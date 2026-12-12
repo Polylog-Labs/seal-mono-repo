@@ -67,10 +67,17 @@ def rootQueryOffset : Nat := 25372
 def rootQueryStride : Nat := 2764
 def rootSiblingOffset : Nat := rootQueryOffset + rootQueries * rootQueryStride
 
-/-- Byte addresses of the row, fold scratch and butterfly weights in both root keys. -/
-def rootRowBase : Nat := 0x45c0
-def rootFoldBase : Nat := 0x46a0
-def rootWeightsBase : Nat := 0x47a0
+/-- Four wide powers of α use ten words each, before the adjacent ladder. -/
+def rootAlphaBase : Nat := 0x940
+def rootLadderBase : Nat := rootAlphaBase + 4 * 10 * 32
+
+/-- The root verifier keeps the fold on the stack. The row precedes the β weights. -/
+def rootRowBase : Nat := 0x4980
+def rootWeightsBase : Nat := 0x4a60
+
+/-- Inverse fourth and eighth roots used by the unrolled butterflies. -/
+def rootGi4 : Nat := 16711679
+def rootGi8 : Nat := 1739704753
 
 /-- u32 table rows in the first data contract of each settlement verifier. -/
 def rootHeights : List Nat := [24,22,20,19,15,8]

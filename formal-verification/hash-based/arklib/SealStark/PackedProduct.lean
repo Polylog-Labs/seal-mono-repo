@@ -480,4 +480,34 @@ theorem ef_sqr_correct (a : Coeffs) :
   rw [square_run, ← run a a, pow_two]
   exact ef_mul_correct a a
 
+/-- A full round adds the previous accumulator to 32 products before reducing.
+Each product contributes five terms to a lane. Direct wide multipliers allow
+coefficients up to 3p because subtraction uses an offset. -/
+theorem full_round_lane (terms : Fin 165 → ℕ)
+    (h : ∀ i, terms i ≤ 3 * fieldSize^2) :
+    (∑ i, terms i) < 2^85 := by
+  calc
+    _ ≤ ∑ _ : Fin 165, 3 * fieldSize^2 := Finset.sum_le_sum fun i _ => h i
+    _ = 165 * (3 * fieldSize^2) := by simp
+    _ < _ := by decide
+
+/-- Four mac8 calls on u32 coefficients and one wide product fit without carry. -/
+theorem periodic_lane (terms : Fin 32 → ℕ) (acc : ℕ)
+    (h : ∀ i, terms i ≤ 2^32 * fieldSize) (ha : acc ≤ 15 * fieldSize^2) :
+    (∑ i, terms i) + acc < 2^85 := by
+  calc
+    _ ≤ (∑ _ : Fin 32, 2^32 * fieldSize) + 15 * fieldSize^2 :=
+      Nat.add_le_add (Finset.sum_le_sum fun i _ => h i) ha
+    _ = 32 * (2^32 * fieldSize) + 15 * fieldSize^2 := by simp
+    _ < _ := by decide
+
+/-- One modular reduction of a sum gives the same lane as two separate reductions. -/
+theorem fused_lane (a b : ℕ) :
+    (a + b) % fieldSize = (a % fieldSize + b % fieldSize) % fieldSize :=
+  Nat.add_mod a b fieldSize
+
+/-- Combine two adjacent 16-term blocks of a periodic column. -/
+theorem periodic_block (y low high acc : Ext5) :
+    (low + y^16 * high) + y^32 * acc = low + y^16 * (high + y^16 * acc) := by ring
+
 end SealStark.PackedProduct

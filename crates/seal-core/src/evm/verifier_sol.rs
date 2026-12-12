@@ -59,7 +59,8 @@ const UNROLL_ROWS: usize = 16;
 
 /// Baby steps of the dense periodic columns' evaluation (`per_dense`) at y = ζ^(n/b): y^i for
 /// i < BABY, then Horner in y^BABY over b / BABY giant steps, so only BABY powers of y are built.
-const BABY: usize = 16;
+// The four mac8 calls in per_dense cover these 32 coefficients.
+const BABY: usize = 32;
 
 /// The AIRs with a direct verifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,22 +200,28 @@ impl PeriodicPlan {
         }
     }
 
-    /// The columns at ζ, computed the way the generated code does: dense columns by Horner at
-    /// ζ^(n/b), sparse ones as `Z_H(ζ)/n · Σ_r v_r·g^r/(ζ − g^r)`. Equals
+    /// The columns at ζ, computed the way the generated code does: dense columns in blocks of
+    /// BABY at ζ^(n/b), sparse ones as `Z_H(ζ)/n · Σ_r v_r·g^r/(ζ − g^r)`. Equals
     /// `constraints::periodic_at` of the columns repeated to n rows.
     pub fn eval(&self, periodic: &[Vec<F>], log_n: usize, zeta: EF) -> Vec<EF> {
         let n = 1usize << log_n;
         let mut out = vec![EF::ZERO; periodic.len()];
         let y = zeta.exp_power_of_2(log_n - self.log_block);
+        let powers: Vec<_> = y.powers().take(BABY).collect();
+        let step = y.exp_u64(BABY as u64);
         let dense_cols: Vec<Vec<F>> = self.dense.iter().map(|&c| periodic[c].clone()).collect();
         for (k, co) in periodic_coefficients(&dense_cols, self.log_block)
             .iter()
             .enumerate()
         {
-            out[self.dense[k]] = co
-                .iter()
-                .rev()
-                .fold(EF::ZERO, |acc, c| acc * y + EF::from(*c));
+            out[self.dense[k]] = co.rchunks_exact(BABY).fold(EF::ZERO, |acc, block| {
+                let dot: EF = block
+                    .iter()
+                    .zip(&powers)
+                    .map(|(&c, &power)| power * c)
+                    .sum();
+                acc * step + dot
+            });
         }
         let g = F::two_adic_generator(log_n);
         let zhn = (zeta.exp_power_of_2(log_n) - EF::ONE) * EF::from(F::from_usize(n).inverse());

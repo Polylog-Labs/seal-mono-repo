@@ -1,4 +1,6 @@
 import SealStark.RootDuplicateRows
+import SealStark.RootFri
+import SealStark.RootButterfly
 
 /- Run from arklib after lake build with
    lake env lean ../evidence/RootOpeningAxioms.lean -/
@@ -13,3 +15,8 @@ import SealStark.RootDuplicateRows
 #print axioms SealStark.RootDuplicateRows.evaluated
 #print axioms SealStark.RootDuplicateRows.inline_rows
 #print axioms SealStark.RootDuplicateRows.split_rows
+#print axioms SealStark.RootFri.inverse_twiddles
+#print axioms SealStark.RootFri.stack_fold8
+#print axioms SealStark.RootButterfly.horner_lane
+#print axioms SealStark.RootButterfly.horner_block
+#print axioms SealStark.RootButterfly.horner_groups

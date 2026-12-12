@@ -103,15 +103,13 @@ theorem determined {m n : Memory} {r : RootQueryRows.Round} (i : Pair r)
   · funext j
     exact right j
 
-/-- The two 32-byte loads for a pair and the first-level output stores occupy
-disjoint ranges for every round in the generated layout. Even the final EVM
-load extending twelve bytes past the leaf ends before M_FV. -/
+/-- Even the last 32-byte load, extending twelve bytes past the hashed
+leaf, ends before the first butterfly weight. No intermediate stores occur. -/
 theorem scratch_layout (r : RootQueryRows.Round) (i : Pair r) :
-    rowBase + 40*i.val + 20 + 32 ≤ VerifierMul.rootFoldBase ∧
-    VerifierMul.rootFoldBase + 32*i.val + 32 ≤ VerifierMul.rootWeightsBase := by
+    rowBase + 40*i.val + 20 + 32 ≤ VerifierMul.rootWeightsBase := by
   have h : 2^arity r ≤ 8 := by fin_cases r <;> decide
   have hi := i.isLt
-  unfold rowBase VerifierMul.rootRowBase VerifierMul.rootFoldBase VerifierMul.rootWeightsBase
+  unfold rowBase VerifierMul.rootRowBase VerifierMul.rootWeightsBase
   omega
 
 /-- A discrepancy in a parsed butterfly output at a common FRI address,

@@ -50,7 +50,9 @@ contract {{NAME}} is {{CONSTS}} {
                     A, B := macw(post, add(M_NAW, mul(320, sub(15, i))), A, B)
                     mstore(add(M_ST, shl(5, i)), post)
                 }
-                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_AL16W), wide_red(A, B)))
+                // Reduce once. Each lane gets 33 products of five terms below 3P² each.
+                A, B := macw(mload(M_ACC), M_AL16W, A, B)
+                mstore(M_ACC, wide_red(A, B))
             }
             // Partial rounds through their affine maps over the variables x_0..x_15 (state in
             // M_ST) and the partial posts (see seal_core::evm::structured::partial_affine).
@@ -96,14 +98,18 @@ contract {{NAME}} is {{CONSTS}} {
 
             // A dense periodic column at y = ζ^(n/b) from its b coefficients (big-endian u32s at cp),
             // baby-step giant-step: Σ_j Z^j·S_j (Horner in Z = y^BABY, wide at M_ZBW),
-            // S_j = Σ_i c_(BABY·j + i)·y^i (y^i wide at M_ZW, two mac8 runs per S_j).
+            // S_j = Σ_i c_(BABY·j + i)·y^i (y^i wide at M_ZW, four mac8 runs per S_j).
             function per_dense(cp) -> v {
                 for { let j := GIANT } j { } {
                     j := sub(j, 1)
-                    let p := add(cp, shl(6, j))
+                    let p := add(cp, shl(7, j))
                     let A, B := mac8(p, M_ZW, 0, 0)
                     A, B := mac8(add(p, 32), add(M_ZW, 512), A, B)
-                    v := ef_add(mulw(v, M_ZBW), wide_red(A, B))
+                    A, B := mac8(add(p, 64), add(M_ZW, 1024), A, B)
+                    A, B := mac8(add(p, 96), add(M_ZW, 1536), A, B)
+                    // Each lane is below 32·2^32·P + 15·P² < 2^69, within its 85 bits.
+                    A, B := macw(v, M_ZBW, A, B)
+                    v := wide_red(A, B)
                 }
             }
             // Periodic columns at ζ (M_PER) and the batch inversion shared with the selectors:

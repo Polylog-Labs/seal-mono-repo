@@ -74,6 +74,10 @@ pub fn generate(key: &RootKey, name: &str) -> RootSol {
 }
 
 pub fn generate_with_paths(key: &RootKey, name: &str, paths: bool) -> RootSol {
+    assert!(
+        key.log_arities.iter().all(|la| (1..=3).contains(la)),
+        "fri_fold supports arities 2, 4 and 8"
+    );
     let l = Layout::new(key);
     let comp = compile(key);
     let vl = &comp.v;
@@ -192,7 +196,8 @@ pub fn generate_with_paths(key: &RootKey, name: &str, paths: bool) -> RootSol {
     let mut groups: Vec<(u32, usize)> = Vec::new();
     let mut claims = Vec::new();
     let mut ladder = BTreeMap::<usize, usize>::new();
-    let mut max_w = 0;
+    // deep_pre also expands α through α^4 for the four-wide opening fold.
+    let mut max_w = 4;
     for (r, round) in l.rounds.iter().enumerate() {
         for (m, mat) in round.iter().enumerate() {
             max_w = max_w.max(mat.width);
@@ -304,6 +309,8 @@ pub fn generate_with_paths(key: &RootKey, name: &str, paths: bool) -> RootSol {
     k("GEN", format!("{}", c(F::GENERATOR)));
     k("NUM_QUERIES", format!("{}", fp.num_queries));
     k("LOG_MAX", format!("{log_max}"));
+    k("GI4", c(F::two_adic_generator(2).inverse()).to_string());
+    k("GI8", c(F::two_adic_generator(3).inverse()).to_string());
     k("POW_BITS", format!("{}", fp.query_pow_bits));
     k("NUM_OPENED", format!("{}", l.n_opened));
     k("NUM_TERMINALS", format!("{}", l.n_terminals));
@@ -414,12 +421,11 @@ pub fn generate_with_paths(key: &RootKey, name: &str, paths: bool) -> RootSol {
         ("M_PERM", q),
         ("M_FINAL", 1),
         ("M_FOLD", 2 * n_tables),
-        ("M_AW", 10),
+        ("M_AW", 4 * 10),
         ("M_W", 2 * max_w + 18),
         ("M_T4", 6),
         ("M_LIST", 6 * q),
         ("M_ROW", (((1usize << max_la) * 20 + 32) / 32) + 1),
-        ("M_FV", 1 << max_la),
         ("M_BW", 30 * r),
         ("M_BA", r),
         ("M_SZ", groups.len()),

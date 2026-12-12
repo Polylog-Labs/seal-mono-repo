@@ -1994,7 +1994,7 @@ The 486 constraints at ζ are evaluated as follows:
     shared with the selectors. Up to `UNROLL_ROWS = 16` distinct rows the sums are unrolled;
     above, as here, they run as loops over (column, row, `v·g^r`) tables in the data contract,
     which keeps the stage under EIP-170;
-  * dense columns are evaluated from their coefficients, baby-step giant-step (16 baby steps).
+  * dense columns are evaluated from their coefficients, baby-step giant-step (32 baby steps).
 
 ### 5.2 Equality chain
 
@@ -2400,7 +2400,7 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
 * **Root-of-unity tables:** split at ⌈log LDE / 2⌉ bits (10 for both AIRs).
 * **Periodic columns** (`PeriodicPlan`; §6.4, 25 here):
   * dense columns share one period b and are evaluated at `y = ζ^(n/b)` from their b
-    coefficients, baby-step giant-step (16 baby steps): here the 15 period-64 columns,
+    coefficients, baby-step giant-step (32 baby steps): here the 15 period-64 columns,
     `q(ζ^8)` with `deg q < 64` (960 coefficients in all, against 12,800 for 512-row columns);
   * full-length columns are sparse Lagrange sums over their nonzero rows, in one batch
     inversion with the selectors. Up to `UNROLL_ROWS = 16` distinct rows the sums and the

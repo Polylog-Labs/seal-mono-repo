@@ -549,6 +549,18 @@ It pins ArkLib and its dependencies in its Lake manifest.
   generated pair routines on raw limbs and packed field elements, respectively.
   With the challenge weight table in memory, `field_output` gives the
   unnormalized quintic butterfly. The lane bounds cover all four-byte inputs.
+  `RootFri.inverse_twiddles` checks the inverse domain constants, and
+  `stack_fold8` proves the eight-way schedule agrees with `FriFold.fold8`
+  when the order-four twiddle is the square of the order-eight twiddle.
+  `RootButterfly.horner_groups` proves the grouped fold agrees with scalar
+  Horner evaluation for any list length, including the last zero to three
+  entries. `horner_lane` checks the numerical bound for one group. The
+  source check covers the loop, power offsets and ladder boundary.
+  For the direct verifiers,
+  `PackedProduct.periodic_block` combines two 16-term blocks. The
+  `full_round_lane`, `periodic_lane` and `fused_lane` lemmas check the
+  supplied term bounds and modular reduction. Connecting every input and
+  memory operation of the generated loops to these hypotheses remains open.
 
 * `SealStark.PackedProduct.ef_mul_correct` links the shared `ef_mul.yul` to
   CompPoly multiplication on all canonical pairs of packed quintics.

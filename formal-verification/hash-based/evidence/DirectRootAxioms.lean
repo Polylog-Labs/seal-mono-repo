@@ -1,4 +1,5 @@
 import SealStark.DirectRootGate
+import SealStark.PackedProduct
 
 /- From arklib, run lake env lean ../evidence/DirectRootAxioms.lean after lake build. -/
 
@@ -13,3 +14,7 @@ import SealStark.DirectRootGate
 #print axioms SealStark.DirectRootGate.Layout.witness
 #print axioms SealStark.DirectRootGate.Layout.bind
 #print axioms SealStark.DirectRootGate.Layout.member
+#print axioms SealStark.PackedProduct.full_round_lane
+#print axioms SealStark.PackedProduct.periodic_lane
+#print axioms SealStark.PackedProduct.fused_lane
+#print axioms SealStark.PackedProduct.periodic_block

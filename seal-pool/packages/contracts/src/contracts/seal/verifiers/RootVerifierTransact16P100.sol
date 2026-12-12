@@ -273,11 +273,12 @@ contract RootVerifierTransact16P100 {
                 e := or(e, shl(153, mulmod(and(B, 0x1fffffffffffffffffffff), RINV, P)))
                 e := or(e, shl(204, mulmod(shr(85, B), RINV, P)))
             }
-            // a·c for c given by its wide forms (c·X^i, i < 5) at wp; a packed canonical.
-            function mulw(a, wp) -> r {
+            // Accumulate a·c into the two wide words. The five columns at wp are
+            // canonical, so this adds less than 5·P² to any 85-bit lane.
+            function macw(a, wp, A0, B0) -> A, B {
                 let v := and(a, 0x7ffffffffffff)
-                let A := mul(v, mload(wp))
-                let B := mul(v, mload(add(wp, 32)))
+                A := add(A0, mul(v, mload(wp)))
+                B := add(B0, mul(v, mload(add(wp, 32))))
                 v := and(shr(51, a), 0x7ffffffffffff)
                 A := add(A, mul(v, mload(add(wp, 64))))
                 B := add(B, mul(v, mload(add(wp, 96))))
@@ -290,7 +291,6 @@ contract RootVerifierTransact16P100 {
                 v := shr(204, a)
                 A := add(A, mul(v, mload(add(wp, 256))))
                 B := add(B, mul(v, mload(add(wp, 288))))
-                r := wide_red(A, B)
             }
             // Wide forms of x·α^i, i < n, at dst (2 words each), x given wide, α wide at mw.
             function ladder(A, B, dst, n, mw) {
@@ -383,12 +383,25 @@ contract RootVerifierTransact16P100 {
                     wp := add(wp, 64)
                 }
             }
-            // Σ_{j<n} α^j·V[s + j] (Horner from the top), α wide at M_AW.
+            // Σ_{j<n} α^j·V[s + j]. Fold from the high end, four entries at a time:
+            // r ← v₀ + α·v₁ + α²·v₂ + α³·v₃ + α⁴·r. Each lane stays below P + 20·P².
             function horner_v(s, n) -> r {
-                for { let j := n } j { } {
-                    j := sub(j, 1)
-                    r := ef_add(mulw(r, M_AW), mload(vp(add(s, j))))
-                    mstore(M_T4, r) // a store in the loop keeps α's wide form from being hoisted
+                let p := vp(s)
+                for { } gt(n, 3) { } {
+                    n := sub(n, 4)
+                    let q := add(p, shl(5, n))
+                    let A, B := p2w(mload(q))
+                    A, B := macw(mload(add(q, 32)), M_AW, A, B)
+                    A, B := macw(mload(add(q, 64)), add(M_AW, 320), A, B)
+                    A, B := macw(mload(add(q, 96)), add(M_AW, 640), A, B)
+                    A, B := macw(r, add(M_AW, 960), A, B)
+                    r := wide_red(A, B)
+                }
+                for { } n { } {
+                    n := sub(n, 1)
+                    let A, B := p2w(mload(add(p, shl(5, n))))
+                    A, B := macw(r, M_AW, A, B)
+                    r := wide_red(A, B)
                 }
             }
 
@@ -937,6 +950,11 @@ contract RootVerifierTransact16P100 {
                 let ap := mload(M_APCS)
                 store_wide5(M_AW, ap)
                 ladder(1, 0, M_W, add(MAX_W, 1), M_AW)
+                // The first wide multiplier already holds α. Read α², α³ and α⁴ from the ladder.
+                for { let j := 1 } lt(j, 4) { j := add(j, 1) } {
+                    let q := add(add(M_W, 64), shl(6, j))
+                    store_wide5(add(M_AW, mul(320, j)), w2p(mload(q), mload(add(q, 32))))
+                }
                 let zeta := mload(M_ZETA)
                 for { let g := 0 } lt(g, NUM_GROUPS) { g := add(g, 1) } {
                     mstore(add(M_Z, shl(5, g)), ef_mulb(zeta, tab(D_GROUP, shl(1, g))))
@@ -1049,23 +1067,23 @@ contract RootVerifierTransact16P100 {
                 }
                 if iszero(eq(f, mload(M_FINAL))) { fail(7) }
             }
-            // The leaf at M_ROW folded: level l pair i at 1/x = g^-(e·2^l + rev(i)·2^(LOG_MAX-la+l)).
+            // Stack-resident radix-2 folds for the three generated arities. At arity 8
+            // the raw pair indices reverse to [0, 2, 1, 3], with GI4 = GI8² and u = g^(-e).
+            // Square u at each level and divide by the arity only at the end.
             function fri_fold(la, e, wp) -> f {
-                let n := shr(1, shl(la, 1))
-                let sh := sub(LOG_MAX, la)
-                for { let i := 0 } lt(i, n) { i := add(i, 1) } {
-                    let u := gipow(or(e, shl(sh, shr(sub(33, la), rev32(i)))))
-                    mstore(add(M_FV, shl(5, i)), fold2_raw(add(M_ROW, mul(40, i)), u, wp))
-                }
-                for { let l := 1 } lt(l, la) { l := add(l, 1) } {
-                    n := shr(1, n)
-                    for { let i := 0 } lt(i, n) { i := add(i, 1) } {
-                        let u := gipow(or(shl(l, e), shl(add(sh, l), shr(sub(add(32, l), sub(la, 1)), rev32(i)))))
-                        let a := mload(add(M_FV, shl(6, i)))
-                        mstore(add(M_FV, shl(5, i)), fold2(a, mload(add(M_FV, add(shl(6, i), 32))), u, add(wp, mul(320, l))))
-                    }
-                }
-                f := ef_mulb(mload(M_FV), tab(D_INV2, la))
+                let u := gipow(e)
+                let a := fold2_raw(M_ROW, u, wp)
+                if eq(la, 1) { f := ef_mulb(a, tab(D_INV2, 1)) leave }
+                let b := fold2_raw(add(M_ROW, 40), mulmod(u, GI4, P), wp)
+                let u2 := mulmod(u, u, P)
+                let ab := fold2(a, b, u2, add(wp, 320))
+                if eq(la, 2) { f := ef_mulb(ab, tab(D_INV2, 2)) leave }
+                if iszero(eq(la, 3)) { fail(7) }
+                let t := mulmod(u, GI8, P)
+                let c := fold2_raw(add(M_ROW, 80), t, wp)
+                let d := fold2_raw(add(M_ROW, 120), mulmod(t, GI4, P), wp)
+                let cd2 := fold2(c, d, mulmod(u2, GI4, P), add(wp, 320))
+                f := ef_mulb(fold2(ab, cd2, mulmod(u2, u2, P), add(wp, 640)), tab(D_INV2, 3))
             }
 
             function all_dups() {

@@ -191,12 +191,12 @@ theorem initial {n : ℕ} (p : Fin n) (old src : Memory) (a : Coeffs) (j : Fin 5
     (by decide : fieldSize ≤ 2^256)),from_to_monty]
 
 /-- MSTORE may extend past the hashed leaf in the final slot. The 32 bytes
-it writes are disjoint from the M_FV array used by the subsequent fold. -/
+it writes are disjoint from the M_BW weights used by the subsequent fold. -/
 theorem store_end (r : RootQueryRows.Round) (w : Fin (2^32)) :
-    RootFoldBytes.rowBase + 20*(position w r).val + 32 ≤ VerifierMul.rootFoldBase := by
+    RootFoldBytes.rowBase + 20*(position w r).val + 32 ≤ VerifierMul.rootWeightsBase := by
   have h := (position w r).isLt
   have : 2^arity r ≤ 8 := by fin_cases r <;> decide
-  unfold RootFoldBytes.rowBase VerifierMul.rootRowBase VerifierMul.rootFoldBase
+  unfold RootFoldBytes.rowBase VerifierMul.rootRowBase VerifierMul.rootWeightsBase
   omega
 
 /-- Connect the byte slice used for Keccak to the memory load supplied to

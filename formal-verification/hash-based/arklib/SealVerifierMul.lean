@@ -135,14 +135,14 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
     ("CD_POW", layout.finalAt + 20 * layout.finalCount)]
   let extra := if root then [("P", 2130706433), ("CD_TERMINALS", layout.start), ("NUM_TERMINALS", layout.terminals),
     ("FINAL_LEN", layout.finalCount), ("R_MONTY",33554430), ("LOG_MAX",24), ("NUM_QUERIES",rootQueries), ("POW_BITS",rootPowBits),
-    ("SLOT_FRI0",24), ("NUM_FRI_ROUNDS",rootLogArities.length), ("NUM_HEIGHTS",rootHeights.length),
+    ("GI4",rootGi4), ("GI8",rootGi8), ("SLOT_FRI0",24), ("NUM_FRI_ROUNDS",rootLogArities.length), ("NUM_HEIGHTS",rootHeights.length),
     ("D_HEIGHT",15608), ("D_ARITY",15920), ("D_FRIRO",15984), ("DATA0_LEN",24575)] else [("OPENED_BYTES", 20 * layout.opened)]
   unless root || (layout.terminals == 0 && layout.finalCount == 1) do
     throw (IO.userError s!"unexpected layout of {name}")
   let lines := (key.splitOn "\n").map (·.trimAscii.toString)
   if root then
-    for (constant, addr) in [("M_ROW", rootRowBase), ("M_FV", rootFoldBase),
-        ("M_BW", rootWeightsBase)] do
+    for (constant, addr) in [("M_AW", rootAlphaBase), ("M_W", rootLadderBase),
+        ("M_ROW", rootRowBase), ("M_BW", rootWeightsBase)] do
       let hex := String.ofList (Nat.toDigits 16 addr)
       unless lines.contains s!"uint256 constant {constant} = 0x{hex};" do throw (IO.userError s!"{name}: unexpected root FRI memory layout")
   let direct : List (String × Nat) ← if root then pure [] else do
@@ -189,6 +189,7 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
     pure <| [("CD_QUERIES",queryOffset c), ("CD_PER_QUERY",queryStride c), ("CD_SIBLINGS",siblingOffset c),
       ("DATA_OOD_OFF",bif c then 9076 else 7012), ("D_QS",bif c then 10416 else 14768),
       ("D_QC",bif c then 10448 else 14800), ("D_QS_LEN",32), ("D_QC_LEN",32),
+      ("BABY",32), ("GIANT",bif c then 2 else 8), ("LOG_GIANT",bif c then 1 else 3),
       ("NUM_CHUNKS",8), ("W_CHUNK",10), ("OPEN_CHUNKS",bif c then 432 else 434),
       ("D_SEED_STARK",0), ("D_SEED_STARK_LEN",268), ("D_SEED_PCS",268), ("D_SEED_PCS_LEN",364),
       ("D_SEED_FRI",632), ("D_SEED_FRI_LEN",bif c then 236 else 220), ("POW_BITS",22), ("NUM_PUBLIC",bif c then 93 else 76),
@@ -209,7 +210,48 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
     "let f := to_monty(mload(M_RO))",
     "uint256 internal constant P3 = 0x17d000003;",
     "calldatacopy(M_ROW, sp, mul(20, pos)) wr_le(add(M_ROW, mul(20, pos)), f) calldatacopy(add(M_ROW, mul(20, add(pos, 1))), add(sp, mul(20, pos)), mul(20, sub(sub(shl(la, 1), 1), pos)))",
-    "mstore(add(M_FV, shl(5, i)), fold2_raw(add(M_ROW, mul(40, i)), u, wp))",
+    "f := fri_fold(la, shr(la, revmax(idx)), add(M_BW, mul(960, r)))",
+    String.intercalate " " [
+      "for { let j := 1 } lt(j, 4) { j := add(j, 1) } {",
+      "let q := add(add(M_W, 64), shl(6, j))",
+      "store_wide5(add(M_AW, mul(320, j)), w2p(mload(q), mload(add(q, 32))))",
+      "}"],
+    String.intercalate " " [
+      "function horner_v(s, n) -> r {",
+      "let p := vp(s)",
+      "for { } gt(n, 3) { } {",
+      "n := sub(n, 4)",
+      "let q := add(p, shl(5, n))",
+      "let A, B := p2w(mload(q))",
+      "A, B := macw(mload(add(q, 32)), M_AW, A, B)",
+      "A, B := macw(mload(add(q, 64)), add(M_AW, 320), A, B)",
+      "A, B := macw(mload(add(q, 96)), add(M_AW, 640), A, B)",
+      "A, B := macw(r, add(M_AW, 960), A, B)",
+      "r := wide_red(A, B)",
+      "}",
+      "for { } n { } {",
+      "n := sub(n, 1)",
+      "let A, B := p2w(mload(add(p, shl(5, n))))",
+      "A, B := macw(r, M_AW, A, B)",
+      "r := wide_red(A, B)",
+      "}",
+      "}"],
+    String.intercalate " " [
+      "function fri_fold(la, e, wp) -> f {",
+      "let u := gipow(e)",
+      "let a := fold2_raw(M_ROW, u, wp)",
+      "if eq(la, 1) { f := ef_mulb(a, tab(D_INV2, 1)) leave }",
+      "let b := fold2_raw(add(M_ROW, 40), mulmod(u, GI4, P), wp)",
+      "let u2 := mulmod(u, u, P)",
+      "let ab := fold2(a, b, u2, add(wp, 320))",
+      "if eq(la, 2) { f := ef_mulb(ab, tab(D_INV2, 2)) leave }",
+      "if iszero(eq(la, 3)) { fail(7) }",
+      "let t := mulmod(u, GI8, P)",
+      "let c := fold2_raw(add(M_ROW, 80), t, wp)",
+      "let d := fold2_raw(add(M_ROW, 120), mulmod(t, GI4, P), wp)",
+      "let cd2 := fold2(c, d, mulmod(u2, GI4, P), add(wp, 320))",
+      "f := ef_mulb(fold2(ab, cd2, mulmod(u2, u2, P), add(wp, 640)), tab(D_INV2, 3))",
+      "}"],
     "extcodecopy(data0, add(M_DATA, 0), 1, DATA0_LEN)",
     "mstore(add(M_IDX, shl(5, q)), and(t_u32(), sub(shl(LOG_MAX, 1), 1)))",
     "let v := or(shl(8, mload(add(M_IDX, shl(5, i)))), i)",
@@ -250,7 +292,8 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
   -- the four lower-height rows injected from the end of each query's calldata.
   let shifts := (List.range 4).flatMap fun t => rootHeights.zipIdx.map fun (h, i) =>
     (15632 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
-  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn)] ++ shifts do
+  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn),
+      (6524 + 32*4,[rootGi8]),(6524 + 64*4,[rootGi4])] ++ shifts do
     let expected := String.join (entries.map fun n =>
       let digits := Nat.toDigits 16 n
       String.ofList (List.replicate (8-digits.length) '0' ++ digits))

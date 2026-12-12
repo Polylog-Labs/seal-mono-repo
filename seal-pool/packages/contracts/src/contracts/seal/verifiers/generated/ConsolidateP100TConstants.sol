@@ -17,9 +17,9 @@ abstract contract ConsolidateP100TConstants {
     uint256 internal constant LOG_LDE = 20;
     uint256 internal constant LOG_TRACE = 9;
     uint256 internal constant TRACE_N = 512;
-    uint256 internal constant BABY = 16;
-    uint256 internal constant GIANT = 4;
-    uint256 internal constant LOG_GIANT = 2;
+    uint256 internal constant BABY = 32;
+    uint256 internal constant GIANT = 2;
+    uint256 internal constant LOG_GIANT = 1;
     uint256 internal constant TRACE_WIDTH = 206;
     uint256 internal constant POW_BITS = 22;
     uint256 internal constant NUM_OPENED = 512;

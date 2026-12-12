@@ -8,16 +8,16 @@
     "gasLimit": 38449899
   },
   "TransactVerifierP100T": {
-    "creationSha256": "24eaaae8317b94817e551be6a0d03d178d862c4e8476e876d5142732543271a0",
-    "gasLimit": 69851764
+    "creationSha256": "564d5b742e2efc5c9eb150e7a40161af7bbf15e73db332583d297868dbbe9b58",
+    "gasLimit": 70839976
   },
   "ConsolidateP100TData": {
     "creationSha256": "d2140509155809d92fd741185e33becd83a4034d6ccb3e2c799535d032effcf1",
     "gasLimit": 35689552
   },
   "ConsolidateVerifierP100T": {
-    "creationSha256": "0c6691e343b9c201d9a069cca981eac15819f1f9a74890514a7d09003d1e1838",
-    "gasLimit": 68675788
+    "creationSha256": "7430f7c7511c7d9ba8d9598e262c278479271302aa426eeb9bed5bd68006c1a1",
+    "gasLimit": 69961056
   },
   "RootTransact16P100Data0": {
     "creationSha256": "269880bbf827630bb93bbc49b3635f5f7cde92179b2a1b6d045399ec8377829b",
@@ -32,8 +32,8 @@
     "gasLimit": 14438165
   },
   "RootVerifierTransact16P100": {
-    "creationSha256": "2f3a00c5068280fed5455312807fef24bbd7e43c0da8975b3e4e64631bc66421",
-    "gasLimit": 33991384
+    "creationSha256": "b4d50df3421c513a7d6ea3faf25cb756d68e51fd424f1eb508eb3c4e64ff18e5",
+    "gasLimit": 37176913
   },
   "BatchSettlement": {
     "creationSha256": "f5c016a537e06069137cdfa4daffc744d1329a8d641157140f8aa17982ac691a",
