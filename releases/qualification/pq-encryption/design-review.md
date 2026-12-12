@@ -1,5 +1,7 @@
 # Hybrid encryption: literature and threat-model review
 
+For the current hash-based wallet, memo format and hosted RFQ service, see the [release review](release-review.md). The design notes below describe the earlier proposal.
+
 Input for the format spec. It covers X-Wing (X25519 + ML-KEM-768) for note envelopes, RFQ messages and relay submissions. It does not review the final spec text. Code references are to the base commit `a899d137`.
 
 Each finding is marked **Proven** (a published theorem, with its model), **Reasoning** (our argument or a fact read from the code, with no published proof) or **Unknown**.

@@ -12,4 +12,4 @@ The direct proofs use witness masking and salted commitments. The recursive laye
 
 ## Encrypted delivery
 
-Receiver memos use X-Wing with ML-KEM-768 and X25519. Encrypted message delivery and proof integrity have separate keys and assumptions. A party with a viewing key can read messages addressed to it. The [envelope design review](../../releases/qualification/pq-encryption/design-review.md) documents the confidentiality and recipient-anonymity assumptions.
+Receiver memos use X-Wing with ML-KEM-768 and X25519. Encrypted message delivery and proof integrity have separate keys and assumptions. A party with a viewing key can read messages addressed to it. The [release review](../../releases/qualification/pq-encryption/release-review.md) describes the confidentiality and recipient-anonymity assumptions, including the information visible to a hosted maker.
