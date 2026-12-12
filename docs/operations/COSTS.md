@@ -2,6 +2,8 @@
 
 The UI uses the hash-based SealPool's planning budgets from `config/gas-estimates.json`. It labels them **Planning estimate** and simulates the completed transaction before submission. Each budget is a receipt measured on an Ethereum mainnet fork with real proofs (`config/measured-gas.json`) plus at least 20% headroom; they are not guaranteed upper bounds.
 
+The [Osaka transaction cap](https://eips.ethereum.org/EIPS/eip-7825) is 16,777,216 gas. Under [Amsterdam rules](https://eips.ethereum.org/EIPS/eip-8037) that cap applies to execution gas. A signed limit can be higher to cover state creation. For example, a batch paying new token balances on [Sepolia](SEPOLIA_SANDBOX.md#batch-settlement) can require that extra reserve even when the receipt charges much less.
+
 ## Measured receipts
 
 `just measure-gas` runs the [relayer integration suite](../../scripts/tests/integration/relayer-seal-fork.ts) on an Ethereum mainnet fork under Osaka rules. The Rust relayer submits proofs from the pinned prover to the pool and its conversion adapter. The suite writes [receipt measurements](../../config/measured-gas.json) with a digest of the contract and prover sources.
