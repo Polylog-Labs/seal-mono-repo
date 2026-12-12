@@ -46,8 +46,9 @@ reachable payout in the model's example. Each of these four existing
 theorems reports `[propext, Quot.sound]` under `#print axioms`.
 The table records one execution of the candidate contracts.
 
-The [current model](../README.md) proves idle and Aave backing and a
-constructive direct withdrawal under its stated premises. `Frontier.reachable_root`
+The [current model](../README.md) proves idle and Aave backing and
+constructs a holder withdrawal in each mode under its stated premises. The
+receipt above covers idle ETH. `Frontier.reachable_root`
 relates the incremental algorithm to the padded tree for every reachable
 state. The [Solidity comparison](../../../seal-pool/packages/contracts/test/seal/SealPoolFrontier.t.sol)
 checks the pool's branch registers and its actual Poseidon path hasher on

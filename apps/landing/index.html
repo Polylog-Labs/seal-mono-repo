@@ -1440,9 +1440,9 @@
                 protections must evolve.
               </p>
               <p>
-                SEAL uses post-quantum proofs on Ethereum. We also formally
-                verify critical parts of the protocol to help protect your
-                assets and privacy for decades to come.
+                SEAL uses hash-based proofs. We use Lean to verify parts of
+                the protocol. The full system still needs independent
+                review.
               </p>
               <p class="principle-statement">
                 <strong
@@ -1693,30 +1693,29 @@
             <div class="security-facts privacy-facts">
               <div class="privacy-cryptography">
                 <article>
-                  <h3>Post quantum security at Ethereum's execution layer</h3>
+                  <h3>Hash-based proofs on Ethereum</h3>
                   <p>
-                    SEAL secures its pool with hash-based SNARKs (STARKs).
-                    STARKs are quantum resistant and require no trusted setup.
+                    SEAL uses STARKs without a trusted setup. The published
+                    soundness bounds cover classical adversaries.
                   </p>
                 </article>
                 <article>
-                  <h3>Secure against “Harvest Now Decrypt Later”</h3>
+                  <h3>Encrypted payment memos</h3>
                   <p>
-                    SEAL keeps all encrypted messages and account files
-                    offchain. SEAL protects private messages with X-Wing, which
-                    combines ML-KEM-768 and X25519 to resist future quantum
-                    attacks.
+                    X-Wing combines ML-KEM-768 and X25519 to protect memo
+                    contents. Hiding the recipient’s identity requires
+                    separate analysis.
                   </p>
                 </article>
                 <article>
-                  <h3>No conjectured mathematics</h3>
+                  <h3>What Lean checks</h3>
                   <p>
-                    The soundness analysis for SEAL's STARKs uses formally
-                    proven proximity bounds for Reed–Solomon codes. Lean
-                    machine-checks the theorem used for direct proofs.
+                    Lean checks the Reed–Solomon proximity theorem used in
+                    the direct proof analysis. Verification of the deployed
+                    code remains incomplete.
                   </p>
                   <a
-                    href="https://github.com/Verified-zkEVM/ArkLib/blob/30b8a9bbe53b192bede1b8e1a2940512073ffa4b/ArkLib/Data/CodingTheory/ReedSolomon/MutualCorrelatedAgreement/Johnson/Curves.lean#L113"
+                    href="https://github.com/Verified-zkEVM/ArkLib/blob/44d1d1d4bf507a2119a8ecd498a821f0804fa70e/ArkLib/Data/CodingTheory/ReedSolomon/MutualCorrelatedAgreement/Johnson/Curves.lean#L113"
                     >See the Lean proof ↗</a
                   >
                 </article>

@@ -6,7 +6,7 @@ use seal_air::consolidate::ConsolidateAir;
 use seal_air::transact::TransactAir;
 
 use crate::F;
-use crate::config::{DirectConfig, Profile};
+use crate::config::{DirectConfig, Profile, trace_capacity_bits};
 use crate::trace::consolidate::{self, ConsolidateWitness};
 use crate::trace::transact::{self, TransactWitness};
 
@@ -22,7 +22,7 @@ pub fn prove_transact<const N_IN: usize, const N_OUT: usize>(
 ) -> (DirectProof, Vec<F>) {
     let air = TransactAir::<N_IN, N_OUT>::new();
     let pv = transact::public_values(w);
-    let trace = transact::generate_trace(&air, w, profile.log_blowup + 1);
+    let trace = transact::generate_trace(&air, w, trace_capacity_bits(profile.log_blowup));
     let proof = prove(&profile.config(), &air, trace, &pv).expect("honest witness proves");
     (proof, pv)
 }
@@ -37,7 +37,7 @@ pub fn prove_transact_with_config<const N_IN: usize, const N_OUT: usize>(
 ) -> (DirectProof, Vec<F>) {
     let air = TransactAir::<N_IN, N_OUT>::new();
     let pv = transact::public_values(w);
-    let trace = transact::generate_trace(&air, w, profile.log_blowup + 1);
+    let trace = transact::generate_trace(&air, w, trace_capacity_bits(profile.log_blowup));
     let proof = prove(config, &air, trace, &pv).expect("honest witness proves");
     (proof, pv)
 }
@@ -61,7 +61,7 @@ pub fn prove_consolidate<const N_IN: usize, const N_OUT: usize>(
 ) -> (DirectProof, Vec<F>) {
     let air = ConsolidateAir::<N_IN, N_OUT>::new();
     let pv = consolidate::public_values(w);
-    let trace = consolidate::generate_trace(&air, w, profile.log_blowup + 1);
+    let trace = consolidate::generate_trace(&air, w, trace_capacity_bits(profile.log_blowup));
     let proof = prove(&profile.config(), &air, trace, &pv).expect("honest witness proves");
     (proof, pv)
 }
@@ -76,7 +76,7 @@ pub fn prove_consolidate_with_config<const N_IN: usize, const N_OUT: usize>(
 ) -> (DirectProof, Vec<F>) {
     let air = ConsolidateAir::<N_IN, N_OUT>::new();
     let pv = consolidate::public_values(w);
-    let trace = consolidate::generate_trace(&air, w, profile.log_blowup + 1);
+    let trace = consolidate::generate_trace(&air, w, trace_capacity_bits(profile.log_blowup));
     let proof = prove(config, &air, trace, &pv).expect("honest witness proves");
     (proof, pv)
 }

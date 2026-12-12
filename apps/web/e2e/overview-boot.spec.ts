@@ -87,10 +87,21 @@ async function watchFrames(page: Page) {
               card: bounds(balance),
               waves: bounds(balance?.querySelector(".balance-flow")),
               amount: bounds(balance?.querySelector(".balance-figure")),
-              summary: bounds(balance?.querySelector(".balance-summary")),
-              actions: bounds(
-                document.querySelector(".overview-top .quick-actions"),
+              summary: bounds(
+                balance?.querySelector(
+                  ".balance-summary, .balance-card-bottom",
+                ),
               ),
+              ...(matchMedia("(max-width: 760px)").matches
+                ? {
+                    actions: bounds(
+                      document.querySelector(".overview-top .quick-actions"),
+                    ),
+                  }
+                : {
+                    status: bounds(balance?.querySelector(".earning-status")),
+                    orders: bounds(orders),
+                  }),
             }
           : {},
         badge: shown(document.querySelector('[data-testid="balance-sync"]')),
@@ -325,8 +336,8 @@ async function forgetRates(page: Page) {
   });
 }
 
-for (const width of [320, 390, 440])
-  test(`the phone balance, waves and actions stay in place through every sync frame at ${width}px`, async ({
+for (const width of [320, 390, 440, 1024, 1440, 1582])
+  test(`the ${width <= 760 ? "phone" : "desktop"} balance, waves and sections below stay in place through every sync frame at ${width}px`, async ({
     page,
   }) => {
     const chain = await syncedAccount(page);
@@ -342,7 +353,9 @@ for (const width of [320, 390, 440])
       await expect
         .poll(async () => (await read()).frames.at(-1)?.balance)
         .toBe(initial);
-      await expect(card.locator(".balance-summary")).toBeVisible();
+      await expect(
+        card.locator(".balance-summary, .balance-card-bottom"),
+      ).toBeVisible();
       chain.release();
       await expect(card.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
       await expect

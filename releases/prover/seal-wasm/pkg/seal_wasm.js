@@ -299,15 +299,16 @@ export function precommitment(pk, blind) {
 }
 
 /**
- * `proveBatch(witnessJson)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
+ * `proveBatch(witnessJson, compact?)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
  * `TransactWitness` JSON text; `proof` is the postcard `ClientProof` the relayer aggregates.
  * @param {string} witnessJson
+ * @param {boolean | null} [compact]
  * @returns {BatchSlotResult}
  */
-export function proveBatch(witnessJson) {
+export function proveBatch(witnessJson, compact) {
     const ptr0 = passStringToWasm0(witnessJson, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.proveBatch(ptr0, len0);
+    const ret = wasm.proveBatch(ptr0, len0, isLikeNone(compact) ? 0xFFFFFF : compact ? 1 : 0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -315,15 +316,16 @@ export function proveBatch(witnessJson) {
 }
 
 /**
- * `proveConsolidate(witnessJson)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
+ * `proveConsolidate(witnessJson, compact?)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
  * text.
  * @param {string} witnessJson
+ * @param {boolean | null} [compact]
  * @returns {ConsolidateResult}
  */
-export function proveConsolidate(witnessJson) {
+export function proveConsolidate(witnessJson, compact) {
     const ptr0 = passStringToWasm0(witnessJson, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.proveConsolidate(ptr0, len0);
+    const ret = wasm.proveConsolidate(ptr0, len0, isLikeNone(compact) ? 0xFFFFFF : compact ? 1 : 0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -331,14 +333,15 @@ export function proveConsolidate(witnessJson) {
 }
 
 /**
- * `proveTransact(witnessJson)`: a transact proof (P100T) of a `TransactWitness` JSON text.
+ * `proveTransact(witnessJson, compact?)`: a transact proof (P100T) of a `TransactWitness` JSON text.
  * @param {string} witnessJson
+ * @param {boolean | null} [compact]
  * @returns {TransactResult}
  */
-export function proveTransact(witnessJson) {
+export function proveTransact(witnessJson, compact) {
     const ptr0 = passStringToWasm0(witnessJson, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.proveTransact(ptr0, len0);
+    const ret = wasm.proveTransact(ptr0, len0, isLikeNone(compact) ? 0xFFFFFF : compact ? 1 : 0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -599,6 +602,10 @@ function handleError(f, args) {
         const idx = addToExternrefTable0(e);
         wasm.__wbindgen_exn_store(idx);
     }
+}
+
+function isLikeNone(x) {
+    return x === undefined || x === null;
 }
 
 function passArray32ToWasm0(arg, malloc) {
