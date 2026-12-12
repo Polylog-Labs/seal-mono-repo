@@ -222,6 +222,7 @@ export function AccountDock({
       {panel === "recovery-file" && session && (
         <div className="account-flow">
           <RecoveryFileSteps
+            config={config}
             session={session}
             onBusy={setBusy}
             done={() => setPanel(undefined)}

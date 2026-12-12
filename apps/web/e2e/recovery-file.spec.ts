@@ -80,7 +80,13 @@ test("the PDF downloaded at setup passes the drag-in check and restores the acco
   test.setTimeout(240_000);
   await installPool(page, mock);
   const { file, password } = await createAccount(page, { skipCheck: true });
-  expect((await readFile(file)).subarray(0, 5).toString()).toBe("%PDF-");
+  const sheet = await readFile(file);
+  expect(sheet.subarray(0, 5).toString()).toBe("%PDF-");
+  const text = sheet.toString("latin1");
+  const host = new URL(mock.relayerUrl!).host.replaceAll(".", " . ");
+  // Avoid printing the sheet in assertion diagnostics.
+  expect(text.includes(host)).toBe(true);
+  expect(/\/URI|\/JavaScript|\/Launch|https?:\/\//i.test(text)).toBe(false);
   const address = await privateAddress(page);
 
   // The backup check: the downloaded file dragged back in.

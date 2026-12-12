@@ -43,7 +43,32 @@ const LOSS =
 const ATTACHED = `SEAL reads the words from this PDF itself: they are attached to it as ${RECOVERY_SHEET_ATTACHMENT}. A copy printed, scanned or saved again as a PDF loses that attachment; type the words from this page instead.`;
 const WARN_FILL: Color = [1, 0.95, 0.95];
 
-function render(words: string[], account: { id: string; name: string }, made: string): Page[] {
+interface SheetAccount {
+  id: string;
+  name: string;
+  /** Candidate origins for manual recovery. Never used as network configuration. */
+  backupRelayers?: readonly string[];
+}
+
+/** Print only canonical web origins. Separate the parts so readers do not turn
+ * an address next to the words into a clickable URL. Keep the port, if any. */
+function relayerHints(origins: readonly string[] = []): string[] {
+  const hints = new Set<string>();
+  for (const origin of origins.slice(0, 10)) {
+    if (typeof origin !== "string" || origin.length > 300) continue;
+    try {
+      const url = new URL(origin);
+      if (url.origin !== origin || !["https:", "http:"].includes(url.protocol)) continue;
+      const scheme = url.protocol.slice(0, -1).toUpperCase();
+      hints.add(`${scheme}   ${url.host.replaceAll(".", " . ")}`);
+    } catch {
+      // A malformed hint must never prevent the owner from saving the words.
+    }
+  }
+  return [...hints];
+}
+
+function render(words: string[], account: SheetAccount, made: string): Page[] {
   const layout = new Layout();
   const left = PAGE.left;
   layout.y -= 22;
@@ -92,6 +117,17 @@ function render(words: string[], account: { id: string; name: string }, made: st
   layout.line(left, layout.y, left + CONTENT, layout.y);
   layout.space(2);
   layout.paragraph(ATTACHED, { size: 7.8, color: MUTED });
+
+  const relayers = relayerHints(account.backupRelayers);
+  if (relayers.length) {
+    layout.heading("Backup relayers", 55);
+    layout.paragraph(
+      "These relayers were configured when you saved this file. Some may have no copy. If you added one yourself, check its address and add it in Settings before restoring. Remove spaces around dots. Never give a relayer these words or this file.",
+      { size: 9 },
+    );
+    layout.space(5);
+    for (const hint of relayers) layout.paragraph(hint, { font: "F3", size: 8.5 });
+  }
   return layout.pages;
 }
 
@@ -101,7 +137,7 @@ function render(words: string[], account: { id: string; name: string }, made: st
  */
 export function recoverySheetPdf(
   phrase: string,
-  account: { id: string; name: string; createdAt?: number },
+  account: SheetAccount & { createdAt?: number },
 ): Uint8Array {
   const words = normalizeRootPhrase(phrase).split(" ");
   const createdAt = account.createdAt ?? Date.now();

@@ -17,6 +17,7 @@ import {
   verifyRecoveryFile,
   type NewAccount,
 } from "../../private-account";
+import { configuredBackupRelayers } from "../../account-backup-relayer";
 import { recoveryFileName, recoveryFilePdf } from "../../account-root";
 import { downloadText } from "../../files";
 import { recordPasswordCheck } from "../../account-backup-status";
@@ -54,7 +55,7 @@ const STEPS = [
  * Download the account's recovery file: a printable PDF with its 24 words, which SEAL reads back.
  * Returns its name and the time to record with `recordRecoverySaved`.
  */
-export async function downloadRecoveryFile(session: Session) {
+export async function downloadRecoveryFile(session: Session, config: Config) {
   const phrase = await recoveryPhrase(session);
   const savedAt = Date.now();
   const filename = recoveryFileName(session.name, savedAt);
@@ -62,7 +63,11 @@ export async function downloadRecoveryFile(session: Session) {
     filename,
     recoveryFilePdf(
       phrase,
-      { id: session.address, name: session.name },
+      {
+        id: session.address,
+        name: session.name,
+        backupRelayers: configuredBackupRelayers(config),
+      },
       savedAt,
     ),
     "application/pdf",
@@ -81,6 +86,7 @@ export async function recordRecoverySaved(session: Session, savedAt: number) {
  * delete the download: a copy left in Downloads is the easiest one for malware to find.
  */
 export function RecoveryFileSteps({
+  config,
   session,
   onBusy,
   done,
@@ -88,6 +94,7 @@ export function RecoveryFileSteps({
   start = 0,
   onStep,
 }: {
+  config: Config;
   session: Session;
   onBusy: (busy: boolean) => void;
   done: () => void;
@@ -131,7 +138,8 @@ export function RecoveryFileSteps({
   const touch = touchDevice();
   const savedHint = touch ? savedFilesHint() : undefined;
   async function act(label: string, action: () => Promise<void>) {
-    if (working) return;
+    // The file chooser can return a selection before pageshow reopens this account.
+    if (working || session.locked) return;
     setWorking(label);
     setError("");
     onBusy(true);
@@ -169,11 +177,13 @@ export function RecoveryFileSteps({
           <button
             type="button"
             className={`button full-width ${saved ? "secondary" : "primary"}`}
-            disabled={!!working}
+            disabled={!!working || session.locked}
             onClick={() =>
               void act(en("Preparing your recovery file…"), async () => {
-                const { filename, savedAt } =
-                  await downloadRecoveryFile(session);
+                const { filename, savedAt } = await downloadRecoveryFile(
+                  session,
+                  config,
+                );
                 setSavedFilename(filename);
                 try {
                   await recordRecoverySaved(live.current, savedAt);
@@ -293,7 +303,9 @@ export function RecoveryFileSteps({
           </button>
           <button
             className="button primary full-width"
-            disabled={(typing ? !typed.trim() : !file) || !!working}
+            disabled={
+              session.locked || (typing ? !typed.trim() : !file) || !!working
+            }
           >
             {t("Check recovery file")}
           </button>
@@ -506,6 +518,7 @@ export function CreateAccountFlow({
       )}
       {step > 0 && session && (
         <RecoveryFileSteps
+          config={config}
           session={session}
           onBusy={onBusy}
           start={step === 2 ? 1 : 0}
