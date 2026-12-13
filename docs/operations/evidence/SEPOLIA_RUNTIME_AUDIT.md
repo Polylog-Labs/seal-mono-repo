@@ -65,7 +65,7 @@ The audit uses [curl’s retry policy](https://curl.se/docs/manpage.html#--retry
 
 The report uses decimal strings for position IDs in `registered(uint256)` calls so the full value survives JSON parsing in JavaScript.
 
-The command also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
+The command also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The current check requires the full 40-character Git revision from `make run` to match the clean checkout. An older, abbreviated label remains visible in the report and fails the check even if its prefix matches. The label is self-reported. Check the [installed executables](../../../scripts/release/README.md#commands) against the signed manifest separately, including the running process on Linux.
 
 To repeat only the chain comparison at the recorded block after building, use an RPC with historical state.
 
