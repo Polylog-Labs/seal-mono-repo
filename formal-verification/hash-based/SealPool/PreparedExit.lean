@@ -1,4 +1,5 @@
 import SealPool.DirectExit
+import SealPool.AaveStability
 
 /-!
 # Withdrawing against a previously committed root
@@ -53,11 +54,27 @@ theorem noteAt (run : AfterCommit dep source first u s) {k : Nat} {n : Note D}
   rw [← eq, List.getElem?_append_left present]
   exact note
 
+/-- A holder can keep the integer quote from preparation as a lower bound
+even as other users enter or leave the reserve. -/
+theorem quote (run : AfterCommit dep source first u s) {id shares : Nat}
+    (aave : modeOf id = 1) : aaveAssets source id shares ≤ aaveAssets s id shares := by
+  induction run with
+  | start => exact Nat.le_refl _
+  | step _ _ h ih => exact Nat.le_trans ih (AaveRate.step aave h)
+
+/-- The holder can check the nonzero-quote condition of `preparedWithdrawal`
+before waiting for inclusion. Liquidity still has to be available at execution. -/
+theorem positive (run : AfterCommit dep source first u s) {id shares : Nat}
+    (aave : modeOf id = 1) (priced : aaveAssets source id shares ≠ 0) :
+    aaveAssets s id shares ≠ 0 :=
+  Nat.ne_of_gt (Nat.lt_of_lt_of_le (Nat.pos_of_ne_zero priced) (run.quote aave))
+
 end AfterCommit
 
 /-- The proof inputs below refer only to the state at preparation, the holder's opening,
 the dummy, the deadline and the recipient. The inclusion state determines availability
-and the amount redeemed. No new path, witness or root commitment is needed. -/
+and the amount redeemed, bounded below by the Aave quote at preparation.
+No new path, witness or root commitment is needed. -/
 theorem preparedWithdrawal {k expiry : Nat} {n : Note D} {sk blind rho : D} {to : Addr}
     (hr : Reachable dep t source) (start : t ≤ first.now) (time : first.now ≠ 0)
     (run : AfterCommit dep source first u s) (he : Extracted dep s) (hh : HashPremises dep s)
@@ -77,6 +94,7 @@ theorem preparedWithdrawal {k expiry : Nat} {n : Note D} {sk blind rho : D} {to 
     let w := DirectExit.witness dep source n k sk blind rho
     let assets := if modeOf n.asset = 0 then n.shares else aaveAssets s n.asset n.shares
     RTransact dep.H st w ∧
+    (modeOf n.asset = 1 → aaveAssets source n.asset n.shares ≤ assets) ∧
     ∃ paid deferred,
       Step dep env s (.transact st (DirectExit.argsUntil expiry to) w) paid ∧
       Reachable dep env.now paid ∧
@@ -95,7 +113,10 @@ theorem preparedWithdrawal {k expiry : Nat} {n : Note D} {sk blind rho : D} {to 
   have size : source.leaves.length ≤ s.leaves.length := run.extension.leaves.length_le
   have room : source.leaves.length + 3 ≤ MAX_LEAVES :=
     Nat.le_trans (Nat.add_le_add_right size 3) space
-  refine ⟨DirectExit.validUntil expiry to opening leaf room positive bounded distinct, ?_⟩
+  refine ⟨DirectExit.validUntil expiry to opening leaf room positive bounded distinct, ?_, ?_⟩
+  · intro aave
+    simp only [aave, Nat.one_ne_zero, ite_false]
+    exact run.quote aave
   have reached := run.reachable hr start
   have current := run.noteAt note
   have supply := liveNoteCovered reached he hh current live

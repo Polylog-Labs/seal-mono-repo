@@ -149,8 +149,10 @@ At inclusion the note must still be live. The dummy must remain unused and
 distinct from the real nullifier. The tree needs room for three leaves. The
 withdrawal proof uses the same opening, hash and extraction assumptions as
 `directWithdrawal`. The caller may differ from the recipient. For Aave, the
-positive redemption amount comes from the reserve **at inclusion** and the
-withdrawal must succeed. Settlement marks exactly the two nullifiers in the
+redemption amount comes from the reserve **at inclusion** and the withdrawal
+must succeed. In the exact-transfer model, a positive quote at preparation
+suffices for the nonzero check at inclusion (`AfterCommit.positive`).
+The exit theorem bounds the payment below by the quote at preparation. Settlement marks exactly the two nullifiers in the
 statement. A failed ETH push credits the recipient. After the
 deadline, `DirectExit.expired` rules out a successful direct step.
 
@@ -174,6 +176,26 @@ one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
 preserve or increase the backing per share. The immediate redemption quote for
 just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
+
+[`AaveRate.step`](SealPool/AaveStability.lean) lifts the comparison to the
+rounded redemption quote for a fixed number of shares. It handles every
+successful call, including skipped rows and multiple payouts in one batch.
+`AfterCommit.quote` then gives a lower bound across any number of calls. This
+assumes exact reserve credits and debits and nonnegative accrual. It says
+nothing about whether the holder still owns the shares or can get included.
+
+The [scaled reserve fixture](../../seal-pool/packages/contracts/test/seal/mocks/MockAave.sol)
+rounds the credited units down, the debited units up and the balance read
+down. For that arithmetic, [`ScaledReserve`](SealPool/ScaledReserve.lean)
+proves a separate bound. At a fixed positive index, an incumbent who keeps
+their shares can lose at most `ceil(index / 10^27)` smallest underlying units
+of quote **per** other supply or redemption. The proof includes rounding of
+the share amount and both balance reads. The bound can accumulate and does
+not ensure that a dust quote remains positive. The Solidity fuzz test
+`testFuzz_yield_quotes_and_fee_split` checks the two bounds separately.
+A deployed reserve still needs its own rounding, liquidity, loss and
+arithmetic checks.
+
 The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
 unsigned 256-bit additions, multiplication and division. For any reachable state,
 assuming extraction for accepted proofs, the supply of each position plus the
@@ -279,7 +301,7 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
-| 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
+| 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.afterSupply`, `ScaledReserve.afterBurn` | **proved** for exact transfers, with a separate per-call bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |

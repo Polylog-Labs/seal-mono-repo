@@ -161,7 +161,7 @@ theorem preparedAaveExit :
   have run := AfterCommit.step (env := env 5 5) (c := .accrue 0 14) other (by decide) Step.accrue
   have distinct : dummyNullifier market (skA termHash) termHash.zero ≠
       noteNullifier market (skA termHash) 0 yieldNote := nf_ne termHash_injective (by simp)
-  obtain ⟨valid, paid, deferred, tx, reached, payments, failed, _, burned, marked, reserve⟩ :=
+  obtain ⟨valid, _, paid, deferred, tx, reached, payments, failed, _, burned, marked, reserve⟩ :=
     preparedWithdrawal (n := yieldNote) (blind := termHash.zero) (expiry := 6) (to := 3)
       deposited (by decide) (by decide) run
       (by intro p hp; change p ∈ [] at hp; cases hp)
@@ -172,7 +172,7 @@ theorem preparedAaveExit :
       (fun x y _ _ _ eq => termHash_injective x y eq)
       (by show (100000000 : Nat) ≠ 0; decide) (by show 2 + 3 ≤ MAX_LEAVES; decide)
       rfl distinct (env 6 7) (by decide) (by decide) (by decide)
-      (Or.inr ⟨rfl, rfl, rfl, by show (106 : Nat) ≠ 0; decide⟩)
+      (Or.inr ⟨rfl, rfl, rfl, run.positive rfl (by show (100 : Nat) ≠ 0; decide)⟩)
   have delivered : deferred = false := by
     cases deferred with
     | false => rfl
