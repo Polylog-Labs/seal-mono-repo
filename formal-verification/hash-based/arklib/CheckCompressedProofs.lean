@@ -1,6 +1,7 @@
 import Lean.Data.Json.FromToJson.Basic
 import VCVio.Algorithms.Keccak
 import SealStark.KAbsorb
+import SealStark.TraceZeta
 import SealStark.PackedSettlementDecode
 import SealStark.CompressedQueries
 import SealStark.QuotientVerifier
@@ -96,6 +97,27 @@ private structure Challenges where
   betas : Array Ext5
   indices : Array Nat
 
+/-- Re-run the two bounded oracle draws from the model against executable
+Keccak. Check the whole state carried by each reply, in addition to the
+coordinates compared to the prover below. The fuel is for this replay. -/
+private def checkPrefix (c : Bool) (image cd : Array UInt8) (pv : Array Nat)
+    (alpha zeta : Ext5) (first second : Transcript) : Except String Unit := do
+  let seed : TraceAlpha.Seed := Vector.ofFn fun i => image[i.val]!.toFin
+  let key : AlphaPrefix.Key c :=
+    (fun i => Fin.ofNat fieldSize pv[i.val]!, digestAt cd 0)
+  let roots : ZetaPrefix.Roots := (digestAt cd 32, digestAt cd 64)
+  let draws := TraceZeta.pair seed key 4 4 (fun _ _ => roots)
+  let (a,z) := Id.run <| simulateQ
+    (fun q => keccak (q.map UInt8.ofFin) : QueryImpl LeafCache.MerkleSpec Id) draws
+  for (name,expected,t,reply) in [("alpha",alpha,first,a),("zeta",zeta,second,z)] do
+    let some r := reply | throw s!"{name}: bounded sampler exhausted"
+    let v := Ext.ofFn (P := ext5Params) fun i => ((r.lanes i).val : KoalaBear.Field)
+    unless v = expected && r.digest.toArray = t.buffer && r.remaining = t.wordsLeft do
+      throw s!"{name}: model and transcript disagree"
+  unless ZetaPrefix.decode (LeafOracle.wire (first.buffer ++ cd.extract 32 96).toList) =
+      some (digestAt first.buffer 0,roots) do
+    throw "zeta: unexpected digest or commitment order"
+
 private def derive (c : Bool) (cd : Array UInt8) (pv : Array Nat) : Replay Challenges := do
   let seed := seedTable c
   let image := (Array.range (4*seed.rows)).map fun j =>
@@ -107,8 +129,10 @@ private def derive (c : Bool) (cd : Array UInt8) (pv : Array Nat) : Replay Chall
   observe (cd.extract 0 32)
   for v in pv do observe (le32 (v*2^32 % fieldSize))
   let alpha ← extension
+  let first ← get
   observe (cd.extract 32 96)
   let zeta ← extension
+  checkPrefix c image cd pv alpha zeta first (← get)
   observe (image.extract 268 632)
   observe (cd.extract 96 commits)
   let alphaPcs ← extension

@@ -132,9 +132,9 @@ private theorem full_digest (a : Fin 5 → Lane) :
 
 /-- Projection of the actual bounded client. Retain the table separately
 so an observer may inspect any raw answer and recompute the rest of the reply. -/
-def sample {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+def sample (q : FlushKey) (extra : ℕ)
     (cache : D → Option D) (w : World) : Option Ext5 :=
-  (report (run (fixed cache w) (3 + extra) (encode seed key) [])).map Prod.fst
+  (report (run (fixed cache w) (3 + extra) q.val [])).map Prod.fst
 
 private theorem first_only (cache : D → Option D) (q : Wire) (len : q.length ≠ 32)
     (w : World) : stream (fixed cache w) 1 q = List.ofFn (digestWords w.1) := by
@@ -143,22 +143,19 @@ private theorem first_only (cache : D → Option D) (q : Wire) (len : q.length �
 
 /-- Every ideal value is attainable on the very first digest. This
 witness never consults the refill table. -/
-theorem attainable {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem attainable (q : FlushKey) (extra : ℕ)
     (cache : D → Option D) (z : Ext5) :
-    Nonempty (UniformPreimage.Preimage (sample seed key extra cache) (some z)) := by
+    Nonempty (UniformPreimage.Preimage (sample q extra cache) (some z)) := by
   let a := quintic.symm z
   obtain ⟨d,ready⟩ := full_digest a
   let w : World := (d,fun _ => d)
-  have len : (encode seed key).length ≠ 32 := by
-    unfold encode
-    rw [key_length]
-    split <;> decide
-  have ok : ∃ rest, parse 5 ([] ++ stream (fixed cache w) 1 (encode seed key)) =
+  have len := q.property
+  have ok : ∃ rest, parse 5 ([] ++ stream (fixed cache w) 1 q.val) =
       some (a,rest) := by
     rw [List.nil_append, first_only cache _ len]
     exact ready
   obtain ⟨r,hit,lanes,left⟩ :=
-    parsed_run (fixed cache w) 1 (2 + extra) (encode seed key) [] rfl a ok
+    parsed_run (fixed cache w) 1 (2 + extra) q.val [] rfl a ok
   refine ⟨⟨w, ?_⟩⟩
   rw [← Nat.add_assoc] at hit
   simp only [sample, hit, report, dite_eq_left (show r.remaining < 9 by omega), lanes,
@@ -170,18 +167,18 @@ local instance : SampleableType World := SampleableType.ofFintype _
 
 /-- Complete the raw view conditional on a supplied ideal challenge.
 Enumeration of the finite preimage is an information-theoretic sampler. -/
-def program {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+def program (q : FlushKey) (extra : ℕ)
     (cache : D → Option D) (z : Ext5) : ProbComp (Option World) :=
-  reveal (sample seed key extra cache) (some z)
+  reveal (sample q extra cache) (some z)
 
 /-- Every supported result is a complete table. Running the original
 bounded client on it yields the specified challenge and a usable reply. -/
-theorem consistent {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem consistent (q : FlushKey) (extra : ℕ)
     (cache : D → Option D) (z : Ext5) {out : Option World}
-    (h : out ∈ support (program seed key extra cache z)) :
+    (h : out ∈ support (program q extra cache z)) :
     ∃ w d left, out = some w ∧
-      report (run (fixed cache w) (3 + extra) (encode seed key) []) = some (z,d,left) := by
-  have present := attainable seed key extra cache z
+      report (run (fixed cache w) (3 + extra) q.val []) = some (z,d,left) := by
+  have present := attainable q extra cache z
   simp only [program, reveal, dite_eq_left present, support_map] at h
   obtain ⟨w, hw, rfl⟩ := h
   have hit := UniformPreimage.mem_support_sampleUniformPreimage _ _ _ hw
@@ -193,18 +190,18 @@ theorem consistent {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
 /-- The simulator draws one ideal quintic, then supplies a table under
 which that value is the actual reply. The observer can see all table
 entries, even those the bounded client never requested. -/
-theorem direct {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem direct (q : FlushKey) (extra : ℕ)
     (cache : D → Option D) (seen : Finset D)
     (fresh : ∀ x ∉ seen, cache x = none) {X : Type}
     (observe : Option Ext5 → Option World → ProbComp X) :
     discreteTVDist
-      (($ᵗ World) >>= fun w => observe (sample seed key extra cache w) (some w))
-      (($ᵗ Ext5) >>= fun z => program seed key extra cache z >>= observe (some z)) ≤
+      (($ᵗ World) >>= fun w => observe (sample q extra cache w) (some w))
+      (($ᵗ Ext5) >>= fun z => program q extra cache z >>= observe (some z)) ≤
     1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 := by
   classical
-  refine (joint (sample seed key extra cache) observe).trans (marginal _ (by positivity) ?_)
+  refine (joint (sample q extra cache) observe).trans (marginal _ (by positivity) ?_)
   intro S
-  have h := direct_bound seed key extra S cache seen fresh
+  have h := direct_bound q extra S cache seen fresh
   rw [add_assoc] at h
   refine le_trans ?_ h
   refine div_le_div_of_nonneg_right (Nat.cast_le.mpr (Fintype.card_subtype_mono _ _ ?_))

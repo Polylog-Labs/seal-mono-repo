@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Fingerprint } from "lucide-react";
+import { Check, Fingerprint, ScanFace } from "lucide-react";
 import {
   checkedDeviceKey,
   disablePasskeyUnlock,
@@ -43,14 +43,20 @@ export function usePasskeySupport() {
  * it is read. Read ahead, so a tap can start the passkey prompt at once.
  */
 export function useSavedPasskey(id: string | undefined) {
-  const [saved, setSaved] = useState<PasskeyUnlock | null>();
+  const [saved, setSaved] = useState<{
+    id: string;
+    passkey: PasskeyUnlock | null;
+  }>();
   useEffect(() => {
     if (!id) return setSaved(undefined);
     let live = true;
     const read = () =>
       void readAccessRecord(id)
-        .then((record) => live && setSaved(record?.passkey ?? null))
-        .catch(() => live && setSaved(null));
+        .then(
+          (record) =>
+            live && setSaved({ id, passkey: record?.passkey ?? null }),
+        )
+        .catch(() => live && setSaved({ id, passkey: null }));
     read();
     const stop = onAccessRecordChange((changed) => changed === id && read());
     return () => {
@@ -58,7 +64,13 @@ export function useSavedPasskey(id: string | undefined) {
       stop();
     };
   }, [id]);
-  return saved;
+  // Never offer the previous account's passkey while reading the new selection.
+  return saved && saved.id === id ? saved.passkey : undefined;
+}
+
+export function PasskeyIcon({ size = 18 }: { size?: number }) {
+  const Icon = passkeyMethod() === "Face ID" ? ScanFace : Fingerprint;
+  return <Icon size={size} aria-hidden="true" />;
 }
 
 /** "Unlock with Face ID", or with a passkey where the platform's name isn't known. */
@@ -267,7 +279,7 @@ export function PasskeySetup({
             disabled={!!working}
             onClick={() => void confirm(pending)}
           >
-            <Fingerprint size={16} /> {t("Confirm")}
+            <PasskeyIcon size={16} /> {t("Confirm")}
           </button>
         </>
       ) : (
@@ -277,7 +289,7 @@ export function PasskeySetup({
           disabled={!!working}
           onClick={() => void create()}
         >
-          <Fingerprint size={16} /> {turnOnLabel()}
+          <PasskeyIcon size={16} /> {turnOnLabel()}
         </button>
       )}
       <button
@@ -357,7 +369,7 @@ export function PasskeySettingRow({
             disabled={disabled}
             onClick={turnOn}
           >
-            <Fingerprint size={15} /> {t("Turn on")}
+            <PasskeyIcon size={15} /> {t("Turn on")}
           </button>
         )}
         {enabled && supported && (

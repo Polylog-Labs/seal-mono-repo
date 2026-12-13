@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { memoHash } from "./memo.js";
 import { satisfiesWork } from "../admission.js";
 import {
   FINAL_BATCH_SLOT_STATES,
@@ -8,6 +9,7 @@ import {
   RelayerError,
   batchQuote,
   isFinalBatchSlot,
+  memoryMemoStore,
   readRelayBatchInfo,
   relayBatches,
   relayClient,
@@ -245,6 +247,17 @@ describe("a relay client on a 429", () => {
 });
 
 describe("a memo write", () => {
+  it("retrieves the same bytes after a duplicate delivery", async () => {
+    const store = memoryMemoStore();
+    const memo = "0x" + "Ab".repeat(1502);
+    const hash = memoHash(memo);
+    expect(await store.get(hash)).toBeUndefined();
+    await store.put(memo);
+    await store.put(memo.toLowerCase());
+    expect(store.size()).toBe(1);
+    expect(await store.get(hash.toUpperCase())).toBe(memo.toLowerCase());
+  });
+
   it("carries the relayer's admission work over the memo's own bytes", async () => {
     const memo = `0x02${"ab".repeat(1501)}`;
     const token = `${Math.floor(Date.now() / 1000) + 600}.${"cd".repeat(32)}`;
@@ -314,6 +327,47 @@ describe("a relay client pricing the inline commit", () => {
       operation: "transfer",
       newRoot: true,
     });
+  });
+
+  it("checks the deployment before accepting relay capabilities", async () => {
+    for (const mismatch of [
+      { stack: "other" },
+      { chainId: "11155111" },
+      { pool: info.relayer },
+    ]) {
+      const { request } = scripted([() => ok({ ...info, ...mismatch })]);
+      await expect(client(request).info()).rejects.toThrow(
+        "This relayer serves another pool",
+      );
+    }
+  });
+
+  it("quotes the next action against its own position and current root", async () => {
+    const position = "0x" + "12".padStart(64, "0");
+    const next = {
+      ...quoteOf(true, "360000"),
+      id: "cd".repeat(32),
+      feePosition: position,
+    };
+    const { request, calls } = scripted([
+      () => ok(quoteOf(false)),
+      () => ok(next),
+    ]);
+    const source = client(request);
+    const first = source.relay(await source.quote("transfer", FEE_POSITION));
+    const second = await first.next!("transfer", position, { newRoot: true });
+    expect(second).toMatchObject({
+      quoteId: next.id,
+      feePosition: position,
+      fee: { shares: 360000n },
+      newRoot: true,
+    });
+    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+      operation: "transfer",
+      feePosition: position,
+      newRoot: true,
+    });
+    expect(first.quoteId).toBe(quoteOf(false).id);
   });
 
   it("refuses a quote that prices another case", async () => {
@@ -414,6 +468,26 @@ describe("a relay client on the batch route", () => {
       fee: { shares: 1001n },
     });
     expect(calls).toHaveLength(2);
+  });
+
+  it("does not move a payment to a different tier when its one-hour slot disappears", async () => {
+    const remaining = grid(true).quotes.filter(
+      ({ quote, window }) => quote.tier !== 16 || window !== 3600,
+    );
+    const { request, calls } = scripted([
+      () => ok(grid()),
+      () => ok({ quotes: remaining }),
+    ]);
+    const source = client(request);
+    const quotes = await source.batchQuotes("transfer", FEE_POSITION);
+    const relay = source.relay(batchQuote(quotes, 16, 14400)!, {
+      timeoutSeconds: 14400,
+    });
+    await expect(relay.requote!(true)).rejects.toThrow(
+      "The relayer no longer offers this batch slot",
+    );
+    expect(calls).toHaveLength(2);
+    expect(relay).toMatchObject({ tier: 16, timeoutSeconds: 14400 });
   });
 
   it("refuses an answer with a slot for another action, a tier or wait it doesn't offer, or one slot twice", async () => {

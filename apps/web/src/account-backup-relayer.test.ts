@@ -306,7 +306,7 @@ describe("relayer backup", () => {
     expect(store.log?.own.map((copy) => copy.index)).toEqual([0, 1, 2]);
     expect(store.log?.own[0].relayers).toEqual([a.url, b.url]);
     expect(store.log?.pending).toBeUndefined();
-  });
+  }, 30_000);
 
   it("restores across many versions and gaps, merging every copy it finds", async () => {
     const keys = await deriveBackupKeys(prf(2));

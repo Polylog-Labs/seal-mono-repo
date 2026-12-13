@@ -4,11 +4,14 @@ import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
 import SealStark.SamplerFuel
+import SealStark.ZetaHistory
+import SealStark.RepeatSession
 
 namespace SealStark.FirstAlphaBridge
 
 #print axioms SealStark.AlphaPrefix.words_agree
 #print axioms SealStark.AlphaPrefix.encode_injective
+#print axioms SealStark.AlphaPrefix.not_refill
 #print axioms SealStark.AlphaPrefix.decode_iff
 #print axioms SealStark.AlphaPrefix.not_merkle_or_refill
 #print axioms SealStark.AlphaPrefix.different_profile
@@ -131,7 +134,6 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.LazyDraw.grows
 #print axioms SealStark.LazyDraw.replay
 #print axioms SealStark.LazyDraw.restored
-#print axioms SealStark.LazyDraw.long
 #print axioms SealStark.LazyDraw.factor
 #print axioms SealStark.LazyDraw.observed
 #print axioms SealStark.LazyDraw.direct
@@ -220,5 +222,61 @@ namespace SealStark.FirstAlphaBridge
 #print axioms SealStark.SamplerFuel.one_call
 #print axioms SealStark.SamplerFuel.accounting
 #print axioms SealStark.SamplerFuel.discard_control
+
+#print axioms SealStark.ZetaPrefix.size
+#print axioms SealStark.ZetaPrefix.decode_iff
+#print axioms SealStark.ZetaPrefix.encode_injective
+#print axioms SealStark.ZetaPrefix.alias_iff
+#print axioms SealStark.ZetaPrefix.separate
+#print axioms SealStark.ZetaPrefix.slot
+#print axioms SealStark.ZetaPrefix.address_injective_iff
+#print axioms SealStark.ZetaPrefix.project_update
+#print axioms SealStark.ZetaPrefix.updates_iff
+#print axioms SealStark.ZetaPrefix.projected_query
+#print axioms SealStark.ZetaPrefix.project_off_size
+#print axioms SealStark.TraceZeta.raw_cost
+#print axioms SealStark.TraceZeta.zeta_cost
+#print axioms SealStark.TraceZeta.second_delays
+#print axioms SealStark.TraceZeta.fresh_pair
+#print axioms SealStark.TraceZeta.from_root
+#print axioms SealStark.TraceZeta.public_view
+#print axioms SealStark.GuessDigest.bound
+#print axioms SealStark.ZetaBridge.recover
+#print axioms SealStark.ZetaBridge.staged
+#print axioms SealStark.ZetaBridge.replace
+#print axioms SealStark.ZetaBridge.after_alpha
+#print axioms SealStark.ZetaBridge.prior
+#print axioms SealStark.ZetaBridge.compare
+#print axioms SealStark.ZetaBridge.history
+#print axioms SealStark.ZetaBridge.bridge
+#print axioms SealStark.ZetaBridge.empty
+#print axioms SealStark.ZetaBridge.allowance
+#print axioms SealStark.ZetaBridge.history_allowance
+#print axioms SealStark.ZetaHistory.write
+#print axioms SealStark.ZetaHistory.count
+#print axioms SealStark.ZetaHistory.cover
+#print axioms SealStark.ZetaHistory.step
+#print axioms SealStark.ZetaHistory.adaptive
+#print axioms SealStark.ZetaHistory.fresh
+#print axioms SealStark.ZetaHistory.local_bound
+#print axioms SealStark.RepeatAlpha.table
+#print axioms SealStark.RepeatAlpha.real_stable
+#print axioms SealStark.RepeatAlpha.programmed_stable
+#print axioms SealStark.RepeatAlpha.probe_eq
+#print axioms SealStark.RepeatAlpha.execute_raw
+#print axioms SealStark.RepeatAlpha.execute_ask
+#print axioms SealStark.RepeatAlpha.replay
+#print axioms SealStark.RepeatAlpha.ask_cost
+#print axioms SealStark.RepeatAlpha.replay_cost
+#print axioms SealStark.RepeatAlpha.refill_exhaustion
+#print axioms SealStark.RepeatAlpha.session_cost
+#print axioms SealStark.RepeatAlpha.repeated
+#print axioms SealStark.RepeatAlpha.finish_eq
+#print axioms SealStark.RepeatAlpha.staged_session
+#print axioms SealStark.RepeatAlpha.compare
+#print axioms SealStark.RepeatAlpha.step
+#print axioms SealStark.RepeatAlpha.adaptive
+#print axioms SealStark.RepeatAlpha.certain
+#print axioms SealStark.RepeatAlpha.budget
 
 end SealStark.FirstAlphaBridge

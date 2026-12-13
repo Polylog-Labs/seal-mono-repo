@@ -3,6 +3,13 @@
 release-version *args:
     @{{node}} scripts/release/version.ts "$@"
 
+# Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
+[group('release')]
+check-sepolia-release:
+    @just --quiet build-sdk >&2
+    @just --quiet build-contracts >&2
+    @{{node}} scripts/release/sepolia.ts
+
 # Package the built wallet as a relayer-served mirror site (run just build-web first).
 [group('release')]
 mirror-package *args:
@@ -58,3 +65,13 @@ generate-verifiers:
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- vectors
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-domains
     cd crates && cargo run --release --locked -q -p seal-stark-cli -- gen-sdk-vectors
+
+# Build all three pinned Linux release binaries in .local/release-native.
+[group('release')]
+build-release-native:
+    @{{node}} scripts/build/release-native.ts
+
+# Compare this checkout's release bytes and build record with a second builder's native.json.
+[group('release')]
+compare-release-native other:
+    @{{node}} scripts/build/release-native.ts --compare "$1"

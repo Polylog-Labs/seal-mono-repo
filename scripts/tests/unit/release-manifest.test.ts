@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -315,4 +317,124 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("native builds stage the same committed files at the same path in both checkouts", async (t) => {
+  const { withNativeSources } = await import("../../build/release-native.ts");
+  const dir = await mkdtemp(join(tmpdir(), "seal-native-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const a = join(dir, "a");
+  const b = join(dir, "second-checkout");
+  await mkdir(a);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: a, encoding: "utf8" }).trim();
+  git("init", "-q");
+  await writeFile(join(a, "input"), dir);
+  git("add", "input");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "--no-gpg-sign",
+    "-qm",
+    "fixture",
+  );
+  const commit = git("rev-parse", "HEAD");
+  await cp(a, b, { recursive: true });
+  await writeFile(join(a, "untracked"), "absent from the archive");
+  let first: string | undefined;
+  withNativeSources(a, commit, (source, target) => {
+    first = source;
+    assert.equal(readFileSync(join(source, "input"), "utf8"), dir);
+    assert.ok(!existsSync(join(source, "untracked")));
+    assert.ok(!existsSync(target));
+    assert.throws(() => withNativeSources(b, commit, assert.fail), {
+      code: "EEXIST",
+    });
+    assert.ok(existsSync(join(source, "input")));
+  });
+  assert.ok(first && !existsSync(first));
+  assert.throws(
+    () =>
+      withNativeSources(b, commit, (source) => {
+        assert.equal(source, first);
+        throw new Error("test build failed");
+      }),
+    /test build failed/,
+  );
+  assert.ok(!existsSync(first));
+});
+
+test("the native release inventory compares every file, builder input and source commit", async (t) => {
+  const { nativeNames, nativeInventory, pathMappings, verifyNative } =
+    await import("../../build/release-native.ts");
+  const { root, site } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const commit = "a".repeat(40);
+  const dir = join(root, "bin");
+  const paths = pathMappings(root, join(root, "cache"), join(root, "rustup"));
+  assert.equal(paths[0][0], root);
+  for (const name of nativeNames) await writeFile(join(dir, name), name);
+  const binaries = nativeInventory(dir, paths);
+  const receipt = { commit, binaries, epoch: "1234" };
+  const second = join(root, "second.json");
+  await writeFile(join(dir, "native.json"), JSON.stringify(receipt));
+  await writeFile(second, JSON.stringify(receipt));
+  assert.deepEqual(
+    verifyNative(dir, commit, second).map((b) => b.name),
+    ["seal", "seal-intent-service", "seal-stark"],
+  );
+  assert.throws(() => verifyNative(dir, "b".repeat(40)), /source commit/);
+  await writeFile(second, JSON.stringify({ ...receipt, epoch: "2345" }));
+  assert.throws(() => verifyNative(dir, commit, second), /builds differ/);
+  const { manifest } = await createManifest({
+    site,
+    native: dir,
+    commit,
+    cid: "test",
+    uncommittedSources: false,
+  });
+  assert.deepEqual(manifest.binaries, binaries);
+  assert.deepEqual(
+    (await verifyRelease(envelope(manifest), { native: dir })).problems,
+    [],
+  );
+  const inputs = verifyNative(dir, commit);
+  for (const [i, { name, path }] of inputs.entries()) {
+    const rest = inputs.filter((_, j) => j !== i);
+    const incomplete = await verifyRelease(envelope(manifest), {
+      binaries: rest,
+    });
+    assert.match(
+      incomplete.problems.join(" "),
+      new RegExp("Missing binary " + name + ":"),
+    );
+    await writeFile(path, "X" + name.slice(1));
+    assert.throws(() => verifyNative(dir, commit), /bytes differ/);
+    assert.match(
+      (
+        await verifyRelease(envelope(manifest), { binaries: inputs })
+      ).problems.join(" "),
+      /differs from the manifest/,
+    );
+    await rm(path);
+    assert.throws(() => verifyNative(dir, commit), /ENOENT/);
+    await writeFile(path, "");
+    assert.throws(() => verifyNative(dir, commit), /Empty binary/);
+    for (const [prefix] of paths) {
+      await writeFile(path, "compiled from " + prefix + "/src/lib.rs");
+      assert.throws(() => nativeInventory(dir, paths), /builder path/);
+    }
+    await writeFile(path, name);
+  }
+  const eth = structuredClone(manifest);
+  eth.deployments[0].deployments[0].chainId = 1;
+  eth.binaries.pop();
+  const result = await verifyRelease(envelope(eth), {
+    binaries: inputs.slice(0, 2),
+  });
+  assert.match(result.problems.join(" "), /require --native/);
+  assert.match(result.problems.join(" "), /missing seal-stark/);
 });

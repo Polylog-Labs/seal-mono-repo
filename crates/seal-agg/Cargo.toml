@@ -40,9 +40,5 @@ libproc = "=0.15.0"
 [features]
 default = ["parallel", "lazy-lde"]
 parallel = ["p3-recursion/parallel", "p3-maybe-rayon/parallel"]
-# The aggregation layers' lazy low-degree extensions (vendor/PATCHES.md §5): native aggregators
-# only. seal-wasm (the browser's batch slots) depends on seal-agg without it: built alone, as
-# scripts/hash-based/wasm.sh builds it, its patched p3-fri keeps every LDE dense, as upstream
-# does. A build that also selects seal-stark-cli unifies the feature on; no client
-# configuration sets a lazy option, so client proofs stay the same.
+# Native aggregation layers. Browser client proofs use seal-core/compact-prover independently.
 lazy-lde = ["p3-fri/lazy-lde"]

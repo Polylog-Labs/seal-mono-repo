@@ -7,8 +7,8 @@ between this model and deployed code, verifier extraction and the cryptographic
 assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
-to print the axiom dependencies of the eleven proofs, the combined exit and claim
-results, four concrete examples and the frontier proofs. The only dependencies reported are Lean's
+to print the axiom dependencies of the eleven proofs, the exit and claim
+results, the Aave pricing lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -125,11 +125,25 @@ and an asset that transfers the exact amount. The note must stay live through
 execution. A recipient that rejects ETH must later be able to call `claim` and
 receive ETH.
 
-The Aave theorem bounds the redemption against the recorded aToken balance.
-Withdrawal still depends on reserve liquidity and availability. In `SealPool.sol`,
+[`directAaveWithdrawal`](SealPool/DirectExit.lean) constructs the same two calls
+for an ordinary Aave note. The position must be enabled and the reserve must
+return the nonzero amount the pool computed before burning the shares. The
+theorem accounts for the exact asset debit, payment or deferred ETH credit,
+share burn and nullifier. In `SealPool.sol`,
 a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
 skips such a row, as it does when the redemption cannot cover its fee. An inexact
 receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
+### Aave share pricing
+
+[`AaveRate.lean`](SealPool/AaveRate.lean) compares the rates before and after a
+successful deposit or redemption by cross multiplication. Each rate includes
+one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
+preserve or increase the backing per share. The immediate redemption quote for
+just-minted shares is at most the deposit. The last result assumes no change of
+state between deposit and quote. These calculations use natural numbers.
+Bounds on EVM intermediate values and exact reserve transfers remain separate
+implementation obligations.
 
 ## Goals (over reachable states)
 
@@ -143,9 +157,11 @@ receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
+| 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
+| 5 Aave exit | `directAaveWithdrawal` | **proved** for a positive quote and a successful reserve withdrawal |
 
 Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
 
@@ -239,6 +255,12 @@ remains unmarked.
 100 ETH units from a sender distinct from the depositor and the recipient. The
 recipient first rejects ETH and then successfully claims the entire credit.
 The example has a valid transaction witness and no remaining premises.
+
+`Example.deferredAaveExit` starts with a deposit of 100 ETH units into an empty
+reserve and a credit of 100,000,000 shares. Seven units of yield bring the
+balance to 107. The holder redeems all shares for ⌊100 × 108 / 101⌋ = 106 units,
+leaving one unit in the reserve. The first payment fails and the recipient
+claims all 106 units. Lean checks the entire sequence without extra hypotheses.
 
 ## Circuit integrity and witness hiding
 
@@ -492,8 +514,14 @@ It pins ArkLib and its dependencies in its Lake manifest.
   a cached quintic for any adaptive client, including raw digest queries
   and shared refills. `SamplerFuel.common_simulator` uses a single
   simulator at all finite retry limits of at least three blocks.
-  The next typed challenge, `zeta`, the deployed verifier loop,
-  extraction and query accounting across rounds remain open.
+  `ZetaHistory.adaptive` treats a separate experiment with two bounded
+  draws, earlier raw queries and a commitment rule that sees the first
+  reply. The comparison charges earlier use of the selected first input
+  separately. `RepeatAlpha.budget` covers a raw lookup at a fresh first
+  input followed by its typed request, private coins and any bounded
+  number of replays at that input. The client then chooses the two
+  roots for the second draw. Calls at other inputs between draws, the
+  deployed verifier loop and extraction remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
@@ -531,6 +559,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `lake env lean ../evidence/RootOpeningAxioms.lean` from `arklib/`.
   The EVM refinement still needs to connect these reads and writes to live
   memory, including preservation of the indices and the origin of the digests.
+* [Compiled FRI indices](evidence/COMPILED_INDEX.md) links the opcodes in
+  both direct verifier runtimes and the 16-slot verifier to the index formulas.
+  `just check-compiled-index` compares the Lean inputs with the local Forge build.
+  `CompiledIndex.direct_yul` and `settlement_yul` cover the straight-line
+  blocks. The calling code and the rest of the runtimes remain separate obligations.
 * `SealStark.RootQueryRows` links the 20 settlement queries to all eight
   physical FRI row addresses. The build reads the arity, height and lower-word
   selectors from the root data contract and checks the generated `revmax`
@@ -598,8 +631,9 @@ It pins ArkLib and its dependencies in its Lake manifest.
   replays challenges and query indices and partitions all four direct
   fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
   first challenge for fresh, distinct leaf keys in a shared random oracle.
-  `TraceAlpha.fresh_stage` delays installing those keys until after the
-  challenge, preserving the continuation and final cache. `DigestRoute.mixed`
+  `TraceZeta.fresh_pair` delays installing those keys until after the
+  second draw for a supplied public commitment rule, preserving the
+  continuation and final cache. `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
   first-digest calls and `Q * max 1 fuel` total digest calls.

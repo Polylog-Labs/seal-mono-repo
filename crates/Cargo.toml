@@ -56,7 +56,7 @@ debug = 0
 opt-level = 3
 
 # p3-fri and p3-merkle-tree carry the prover-memory options of vendor/PATCHES.md §5 for every
-# crate here; only the batch aggregators (seal-agg) set them.
+# crate here; batch aggregators and compact browser proofs opt in.
 [patch.crates-io]
 p3-fri = { path = "../vendor/p3-fri-0.9.0-rc.2" }
 p3-merkle-tree = { path = "../vendor/p3-merkle-tree-0.9.0-rc.2" }

@@ -38,6 +38,7 @@ import {
 import { SEAL_POOL_ABI } from "./abi.js";
 import { decodeSealAddress } from "./address.js";
 import { PoolHistory, PoolView, type PoolEvent } from "./history.js";
+import { logPages } from "./logPages.js";
 import { positionHex, positionOf, type PoolPosition } from "./position.js";
 import { pvDigest } from "./rfq.js";
 import type {
@@ -465,27 +466,12 @@ export function chainReads(provider: Provider, deploymentBlock: number): Stateme
     },
     async transfersInto(token, to, block) {
       const out: string[] = [];
-      let from = deploymentBlock;
-      let span = 50_000;
-      while (from <= block) {
-        const end = Math.min(block, from + span - 1);
-        let logs: Log[];
-        try {
-          logs = await provider.getLogs({
-            address: token,
-            topics: [ERC20_TRANSFER, null, zeroPadValue(to, 32)],
-            fromBlock: from,
-            toBlock: end,
-          });
-        } catch (error) {
-          if (span > 1) {
-            span = Math.max(1, Math.floor(span / 2));
-            continue;
-          }
-          throw error;
-        }
+      const filter = {
+        address: token,
+        topics: [ERC20_TRANSFER, null, zeroPadValue(to, 32)],
+      };
+      for await (const logs of logPages(provider, filter, deploymentBlock, block)) {
         for (const log of logs) out.push(getAddress(`0x${log.topics[1].slice(26)}`));
-        from = end + 1;
       }
       return out;
     },

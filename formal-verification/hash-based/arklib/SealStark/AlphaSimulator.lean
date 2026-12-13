@@ -37,7 +37,7 @@ def lookup (seed : TraceAlpha.Seed) (extra : ℕ) (k : AlphaKey) (z : Quintic) (
   match s.keys k with
   | some a => pure (a,s)
   | none => record k z s <$> liftComp
-      (RefillTrace.program seed (alphaKeyEquiv.symm k) extra s.refills z) IdealAPI
+      (RefillTrace.program (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills z) IdealAPI
 
 def finish (seed : TraceAlpha.Seed) (extra : ℕ) (k : AlphaKey) (z : Quintic) :
     StateT Tables IdealComp (Digest × Fin 9) :=
@@ -196,7 +196,7 @@ theorem fresh_lookup (h : Good seed extra s n) (k : AlphaKey) (z : Quintic)
   rw [mem_support_liftComp_iff] at hv
   obtain ⟨seen,hs,fresh⟩ := h.bounded
   obtain ⟨grows,⟨next,size,bound⟩,d,left,hit,exactly⟩ :=
-    RefillTrace.consistent seed (alphaKeyEquiv.symm k) extra s.refills seen fresh z v hv
+    RefillTrace.consistent (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills seen fresh z v hv
   simp only [record,hit,Option.getD_some,Prod.mk.injEq] at e
   obtain ⟨rfl,rfl⟩ := e
   refine ⟨⟨?_,grows⟩, ⟨?_, next, size.trans (Nat.add_le_add_right hs _), bound⟩,
@@ -417,7 +417,7 @@ theorem either_order (seed : TraceAlpha.Seed) (extra : ℕ) (k : AlphaKey) (z : 
       (a.first,u) ∈ support ((raw seed extra (prefixBytes seed k)).run empty) ∧
       (a.tail,u) ∈ support ((finish seed extra k z).run empty) := by
   obtain ⟨v,hv⟩ := support_nonempty
-    (RefillTrace.program seed (alphaKeyEquiv.symm k) extra empty.refills z)
+    (RefillTrace.program (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra empty.refills z)
   obtain ⟨a,u,e⟩ : ∃ a u, record k z empty v = (a,u) := ⟨_,_,rfl⟩
   have mem : (a,u) ∈ support (lookup seed extra k z empty) := by
     simp only [lookup, empty, support_map, support_liftComp]

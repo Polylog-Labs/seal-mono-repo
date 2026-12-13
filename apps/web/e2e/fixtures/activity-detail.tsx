@@ -420,7 +420,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
       {
         title: "Payment received",
         summary:
-          "Someone paid you privately. Only you and they know it was you.",
+          "Someone paid you privately. Only you and the sender can see how much you received.",
         status: { label: "Claimed", tone: "done" },
         time,
         rows: [

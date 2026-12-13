@@ -291,13 +291,13 @@ def missed (bad : Finset KoalaBear.Ext5) (result : Response) : Prop :=
   ¬ ∃ x d left, result = some (x,d,left) ∧ x ∉ bad
 
 /-- Fraction of independent fresh first answers and total 32-byte table
-completions that fail on an encoded direct prefix. This is a single fresh
+completions that fail on an initial flush. This is a single fresh
 draw under a fixed cache, not an adaptive transcript reduction. -/
-theorem direct_bound {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem direct_bound (q : FlushKey) (extra : ℕ)
     (bad : Finset KoalaBear.Ext5) (cache : D → Option D) (seen : Finset D)
     (fresh : ∀ x ∉ seen, cache x = none) :
     (Fintype.card {w : World // missed bad
-      (report (run (fixed cache w) (3 + extra) (encode seed key) []))} : ℝ) /
+      (report (run (fixed cache w) (3 + extra) q.val []))} : ℝ) /
       Fintype.card World ≤
       bad.card / (Fintype.card KoalaBear.Ext5 : ℝ) + 1/(2:ℝ)^126 +
         (2*seen.card+1)/(2:ℝ)^256 := by
@@ -306,10 +306,7 @@ theorem direct_bound {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
     (Nat.cast_nonneg _)
   intro w miss
   rintro ⟨a,good,ok⟩
-  have len : (encode seed key).length ≠ 32 := by
-    unfold encode
-    rw [key_length]
-    split <;> decide
+  have len := q.property
   obtain ⟨d,left,_,eq⟩ := read_certified cache w _ len extra a ok
   exact miss ⟨_,d,left,eq,good⟩
 

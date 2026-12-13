@@ -40,7 +40,7 @@ export function AppShell({
   navigationLocked = false,
   onNavigateIntent,
   onDeposit,
-  depositLabel = en("Deposit"),
+  depositAction = "deposit",
   celebration = 0,
   incoming = 0,
   walletButton,
@@ -60,7 +60,7 @@ export function AppShell({
   /** Opens the funds panel (deposit, withdraw, send). */
   onDeposit?: () => void;
   /** The top navigation's main button: "Deposit", or the account step that comes before it. */
-  depositLabel?: string;
+  depositAction?: "deposit" | "unlock" | "create";
   celebration?: number;
   incoming?: number;
   walletButton: ReactNode;
@@ -86,7 +86,13 @@ export function AppShell({
   const unlockTarget = useUnlockTarget(
     lastOpened?.kind === "private" ? lastOpened.address : undefined,
   );
-  const unlocks = depositLabel === "Unlock" ? unlockTarget : undefined;
+  const unlocks = depositAction === "unlock" ? unlockTarget : undefined;
+  const depositLabel =
+    depositAction === "unlock"
+      ? t("Unlock")
+      : depositAction === "create"
+        ? t("Create account")
+        : t("Deposit");
   const scrollPositions = useRef(new Map<Page, number>());
   const activePage = useRef(page);
   const restoringScroll = useRef(false);
@@ -315,7 +321,7 @@ export function AppShell({
               <button
                 type="button"
                 className="topnav-deposit"
-                aria-label={say(depositLabel)}
+                aria-label={depositLabel}
                 aria-description={
                   unlocks && t("Unlock {account}", { account: unlocks.label })
                 }
@@ -329,12 +335,12 @@ export function AppShell({
               >
                 {unlocks ? (
                   <AccountAvatar account={unlocks} size={22} lock />
-                ) : depositLabel === "Unlock" ? (
+                ) : depositAction === "unlock" ? (
                   <LockKeyhole size={16} aria-hidden="true" />
                 ) : (
                   <Plus size={16} aria-hidden="true" />
                 )}
-                <span>{say(depositLabel)}</span>
+                <span>{depositLabel}</span>
               </button>
             )}
             {walletButton}

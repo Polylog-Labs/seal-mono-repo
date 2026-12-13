@@ -161,6 +161,40 @@ def configuration_calls(journal, config, profile, immutables):
     return calls
 
 
+def transaction_checks(journal, height):
+    """Match the public deployment journal, including calls that did not create a contract."""
+    entries = journal["transactions"]
+    hashes = {tx["hash"] for tx in entries}
+    if len(entries) != len(hashes) or not entries:
+        raise ValueError("empty journal or duplicate transaction")
+    # The two constraints and the deposit implementation are created inside another creation.
+    for contract in journal["contracts"]:
+        if not any(tx["hash"] == contract["hash"] and tx["block"] == contract["block"]
+                   for tx in entries):
+            raise ValueError(f"missing creation receipt for {contract['name']}")
+    results = []
+    for start in range(0, len(entries), 6):
+        chunk = entries[start:start + 6]
+        replies = rpc([("eth_getTransactionReceipt", [tx["hash"]]) for tx in chunk])
+        for tx, receipt in zip(chunk, replies, strict=True):
+            if not isinstance(receipt, dict) or "transactionHash" not in receipt:
+                status = "missing evidence"
+            else:
+                matches = (
+                    receipt["transactionHash"] == tx["hash"]
+                    and int(receipt["status"], 16) == 1
+                    and int(receipt["blockNumber"], 16) == tx["block"] <= height
+                    and receipt["blockHash"] == tx["blockHash"]
+                    and int(receipt["gasUsed"], 16) == int(tx["gasUsed"])
+                    and receipt["from"].lower() == journal["deployer"].lower()
+                    and (receipt.get("contractAddress") or "").lower()
+                    == (tx.get("address") or "").lower()
+                )
+                status = "matched" if matches else "mismatch"
+            results.append(dict(step=tx["step"], block=tx["block"], hash=tx["hash"], status=status))
+    return results
+
+
 def snapshot(block_tag):
     journal = read_json(SEPOLIA / "deployment-receipts.json")
     app = read_json(SEPOLIA / "testnet-config.json")
@@ -219,22 +253,25 @@ def snapshot(block_tag):
                                   expected=expected, reply=result,
                                   status="missing evidence" if observed is None else
                                   "matched" if observed == expected_int else "mismatch"))
+    transactions = transaction_checks(journal, int(tag, 16))
     if rpc([("eth_getBlockByNumber", [tag, False])])[0]["hash"] != block["hash"]:
         raise RuntimeError("block hash changed while collecting the snapshot")
     return dict(chain_id=chain, block=int(tag, 16), block_hash=block["hash"],
-                runtimes=entries, configuration=configuration, creation_pins=creation_preflight())
+                runtimes=entries, configuration=configuration, creation_pins=creation_preflight(),
+                transactions=transactions)
 
 
 def audit_passed(report):
     runtimes = report["runtimes"]
     configuration = report["configuration"]
     creations = report["creation_pins"]
-    return bool(runtimes and configuration and creations) and (
+    transactions = report["transactions"]
+    return bool(runtimes and configuration and creations and transactions) and (
         all(item["pin_status"] == "matched"
             and item["candidate_status"] in ("matched", "external dependency")
             for item in runtimes)
         and any(item["candidate_status"] == "matched" for item in runtimes)
-        and all(item["status"] == "matched" for item in configuration + creations)
+        and all(item["status"] == "matched" for item in configuration + creations + transactions)
     )
 
 

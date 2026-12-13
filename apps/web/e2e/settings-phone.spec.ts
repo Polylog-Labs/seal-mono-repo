@@ -102,6 +102,11 @@ for (const language of ["en", "ru"] as const) {
       );
       await page.goto("/?page=settings");
       await expect(page.locator("html")).toHaveAttribute("lang", language);
+      if (state === "locked") {
+        await expect(
+          page.locator(".topnav-deposit .account-avatar-lock"),
+        ).toBeVisible();
+      }
       const account = page.locator(".account-security");
       const title = account
         .locator(".setting-row:not(.account-identity) strong")

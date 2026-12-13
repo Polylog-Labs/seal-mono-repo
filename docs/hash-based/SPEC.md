@@ -2513,19 +2513,20 @@ proofs that see a witness). The same code proves on the command line and in a br
 
 | Layer | What |
 |---|---|
-| `seal-client` (`seal/crates/client`) | Note files, the JSON witnesses (§7.2), `transact` / `consolidate` (prove, check with Plonky3's verifier and the flat EVM verifier), the pool calldata and the proof JSON; `words`: deposit precommitments and the rebuild of a wallet of recovery words (§1.2, §4.14) over `seal_core::keys` and `seal_core::recover` |
+| `seal-client` (`crates/seal-client`) | Note files, the JSON witnesses (§7.2), `transact` / `consolidate` (prove, check with Plonky3's verifier and the flat EVM verifier), the pool calldata and the proof JSON; `words`: deposit precommitments and the rebuild of a wallet of recovery words (§1.2, §4.14) over `seal_core::keys` and `seal_core::recover` |
 | `seal-stark transact`, `seal-stark consolidate` | Flags or `--witness FILE` → `seal-client`, masks and salts from `Profile::config` |
-| `seal-wasm` (`seal/crates/wasm`) | `wasm-bindgen` exports `proveTransact(witnessJson)` and `proveConsolidate(witnessJson)`, profile P100T (§2.2); `proveBatch(witnessJson)`, the same transact witness as a batch slot (§A.1: `P100_BATCH`, `actionHash = BATCH_TAG`, its proof the postcard `ClientProof` bytes of `seal-stark batch-prove`); and `depositNote(words, chainId, pool)` and `rebuild(words, chainId, pool, logsJson)` (§1.2, §4.14); the synchronous helpers of `seal_client::sdk`, which never prove (below); `verifyTransact(proof, publicValues)` and `verifyConsolidate(proof, publicValues)`, the native verifier of §5.7, and `verifyBatch(proof, publicValues)`, the native check of a batch slot; TypeScript types (`js/types.d.ts`, included in the generated `.d.ts`) |
-| `seal/crates/wasm/js` | The npm package `@seal-pool/prover`: `worker.js` (the prover in a module Web Worker; WASM threads when the page is cross-origin isolated), `prover.js` (a promise API over it, `createProver`), `node.js` (the single-threaded build in Node), the types (`prover.d.ts`, `node.d.ts`, `types.d.ts`); `index.html` (a minimal page) and the tests are not packed |
+| `seal-wasm` (`crates/seal-wasm`) | `wasm-bindgen` exports `proveTransact(witnessJson)` and `proveConsolidate(witnessJson)`, profile P100T (§2.2); `proveBatch(witnessJson)`, the same transact witness as a batch slot (§A.1: `P100_BATCH`, `actionHash = BATCH_TAG`, its proof the postcard `ClientProof` bytes of `seal-stark batch-prove`); and `depositNote(words, chainId, pool)` and `rebuild(words, chainId, pool, logsJson)` (§1.2, §4.14); the synchronous helpers of `seal_client::sdk`, which never prove (below); `verifyTransact(proof, publicValues)` and `verifyConsolidate(proof, publicValues)`, the native verifier of §5.7, and `verifyBatch(proof, publicValues)`, the native check of a batch slot; TypeScript types (`js/types.d.ts`, included in the generated `.d.ts`) |
+| `crates/seal-wasm/js` | The npm package `@seal-pool/prover`: `worker.js` (the prover in a module Web Worker; WASM threads when the page is cross-origin isolated), `prover.js` (a promise API over it, `createProver`), `node.js` (the single-threaded build in Node), the types (`prover.d.ts`, `node.d.ts`, `types.d.ts`); `index.html` (a minimal page) and the tests are not packed |
 
-`make wasm` builds two packages with `wasm-pack --target web`: `work/wasm/pkg`
-(single-threaded; the same ES module loads in Node with `initSync`) and `work/wasm/pkg-threads`
-(feature `threads`: `+atomics,+bulk-memory`, a shared imported memory of at most 4 GiB,
-`-Z build-std`, and `initThreadPool(n)`).
+`just hb-build-prover` uses `wasm-pack --target web` to build two packages under
+`.local/hash-based/wasm/`. The single-threaded `pkg/` also loads in Node with `initSync`.
+The threaded `pkg-threads/` uses the `threads` feature, `+atomics,+bulk-memory`, a shared
+imported memory of at most 4 GiB, `-Z build-std` and `initThreadPool(n)`.
 
-`make wasm-package` (`scripts/wasm-package.sh`) copies both into `seal/crates/wasm/js` as
-`pkg/` and `pkg-threads/` (gitignored) and packs `@seal-pool/prover`. The directory itself is the
-package an npm workspace links. Its exports:
+`just build-prover-package` builds both, copies them into `crates/seal-wasm/js` as
+`pkg/` and `pkg-threads/` (gitignored) and packs `@seal-pool/prover`. The workspace
+links that directory. The wallet ships the pinned files in `releases/prover/seal-wasm/`.
+See §7.6 for checks of each build.
 
 | Import | What |
 |---|---|
@@ -2555,10 +2556,10 @@ strings, `chainId` a `bigint`:
 | `verifyBatch(proof, publicValues)` | whether a batch slot's `ClientProof` bytes prove exactly these 76 public values under `P100_BATCH` (§A.1), the check `seal-stark batch-check` makes on admission. A proof that is not hex is an error |
 
 The action hint (§4.13) is `clients/memo`'s `actionHint` / `openActionHint`; a deposit's hint
-comes with `depositNote`. `seal/crates/core/testdata/sdk-vectors.json` (`seal-stark gen-sdk-vectors`,
-part of `make gen` and `make check-gen`) holds vectors of every helper and of every hint
+comes with `depositNote`. `crates/seal-core/testdata/sdk-vectors.json` (`seal-stark gen-sdk-vectors`,
+part of `just generate-verifiers` and `just check-generated`) holds vectors of every helper and of every hint
 operation. seal-client's `sdk` tests, seal-core's `tests/hash.rs` (feature `hash` alone, §5.7),
-`make test-wasm` and `make test-memo` check it.
+`just test-prover-wasm` and `just test-memo` check it.
 
 **CLI** (`seal-stark`, package `seal-stark-cli`, default profile P100T):
 * `seal-stark note`: a fresh key and an ordinary note's `pre`; note files carry `pk`.
@@ -2638,14 +2639,15 @@ account's key, §4.14).
 
 ### 7.4 Randomness and zero knowledge
 
-* Unchanged from §0.7: masks and salts from `Profile::config`, and blindings, dummy
-  nullifiers and consolidation slots from `rand::make_rng`.
+* As in §0.7, the browser draws fresh mask and salt generators with `rand::make_rng`
+  for every direct proof and batch slot. It uses independent randomness for blindings,
+  dummy nullifiers and consolidation slots.
 * With `words`, the output blindings and `rho` derive from the words and the first nullifier
   (§1.2), and the deposit nonce of `depositNote` comes from `rand::make_rng`. Masks, salts,
   dummy `rho` and slot order stay OS randomness; nothing the proof hides is derived.
 * On `wasm32-unknown-unknown` both read `getrandom` with the `wasm_js` backend, which is
-  `crypto.getRandomValues` (browsers and Node ≥ 19). No seeded path exists in `seal-wasm`
-  (`scripts/audit.sh`).
+  `crypto.getRandomValues` (browsers and Node ≥ 19). The browser exports accept no seed
+  (`scripts/hash-based/audit.sh`).
 * The prover checks every proof with Plonky3's verifier and the flat EVM verifier before
   returning it.
 
@@ -2658,11 +2660,18 @@ account's key, §4.14).
   `crossOriginIsolated` is true (the page is served with `Cross-Origin-Opener-Policy:
   same-origin` and `Cross-Origin-Embedder-Policy: require-corp`); otherwise it loads `pkg`, which
   has no rayon and needs no `SharedArrayBuffer`.
-* Both packages prove the same statement with the same randomness source (§7.4); only the
-  scheduling differs.
+* Both packages prove the same statement with the same randomness source (§7.4).
+  The WASM exports `proveTransact`, `proveBatch` and `proveConsolidate` take an optional
+  second argument, `compact`, which defaults to false. The wallet enables it on iPhones
+  and iPads, including on one thread. This mode recomputes large masked tables and the
+  lowest three Merkle layers during opening (vendor/PATCHES.md §5). It preserves the
+  witness format, proof parameters and verification rules. For threaded proofs the
+  wallet requests a shared maximum of 512 MiB for a transfer, swap or batch slot and
+  1 GiB for a consolidation on these devices.
 
-Apple M4 Pro, headless (Playwright 1.65.2), proving in the page's Web Worker
-(`scripts/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
+Baseline measurements before compact mode on an Apple M4 Pro, headless (Playwright 1.65.2),
+proving in the page's Web Worker
+(`scripts/hash-based/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
 WASM linear memory after the proof (it never shrinks; all threads share it).
 
 | Browser | Transact ⟨2, 3⟩, threads | Consolidate ⟨8, 1⟩, threads | Transact, 1 thread | Consolidate, 1 thread |
@@ -2670,29 +2679,47 @@ WASM linear memory after the proof (it never shrinks; all threads share it).
 | Chromium 159 (12 threads) | 1.2–1.4 s, 842 MiB | 2.0–2.1 s, 1674 MiB | 6.2–7.0 s, 818 MiB | 14.1 s, 1630 MiB |
 | Firefox 159 (12 threads) | 1.7–1.8 s, 842 MiB | 2.5–3.5 s, 1674 MiB | 9.6–12.0 s, 818 MiB | 17.0 s, 1630 MiB |
 | WebKit 27.2 (8 threads; Playwright's, not Safari) | 1.2–1.3 s, 834 MiB | 2.0–2.4 s, 1667 MiB | 5.9–7.6 s, 818 MiB | 13.4 s, 1630 MiB |
-| Node 22 (`scripts/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
+| Node 22 (`scripts/hash-based/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
 
-The `.wasm` is 1.3 MB, 1.6 MB with threads. Native, multi-threaded: 0.1–0.5 s and about 0.9 s
-(§2.8, §6.8). Gas of the browser proofs: `verify` 2.90M (transact) and 2.89M (consolidate) in
-forge; on Anvil, `SealPool.transact` 4.26–4.39M and `consolidate` 4.39–4.44M.
+The baseline modules occupied 1.3 MB on one thread and 1.6 MB with threads.
+For current module sizes and digests see `releases/prover/seal-wasm/manifest.json`.
+Native multi-threaded proving took 0.1–0.5 s and about 0.9 s (§2.8, §6.8).
+In this benchmark Forge measured 2.90M gas for transfer verification and 2.89M
+for consolidation verification. On Anvil, `SealPool.transact` used 4.26–4.39M gas
+and `consolidate` used 4.39–4.44M.
+
+With compact mode, the pinned WASM files are 2.54 MB on one thread and 2.99 MB with
+threads. In Playwright 1.63 WebKit on an Apple M2 Pro with an iPhone Home Screen profile,
+consecutive transfers and swaps used about 326 MiB of WASM memory each on four threads,
+down from 858 MiB on the preceding release. A single-threaded transfer used 304 MiB.
+These measurements cover the proof heap. Total memory use and the point at which iOS
+restarts a page depend on the device and the rest of the app.
 
 ### 7.6 Tests
 
-* `make test-wasm` (in `make test`): WASM under Node proves a 2-input transfer with a private
-  relayer fee note and a 3 + 5-dummy consolidation; the CLI proves the same witnesses
-  (`--witness`); forge verifies both WASM proofs with the real verifiers
-  (`contracts/test/WasmProof.t.sol`).
-* `make e2e-browser`: Chromium, Firefox and WebKit each prove a transfer (with a private
-  relayer fee note) and a consolidation in the page's worker with threads, and the transfer
-  again with one thread; the proofs are submitted to `SealPool` on Anvil (real verifiers), and
-  their nullifiers and output notes are checked.
-* `make test-wasm` also packs `@seal-pool/prover` (`make wasm-package`), installs the tarball
-  into a scratch project and imports every entry by the package name there
-  (`seal/crates/wasm/js/package-test.mjs`): the promise API and its types, the worker and both
-  builds it loads, the thread pool's helper, and the Node entry (`depositNote` from 24 words;
-  bad witnesses are refused).
-* Safari itself is a manual check, not run: serve `seal/crates/wasm/js` with `work/wasm/pkg` and
-  `work/wasm/pkg-threads` beside it (with COOP and COEP for threads) and open `index.html`.
+Run these commands at the repository root with the pinned toolchain.
+
+* `just test-stark-prover` checks consecutive sends and swaps, cancellation, worker lifetime,
+  and memory limits with and without shared memory.
+* `(cd crates && cargo test --locked --release -p seal-wasm --test compact)` compares the encoded
+  proofs from both modes with identical test randomness and grinding disabled.
+* `just check-stark-prover` checks the shipped files and their source manifest.
+  `just test-release-prover` also generates fresh proofs in Node using the pinned
+  single-threaded package.
+* `just test-prover-wasm` runs the same proof checks on a fresh local build. Both
+  proof suites use a two-input transfer with a private relayer fee note and a
+  consolidation with three notes and five dummies. The CLI proves the same witnesses
+  and checks a batch slot. Forge runs the direct proofs through the real verifiers
+  in `seal-pool/packages/contracts/test/seal/WasmProof.t.sol`.
+* `just test-prover-wasm` also packs and installs the package offline in a scratch
+  project. `crates/seal-wasm/js/package-test.ts` imports the public API, types,
+  worker, both builds, thread helper and Node entry by package name.
+* `just hb-test-prover-browser` builds locally and exercises Chromium, Firefox and
+  WebKit with Playwright. It submits transfer and consolidation proofs to `SealPool`
+  on Anvil and checks the nullifiers and output notes. Set `BROWSERS=chromium` to
+  run one browser.
+* Safari requires a separate manual check. After `just build-prover-package`, serve
+  `crates/seal-wasm/js` with COOP and COEP for threads and open `index.html`.
 
 ## A. Batch proofs: aggregation and the root proof
 
