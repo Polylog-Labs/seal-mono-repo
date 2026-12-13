@@ -731,7 +731,7 @@ the leaf. `selected_injective` and `selected_lt` check that these rows
 are disjoint across inputs and inside the trace, including the layout
 where NK precedes CM1.
 
-Three Rust tests locate another 190 expressions in the direct AIRs and
+Four Rust tests locate another 299 expressions in the direct AIRs and
 export the original expressions with their constraint numbers.
 
 | Export | Transact | Consolidation | What Lean checks |
@@ -739,6 +739,7 @@ export the original expressions with their constraint numbers.
 | `SlotData` | 30 | 30 | Note tag, asset, padding, CM1 digest copy, share registers, key tag and public scope |
 | `RouteData` | 48 | 16 | Key selection, propagation, absorption and public nullifier lanes |
 | `AmountData` | 33 | 33 | Range bits, little-endian reconstruction, limb rotation and register holds |
+| `OwnerData` | 60 | 49 | Key and precommitment headers, secret copies, refund and pending bits, and digest routing |
 
 `transactSlot_correct` checks the signed share selector at the two input
 rows. `consolidateSlot_correct` checks the other layout's selector at all
@@ -762,13 +763,32 @@ to CM. Lean checks the selectors and row bounds for all ten input
 slots. This step concerns input amounts only. Output ranges, the
 running sum and final carries are separate obligations.
 
-The theorem assumes vanishing of the indicated gates on a trace, the
-owner checks, a snapshot matching the root, and the ordinary
-owner data of the referenced output at creation. It retains the explicit
-collision alternatives in `OrdinaryNullifier.Certified` and
-`NoteAuthentication.SnapshotCollision`. It does not prove that acceptance
-of a serialized proof supplies such a trace, cover pending payments, or
-verify the Rust exporter or its translation to Solidity.
+Both layouts read the spending secret from the NK input. In the
+[transact proof](../../formal-verification/hash-based/arklib/SealStark/TransactOwner.lean),
+the first-row selector evaluates to 256 at one. Its gate checks that
+the public refund word is a bit. The pending bit travels from NK to
+PK, PAIR and PRE. It selects the owner and precommitment tag and also
+controls the nullifier route. NKP forwards the PRE digest to CM1. In
+the [consolidation proof](../../formal-verification/hash-based/arklib/SealStark/ConsolidateOwner.lean),
+four transitions carry the same secret register from PK to NK. PRE
+takes the PK digest and CM1 takes the PRE digest.
+
+The additional permutations are PK, PAIR and PRE for transact and PK
+and PRE for consolidation. `OwnerSchedule` checks their bounds and
+disjointness from each other and the earlier 36 rows, including across
+slots. This gives 39 distinct permutations per transact input and 38
+per consolidation input. The count concerns this ordinary-input
+argument. It omits NKP's output and the rest of the trace.
+
+`transact_ordinary` and `consolidate_ordinary` instantiate
+`OpensOrdinary` with the two layouts and their activation proofs.
+They assume vanishing of the indicated gates on a trace, a snapshot
+matching the root and the ordinary owner data of the referenced
+output at creation. Both retain the explicit collision alternatives in
+`OrdinaryNullifier.Certified` and
+`NoteAuthentication.SnapshotCollision`. The remaining work includes
+extracting such a trace from an accepted proof, covering pending
+payments and verifying the Rust exporter and Solidity translation.
 
 To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the

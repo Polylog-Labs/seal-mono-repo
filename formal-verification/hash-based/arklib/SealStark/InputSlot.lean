@@ -1,6 +1,5 @@
 import SealStark.AmountProfile
-import SealStark.TransactRoute
-import SealStark.ConsolidateRoute
+import SealStark.OwnerSchedule
 
 /-!
 # Ordinary inputs in the two direct AIRs
@@ -8,8 +7,8 @@ import SealStark.ConsolidateRoute
 Use the key input itself as the secret and derive its tag from the
 same enabled flag that protects the nonzero commitment. This theorem
 uses the emitted gates for the opening and reads the scope from the
-same public words as the root. The range gates operate on that same trace.
-The snapshot, owner gates and creation remain explicit premises.
+same public words as the root. The owner and range gates operate on
+that same trace. The snapshot and creation remain explicit premises.
 -/
 
 namespace SealStark.PathSchedule.Schedule
@@ -20,9 +19,6 @@ open PermutationRows (inputs)
 open ShareGates (F)
 
 variable {n : Nat} {d : Schedule n} {s : Fin n} {t : Trace}
-
-def ordinarySecret (d : Schedule n) (s : Fin n) (t : Trace) : Digest :=
-  preimage (inputs (t (d.input.key s)))
 
 namespace Slot
 
@@ -69,35 +65,48 @@ theorem Checks.context (g : p.Checks s t v) (proof : p.Correct) (ok : d.Correct)
 end Slot
 
 /-- The statement uses no independent CM1 input, secret, digest function,
-permutation outputs, amount bits, published nullifier or path direction witness.
-It keeps the explicit collision alternatives from the ordinary-nullifier
-certificate. -/
-theorem ordinary_from_sparse {p : Slot d} (proof : p.Correct)
-    {q : Publication d} (pub : q.Correct)
-    (ok : d.Correct) (separate : d.DisjointInputs)
-    (h : d.Checks s t) (input : d.input.Checks s t) (rows : d.SparseChecks s t)
-    (H : Hash Digest) (notes : List Note)
-    (node : ∀ a b, H.out (.node a b) = directHash (pair a b)) (zero : H.zero = 0)
-    {v : Words} (roots : d.input.root.checks s t v)
-    (snapshot : d.input.root.root v = rootOf H (notes.map (commit directHash)))
-    (real : d.input.root.flag s t ≠ 1)
-    (gates : p.Checks s t v)
-    {a : Amount p} (layout : a.Correct) (amount : a.Checks s t)
-    (publication : q.checks s t v) {refund : Bool}
-    (owner : OwnerRows.Rows directHash (d.ordinarySecret s t) refund
-      (inputs (t (d.input.cm s - 1))) (q.pending s t))
-    (recipient : Digest) (blind : OwnerRows.Blind)
-    (created : ∀ m, notes[d.position s t]? = some m →
-      m.pre = directHash (OwnerRows.block directHash (.ordinary recipient) blind)) :
+permutation outputs, amount bits, refund flag, published nullifier or
+path direction witness. The ordinary-nullifier certificate retains
+the explicit collision alternatives. -/
+def OpensOrdinary (p : Slot d) (a : Amount p) (q : Publication d)
+    (auth : Authorization q) (ok : d.Correct) : Prop :=
+  ∀ {s : Fin n} {t : Trace} {v : Words} (H : Hash Digest) (notes : List Note)
+    (recipient : Digest) (blind : OwnerRows.Blind) (h : d.Checks s t),
+    d.input.Checks s t → d.SparseChecks s t → d.input.root.checks s t v →
+    p.Checks s t v → a.Checks s t → q.checks s t v → auth.checks s t v →
+    d.input.root.flag s t ≠ 1 →
+    (∀ x y, H.out (.node x y) = directHash (pair x y)) → H.zero = 0 →
+    d.input.root.root v = rootOf H (notes.map (commit directHash)) →
+    (∀ m, notes[d.position s t]? = some m →
+      m.pre = directHash (OwnerRows.block directHash (.ordinary recipient) blind)) →
     OrdinaryNullifier.Certified directHash (p.scope v) notes (d.position s t) (q.value s v)
       (d.ordinarySecret s t) recipient blind ∨
       NoteAuthentication.SnapshotCollision H directHash (notes.map (commit directHash))
         (directHash (inputs (t (d.input.cm s)))) (d.position s t)
-        ((List.ofFn (lower ok h) ++ List.ofFn (upper ok h)).map NotePath.sibling) :=
-  ordinary ok h input H notes node zero roots snapshot real (rows.path ok) (amount.gates layout)
+        ((List.ofFn (lower ok h) ++ List.ofFn (upper ok h)).map NotePath.sibling)
+
+theorem ordinary_from_sparse {p : Slot d} (proof : p.Correct)
+    {a : Amount p} (layout : a.Correct)
+    {q : Publication d} (pub : q.Correct) {auth : Authorization q} (policy : auth.Correct)
+    (ok : d.Correct) (separate : d.DisjointInputs) : OpensOrdinary p a q auth ok := by
+  intro s t v H notes recipient blind h input rows roots gates amount publication owner real
+    node zero snapshot created
+  exact ordinary ok h input H notes node zero roots snapshot real (rows.path ok) (amount.gates layout)
     (rows.note separate (gates.opening proof)) (rows.commitment ok)
-    (proof.link input gates.forward) owner
+    (proof.link input gates.forward) (policy owner)
     (gates.enabled proof ok input real) rfl (gates.context proof ok)
     (rows.route (pub publication)) recipient blind created
+
+/-- Both applications fix all layouts and activation proofs. -/
+theorem transact_ordinary :
+    OpensOrdinary transactSlot transactAmount transactPublication transactOwner transact_correct :=
+  ordinary_from_sparse transactSlot_correct transactAmount_correct transactPublication_correct
+    TransactOwner.correct transact_correct transact_disjoint
+
+theorem consolidate_ordinary :
+    OpensOrdinary consolidateSlot consolidateAmount consolidatePublication consolidateOwner
+      consolidate_correct :=
+  ordinary_from_sparse consolidateSlot_correct consolidateAmount_correct ConsolidateRoute.correct
+    ConsolidateOwner.correct consolidate_correct consolidate_disjoint
 
 end SealStark.PathSchedule.Schedule

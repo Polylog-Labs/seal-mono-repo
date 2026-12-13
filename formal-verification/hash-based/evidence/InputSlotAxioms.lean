@@ -20,4 +20,15 @@ import SealStark.InputSlot
 #print axioms SealStark.PathSchedule.Schedule.transactAmount_correct
 #print axioms SealStark.PathSchedule.Schedule.consolidateAmount_correct
 #print axioms SealStark.PathSchedule.Schedule.Amount.Checks.gates
+#print axioms SealStark.PathSchedule.Schedule.Authorization.publicKey
+#print axioms SealStark.PathSchedule.Schedule.TransactOwner.refund_value
+#print axioms SealStark.PathSchedule.Schedule.TransactOwner.correct
+#print axioms SealStark.PathSchedule.Schedule.ConsolidateOwner.correct
+#print axioms SealStark.PathSchedule.Schedule.OwnerSchedule.transact_rows
+#print axioms SealStark.PathSchedule.Schedule.OwnerSchedule.consolidate_rows
+#print axioms SealStark.PathSchedule.Schedule.OwnerSchedule.in_bounds
+#print axioms SealStark.PathSchedule.Schedule.OwnerSchedule.injective
+#print axioms SealStark.PathSchedule.Schedule.OwnerSchedule.disjoint
 #print axioms SealStark.PathSchedule.Schedule.ordinary_from_sparse
+#print axioms SealStark.PathSchedule.Schedule.transact_ordinary
+#print axioms SealStark.PathSchedule.Schedule.consolidate_ordinary

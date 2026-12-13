@@ -264,6 +264,7 @@ fn expr_lean(expr: &Expr) -> String {
 
     match expr {
         S::Leaf(BaseLeaf::Constant(value)) => value.as_canonical_u32().to_string(),
+        S::Leaf(BaseLeaf::IsFirstRow) => "first".to_string(),
         S::Leaf(BaseLeaf::IsTransition) => "transition".to_string(),
         S::Leaf(BaseLeaf::Variable(variable)) => {
             let source = match variable.entry {
@@ -333,12 +334,21 @@ fn lane_gate<const N: usize>(
     args: &str,
     body: impl Fn(usize) -> Expr,
 ) -> String {
+    typed_lane_gate::<N>(expressions, name, &format!("({args} : Nat → F)"), body)
+}
+
+fn typed_lane_gate<const N: usize>(
+    expressions: &[Expr],
+    name: &str,
+    args: &str,
+    body: impl Fn(usize) -> Expr,
+) -> String {
     let matched = exported(expressions.to_vec(), std::array::from_fn::<_, N, _>(body));
     let lanes = render_lanes(&matched);
     let indices = matched.map(|(index, _)| index);
     format!(
         r#"-- Constraints {indices:?}
-def {name} (lane : Fin {N}) ({args} : Nat → F) : F :=
+def {name} (lane : Fin {N}) {args} : F :=
   match lane.val with
 {lanes}
 "#
@@ -486,6 +496,8 @@ end SealStark.ConsolidateRootData
 mod amount;
 #[path = "note_gates/input.rs"]
 mod input;
+#[path = "note_gates/owner.rs"]
+mod owner;
 #[path = "note_gates/path.rs"]
 mod path;
 #[path = "note_gates/route.rs"]

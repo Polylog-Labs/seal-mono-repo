@@ -445,8 +445,14 @@ It pins ArkLib and its dependencies in its Lake manifest.
   these 36 permutation rows per input are distinct and within the trace.
   `Amount.Checks.gates` derives the eight range-checked limbs at CM from
   the bit, rotation and hold equations exported in `AmountData.lean`.
-  The owner checks, creation of the referenced output, the snapshot
-  and the collision alternatives remain explicit in the statement.
+  `TransactOwner.correct` connects that NK secret to PK and follows
+  the public refund bit and pending flag to the precommitment.
+  `ConsolidateOwner.correct` follows the same register over the four
+  transitions from PK to NK. `OwnerSchedule` counts three and two extra
+  permutations respectively. The two concrete statements
+  `transact_ordinary` and `consolidate_ordinary` require vanishing gates,
+  creation of the referenced ordinary output and a matching snapshot.
+  They retain the explicit collision alternatives.
   See the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing)
   and run `lake env lean ../evidence/InputSlotAxioms.lean` from `arklib/`.
 * `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.
