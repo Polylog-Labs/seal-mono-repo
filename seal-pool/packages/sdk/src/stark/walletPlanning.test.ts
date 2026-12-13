@@ -1,7 +1,7 @@
 // Exercise the public wallet API through input selection. The prover records
 // the selected inputs and public amounts, then stops before proof generation.
 import { JsonRpcProvider, Mnemonic, toBeHex, ZeroHash } from "ethers";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { SEAL_POOL } from "./abi.js";
 import { decodeSealAddress } from "./address.js";
 import { type PoolEvent, PoolView } from "./history.js";
@@ -43,6 +43,7 @@ const order = {
 function account(amounts: number[], committed = amounts.length) {
   const state = emptyPositionWalletState(chain, pool);
   const rpc = new JsonRpcProvider("http://127.0.0.1:1");
+  onTestFinished(() => rpc.destroy());
   const prove = vi.fn(
     async (
       _kind: string,
@@ -191,6 +192,25 @@ describe("payment and withdrawal inputs", () => {
     expect(() => relayOperation("rfq")).toThrow("does not submit rfq");
   });
 
+  it("does not count a saved amount that differs from the confirmed note", async () => {
+    const { wallet, state, prove, submit } = account([30]);
+    state.notes[0].shares = "31";
+    await expect(wallet.balances()).rejects.toThrow(
+      "A stored note does not match its commitment",
+    );
+    expect(prove).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(wallet.inFlight()).toEqual([]);
+  });
+
+  it("does not reserve a lone note for consolidation", async () => {
+    const { wallet, unchanged } = account([30]);
+    await expect(wallet.consolidate(undefined, idle)).rejects.toThrow(
+      "fewer than two notes",
+    );
+    unchanged();
+  });
+
   it("refuses to claim or reclaim an ordinary note", async () => {
     const { wallet, cms, unchanged } = account([30]);
     await expect(wallet.claim(undefined, cms[0])).rejects.toThrow(
@@ -209,6 +229,19 @@ describe("payment and withdrawal inputs", () => {
         wallet.withdraw(undefined, idle, 20n, adapter, 0n, relay, { notes }),
       ).rejects.toThrow("Name one or two spendable notes");
     }
+    unchanged();
+  });
+
+  it("requires a new quote for an uncommitted withdrawal without reserving notes", async () => {
+    const { wallet, cms, relay, unchanged } = account([20, 15], 1);
+    await wallet.sync();
+    expect(wallet.commitsRoot(idle, 20n)).toBe(false);
+    expect(wallet.commitsRoot(idle, 25n)).toBe(true);
+    expect(wallet.commitsRoot(idle, 25n, [cms[0], cms[1]])).toBe(true);
+    expect(wallet.commitsRoot(idle, 36n)).toBe(false);
+    await expect(
+      wallet.withdraw(undefined, idle, 25n, adapter, 0n, relay),
+    ).rejects.toThrow("ask it for a new quote");
     unchanged();
   });
 

@@ -161,6 +161,116 @@ describe("a pending payment's memo", () => {
     expect(state.notes).toHaveLength(1);
   });
 
+  it("tracks a sent payment from confirmation to refund eligibility and spending", async () => {
+    const { w, state, logs, deliver, mine } = bob();
+    const recipientPk = h.accountPk(ALICE);
+    const pending = { recipientPk, refundPk: w.pk, rho: RHO };
+    const pre = h.pendPre(recipientPk, w.pk, RHO);
+    const cm = h.noteCommitment(USDC.id, "5", pre);
+    const memo = sealNoteMemo(wordKeys(ALICE).viewing.publicKey, CHAIN, POOL, {
+      position: USDC.id,
+      shares: 5n,
+      precommitment: pre,
+      pending: { refundPk: w.pk, rho: RHO },
+    });
+    state.sent.push({
+      kind: "pending",
+      position: USDC.id,
+      shares: "5",
+      cm,
+      pending,
+      memo,
+    });
+    await expect(w.exportPayment(cm)).rejects.toThrow(/not been confirmed/);
+    expect(await w.payments()).toEqual([]);
+
+    const view = await deliver({ cm, memo });
+    await expect(w.exportPayment(cm)).resolves.toMatchObject({
+      commitment: cm,
+      kind: "pending",
+    });
+    const [note] = w.notes(view);
+    const rootTime = vi
+      .spyOn(w.options.rpc, "call")
+      .mockImplementation(async (request) => {
+        expect(request.data).toBe(
+          w.pool.interface.encodeFunctionData("rootTime", [hex(301)]),
+        );
+        return w.pool.interface.encodeFunctionResult("rootTime", [36n]);
+      });
+    const payment = {
+      direction: "outgoing",
+      status: "pending",
+      commitment: cm,
+    };
+    expect(await w.payments()).toMatchObject([
+      { ...payment, refundableAt: undefined },
+    ]);
+    expect(rootTime).not.toHaveBeenCalled();
+    mine();
+    logs.push({
+      event: "RootCommitted",
+      index: 0,
+      block: 3,
+      tx: hex(201),
+      root: hex(301),
+      leaves: 3,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        refundableAt: 36n + 7n * 24n * 3600n,
+      },
+    ]);
+    expect(rootTime).toHaveBeenCalledTimes(1);
+
+    mine();
+    logs.push({
+      event: "Transact",
+      index: 0,
+      block: 4,
+      tx: hex(202),
+      firstIndex: 3,
+      cm: [hex(401), hex(402), hex(403)],
+      nf: [note.nf, hex(404)],
+      memoHash: ZeroHash,
+      hint: ZeroHash,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        status: "spent",
+        refundableAt: undefined,
+      },
+    ]);
+    await expect(w.reclaim(undefined, cm)).rejects.toThrow(
+      /already claimed or reclaimed/,
+    );
+    expect(rootTime).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not import a pending payment with a memo for another opening", async () => {
+    const { w, state, save } = bob();
+    const { cm, alicePk } = transfer(w.pk, () => ({}));
+    const other = directPayment(w.paymentAddress(), 5n);
+    await expect(
+      w.importPayment({
+        format: "seal-payment",
+        stack: "hash-based",
+        chainId: Number(CHAIN),
+        pool: POOL,
+        kind: "pending",
+        position: USDC.id,
+        shares: "5",
+        commitment: cm,
+        pending: { recipientPk: w.pk, refundPk: alicePk, rho: RHO },
+        memo: other.memo,
+      }),
+    ).rejects.toThrow("memo does not open to this note");
+    expect(save).not.toHaveBeenCalled();
+    expect(state.notes).toEqual([]);
+  });
+
   it("takes over a payment an older memo only announced", async () => {
     const { w, state, deliver, logs, memos } = bob();
     const old = transfer(w.pk, () => ({}));
