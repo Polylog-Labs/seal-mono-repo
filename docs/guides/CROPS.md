@@ -26,7 +26,7 @@ team and its servers vanish ([Trustless Manifesto](https://trustlessness.eth.lim
   relayer answers requests from any website, so mirrors and alternative frontends work too.
 - **Private cancel on every network.** A relayer can cancel an order for you without learning who
   you are, and you can always cancel from your wallet.
-- **Permissionless contracts.** The Vercel frontend [screens funding addresses](DEPOSIT.md#deposit-address-screening). Screening is off by default for self-hosted builds and relayers. The pool contracts have no address list or pause switch. An Aave withdrawal depends on available liquidity. An [AML statement](STATEMENTS.md#screening) records the same screening for each of your funding addresses.
+- **Permissionless contracts.** A frontend can opt into [screening funding addresses](DEPOSIT.md#deposit-address-screening). Frontends and relayers each default to screening off. The pool contracts have no address list or pause switch. An Aave withdrawal depends on available liquidity. An [AML statement](STATEMENTS.md#screening) records any checks the frontend completed.
 - **Relayers can serve the app.** A relayer started with `make run` also serves the app over Tor and
   IPFS by default, so it can stay reachable without our website. It needs a site to serve: the
   published release, or a copy its operator built with `make site`. No release is published yet, and

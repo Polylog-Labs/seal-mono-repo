@@ -152,6 +152,7 @@ test("a failed site build blocks every promotion and a successful batch deploys 
     PATH: bin + ":/usr/bin:/bin",
     HOME: fixture,
     VITE_SEAL_RELAYER: "fixture-override",
+    VITE_DEPOSIT_SCREENING: "true",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Fixture",
     GIT_COMMITTER_NAME: "Fixture",
@@ -208,6 +209,7 @@ test("a failed site build blocks every promotion and a successful batch deploys 
 test "$2" = config/npm
 test "$3" = ci
 test -z "$(printenv VITE_SEAL_RELAYER)"
+test -z "$(printenv VITE_DEPOSIT_SCREENING)"
 test ! -e "$2/node_modules"
 mkdir "$2/node_modules"`,
   );
@@ -220,12 +222,25 @@ case "$1" in
   pull)
     mkdir -p .vercel
     echo SEAL_TESTNET_RPC_URL=fixture > .vercel/.env.production.local
+    echo 'IGNORED=$(touch "$HOME/sourced-env")' >> .vercel/.env.production.local
+    if [ -f "$HOME/opt-in" ]; then
+      echo 'VITE_DEPOSIT_SCREENING="true"' >> .vercel/.env.production.local
+    elif [ -f "$HOME/opt-out" ]; then
+      echo 'VITE_DEPOSIT_SCREENING=false' >> .vercel/.env.production.local
+    fi
     echo "$VERCEL_PROJECT_ID" > .vercel/project.json ;;
   build)
     test "$VERCEL_INSTALL_COMPLETED" = 1
     test "$VERCEL_ENV" = production
     test -z "$(printenv VITE_SEAL_RELAYER)"
     test ! -e .vercel/.env.production.local
+    test -z "$(printenv SEAL_TESTNET_RPC_URL)"
+    test ! -e "$HOME/sourced-env"
+    if [ -f "$HOME/opt-in" ] && [ "$VERCEL_PROJECT_ID" = "$(head -1 "$CALLS" | cut -d' ' -f2)" ]; then
+      test "$(printenv VITE_DEPOSIT_SCREENING)" = true
+    else
+      test -z "$(printenv VITE_DEPOSIT_SCREENING)"
+    fi
     if [ -f "$HOME/fail-second" ] && [ "$(grep -c '^build ' "$CALLS")" = 2 ]; then exit 1; fi
     mkdir -p .vercel/output
     echo "$VERCEL_PROJECT_ID" > .vercel/output/config.json ;;
@@ -297,8 +312,11 @@ esac`,
   assert.throws(() => invoke(target, true));
   assert.deepEqual(actions(), ["pull", "build", "pull", "build"]);
   const builds = ["pull", "build", "pull", "build", "pull", "build"];
+  writeFileSync(join(fixture, "opt-out"), "");
   assert.throws(() => invoke(target, false, true));
   assert.deepEqual(actions(), builds);
+  rmSync(join(fixture, "opt-out"));
+  writeFileSync(join(fixture, "opt-in"), "");
   invoke(target);
   assert.deepEqual(actions(), [...builds, "deploy", "deploy", "deploy"]);
   invoke(target);

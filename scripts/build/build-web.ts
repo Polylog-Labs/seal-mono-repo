@@ -32,6 +32,8 @@ assert.ok(
 );
 if (process.env.VERCEL_ENV === "production") {
   for (const key of Object.keys(process.env)) {
+    // The frontend operator can opt into screening. Network and contract inputs stay pinned.
+    if (key === "VITE_DEPOSIT_SCREENING") continue;
     if (key.startsWith("VITE_") || key.startsWith("SEAL_")) {
       throw new Error(
         `Hosted deployment inputs must come from the repository: ${key}`,
@@ -210,12 +212,20 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
         "Ethereum deployment record changed during build: " + file,
       );
   }
+  // Match Vite's production mode, including the local .env files for self-hosted builds.
+  const { loadEnv } = await import("vite");
+  const screening = loadEnv(
+    "production",
+    resolve(root, "apps/web"),
+    "VITE_DEPOSIT_SCREENING",
+  );
   const inputManifest = {
     version: 1,
     target,
     configUrl,
     commit: git("rev-parse", "HEAD"),
     sourceTree: git("rev-parse", "HEAD^{tree}"),
+    depositScreening: screening.VITE_DEPOSIT_SCREENING === "true",
     sourceModified:
       git("status", "--porcelain", "--untracked-files=no").length > 0,
     node: process.version,
