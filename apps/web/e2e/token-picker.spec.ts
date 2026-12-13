@@ -148,3 +148,108 @@ for (const width of [1280, 390])
       .evaluate((label) => getComputedStyle(label).boxShadow);
     expect(ring).not.toBe("none");
   });
+
+test.describe("phone asset sheet", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  for (const [action, label] of [
+    ["Swap", "Swap from"],
+    ["Send", "Transfer asset"],
+  ] as const)
+    test(`${action} opens a thumb-sized list and keeps search still while filtering`, async ({
+      page,
+    }) => {
+      await page.goto("/sandbox");
+      await page
+        .locator(".quick-actions")
+        .getByRole("button", { name: action, exact: true })
+        .tap();
+      const trigger = page.getByRole("button", { name: label, exact: true });
+      await trigger.tap();
+      const sheet = page.getByRole("dialog", { name: label });
+      const search = sheet.getByRole("textbox", { name: "Search assets" });
+      await expect(search).toBeVisible();
+      await expect(search).not.toBeFocused();
+      await expect(sheet).toHaveCSS("width", "390px");
+      await expect
+        .poll(async () => {
+          const rect = (await sheet.boundingBox())!;
+          return Math.round(rect.y + rect.height);
+        })
+        .toBe(844);
+      const asset = sheet.getByRole("option", { name: /USDT/ });
+      await expect(asset).toBeInViewport();
+      expect((await asset.boundingBox())!.height).toBeGreaterThanOrEqual(64);
+      await expect(asset).toContainText("Tether USD");
+      await expect(asset).toContainText("Available");
+      await search.tap();
+      // Simulate Safari reducing the visual viewport as its keyboard opens.
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty("--keyboard-inset", "310px"),
+      );
+      const position = await search.boundingBox();
+      await search.fill("no such token");
+      await expect(sheet.getByRole("status")).toContainText("No assets match");
+      expect(await search.boundingBox()).toEqual(position);
+      await search.fill("usdt");
+      await expect(sheet.getByRole("option")).toHaveCount(1);
+      const bounds = (await asset.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(844 - 310);
+      await asset.tap();
+      await expect(sheet).toHaveCount(0);
+      await expect(trigger).toContainText("USDT");
+      await expect(trigger).toBeFocused();
+      await page.evaluate(() =>
+        document.documentElement.style.removeProperty("--keyboard-inset"),
+      );
+      await trigger.tap();
+      await expect(search).toHaveValue("");
+      await sheet.getByRole("button", { name: "Cancel" }).tap();
+      await expect(sheet).toHaveCount(0);
+      await expect(trigger).toContainText("USDT");
+    });
+
+  test("backdrop dismissal and rotation leave only one active picker", async ({
+    page,
+  }) => {
+    await page.goto("/sandbox");
+    await page
+      .locator(".quick-actions")
+      .getByRole("button", { name: "Swap", exact: true })
+      .tap();
+    const trigger = page.getByRole("button", { name: "Swap from" });
+    await trigger.tap();
+    const sheet = page.getByRole("dialog", { name: "Swap from" });
+    await expect(sheet).toBeVisible();
+    await page.touchscreen.tap(40, 40);
+    await expect(sheet).toHaveCount(0);
+    await trigger.tap();
+    await sheet.locator(".token-menu-heading").evaluate((handle) => {
+      for (const [name, y] of [
+        ["touchstart", 100],
+        ["touchmove", 180],
+        ["touchend", 180],
+      ] as const) {
+        const event = new Event(name, { bubbles: true });
+        const touches = [{ clientY: y, clientX: 100 }];
+        Object.defineProperties(event, {
+          touches: { value: name === "touchend" ? [] : touches },
+          changedTouches: { value: touches },
+        });
+        handle.dispatchEvent(event);
+      }
+    });
+    await expect(sheet).toHaveCount(0);
+    await trigger.tap();
+    const search = page.getByRole("textbox", { name: "Search assets" });
+    await search.fill("usdt");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(sheet).toHaveCount(0);
+    await expect(search).toHaveValue("usdt");
+    await expect(search).toBeFocused();
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+});

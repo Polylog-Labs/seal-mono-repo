@@ -1,5 +1,4 @@
 import { expect, test, type Page, type Request } from "./fixtures/test";
-import { id } from "ethers";
 import mock from "../test-support/fork-deployment.ts";
 import { serveAaveRates } from "./public-rates-fixture";
 import { navigateMobile } from "./mobile-navigation";
@@ -1002,10 +1001,8 @@ for (const [width, theme] of [
         if (name === "Swap")
           layout.swap = await presentation(".swap-page-ticket");
       }
-      const dialog =
-        mode === "sandbox"
-          ? await openSandboxDeposit(page)
-          : await openOverviewDeposit(page);
+      if (mode === "sandbox") await openSandboxDeposit(page);
+      else await openOverviewDeposit(page);
       for (const action of ["Deposit", "Withdraw"]) {
         if (action !== "Deposit")
           await page.getByRole("tab", { name: action, exact: true }).click();

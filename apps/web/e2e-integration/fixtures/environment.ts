@@ -28,7 +28,15 @@ export const config = environment.config;
 export const positions = config.sealPool.positions;
 export const units = (symbol: string, amount: string) =>
   parseUnits(amount, listed(symbol).decimals);
-function listed(symbol: string) {
+export function forkAddress(
+  name: "convertAdapter" | "intentAdapter" | "rfqAdapter",
+) {
+  const address = config.sealPool[name];
+  if (!address) throw new Error("Missing fork address for " + name);
+  return address;
+}
+
+export function listed(symbol: string) {
   const position = positions.find((p) => p.symbol === symbol);
   if (!position) throw new Error("Unknown fork token " + symbol);
   return position;

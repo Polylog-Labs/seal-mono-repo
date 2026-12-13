@@ -3,6 +3,8 @@ import SealStark.BatchStatement
 import SealStark.TransactStatement
 import SealStark.TransactRootLane0
 import SealStark.DirectRootGate
+import SealStark.InputCommitment
+import SealStark.InputPath
 import SealStark.TransactSettlement
 import SealStark.TraceMask
 import SealStark.ShareGates
@@ -20,6 +22,7 @@ import SealStark.LeafCache
 import SealStark.TraceAlpha
 import SealStark.AlphaPrefix
 import SealStark.DigestRoute
+import SealStark.TraceZeta
 import SealStark.SamplerReply
 import SealStark.ChallengeView
 import SealStark.RefillTrace
@@ -28,6 +31,8 @@ import SealStark.LazyDraw
 import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
+import SealStark.ZetaHistory
+import SealStark.RepeatSession
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure
 import SealStark.PowerTables
@@ -38,6 +43,7 @@ import SealStark.ConstraintFold
 import SealStark.NoteCommitments
 import SealStark.PermutationRows
 import SealStark.PoseidonRows
+import SealStark.SparseProfile
 import SealStark.PendingNullifier
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
@@ -48,6 +54,7 @@ import SealStark.LogUpTranscript
 import SealStark.StatementReexport
 import SealStark.NonceSearch
 import SealStark.RootQueryRows
+import SealStark.CompiledIndex
 import SealStark.RootInputMmcs
 import SealStark.RootSplit
 import SealStark.RootDuplicateRows

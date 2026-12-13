@@ -101,8 +101,8 @@ const preparation = orderPreparation({
   decimals: sell.decimals,
   amount: sold,
 });
-const shownSold = reviewAmount(sold, sell.decimals, sell.symbol);
-const floor = reviewAmount(minimum, buy.decimals, buy.symbol);
+const shownSold = reviewAmount(sold, sell.decimals, sell.symbol, "nearest");
+const floor = reviewAmount(minimum, buy.decimals, buy.symbol, "down");
 const review = {
   title: limit ? "Review limit order" : "Review swap",
   symbol: sell.symbol as TokenSymbol,

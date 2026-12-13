@@ -22,21 +22,20 @@ import "../../src/shell.css";
 import "../../src/position-app.css";
 
 /**
- * The panel before an action whose note a maker saw, built as the app builds it
- * (`reviewRefresh`): withdrawing 1,000 USDC from an idle note of 1,993.941604 USDC, with a relay
- * fee of 0.367895 USDC (an idle share is one unit of its token). `?for=trade|payment|conversion`
- * names another action.
- * Synthetic data for browser tests; never imported by the application.
+ * This isolated panel tests the review copy and layout. The live wallet does
+ * not offer this refresh action. The example withdraws 1,000 USDC from an idle
+ * note of 1,993.941604 USDC with a relay fee of 0.367895 USDC. An idle share
+ * is one unit of its token. Use `?for=trade|payment|conversion` for other actions.
  */
 applyAppearance(readAppearance());
 const what = (new URLSearchParams(location.search).get("for") ??
   "withdrawal") as RefreshFor;
 const idleUsdc = { symbol: "USDC", decimals: 6, mode: "idle" };
-const action = reviewAmount(1_000_000000n, 6, "USDC");
+const action = reviewAmount(1_000_000000n, 6, "USDC", "nearest");
 const copy = refreshCopy({
   what,
   action: action.text,
-  note: positionSharesText(idleUsdc, 1_993_941604n, undefined),
+  note: positionSharesText(idleUsdc, 1_993_941604n, undefined, "nearest"),
   fee: positionSharesText(idleUsdc, 367895n, undefined, "up"),
   notes: 1,
   seenBy: "maker",

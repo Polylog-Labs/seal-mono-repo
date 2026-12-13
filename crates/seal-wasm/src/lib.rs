@@ -28,6 +28,7 @@ use anyhow::{Context, Result, bail};
 use p3_field::PrimeField32;
 use rand::rngs::StdRng;
 use seal_agg::batch::P100_BATCH;
+use seal_agg::cfg::InnerCfg;
 use seal_agg::child::{Child, ClientProof, Transact as BatchSlot};
 use seal_client::codec::{addr, unhex};
 use seal_client::consolidate::{ConsolidateRequest, consolidate, consolidated_json};
@@ -36,7 +37,7 @@ use seal_client::notes::NoteFile;
 use seal_client::sdk;
 use seal_client::transact::{Proved, TransactRequest, prepare, proved_json, transact};
 use seal_client::words::{deposit_note, pool_account, rebuild_json};
-use seal_core::config::{P100T, Profile};
+use seal_core::config::{DirectConfig, P100T, Profile, ProofMemory};
 use seal_core::domains::BATCH_TAG;
 use seal_core::evm::VerifyError;
 use seal_core::verify::{verify_consolidate, verify_transact};
@@ -54,6 +55,20 @@ const TS_TYPES: &str = include_str!("../js/types.d.ts");
 /// The profile of the deployed verifiers (`TransactVerifierP100T`, `ConsolidateVerifierP100T`;
 /// SPEC §5.1, §6.9).
 const PROFILE: Profile = P100T;
+
+// The browser worker opts into recomputation on memory-constrained devices. The choice is
+// per call, outside the witness, and never changes the statement or the verifier.
+fn proof_memory(compact: Option<bool>) -> ProofMemory {
+    if compact.unwrap_or(false) {
+        ProofMemory::Compact
+    } else {
+        ProofMemory::Standard
+    }
+}
+
+fn direct_config(memory: ProofMemory) -> DirectConfig {
+    PROFILE.config_with_memory(rand::make_rng(), rand::make_rng(), memory)
+}
 
 /// `json` (a proof JSON of `seal-core`) with `publicValues` (the public values as numbers) and
 /// each `(key, note)` of `notes` (note files) added.
@@ -76,9 +91,13 @@ fn result(json: &str, proved: &Proved, notes: &[(&str, &NoteFile)]) -> Result<St
 
 /// Proves a transfer or withdraw from a JSON witness.
 pub fn prove_transact_json(witness: &str) -> Result<String> {
+    prove_transact_with_memory(witness, ProofMemory::Standard)
+}
+
+fn prove_transact_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let req = TransactRequest::from_json(witness)?;
     let mut rng: StdRng = rand::make_rng();
-    let t = transact(&PROFILE, &PROFILE.config(), &req, &mut rng)?;
+    let t = transact(&PROFILE, &direct_config(memory), &req, &mut rng)?;
     let mut notes = vec![("changeNote", &t.change)];
     notes.extend(t.payment.as_ref().map(|f| ("paymentNote", f)));
     notes.extend(t.link.as_ref().map(|f| ("linkNote", f)));
@@ -98,6 +117,10 @@ pub fn batch_tag() -> [u8; 32] {
 /// proof JSON of `prove_transact_json` without calldata, `method: "batch"`, and `proof` the
 /// postcard `ClientProof` bytes as 0x-hex.
 pub fn prove_batch_json(witness: &str) -> Result<String> {
+    prove_batch_with_memory(witness, ProofMemory::Standard)
+}
+
+fn prove_batch_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let mut req = TransactRequest::from_json(witness)?;
     let tag = batch_tag();
     if req.ctx.action_hash != [0; 32] && req.ctx.action_hash != tag {
@@ -106,7 +129,9 @@ pub fn prove_batch_json(witness: &str) -> Result<String> {
     req.ctx.action_hash = tag;
     let mut rng: StdRng = rand::make_rng();
     let prepared = prepare(&req, &mut rng)?;
-    let slot = BatchSlot::prove_client(&P100_BATCH, &prepared.witness);
+    let config =
+        InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), memory);
+    let slot = BatchSlot::prove(&config, &prepared.witness);
     if !BatchSlot::verify_client(&P100_BATCH, &slot) {
         bail!("the batch client proof does not verify (bad witness?)");
     }
@@ -151,9 +176,13 @@ pub fn verifies_batch(proof: &str, public_values: &[u32]) -> Result<bool> {
 
 /// Proves a consolidation from a JSON witness.
 pub fn prove_consolidate_json(witness: &str) -> Result<String> {
+    prove_consolidate_with_memory(witness, ProofMemory::Standard)
+}
+
+fn prove_consolidate_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let req = ConsolidateRequest::from_json(witness)?;
     let mut rng: StdRng = rand::make_rng();
-    let c = consolidate(&PROFILE, &PROFILE.config(), &req, &mut rng)?;
+    let c = consolidate(&PROFILE, &direct_config(memory), &req, &mut rng)?;
     let json = consolidated_json(&c, &c.ctx, &c.extra(), true)?;
     result(&json, &c.proved, &[("mergedNote", &c.merged)])
 }
@@ -176,30 +205,39 @@ fn to_js(r: Result<String>) -> Result<JsValue, JsError> {
     js_sys::JSON::parse(&s).map_err(|_| JsError::new("result is not JSON"))
 }
 
-/// `proveTransact(witnessJson)`: a transact proof (P100T) of a `TransactWitness` JSON text.
+/// `proveTransact(witnessJson, compact?)`: a transact proof (P100T) of a `TransactWitness` JSON text.
 #[wasm_bindgen(js_name = proveTransact, unchecked_return_type = "TransactResult")]
 pub fn prove_transact(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
+    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_transact_json(witness_json))
+    to_js(prove_transact_with_memory(
+        witness_json,
+        proof_memory(compact),
+    ))
 }
 
-/// `proveBatch(witnessJson)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
+/// `proveBatch(witnessJson, compact?)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
 /// `TransactWitness` JSON text; `proof` is the postcard `ClientProof` the relayer aggregates.
 #[wasm_bindgen(js_name = proveBatch, unchecked_return_type = "BatchSlotResult")]
 pub fn prove_batch(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
+    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_batch_json(witness_json))
+    to_js(prove_batch_with_memory(witness_json, proof_memory(compact)))
 }
 
-/// `proveConsolidate(witnessJson)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
+/// `proveConsolidate(witnessJson, compact?)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
 /// text.
 #[wasm_bindgen(js_name = proveConsolidate, unchecked_return_type = "ConsolidateResult")]
 pub fn prove_consolidate(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
+    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_consolidate_json(witness_json))
+    to_js(prove_consolidate_with_memory(
+        witness_json,
+        proof_memory(compact),
+    ))
 }
 
 /// `depositNote(words, chainId, pool)`: a precommitment for a deposit of the account of the 24
@@ -382,7 +420,11 @@ pub fn verify_batch_js(
 }
 
 #[cfg(test)]
+mod tests_witness;
+
+#[cfg(test)]
 mod tests {
+    use super::tests_witness::transfer_witness;
     use super::*;
 
     /// The proof (0x-hex) and public values of a committed forge fixture of the direct verifiers.
@@ -413,44 +455,6 @@ mod tests {
         assert!(!verifies(verify_transact, &cp, &cpv).unwrap());
         assert!(!verifies(verify_consolidate, &tp, &tpv).unwrap());
         assert!(verifies(verify_transact, "0xzz", &tpv).is_err());
-    }
-
-    /// A transfer witness: two funded notes of one key at leaves 0 and 1, paying `300` to a fresh
-    /// precommitment with a private fee note of `2` (as scripts/hash-based/test-wasm.sh).
-    fn transfer_witness(extra: &str) -> String {
-        use rand::SeedableRng;
-        use seal_client::codec::digest_hex;
-        use seal_client::notes::Position;
-        use seal_core::note::{Owner, pk, random_digest, random_sk};
-        let mut rng = StdRng::seed_from_u64(0x5ea1);
-        let sk = random_sk(&mut rng);
-        let pos = Position {
-            token: [0x0a; 20],
-            mode: 0,
-        };
-        let note = |shares: u128, rng: &mut StdRng| NoteFile {
-            sk,
-            owner: Owner::new(pk(&sk), rng),
-            note: Some((pos, shares)),
-            pending: None,
-            deposit_hint: None,
-        };
-        let (a, b) = (note(1000, &mut rng), note(500, &mut rng));
-        let leaves = format!(
-            "0 {} {}",
-            digest_hex(&a.cm().unwrap()),
-            digest_hex(&b.cm().unwrap())
-        );
-        format!(
-            r#"{{"in": [{}, {}], "inIndex": [0, 1], "leaves": ["{leaves}"], "toPre": "{}",
-            "toShares": "300", "feePre": "{}", "feeShares": "2", "chainId": 31337,
-            "pool": "0x00000000000000000000000000000000000e4001",
-            "relayer": "0x00000000000000000000000000000000000e4002", "expiry": 1800003600{extra}}}"#,
-            a.json(),
-            b.json(),
-            digest_hex(&random_digest(&mut rng)),
-            digest_hex(&random_digest(&mut rng)),
-        )
     }
 
     fn field<'a>(j: &'a Value, key: &str) -> &'a Value {

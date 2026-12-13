@@ -242,7 +242,7 @@ theorem exhaustion_possible (k : AlphaKey) :
   have run : SamplerReply.run (LazyDraw.complete ∅ w) (3 + extra) q [] = none := by
     rw [total]
     exact reject_all _ _ _ (fun _ => rfl)
-  have first := LazyDraw.fresh ∅ (2+extra) q [] (LazyDraw.long _ _) rfl
+  have first := LazyDraw.fresh ∅ (2+extra) q [] (AlphaPrefix.not_refill _ _) rfl
   rw [show 2+extra+1 = 3+extra by omega] at first
   let out := LazyDraw.result ∅ (LazyDraw.complete ∅ w) (3+extra) q []
   have possible : out ∈ support (LazyDraw.lazyDraw ∅ (3+extra) q []) := by

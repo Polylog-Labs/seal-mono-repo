@@ -333,9 +333,17 @@ one three-block simulator for every finite f ≥ 3. Its bound is
 Q·(2^-126 + (6Q + 1)/2^256), while the real game can use up to Q·f
 digest calls. The monitor also bounds the probability of any exhaustion
 at cutoff three by this expression, even when the client ignores it.
-The proof uses information-theoretic conditional sampling. The verifier
-loop, the next typed challenge (`zeta`), the shared query budget across
-rounds and round-by-round extraction remain open.
+The proof uses information-theoretic conditional sampling.
+
+A [separate two-draw comparison](../../formal-verification/hash-based/evidence/FIAT_SHAMIR_PROBE.md#the-first-two-draws)
+covers alpha followed by zeta for either direct profile. It includes
+earlier guesses of the second input and charges earlier use of the
+selected first input separately. The two commitments may depend on the
+first reply. A [replay comparison](../../formal-verification/hash-based/evidence/FIAT_SHAMIR_PROBE.md#replaying-the-first-input)
+starts before a raw lookup at a fresh alpha input. The following typed
+request and further replays at that same input share the reply and
+refill cache. Other interleaved oracle calls, the verifier loop, the
+shared query budget across all rounds and extraction remain open.
 
 After the last fold, a word that is doomed agrees with the code on fewer than A of the n
 positions, so a fraction below a. Each of the s query indices then lands in its agreement set
@@ -640,18 +648,65 @@ trace satisfying all these equations remains open. The packed settlement
 decoder, FRI folds and transcript programs have separate refinement
 obligations.
 
-To regenerate both modules and then compare them with the production AIRs,
+**Nonempty commitments.** The same exporter locates three further gates per
+AIR in the production constraint list. The order of the key and commitment
+rows reverses between the two circuits.
+
+| Direct input | Boolean flag at NK | Nonzero check at CM | Flag copied to the next row | First slot, NK / CM / root |
+| --- | ---: | ---: | ---: | --- |
+| Transact | 166 | 274 | 365 | 0 / 6 / 39 |
+| Consolidate | 239 | 214 | 314 | 12 / 11 / 45 |
+
+`InputCommitment.transact_correct` and `consolidate_correct` check the
+generated expressions, original periods, register separation and selector
+values at all required rows. The proof covers 39 copy steps in each transact
+input and 34 in each consolidation input. The Boolean flag at the key row
+therefore agrees with the flag at the commitment and public-root rows.
+
+`InputCommitment.Profile.nonempty` rules out the all-zero commitment for an
+enabled input. `allows_iff` proves the converse for these three gates and the
+eight public-root lanes of one slot. Given any public words, the possible
+pairs of flag and commitment are precisely a dummy with any commitment or
+a real input with a nonzero commitment. A witness can select a single
+nonzero lane even if the sum of all eight lanes cancels. This equivalence
+does not assert satisfiability of the intermediate hash or path equations.
+
+**From the commitment to the path.** The first eight words at the
+nullifier (NF) row are the leaf at the start of the Merkle path.
+`InputCommitment.transact_link` derives the one-step copy from CM to NF.
+`consolidate_link` checks both copies through the intermediate register on
+the NK row. Each proof also derives that a dummy contributes zero shares.
+
+| Direct input | CM to next row | NK to NF | Zero shares on dummy |
+| --- | ---: | ---: | ---: |
+| Transact | 266–273 | Direct from CM | 275–282 |
+| Consolidate | 206–213 | 240–247 | 215–222 |
+
+`InputCommitment.Link.occupied` combines those results with the public-root
+and nonzero checks. Given the remaining path and counter equations and a
+public root matching the snapshot, a real input identifies a note at its
+index or gives a hash collision. The proof uses no separate assumption that
+the commitment is nonzero. It still needs a trace satisfying the emitted
+gates. Extracting that trace from verifier acceptance and linking the hash
+permutation to all of the path rows remain open.
+
+To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the
 second command.
 
 ```sh
-SEAL_REGENERATE_ROOT_LANE0=1 cargo test --locked --release -p seal-core --test note_gates root_lane
+SEAL_REGENERATE_NOTE_GATES=1 cargo test --locked --release -p seal-core --test note_gates export
 cargo test --locked --release -p seal-core --test note_gates
 ```
 
 Run `just formally-verify-stark-arklib` from the repository root and
-`lake env lean ../evidence/DirectRootAxioms.lean` in
-`formal-verification/hash-based/arklib` to inspect the proof dependencies.
+inspect the proof dependencies with both commands.
+
+```sh
+cd formal-verification/hash-based/arklib
+lake env lean ../evidence/DirectRootAxioms.lean
+lake env lean ../evidence/InputCommitmentAxioms.lean
+```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and
 consolidation authenticate the computed note commitment at a 32-bit position
@@ -686,6 +741,57 @@ The estimate applies to a uniform permutation. Applying it to the deployed
 Poseidon1-16 requires a concrete assumption about valid note openings at the
 fixed sentinel. This term is separate from collision resistance and the
 Fiat–Shamir proof-system error.
+
+### 6.2 Sparse Poseidon1 rounds
+
+Transact and consolidate use the same width-16 Poseidon1 equations. Each
+full round commits all sixteen post-MDS lanes. During the twenty partial
+rounds a row commits just one cube per round in columns 80–99. The AIR
+changes coordinates and moves round constants to reduce the cost of
+checking those cubes. A proof about the dense permutation therefore needs
+a connection to the sparse equations.
+
+Let `x` be the dense state at the start of partial round `i`, before
+adding the vector `r` of raw round constants. The sparse state is
+`z = Aᵢ (x + bᵢ)`. The first basis and shift come from the AIR. The
+last basis is the identity and the last shift is zero. With dense MDS
+matrix `M`, sparse mix `Sᵢ` and scalar offset `dᵢ` (zero in the last
+round), `SealStark.SparseRounds.Direct.certificate` checks these identities
+in the KoalaBear field for each round.
+
+* Row zero and column zero of `Aᵢ` are the corresponding row and column of
+  the identity. Also `bᵢ[0] = r[0]`. The cube reads `x[0] + r[0]`.
+* `Sᵢ Aᵢ = Aᵢ₊₁ M`.
+* `M update(bᵢ − r, 0, dᵢ) = bᵢ₊₁`, where `update` overwrites one lane.
+
+`Valid.advance` proves that writing any word `y` to dense lane zero after
+adding `r`, or writing `y + dᵢ` to sparse lane zero, preserves the
+invariant after mixing. The row equation fixes `y` to the cube. Induction
+over the twenty committed words restores the dense state at the start of
+the last four full rounds. `Direct.output` identifies columns 148–163 with
+the permutation of the input for every row satisfying the sparse checks.
+
+The Rust test in `crates/seal-core/tests/poseidon_rows.rs` checks the
+parameters and generates the intermediate bases and shifts. Lean checks
+the witnesses. A separate Rust test compares the resulting schedule with
+the first 148 symbolic constraints of both direct AIRs, collecting sums
+and scalar multiples without using the Solidity expression compiler.
+Translating the Rust operations and constants to the Lean definitions
+remains a trust boundary. This reasoning establishes an arithmetic
+identity. It does not establish collision resistance, the empty-leaf
+assumption, or that an accepted proof has a satisfying trace.
+
+From `crates/`, run the first command only to regenerate the data. The
+second command checks the committed data and both comparisons.
+
+```sh
+SEAL_REGENERATE_NOTE_GATES=1 cargo test --locked --release -p seal-core --test poseidon_rows sparse_rounds_export
+cargo test --locked --release -p seal-core --test poseidon_rows --test note_gates
+```
+
+Run `just formally-verify-stark-arklib` from the root. To inspect the
+axioms, run `lake env lean ../evidence/SparseRoundsAxioms.lean` in
+`formal-verification/hash-based/arklib`.
 
 ## 7. Against Plonky3's estimator
 

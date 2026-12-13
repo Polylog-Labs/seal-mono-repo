@@ -148,6 +148,15 @@ impl<Val, Dft, InputMmcs, FriMmcs, R> HidingFriPcs<Val, Dft, InputMmcs, FriMmcs,
         }
     }
 
+    /// Keep large trace extensions as coefficients after masking (vendor/PATCHES.md §5).
+    /// This does not change mask generation or defer the hiding PCS's quotient chunks.
+    #[cfg(feature = "lazy-lde")]
+    #[must_use]
+    pub fn with_lazy_lde(mut self, min_bytes: usize) -> Self {
+        self.inner = self.inner.with_lazy_lde(min_bytes);
+        self
+    }
+
     fn hiding_budget(&self, extension_degree: usize, num_points: usize) -> Option<usize> {
         extension_degree
             .checked_mul(num_points.max(1))?

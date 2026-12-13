@@ -3,9 +3,11 @@ import { IDBFactory } from "fake-indexeddb";
 import { createRootPhrase, deriveRootKeys } from "./account-root";
 import {
   emptyPositionWalletState,
+  reservedByInFlight,
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
 import { accountKeyCache, scopeAccountKeyCache } from "./account-key-cache";
+import { RemovalVerification } from "./account-removal";
 import {
   adoptDeviceKey,
   changePassword,
@@ -93,7 +95,7 @@ import {
   recordBackup,
   recordPasswordCheck,
 } from "./account-backup-status";
-import { h32, sampleState } from "../test-support/pool-state";
+import { h32, inFlightRecord, sampleState } from "../test-support/pool-state";
 import type { Config, Session } from "./types";
 
 const POOL = "0x00000000000000000000000000000000000000a1";
@@ -447,6 +449,72 @@ it("merges the account file the user chose with the backup copies", async () => 
   ]);
 });
 
+it("restores a pending wallet send without restarting its hold or reopening a mined send", async () => {
+  const { session, phrase } = await create();
+  const state = session.vault.sealWallet!;
+  const note = received(0x66);
+  const pending = inFlightRecord(0x60, "submitted");
+  pending.notes = [note.cm];
+  pending.via = "wallet";
+  delete pending.relayer;
+  delete pending.transactionHash;
+  state.notes.push(note);
+  state.inFlight.push(pending);
+  await saveVault(session);
+  const backup = await exportAccountFile(session, { relayer: true });
+  const folder = await exportAccountFile(session);
+
+  // A newer copy carries a receipt for the same action.
+  const hash = h32(0xc1);
+  state.inFlight = [
+    {
+      ...pending,
+      state: "mined",
+      updatedAt: pending.updatedAt + 1,
+      transactionHash: hash,
+    },
+  ];
+  await saveVault(session);
+  const settled = await exportAccountFile(session, { relayer: true });
+
+  async function restore(options: { files?: string[]; chosenFile?: string }) {
+    await freshDevice();
+    const result = await restorePrivateAccount(config, phrase, password, {
+      cost,
+      ...options,
+    });
+    track(result.session);
+    expect(result.skipped).toBe(0);
+    const { state } = await sealWalletStorage(result.session, SEAL);
+    expect(state.notes).toEqual([note]);
+    return state.inFlight;
+  }
+
+  // The ten-minute grace period starts at the original wallet prompt.
+  const until = BigInt(Math.floor(pending.createdAt / 1000)) + 600n;
+  for (const source of [
+    { files: [backup.text] },
+    { chosenFile: folder.text },
+  ]) {
+    const open = await restore(source);
+    expect(open).toEqual([pending]);
+    expect(reservedByInFlight(open, until)).toContain(note.cm);
+    expect(reservedByInFlight(open, until + 1n).size).toBe(0);
+  }
+  const final = await restore({
+    files: [settled.text, backup.text],
+    chosenFile: folder.text,
+  });
+  expect(final).toEqual([
+    expect.objectContaining({
+      id: pending.id,
+      state: "mined",
+      transactionHash: hash,
+    }),
+  ]);
+  expect(reservedByInFlight(final, until).size).toBe(0);
+});
+
 it("refuses an account file made with other words", async () => {
   const { session } = await create();
   const { text } = await exportAccountFile(session);
@@ -518,6 +586,23 @@ describe("passkey unlock", () => {
     const record = await readAccessRecord(id);
     return record?.passkey ? passkeyVaultKey(id, record.passkey) : null;
   }
+
+  it("requires a fresh passkey for removal and refuses a disabled wrap", async () => {
+    const passkeys = fakePasskeys();
+    const { session, account } = await create();
+    await turnOn(session, account.device);
+    const passkey = (await readAccessRecord(account.id))!.passkey!;
+    const check = new RemovalVerification([account.id]);
+    passkeys.cancelNext = true;
+    await expect(check.verify({ passkey })).rejects.toBeInstanceOf(
+      PasskeyCancelledError,
+    );
+    await expect(check.requireCurrent(account.id)).rejects.toThrow();
+    await check.verify({ passkey });
+    await check.requireCurrent(account.id);
+    await disablePasskeyUnlock(account.id);
+    await expect(check.requireCurrent(account.id)).rejects.toThrow("changed");
+  });
 
   it("a record from before passkey unlock reads as is, with passkey unlock off", async () => {
     const { account } = await create();
@@ -723,6 +808,44 @@ describe("one device password for every account", () => {
     const account = await prepareNewAccount(config, device, { cost });
     return { account, session: track(await finishNewAccount(account)) };
   }
+
+  it("clears only the verified accounts even if the directory or password changes", async () => {
+    const { account, session } = await create();
+    const added = await second(account.device);
+    const both = new RemovalVerification([account.id, added.account.id]);
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await expect(both.verify({ password: "wrong" })).rejects.toBeInstanceOf(
+      WrongPasswordError,
+    );
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await both.verify({ password });
+    expect(both.next).toBeUndefined();
+    await both.requireCurrent("all");
+
+    const single = new RemovalVerification([account.id]);
+    await single.verify({ password });
+    await single.requireCurrent(account.id);
+    await expect(single.requireCurrent(added.account.id)).rejects.toThrow();
+    await expect(single.requireCurrent("all")).rejects.toThrow();
+
+    // An account added elsewhere while an earlier confirmation was open.
+    await second(account.device);
+    await expect(both.requireCurrent("all")).rejects.toThrow();
+    await changePassword(session, { password }, "different password", { cost });
+    await expect(single.requireCurrent(account.id)).rejects.toThrow("changed");
+  });
+
+  it("requires a separate check for an older account with its own password", async () => {
+    const first = await create();
+    const other = await second("a separate device password");
+    const check = new RemovalVerification([first.account.id, other.account.id]);
+    await check.verify({ password });
+    expect(check.next).toBe(other.account.id);
+    await expect(check.requireCurrent("all")).rejects.toThrow();
+    await check.verify({ password: "a separate device password" });
+    await check.consume("all");
+    await expect(check.consume("all")).rejects.toThrow();
+  });
 
   it("wraps new and restored accounts under the device key, so one unlock opens them all", async () => {
     const first = await create();

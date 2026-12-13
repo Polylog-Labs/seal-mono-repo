@@ -1,0 +1,149 @@
+/* The address and amount use the single payment controls. Separate each recipient as a unit. */
+.group-send,
+.group-send-rows,
+.group-send-row,
+.group-review-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.group-send {
+  scroll-margin-top: calc(
+    var(--nav-height, 64px) + var(--safe-top, 0px) + 16px
+  );
+}
+.group-send-rows,
+.group-review-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.group-send-row {
+  gap: 10px;
+}
+.group-send-row + .group-send-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.group-recipient-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  min-height: 24px;
+}
+.group-recipient-heading .icon-button {
+  width: 44px;
+  height: 44px;
+  margin: -10px -8px -10px 0;
+  color: var(--muted);
+}
+.group-send-row .shield-amount {
+  padding: 12px 16px;
+}
+.group-send-row .shield-amount-label {
+  margin-bottom: 4px;
+}
+.group-send-token {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.group-send-token .token-badge {
+  width: 28px;
+  height: 28px;
+  flex-basis: 28px;
+}
+.group-send .group-send-add {
+  min-height: 46px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+.group-review-rows {
+  gap: 8px;
+}
+.group-review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--input);
+}
+.group-review-row > strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.group-row-status,
+.group-row-actions {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.group-row-status:empty {
+  display: none;
+}
+.group-review-row:is(.is-failed, .is-unfit) .group-row-status {
+  color: var(--danger-text);
+}
+.group-review-row:is(.is-queued, .is-sent, .is-fit) .group-row-status {
+  color: var(--green);
+}
+.group-row-actions {
+  display: flex;
+  gap: 16px;
+}
+.group-fit,
+.group-terms {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.group-terms {
+  display: grid;
+  gap: 8px;
+}
+.group-terms > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.group-terms dt {
+  color: var(--muted);
+}
+.group-terms dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .group-send .text-button {
+    min-height: 44px;
+  }
+  .group-send-row .shield-amount {
+    padding: 10px 12px;
+  }
+  .group-send .transfer-recipient-entry .button:not(.icon-only) {
+    padding-inline: 12px;
+  }
+  .group-send .transfer-address {
+    padding-inline: 12px;
+  }
+}

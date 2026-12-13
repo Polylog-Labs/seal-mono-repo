@@ -8,7 +8,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { AbiCoder, Wallet, getAddress, id } from "ethers";
+import { AbiCoder, Wallet, id } from "ethers";
 import relayInfo from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json" with { type: "json" };
 import transferQuote from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json" with { type: "json" };
 import withdrawalQuote from "../../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-withdraw.json" with { type: "json" };
@@ -21,11 +21,7 @@ import {
   rpcUrl,
   type PoolConfig,
 } from "./seal-pool";
-import {
-  openAssetAction,
-  openOverviewDeposit,
-  unlockAccount,
-} from "./account-setup";
+import { openAssetAction, unlockAccount } from "./account-setup";
 import { FIXTURE_PASSWORD } from "./account-access";
 import { fundedSealPool } from "./funded-pool";
 import { navigateMobile } from "../mobile-navigation";
@@ -326,7 +322,11 @@ export async function fundedAccount(page: Page, openOrder = false) {
         : undefined,
     },
   );
-  await fundedSealPool(page, deployment, BigInt(commitment));
+  // The orders layout test places a second limit order without a connected wallet.
+  // Its funds must already have a committed root to reach the proof panel.
+  await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
+    committed: openOrder,
+  });
   await chain(page);
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
@@ -441,6 +441,24 @@ const started = (page: Page) =>
     dock(page).getByRole("region", { name: "Transaction progress" }),
   ).toBeVisible();
 
+async function connectOnShield(page: Page) {
+  await navigateMobile(page, "Shield");
+  // On a phone the connection button is on the Shield card itself.
+  const header = page
+    .getByRole("banner")
+    .getByRole("button", { name: "Connect wallet" });
+  await (
+    (await header.isVisible())
+      ? header
+      : page.getByRole("main").getByRole("button", { name: "Connect wallet" })
+  )
+    .first()
+    .click();
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: /MetaMask ·/ }),
+  ).toBeVisible();
+}
+
 /** The Swap page's ticket on a phone, with `amount` USDC to sell for USDT. */
 async function swapTicket(
   page: Page,
@@ -508,6 +526,8 @@ const actions: Record<
   },
   "limit order": {
     async open(page) {
+      // Splitting the 25 USDC note requires a wallet to commit the new root.
+      await connectOnShield(page);
       const ticket = await swapTicket(page, "Limit", "10");
       await ticket.getByLabel("Buy amount (minimum receive)").fill("9.9");
       await ticket.getByRole("button", { name: "Review limit order" }).click();
@@ -626,7 +646,12 @@ async function keptDeposit(page: Page) {
 const deposits: typeof actions = {
   "deposit (the Deposit panel)": {
     async open(page) {
-      await openOverviewDeposit(page);
+      // A funded phone's overview tile opens Shield. The position row
+      // opens the detailed panel, with Withdraw selected initially.
+      await openAssetAction(page, "USDC", "Withdraw");
+      await reviewPanel(page, "Withdraw")
+        .getByRole("tab", { name: "Deposit", exact: true })
+        .click();
       return reviewDeposit(page);
     },
     primary: "Confirm deposit",
@@ -634,24 +659,7 @@ const deposits: typeof actions = {
   },
   "deposit (the Shield page)": {
     async open(page) {
-      await navigateMobile(page, "Shield");
-      // The Shield card deposits from the connected wallet: the header's button, or on a phone,
-      // whose header has none, the card's own.
-      const header = page
-        .getByRole("banner")
-        .getByRole("button", { name: "Connect wallet" });
-      await (
-        (await header.isVisible())
-          ? header
-          : page
-              .getByRole("main")
-              .getByRole("button", { name: "Connect wallet" })
-      )
-        .first()
-        .click();
-      await expect(
-        page.getByRole("banner").getByRole("button", { name: /MetaMask ·/ }),
-      ).toBeVisible();
+      await connectOnShield(page);
       const card = page.locator("main form");
       await card.getByLabel("Amount", { exact: true }).fill("10");
       // The card opens the review itself.
@@ -679,7 +687,8 @@ export async function openReview(
   viewport: { width: number; height: number },
 ) {
   test.setTimeout(180_000);
-  if (action in deposits) await browserWallet(context);
+  if (action in deposits || action === "limit order")
+    await browserWallet(context);
   await page.setViewportSize(viewport);
   await fundedAccount(page);
   const review = await reviewedActions[action].open(page);

@@ -33,6 +33,7 @@ import {
   type SavedAccount,
 } from "./account-profile";
 import { removeAccountFromDevice } from "./account-clear";
+import type { RemovalVerification } from "./account-removal";
 import {
   accountLabel,
   publishAccounts,
@@ -502,7 +503,8 @@ export function useAccountAccess(
    * another tab is refused. Its recovery words bring it back.
    */
   const remove = useCallback(
-    async (id: string) => {
+    async (id: string, verification: RemovalVerification) => {
+      await verification.requireCurrent(id);
       const open = current.current;
       if (open?.address === id) {
         if (!canSwitch())
@@ -513,7 +515,7 @@ export function useAccountAccess(
         await accountLockReleased(open.storageKey);
       }
       await forgetUnlock(id).catch(() => {});
-      await removeAccountFromDevice(id);
+      await removeAccountFromDevice(id, verification);
       const list = await refreshAccounts();
       announce();
       if (!current.current) setState(list.length ? "locked" : "closed");

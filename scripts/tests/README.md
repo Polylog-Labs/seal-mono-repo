@@ -1,0 +1,87 @@
+# Finding and replaying tests
+
+Run commands from the checkout root with the [pinned tools](../../CONTRIBUTING.md).
+Use `just install` once for the JavaScript workspace. For a manual wallet walkthrough, see
+[the checklist](TEST_CHECKLIST.md).
+
+## Local checks
+
+| What you changed                                                    | Where the tests live                                                                  | Command                                                                                                                          |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Repository policy, builds, release records, probes and wire formats | [unit](unit/)                                                                         | `just test-repository`                                                                                                           |
+| Deployment plans, chain reads, listings, journal and custody        | [deploy](deploy/)                                                                     | `just test-deploy`                                                                                                               |
+| Wallet, SDK or landing page                                         | Tests beside the package sources                                                      | `just test-web`, `just test-sdk` or `just test-landing`                                                                          |
+| Browser interactions                                                | [Wallet](../../apps/web/e2e/) and [landing](../../apps/landing/e2e/) Playwright specs | For the landing page, install Playwright Chromium and run `(cd apps/landing && CI=1 npx playwright test e2e/fee-ticker.spec.ts)` |
+| Relayer                                                             | [Rust service](../../intent-service-rs/src/)                                          | `just test-intent-service -- --test-threads=1` with Rust 1.94.1                                                                  |
+| Prover and aggregation                                              | [Crates](../../crates/)                                                               | `(cd crates && cargo test --release --locked -p seal-core client_bounds)` with the pinned nightly                                |
+| Pool, adapters and verifiers                                        | [Forge](../../seal-pool/packages/contracts/test/seal/)                                | `just test-contracts-unit --threads 1` with Forge 1.5.1                                                                          |
+
+Put each new local script test in a `*.test.ts` file directly under `unit/` or `deploy/`.
+Both commands discover files automatically. Use [fixtures](fixtures/) for shared data,
+[support](support/) for helpers and [checks](checks/) for standalone tool checks.
+
+Run `just test-script-coverage` to measure line, branch and function coverage with Node's
+test runner. It runs both suites one file at a time and reports only the `scripts/lib/*.ts`
+modules they load. Compare the file lists as well as the totals between runs. A library
+that was never imported is absent from the report.
+
+## Measure TypeScript coverage
+
+Run one command at a time. Each Vitest run writes `index.html` for browsing uncovered
+branches and `coverage-summary.json` for comparing counts under `.local/coverage/`.
+The commands include source files with zero hits and exclude tests and declarations.
+
+| Command                                | Report directory | What it measures                                                            |
+| -------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `just test-sdk-coverage`               | `sdk`            | SDK TypeScript sources                                                      |
+| `just test-web-coverage`               | `web`            | Wallet TypeScript and TSX sources and server handlers, excluding test setup |
+| `just test-landing-coverage`           | `landing`        | Landing page TypeScript modules at the package root and under `src/`        |
+| `just test-sdk-fork-coverage 26614174` | `sdk-fork`       | SDK unit tests plus the wallet and statement scenarios on local Anvil forks |
+
+For the last command use Foundry 1.5.1 and an Ethereum archive RPC as described
+[below](#integration-and-release-runs). Set `ETHEREUM_MAINNET_RPC` to override the
+profile's public RPC. Both scenarios use the supplied Ethereum block, the pinned prover
+and local contracts. Vitest resolves the SDK imports to TypeScript so the two scenarios
+and the unit tests contribute to the same counters. Run `just test-stark-sdk` and `just test-statement-fork`
+separately to exercise the built package.
+
+Compare the SDK reports by looking at the same files on the same revision. Adding their
+percentages would double count the unit tests. Browser tests, Rust, WASM and Solidity
+execution are outside these reports. A filter passed to a unit command replaces that
+package's report with the result for the selected tests.
+
+## Replay a randomized case
+
+The position test derives 256 examples from a seed. A failure prints the seed and case
+index. Rerun with the same seed to regenerate the same sequence. Forge prints its own
+fuzz seed on failure. Keep the seed, run count, tool version and Git revision together.
+
+```sh
+SEAL_TEST_SEED=positions-v1 just test-deploy --test-name-pattern='position IDs'
+just test-contracts-unit --threads 1 --match-test testFuzz_yield_quotes_and_fee_split --fuzz-seed 0x145
+```
+
+The share test exercises the real pool accounting with mock lending and verification
+contracts. Run `just test-contracts` for the default stateful invariants and
+`just test-contracts-invariants` for longer campaigns. Some suites require a fork.
+Check the skipped count. On a small host, run one proving or Forge job at a time.
+
+## Integration and release runs
+
+[Integration tests](integration/) include local fork, relayer recovery and wallet exercises.
+See the [integration guide](../../docs/INTEGRATION.md) for the fork and real service.
+With Foundry 1.5.1 and an Ethereum archive RPC, run `just test-seal-fork --block 26614174`
+to replay the deployment journal, listing and deposit checks at a fixed block. Anvil
+receives every transaction. The upstream RPC supplies historical state.
+`just test-release-prover` uses the pinned browser prover and compiled EVM verifiers.
+
+For a full Forge run, set `ETH_RPC_URL` to a read-only Ethereum archive endpoint.
+Run `just test-contracts-release 26614174 0x145` with the desired block and hex seed.
+This builds the locked CLI, checks the pinned browser prover and generates fresh proof
+files. It runs the contract suite on one thread and fails if any case skips. Temporary
+proof inputs are removed on exit. The seed reproduces the randomized test inputs.
+Proof masks still use fresh randomness. Only the adapter and margin fork suites
+read Ethereum state. Accounting tests that use mock verifiers still use them.
+
+The [release runbook](../../docs/operations/MAINNET_RELEASE.md) tracks the separate
+operator and funded staging checks. Keep live transactions out of the local suites.

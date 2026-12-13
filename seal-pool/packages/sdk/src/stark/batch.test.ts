@@ -244,6 +244,82 @@ describe("a withdrawal on the batch route", () => {
     ).rejects.toThrow("Send now goes on the direct route");
   });
 
+  describe("stopping a batch wait", () => {
+    async function queuedWithdrawal() {
+      const { w: sender } = wallet();
+      const { batch } = await sender.withdraw(
+        undefined,
+        USDC.id,
+        40n,
+        RECIPIENT,
+        0n,
+        relayOf("batch", 5n),
+      );
+      // Reopen the queued record in a wallet with the real settlement loop.
+      const w = new PositionWallet({
+        ...sender.options,
+        state: structuredClone(sender.options.state),
+      });
+      w.sync = sender.sync;
+      const stop = new AbortController();
+      return { w, id: batch!.inFlightId, stop, signal: stop.signal };
+    }
+
+    it("does not start an already cancelled wait", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const followBatch = vi.fn(async () => ({ state: "released" }));
+      stop.abort(new Error("already closed"));
+      await expect(w.followBatch(id, { followBatch }, { signal })).rejects.toBe(
+        signal.reason,
+      );
+      expect(followBatch).not.toHaveBeenCalled();
+      expect(w.inFlight()[0].released).toBeFalsy();
+    });
+
+    it("keeps the note reserved if the wallet closes while syncing a release", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const reason = new Error("switched account");
+      const sync = vi.spyOn(w, "sync").mockImplementationOnce(async () => {
+        stop.abort(reason);
+        return pool(64);
+      });
+      const relay = { followBatch: async () => ({ state: "released" }) };
+      await expect(w.followBatch(id, relay, { signal })).rejects.toBe(reason);
+      expect(signal.aborted).toBe(true);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(w.inFlight()[0].released).toBeFalsy();
+    });
+
+    it("stops looking for settled outputs without forgetting the broadcast", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const sync = vi.spyOn(w, "sync");
+      const relay = {
+        followBatch: async () => ({
+          state: "settled",
+          transactionHash: hex(7),
+        }),
+      };
+      vi.useFakeTimers();
+      try {
+        const failed = vi.fn();
+        void w.followBatch(id, relay, { signal }).catch(failed);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sync).toHaveBeenCalledTimes(1);
+        stop.abort(new Error("stopped watching"));
+        await vi.advanceTimersByTimeAsync(5);
+        expect(failed).toHaveBeenCalledExactlyOnceWith(signal.reason);
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(w.inFlight()[0]).toMatchObject({
+          state: "broadcast",
+          transactionHash: hex(7),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("frees its notes when the relayer drops the slot", async () => {
     const { w, internals } = wallet();
     const queued = await w.withdraw(
@@ -284,6 +360,110 @@ describe("a withdrawal on the batch route", () => {
     expect(
       reservedByInFlight(internals.state.inFlight as never, 1000n).size,
     ).toBe(0);
+  });
+});
+
+describe("batch withdrawal checks before submission", () => {
+  it.each([
+    ["a direct proof", { method: "transact" }, "direct proof for a batch slot"],
+    ["another root", { root: hex(2) }, "root does not match its logs"],
+    ["another note", { nf: [hex(3), hex(4)] }, "spends another note than planned"],
+  ] as const)("refuses %s without reserving notes", async (_, patch, reason) => {
+    const { w, prove } = wallet();
+    const reply = await prover()("batch", { fee: "5" });
+    Object.assign(reply.result, patch);
+    prove.mockResolvedValueOnce(reply);
+    const relay = relayOf("batch", 5n);
+    await expect(
+      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
+    ).rejects.toThrow(reason);
+    expect(relay.submit).not.toHaveBeenCalled();
+    expect(w.inFlight()).toEqual([]);
+  });
+
+  it("refuses a quote in another position before proving", async () => {
+    const { w, prove } = wallet();
+    const relay = { ...relayOf("batch", 5n), feePosition: hex(2) };
+    await expect(
+      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
+    ).rejects.toThrow("fee is quoted in another position");
+    expect(prove).not.toHaveBeenCalled();
+    expect(relay.submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("following or resending an existing withdrawal", () => {
+  async function queued() {
+    const ctx = wallet();
+    const relay = relayOf("batch", 5n);
+    const out = await ctx.w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay);
+    if (!out.batch) throw new Error("Expected a queued withdrawal");
+    return { ...ctx, relay, id: out.batch.inFlightId, deadline: out.batch.deadline };
+  }
+
+  it("reuses the recorded request at the deadline and records the returned transaction", async () => {
+    const { w, id, deadline, relay, prove } = await queued();
+    w.chainTime = deadline;
+    const submit = vi.fn(async () => ({ transactionHash: hex(5) }));
+    await w.retryInFlight(id, { submit });
+    expect(submit).toHaveBeenCalledExactlyOnceWith(...vi.mocked(relay.submit).mock.calls[0]);
+    expect(prove).toHaveBeenCalledTimes(1);
+    expect(w.inFlight()).toMatchObject([{ id, state: "broadcast", transactionHash: hex(5) }]);
+  });
+
+  it("leaves a failed retry reserved and refuses another attempt after the deadline", async () => {
+    const { w, id, deadline, prove } = await queued();
+    const outage = new Error("relay unavailable");
+    const submit = vi.fn().mockRejectedValue(outage);
+    w.chainTime = deadline - 1n;
+    await expect(w.retryInFlight(id, { submit })).rejects.toBe(outage);
+    expect(reservedByInFlight(w.inFlight(), w.chainTime)).toContain(hex(0xf000 + 61));
+    w.chainTime = deadline + 1n;
+    await expect(w.retryInFlight(id, { submit })).rejects.toThrow("action expired");
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(prove).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["expired", "mined", "replaced"] as const)(
+    "refuses both resend paths after a slot is %s",
+    async (state) => {
+      const { w, id, prove } = await queued();
+      await w.markInFlight(id, state);
+      const direct = relayOf("direct", 9n);
+      await expect(w.retryInFlight(id, direct)).rejects.toThrow("nothing left to send");
+      await expect(w.sendNow(id, direct)).rejects.toThrow("already ended");
+      expect(prove).toHaveBeenCalledTimes(1);
+      expect(direct.submit).not.toHaveBeenCalled();
+      expect(w.inFlight()[0].state).toBe(state);
+    },
+  );
+
+  it("keeps a reservation when the relayer returns a nonfinal state", async () => {
+    const { w, id } = await queued();
+    const followBatch = vi.fn(async () => ({ state: "aggregating" }));
+    await expect(w.followBatch(id, { followBatch })).rejects.toThrow("reports aggregating as final");
+    expect(reservedByInFlight(w.inFlight(), 1000n)).toContain(hex(0xf000 + 61));
+  });
+
+  it("does not prove a direct replacement after the input has been spent", async () => {
+    const { w, internals, id, prove } = await queued();
+    internals.notes = () => [{ ...note(61, 100n), spent: true }];
+    const direct = relayOf("direct", 9n);
+    await expect(w.sendNow(id, direct)).rejects.toThrow("notes are already spent");
+    expect(prove).toHaveBeenCalledTimes(1);
+    expect(direct.submit).not.toHaveBeenCalled();
+  });
+
+  it("never sends, follows or re-proves an unknown request", async () => {
+    const { w, prove } = wallet();
+    const direct = relayOf("direct", 9n);
+    const followBatch = vi.fn();
+    await expect(w.retryInFlight("missing", direct)).rejects.toThrow("nothing left to send");
+    await expect(w.followBatch("missing", { followBatch })).rejects.toThrow("not waiting in a batch");
+    await expect(w.sendNow("missing", direct)).rejects.toThrow("not waiting in a batch");
+    expect(prove).not.toHaveBeenCalled();
+    expect(followBatch).not.toHaveBeenCalled();
+    expect(direct.submit).not.toHaveBeenCalled();
   });
 });
 

@@ -217,3 +217,32 @@ describe("open orders over notes with one commitment", () => {
     expect(new Set(wallet.spendable.map((n) => n.nf)).size).toBe(3);
   });
 });
+
+it("shows a payment discovered by an order refresh on Transfers", async () => {
+  const wallet = account([]);
+  const sdk = wallet.sdk;
+  const first = await sdk.sync();
+  const [payment] = sdk.notes(first);
+  let reads = 0;
+  sdk.sync = async () => {
+    reads++;
+    return first;
+  };
+  sdk.notes = () =>
+    reads > 1 ? [{ ...payment, kind: "claimable", source: "received" }] : [];
+  sdk.spendable = () => [];
+  sdk.intents = async () => {
+    await sdk.sync();
+    return [];
+  };
+  sdk.intentsAt = () => [];
+
+  await wallet.sync();
+  expect(wallet.currentIntents()).toEqual([]);
+  expect(reads).toBe(1);
+  expect(wallet.claimable).toEqual([]);
+
+  expect(await wallet.intents()).toEqual([]);
+  expect(reads).toBe(2);
+  expect(wallet.claimable.map((note) => note.cm)).toEqual([CM]);
+});

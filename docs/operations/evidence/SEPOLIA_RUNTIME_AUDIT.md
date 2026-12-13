@@ -1,19 +1,74 @@
 # Sepolia runtime and deployment audit
 
-All 34 runtime pins matched the active Sepolia deployment at finalized block **12,316,554**, hash `0x1665114a283a4bdeabd099fd660ff134d6e813eb0edf589a76a5a33a67489dec`. We reconstructed 27 deployed contract images from source `c2bc77e96cbc43f1b4a84503aa03b693729173a6` with the recorded constructor immutables. Seven external dependencies matched their configured pins. All 44 getter checks and all 18 creation-bytecode pins matched. The evidence records the compiler settings, addresses and hashes for each comparison. [Machine-readable snapshot](sepolia-runtime-audit.json)
+**The relayer recovered, but the revision check failed.** At 12:17 UTC, both `/relay/health` and `/relay/info` returned HTTP 200 for the configured pool. Health reported `c6644c9`. The [recorded check](sepolia-runtime-audit.json) ran at `8e322366d5af04cdefd795b7a90dd9670a58faad`. The relayer sources, contracts, Sepolia configuration and prover files are identical on these revisions. The installed executable still needs independent verification.
 
-The hosted wallet’s five prover files matched their release SHA-256 digests and byte counts. Both public relayer endpoints answered HTTP 200. The archived health response reported signing enabled on chain 11155111 and pool `0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3`. The info endpoint offered 16-slot batches for transfers and withdrawals. [Prover manifest](../../../releases/prover/seal-wasm/manifest.json)
+Both endpoints had responded at 09:31 UTC with the service reporting `a92e587`. Both returned [HTTP 502 at 10:44 UTC](https://github.com/Polylog-Labs/seal-mono-repo/blob/8e322366d5af04cdefd795b7a90dd9670a58faad/docs/operations/evidence/sepolia-runtime-audit.json). They responded again at 11:49 and 12:17 UTC. The cause of the outage and the funded settlement rehearsal remain open in [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
 
-The funded wallet rehearsal remains open. It requires receipts for the enabled custody routes, a mixed batch with a skipped row and its fee and nullifier outcomes, and a holder-signed withdrawal during relayer downtime. [Sepolia release issue](https://github.com/Polylog-Labs/seal-mono-repo/issues/54)
+The read-only check used Sepolia chain 11155111, finalized block **12,322,192**, hash `0xdfc1514b16aecea1d922b385a41e1ba0b83447a7187d936536b8489c2c738621`, and pool `0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3`.
 
-## Reproduce the runtime comparison
+| Check | Result |
+| --- | --- |
+| [Deployment journal](../../../config/sepolia/deployment-receipts.json) | 37 successful receipts matched the recorded transactions, blocks, gas, sender and creation addresses where applicable |
+| Deployed code | 27 rebuilt runtimes and 7 external code pins matched |
+| Configuration | 44 reads matched, including the verifier getters and registered positions |
+| Creation code | 18 Sepolia creation-bytecode pins matched |
+| Hosted wallet | The configuration and the five [prover files](../../../releases/prover/seal-wasm/manifest.json) matched in size and SHA-256 |
+| Relayer | Both endpoints matched the pool. The reported revision differed from the checkout |
 
-Build the contracts with the repository's pinned Forge and start a loopback Anvil on port 18545 for data-constructor execution. Point `ETHEREUM_SEPOLIA_RPC` at a read-only endpoint with state at the recorded block, then run the following command from the repository root.
+## Direct transfer verifier
+
+The data contract was deployed at block 12,315,525. The next transaction created the verifier and its constraints contract. At the comparison block, `DATA()` and `OOD()` returned the addresses below. Each runtime Keccak-256 matched both the local reconstruction and the journal.
+
+| Contract | Address | Keccak-256 |
+| --- | --- | --- |
+| TransactP100TData | `0xa99e3C98128687fEf85b0Cc4636a8C75B20F770B` | `0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73` |
+| TransactVerifierP100T | `0x390BE24Ca4DC115E805eB6b399a3a73Ec7557041` | `0xb64509374436f2e00afc339775614491a2e7b5b39e8dca815b81407d78a5c5df` |
+| TransactConstraintsP100T | `0xC1439366fDaC3bd062310dC2D189ae5D62EAd9E8` | `0x1179722b8c1ad9e8d2e39c06d62293a91c610ac68aba346c147ba47e36642895` |
+
+## Public settlement receipts
+
+PublicNode and Tenderly agreed on the finalized block hash at 12,323,118 and the
+pool's events from deployment at 12,315,535. Three calls to the configured
+`BatchSettlement` succeeded. Each emitted one `BatchSubmitted` and four `Transact`
+events from the pool. The figures below cover only the final transaction in each
+batch. Authentication and certification cost additional gas.
+
+| Sepolia block | Settled slots | Payouts | Skipped slots | Gas used | Signed gas limit |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12,321,539 | 4 | 0 | 0 | 1,653,741 | 2,102,908 |
+| 12,321,710 | 4 | 0 | 0 | 1,515,113 | 1,926,872 |
+| 12,322,105 | 4 | 0 | 0 | 1,515,125 | 1,926,888 |
+
+To locate these receipts with a read-only Sepolia RPC, run this from the repository root.
 
 ```sh
-python3 scripts/hash-based/audit-sepolia-runtime.py 0xbbef8a
+pool=$(jq -er '.sealPool.pool' config/sepolia/testnet-config.json)
+cast logs --rpc-url "$ETHEREUM_SEPOLIA_RPC" --address "$pool" \
+  --from-block 12315535 --to-block 12323118 'BatchSubmitted(bytes32,uint256,uint256)'
 ```
 
-The audit pins a block number, checks its hash again after all reads, substitutes the recorded immutables in compiler output, and computes the runtime Keccak-256 for comparison. The read-only Sepolia audit and the local constructor calls use separate endpoints.
+The receipts establish that the pool has settled batches. No final call in this
+sample emitted `Payout` or `BatchSlotSkipped`. The sample cannot establish
+withdrawal execution, skipped-slot recovery or the service build that signed it.
 
-The command returns a nonzero exit status for a missing or mismatched candidate runtime, creation pin or configuration read. It still prints the comparisons for diagnosis.
+## Reproduce the comparison
+
+Use a clean checkout with `just install`, the pinned Forge toolchain and a read-only `ETHEREUM_SEPOLIA_RPC`. Start an independent loopback Anvil on port 18545 for data-contract constructors. Write the report outside the checkout.
+
+```sh
+just check-sepolia-release > ../sepolia-check.json
+```
+
+The command builds the SDK and contracts, selects a finalized block and rechecks its number and hash after reading the chain. For each deployment transaction, the RPC must return a receipt and the canonical block at the recorded height. The block hash must match the receipt and journal, and the block must contain the transaction. The audit uses [curl’s retry policy](https://curl.se/docs/manpage.html#--retry) for transient HTTP failures, with up to three retries per batch. If a provider lacks historical receipts or continues to rate-limit reads, repeat the complete check with another provider. The comparison relies on the chosen RPC for canonical history.
+
+The report uses decimal strings for position IDs in `registered(uint256)` calls so the full value survives JSON parsing in JavaScript.
+
+The command also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
+
+To repeat only the chain comparison at the recorded block after building, use an RPC with historical state.
+
+```sh
+python3 scripts/hash-based/audit-sepolia-runtime.py 0xbc0590
+```
+
+Repeat the checks on the frozen candidate and verify continuity through a relayer restart. The [funded wallet rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) still needs receipts from at least five wallets, a mixed batch including a skipped row, and a holder-signed withdrawal during relayer downtime. Record the changes to balances, fees, shares and nullifiers for each enabled route.

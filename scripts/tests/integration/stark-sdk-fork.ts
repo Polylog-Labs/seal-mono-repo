@@ -6,13 +6,14 @@
  * Two accounts of 24 words, Alice and Bob, each with a funded Anvil key, run straight against the
  * pool and its adapters (no relayer):
  * With `--rehearsal RUN`, restore the activated deployment on this suite's own development
- * fork. First check a deposit and self-paid exit for each launch position.
+ * fork. First check a deposit and self-paid exit for each launch position. Compare the proof's
+ * public values with the transaction, pool events and state at the two adjacent blocks.
  *  1. Alice deposits ETH and USDC into their listed positions.
  *  2. Alice pays Bob ETH as a pending payment; Bob's memo scan recovers its opening, he imports the
  *     payment file, claims it and withdraws part of it to a separate recipient.
  *  3. The same with USDC from Alice's Aave position.
- *  4. Bob asks for a direct payment; Alice pays his precommitment with a memo, and Bob finds the
- *     note through the memo store alone.
+ *  4. Bob finds a direct payment through the memo store. A fresh wallet without that store
+ *     recovers the same note from the file Alice exports after a restart.
  *  5. Alice pays Bob ETH from Aave, which Bob never claims: her reclaim is refused before seven
  *     days, then succeeds after time travel.
  *  6. Alice makes four USDC notes and withdraws more than two hold. The wallet consolidates
@@ -21,23 +22,25 @@
  *  8. Recovery: a new wallet of Alice's words with no saved state and a new pool history rebuilds
  *     the same balances.
  *  9. Alice pays a payment link; Bob claims it from its file.
- * 10. Alice proves and places an intent, which IntentAdapter.validate accepts, and its note stays
- *     reserved; the sponsored-deposit digest and a deposit address equal the contracts' own.
+ * 10. Alice places an intent and reserves its note. Bob proves one against a new root committed
+ *     for the note he just claimed. IntentAdapter.validate accepts both. The sponsored-deposit
+ *     digest and a deposit address match the contracts.
  * 11. Relayed, by an in-process relayer that follows the wire contract (#558,
  *     scripts/tests/fixtures/relayer-wire/hash-based): it quotes, opens each sealed frame with its
  *     submission key and sends the actions from its own key. Alice pays Bob through it (fee note),
  *     Bob withdraws through it (public fee) with no signer of his own, and Alice consolidates
  *     through it (the fee transact and the consolidation in one 192 KiB frame).
+ * 12. Alice cancels her intent. Alice and Bob prove an RFQ leg each, restart from their saved
+ *     states and settle the pair. Check both debits, both credits and the spent inputs.
  * It prints each proof's Node proving time.
  *
- * TODO(#544 WP11): the same relayed flows against the relayer service itself (intent-service-rs),
- * once it serves the hash-based routes (`/relay/quote`, `/relay/submit`,
- * `/memos/*`), with the SDK's `relayClient`.
+ * For the Rust service, run the separate relayer-seal-fork.ts suite.
  *
  * Upstream RPC: `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's `publicRpc`.
  */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
+import { checkHolderWithdrawal } from "../support/holder-withdrawal.ts";
 import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -90,6 +93,7 @@ import {
   type PositionWalletState,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
+import { marketSettlement } from "../support/market-settlement.ts";
 import { redactUrl, resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
 import { fundLocalToken } from "../../lib/local-funding.ts";
 import { freePort } from "../../lib/local-postgres.ts";
@@ -113,7 +117,6 @@ const ALICE =
 const BOB =
   "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face";
 const USDC = FORK_ASSETS.find((a) => a.symbol === "USDC")!.address;
-const ERC20 = ["function balanceOf(address) view returns (uint256)"];
 
 type Prover = StarkHelpers & {
   proveTransact(witness: string): unknown;
@@ -225,7 +228,12 @@ try {
   const prove = nodeProve(prover);
   const memos = memoryMemoStore();
   const saved = new Map<string, PositionWalletState>();
-  const wallet = (name: string, words: string, state?: PositionWalletState) =>
+  const wallet = (
+    name: string,
+    words: string,
+    state?: PositionWalletState,
+    store = memos,
+  ) =>
     new PositionWallet({
       chainId: BigInt(FORK_CHAIN_ID),
       pool: contracts.pool,
@@ -242,7 +250,7 @@ try {
       words,
       helpers: prover,
       prove,
-      memos,
+      memos: store,
       state,
       save: async (s) => void saved.set(name, s),
       onProof: (kind, proof) => {
@@ -250,25 +258,49 @@ try {
         console.log(`   ${kind} proof: ${(proof.ms / 1000).toFixed(1)} s`);
       },
     });
+  function resume(name: "alice" | "bob") {
+    const state = saved.get(name);
+    assert.ok(state, `Missing saved state for ${name}`);
+    return wallet(name, name === "alice" ? ALICE : BOB, structuredClone(state));
+  }
   const alice = wallet("alice", ALICE);
   const bob = wallet("bob", BOB);
   const aliceSigner: Signer = await rpc.getSigner(keys[1]);
   const bobSigner: Signer = await rpc.getSigner(keys[2]);
-  const usdc = new Contract(USDC, ERC20, rpc);
   const shares = async (w: PositionWallet, id: string) =>
     (await w.balances()).find((b) => b.position.id === id)?.shares ?? 0n;
 
+  const pool = new Contract(contracts.pool, SEAL_POOL_ABI, rpc);
+  const recipient = keys[0];
+  const bobAddress = await bobSigner.getAddress();
+
+  const scope = prover.scope(BigInt(FORK_CHAIN_ID), contracts.pool);
+  const checkWithdrawal = (
+    hash: string | undefined,
+    sender: string,
+    position: string,
+    burned: bigint,
+  ) => {
+    assert.ok(hash);
+    const asset = config.positions.find((p) => p.id === position);
+    assert.ok(asset);
+    return checkHolderWithdrawal(rpc, hash, {
+      pool: contracts.pool,
+      sender,
+      recipient,
+      position,
+      token: asset.token,
+      burned,
+      scope,
+    });
+  };
+
   async function verifyLaunchExits(manifestSha256: string) {
     say("Check deposits and direct exits for every launch position");
-    const pool = new Contract(contracts.pool, SEAL_POOL_ABI, rpc);
-    const recipient = keys[0];
     for (const { id, token, symbol, mode, decimals } of config.positions) {
       const amount = parseUnits("1", decimals);
       const native = token === ZeroAddress;
       if (!native) await fundLocalToken(rpc, anvil.url, token, keys[2], amount);
-      const asset = new Contract(token, ERC20, rpc);
-      const balance = async (): Promise<bigint> =>
-        native ? rpc.getBalance(recipient) : asset.balanceOf(recipient);
       const atStart: bigint = await pool.totalShares(id);
       assert.equal(await shares(bob, id), 0n);
       const expectedShares: bigint = await pool.previewDeposit(
@@ -281,7 +313,6 @@ try {
       assert.equal(deposit.shares, expectedShares);
       assert.equal(await shares(bob, id), deposit.shares);
       assert.equal(await pool.totalShares(id), atStart + deposit.shares);
-      const before = await balance();
       const preview: bigint = await pool.previewRedeem(id, deposit.shares);
       // Each position starts empty. Aave rounds down by at most one base unit
       // here and can accrue interest while the wallet proves its withdrawal.
@@ -294,49 +325,22 @@ try {
         preview,
       );
       assert.equal(withdrawn.consolidations.length, 0);
-      assert.ok(withdrawn.transactionHash);
-      const tx = await rpc.getTransactionReceipt(withdrawn.transactionHash);
-      assert.ok(tx && tx.status === 1);
-      assert.equal(tx.from, keys[2]);
-      assert.equal(tx.to, contracts.pool);
-      const events = tx.logs
-        .filter((log) => log.address === contracts.pool)
-        .map((log) => pool.interface.parseLog(log));
-      const payouts = events.filter((event) => event?.name === "Payout");
-      const spends = events.filter((event) => event?.name === "Transact");
-      assert.equal(payouts.length, 1);
-      assert.equal(spends.length, 1);
-      const payout = payouts[0]!.args;
-      assert.equal(payout.positionId, BigInt(id));
-      assert.equal(payout.recipient, recipient);
-      const sent = await rpc.getTransaction(tx.hash);
-      assert.ok(sent);
-      const direct = pool.interface.parseTransaction(sent);
-      assert.ok(direct && direct.name === "transact");
-      assert.equal(direct.args.relayer, ZeroAddress);
-      assert.equal(direct.args.fee, 0n);
-      // For a zero relayer in the signed context, Payout records msg.sender.
-      assert.equal(payout.relayer, tx.from);
-      assert.equal(payout.fee, 0n);
-      assert.equal(payout.shares, deposit.shares);
-      const after = await balance();
-      assert.ok(payout.assets >= preview);
-      if (mode === "idle") assert.equal(payout.assets, amount);
-      assert.equal(after - before, payout.assets);
+      const {
+        receipt: tx,
+        assets,
+        evidence,
+        recipientBalance,
+        totalShares,
+      } = await checkWithdrawal(
+        withdrawn.transactionHash,
+        bobAddress,
+        id,
+        deposit.shares,
+      );
+      assert.ok(assets >= preview);
+      if (mode === "idle") assert.equal(assets, amount);
       assert.equal(await shares(bob, id), 0n);
       assert.equal(await pool.totalShares(id), atStart);
-      const nullifiers = [spends[0]!.args.nf0, spends[0]!.args.nf1];
-      assert.notEqual(nullifiers[0], nullifiers[1]);
-      for (const nf of nullifiers) {
-        assert.equal(
-          await pool.nullifierSpent(nf, { blockTag: tx.blockNumber - 1 }),
-          false,
-        );
-        assert.equal(
-          await pool.nullifierSpent(nf, { blockTag: tx.blockNumber }),
-          true,
-        );
-      }
       console.log(
         "POSITION_EXIT " +
           JSON.stringify({
@@ -349,18 +353,15 @@ try {
             from: tx.from,
             to: tx.to,
             status: tx.status,
-            recipient: payout.recipient,
-            relayer: direct.args.relayer,
-            fee: payout.fee.toString(),
             block: tx.blockNumber,
             blockHash: tx.blockHash,
             depositAssets: amount.toString(),
             shares: deposit.shares.toString(),
             preview: preview.toString(),
-            payout: payout.assets.toString(),
-            balances: [before.toString(), after.toString()],
+            totalShares,
+            balances: recipientBalance,
             gasUsed: tx.gasUsed.toString(),
-            nullifiers,
+            ...evidence,
           }),
       );
     }
@@ -405,18 +406,26 @@ try {
       .some((note) => note.cm === sent.commitment && note.kind === "claimable"),
     "Bob can claim the payment recovered from its memo",
   );
-  const imported = await bob.importPayment(sent.file);
+  const sender = resume("alice");
+  const payment = await sender.exportPayment(sent.commitment);
+  assert.deepEqual(payment, sent.file);
+  await assert.rejects(
+    sender.exportDirect(sent.commitment),
+    /Not a direct payment/,
+  );
+  await assert.rejects(
+    sender.importPayment(payment),
+    /addressed to another account/,
+  );
+  const imported = await bob.importPayment(payment);
   assert.equal(imported.onChain, true);
   const claimed = await bob.claim(bobSigner, sent.commitment);
   assert.equal(await shares(bob, ETH), pay);
   assert.ok(claimed.commitment);
-  const directPool = new Contract(contracts.pool, SEAL_POOL_ABI, rpc);
-  const recipient = keys[0];
-  const sender = await bobSigner.getAddress();
   const beforeBlock = await rpc.getBlockNumber();
   const before = { blockTag: beforeBlock };
   const sharesToBurn = pay / 2n;
-  const quotedPayout: bigint = await directPool.previewRedeem(
+  const quotedPayout: bigint = await pool.previewRedeem(
     ETH,
     sharesToBurn,
     before,
@@ -429,53 +438,15 @@ try {
     1n,
   );
   assert.equal(withdrawn.consolidations.length, 0);
-  assert.ok(withdrawn.transactionHash);
-  const receipt = await rpc.getTransactionReceipt(withdrawn.transactionHash);
-  const transaction = await rpc.getTransaction(withdrawn.transactionHash);
-  assert.ok(receipt && transaction);
-  assert.equal(receipt.status, 1);
+  const { receipt, assets, evidence, totalShares, recipientBalance } =
+    await checkWithdrawal(
+      withdrawn.transactionHash,
+      bobAddress,
+      ETH,
+      sharesToBurn,
+    );
   assert.equal(receipt.blockNumber, beforeBlock + 1);
-  assert.equal(receipt.from, sender);
-  assert.equal(receipt.to, contracts.pool);
-  const call = directPool.interface.parseTransaction(transaction);
-  assert.ok(call);
-  assert.equal(call.name, "transact");
-  assert.equal(call.args.recipient, recipient);
-  assert.equal(call.args.relayer, ZeroAddress);
-  assert.equal(call.args.fee, 0n);
-  const pv = call.args.pv as readonly bigint[];
-  const selectedRoot = pvDigest(pv, 0);
-  const nullifiers = [pvDigest(pv, 8), pvDigest(pv, 16)];
-  const after = { blockTag: receipt.blockNumber };
-  const rootBefore: bigint = await directPool.rootTime(selectedRoot, before);
-  const rootAfter: bigint = await directPool.rootTime(selectedRoot, after);
-  const currentRoot: string = await directPool.currentRoot(before);
-  const settledBlock = await rpc.getBlock(receipt.blockNumber);
-  assert.ok(settledBlock);
-  if (rootBefore === 0n) {
-    assert.equal(selectedRoot, currentRoot);
-    assert.equal(rootAfter, BigInt(settledBlock.timestamp));
-  } else {
-    assert.equal(rootAfter, rootBefore);
-  }
-  const spentBefore = await Promise.all(
-    nullifiers.map((nf) => directPool.nullifierSpent(nf, before)),
-  );
-  const spentAfter = await Promise.all(
-    nullifiers.map((nf) => directPool.nullifierSpent(nf, after)),
-  );
-  assert.deepEqual(spentBefore, [false, false]);
-  assert.deepEqual(spentAfter, [true, true]);
-  const sharesBefore: bigint = await directPool.totalShares(ETH, before);
-  const sharesAfter: bigint = await directPool.totalShares(ETH, after);
-  assert.equal(sharesBefore - sharesAfter, sharesToBurn);
-  const recipientBefore = await rpc.getBalance(recipient, beforeBlock);
-  const recipientAfter = await rpc.getBalance(recipient, receipt.blockNumber);
-  const senderBefore = await rpc.getBalance(sender, beforeBlock);
-  const senderAfter = await rpc.getBalance(sender, receipt.blockNumber);
-  assert.notEqual(sender, recipient);
-  assert.equal(recipientAfter - recipientBefore, quotedPayout);
-  assert.equal(senderBefore - senderAfter, receipt.fee);
+  assert.equal(assets, quotedPayout);
   assert.equal(await shares(bob, ETH), pay - sharesToBurn);
   assert.equal(await shares(alice, ETH), ethShares - pay);
 
@@ -484,24 +455,12 @@ try {
       JSON.stringify({
         forkBlock,
         forkHash: forkHeader.hash,
+        manifestSha256: rehearsal?.manifestSha256,
         receipt: receipt.toJSON(),
-        verifier: await directPool.verifier(before),
+        ...evidence,
         position: ETH,
-        selectedRoot,
-        currentRoot,
-        rootTime: [rootBefore.toString(), rootAfter.toString()],
-        nullifiers,
-        spentBefore,
-        spentAfter,
-        shares: [sharesBefore.toString(), sharesAfter.toString()],
-        recipient,
-        recipientBalance: [
-          recipientBefore.toString(),
-          recipientAfter.toString(),
-        ],
-        senderBalance: [senderBefore.toString(), senderAfter.toString()],
-        payout: quotedPayout.toString(),
-        gasCost: receipt.fee.toString(),
+        shares: totalShares,
+        recipientBalance,
       }),
   );
 
@@ -518,9 +477,14 @@ try {
     await bob.importPayment(out.file);
     await bob.claim(bobSigner, out.commitment);
     assert.equal(await shares(bob, USDC_AAVE), usdcPay);
-    const held = await usdc.balanceOf(keys[0]);
-    await bob.withdraw(bobSigner, USDC_AAVE, usdcPay, keys[0], 1n);
-    assert.ok((await usdc.balanceOf(keys[0])) > held, "Bob's USDC arrives");
+    const exit = await bob.withdraw(
+      bobSigner,
+      USDC_AAVE,
+      usdcPay,
+      recipient,
+      1n,
+    );
+    await checkWithdrawal(exit.transactionHash, bobAddress, USDC_AAVE, usdcPay);
     assert.equal(await shares(bob, USDC_AAVE), 0n);
   }
 
@@ -537,6 +501,25 @@ try {
     "Bob found it by its memo",
   );
   assert.equal(await shares(bob, usdcPosition), 12_345n);
+
+  const exported = await resume("alice").exportDirect(direct.commitment);
+  assert.deepEqual(exported, direct.file);
+  const fromFile = wallet("bob-file", BOB, undefined, memoryMemoStore());
+  assert.equal(await shares(fromFile, usdcPosition), 0n);
+  await assert.rejects(alice.importDirect(exported), /to another account/);
+  await assert.rejects(
+    fromFile.importDirect({ ...exported, shares: "12346" }),
+    /commitment does not match/,
+  );
+  assert.equal(await shares(fromFile, usdcPosition), 0n);
+  const restored = await fromFile.importDirect(
+    JSON.parse(JSON.stringify(exported)),
+  );
+  assert.equal(restored.onChain, true);
+  assert.equal(restored.commitment, direct.commitment);
+  assert.equal(await shares(fromFile, usdcPosition), 12_345n);
+  await fromFile.importDirect(exported);
+  assert.equal(await shares(fromFile, usdcPosition), 12_345n);
 
   if (aave) {
     say("5. reclaim after seven days");
@@ -573,7 +556,6 @@ try {
   const notes = alice.spendable(view, usdcPosition);
   assert.ok(notes.length >= 4, "four USDC notes");
   const want = notes[0].shares + notes[1].shares + 1n;
-  const held6 = await usdc.balanceOf(keys[0]);
   const merged = await alice.withdraw(
     aliceSigner,
     usdcPosition,
@@ -582,7 +564,12 @@ try {
     1n,
   );
   assert.equal(merged.consolidations.length, 1, "one consolidation first");
-  assert.ok((await usdc.balanceOf(keys[0])) > held6);
+  await checkWithdrawal(
+    merged.transactionHash,
+    await aliceSigner.getAddress(),
+    usdcPosition,
+    want,
+  );
 
   if (aave) {
     const [from, to] = rehearsal ? [ETH, ETH_AAVE] : [USDC_IDLE, USDC_AAVE];
@@ -617,13 +604,19 @@ try {
   );
 
   say("9. payment link: Bob claims it from its file");
-  const link = await alice.transfer(aliceSigner, ETH, 10_000_000n, "link");
+  const linkShares = 10_000_000n;
+  const link = await alice.transfer(aliceSigner, ETH, linkShares, "link");
   assert.equal(link.file.kind, "link");
   assert.ok(link.file.linkSk);
   const bobEth = await shares(bob, ETH);
-  await bob.importPayment(JSON.parse(JSON.stringify(link.file)));
-  await bob.claim(bobSigner, link.commitment);
-  assert.equal(await shares(bob, ETH), bobEth + 10_000_000n);
+  const linkFile = await resume("alice").exportPayment(link.commitment);
+  assert.deepEqual(linkFile, link.file);
+  const { linkSk, ...incomplete } = linkFile;
+  assert.ok(linkSk);
+  await assert.rejects(bob.importPayment(incomplete), /link's key is missing/);
+  await bob.importPayment(JSON.parse(JSON.stringify(linkFile)));
+  const fromLink = await bob.claim(bobSigner, link.commitment);
+  assert.equal(await shares(bob, ETH), bobEth + linkShares);
 
   say("10. the adapters agree: intent, sponsored deposit, deposit address");
   const now = BigInt((await rpc.getBlock("latest"))!.timestamp);
@@ -662,6 +655,29 @@ try {
     false,
     "the intent's note is reserved",
   );
+
+  // The previous root includes the link, but not Bob's new note from claiming it.
+  const notesFromLink = [fromLink.commitment];
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), true);
+  let commits = 0;
+  const writer = new Contract(contracts.pool, SEAL_POOL_ABI, bobSigner);
+  const deferred = await bob.prepareIntent({
+    ...request,
+    sellShares: linkShares,
+    notes: notesFromLink,
+    rootCommit: {
+      async commit() {
+        commits++;
+        await (await writer.commitRoot()).wait();
+      },
+    },
+  });
+  assert.equal(commits, 1);
+  assert.deepEqual(deferred.notes, notesFromLink);
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), false);
+  const [deferredId] = await intents.validate(intentTuple(deferred.intent));
+  assert.equal(deferredId, deferred.id);
+
   const deposits = new Contract(
     contracts.depositAdapter,
     DEPOSIT_ADAPTER_ABI,
@@ -890,6 +906,17 @@ try {
     ],
   );
   submissionKey.close();
+
+  say("12. cancel the intent and settle two RFQ legs across wallet restarts");
+  await marketSettlement({
+    rpc,
+    signer: aliceSigner,
+    adapter: contracts.rfqAdapter,
+    eth: ETH,
+    usdc: usdcPosition,
+    order: prepared,
+    resume,
+  });
 
   console.log("\nNode proving times (single thread):");
   for (const t of times)

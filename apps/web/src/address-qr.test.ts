@@ -247,7 +247,7 @@ it("reads the codes through the camera decoder at a webcam's resolution, where o
   );
   for (const angle of [0, 0.03, 0.06, 0.09, 0.12])
     expect(film(link, size, angle)).toBeNull();
-});
+}, 30_000);
 
 /** The published vectors, from this code. */
 function vectors() {

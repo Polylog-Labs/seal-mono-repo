@@ -7,8 +7,9 @@ between this model and deployed code, verifier extraction and the cryptographic
 assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
-to print the axiom dependencies of the eleven proofs, the combined exit and claim
-results, four concrete examples and the frontier proofs. The only dependencies reported are Lean's
+to print the axiom dependencies of the eleven proofs, the exit and claim
+results, the pricing and batch payment lemmas, concrete examples and the frontier
+proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -109,8 +110,8 @@ The model assumes the following about the world outside the pool:
     KoalaBear-to-integer lift are not modelled (FV-2, #41).
 * The verifiers are not modelled. A proof-carrying step is allowed for any statement, and the
   witness is a ghost argument.
-* A batch pays each slot's fee separately. The contract sums a run of slots with the same
-  relayer and token into one payment, which has the same total.
+* A batch pays each settled slot's fee separately in the model. The contract groups
+  fees by token and relayer. See [batch payments](#batch-payments) for the comparison.
 * Gas and the root proof of a batch are not modelled.
 
 ### Conditions for a direct exit
@@ -120,16 +121,126 @@ an idle position. A holder needs the note opening and key, the leaf index and en
 tree data to build a path, a distinct fresh dummy nullifier, room for three outputs
 and a nonzero recipient. The call sequence assumes a root the pool can commit and
 use. A real exit also requires an honest prover for the deployed keys, a verifier
-that accepts the resulting proof, a gas-paying account, inclusion before expiry
+that accepts the resulting proof, a gas-paying account, inclusion by the deadline
 and an asset that transfers the exact amount. The note must stay live through
 execution. A recipient that rejects ETH must later be able to call `claim` and
 receive ETH.
 
-The Aave theorem bounds the redemption against the recorded aToken balance.
-Withdrawal still depends on reserve liquidity and availability. In `SealPool.sol`,
+[`directAaveWithdrawal`](SealPool/DirectExit.lean) constructs the same two calls
+for an ordinary Aave note. The position must be enabled and the reserve must
+return the nonzero amount the pool computed before burning the shares. The
+theorem accounts for the exact asset debit, payment or deferred ETH credit,
+share burn and nullifier. In `SealPool.sol`,
 a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
 skips such a row, as it does when the redemption cannot cover its fee. An inexact
 receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
+### What can change after the holder prepares a withdrawal?
+
+[`preparedWithdrawal`](SealPool/PreparedExit.lean) fixes the statement, Merkle
+path, two nullifiers, recipient and inclusive deadline at preparation. The pool
+commits the root at a nonzero timestamp. Any finite sequence of successful
+model calls may then run, including deposits, other spends, repeated commitments
+and batches with skipped slots. [`History.extension`](SealPool/History.lean)
+proves that old leaf and note indices, proof records and nonzero root timestamps
+survive each call. This part needs no extraction or hash assumptions.
+
+At inclusion the note must still be live. The dummy must remain unused and
+distinct from the real nullifier. The tree needs room for three leaves. The
+withdrawal proof uses the same opening, hash and extraction assumptions as
+`directWithdrawal`. The caller may differ from the recipient. For Aave, the
+positive redemption amount comes from the reserve **at inclusion** and the
+withdrawal must succeed. Settlement marks exactly the two nullifiers in the
+statement. A failed ETH push credits the recipient. After the
+deadline, `DirectExit.expired` rules out a successful direct step.
+
+The result applies to one chain history. It gives no guarantee of inclusion,
+resistance to a reorganisation, market liquidity or acceptance of concrete
+proof bytes. The [Foundry comparison](../../seal-pool/packages/contracts/test/seal/SealPoolReal.t.sol)
+uses the real direct verifier, a seeded proof and a mock Aave reserve. It
+submits the original calldata at expiry after another private payment, a new
+root and a reserve price increase. A separate test checks rejection one second
+after expiry and verifies that neither nullifier was marked.
+
+From the repository root, run `just formally-verify`, then
+`just test-contracts --match-contract SealPoolRealTest --match-test test_prepared_exit_`.
+The axiom report above includes the general theorem and the concrete Aave example.
+
+### Aave share pricing
+
+[`AaveRate.lean`](SealPool/AaveRate.lean) compares the rates before and after a
+successful deposit or redemption by cross multiplication. Each rate includes
+one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
+preserve or increase the backing per share. The immediate redemption quote for
+just-minted shares is at most the deposit. The last result assumes no change of
+state between deposit and quote. These calculations use natural numbers.
+The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
+unsigned 256-bit additions, multiplication and division. For any reachable state,
+assuming extraction for accepted proofs, the supply of each position plus the
+virtual shares is below 2^160. This follows from the tree capacity and the range
+of each recorded note. The result leaves room for both price calculations under
+the following sufficient conditions, in the token's smallest units.
+
+* For deposits of at most 2^96, the multiplication fits. The aToken balance plus
+  one must fit in 256 bits. The separate checks on the number of shares minted
+  still apply.
+* For redemptions of fewer than 2^128 shares, an aToken balance below 2^128
+  suffices. This is an assumption on the external balance at the time of pricing.
+
+These bounds do not change what the contract accepts. For a specific quote with
+both adjusted balances positive and in range, `QuoteArithmetic.exact_iff` gives
+the exact input limit. Divide the largest unsigned 256-bit integer by the
+adjusted multiplier, rounding down. The proof covers the expression in the
+source. The actual balance reads, reserve transfers and compiled implementation
+still need independent checks.
+
+### Batch payments
+
+[`BatchPayout.replay_iff`](SealPool/BatchPayout.lean) relates an executable
+replay to both directions of the `settleVerified` transition. For the given
+state, environment and decoded slots, a successful replay gives exactly one
+final state. A failed replay means there is no successful step. A single
+invalid static check rules out the entire batch, even on a skipped row.
+The Aave cap includes skipped rows.
+
+[`BatchStatus.classify`](SealPool/BatchStatus.lean) applies skip reasons in
+pool order. A missing root takes precedence over expiry, followed by spent
+nullifiers, an early refund and finally a failed Aave redemption. The replay
+uses the state left by earlier rows, including the current shares and assets.
+`BatchPayout.settlement` proves that each settled row appends three leaves
+and one accepted proof. If all rows skip, the whole state stays unchanged.
+Only settled rows with public output pay anything. Every fee fits the assets
+redeemed and every positive fee names a nonzero relayer.
+
+The grouped schedule pays the recipient first. It accumulates positive fees
+until the token or relayer changes, then flushes the previous fee. It pays the
+last run at the end. For each token and payee, this schedule owes exactly the
+increase in the model's payment log, including deferred ETH. The proof uses
+natural numbers. It does not establish equivalence of callback behavior, gas,
+integer overflow, availability or compiled code.
+
+Run `just test-batch-payouts` from the repository root after `just install`.
+The [Forge tests](../../seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol)
+verify a 16-slot proof with eight occupied slots. ETH payees reject transfers
+so that every payment produces a deferred credit or a token transfer event.
+The [Lean check](evidence/CheckBatchPayout.lean) reads the public values and
+side data from the fixture and the pre-call root timestamps, spent flags and
+block time from Forge. It compares the skip events in order, the settlement
+counts, the increase in leaf count and each payment in order by token, payee
+and amount.
+
+| Starting state | Settled | Skipped | Leaves added |
+| --- | ---: | ---: | ---: |
+| Both roots known, all inputs available | 8 | 0 | 24 |
+| Only the first root committed | 1 | 7 | 3 |
+| One input spent, exactly at expiry | 7 | 1 | 21 |
+| Replay one second later, all inputs spent and expired | 0 | 8 | 0 |
+
+This fixture uses idle ETH and a mock ERC-20. One row has no public payout.
+The fixture has distinct nullifiers across rows. The check refuses a fixture
+that would require updating another row's pre-call spent flag. It exercises
+the classifier and grouped payment schedule. Witness extraction and a
+comparison of the full state remain separate obligations. The Aave and early refund branches need separate comparisons.
 
 ## Goals (over reachable states)
 
@@ -143,9 +254,14 @@ receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
+| 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
+| 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
+| 5 Aave exit | `directAaveWithdrawal` | **proved** for a positive quote and a successful reserve withdrawal |
+| 5 Withdrawal after other calls | `preparedWithdrawal` | **proved** for a committed root under the inclusion conditions above |
 
 Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
 
@@ -239,6 +355,18 @@ remains unmarked.
 100 ETH units from a sender distinct from the depositor and the recipient. The
 recipient first rejects ETH and then successfully claims the entire credit.
 The example has a valid transaction witness and no remaining premises.
+
+`Example.preparedAaveExit` fixes the withdrawal at a one-leaf root. A second
+deposit doubles the supplied assets from 100 to 200 and interest adds 14.
+The proof for the original 100 million shares still works at the deadline.
+The holder receives ⌊100 × 215 / 201⌋ = 106 units. The reserve retains 108
+units and the other holder's 100 million shares remain outstanding.
+
+`Example.deferredAaveExit` starts with a deposit of 100 ETH units into an empty
+reserve and a credit of 100,000,000 shares. Seven units of yield bring the
+balance to 107. The holder redeems all shares for ⌊100 × 108 / 101⌋ = 106 units,
+leaving one unit in the reserve. The first payment fails and the recipient
+claims all 106 units. Lean checks the entire sequence without extra hypotheses.
 
 ## Circuit integrity and witness hiding
 
@@ -361,12 +489,24 @@ It pins ArkLib and its dependencies in its Lake manifest.
   constructs the dense equations from the pinned round constants and
   circulant column. Its symbolic compiler assigns every equation the same
   expression node as the corresponding equation in each direct AIR and
-  Plonky3's optimized AIR. This link relies on the compiler's normalization
-  of field expressions. Native machine code and generated Solidity still
-  require refinement. `PoseidonRows.output_note_opens` applies this result to
+  Plonky3's optimized AIR. This comparison relies on the compiler's
+  normalization of field expressions.
+  `PoseidonRows.output_note_opens` applies the dense result to
   consecutive CM1 and CM rows. Under the active lane, range and publication
   equations, the public digest opens to a note with the trace asset and the
   integer share amount reconstructed from the eight 16-bit limbs.
+* `SealStark.SparseRounds.Direct.satisfies` proves that the optimized
+  4/20/4 schedule implies the dense equations above. The Lean kernel checks
+  the basis and constant identities for all twenty partial rounds against
+  the exported KoalaBear parameters. The proof works for any row satisfying
+  the sparse equations, including rows produced by other implementations.
+  `Direct.output` gives all sixteen output lanes and `Direct.digest` gives
+  the first eight. A second Rust comparison checks the 148 equations in
+  each direct symbolic AIR independently of the Solidity compiler. The
+  translation from Rust expressions to Lean, native machine code and
+  generated Solidity still require refinement. See
+  [SOUNDNESS §6.2](../../docs/hash-based/SOUNDNESS.md#62-sparse-poseidon1-rounds)
+  for the invariant, regeneration commands and proof dependencies.
 * `PoseidonRows.permute_bijective` checks the inverse of the concrete
   KoalaBear MDS matrix and proves that every round is bijective on the full
   state. `digest_fiber_card` gives exactly `p^8` unrestricted inputs for each
@@ -492,8 +632,14 @@ It pins ArkLib and its dependencies in its Lake manifest.
   a cached quintic for any adaptive client, including raw digest queries
   and shared refills. `SamplerFuel.common_simulator` uses a single
   simulator at all finite retry limits of at least three blocks.
-  The next typed challenge, `zeta`, the deployed verifier loop,
-  extraction and query accounting across rounds remain open.
+  `ZetaHistory.adaptive` treats a separate experiment with two bounded
+  draws, earlier raw queries and a commitment rule that sees the first
+  reply. The comparison charges earlier use of the selected first input
+  separately. `RepeatAlpha.budget` covers a raw lookup at a fresh first
+  input followed by its typed request, private coins and any bounded
+  number of replays at that input. The client then chooses the two
+  roots for the second draw. Calls at other inputs between draws, the
+  deployed verifier loop and extraction remain open.
 * `SealStark.HashRefill.deployed_refills` connects one grinding attempt to all
   query indices on the two direct profiles and the 16-slot root key. It counts the
   verifier's three digest blocks and charges prior cache hits in the classical
@@ -531,6 +677,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `lake env lean ../evidence/RootOpeningAxioms.lean` from `arklib/`.
   The EVM refinement still needs to connect these reads and writes to live
   memory, including preservation of the indices and the origin of the digests.
+* [Compiled FRI indices](evidence/COMPILED_INDEX.md) links the opcodes in
+  both direct verifier runtimes and the 16-slot verifier to the index formulas.
+  `just check-compiled-index` compares the Lean inputs with the local Forge build.
+  `CompiledIndex.direct_yul` and `settlement_yul` cover the straight-line
+  blocks. The calling code and the rest of the runtimes remain separate obligations.
 * `SealStark.RootQueryRows` links the 20 settlement queries to all eight
   physical FRI row addresses. The build reads the arity, height and lower-word
   selectors from the root data contract and checks the generated `revmax`
@@ -617,8 +768,9 @@ It pins ArkLib and its dependencies in its Lake manifest.
   replays challenges and query indices and partitions all four direct
   fixtures. `TraceAlpha.public_view` simulates the trace root and bounded
   first challenge for fresh, distinct leaf keys in a shared random oracle.
-  `TraceAlpha.fresh_stage` delays installing those keys until after the
-  challenge, preserving the continuation and final cache. `DigestRoute.mixed`
+  `TraceZeta.fresh_pair` delays installing those keys until after the
+  second draw for a supplied public commitment rule, preserving the
+  continuation and final cache. `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
   first-digest calls and `Q * max 1 fuel` total digest calls.

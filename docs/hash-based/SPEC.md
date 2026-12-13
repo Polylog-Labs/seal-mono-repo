@@ -1,18 +1,18 @@
 # Specification: the multi-asset transact pool
 
-§5.5 lists estimates of changes that are not made;
-§B.2 and §B.3 are the cost model of the batch path and the design of its 16-slot form.
+This specification defines the proof statements, verifier inputs and pool transitions
+for SealPool. Paths start at the repository root. Run `just` commands from that directory.
 
-This is the one normative document for `seal/` and the contracts it generates or targets
-(`contracts/src`, the hasher and the zero subtrees). Where it and the code disagree, it is
-a bug in one of them.
-
-The 16,777,216 gas cap in this specification bounds the signed gas limit on Osaka.
-Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) it applies to execution gas.
-The signed limit must then also cover state creation (§B.4).
+* **Direct settlement** uses P100T for transact (§2) and consolidation (§6).
+* **Batch settlement** uses the 16-slot P100_BATCH tree (§A), split path verification
+  and the settlement rules in §B.4. A full proof can also be supplied in one call,
+  subject to the transaction gas limit. The pool appends outputs on chain.
+* **Evidence and proposals.** Measurements describe the named fixtures and machines.
+  §5.5 estimates alternative designs. §B.2 models costs. §B.3 explores proving the
+  output appends inside the circuit. The release verifier does not check that proposal.
 
 **Design rules.**
-* No elliptic curves or pairings in the proofs, the pool or the verifiers (`scripts/audit.sh`;
+* No elliptic curves or pairings in the proofs, the pool or the verifiers (`scripts/hash-based/audit.sh`;
   the ECDSA exceptions of §4.8 and §4.12 sit outside them).
 * Pinned dependencies (§0.1).
 * Immutable contracts: no upgrade, no pause. The one privileged role is the pool manager of
@@ -21,7 +21,10 @@ The signed limit must then also cover state creation (§B.4).
 * The design targets 100 bits of soundness (§0.6, §A.7). Both modeled interactive
   trees exceed the target **if** each proof occurrence can be charged its interactive error
   in a joint reduction. End-to-end Fiat–Shamir extraction and implementation refinement remain open.
-* Every transaction must stay below 16,777,216 gas.
+* Budget each transaction separately. Under [EIP-7825](https://eips.ethereum.org/EIPS/eip-7825)
+  on Osaka the signed gas limit may be at most 16,777,216. Where
+  [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) applies, this cap is on execution
+  gas and the signed limit must also cover state creation (§B.4).
 * New features attach as contract adapters bound through `actionHash` in `ctx` (§4), which
   need no circuit or verifier change, or as new constraint modules in `seal-air` (§3), from
   which the verifiers are regenerated.
@@ -30,26 +33,33 @@ The signed limit must then also cover state creation (§B.4).
 
 ### 0.1 Pins and components
 
-Pins: Plonky3 crates `=0.9.0-rc.2` (crates.io); Plonky3-recursion @ `3a69ba6`, vendored with
-the patch in `vendor/PATCHES.md` §4; solc 0.8.36; EVM `cancun`.
+The Rust workspace (`crates/Cargo.toml`) pins the Plonky3 crates to `0.9.0-rc.2`.
+`p3-recursion` uses the patched revision `3a69ba6`. The workspace also overrides
+`p3-fri` and `p3-merkle-tree` with local copies for prover memory use. See
+`vendor/PATCHES.md` §§4–5 for the patches, their scope and reproduction instructions.
+The Solidity build targets `cancun` with solc `0.8.36` under
+`seal-pool/packages/contracts/foundry.toml`. The compiler target and the chain's
+transaction gas rules are separate settings.
 
 | Component | Where |
 |---|---|
-| Hash, tree | `seal/crates/core/src/{hash,tree}.rs` |
-| AIRs and their layout | `seal/crates/air` (§3) |
-| Keys, notes, nullifiers (native) | `seal/crates/core/src/note.rs` |
-| Domain tags and domains, their inventory (§1.1) | `seal/crates/core/src/domains.rs` |
-| Proof configuration, profiles | `seal/crates/core/src/config.rs` |
-| Calldata encoding of a direct proof | `seal/crates/core/src/evm/encode.rs` |
-| Flat reference verifier (mirrors the Solidity verifiers step by step) | `seal/crates/core/src/evm/verify.rs` |
-| Direct verifier generator | `seal/crates/core/src/evm/verifier_sol.rs`, templates in `evm/templates/` (§5.1, §6.9) |
-| Hasher generator | `seal/crates/core/src/evm/poseidon_sol.rs` (§0.5) |
-| Aggregator, root verifier reference and generator | `seal/crates/agg` (§A) |
-| Client layer: note files, JSON witnesses, proving with calldata | `seal/crates/client` (§7) |
-| CLI | `seal/crates/cli` (`seal-stark`) |
-| Browser prover (WASM, worker, TypeScript types) | `seal/crates/wasm` (§7) |
-| Contracts | `contracts/src`; the hasher `Poseidon1KB16` and the zero subtrees `Poseidon1Zeros` (both generated) |
-| Lean protocol model of `SealPool` (state, transitions, the relations of §2.3 and §6.3, premises, goals) | `formal/` (`formal/README.md` maps each section to its definition) |
+| Hash, tree | `crates/seal-core/src/hash.rs`, `crates/seal-core/src/tree.rs` |
+| AIRs and their layout | `crates/seal-air` (§3) |
+| Keys, notes, nullifiers (native) | `crates/seal-core/src/note.rs` |
+| Domain tags and domains, their inventory (§1.1) | `crates/seal-core/src/domains.rs` |
+| Proof configuration, profiles | `crates/seal-core/src/config.rs` |
+| Calldata encoding of a direct proof | `crates/seal-core/src/evm/encode.rs` |
+| Flat reference verifier (mirrors the Solidity verifiers step by step) | `crates/seal-core/src/evm/verify.rs` |
+| Direct verifier generator | `crates/seal-core/src/evm/verifier_sol.rs`, templates in `crates/seal-core/src/evm/templates/` (§5.1, §6.9) |
+| Hasher generator | `crates/seal-core/src/evm/poseidon_sol.rs` (§0.5) |
+| Aggregator, root verifier reference and generator | `crates/seal-agg` (§A) |
+| Client layer: note files, JSON witnesses, proving with calldata | `crates/seal-client` (§7) |
+| CLI | `crates/seal-stark-cli` (`seal-stark`) |
+| Browser prover (WASM, worker, TypeScript types) | `crates/seal-wasm` (§7) |
+| Pool, adapters, settlement and generated verifiers | `seal-pool/packages/contracts/src/contracts/seal` |
+| Batch verifier key for the release build | `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` |
+| Pinned wallet prover files and source hashes | `releases/prover/seal-wasm/manifest.json` |
+| Lean protocol model of `SealPool` (state, transitions, the relations of §2.3 and §6.3, premises, goals) | `formal-verification/hash-based/` (`formal-verification/hash-based/README.md` maps each section to its definition) |
 
 ### 0.2 Field, hash and notation
 
@@ -82,11 +92,11 @@ is collision resistant, about 124 bits).
 * `node = compress(left, right)`.
 * The empty leaf is eight zeros, and `zero(l + 1) = compress(zero(l), zero(l))`. The 33 zero
   subtrees are generated as `Poseidon1Zeros`.
-* Inner nodes have no domain tag. Their inputs are 16 free elements. A leaf is the output of
-  an untagged compression, `cm`'s second block (§1.4), and is found only at depth 32, so no
-  relation reads a node as a leaf or a leaf as a node. Every first-block hash starts with a tag
-  (§0.2); a node input whose first element equals a tag would need a Poseidon1 collision on 8
-  elements, so it is not a concern.
+* Inner nodes and the second block of a note commitment use the same untagged
+  compression. A matching first lane alone says nothing about the other 15
+  elements. The path constraints distinguish leaves from internal nodes by
+  their fixed depth. See §1.1 and `OPEN_QUESTIONS.md` Q9 for the binding
+  assumption and the other uses of this compression.
 
 **On-chain encoding of a digest.** A `bytes32` of eight big-endian 32-bit limbs, limb 0 in
 the top bits. Every limb must be < p, and the hasher reverts otherwise. So each digest has
@@ -121,7 +131,7 @@ marks the empty tree's root known.
 ### 0.5 Hasher (`Poseidon1KB16`)
 
 The hasher is generated straight-line assembly with all constants inline
-(`evm/poseidon_sol.rs`, `make gen`). It is built with the legacy pipeline, because via-IR
+(`crates/seal-core/src/evm/poseidon_sol.rs`, `just generate-verifiers`). It is built with the legacy pipeline, because via-IR
 runs out of stack on it. It has a raw calldata interface:
 
 | Calldata | Result |
@@ -151,7 +161,7 @@ Inputs must be canonical. The pool uses the first for inserts, the second for
 |---|---|
 | `compress` (one call, call overhead included) | 35.4k gas |
 | Per compression inside a 32-level `path` call | 30.2k gas |
-| Runtime size | 16.9 KB |
+| Runtime size | 16,822 bytes |
 
 Rejected designs: 32 separate calls per `path` with constants read from memory (40.6k per
 compression); merging the partial rounds' dot product and update into one pass (32.0k under
@@ -209,7 +219,7 @@ The privacy goal for direct transact, direct consolidation and batch client proo
 simulator for the entire proof given the public statement. Each client uses a randomized
 trace extension, eight quotient chunks with cancelling masks, ten FRI randomizer columns
 and five additional codewords per committed matrix. The trace and quotient mask budgets
-hold for the three profiles (`docs/ZK.md` §6).
+hold for the three profiles (`docs/hash-based/ZK.md` §6).
 
 For a fixed out-of-domain point outside the base field, Lean proves an algebraic simulator
 can match the early openings and full initial FRI polynomial, followed by openings at
@@ -217,11 +227,11 @@ rows selected from that view. The PCS batching challenge may depend on the prece
 openings and must also lie outside the base field. The proof assumes independent uniform
 mask tapes, fixed additional codewords, the honest degree bounds and the AIR quotient
 identity. The masking construction is analyzed against Haböck–Kindi in
-`docs/ZK.md` §1 and §5. Under uniform quintic challenges, the probability that either challenge falls
+`docs/hash-based/ZK.md` §1 and §5. Under uniform quintic challenges, the probability that either challenge falls
 in the base field is at most 2/p⁴. This term only covers those two exceptional events.
 
 Each committed row uses five base-field salt elements. The Merkle analysis in
-`docs/ZK.md` §7 gives separate bounds for the direct shared-oracle experiments.
+`docs/hash-based/ZK.md` §7 gives separate bounds for the direct shared-oracle experiments.
 Production client privacy still requires a joint simulator for the salted commitments,
 transcript challenges and serialized openings, with a reduction from the deployed
 mask and salt generators to the ideal tapes. The batch client uses a Poseidon1
@@ -230,7 +240,7 @@ transcript. The public aggregation layers receive client proofs and public slot 
 The live proof configurations seed their mask and salt generators from system entropy,
 including `crypto.getRandomValues` for the browser prover (§7.4). The project
 records the upstream hiding mode as unaudited.
-`seal_core::tests_zk` and `seal-agg/tests/zk.rs` check the proof shapes and salt widths.
+`seal_core::tests_zk` and `crates/seal-agg/tests/zk.rs` check the proof shapes and salt widths.
 
 ### 0.8 Calldata of a direct proof
 
@@ -259,9 +269,11 @@ verifier converts with `RINV`.
 arities 8, 8, 8 (§5.1); ConsolidateAir⟨8, 1⟩ has log n = 9, log LDE = 20 and arities 8, 8, 8, 2
 (§6.9). Both have 8 quotient chunks.
 
-**Size.** Transact 79.3–79.5 KB, consolidation 83.7–86.4 KB (the committed fixtures; §5.3,
-§6.8). The size varies a little with query collisions in the pruned paths. The verifier requires the sibling stream
-to be consumed exactly.
+**Size.** The proof bytes alone in the two transact fixtures are 79,264
+and 79,456. The consolidation fixtures use 86,428 and 83,740 bytes. Calling
+`verify` adds ABI encoding and public values (§5.3, §6.9). The sizes vary
+with query collisions in the pruned paths. The verifier requires exact
+consumption of the sibling stream.
 
 ### 0.9 Direct verifier design
 
@@ -325,8 +337,9 @@ design. Each returns true, or reverts with `VerifyFailed(code)`:
 **Data contract.** Runtime code `0x00 ‖ blob`, immutable; both the verifier and the
 constraint stage check its code hash (failure 11). Layout and sizes: §5.1, §6.9.
 
-**Equality chain.** Plonky3's verifier = the Rust mirror = the Solidity verifier, checked on
-transcripts, intermediate values and mutations (§5.2, §6.9).
+**Verifier comparisons.** The tests in §5.2 and §6.9 compare Plonky3,
+the Rust mirror and Solidity on fixtures, intermediate values and mutations.
+Agreement for all inputs remains a proof obligation.
 
 ## 1. Keys, notes and nullifiers
 
@@ -335,7 +348,7 @@ transcripts, intermediate values and mutations (§5.2, §6.9).
 Every first-block hash of the protocol is told apart from the others by a constant in a fixed
 place: a Poseidon1 tag in lane 0 of its first permutation, or word 0 of a keccak256 preimage.
 The untagged hashes, listed after the tables, are told apart by where they sit. The tables
-are generated from `seal_core::domains` by `seal-stark gen-domains` (part of `make gen`), and the tests
+are generated from `seal_core::domains` by `seal-stark gen-domains` (part of `just generate-verifiers`), and the tests
 below fail if the code defines a tag or domain they lack, or if they are stale.
 
 <!-- domains: generated by `seal-stark gen-domains` from seal_core::domains; do not edit -->
@@ -413,14 +426,15 @@ decided); each is told apart by where it sits or by its length.
 * keccak256, on chain:
   * `memoHash = keccak256(memo)`: 1,502 bytes, not a whole number of words;
   * the EIP-712 digest `keccak256(0x1901 ‖ domainSeparator ‖ structHash)`: 66 bytes;
-  * the batch statement (§A.5): 608 values of 4 bytes, 76 words, a length no domain above has.
+  * the release batch statement (§A.5) has 1,216 values of four bytes each,
+    or 152 words of 32 bytes. The eight-slot example has 608 values, or 76 words.
 * keccak256, client side (§4.13): the envelope's `scope = keccak256(chainId ‖ pool)` (2 words)
   and the hint's `keccak256(cmOut words)` (3 words, used only inside an HKDF info string).
 * The STARK transcripts start from seeds that are part of each verifier key, pinned in the
   generated verifiers (§5, §A.9).
 
 **Checks.**
-* `seal_core::domains` (`cargo test -p seal-core domains`):
+* `seal_core::domains` (`cargo test --locked --manifest-path crates/Cargo.toml -p seal-core domains`):
   * the Poseidon1 tags are pairwise distinct, below p and ASCII, and every native input puts its
     tag in lane 0;
   * the keccak domains are pairwise distinct in word 0. Two preimages of one length therefore
@@ -433,11 +447,11 @@ decided); each is told apart by where it sits or by its length.
     `bytes32 constant … = "…"`, `utf8ToBytes("…")`, and literals starting `pq3.`, `pq3/`,
     `seal.` or `seal/`;
   * the Rust constants (`CTX_TAG`, `SCOPE_TAG`, `INTENT_DOMAIN`, `RFQ_DOMAIN`) are the listed
-    ones, and this block and `contracts/testdata/domains.json` are the rendered ones.
+    ones, and this block and `seal-pool/packages/contracts/test/fixtures/seal/domains.json` are the rendered ones.
 * `seal_air::constraints::note::each_row_accepts_exactly_its_tag_in_lane_0`: each tagged AIR row
   (`PK`, `PRE` with its kind bit, `CM1`, `NK` with its dummy bit, `NKP`) accepts exactly its
   own tag of the seven, and fails with lane 0 empty and the tag in lane 1.
-* `contracts/test/Domains.t.sol` checks the contracts against `domains.json`: every listed
+* `seal-pool/packages/contracts/test/seal/Domains.t.sol` checks the contracts against `domains.json`: every listed
   Solidity constant, the two EIP-712 domain separators, and the parameters both sides share
   (p, the digest, asset, share and ctx limb counts and widths, `TAG_NOTE`, the depth, the modes,
   `REFUND_DELAY`).
@@ -559,7 +573,7 @@ nullifier `nf0`:
 * So do a dummy input's `rho` (§1.5; a dummy makes no note), the order of a consolidation's
   slots, and the 128-bit deposit and request nonces.
 
-**Vectors.** `seal/crates/core/testdata/keys.json`, reproduced by `seal_core::keys::tests::vectors`:
+**Vectors.** `crates/seal-core/testdata/keys.json`, reproduced by `seal_core::keys::tests::vectors`:
 * for seal-pool-mono's two vector phrases: the seed, `K("seal.root|spend", 64)`, `sk`, `pk`,
   `R`, the viewing secret, `Lk` and `D`;
 * the secrets of every kind, with the `pre` or `pendPre` they make;
@@ -663,8 +677,9 @@ scope = [(h >> 30·i) mod 2^30 for i in 0..5]                 5 field elements, 
 * **Size.** 150 bits keep two scopes apart against 2^75 work, which only domain separation
   needs: a scope collision would link one wallet's notes across two pools, and could never
   spend anything (nullifier sets are per pool).
-* **One tree per pool.** A batch tree (issue #1) would take a disjoint leaf-index range
-  (indices ≥ 2^31), not its own scope, so `(cm, index)` stays unique per pool.
+* **One tree per pool.** Direct and batched transactions append to the same
+  pool tree. The index in the nullifier is the note's leaf index in that tree,
+  independent of the slot number in a batch.
 * **Vectors.** `seal_core::note::tests::scope_vectors`: the scopes of chain ids 1 and 8453 for
   one pool address, and the nullifiers of one note at one index in both.
 
@@ -856,7 +871,7 @@ with `publicOut = 0`, or publicly with `publicOut = fee`; a self-submitted one h
 
 | Columns | Name | Contents |
 |---|---|---|
-| 0..164 | Poseidon1 | one permutation per row (`trace/poseidon.rs`) |
+| 0..164 | Poseidon1 | one permutation per row (`crates/seal-air/src/trace/poseidon.rs`) |
 | 164 | `bit` | path direction |
 | 165, 166 | `alo`, `ahi` | index accumulators |
 | 167 | `d` | dummy bit of the current input |
@@ -958,7 +973,7 @@ the number of shares.
 ### 2.7 Constraints
 
 486 constraints, maximum degree 3, so 8 quotient chunks with ZK. They come from the modules
-of `seal/crates/air/src/constraints` (`poseidon`, `merkle`, `note`, `value`, `register`,
+of `crates/seal-air/src/constraints` (`poseidon`, `merkle`, `note`, `value`, `register`,
 `public`); the permutation is 148 of them, on every row. Each `enforce_*` function states its
 count and degree, and a unit test checks both. The emission order is listed in
 `seal_air::transact`, and `transact_constraint_dag_is_pinned` pins it (§3).
@@ -973,7 +988,7 @@ Profile P100T (§0.6): ZK uni-STARK (`HidingFriPcs`, salted MMCS, OS randomness)
 | Trace | 256 × 207 (138 rows used) |
 | Constraints (max degree) | 486 (3) |
 | Public values | 76 |
-| Interactive round estimate (Plonky3, `Profile::security_of`) | **105 bits** (`p100t_security_of_transact_air`); 105.67 recomputed term by term, 103.22 with BCHKS25's count (`docs/SOUNDNESS.md`) |
+| Interactive round estimate (Plonky3, `Profile::security_of`) | **105 bits** (`p100t_security_of_transact_air`); 105.67 recomputed term by term, 103.22 with BCHKS25's count (`docs/hash-based/SOUNDNESS.md`) |
 | Prove (native, multi-threaded, M4 Pro) | about 0.1–0.5 s; 0.31–0.67 s per proof in `seal-stark demo-transact` on a shared machine |
 | Peak RSS of `seal-stark demo-transact` (two proofs) | 875–884 MB |
 | Proof calldata (flat EVM encoding, §0.8) | 79,264–79,456 bytes (committed fixtures) |
@@ -983,7 +998,7 @@ The proof size varies with query collisions in the pruned Merkle paths.
 
 ### 2.9 Tests
 
-`seal/crates/core/src/tests_transact.rs`, `pending.rs`, `note.rs`, plus each module's unit
+`crates/seal-core/src/tests_transact.rs`, `pending.rs`, `note.rs`, plus each module's unit
 tests:
 * Honest **proofs** verify (OS randomness): transfer (two inputs, payment + change),
   withdraw with input 1 disabled (a 1-input proof), relayed transfer (`publicOut = fee`),
@@ -1024,23 +1039,23 @@ layout and constraints apart from trace generation (the "processor") and from th
 
 | Path | Role |
 |---|---|
-| `seal/crates/air/src/params.rs` | Statement parameters: digest size, tree depth, domain tags |
-| `seal/crates/air/src/trace/poseidon.rs` | The Poseidon1-16 column block (164 columns) and its named offsets |
-| `seal/crates/air/src/constraints/poseidon.rs` | The permutation sub-AIR, on every row |
-| `seal/crates/air/src/constraints/merkle.rs` | Path bits, path chaining, index accumulators |
-| `seal/crates/air/src/constraints/note.rs` | Note and nullifier input shapes and row links |
-| `seal/crates/air/src/constraints/public.rs` | Binding of trace cells to public values |
-| `seal/crates/air/src/constraints/value.rs` | Range rows, running balance, conservation with carries |
-| `seal/crates/air/src/constraints/register.rs` | Registers kept along rows |
-| `seal/crates/air/src/trace/transact.rs` | TransactAir columns, schedule, public values, selectors |
-| `seal/crates/air/src/transact.rs` | `TransactAir<N_IN, N_OUT>` |
-| `seal/crates/core/src/trace/transact.rs` | Transact witness → trace and public values |
-| `seal/crates/core/src/note.rs` | Keys, positions, notes and nullifiers, natively |
-| `seal/crates/core/src/statement.rs` | The transact context and the pool's scope (§1.6, §2.2) |
-| `seal/crates/core/src/pending.rs` | Pending notes natively, and the reference model of claims and refunds (§1.7) |
-| `seal/crates/air/src/trace/consolidate.rs` | ConsolidateAir columns, 64-row blocks, public values, selectors |
-| `seal/crates/air/src/consolidate.rs` | `ConsolidateAir<N_IN, N_OUT>` |
-| `seal/crates/core/src/trace/consolidate.rs` | Consolidation witness → trace and public values |
+| `crates/seal-air/src/params.rs` | Statement parameters: digest size, tree depth, domain tags |
+| `crates/seal-air/src/trace/poseidon.rs` | The Poseidon1-16 column block (164 columns) and its named offsets |
+| `crates/seal-air/src/constraints/poseidon.rs` | The permutation sub-AIR, on every row |
+| `crates/seal-air/src/constraints/merkle.rs` | Path bits, path chaining, index accumulators |
+| `crates/seal-air/src/constraints/note.rs` | Note and nullifier input shapes and row links |
+| `crates/seal-air/src/constraints/public.rs` | Binding of trace cells to public values |
+| `crates/seal-air/src/constraints/value.rs` | Range rows, running balance, conservation with carries |
+| `crates/seal-air/src/constraints/register.rs` | Registers kept along rows |
+| `crates/seal-air/src/trace/transact.rs` | TransactAir columns, schedule, public values, selectors |
+| `crates/seal-air/src/transact.rs` | `TransactAir<N_IN, N_OUT>` |
+| `crates/seal-core/src/trace/transact.rs` | Transact witness → trace and public values |
+| `crates/seal-core/src/note.rs` | Keys, positions, notes and nullifiers, natively |
+| `crates/seal-core/src/statement.rs` | The transact context and the pool's scope (§1.6, §2.2) |
+| `crates/seal-core/src/pending.rs` | Pending notes natively, and the reference model of claims and refunds (§1.7) |
+| `crates/seal-air/src/trace/consolidate.rs` | ConsolidateAir columns, 64-row blocks, public values, selectors |
+| `crates/seal-air/src/consolidate.rs` | `ConsolidateAir<N_IN, N_OUT>` |
+| `crates/seal-core/src/trace/consolidate.rs` | Consolidation witness → trace and public values |
 
 Rules:
 * Each `enforce_*` function documents its constraint count and degree (the symbolic degree
@@ -1049,9 +1064,9 @@ Rules:
 * `seal-air` is `no_std` (with `alloc`).
 
 **Acceptance: byte-identical behaviour.** The Solidity verifiers and the Rust EVM mirror
-(`evm/structured.rs`) depend on the order and the exact expressions of the symbolic
+(`crates/seal-core/src/evm/structured.rs`) depend on the order and the exact expressions of the symbolic
 constraints, not only on the relation. A refactor must keep them:
-* `make check-gen` shows no diff in the generated contracts or the test vectors, and the
+* `just check-generated` shows no diff in the generated contracts or the test vectors, and the
   committed fixtures still verify under the flat verifier and on chain. A regenerated
   fixture equals the committed one in every transcript value up to the proof-of-work
   witness, and with it the query indices: the grinding search is parallel and returns any
@@ -1065,8 +1080,8 @@ constraints, not only on the relation. A refactor must keep them:
 
 zkSwaps (intents), private RFQ and idle ↔ Aave conversion are contracts on top of SealPool.
 They need no circuit or verifier change: an adapter's proof is an ordinary transact proof (§2)
-whose `ctx` binds the adapter and a nonzero `actionHash`. Code: `contracts/src`
-(`IntentAdapter`, `RfqAdapter`, `ConvertAdapter` §4.11), tests `contracts/test`. These
+whose `ctx` binds the adapter and a nonzero `actionHash`. Code: `seal-pool/packages/contracts/src/contracts/seal`
+(`IntentAdapter`, `RfqAdapter`, `ConvertAdapter` §4.11), tests `seal-pool/packages/contracts/test/seal`. These
 adapters are immutable and use no signatures. The RFQ and conversion adapters have no owner and
 no fee; the intent adapter has one narrow power, the pool manager's fill fee (§4.9). The
 reference solver `SealRouteSolver` (§4.10) and the deposit addresses (§4.12) build on the intent
@@ -1177,32 +1192,26 @@ Any failure reverts the whole fill. Opposite intents in one fill cross: each sid
 tokens pay the other side's buy, so the solver needs only the spread; each side's fee comes
 out of what the solver supplies for that side.
 
-**Finality and cancellation** are post-quantum and need no signature:
-* A filled intent's nullifiers are spent, so a second fill fails in the pool (`AlreadySpent`).
-* To cancel, the owner spends any input note of the intent's proof elsewhere, for example
-  in a transfer to themselves. Either nullifier being spent kills the proof.
-* The adapter keeps no status map.
+**Order fills and cancellation.** A fill spends the order's input nullifiers.
+The owner can cancel an unfilled order by spending one of its input notes elsewhere,
+for example in a self-transfer. The pool rejects any later spend of the same nullifier
+(`AlreadySpent`). The adapter keeps no order status map. Removing a listing alone
+cannot invalidate a proof.
 
-**Several open orders** (issue #15). An owner may keep any number of intents open at once.
-Nothing in the adapter or the pool needs to support this: each intent's proof spends its own
-input notes, and their nullifiers stop two orders from selling the same value.
-* **Wallet flow.**
-  1. Split funds into order-sized notes first: a self-transfer pays one output to the owner's
-     own fresh `pre` and the change to another, so one proof makes two order-sized notes
-     (repeat, or use the batch path, for more).
-  2. Place one intent per note. An intent sells its whole note (`sellShares` = the note's
-     shares), so its proof has no change output worth spending, and orders never share a note.
-  3. Fills are whole, as in seal-pool-mono: a large order is split into several intents.
-* **Independence.** Each order is filled, cancelled (by spending its note elsewhere) or
-  expires on its own. The public values of two orders share no nullifier, output, `ctx` or
-  `receivePrecommitment`, so nothing public links them beyond the sold position, which every
-  intent reveals.
-* **Overcommitting is impossible.** Two intents over the same note: the first fill spends its
-  nullifier, so the second fails in the pool (`AlreadySpent`); in one `fill` call the whole
-  call reverts.
+**Several open orders.** The wallet can reserve one or two input notes per order.
+It sets `publicOut` to `sellShares` and can return change. If the order pays for
+a root commitment, the inputs must also cover the private fee note. The wallet
+may split funds by self-transfer before placing an order. Each fill executes the
+entire order, so separate fills require separate orders.
+
+Orders using disjoint notes can fill, expire or be cancelled independently.
+Two orders spending the same input cannot both settle. Attempting both in one
+`fill` reverts that call. Distinct inputs do not imply unlinkability. Public
+terms, amounts, submission timing and preceding splits can correlate orders.
+
 * Tests: `IntentAdapterOrders.t.sol` (three orders filled, cancelled and expired independently;
   two orders filled in one call; two orders over one note, separately and in one call), and
-  `scripts/e2e.sh` (a split by self-transfer, then two real-proof orders filled in one `fill`).
+  `scripts/hash-based/e2e.sh` (a split by self-transfer, then two real-proof orders filled in one `fill`).
 
 ### 4.4 RFQ (`RfqAdapter`)
 
@@ -1261,7 +1270,7 @@ The fill fee reveals nothing new: the fill's buy token and amount are already pu
 
 ### 4.6 Gas (mock verifier)
 
-Measured by `test/AdapterGas.t.sol`: adapter and pool logic only, so it **excludes** each
+Measured by `seal-pool/packages/contracts/test/seal/AdapterGas.t.sol`: adapter and pool logic only, so it **excludes** each
 proof's verification (one per intent, two per RFQ trade) and calldata. Each figure is the mean
 of 8 warm runs, because a leaf insert costs one Poseidon compression per subtree it completes.
 The mock Aave pool stands in for the real one.
@@ -1301,7 +1310,7 @@ with Forge 1.5.1.
 
 SealPool over TransactVerifierP100T and ConsolidateVerifierP100T (§5, §6.9) with real ZK
 proofs at P100T: total transaction gas (intrinsic, calldata and execution, verification
-included), the receipt's `gasUsed` in `make e2e` on Anvil (fresh keys and proofs each run, so
+included), the receipt's `gasUsed` in `just test-pool-e2e` on Anvil (fresh keys and proofs each run, so
 about ±1%). The runs commit the root in a separate transaction first (`commitRoot`, about
 1.0M); a proof against the uncommitted current root pays it inside `transact`.
 
@@ -1309,7 +1318,7 @@ about ±1%). The runs commit the root in a separate transaction first (`commitRo
 |---|---|
 | Deposit, warm: ETH idle / ERC-20 idle / ERC-20 Aave | 120,846 / 134,479 / 202,702 |
 | Sponsored deposit, ERC-20 idle with permit, relayed (§4.8) | 407,390 |
-| Transfer, self-submitted (nothing public) | 4,364,204 |
+| Transfer, self-submitted (no public payout) | 4,364,204 |
 | Transfer, relayed, with a private fee note to the relayer (§2.1) | 4,557,171 |
 | Pending note: claim / refund after 7 days (§1.7) | 4,460,049 / 4,471,726 |
 | Withdraw, relayed: ERC-20 idle / ETH idle | 4,523,654 / 4,495,924 |
@@ -1319,7 +1328,7 @@ about ±1%). The runs commit the root in a separate transaction first (`commitRo
 | RFQ settle (two proofs) | 8,898,396 |
 | Consolidation, 3 notes + 5 dummies, relayed (§6.10) | 4,559,951 |
 
-Forge (`test/SealPoolReal.t.sol` on `seal-stark fixture-pool`: execution with the touched accounts
+Forge (`seal-pool/packages/contracts/test/seal/SealPoolReal.t.sol` on `seal-stark fixture-pool`: execution with the touched accounts
 cooled, plus `max(21000 + 4·tokens + exec, 21000 + 10·tokens)`): transfer 4,505,701, relayed
 withdraw 4,449,593, Aave withdraw 4,514,177, intent fill 4,720,780, RFQ settle 8,925,869. Anvil
 and forge differ by tree position (a leaf insert costs one compression per subtree it
@@ -1335,13 +1344,13 @@ deposit of a position reads the aToken the listing cached (§4.9). `registerPosi
 
 The owner of public tokens signs a deposit; a relayer submits it, pays the gas and is paid in
 the deposited token. Ported from seal-pool-mono's `SealDepositAdapter` (provenance:
-`contracts/src/README.md`). No proof is involved: the adapter calls the pool's ordinary
+`seal-pool/packages/contracts/src/contracts/seal/README.md`). No proof is involved: the adapter calls the pool's ordinary
 `deposit(token, net, pre, mode, hint)` for the owner's precommitment, so the note is exactly
 `noteCommitment(position, shares, pre)` (§1.4).
 
 **ECDSA exception.** The owner's authorisation is an ECDSA signature checked with `ecrecover`. It authorises a public wallet, which is already an ECDSA account; it never
 touches the proof system, the notes or their privacy, and a quantum forger of it could at most
-spend that public wallet's tokens, which it could anyway. `scripts/audit.sh` allows `ecrecover`
+spend that public wallet's tokens, which it could anyway. `scripts/hash-based/audit.sh` allows `ecrecover`
 only in the files of its `ECDSA_ALLOWED` list (this adapter and the deposit-address rescue,
 §4.12); every other curve or pairing name
 still fails there, and the precompile-call check still covers every file. The pool, the verifiers
@@ -1379,27 +1388,26 @@ nonce, so an unexecuted signed request can be revoked before its deadline.
 commitment, as for a direct deposit (plus who paid the gas). The note's owner stays hidden
 behind its precommitment.
 
-**Gas.** Execution (adapter and pool, `test/DepositAdapter.t.sol`, warm, mean of 8, idle
+**Gas.** Execution (adapter and pool, `seal-pool/packages/contracts/test/seal/DepositAdapter.t.sol`, warm, mean of 8, idle
 position): **218,307** with a permit, **185,040** with an existing approval, against **122,463**
-for a plain `SealPool.deposit`. On Anvil (`make e2e`, receipt `gasUsed`, permit path, first
+for a plain `SealPool.deposit`. On Anvil (`just test-pool-e2e`, receipt `gasUsed`, permit path, first
 deposit of the position): **sponsored deposit (relayed) 407,416** (transaction total; the first deposit of a new token, so the token, pool, relayer and nonce slots are all cold).
 
-**Tests** (`test/DepositAdapter.t.sol`): permit and approval paths (the note equals
+**Tests** (`seal-pool/packages/contracts/test/seal/DepositAdapter.t.sol`): permit and approval paths (the note equals
 `pool.noteCommitment`, the relayer receives the fee, the owner is debited `amount`, no residual
 balance or allowance), zero fee, an Aave position with `minShares`, a front-run permit, cancel;
 rejections: wrong signer, tampered field, replayed nonce, another chain, another adapter,
 expired, wrong executor, fee above the cap, cap not below the amount, `minShares`, the high-s
 twin, a bad `v`, a short signature, a zero signer, a bad permit length, no allowance, ETH, a bad
-position, a fee-on-transfer token, a zero precommitment. `make e2e` signs with an Anvil key as
+position, a fee-on-transfer token, a zero precommitment. `just test-pool-e2e` signs with an Anvil key as
 EIP-712 typed data (`cast wallet sign --data`), checks it equals the signature over the
 adapter's `depositDigest`, submits through the relayer and checks the note, balances and a
 replay.
 
 ### 4.9 Pool manager: position listing and the fill fee
 
-seal-pool-mono's narrow, immutable `POOL_MANAGER` (`docs/protocol/CONTRACTS.md`,
-`docs/protocol/ZK_INTENTS.md` §Fees, `SealFeeCaps`) (issue #17). It is
-the only privileged role in the contracts.
+`POOL_MANAGER` is the privileged role for position registration and the
+intent fill fee. Its address is fixed at deployment.
 
 * **The address.** `SealPool`'s seventh constructor argument, immutable and nonzero
   (`ZeroManager`). `IntentAdapter` reads it from the pool at deployment (`POOL_MANAGER`).
@@ -1436,12 +1444,12 @@ the only privileged role in the contracts.
 * **What it cannot do.** Pause, upgrade, move or recover funds, unlist a position, or charge
   on deposits, withdrawals, transfers, conversions, consolidation, batches or RFQ (none of
   them has a fee parameter). It cannot stop fills.
-* **Deployments.** `scripts/e2e.sh` deploys with Anvil account 5 as manager, lists the
+* **Deployments.** `scripts/hash-based/e2e.sh` deploys with Anvil account 5 as manager, lists the
   positions it uses (the sponsored-deposit token of §4.8 included), and runs its intent fill with a 10 bps fee (scheduled, 14 days passed
   with `evm_increaseTime`, activated by another account), claims it and lowers the fee back to
-  0. `scripts/e2e-batch.sh` and the forge fixtures make the deployer the manager and list the
+  0. `scripts/hash-based/e2e-batch.sh` and the forge fixtures make the deployer the manager and list the
   positions they use.
-* **Tests.** `contracts/test/PoolManager.t.sol`: listing, the listing checks, deposit and
+* **Tests.** `seal-pool/packages/contracts/test/seal/PoolManager.t.sol`: listing, the listing checks, deposit and
   intent buy into an unlisted position rejected, no removal path, the cap, the increase delay
   (before and at maturity), a decrease at once, an open intent filled after an increase and
   after a decrease, fee accounting in ERC-20, ETH and crossing fills and with a callback
@@ -1486,9 +1494,9 @@ ETH: sold ETH arrives natively (`receive`); a route wraps it with a `value` step
 (`WETH.deposit`), and unwraps bought WETH with `WETH.withdraw` before the callback pays the
 adapter.
 
-Gas (`test/SealRouteSolver.t.sol`, mock verifier and the fixed-rate `MockSwapRouter`, mean of 8):
+Gas (`seal-pool/packages/contracts/test/seal/SealRouteSolver.t.sol`, mock verifier and the fixed-rate `MockSwapRouter`, mean of 8):
 one intent with one swap **539,252**; two crossing intents with one net swap **972,242**
-(compare §4.6 for the adapter alone). Mainnet fork (`test/AdaptersFork.t.sol`,
+(compare §4.6 for the adapter alone). Mainnet fork (`seal-pool/packages/contracts/test/seal/AdaptersFork.t.sol`,
 real Uniswap V3 SwapRouter02, cold accounts): one USDC → WETH intent **630k**.
 
 ### 4.11 Private idle ↔ Aave conversion (`ConvertAdapter`)
@@ -1520,7 +1528,7 @@ The proof binds the target position and precommitment, so neither can be changed
 anyone else fails `ContextMismatch`. What the chain sees: `from`, `publicOut`, `toPosition`, the
 amount, and the new note's commitment and shares; the owner appears only as a precommitment.
 
-Gas (`test/ConvertAdapter.t.sol`, mock verifier and mock Aave, mean of 8, verification excluded):
+Gas (`seal-pool/packages/contracts/test/seal/ConvertAdapter.t.sol`, mock verifier and mock Aave, mean of 8, verification excluded):
 
 | Conversion | Gas |
 |---|---|
@@ -1568,14 +1576,14 @@ or the token itself, and the bound balance may not fall. So a correct deposit ha
 the pool, whoever holds any key. Signatures: 65 bytes `r ‖ s ‖ v`, low `s`, `v ∈ {27, 28}`.
 
 **ECDSA exception** (the second, after §4.8). The rescue's `ecrecover` is allowed only in
-`contracts/src/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/audit.sh`, which
+`seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/hash-based/audit.sh`, which
 still rejects every other curve or pairing name there; the precompile-call check covers every
 file).
 It authorizes only moving tokens the address's position does not take; it never touches proofs,
 notes, nullifiers or the pool, and a quantum attacker who forges it can redirect only mistaken
 transfers.
 
-Gas (`test/SealDepositAddress.t.sol`, mock Aave, warm pool and factory, each address new, mean
+Gas (`seal-pool/packages/contracts/test/seal/SealDepositAddress.t.sol`, mock Aave, warm pool and factory, each address new, mean
 of 8):
 
 | Flow | Gas |
@@ -1612,6 +1620,10 @@ hash. They do not validate the encryption or guarantee recipient anonymity.
 * A receiver takes the `memoHash` of each `Transact` / `Consolidate` event, fetches the memo by
   that hash, checks `keccak256(memo) = memoHash`, and opens the envelope with its viewing key.
   A memo that does not hash to the bound value is ignored.
+* A mined transaction can precede publication. An unavailable envelope gives
+  the recipient no evidence about who was paid. Recovery depends on retaining
+  an opening or obtaining it later (§4.14).
+
 The **envelope** has the following fields:
 
 | Bytes | Field |
@@ -1797,7 +1809,7 @@ CREATE2 ERC-20 sweep used 277,880 gas. From the mnemonic and pool receipts, the
 wallet rebuilt the spent direct deposit, the unspent sponsored and swept notes,
 transfer and intent change, the consolidated note and the bought shares.
 
-**Vectors.** `make test-memo` runs `clients/memo` (Node 22, `@noble/post-quantum` 0.7.1,
+**Vectors.** `just test-memo` runs `clients/memo` (Node 22, `@noble/post-quantum` 0.7.1,
 `@noble/hashes` and `@noble/ciphers` 2.4.0, pinned in `package-lock.json`) against
 `clients/memo/vectors/xwing-vectors.json`, a subset of seal-pool-mono@f5e718a
 `docs/public/spec/seal-xwing-vectors.json`. It checks:
@@ -1808,7 +1820,7 @@ transfer and intent change, the consolidated note and the bought shares.
 * a whole memo for this pool. The receiver opens the envelope, the words open the hint, and
   another nullifier, output set, chain or key does not.
 
-The test also checks that `MEMO_BYTES` equals seal-client's (`seal/crates/client/src/memo.rs`).
+The test also checks that `MEMO_BYTES` equals seal-client's (`crates/seal-client/src/memo.rs`).
 The client code is not a dependency of the contracts or of the seal crates.
 
 `SealPoolGasTest.test_gas_profile` measures the external call with a mock verifier,
@@ -1829,7 +1841,7 @@ the deployed root key are the same across the two context encodings.
   `--memo-hash HEX` binds a hash computed elsewhere. Pass `--hint HEX` to bind an externally prepared hint. The calldata carries the hash and the hint.
 * The JSON witness (§7.2) takes `memo` (hex) or `memoHash`, not both; the result returns
   `memoHash` and, when given, the memo.
-* `make e2e-browser` proves every browser proof with a fresh memo and checks `memoHash`, the
+* `just hb-test-prover-browser` proves every browser proof with a fresh memo and checks `memoHash`, the
   memo beside the proof, and that the calldata holds no memo bytes.
 
 `seal-stark note --words FILE --chain-id N --pool A --credit-for NOTE --leaves FILE`
@@ -1838,10 +1850,11 @@ derives the receiver precommitment for a swap from its first input's nullifier
 
 ### 4.14 Recovery from the words
 
-The worst case is the 24 words, an RPC and the deployment (chain id, pool address, deployment
-block). Nothing about the account is sent anywhere. Ported from seal-pool-mono (`KEYS.md` §5),
-without its checkpoint walk: every action opens on its own. Code: `seal_core::recover`, a pure
-function of the account's keys and the decoded logs.
+With the 24 recovery words and a complete history for a deployment (chain ID,
+pool address and deployment block), `seal_core::recover` reconstructs the
+account's own outputs from the decoded logs and public hints. A recipient also
+needs the incoming note's opening. The encrypted memo, a payment file or a saved
+account record can provide it. See the [account format and restore procedure](../protocol/ACCOUNT_STATE.md).
 
 1. **Keys.** `sk`, `pk`, `R` and `Lk` from the words (§1.2).
 2. **Logs.** Download every pool log from the deployment block by address only, with no per-user
@@ -1868,24 +1881,29 @@ function of the account's keys and the decoded logs.
    * **RFQ** (op 0x09): another `Transact` of the same transaction whose output 0 equals
      `commitment(pre, position, b)`, with `pre` from `credit.rho` as above, for a candidate
      position. Its index is that event's `firstIndex`.
-6. **Spent.** A rebuilt note is spendable while its nullifier (§1.5; §1.7 for a pending note) is
-   in no `Transact` or `Consolidate` event. A pending payment whose nullifier is spent was
-   claimed or refunded.
-7. **Refunds.** A rebuilt pending payment is refunded with a root that contains it and was
-   committed at least 7 days earlier (§1.7).
+6. **Spent status.** Check for the note's nullifier (§1.5 and §1.7) in
+   `Transact` and `Consolidate` events. Its absence means the note is unspent.
+   The owner must also satisfy the spending relation. The wallet separately
+   reserves inputs for outstanding orders and actions in flight.
+7. **Refunds.** A refund needs the opening, the refund key and a committed root
+   containing the note that is at least seven days old (§1.7).
 
 * **Cost.** One HKDF per action and per deposit, then a few Poseidon1 hashes per candidate
   position for the hints that open. Measured: `seal-stark recover` over 100,000 other accounts'
   `Transact` events (a 56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4
   Pro, most of it parsing the JSON.
-* **Not rebuilt from the chain** (as in seal-pool-mono, `KEYS.md` §5):
-  * payments others sent to the account (their envelopes deliver them, §4.13);
-  * pending payments to another account's key (Q11);
-  * actions that never settled, whose notes stay where they were.
-* **What observers learn.** Nothing about the account. Each hint is 31 bytes under a keystream
-  used for one statement, or a random nonce and a tag. Every value derives from the 256-bit
-  root through HKDF-SHA256 and Poseidon1, so guessing it costs about 2^256 classically and 2^128
-  with Grover's algorithm, and no public-key assumption is involved.
+* **Additional records.** Payments from other accounts require the openings
+  described above. Refunding a payment to another account's key requires the
+  recipient public key (§4.13). The chain does not record unsubmitted actions.
+* **Privacy scope.** Key derivation and hint checks run locally. The RPC sees
+  which pool and block ranges the client requests. A memo store can observe
+  requested hashes and request timing. Reading all logs and memos avoids
+  filtering those requests by recipient. This does not hide network metadata
+  or the public fields of a transaction. The entropy of the recovery words
+  alone gives no security bound for the complete protocol. See
+  [RFC 5869 §4](https://www.rfc-editor.org/rfc/rfc5869#section-4) on the entropy
+  assumptions for HKDF and [ZK §10](ZK.md#10-what-the-public-values-reveal) on
+  the information in public values.
 * **Tests.** `seal_core::recover::tests` models the logs of two accounts. One account makes:
   * deposits;
   * a payment-link payment with change and a relayer fee note, and its refund;
@@ -1917,7 +1935,7 @@ The executor snapshots the input and output balances before withdrawal, grants t
 
 ### 4.16 Account statements
 
-An account statement (`docs/guides/STATEMENTS.md`, `sdk/src/stark/statement.ts`) is a voluntary
+An account statement (`docs/guides/STATEMENTS.md`, `seal-pool/packages/sdk/src/stark/statement.ts`) is a voluntary
 disclosure of one account's notes that anyone can check against the chain. It adds no circuit, no
 helper and no on-chain state: it reuses `TransactAir`, the prover's helpers and the pool's hasher.
 
@@ -1940,12 +1958,21 @@ values used).
   `scope` the pool's, `refund = 0`, `publicOut = 0`, and `root` equal to the root of the tree that
   holds only those notes, computed with the pool's `hasher` (`path` calls, §0.5; the zero ladder by
   `compress`);
-* by §2.3 the AIR's inputs are then those commitments at those leaves, so `nf[i]` is each note's
-  nullifier (§1.5), and only a holder of the `sk` behind `pk` can make the proof. Every proof
-  binds `digest`, so the proofs authenticate the whole file;
-* never settleable: `expiry = 0` reverts `Expired` (direct and batch), and the root is not a pool
-  root (`UnknownRoot`). Every ordinary note is in exactly one proof.
-A pending note's nullifier is `pendingNullifier(pendPre, cm, leaf, scope)` and needs no proof.
+* the builder checks that the returned nullifiers correspond to its ordinary
+  notes in order. The verifier assigns the public nullifiers in that order.
+  It requires at least one key proof, one position per proof and exactly one
+  proof covering each ordinary note. The intended interpretation as evidence of
+  key possession depends on soundness (§0.6) and the link from the transact
+  relation to the claimed notes (§2.3).
+* a direct transaction with `expiry = 0` reverts with `Expired` at any positive
+  block timestamp. The key proof uses the direct verifier and a zero action
+  hash. Batch clients bind the batch tag and use a different proof format
+  (§A.1, §B.4). These distinctions hold even if a sparse statement tree
+  happens to equal a registered root.
+
+A pending note's nullifier is `pendingNullifier(pendPre, cm, leaf, scope)`.
+It needs no key proof of its own. A statement containing only pending notes
+therefore cannot meet the verifier's minimum of one key proof.
 
 **Activity.** Derived from the notes and the logs alone, the same way by builder and verifier
 (`statementActivity`): a `Deposit` of a listed leaf (source: `SponsoredDeposit.owner`, the
@@ -1959,7 +1986,7 @@ an owned note created by another's action is received. Balances are the owned no
 **Screening.** `screening {source: "eth-labels", revision, checkedAt, addresses[{address,
 listed}]}` covers every funding address; the verifier rereads the list and shows both answers.
 
-**Tests.** `sdk/src/stark/statement.test.ts` (format, the key proof's nullifier equals
+**Tests.** `seal-pool/packages/sdk/src/stark/statement.test.ts` (format, the key proof's nullifier equals
 `nullifier(sk, cm, leaf, scope)`, activity, PDF), `scripts/tests/integration/statement-fork.ts`
 (`just test-statement-fork`: build, PDF, verify and five tamperings on a fork), and
 `apps/web/e2e-integration/hash-based-aml.spec.ts` (the app, end to end).
@@ -1969,25 +1996,32 @@ listed}]}` covers every funding address; the verifier rereads the list and shows
 ### 5.1 Contracts
 
 All four are generated by `seal-stark gen-sol-transact` (`seal_core::evm::verifier_sol` with
-`Target::Transact`, templates in `seal/crates/core/src/evm/templates/`). `make gen` regenerates
-them and `make check-gen` diffs them.
+`Target::Transact`, templates in `crates/seal-core/src/evm/templates/`). `just generate-verifiers` regenerates
+them and `just check-generated` diffs them.
 
 | Contract | Runtime bytes | Role |
 |---|---|---|
-| `TransactVerifierP100T` | 17,936 | `verify(bytes, uint256[76])`: Fiat-Shamir transcript, DEEP, FRI, Merkle. The direct verifier of §0.9 for this shape (8 quotient chunks, FRI arities 8/8/8) |
-| `TransactConstraintsP100T` | 22,230 | The constraint check at ζ, a fixed function `opened ‖ α ‖ ζ ‖ pv → (folded, 1/Z_H(ζ), quotient(ζ))`. The verifier's constructor deploys it (`new`), so its code is fixed; called by STATICCALL right after α_pcs |
+| `TransactVerifierP100T` | 18,115 | `verify(bytes, uint256[76])`: Fiat-Shamir transcript, DEEP, FRI, Merkle. The direct verifier of §0.9 for this shape (8 quotient chunks, FRI arities 8/8/8) |
+| `TransactConstraintsP100T` | 22,364 | The constraint check at ζ, a fixed function `opened ‖ α ‖ ζ ‖ pv → (folded, 1/Z_H(ζ), quotient(ζ))`. The verifier's constructor deploys it (`new`), so its code is fixed; called by STATICCALL right after α_pcs |
 | `TransactP100TData` | 22,257 (blob) | `0x00 ‖ main section` (seeds, 2^19 root-of-unity tables) `‖ constraint section` (Poseidon round constants and affine maps, periodic coefficients and sparse-row tables, quotient constants). Both contracts check its codehash |
 | `TransactP100TConstants` | — | Abstract contract of constants, inherited by both, so the names never clash with other generated file-level constants |
 
-Initcode of the verifier (it embeds the stage): 40,580 bytes (limit 49,152). The stage only fits
-EIP-170 at 500 optimizer runs. Both contracts are one compilation unit, so both use 500 runs
-(`foundry.toml`).
+The verifier's initcode includes its embedded constraint stage and one
+address argument. It occupies 40,925 bytes. The data contract uses 26,635
+bytes of initcode. The verifier and stage compile together at 500 optimizer
+runs (`seal-pool/packages/contracts/foundry.toml`).
+
+The sizes here and in §6.9 and §A.9 refer to the release artifacts selected by
+`scripts/lib/seal-artifacts.ts`. Initcode counts constructor arguments. The
+[Sepolia deployment record](../../config/sepolia/deployment-receipts.json)
+lists the corresponding sizes. Remeasure after changing the compiler,
+generator or verifier key.
 
 The 486 constraints at ζ are evaluated as follows:
 * **The 164 Poseidon columns (148 constraints):** the structured fold. Full rounds use the V_j
   weights; the 20 partial rounds use offline affine maps (§0.9).
 * **The other 338 constraints:** straight-line Yul from a compiled constraint program
-  (`evm/program.rs`):
+  (`crates/seal-core/src/evm/program.rs`):
   * a hash-consed DAG;
   * linear nodes evaluated lane-parallel with one reduction;
   * selector factors peeled into gates, with consecutive constraints under one gate folded
@@ -2002,52 +2036,59 @@ The 486 constraints at ζ are evaluated as follows:
     which keeps the stage under EIP-170;
   * dense columns are evaluated from their coefficients, baby-step giant-step (32 baby steps).
 
-### 5.2 Equality chain
+### 5.2 Verifier comparisons
 
-* **Rust mirror = Plonky3.** `evm::verify::Verifier::transact` is the flat Rust mirror.
-  `evm/tests_transact.rs` checks it against Plonky3 on seeded transfer and withdraw proofs:
+* **Rust mirror and Plonky3.** `evm::verify::Verifier::transact` is the flat Rust mirror.
+  `crates/seal-core/src/evm/tests_transact.rs` checks it against Plonky3 on seeded transfer and withdraw proofs:
   * the transcripts are identical;
   * both reject every changed public value, calldata mutations, and swapped statements;
   * the compiled program's fold equals the symbolic fold.
-* **Solidity = mirror.** `seal-stark fixture-transact` (seeded) writes
-  `contracts/testdata/transact-{transfer,withdraw}-p100t.json` with the mirror's
-  intermediate values. `test/TransactVerifierP100T.t.sol` checks the following:
+* **Solidity and the mirror.** `seal-stark fixture-transact` (seeded) writes
+  `seal-pool/packages/contracts/test/fixtures/seal/transact-transfer-p100t.json` and
+  `seal-pool/packages/contracts/test/fixtures/seal/transact-withdraw-p100t.json` with the mirror's
+  intermediate values. `seal-pool/packages/contracts/test/seal/TransactVerifierP100T.t.sol` checks the following:
   * the transcript challenges (α, ζ, α_pcs, β_0);
   * the folded constraints and the quotient at ζ;
   * acceptance of both fixtures;
   * rejection of: each of the 76 public values changed, swapped statements, `pv ≥ p`, a
     fuzzed byte change anywhere in the proof (256 runs), length changes, non-canonical opened
     values, a wrong data contract, and a bad stage input.
-* **Fresh proofs.** `make demo-transact` (`scripts/demo-transact.sh`):
+* **Fresh proofs.** `just demo-transact` (`scripts/hash-based/demo-transact.sh`):
   * proves a transfer and a relayed withdraw with OS randomness;
   * checks them with Plonky3 and the mirror;
   * verifies the fresh withdraw in the EVM.
 
-### 5.3 Gas (P100T, `forge test -vv`)
+### 5.3 Gas (P100T)
 
-| | Transfer fixture | Withdraw fixture |
-|---|---|---|
-| Execution, `verify` call | 2,904,101 | 2,903,187 |
-| ABI calldata | 78,596 bytes, 2,592 zero | 78,660 bytes, 2,573 zero |
-| Standard: 21,000 + 4·tokens + execution | 4,151,533 | 4,151,871 |
-| EIP-7623 floor: 21,000 + 10·tokens | 3,087,080 | 3,090,210 |
+These measurements and the consolidation figures in §6.9 use the fixtures
+and contracts at [5c880e4](https://github.com/Polylog-Labs/seal-mono-repo/commit/5c880e467713221eb34f828277e382d5a4101ab4).
+Run `just test-contracts -vv --match-test 'test_verify_|test_profile_stages'`
+with Foundry 1.5.1 to see the call measurements. The Forge meter includes
+the cost of calling the verifier from the test. The receipt row instead uses
+a signed transaction directly to `verify`, with no pool or adapter. Anvil
+1.5.1 and Geth 1.17.11 agreed under Osaka rules.
 
-An Osaka Anvil verify-only transaction used 4,146,444 for the transfer and 4,146,782 for
-the withdrawal. The Forge call meter includes call overhead. Before packed multiplication,
-adding the 17th query (§5.6) and fifth salt element (§0.7) cost about 60k of execution
-and 2.5–3.1 KB of calldata per proof relative to the earlier 16-query, four-salt profile.
+| Measurement | Transfer fixture | Withdrawal fixture |
+|---|---:|---:|
+| Forge execution, including call overhead | 2,954,698 | 2,956,340 |
+| ABI calldata, bytes | 81,764 | 81,956 |
+| Zero bytes | 2,580 | 2,549 |
+| 21,000 + 4·tokens + Forge execution | 4,252,962 | 4,258,048 |
+| EIP-7623 floor, 21,000 + 10·tokens | 3,214,160 | 3,222,770 |
+| Signed transaction gas used | 4,247,872 | 4,252,958 |
 
-Stages, cumulative (`TransactVerifierP100TProfile`, transfer fixture):
+A zero byte contributes one token and any other byte contributes four.
+Proof size varies with the FRI queries. See §4.7 for full pool operations.
+
+Cumulative gas in `TransactVerifierP100TProfile.test_profile_stages` for the
+transfer fixture follows. The separate calls in this test share warm accounts.
 
 | Stage | Gas |
-|---|---|
-| Transcript | 114k |
-| Constraint stage | 1,329k |
-| DEEP setup (opened sums, weights) | 1,746k |
-| 17 queries: DEEP, FRI folds, Merkle | 2,894k |
-
-The constraint stage costs about 1.21M, of which about 12k is the looped sparse-row tables
-(§5.1).
+|---|---:|
+| Transcript | 116,500 |
+| Constraint stage | 1,340,541 |
+| DEEP setup (opened sums, weights) | 1,769,653 |
+| 17 queries, including DEEP, FRI folds and Merkle checks | 2,945,056 |
 
 ### 5.4 Optimisations applied
 
@@ -2094,7 +2135,7 @@ so it needs a new root key and aggregation (§A.3). The options:
     to `CM1`.
   * The key rows would write the key into the next row's `R`; `KEEP_R` would hold it through
     `CM`; on the `CM → NF` transition the `NF` lanes 8..16 would take `R`.
-  * The new constraints would be new functions in `constraints/*`, since the existing ones
+  * The new constraints would be new functions in `crates/seal-air/src/constraints/`, since the existing ones
     are shared with ConsolidateAir.
 * **`asset[6]` stays.** It must be constant across all `CM1` rows and `CONS`. No register or
   lane is free on the path and range rows between them, and packing it into `S` would break
@@ -2114,7 +2155,7 @@ list-decoding regimes) on the AIR with ZK and 8 quotient chunks.
 * **The FRI query term binds.** Each query buys about log_blowup / 2 bits, and the query PoW
   adds its bits one for one: ⌈q·log_blowup/2 + pow⌉ − 1. P100: 20·4.5 + 16 − 1 = 105. At P100T
   the query term is 17·5 + 22 − 1 = 106, and the estimator's batching term binds at **105**.
-* **The term-by-term bound** (`docs/SOUNDNESS.md`) has the query term and the batching term
+* **The term-by-term bound** (`docs/hash-based/SOUNDNESS.md`) has the query term and the batching term
   (DKT26 Theorem 5.12) within 0.2 bits of each other at the best agreement parameter: 105.67
   bits for TransactAir⟨2, 3⟩ at P100T. With BCHKS25's count it is 103.22.
 * **Settings that leave the round estimate unchanged.** arity 8 or 16, a final polynomial of 1, 4 or 8
@@ -2136,8 +2177,9 @@ proofs.
 * **Not measured on TransactAir⟨2, 3⟩:** 17 queries with 24-bit PoW at blowup 2^9, and 15
   queries with 26-bit PoW at 2^10 (a 1–3 s PoW tail).
 
-**Batch client proofs** use P100 inside `P100_BATCH` (§A.1, §A.3). The client profile is part
-of the root key; P100T as the batch inner layer is not measured.
+**Batch client proofs** use `P100_BATCH.inner`, the 22-query variant of
+P100 (§A.1, §A.3). The client profile is part of the root key. The measurements
+use P100T only for direct proofs.
 
 ### 5.7 Native verification (relayer)
 
@@ -2145,8 +2187,10 @@ A relayer checks a direct proof before it pays for the transaction. `seal_core::
 `verifier`) runs the flat verifier of §5.2 at P100T on what `SealPool` receives:
 
 * `verify_transact(proof, pv)` and `verify_consolidate(proof, pv)`. The arguments are the proof
-  bytes (§0.8) and the 76 or 93 public values as `u32` (§2.2, §6.2). Each returns `Ok(())`
-  exactly when `TransactVerifierP100T` / `ConsolidateVerifierP100T` accepts.
+  bytes (§0.8) and the 76 or 93 public values as `u32` (§2.2, §6.2). The native verifier
+  must return `Ok(())` exactly when the corresponding on-chain verifier
+  accepts. The comparisons in §5.2 and §6.9 exercise this requirement.
+  Proving equivalence for every input remains an open obligation.
 * A public value ≥ p is `VerifyError::PublicValues`, as `VerifyFailed(3)` on chain.
 * `public_values(words)` reads the ABI `uint256[]` words (big-endian, 32 bytes each).
 * The pool's own checks are not part of it: a committed root, unspent nullifiers, the ctx
@@ -2157,7 +2201,7 @@ A relayer checks a direct proof before it pays for the transaction. `seal_core::
 only the flat verifier, its shape and the AIRs' symbolic constraints. It links none of the
 prover's crates: no `seal-client`, `seal-agg` or Plonky3-recursion, no wasm-bindgen, no rayon,
 no KDF crates (`sha2`, `hkdf`, `pbkdf2`, `unicode-normalization`) and no `postcard`.
-`scripts/audit.sh` checks the dependency tree.
+`scripts/hash-based/audit.sh` checks the dependency tree.
 
 **Hashes.** Feature `hash` (alone or beside `verifier`) adds Poseidon1 and the note functions,
 with no prover crate either: `seal_core::hash` (`word_digest`, `digest_word`),
@@ -2170,7 +2214,7 @@ Batch root proofs are verified by
 it anyway.
 
 **Time.** One thread, release build, the committed forge fixtures
-(`seal/crates/core/tests/verify.rs`, `--nocapture`), Apple M2 Pro shared with other builds:
+(`crates/seal-core/tests/verify.rs`, `--nocapture`), Apple M2 Pro shared with other builds:
 
 | Proof | Bytes | Verify |
 |---|---|---|
@@ -2191,9 +2235,9 @@ nullifiers, dummy inputs and depth-32 tree are used unchanged, so a note is spen
 both, and the merged note is an ordinary note that TransactAir spends
 (`shares_one_pool_with_transact`).
 
-Code: `seal/crates/air/src/{consolidate.rs, trace/consolidate.rs}`,
-`seal/crates/core/src/trace/consolidate.rs`, `prove::{prove,verify}_consolidate`, tests
-`seal/crates/core/src/tests_consolidate.rs`. The AIR is const-generic: `N_IN ∈ {2, 4, 8}`,
+Code: `crates/seal-air/src/consolidate.rs` and `crates/seal-air/src/trace/consolidate.rs`,
+`crates/seal-core/src/trace/consolidate.rs`, `prove::{prove,verify}_consolidate`, tests
+`crates/seal-core/src/tests_consolidate.rs`. The AIR is const-generic: `N_IN ∈ {2, 4, 8}`,
 `1 ≤ N_OUT ≤ N_IN`, `N_IN + N_OUT ≤ 9` (`Layout::new` asserts it). Only ⟨8, 1⟩ is meant for
 deployment; ⟨2, 1⟩ and ⟨4, 2⟩ are exercised by trace tests.
 
@@ -2393,8 +2437,8 @@ query PoW, keccak trees and transcript.
 
 ### 6.9 ConsolidateVerifierP100T
 
-`seal-stark gen-sol-consolidate` (`evm/verifier_sol.rs` with `Target::Consolidate`, the templates
-shared with the transact verifier; `make gen`, `make check-gen`) writes the verifier from the
+`seal-stark gen-sol-consolidate` (`crates/seal-core/src/evm/verifier_sol.rs` with `Target::Consolidate`, the templates
+shared with the transact verifier; `just generate-verifiers`, `just check-generated`) writes the verifier from the
 flat mirror's shape: `Shape::consolidate(&P100T)`: log n = 9, log LDE = 20, FRI log arities 3,
 3, 3, 1; 93 public values; 8 quotient chunks. The flat mirror (`Verifier::consolidate`) is the
 transact mirror's code (§5.2), with the periodic columns repeated to 512 rows (same polynomial; the
@@ -2413,24 +2457,24 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
     inversion are unrolled; above, they run as loops over tables of (column, row, `v·g^r`)
     terms in the data contract, which keeps the constraint contract under EIP-170 (here: 10
     columns, 42 rows, 74 terms; transact loops too, §5.1).
-* **Shared gas work:** the constraint program (`evm/program.rs`) folded in runs of at most 16
+* **Shared gas work:** the constraint program (`crates/seal-core/src/evm/program.rs`) folded in runs of at most 16
   constraints per gate, the unrolled `V_j` dot products (`vdot`), the unrolled wide forms of
   `e·X^i` (`field.yul`) and the Poseidon structured fold.
 
 | Contract | Runtime bytes | Initcode bytes |
 |---|---|---|
-| `ConsolidateVerifierP100T` (embeds the stage) | 18,248 | 39,741 |
-| `ConsolidateConstraintsP100T` (500 optimizer runs) | 21,079 | 21,205 |
+| `ConsolidateVerifierP100T` (embeds the stage) | 18,427 | 40,238 |
+| `ConsolidateConstraintsP100T` (500 optimizer runs) | 21,365 | deployed by the verifier |
 | `ConsolidateP100TData` | 20,653 (blob) | 24,543 |
 
-**Equality chain:**
-* **Rust mirror = Plonky3** (`evm/tests_consolidate.rs`, seeded 8 → 1 and 3 + 5 dummies →
+**Verifier comparisons.**
+* **Rust mirror and Plonky3** (`crates/seal-core/src/evm/tests_consolidate.rs`, seeded 8 → 1 and 3 + 5 dummies →
   1 proofs):
   * identical transcripts;
   * both reject every changed public value, calldata mutations and swapped statements;
   * the split periodic evaluation equals the full-length one;
   * the compiled fold equals the symbolic fold.
-* **Solidity = mirror** (`seal-stark fixture-consolidate`, `test/ConsolidateVerifierP100T.t.sol`):
+* **Solidity and the mirror** (`seal-stark fixture-consolidate`, `seal-pool/packages/contracts/test/seal/ConsolidateVerifierP100T.t.sol`):
   * the transcript challenges (α, ζ, α_pcs, β_0..β_3) and the folded constraints and quotient
     at ζ equal the mirror's;
   * both fixtures verify;
@@ -2438,16 +2482,21 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
     byte change (256 runs), tampering at fixed positions, length changes, a non-canonical
     opened value, a wrong data contract, and a bad stage input.
 
-**Gas** (`forge test -vv`, P100T):
+**Gas.** The measurements use P100T and the procedure in §5.3.
 
-| | 8 → 1 | 3 + 5 dummies → 1 |
-|---|---|---|
-| Execution, `verify` call | 2,937,975 | 2,946,399 |
-| ABI calldata of `verify` | 87,044 bytes | 88,164 bytes |
-| Standard: 21,000 + 4·tokens + execution | 4,315,307 | 4,341,603 |
+| Measurement | 8 → 1 | 3 + 5 dummies → 1 |
+|---|---:|---:|
+| Forge execution, including call overhead | 2,943,866 | 2,926,194 |
+| ABI calldata, bytes | 89,476 | 86,788 |
+| Zero bytes | 3,043 | 3,050 |
+| 21,000 + 4·tokens + Forge execution | 4,359,966 | 4,299,202 |
+| EIP-7623 floor, 21,000 + 10·tokens | 3,508,750 | 3,401,020 |
+| Signed transaction gas used | 4,354,850 | 4,294,086 |
 
-Stages, cumulative (`ConsolidateVerifierP100TProfile`): transcript 120k, constraint stage
-1,256k, DEEP setup 1,674k, 17 queries (DEEP, four FRI folds, Merkle) 2,928k.
+In `ConsolidateVerifierP100TProfile.test_profile_stages` the eight-input
+fixture used 122,113 gas through the transcript, 1,238,162 through the
+constraint stage, 1,667,773 through DEEP setup and 2,934,261 through the 17
+queries and four FRI folds.
 
 ### 6.10 SealPool.consolidate
 
@@ -2478,13 +2527,13 @@ returns the ctx limbs.
   deposits, a relayed consolidation of three of them (3 + 5 dummies → 600 tokens), then a
   withdraw of the merged note with transact. It also checks third-party submission, a replay, a
   changed `cmOut`, and a proof against the uncommitted root.
-* `make e2e` (Anvil, OS randomness): `seal-stark consolidate` merges three fresh deposits of one
+* `just test-pool-e2e` (Anvil, OS randomness): `seal-stark consolidate` merges three fresh deposits of one
   key. It submits from a third party, checks replay rejection, then withdraws the merged
   note.
 
 **Gas** (measured, P100T):
 
-| | Forge (`SealPoolConsolidateReal`, cold accounts) | Anvil receipt (`make e2e`) |
+| | Forge (`SealPoolConsolidateReal`, cold accounts) | Anvil receipt (`just test-pool-e2e`) |
 |---|---|---|
 | `consolidate`, 3 notes + 5 dummies, relayed, root committed earlier | 4,573,721 | 4,559,951 |
 | `consolidate`, committing the root in the call | 5,575,601 | — |
@@ -2513,19 +2562,20 @@ proofs that see a witness). The same code proves on the command line and in a br
 
 | Layer | What |
 |---|---|
-| `seal-client` (`seal/crates/client`) | Note files, the JSON witnesses (§7.2), `transact` / `consolidate` (prove, check with Plonky3's verifier and the flat EVM verifier), the pool calldata and the proof JSON; `words`: deposit precommitments and the rebuild of a wallet of recovery words (§1.2, §4.14) over `seal_core::keys` and `seal_core::recover` |
+| `seal-client` (`crates/seal-client`) | Note files, the JSON witnesses (§7.2), `transact` / `consolidate` (prove, check with Plonky3's verifier and the flat EVM verifier), the pool calldata and the proof JSON; `words`: deposit precommitments and the rebuild of a wallet of recovery words (§1.2, §4.14) over `seal_core::keys` and `seal_core::recover` |
 | `seal-stark transact`, `seal-stark consolidate` | Flags or `--witness FILE` → `seal-client`, masks and salts from `Profile::config` |
-| `seal-wasm` (`seal/crates/wasm`) | `wasm-bindgen` exports `proveTransact(witnessJson)` and `proveConsolidate(witnessJson)`, profile P100T (§2.2); `proveBatch(witnessJson)`, the same transact witness as a batch slot (§A.1: `P100_BATCH`, `actionHash = BATCH_TAG`, its proof the postcard `ClientProof` bytes of `seal-stark batch-prove`); and `depositNote(words, chainId, pool)` and `rebuild(words, chainId, pool, logsJson)` (§1.2, §4.14); the synchronous helpers of `seal_client::sdk`, which never prove (below); `verifyTransact(proof, publicValues)` and `verifyConsolidate(proof, publicValues)`, the native verifier of §5.7, and `verifyBatch(proof, publicValues)`, the native check of a batch slot; TypeScript types (`js/types.d.ts`, included in the generated `.d.ts`) |
-| `seal/crates/wasm/js` | The npm package `@seal-pool/prover`: `worker.js` (the prover in a module Web Worker; WASM threads when the page is cross-origin isolated), `prover.js` (a promise API over it, `createProver`), `node.js` (the single-threaded build in Node), the types (`prover.d.ts`, `node.d.ts`, `types.d.ts`); `index.html` (a minimal page) and the tests are not packed |
+| `seal-wasm` (`crates/seal-wasm`) | `wasm-bindgen` exports `proveTransact(witnessJson)` and `proveConsolidate(witnessJson)`, profile P100T (§2.2); `proveBatch(witnessJson)`, the same transact witness as a batch slot (§A.1: `P100_BATCH`, `actionHash = BATCH_TAG`, its proof the postcard `ClientProof` bytes of `seal-stark batch-prove`); and `depositNote(words, chainId, pool)` and `rebuild(words, chainId, pool, logsJson)` (§1.2, §4.14); the synchronous helpers of `seal_client::sdk`, which never prove (below); `verifyTransact(proof, publicValues)` and `verifyConsolidate(proof, publicValues)`, the native verifier of §5.7, and `verifyBatch(proof, publicValues)`, the native check of a batch slot; TypeScript types (`crates/seal-wasm/js/types.d.ts`, included in the generated `.d.ts`) |
+| `crates/seal-wasm/js` | The npm package `@seal-pool/prover`: `worker.js` (the prover in a module Web Worker; WASM threads when the page is cross-origin isolated), `prover.js` (a promise API over it, `createProver`), `node.js` (the single-threaded build in Node), the types (`prover.d.ts`, `node.d.ts`, `types.d.ts`); `index.html` (a minimal page) and the tests are not packed |
 
-`make wasm` builds two packages with `wasm-pack --target web`: `work/wasm/pkg`
-(single-threaded; the same ES module loads in Node with `initSync`) and `work/wasm/pkg-threads`
-(feature `threads`: `+atomics,+bulk-memory`, a shared imported memory of at most 4 GiB,
-`-Z build-std`, and `initThreadPool(n)`).
+`just hb-build-prover` uses `wasm-pack --target web` to build two packages under
+`.local/hash-based/wasm/`. The single-threaded `pkg/` also loads in Node with `initSync`.
+The threaded `pkg-threads/` uses the `threads` feature, `+atomics,+bulk-memory`, a shared
+imported memory of at most 4 GiB, `-Z build-std` and `initThreadPool(n)`.
 
-`make wasm-package` (`scripts/wasm-package.sh`) copies both into `seal/crates/wasm/js` as
-`pkg/` and `pkg-threads/` (gitignored) and packs `@seal-pool/prover`. The directory itself is the
-package an npm workspace links. Its exports:
+`just build-prover-package` builds both, copies them into `crates/seal-wasm/js` as
+`pkg/` and `pkg-threads/` (gitignored) and packs `@seal-pool/prover`. The workspace
+links that directory. The wallet ships the pinned files in `releases/prover/seal-wasm/`.
+See §7.6 for checks of each build.
 
 | Import | What |
 |---|---|
@@ -2555,10 +2605,10 @@ strings, `chainId` a `bigint`:
 | `verifyBatch(proof, publicValues)` | whether a batch slot's `ClientProof` bytes prove exactly these 76 public values under `P100_BATCH` (§A.1), the check `seal-stark batch-check` makes on admission. A proof that is not hex is an error |
 
 The action hint (§4.13) is `clients/memo`'s `actionHint` / `openActionHint`; a deposit's hint
-comes with `depositNote`. `seal/crates/core/testdata/sdk-vectors.json` (`seal-stark gen-sdk-vectors`,
-part of `make gen` and `make check-gen`) holds vectors of every helper and of every hint
-operation. seal-client's `sdk` tests, seal-core's `tests/hash.rs` (feature `hash` alone, §5.7),
-`make test-wasm` and `make test-memo` check it.
+comes with `depositNote`. `crates/seal-core/testdata/sdk-vectors.json` (`seal-stark gen-sdk-vectors`,
+part of `just generate-verifiers` and `just check-generated`) holds vectors of every helper and of every hint
+operation. seal-client's `sdk` tests, seal-core's `crates/seal-core/tests/hash.rs` (feature `hash` alone, §5.7),
+`just test-prover-wasm` and `just test-memo` check it.
 
 **CLI** (`seal-stark`, package `seal-stark-cli`, default profile P100T):
 * `seal-stark note`: a fresh key and an ordinary note's `pre`; note files carry `pk`.
@@ -2617,8 +2667,11 @@ One JSON object: the flags of the CLI command in camelCase, with the note files 
 
 ### 7.3 Result
 
-The proof JSON of the CLI's `--out` (`position`, `root`, `nf`, `cm`, the ctx fields, `pv`,
-`proof`, `method`, `calldata`) plus:
+For a direct proof the result contains the CLI proof fields (`position`, `root`, `nf`, `cm`, the ctx fields, `pv`,
+`proof`, `method`, `calldata`). A batch slot sets `method` to `"batch"`,
+stores the serialized client proof in `proof` and omits direct calldata (§A.1).
+Both result types also include the following fields.
+
 * `publicValues`: the public values as numbers (= `pv`);
 * `changeNote` (transact) or `mergedNote` (consolidate): the output note file of the spender's key;
 * with `words`: `hint` is derived from the account and outputs, and for a transact with `toSelf`,
@@ -2638,31 +2691,46 @@ account's key, §4.14).
 
 ### 7.4 Randomness and zero knowledge
 
-* Unchanged from §0.7: masks and salts from `Profile::config`, and blindings, dummy
-  nullifiers and consolidation slots from `rand::make_rng`.
-* With `words`, the output blindings and `rho` derive from the words and the first nullifier
-  (§1.2), and the deposit nonce of `depositNote` comes from `rand::make_rng`. Masks, salts,
-  dummy `rho` and slot order stay OS randomness; nothing the proof hides is derived.
+* As in §0.7, the browser draws fresh mask and salt generators with `rand::make_rng`
+  for every direct proof and batch slot. It uses independent randomness for blindings,
+  dummy nullifiers and consolidation slots.
+* With `words`, the wallet derives recoverable output blindings and `rho` from
+  the account and the first nullifier (§1.2). The deposit nonce of `depositNote`
+  comes from `rand::make_rng`. Proof masks, salts, dummy `rho` and slot order
+  still use fresh randomness.
 * On `wasm32-unknown-unknown` both read `getrandom` with the `wasm_js` backend, which is
-  `crypto.getRandomValues` (browsers and Node ≥ 19). No seeded path exists in `seal-wasm`
-  (`scripts/audit.sh`).
-* The prover checks every proof with Plonky3's verifier and the flat EVM verifier before
-  returning it.
+  `crypto.getRandomValues` (browsers and Node ≥ 19). The browser exports accept no seed
+  (`scripts/hash-based/audit.sh`).
+* Before returning a direct proof, `seal-client` checks it with Plonky3
+  and the Rust reference verifier for the EVM encoding. For a batch slot,
+  `prove_batch_with_memory` in `crates/seal-wasm/src/lib.rs` calls
+  `BatchSlot::verify_client` with `P100_BATCH`. The aggregator constructs the
+  separate root proof that the EVM checks (§A).
 
 ### 7.5 Threads and measurements
 
-* A single-threaded P100T transact proof takes 6–12 s in a browser, above the 5 s bound, so
-  `seal-wasm` has a `threads` feature: Plonky3's `parallel` on a `wasm-bindgen-rayon` pool of
-  Web Workers sharing one WASM memory.
-* `worker.js` loads `pkg-threads` and starts `navigator.hardwareConcurrency` threads when
-  `crossOriginIsolated` is true (the page is served with `Cross-Origin-Opener-Policy:
-  same-origin` and `Cross-Origin-Embedder-Policy: require-corp`); otherwise it loads `pkg`, which
-  has no rayon and needs no `SharedArrayBuffer`.
-* Both packages prove the same statement with the same randomness source (§7.4); only the
-  scheduling differs.
+* The `threads` feature runs Plonky3's `parallel` code on a `wasm-bindgen-rayon`
+  pool of Web Workers sharing one WASM memory.
+* The example worker (`crates/seal-wasm/js/worker.js`) uses the browser's
+  `navigator.hardwareConcurrency` on a cross-origin isolated page. The wallet
+  (`apps/web/src/stark-prover.ts`) leaves two logical cores available to the
+  browser and caps the worker pool at eight. It uses one thread if isolation,
+  shared memory or sufficient cores are unavailable, or if threaded startup fails.
+* The threaded package needs `SharedArrayBuffer`. The wallet serves the page
+  with `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` for isolation.
+* Both packages prove the same statement with the same randomness source (§7.4).
+  The WASM exports `proveTransact`, `proveBatch` and `proveConsolidate` take an optional
+  second argument, `compact`, which defaults to false. The wallet enables it on iPhones
+  and iPads, including on one thread. This mode recomputes large masked tables and the
+  lowest three Merkle layers during opening (vendor/PATCHES.md §5). It preserves the
+  witness format, proof parameters and verification rules. For threaded proofs the
+  wallet requests a shared maximum of 512 MiB for a transfer, swap or batch slot and
+  1 GiB for a consolidation on these devices.
 
-Apple M4 Pro, headless (Playwright 1.65.2), proving in the page's Web Worker
-(`scripts/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
+Baseline measurements before compact mode on an Apple M4 Pro, headless (Playwright 1.65.2),
+proving in the page's Web Worker
+(`scripts/hash-based/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
 WASM linear memory after the proof (it never shrinks; all threads share it).
 
 | Browser | Transact ⟨2, 3⟩, threads | Consolidate ⟨8, 1⟩, threads | Transact, 1 thread | Consolidate, 1 thread |
@@ -2670,38 +2738,60 @@ WASM linear memory after the proof (it never shrinks; all threads share it).
 | Chromium 159 (12 threads) | 1.2–1.4 s, 842 MiB | 2.0–2.1 s, 1674 MiB | 6.2–7.0 s, 818 MiB | 14.1 s, 1630 MiB |
 | Firefox 159 (12 threads) | 1.7–1.8 s, 842 MiB | 2.5–3.5 s, 1674 MiB | 9.6–12.0 s, 818 MiB | 17.0 s, 1630 MiB |
 | WebKit 27.2 (8 threads; Playwright's, not Safari) | 1.2–1.3 s, 834 MiB | 2.0–2.4 s, 1667 MiB | 5.9–7.6 s, 818 MiB | 13.4 s, 1630 MiB |
-| Node 22 (`scripts/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
+| Node 22 (`scripts/hash-based/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
 
-The `.wasm` is 1.3 MB, 1.6 MB with threads. Native, multi-threaded: 0.1–0.5 s and about 0.9 s
-(§2.8, §6.8). Gas of the browser proofs: `verify` 2.90M (transact) and 2.89M (consolidate) in
-forge; on Anvil, `SealPool.transact` 4.26–4.39M and `consolidate` 4.39–4.44M.
+The baseline modules occupied 1.3 MB on one thread and 1.6 MB with threads.
+The [prover manifest](../../releases/prover/seal-wasm/manifest.json) pins the
+compiler host, source hashes and bytes served to the wallet. Use
+`just compare-stark-prover` on the recorded compiler host to compare a rebuild
+with the release. Matching source hashes alone cannot establish a byte match.
+Native multi-threaded proving took 0.1–0.5 s and about 0.9 s (§2.8, §6.8).
+In this benchmark Forge measured 2.90M gas for transfer verification and 2.89M
+for consolidation verification. On Anvil, `SealPool.transact` used 4.26–4.39M gas
+and `consolidate` used 4.39–4.44M.
+
+With compact mode, the pinned WASM files are 2.54 MB on one thread and 2.99 MB with
+threads. In Playwright 1.63 WebKit on an Apple M2 Pro with an iPhone Home Screen profile,
+consecutive transfers and swaps used about 326 MiB of WASM memory each on four threads,
+down from 858 MiB on the preceding release. A single-threaded transfer used 304 MiB.
+These measurements cover the proof heap. Total memory use and the point at which iOS
+restarts a page depend on the device and the rest of the app.
 
 ### 7.6 Tests
 
-* `make test-wasm` (in `make test`): WASM under Node proves a 2-input transfer with a private
-  relayer fee note and a 3 + 5-dummy consolidation; the CLI proves the same witnesses
-  (`--witness`); forge verifies both WASM proofs with the real verifiers
-  (`contracts/test/WasmProof.t.sol`).
-* `make e2e-browser`: Chromium, Firefox and WebKit each prove a transfer (with a private
-  relayer fee note) and a consolidation in the page's worker with threads, and the transfer
-  again with one thread; the proofs are submitted to `SealPool` on Anvil (real verifiers), and
-  their nullifiers and output notes are checked.
-* `make test-wasm` also packs `@seal-pool/prover` (`make wasm-package`), installs the tarball
-  into a scratch project and imports every entry by the package name there
-  (`seal/crates/wasm/js/package-test.mjs`): the promise API and its types, the worker and both
-  builds it loads, the thread pool's helper, and the Node entry (`depositNote` from 24 words;
-  bad witnesses are refused).
-* Safari itself is a manual check, not run: serve `seal/crates/wasm/js` with `work/wasm/pkg` and
-  `work/wasm/pkg-threads` beside it (with COOP and COEP for threads) and open `index.html`.
+Run these commands at the repository root with the pinned toolchain.
+
+* `just test-stark-prover` checks consecutive sends and swaps, cancellation, worker lifetime,
+  and memory limits with and without shared memory.
+* `(cd crates && cargo test --locked --release -p seal-wasm --test compact)` compares the encoded
+  proofs from both modes with identical test randomness and grinding disabled.
+* `just check-stark-prover` checks the shipped files and their source manifest.
+  `just test-release-prover` also generates fresh proofs in Node using the pinned
+  single-threaded package.
+* `just test-prover-wasm` runs the same proof checks on a fresh local build. Both
+  proof suites use a two-input transfer with a private relayer fee note and a
+  consolidation with three notes and five dummies. The CLI proves the same witnesses
+  and checks a batch slot. Forge runs the direct proofs through the real verifiers
+  in `seal-pool/packages/contracts/test/seal/WasmProof.t.sol`.
+* `just test-prover-wasm` also packs and installs the package offline in a scratch
+  project. `crates/seal-wasm/js/package-test.ts` imports the public API, types,
+  worker, both builds, thread helper and Node entry by package name.
+* `just hb-test-prover-browser` builds locally and exercises Chromium, Firefox and
+  WebKit with Playwright. It submits transfer and consolidation proofs to `SealPool`
+  on Anvil and checks the nullifiers and output notes. Set `BROWSERS=chromium` to
+  run one browser.
+* Safari requires a separate manual check. After `just build-prover-package`, serve
+  `crates/seal-wasm/js` with COOP and COEP for threads and open `index.html`.
 
 ## A. Batch proofs: aggregation and the root proof
 
-Aggregator: `seal/crates/agg` (`batch.rs`, `child.rs`, `layer.rs`, `cfg.rs`). EVM verifier
-reference, calldata and generator: `seal/crates/agg/src/evm`. On chain:
+Aggregator: `crates/seal-agg` (`batch.rs`, `child.rs`, `layer.rs`, `cfg.rs`). EVM verifier
+reference, calldata and generator: `crates/seal-agg/src/evm`. On chain:
 `RootVerifierTransact16P100` (§A.9), `BatchSettlement` and `SealPool.settleVerified` (§B.4).
-The aggregator is generic over the child AIR (§B.1); this section describes the transact
-child, 8 slots of 76 public values, parameters `P100_BATCH`. The deployed key is the 16-slot
-tree of the same layers with a fourth pair layer (`root16.key`); its root shape is the same.
+The aggregator is generic over the child AIR (§B.1). The release uses
+`P100_BATCH` with 16 transact slots of 76 public values and four pair levels.
+The eight-slot comparison uses a different key and three pair levels.
+Both trees have the same root proof shape.
 
 ### A.1 Client proof
 
@@ -2713,7 +2803,7 @@ tree of the same layers with a fourth pair layer (`root16.key`); its root shape 
   `MerkleTreeHidingMmcs` with 5 salt elements. Masks and salts come from OS randomness
   (`InnerCfg::new_os`). Both `Child::prove_client` and `Child::padding_proof` draw fresh coins
   internally. The seeded fixture command supplies its low-level configuration explicitly.
-* **Hash.** This is the only difference from §0.6:
+* **Hash.** Batch clients use Poseidon1 in place of the direct proof’s Keccak:
   * Poseidon1-16 MMCS: `PaddingFreeSponge<16, 8, 8>` leaves and `TruncatedPermutation`
     nodes;
   * a Poseidon1 `DuplexChallenger<16, 8>` instead of keccak, so that a circuit can verify the
@@ -2721,22 +2811,22 @@ tree of the same layers with a fourth pair layer (`root16.key`); its root shape 
 
   So a batch client proof and a direct proof of the same statement are not interchangeable.
 * **FRI.** As P100 with two more queries: blowup 2^9, 22 queries, arity 8, 16-bit query PoW
-  (`P100_BATCH.inner`). 111.01 bits by the round bound of `docs/SOUNDNESS.md` §8.2.
+  (`P100_BATCH.inner`). 111.01 bits by the round bound of `docs/hash-based/SOUNDNESS.md` §8.2.
 
 ### A.2 Slots and padding
 
 * **Slots.** A batch has S slots: 16 for the deployed key (`seal-stark aggregate` defaults to
-  `DEPLOYED_SLOTS` = 16), 8 in this section's examples and the Rust-only fixture. Slot `i`
+  `DEPLOYED_SLOTS` = 16), 8 in the Rust comparison fixture. Slot `i`
   holds the `i`-th proof given to `seal-stark aggregate`, and slot order is bound (§A.4).
 * **Padding.** Every empty slot holds one *padding proof*: a valid client proof of
   `Child::padding_witness`, with both inputs disabled, a random root, zero-share outputs,
   `publicOut = 0` and `ctx = 0` (§B.1).
-* **Skipped by construction.** No circuit treats padding specially. The pool processes a slot
-  only if its `root` is a known pool root. A padding root is random, so it is never a pool
-  root, and the pool skips the slot. It neither reads nor marks its nullifiers.
-
-  The same rule makes it harmless for an aggregator to put any proof in a padding slot. A
-  proof against an unknown root moves no funds, and its nullifiers are not recorded.
+* **Settlement boundary.** The root digest binds all 16 rows. For `n < 16`,
+  `BatchSettlement.settle` checks the zero suffix of the supplied padding row
+  and repeats the row when computing that digest (§B.4). It decodes only rows
+  `0` through `n − 1` for `SealPool.settleVerified`. No padding row reaches the
+  pool, spends a nullifier or emits a skip event. This rule is independent of
+  the random root chosen for the padding witness.
 * **Shared subtrees.** All empty slots share one padding proof. Each layer that needs an
   all-padding subtree uses the same padding proof for every such subtree (the padding tower).
 
@@ -2744,13 +2834,13 @@ tree of the same layers with a fourth pair layer (`root16.key`); its root shape 
 
 All layers after the client use the D5 Poseidon1 recursion backend
 (`FriRecursionBackendD5<16, 8, Poseidon1Config::KOALA_BEAR_D1_W16>`). For S slots there are
-log₂ S pair levels; at S = 8:
+log₂ S pair levels. The release key uses S = 16.
 
 | Layer | Owner | Children (pinned key) | Output config | Exports |
 |---|---|---|---|---|
 | L1 | `TrustedPreparedAggregation::new_with_exports` | 2 × client: `InnerCfg`, `TransactAir<2, 3>`, no preprocessing | outer | `H(H(pv(left)) ‖ H(pv(right)))` (8, §A.4) |
-| L2, L3 | `TrustedPreparedAggregation::new_with_exports` | 2 × previous level's `CircuitVerifier` | outer | `H(left ‖ right)` (8) |
-| K | `OneToOne`, `Export::Keccak` | L3's `CircuitVerifier`; the slot values as private inputs | outer | 16 digest limbs (§A.5) |
+| L2 through L(log₂ S) | `TrustedPreparedAggregation::new_with_exports` | 2 × previous level's `CircuitVerifier` | outer | `H(left ‖ right)` (8) |
+| K | `OneToOne`, `Export::Keccak` | last pair level's `CircuitVerifier` and the slot values as private inputs | outer | 16 digest limbs (§A.5) |
 | W | `TrustedPreparedLayer` | K's `CircuitVerifier` | outer | the 16 limbs |
 | R | `OneToOne`, `Export::Reexport` | W's `CircuitVerifier` | keccak (root) | the 16 limbs |
 
@@ -2826,38 +2916,45 @@ statements (`new_with_exports`). The periodic-column gap in preflight is worked 
 length below is fixed by the layer.
 
 * **L1.** Exports `H(H(pv(left)) ‖ H(pv(right)))`, each `pv` the 76 public values of §2.2.
-* **Each higher level.** Exports `H(left ‖ right)`. So L3's statement at S = 8 is the root of
-  the Merkle tree with leaves `H(slot_0), …, H(slot_7)` in slot order
-  (`seal_agg::batch::slots_digest`).
-* **K.** Takes the S · 76 slot values as private inputs, recomputes that tree in circuit and
-  constrains its root to equal L3's verified statement. It then exports the keccak digest of
-  the same values (§A.5).
-* **Binding.** Each level binds its child statements as AIR public values of the child's
-  verified Statement table. A swapped pair or a changed slot value yields a different Poseidon
-  root, which K rejects unless it finds a Poseidon1-16 collision (§9 P2); the keccak digest is
-  then that of the slots in order.
+* **Each higher level.** Exports `H(left ‖ right)`. The last pair level
+  exports the root of the Merkle tree over `H(slot_i)` in slot order
+  (`seal_agg::batch::slots_digest`). This is L4 for 16 slots and L3 for eight.
+* **K.** Takes all S · 76 values as private inputs, recomputes the tree and
+  constrains the result to equal the verified root from the last pair level.
+  It exports the Keccak digest of those same values (§A.5).
+* **Binding.** Each level verifies its children's statements as public values
+  of their Statement tables. Two distinct ordered lists with the same root
+  would give a collision in one of the fixed-length Poseidon1 hashes above.
+  See [the hash assumptions](SOUNDNESS.md#9-premises).
 
 ### A.5 Root statement (public values)
 
-The root proof has exactly one table with public values, the Statement table. Its 16 values
-are the digest limbs:
+Only the Statement table of the root proof has public values. Its 16 values
+are the little-endian limbs of the Keccak digest. For S slots, including padding,
+the statement is computed over the following byte string in slot order.
 
 ```
-bytes  = for v in slot_0 ‖ … ‖ slot_7 (608 values):  le32(v · 2^32 mod p)
-digest = keccak256(bytes)                             (32 bytes)
-limb_j = digest[2j] | digest[2j+1] << 8,              j = 0..15   (u16, as a base element)
+bytes  = concatenate le32(v · 2^32 mod p) for each v in slot_0 ‖ … ‖ slot_(S−1)
+digest = keccak256(bytes)
+limb_j = digest[2j] | (digest[2j+1] << 8)             j = 0..15
 ```
 
-* **Byte encoding.** Each `v · 2^32 mod p` is the Montgomery form that Plonky3 serialises
-  (`RawDataSerializable::into_byte_stream`). This is what upstream's in-circuit gadget
-  `keccak256_field_elements` hashes.
-* **Canonical bits.** The gadget's 31-bit decomposition is pinned to the canonical
-  representative, so each value has exactly one encoding.
-* **What the pool must do.** It recomputes `digest` from the calldata slot values with one
-  keccak256 call over 2,432 bytes (`304·S`), after these checks:
-  1. each value is below p;
-  2. each value is mapped to its Montgomery form with one `mulmod` per value.
-* **No per-slot Poseidon.** The pool does no Poseidon work per slot.
+* **K.** Plonky3 serializes each element in Montgomery form
+  (`RawDataSerializable::into_byte_stream`). The in-circuit gadget
+  `keccak256_field_elements` constrains the 31-bit decomposition to the
+  canonical representative. The native reference is `seal_agg::batch::statement_digest`.
+* **Settlement.** The caller supplies Montgomery bytes. `BatchSettlement.settle`
+  reconstructs the complete statement (§B.4), hashes the bytes directly and
+  checks the certificate or proof. It then checks that each word of every real
+  row is below p and converts it back with the inverse Montgomery factor.
+  The contract does not recompute the Poseidon1 statement tree. The pool
+  still performs its usual hashes when inserting outputs.
+* **Release example.** The [fixture](../../seal-pool/packages/contracts/test/fixtures/seal/batch/batch.json)
+  has eight real rows and eight copies of one padding row. The caller supplies
+  9 × 304 = 2,736 bytes. The 16-row digest covers 4,864 bytes and equals
+  `0x356fce024818236205389ead5cd361e7f2926a4a0418f6a9fb777eda3fa0888b`.
+  Its first limb is `0x6f35`. The check in `scripts/tests/unit/specification.test.ts`
+  reconstructs the bytes, digest and all 16 limbs.
 
 ### A.6 Root proof format
 
@@ -2874,9 +2971,9 @@ limb_j = digest[2j] | digest[2j+1] << 8,              j = 0..15   (u16, as a bas
 | Parameter | Value |
 |---|---|
 | Blowup | 2^8 |
-| Queries | 22 |
+| Queries | 20 |
 | Arity | 8 (max log arity 3), final polynomial length 1 |
-| Query PoW | 16 bits |
+| Query PoW | 24 bits |
 | Commit PoW, lookup PoW, OOD PoW | 0 |
 
 **Tables.** These are in proof order. The heights and widths are fixed by the key; W absorbs
@@ -2898,7 +2995,7 @@ Per query, 664 base columns are opened. Out of domain, 1,219 (column, point) pai
   * the circuit's constants;
   * the per-table wiring: witness indices, ALU opcodes, Poseidon1 and recompose control;
   * the Statement table's `[active, wid_0..wid_15]`.
-* It is part of the verifier key (`contracts/testdata/batch/root.key`) and is never read
+* It is part of the verifier key (`seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` for the 16-slot tree) and is never read
   from the proof.
 
 **LogUp.** Each table's lookups are global interactions on the circuit's `WitnessChecks` bus
@@ -2924,7 +3021,7 @@ Per query, 664 base columns are opened. Out of domain, 1,219 (column, point) pai
 10. the FRI opening argument in its own bracket: commit phase, final polynomial, query PoW
     and query indices.
 
-**Calldata.** The committed 16-slot fixture proof (`test/fixtures/seal/batch/root.calldata`)
+**Calldata.** The committed 16-slot fixture proof (`seal-pool/packages/contracts/test/fixtures/seal/batch/root.calldata`)
 occupies 180,908 bytes in the `SR02` encoding. Query collisions in the pruned Merkle paths
 affect the size of other proofs.
 
@@ -2963,9 +3060,9 @@ then the FRI rounds
   (< p). Merkle-opened rows and FRI siblings may be any u32: the commitments bind the bytes,
   and they are read modulo p.
 
-**Executable specification.** `evm::verify::Verifier` (in `seal/crates/agg`) verifies this
+**Executable specification.** `evm::verify::Verifier` (in `crates/seal-agg`) verifies this
 calldata directly (no Plonky3 types). It accepts what `verify_batch` accepts on the fixtures
-and rejects every mutation of the tests (`tests/evm.rs`); its challenges and intermediates are
+and rejects every mutation of the tests (`crates/seal-agg/tests/evm.rs`); its challenges and intermediates are
 the forge tests' reference values.
 
 ### A.7 Security
@@ -2988,7 +3085,7 @@ each proof, assuming a joint reduction can charge those interactive sums. It giv
 one estimate per tree. Applying it to the deployed protocol still requires a
 Fiat–Shamir reduction for the shared transcript, recursive extraction, commitment
 binding and a proof that the implementation realizes the modeled verifier.
-[Settlement keys and reproduction commands](SOUNDNESS.md#8-4-settlement-keys)
+[Settlement keys and reproduction commands in §8.4](SOUNDNESS.md#8-the-batch-layers)
 
 For a separate comparison, the benchmark applies Plonky3's uni-STARK estimator to each layer's tables
 (`shape::proven_bits`), with these inputs:
@@ -3018,24 +3115,34 @@ elements (124 bits), keccak (128).
 * Their witnesses are client proofs, which the aggregator receives anyway. The statement is
   public.
 * Composition: the batch proof is computed from the client proofs and public data by a public
-  algorithm, so any distinguisher for it is one for the client proofs (`docs/ZK.md` §8).
+  algorithm, so any distinguisher for it is one for the client proofs (`docs/hash-based/ZK.md` §8).
 
 ### A.9 Root verifier (`RootVerifierTransact16P100`)
 
-**Generated.** `seal-stark gen-sol-root --key test/fixtures/seal/batch/root16.key --name
-RootTransact16P100 --paths 1` (`just generate-verifiers`; these are the defaults) writes the
-verifier from the committed root key:
-* `RootVerifierTransact16P100.sol`: the fixed Yul template
-  `seal/crates/agg/src/evm/RootVerifier.sol.tmpl` (extension-field arithmetic, transcript, FRI
+**Generated.** `just generate-verifiers` runs the following command from `crates/`
+using the release CLI. The key, contract name and split path setting are also the
+defaults in `crates/seal-stark-cli/src/verifier.rs`.
+
+```sh
+seal-stark gen-sol-root --key ../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key --name RootTransact16P100 --paths 1
+```
+
+The generator writes three files.
+
+* `seal-pool/packages/contracts/src/contracts/seal/verifiers/RootVerifierTransact16P100.sol`: the fixed Yul template
+  `crates/seal-agg/src/evm/RootVerifier.sol.tmpl` (extension-field arithmetic, transcript, FRI
   folding and Merkle code shared with the direct verifiers, §0.9) plus the Merkle injection
   schedule;
-* `generated/RootTransact16P100Constants.sol`: calldata offsets, counts, the memory map;
-* `generated/RootTransact16P100Data.sol`: three data contracts (runtime code `0x00 ‖ bytes`,
+* `seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol`: calldata offsets, counts, the memory map;
+* `seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol`: three data contracts (runtime code `0x00 ‖ bytes`,
   ≤ 24,576 bytes each).
 
 With `--paths 1` the verifier also authenticates the input and FRI path sets in separate
 calls (`authenticate`, through `BatchSettlement.authenticateCompact`) and verifies the proof
-prefix against both (§B.4). It builds with 2,700 optimizer runs (`foundry.toml`).
+prefix against both (§B.4). At 2,700 optimizer runs the root verifier has
+19,705 bytes of runtime and 20,014 bytes of initcode. Its three data contracts
+have 24,576, 24,576 and 8,307 bytes of runtime (§5.1). The first two reach the
+EIP-170 limit exactly.
 
 `just check-generated` regenerates all three and fails on a difference. The verifier is immutable
 and has no owner. Its constructor takes the three data contracts; every call checks their
@@ -3117,8 +3224,8 @@ Instructions are 8 bytes, `op | dst | a | b`:
 | 12 | Lookup terminal sum |
 | 13 | DEEP point, or non-zero opening at the blowup height |
 
-**Tests** (`test/seal/RootPaths16.t.sol`, `test/seal/CompactOpening.t.sol`,
-`test/seal/SealPoolBatch.t.sol`; `crates/seal-agg/tests/evm.rs` for the Rust reference):
+**Tests** (`seal-pool/packages/contracts/test/seal/RootPaths16.t.sol`, `seal-pool/packages/contracts/test/seal/CompactOpening.t.sol`,
+`seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`; `crates/seal-agg/tests/evm.rs` for the Rust reference):
 * the committed sixteen-slot fixture verifies through the split paths and the compact
   transport;
 * rejection of a changed statement, changed paths and tampered openings.
@@ -3147,9 +3254,9 @@ Apple M4 Pro, 24 GB. The batch transaction and aggregation are in §B.5.
 | **`verify` call, execution** | **10,400,770** |
 | Transaction, standard calldata pricing (196,068 bytes of ABI calldata) | **13,478,230** |
 
-**Root verifier gas work** (in the template): linear subtrees compiled to lazily reduced sums
-(`LIN`); per-matrix α ladders (fewer extension multiplications per claim); an in-place Merkle
-walk; 10,000 optimizer runs on the root verifier only.
+**Earlier eight-slot gas work.** The template used linear subtrees compiled to lazily
+reduced sums (`LIN`), per-matrix α ladders and an in-place Merkle walk. This
+benchmark used 10,000 optimizer runs on the eight-slot root verifier.
 
 In the earlier schoolbook-multiplication profile, `ef_mul` cost about 660 gas, the
 interpreter about 130 gas of dispatch per instruction, and a row dot product about 90 gas per
@@ -3158,12 +3265,14 @@ table (too large for one contract). The root's six tables evaluate 1,056 general
 multiplications and 4,200 linear terms at ζ, and the DEEP side has 36 claims over 11
 point/height groups.
 
-**Contract sizes** (EIP-170 limit 24,576): root verifier 23,667 bytes runtime (10,000 runs);
-data contracts 29,493 / 29,213 / 9,677 bytes of initcode, each runtime within the limit.
+**Earlier eight-slot sizes.** The root verifier had 23,667 bytes of runtime
+code. Data contract initcode measured 29,493, 29,213 and 9,677 bytes, with
+each runtime within the 24,576-byte EIP-170 limit. The 16-slot release uses
+the separate optimizer profile in §A.9.
 
 **Open risks.**
-* **Gas margin.** A full 8-slot all-withdraw batch used 15.75M against the 16,777,216 cap
-  (§B.5). Any root-key change (more tables or columns) must be re-measured.
+* **Gas margin.** Measure all four receipts for the target network (§B.5).
+  Recheck each transaction after any root-key, verifier or gas schedule change.
 * **Security of other batch shapes.** Repeat the per-layer accounting whenever the
   circuit tables change. The 8- and 16-slot production measurements are recorded (§A.7,
   `OPEN_QUESTIONS.md` Q15).
@@ -3187,13 +3296,13 @@ holds the measurements of the deployed route.
 
 ### B.1 The aggregator is generic over the child
 
-`seal/crates/agg/src/child.rs`: a `Child` trait gives the aggregator the client AIR, the
+`crates/seal-agg/src/child.rs`: a `Child` trait gives the aggregator the client AIR, the
 public values per slot (`SLOT_PV`), witness → ZK client proof, native verification and the
 padding witness. `Aggregator<C>`, `ClientProof<C>` and `Batch` (`slot_pv`, `slot(i)`) follow.
 
 | Child | AIR | `SLOT_PV` | Padding witness |
 |---|---|---|---|
-| `Transact` | `TransactAir<2, 3>` | 76 | both inputs disabled, so `root` is unconstrained (§2.3): a random digest, never a pool root; zero-share outputs, `publicOut = 0`, `ctx = 0` |
+| `Transact` | `TransactAir<2, 3>` | 76 | both inputs disabled, a random unconstrained `root` (§2.3), zero-share outputs, `publicOut = 0`, `ctx = 0` |
 
 * **Layers.** L1…L(log₂ S), K, W and R as §A.3. The root statement is the 16 limbs of
   `keccak256` over the slot values in Montgomery LE32 form (§A.5), `S × 76` values: the pool
@@ -3201,27 +3310,32 @@ padding witness. `Aggregator<C>`, `ClientProof<C>` and `Batch` (`slot_pv`, `slot
 * **One root key per (child, S).** Every layer pins its child's key, so a transact batch of 8
   and one of 16 have different root keys and each its own generated `RootVerifier` (same
   template, `seal-stark gen-sol-root`).
-* **Padding is skipped by the pool** (§A.2): its root is random. A user's own proof with
-  both inputs disabled may name a real root; it then publishes two dummy nullifiers and
-  zero-share outputs, which costs its submitter a slot and moves no value.
+* **Padding** belongs only to the authenticated suffix (§A.2). A real row with
+  disabled inputs still goes through the context, scope and eligibility checks.
+  If it settles, it publishes two dummy nullifiers and zero-share outputs.
 * **Test** `transact_child`: TEST_BATCH transact proofs aggregate in slot order, the digest
   matches, a changed output commitment does not aggregate.
 
 ### B.2 Cost model and slot count
 
-```
-tx(S) = R + F + S·c + Σ_real slots s_i  [+ about 1.0M if the batch committed the new root]
-```
-* **R**, the root verify transaction. The eight-slot fixture used 13.44M on Osaka Anvil
-  (§B.5). The shape follows the wrapper, while the pinned key and the collision pattern
-  of FRI queries determine the verifier constants and calldata for an individual proof.
-* **F**, the batch's fixed pool work: the copy of the root proof into the verifier call, the
-  statement keccak over `304·S` bytes, `BatchSubmitted`.
-* **c**, per slot, padding included: 76 values of calldata, their canonicity check and
-  Montgomery encoding, and the slot's side words.
-* **s**, per real slot: two nullifiers, three leaf inserts, the ctx and scope checks, the
-  event, and for a withdraw the payout and the relayer fee. Measured in §B.5 (transfer about
-  172k, ETH withdraw 215k with one relayer and 245k with a relayer per slot).
+For the split route, sum the four transaction receipts. Check each transaction
+against its own gas limit. Divide the total by the number of actions that actually
+settle to obtain the cost per successful action. If every row is skipped, the
+transactions still cost gas and there is no per-success figure.
+
+* The input and FRI path transactions authenticate two separate sets of openings.
+  Their sizes depend on the query indices and any shared Merkle paths.
+* Certification verifies the prefix against both sets and the statement digest.
+* Settlement with a certificate sends `n` side-data records and `n` rows of 304
+  bytes each, plus **one** 304-byte padding row when `n < 16`. The contract
+  hashes all 4,864 reconstructed bytes and decodes the `n` real rows.
+* Each settled row spends two nullifiers, appends three leaves and can pay a
+  recipient and a relayer. Skipped rows still incur checks and event costs.
+  The cost of a later `commitRoot` is separate.
+
+See §B.5 for the eight-real-row fixture and
+[mainnet fork receipts](../operations/COSTS.md#mixed-withdrawals-through-the-relayer)
+for batches of 4, 8 and 16 mixed withdrawals.
 
 **Why 16, in four transactions.** One transaction carrying an eight-slot root proof used
 15.75M gas for eight ETH withdrawals, close to the 2^24 cap. Splitting the root proof's
@@ -3229,9 +3343,8 @@ verification over three transactions (§B.4) leaves the settlement transaction o
 statement hash and the slots, so sixteen slots fit with room to spare. The pool commits the
 new root separately (§0.4).
 
-**Aave payouts.** A real Aave V3 `withdraw` per slot costs more than an idle payout (not
-measured on mainnet; the forge tests use a mock), so a batch takes at most
-`BATCH_MAX_AAVE_PAYOUTS = 2` of them (§B.4).
+**Aave payouts.** A batch may contain at most `BATCH_MAX_AAVE_PAYOUTS = 2`
+Aave payout rows (§B.4). The limit includes rows later skipped during settlement.
 
 ### Batch settlement in four transactions
 
@@ -3254,7 +3367,7 @@ on chain state that can change after the relayer admitted it (§B.4).
 
 The final call may verify the prefix and settle atomically or certify first and settle later. Pool eligibility, fees and deadlines are checked at settlement in both cases. The client proof and recursive relation are the same for both submission routes. This adds an implementation and deployment assumption around the immutable verifier/router pairing; the split verification path has not undergone an independent cryptographic audit.
 
-### B.3 Batches of 16: the batch proof appends the outputs (issue #1, not built)
+### B.3 Alternative design for proving output appends inside a batch
 
 For the existing slot-value statement, `seal-stark aggregate --slots 16 --params p100
 --out DIR --out-key DIR/root.key FILE...` verifies the native proof and its compact encoding.
@@ -3391,7 +3504,7 @@ packing, atomic checks, four-word decoding and fixed-width digest reads are 16,9
 the protocol cap. The eight-enabled case carries all sixteen slots of synthetic public
 data. Two transactions each pay their own root verification.
 
-Reproduce with `python3 scripts/bench-batch16/measure.py PATH_TO_HINT_CHECKOUT/contracts
+Reproduce with `python3 scripts/hash-based/bench-batch16/measure.py PATH_TO_HINT_CHECKOUT/contracts
 --receipt 16461807` and Foundry 1.5.1, after initializing that checkout's forge-std
 submodule. The script prints execution, insert execution, slot calldata and projected
 transaction gas. It subtracts the matched eight-slot execution and slot calldata from
@@ -3415,9 +3528,8 @@ BatchSlot = (address recipient, address relayer, uint256 fee, bytes32 memoHash, 
 
 Any account can send each transaction. Each public fee goes to that slot's bound relayer.
 
-* **Root key.** `RootVerifierTransact16P100` (`contracts/src`) is generated by
-  `seal-stark gen-sol-root` (defaults: `--key test/fixtures/seal/batch/root16.key --name
-  RootTransact16P100 --paths 1`) from `Aggregator<Transact>` at 16 slots under `P100_BATCH`.
+* **Root key.** `just generate-verifiers` builds `RootVerifierTransact16P100`
+  from the 16-slot `Aggregator<Transact>` key under `P100_BATCH` (§A.9).
   It is the template of §A.9 over the root shape of §A.6 with split path authentication, at
   2,700 optimizer runs (`foundry.toml`), with three data contracts. `just generate-verifiers`
   regenerates it, `just check-generated` checks it. `BatchSettlement` takes it as its only
@@ -3426,11 +3538,14 @@ Any account can send each transaction. Each public fee goes to that slot's bound
 * **Batch tag.** Every batch client proof binds `actionHash = BATCH_TAG =
   bytes32("seal/batch")` (left-aligned, zero-padded; `seal_core::domains::BATCH_TAG`). A
   batch has 1..`BATCH_SLOTS` = 16 rows; the tag does not depend on the count.
-* **Transactions.** `authenticateCompact(true, fri)` and `authenticateCompact(false, inputs)`
-  authenticate the root proof's two path sets (either order); `certify(prefix, digest)`
-  verifies the proof prefix against the statement digest and records it in `certified`
-  (again: no effect); `settle(pool, "", packed, slots)` settles against that record. A
-  nonempty `proof` in `settle` verifies the whole proof in the same transaction instead.
+* **Transactions.** Call `authenticateCompact(true, fri)` and
+  `authenticateCompact(false, inputs)` in either order. Each authenticates one
+  set of paths. With those records present, the prefix of length `CD_SIBLINGS`
+  can go to `certify(prefix, digest)` followed by `settle(pool, "", packed, slots)`,
+  or directly to `settle(pool, prefix, packed, slots)`. The latter checks the prefix
+  and settles in one call. A complete proof includes its paths and can be verified
+  without the two earlier calls, if the transaction fits. Only settlement can
+  change pool balances or spend nullifiers.
 * **Statement.** `packed` holds the n real rows (Montgomery little-endian u32 words, 304 bytes
   per row, in the layout of §2.2 and slot order: the leaf order of §A.4's tree, whose top pair
   level is L4 at 16 slots), then exactly one padding row when n < 16 (`InvalidBatch`
@@ -3439,39 +3554,50 @@ Any account can send each transaction. Each public fee goes to that slot's bound
   4,864 bytes (§A.5), decodes the real rows (a value ≥ p reverts `InvalidBatch`) and calls
   `settleVerified`, which reverts `InvalidProof` unless the caller is the pool's
   `rootVerifier` and the row and slot counts agree.
-* **Static reverts**, per row in order; each is a function of the calldata alone and reverts
-  the whole batch, so the relayer checks them before it admits a slot (`seal-stark
-  batch-check`):
+* **Static checks.** A failure reverts the whole batch. The pool checks
+  each row in order against the side data, chain and pool configuration.
+  The Aave payout count includes all earlier rows. The relayer checks
+  individual slots with `seal-stark batch-check` before admission.
   1. ctx must equal the ctx of `slots[s]` with `actionHash = BATCH_TAG`, and the scope must be
      this pool's (`BatchContextMismatch(s)`). **Adapter proofs are not batched**: a proof
      bound to an action (intent, RFQ, conversion) cannot match; adapters settle through
      `transactForAction`, which needs the adapter as `msg.sender` and its atomic legs.
   2. The two nullifiers of the row differ (`BatchDuplicateNullifier(s)`).
-  3. `publicOut = 0` requires `pubAsset = 0` (`PublicAssetWithoutOutput`) and `fee = 0`
+  3. A nonzero fee needs a relayer (`ZeroRecipient`).
+  4. `publicOut = 0` requires `pubAsset = 0` (`PublicAssetWithoutOutput`) and `fee = 0`
      (`FeeTooHigh`).
-  4. An idle payout needs `fee ≤ publicOut` (`FeeTooHigh`) and a recipient unless all of it is
+  5. An idle payout needs `fee ≤ publicOut` (`FeeTooHigh`) and a recipient unless all of it is
      the fee (`ZeroRecipient`). An Aave payout needs a recipient (`ZeroRecipient`) and counts
      toward `BATCH_MAX_AAVE_PAYOUTS = 2` whether it settles or not (`TooManyAavePayouts`). Any
      other mode, or Aave on a pool without Aave, reverts (`BadMode`).
-  5. A nonzero fee needs a relayer (`ZeroRecipient`).
-* **Skips.** A row that passes is skipped with `BatchSlotSkipped(s, reason)`, nothing read
-  or written and no fee paid, on the first of: its root is not in `rootTime`
-  (`SKIP_UNKNOWN_ROOT` = 5; padding has a random root, and **the batch never commits the
-  root**: call `commitRoot` first after new deposits), `now > expiry` (`SKIP_EXPIRED` = 1),
-  either nullifier already spent, by an earlier row of this batch included (`SKIP_SPENT` = 2),
-  `refund = 1` against a root younger than `REFUND_DELAY` (`SKIP_REFUND_EARLY` = 4, §1.7), or
-  an Aave payout whose shares convert to 0 assets (§1.3), whose fee exceeds its assets at this
-  rate, or that Aave cannot pay (liquidity, pause) (`SKIP_AAVE` = 3). These depend on chain
-  state that can change between admission and inclusion.
-* **Settled rows**: both nullifiers spent, the three outputs inserted, `Transact` (as the
-  direct path, so wallets see one leaf stream), and if `publicOut ≠ 0`, `Payout`,
-  `assets − fee` to the recipient and the fee to the relayer, summed over runs of settled rows
-  with the same relayer and token.
-* `BatchSubmitted(digest, settled, skipped)`.
-* A certified digest can be settled again: every row already settled is then skipped as spent,
-  so a replay moves nothing.
+* **Skips.** For a statically valid row the pool applies the following checks
+  in order. The first failure emits `BatchSlotSkipped(s, reason)`. That row
+  spends no nullifiers, inserts no leaves and pays no fee.
+  1. The root is absent from `rootTime` (`SKIP_UNKNOWN_ROOT` = 5). A batch
+     never commits a root. Call `commitRoot` first for new deposits.
+  2. The block timestamp exceeds the expiry (`SKIP_EXPIRED` = 1).
+  3. Either nullifier is spent, including by an earlier row of this batch
+     (`SKIP_SPENT` = 2).
+  4. A refund uses a root younger than `REFUND_DELAY` (`SKIP_REFUND_EARLY` = 4, §1.7).
+  5. An Aave payout converts to zero assets, falls short of the fee or
+     cannot be redeemed (`SKIP_AAVE` = 3, §1.3).
+* **Settled rows.** The pool marks both nullifiers spent, inserts three outputs
+  and emits `Transact`, as on the direct path. A nonzero public output also
+  emits `Payout`. The recipient receives `assets − fee`. The pool groups fees
+  by relayer and token, paying the accumulated amount when a nonzero fee
+  changes either of them and at the end of the batch.
+* **Summary.** The pool emits `BatchSubmitted(digest, settled, skipped)` after
+  processing the real rows.
+* **Retries.** A certificate authenticates the digest. It does not consume the
+  rows. Every call to `settle` rechecks their eligibility. A row that settled
+  cannot pay again because its nullifiers stay spent. A skipped row can settle
+  under the same certificate if it becomes eligible at or before its expiry.
+  For example, an unknown root can be committed while it is still current. See
+  `test_skipped_rows_can_settle_under_the_same_certificate` in
+  `seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`.
 
-**Bounded payouts.** Each call must fit the execution cap of 2^24 gas. Under Amsterdam,
+**Bounded payouts.** Apply the gas rules for the target chain and fork (§0).
+Where EIP-8037 applies,
 creating accounts or storage entries also consumes state gas. Estimate the final payout
 against the intended state even if a previous receipt used far less than the execution cap.
 The [relayer](../../intent-service-rs/README.md#batch-route) allows a higher signed limit
@@ -3493,21 +3619,29 @@ The pool limits the gas it forwards to payees.
 
 ### B.5 Measurements
 
-Forge (`test/seal/SealPoolBatch.t.sol`: the committed sixteen-slot fixture, 8 real slots of
-withdrawals and transfers in ETH and a token, through the generated root verifier) and Anvil
-(`scripts/hash-based/e2e-batch.sh`). Transaction gas is `21,000 + 4 · zero bytes + 16 ·
-non-zero bytes + execution`, or the EIP-7623 floor if higher, each transaction cold.
+**Release fixture.** The committed 16-slot proof covers eight real rows
+(seven with a public payout and one private transfer) and eight padding rows.
+The test uses ETH and a local token. Each transaction starts cold. A
+subsequent root commitment is separate. The Forge column uses the meter in
+`seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`. The signed column
+uses the same proof and the client versions in §5.3. These are local
+measurements with the release verifiers and pool. The settlement cost depends
+on token behavior and the starting state.
 
-| Four transactions, fixture, 8 real slots | Gas |
-|---|---:|
-| `authenticateCompact` of the FRI paths | 2,302,970 |
-| `authenticateCompact` of the input paths | 2,478,560 |
-| `certify` | 10,368,848 |
-| `settle` with an empty proof | 2,010,674 |
-| **Total** (2,145,132 per action) | **17,161,052** |
+| Call | Calldata bytes | Forge gas estimate | Signed gas used on Osaka |
+|---|---:|---:|---:|
+| `authenticateCompact` for FRI paths | 57,284 | 2,302,970 | 2,302,970 |
+| `authenticateCompact` for input paths | 61,700 | 2,478,560 | 2,478,560 |
+| `certify` | 80,772 | 10,368,848 | 10,378,690 |
+| `settle` with an empty proof | 4,516 | 2,010,674 | 2,040,587 |
+| **Total** | **204,272** | **17,161,052** | **17,200,807** |
 
-The route these replaced (count-bound tag, every slot required to settle) cost 17,165,018 for
-the same fixture with its tag changed to `BATCH_TAG`; skipping instead of reverting adds no gas.
+The receipts average 2,150,101 gas per settled action, rounded to the nearest
+unit. Each of the four transactions fits the Osaka cap separately. Run
+`just test-contracts -vv --match-test test_four_transactions_settle_8_real_slots`
+to reproduce the Forge column. For current fee planning, use
+[measurements on an Ethereum fork](../operations/COSTS.md#mixed-withdrawals-through-the-relayer)
+and simulate the actual settlement (§B.4).
 
 Earlier eight-slot measurements, one transaction with the whole root proof (the route the
 four transactions replaced):
@@ -3661,9 +3795,13 @@ recursion stack. A comparable Seal experiment would verify two real Seal childre
 bind their ordered public values, and measure both the fold and its conversion to
 an EVM-verifiable terminal proof. [leanVM benchmark and architecture](https://github.com/leanEthereum/leanVM/tree/ca09ce81eb76dde37b5dbd1ddff0e8d75db8d8bf#recursion)
 
-**On-chain check.** The root key matched the committed fixture byte for byte.
-A fresh `make e2e-batch` run settled all 8 withdrawals in 16,481,043 gas
+**Earlier eight-slot check.** Before the switch to split verification, one
+Anvil run settled all 8 withdrawals in 16,481,043 gas
 (296,173 below the cap), with 206,044 bytes of root proof calldata. Root prover
 scheduling keeps the verifier key, proof format and contract code fixed. Query
 proof of work can select different valid witnesses, which changes the calldata
 for independently proved batches.
+
+For the release route run `just test-pool-e2e-batch`. It uses the 16-slot
+key and eight real withdrawals by default. Each of the four transactions
+has its own gas limit. Set `E2E_SLOTS=16` to fill the batch.

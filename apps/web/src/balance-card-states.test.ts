@@ -352,7 +352,7 @@ describe("the balance card's own props", () => {
 });
 
 describe("the pool's balance card", () => {
-  it("never says 'Valuation unavailable' either", () => {
+  it("shows a skeleton until it can show a whole USD total", () => {
     for (const [priceCase, prices] of Object.entries(priceCases))
       for (const inventoryReady of [false, true])
         for (const loading of [false, true]) {
@@ -384,6 +384,11 @@ describe("the pool's balance card", () => {
           );
           for (const text of FORBIDDEN)
             expect(html, `pool, prices ${priceCase}`).not.toContain(text);
+          expect(html).toContain(
+            inventoryReady && pooled.complete
+              ? 'data-testid="pool-balance"'
+              : 'data-testid="pool-balance-skeleton"',
+          );
         }
   });
 });

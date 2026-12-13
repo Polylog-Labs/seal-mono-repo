@@ -49,6 +49,13 @@ def wordKey (c : Bool) :
 def encode {c : Bool} (seed : Seed) (key : Key c) : Wire :=
   firstKey seed key.1 key.2
 
+theorem not_refill {c : Bool} (seed : Seed) (key : Key c) : (encode seed key).length ≠ 32 := by
+  rw [encode, key_length]
+  split <;> decide
+
+def initial {c : Bool} (seed : Seed) (key : Key c) : FlushKey :=
+  ⟨encode seed key, not_refill seed key⟩
+
 def unpackKey (c : Bool) (q : Wire) : Key c :=
   let pv := fun i : Fin (publicCount c) =>
     let packed : Fin (256^4) := finFunctionFinEquiv fun j : Fin 4 =>

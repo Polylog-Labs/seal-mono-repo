@@ -123,9 +123,11 @@ test("records each step once and reuses it on the next run", async () => {
   await second.step("Register USDC", "call", "SealPool", send());
   assert.equal(sent(), 2);
 
+  await second.complete();
   const saved = JSON.parse(
     await readFile(resolve(directory, JOURNAL_FILE), "utf8"),
   );
+  assert.ok(Number.isFinite(Date.parse(saved.completedAt)));
   assert.deepEqual(
     saved.steps.map(({ step, status, address }: any) => [
       step,

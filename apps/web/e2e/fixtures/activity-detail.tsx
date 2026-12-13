@@ -287,14 +287,14 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
   const sent = (value: string, token = "USDC"): DetailRow => ({
     label: "Sent",
     value,
-    amount: true,
+    amount: "nearest",
     token,
     place: "lead",
   });
   const lead = (label: string, value: string, token?: string): DetailRow => ({
     label,
     value,
-    amount: true,
+    amount: "nearest",
     token,
     place: "lead",
   });
@@ -420,7 +420,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
       {
         title: "Payment received",
         summary:
-          "Someone paid you privately. Only you and they know it was you.",
+          "Someone paid you privately. Only you and the sender can see how much you received.",
         status: { label: "Claimed", tone: "done" },
         time,
         rows: [
@@ -465,7 +465,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
         rows: [
           lead("Withdrawn", "200 USDC", "USDC"),
           { label: "To", value: "Your funding wallet", place: "lead" },
-          { label: "Fee", value: "0.1 USDC", amount: true },
+          { label: "Fee", value: "0.1 USDC", amount: "up" },
         ],
         transactions: [tx("Withdrawal", 13)],
       },

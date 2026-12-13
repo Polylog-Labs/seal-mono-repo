@@ -19,15 +19,20 @@ typecheck: build-sdk typecheck-web
 typecheck-web *args:
     npm --prefix apps/web run typecheck -- "$@"
 
-# Repository, CI planner, frontend policy, mirror, probe, release manifest, testnet and relayer-wire tests.
+# Test the repository, build and release checks. Pass Node test options before the files.
 [group('test')]
 test-repository *args: build-sdk
-    {{node}} --test scripts/tests/unit/repository.test.ts scripts/tests/unit/ci-changes.test.ts scripts/tests/unit/frontend-policy.test.ts scripts/tests/unit/mirror.test.ts scripts/tests/unit/ops-probe.test.ts scripts/tests/unit/release-manifest.test.ts scripts/tests/unit/mainnet-deployment.test.ts scripts/tests/unit/testnet.test.ts scripts/tests/unit/relayer-wire.test.ts "$@"
+    {{node}} --test "$@" scripts/tests/unit/*.test.ts
 
-# Deployment journal, solver custody and listing code-hash tests.
+# Test deployment planning, custody checks and the journal without sending transactions.
 [group('test')]
 test-deploy *args:
-    {{node}} --test scripts/tests/unit/deploy-journal.test.ts scripts/tests/unit/solver-custody.test.ts scripts/tests/unit/listing-code-hash.test.ts "$@"
+    {{node}} --test "$@" scripts/tests/deploy/*.test.ts
+
+# Measure the scripts/lib modules loaded by the local Node suites, one test file at a time.
+[group('test')]
+test-script-coverage: build-sdk
+    {{node}} --test --test-concurrency=1 --experimental-test-coverage '--test-coverage-include=scripts/lib/*.ts' scripts/tests/unit/*.test.ts scripts/tests/deploy/*.test.ts
 
 # Run the SDK's unit tests.
 [group('test')]
@@ -43,6 +48,29 @@ test-web *args:
 [group('test')]
 test-landing *args:
     npm --prefix config/npm exec -- vitest run --root apps/landing --exclude 'e2e/**' "$@"
+
+# Include unimported sources. Vitest writes each report outside the package it measures.
+coverage_flags := "--maxWorkers=1 --testTimeout=30000 --coverage.enabled --coverage.provider=istanbul --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.reporter=html '--coverage.exclude=**/*.test.{ts,tsx}' '--coverage.exclude=**/*.d.ts'"
+
+# Measure SDK unit coverage in .local/coverage/sdk.
+[group('test')]
+test-sdk-coverage *args:
+    just test-sdk {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/sdk" '--coverage.include=src/**/*.ts' "$@"
+
+# Combine SDK unit coverage with the wallet and statement checks on a local Ethereum fork.
+[group('test')]
+test-sdk-fork-coverage block: build-sdk build-contracts check-stark-prover
+    STARK_SDK_FORK_BLOCK="$1" vitest run --config scripts/tests/integration/sdk-coverage.config.ts
+
+# Measure wallet and server unit coverage in .local/coverage/web.
+[group('test')]
+test-web-coverage *args: build-sdk
+    just test-web {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/web" '--coverage.include=src/**/*.{ts,tsx}' '--coverage.include=server/**/*.ts' '--coverage.exclude=src/test-storage-setup.ts' "$@"
+
+# Measure landing page unit coverage in .local/coverage/landing.
+[group('test')]
+test-landing-coverage *args:
+    just test-landing {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/landing" '--coverage.include=*.ts' '--coverage.include=src/**/*.ts' "$@"
 
 # Test the documentation site: navigation, prerendered pages, search, links and routes.
 [group('test')]
@@ -97,6 +125,11 @@ lint-solidity *args:
 test-contracts *args: setup-contracts
     cd seal-pool/packages/contracts && forge test --match-path 'test/seal/*' "$@"
 
+# Run the entire suite with a pinned Ethereum fork and fresh CLI and browser proofs (ETH_RPC_URL).
+[group('contracts')]
+test-contracts-release block seed='0x145': setup-contracts
+    scripts/hash-based/test-contracts-release.sh "$@"
+
 # Run the Solidity suites without the invariant campaigns.
 [group('contracts')]
 test-contracts-unit *args: setup-contracts
@@ -106,6 +139,19 @@ test-contracts-unit *args: setup-contracts
 [group('contracts')]
 test-contracts-invariants *args: setup-contracts
     FOUNDRY_PROFILE=security forge test --root seal-pool/packages/contracts --match-path 'test/seal/*Invariant.t.sol' "$@"
+
+# Compare the batch fixture's slot decisions, leaf growth, credits and transfers with Lean.
+[group('contracts')]
+test-batch-payouts: setup-contracts formally-verify
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trace=$(mktemp)
+    trap 'rm -f "$trace"' EXIT
+    contracts="$PWD/seal-pool/packages/contracts"
+    forge test --threads 1 --root "$contracts" --match-contract '^SealPoolBatchTest$' \
+        --match-test '^test_(grouped|skipped)_batch_payouts' --color never -vv | tee "$trace"
+    cd formal-verification/hash-based
+    lake env lean --run evidence/CheckBatchPayout.lean "$contracts/test/fixtures/seal/batch/batch.json" "$trace"
 
 # Show unfiltered compiler diagnostics against config/solc-warning-exceptions.json.
 [group('contracts')]
@@ -160,6 +206,11 @@ test-root-arithmetic:
 formally-verify-stark-arklib:
     cd formal-verification/hash-based/arklib && lake build
     cd formal-verification/hash-based/arklib && lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
+
+# Compare Lean's FRI index blocks with the compiled verifier runtimes.
+[group('prover')]
+check-compiled-index: build-contracts
+    python3 -B scripts/hash-based/compiled_reversal.py
 
 # Check the pinned hash-based browser prover (releases/prover/seal-wasm) against its manifest and sources.
 [group('prover')]

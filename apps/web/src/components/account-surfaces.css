@@ -179,8 +179,7 @@
 .account-activity-list .activity-row-group:last-child {
   border-bottom: 0;
 }
-/* An open row and its details are one panel: one background, the details straight under the
-   row's text column (past its 33 px icon and 16 px gap), with no box of their own. */
+/* Keep one highlight behind the header and its details, with the same rule as between rows. */
 .account-activity-list .activity-row-group.is-open {
   position: relative;
   isolation: isolate;
@@ -193,6 +192,9 @@
   border-radius: 12px;
   background: var(--blue-soft);
 }
+.account-activity-list .activity-row.is-openable[aria-expanded="true"] {
+  border-bottom: 1px solid var(--border);
+}
 .account-activity-list
   .activity-row-group.is-open
   .activity-row.is-openable[aria-expanded="true"]::before {
@@ -202,8 +204,9 @@
   grid-column: 1 / -1;
   min-width: 0;
   max-width: 680px;
-  margin: 0 0 0 49px;
-  padding: 2px 0 20px;
+  margin-inline-start: 49px; /* past the icon and its gap */
+  padding-block: 12px 20px;
+  padding-inline-start: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
   .account-activity-list .activity-chevron svg {
@@ -315,11 +318,11 @@ a.activity-explorer-link:focus-visible {
     margin-top: 0;
     padding: 16px 16px 6px;
   }
-  /* A phone has no room to spare beside it: the row's full width. */
+  /* Keep the small inset, without reserving an icon column on a phone. */
   .activity-row-details {
     max-width: none;
-    margin-left: 0;
-    padding: 2px 0 16px;
+    margin-inline-start: 0;
+    padding-bottom: 16px;
   }
   .account-activity-filters button {
     font-size: 12px;

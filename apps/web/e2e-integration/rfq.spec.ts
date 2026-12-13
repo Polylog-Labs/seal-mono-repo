@@ -10,6 +10,7 @@ import { openSwap } from "./fixtures/swap";
 import {
   config,
   environment,
+  forkAddress,
   eventually,
   rpc,
   transactionsSince,
@@ -20,6 +21,7 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   context,
 }) => {
   test.skip(!environment.maker, "The stack runs no RFQ maker");
+  const rfqAdapter = forkAddress("rfqAdapter").toLowerCase();
   const { problems } = await openFundedAccount(page, context, {
     tokens: { USDC: "6000" },
     eth: "1",
@@ -64,11 +66,7 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   const settled = await eventually(
     "the RFQ settlement",
     () =>
-      transactionsSince(
-        fromBlock,
-        (tx) =>
-          tx.to?.toLowerCase() === config.sealPool.rfqAdapter!.toLowerCase(),
-      ),
+      transactionsSince(fromBlock, (tx) => tx.to?.toLowerCase() === rfqAdapter),
     (txs) => txs.length > 0,
     300,
   );
@@ -83,6 +81,7 @@ test("private quote: native ETH in Aave settles into USDC with quoted costs", as
   context,
 }) => {
   test.skip(environment.maker?.mode !== "live", "The fork needs a live maker");
+  const rfqAdapter = forkAddress("rfqAdapter").toLowerCase();
   const { problems } = await openFundedAccount(page, context, { eth: "3" });
   await walletDeposit(page, "ETH", "2", "aave");
   const fromBlock = await rpc.getBlockNumber();
@@ -112,11 +111,7 @@ test("private quote: native ETH in Aave settles into USDC with quoted costs", as
   const settled = await eventually(
     "the native ETH RFQ settlement",
     () =>
-      transactionsSince(
-        fromBlock,
-        (tx) =>
-          tx.to?.toLowerCase() === config.sealPool.rfqAdapter.toLowerCase(),
-      ),
+      transactionsSince(fromBlock, (tx) => tx.to?.toLowerCase() === rfqAdapter),
     (txs) => txs.length > 0,
     300,
   );
@@ -132,6 +127,7 @@ test("private quote: WBTC settles into wstETH through the funded maker", async (
   context,
 }) => {
   test.skip(environment.maker?.mode !== "live", "The fork needs a live maker");
+  const rfqAdapter = forkAddress("rfqAdapter").toLowerCase();
   const { problems } = await openFundedAccount(page, context, {
     eth: "1",
     tokens: { WBTC: "0.08" },
@@ -152,11 +148,7 @@ test("private quote: WBTC settles into wstETH through the funded maker", async (
   await eventually(
     "the WBTC to wstETH RFQ settlement",
     () =>
-      transactionsSince(
-        fromBlock,
-        (tx) =>
-          tx.to?.toLowerCase() === config.sealPool.rfqAdapter.toLowerCase(),
-      ),
+      transactionsSince(fromBlock, (tx) => tx.to?.toLowerCase() === rfqAdapter),
     (txs) => txs.length > 0,
     300,
   );

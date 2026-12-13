@@ -19,15 +19,15 @@ import {
   pickedOffer,
   RFQ_ACCEPT_ALLOWANCE_SECONDS,
   type DarkPoolMiss,
-  type DarkPoolResult,
+  type ListedMaker,
+  type QuoteDisplay,
   type MakerChoice,
   type MakerOffer,
   type RfqReference,
 } from "../../src/rfq-route";
 import { rfqReceive } from "../../src/trade-receive";
 import { applyAppearance, readAppearance } from "../../src/use-theme";
-import type { Config, TokenSymbol } from "../../src/types";
-import type { RfqListing } from "@seal-pool/sdk";
+import type { TokenSymbol } from "../../src/types";
 // The application's stylesheets, in main.tsx's order.
 import "../../src/styles.css";
 import "../../src/preview/preview.css";
@@ -42,7 +42,6 @@ import "../../src/account-polish.css";
 import "../../src/shell.css";
 // PositionApp's own, which the Swap page loads with it.
 import "../../src/position-app.css";
-import { testXWingKey } from "../../test-support/xwing-key";
 
 /**
  * The Swap page's three tabs as the app shows them, with the Private quotes
@@ -58,8 +57,8 @@ import { testXWingKey } from "../../test-support/xwing-key";
  * Synthetic data for browser tests; never imported by the application.
  */
 applyAppearance(readAppearance());
-const config = mock as unknown as Config;
-const positions = config.walletDeployment!.positions;
+const config = mock;
+const positions = config.walletDeployment.positions;
 // Idle positions: a share is one unit of the token.
 const sell = positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!;
 const buy = positions.find((p) => p.symbol === "WETH" && p.mode === "idle")!;
@@ -73,18 +72,14 @@ const listing = (
   pairs: [string, string][],
   minShares: bigint,
   maxShares: bigint,
-): RfqListing => ({
-  version: 2,
+): ListedMaker => ({
   maker,
-  encryptionKey: testXWingKey("ab", "rfq").slice(2),
   pairs: pairs.map(([sellPosition, buyPosition]) => ({
     sellPosition,
     buyPosition,
   })),
   minShares,
   maxShares,
-  expiresAt: now + 3600,
-  signature: "0x",
 });
 const state = params.get("state") ?? "quoted";
 const answer = params.get("answer");
@@ -130,19 +125,18 @@ const misses: Record<string, DarkPoolMiss> = {
   failed: "failed",
 };
 /** A round of quotes: `expiring` ones are usable for four seconds, `renewed` pay a little more. */
-const round = (kind: string, reference?: RfqReference): DarkPoolResult =>
-  ({
-    phase: "quoted",
-    reference: reference ?? market(kind === "outside" ? 25.5 : 24.9),
-    offers:
-      kind === "renewed"
-        ? [offer(MAKER, WETH(25.1)), offer(BOB, WETH(24.8))]
-        : [
-            offer(MAKER, WETH(25), kind === "expiring" ? 4 : 105),
-            offer(BOB, WETH(24.8), kind === "expiring" ? 4 : 105),
-          ],
-  }) as unknown as DarkPoolResult;
-const initial: DarkPoolResult | undefined =
+const round = (kind: string, reference?: RfqReference): QuoteDisplay => ({
+  phase: "quoted",
+  reference: reference ?? market(kind === "outside" ? 25.5 : 24.9),
+  offers:
+    kind === "renewed"
+      ? [offer(MAKER, WETH(25.1)), offer(BOB, WETH(24.8))]
+      : [
+          offer(MAKER, WETH(25), kind === "expiring" ? 4 : 105),
+          offer(BOB, WETH(24.8), kind === "expiring" ? 4 : 105),
+        ],
+});
+const initial: QuoteDisplay | undefined =
   state === "quoted" || state === "outside"
     ? round(state)
     : misses[state]

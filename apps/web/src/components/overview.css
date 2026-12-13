@@ -1,3 +1,12 @@
+/* On desktop the two cards share a grid row. The syncing message takes the
+   same space as the Activity link that replaces it. */
+@media (min-width: 761px) {
+  .overview-top .peace-text .welcome-syncing {
+    margin-top: 14px;
+    min-height: 40px;
+  }
+}
+
 /* The Overview's layout on a phone, for the account (AccountOverview) and the landing
    (OverviewHome): the balance card, the action tiles, the welcome card, the assets as a token
    list, then the other sections. Each part's own look is in its component's stylesheet. */
@@ -174,9 +183,6 @@
   }
   .app-shell .orders-empty > span {
     display: none;
-  }
-  .app-shell .orders-tabs button {
-    font-size: 15px;
   }
   .app-shell .account-activity-panel .panel-heading h2 {
     font-size: 20px;

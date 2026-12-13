@@ -92,7 +92,7 @@ def lookupLocal (seed : TraceAlpha.Seed) (extra : ℕ) (k : AlphaKey) (z : Quint
     ProbComp (Entry × Tables) :=
   match s.keys k with
   | some a => pure (a,s)
-  | none => record k z s <$> RefillTrace.program seed (alphaKeyEquiv.symm k) extra s.refills z
+  | none => record k z s <$> RefillTrace.program (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills z
 
 /-- The sampler itself changes only the simulator's tables. -/
 theorem lookup_local (seed : TraceAlpha.Seed) (extra : ℕ) (k : AlphaKey) (z : Quintic)
@@ -135,7 +135,7 @@ theorem fresh (hc : Agrees s c) (seed : TraceAlpha.Seed) (extra : ℕ)
     evaluate (dispatch seed extra k s) c =
       (($ᵗ Quintic) >>= fun z => (fun v => (((z,(record k z s v).1),(record k z s v).2),
          c.cacheQuery (.inr k) z)) <$>
-           RefillTrace.program seed (alphaKeyEquiv.symm k) extra s.refills z) := by
+           RefillTrace.program (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills z) := by
   rw [dispatch,evaluate_bind,evaluate_query,randomOracle.run_eq,hc k,miss]
   simp only [Option.map_none,bind_assoc,pure_bind,evaluate_map,lookup_local]
   simp [lookupLocal,miss]
@@ -277,13 +277,13 @@ theorem fresh_cost (hc : Agrees s c) (good : Good seed extra s n) (k : AlphaKey)
       (($ᵗ SamplerReply.World) >>= fun w =>
         let v := RefillTrace.publish s.refills w (3 + extra)
           (AlphaPrefix.encode seed (alphaKeyEquiv.symm k))
-        match ChallengeView.sample seed (alphaKeyEquiv.symm k) extra s.refills w with
+        match ChallengeView.sample (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills w with
         | some z => next (((z,(record k z s v).1),(record k z s v).2),c.cacheQuery (.inr k) z)
         | none => exhausted v)
       (evaluate (dispatch seed extra k s) c >>= next) ≤
       1/(2:ℝ)^126 + (2*n+1)/(2:ℝ)^256 := by
   obtain ⟨seen,le,unseen⟩ := good.bounded
-  have result := RefillTrace.direct seed (alphaKeyEquiv.symm k) extra s.refills seen unseen
+  have result := RefillTrace.direct (AlphaPrefix.initial seed (alphaKeyEquiv.symm k)) extra s.refills seen unseen
     (fun choice v => match choice with
     | some z => next (((z,(record k z s v).1),(record k z s v).2),c.cacheQuery (.inr k) z)
     | none => exhausted v)

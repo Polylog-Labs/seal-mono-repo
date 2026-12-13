@@ -1,0 +1,216 @@
+/* The phone's account dock already owns the scroll area above the bottom navigation. */
+.dock-panel > .modal.mobile-unlock {
+  padding: 18px 16px;
+}
+.dock-panel > .mobile-unlock > .close-modal {
+  top: 10px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(circle, var(--input) 50%, transparent 52%);
+}
+.dock-panel .mobile-unlock .modal-header {
+  margin-bottom: 20px;
+  text-align: center;
+}
+.dock-panel .mobile-unlock .modal-header h2 {
+  max-width: none;
+  margin: 0;
+  padding-inline: 32px;
+  line-height: 28px;
+  font-size: clamp(19px, 5vw, 22px);
+  text-wrap: balance;
+}
+.mobile-unlock .account-flow {
+  gap: 18px;
+}
+.mobile-unlock .account-picker-one {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+.mobile-unlock .account-picker-one .account-avatar-lock {
+  bottom: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+}
+.mobile-unlock .account-picker-entry {
+  max-width: 100%;
+  gap: 3px;
+  line-height: 1.35;
+}
+.mobile-unlock .account-picker-entry strong {
+  font-size: 16px;
+}
+.mobile-unlock .account-picker-entry small {
+  font-size: 13px;
+}
+.mobile-unlock .account-picker {
+  min-width: 0;
+  max-height: min(32dvh, 248px);
+  overflow-y: auto;
+}
+.mobile-unlock .account-picker label {
+  border-radius: 14px;
+}
+.mobile-unlock .account-picker input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blue);
+}
+.mobile-unlock-methods {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  min-height: 142px;
+}
+.mobile-unlock-methods form {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.mobile-unlock .secret-field > label {
+  font-size: 14px;
+}
+.mobile-unlock .secret-input input {
+  min-width: 0;
+  min-height: 50px;
+  border-radius: 14px;
+  font-size: 16px !important;
+}
+.mobile-unlock .secret-input .icon-button {
+  width: 44px;
+  height: 44px;
+  right: 2px;
+}
+.mobile-unlock-methods .button.primary {
+  min-height: 52px;
+  gap: 9px;
+  border-radius: 15px;
+  font-size: 16px;
+  line-height: 1.3;
+  white-space: normal;
+}
+.mobile-unlock .mobile-unlock-methods .text-button {
+  justify-content: center;
+  min-height: 44px;
+  font-size: 15px;
+  white-space: normal;
+}
+.mobile-unlock .account-flow p.form-error {
+  color: var(--danger-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.mobile-unlock-options {
+  padding-inline: 14px;
+  border-radius: 16px;
+  background: var(--input);
+}
+.mobile-unlock-options .unlock-option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 10px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.mobile-unlock-options .unlock-option + .unlock-option {
+  border-top: 1px solid var(--border);
+}
+.mobile-unlock-options .unlock-option::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--muted);
+  border-right: 2px solid var(--muted);
+  transform: rotate(45deg);
+}
+.mobile-unlock-options svg {
+  width: 20px;
+  height: 20px;
+  color: var(--blue);
+}
+.mobile-unlock-options .unlock-option:active {
+  opacity: 0.65;
+}
+
+@media (max-width: 360px) {
+  .mobile-unlock-options {
+    padding-inline: 10px;
+  }
+  .mobile-unlock-options .unlock-option {
+    gap: 8px;
+    font-size: 14px;
+  }
+}
+
+/* Safari's address and tab bars leave less room than a Home Screen launch. */
+@media (max-height: 740px) {
+  .dock-panel > .modal.mobile-unlock {
+    padding-block: 12px;
+  }
+  .dock-panel > .mobile-unlock > .close-modal {
+    top: 4px;
+  }
+  .dock-panel .mobile-unlock .modal-header {
+    margin-bottom: 6px;
+  }
+  .mobile-unlock .account-flow {
+    gap: 10px;
+  }
+  .mobile-unlock .account-picker-one {
+    grid-template-columns: auto minmax(0, auto);
+    justify-content: center;
+    align-items: center;
+    text-align: start;
+  }
+  .mobile-unlock .account-picker-one .account-avatar {
+    max-width: 44px;
+    max-height: 44px;
+  }
+  .mobile-unlock .account-picker-one .account-avatar-lock {
+    bottom: -2px;
+    right: -2px;
+    width: 19px;
+    height: 19px;
+  }
+  .mobile-unlock-methods {
+    min-height: 132px;
+    gap: 4px;
+  }
+  .mobile-unlock-methods form {
+    gap: 10px;
+  }
+  .mobile-unlock .secret-input input {
+    min-height: 46px;
+  }
+  .mobile-unlock-methods .button.primary {
+    min-height: 48px;
+  }
+  .mobile-unlock-options .unlock-option {
+    min-height: 44px;
+  }
+}
+
+/* Keep focus and the last option in the visible, scrollable part of a short dock. */
+:root .side-dock:has(> .dock-panel:not([hidden]) > .mobile-unlock) {
+  bottom: var(--keyboard-inset, var(--mobile-nav-space, 76px));
+  padding-bottom: 12px;
+}

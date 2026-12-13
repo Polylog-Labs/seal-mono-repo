@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileUp, Fingerprint, KeyRound, Plus } from "lucide-react";
+import { FileUp, KeyRound, Plus } from "lucide-react";
 import {
   adoptDeviceKey,
   openPrivateAccount,
@@ -17,10 +17,12 @@ import { AccountAvatar } from "./AccountAvatar";
 import { WrongPasswordError, importVaultKey } from "../../account-file";
 import { PasskeyCancelledError, passkeyVaultKey } from "../../passkey-unlock";
 import {
+  PasskeyIcon,
   unlockWithPasskeyLabel,
   useSavedPasskey,
   usePasskeySupport,
 } from "./PasskeyUnlock";
+import { MobileUnlockMethods, MobileUnlockOptions } from "./MobileUnlock";
 import { normalizePassword } from "../../account-argon2";
 import { recordPasswordCheck } from "../../account-backup-status";
 import { SecretField } from "./PasswordFields";
@@ -79,6 +81,7 @@ export function AccountWelcomeChoices({
 }
 
 export function UnlockAccount({
+  phone,
   config,
   accounts,
   preferred,
@@ -88,6 +91,7 @@ export function UnlockAccount({
   create,
   restore,
 }: {
+  phone: boolean;
   config: Config;
   accounts: SavedAccount[];
   preferred?: string;
@@ -125,7 +129,7 @@ export function UnlockAccount({
   const passkey = Boolean(supported && saved);
   /** Both answers are in: until then the password field doesn't take the focus. */
   const known = supported !== undefined && (!account || saved !== undefined);
-  /** The passkey was cancelled or failed: the password field takes the focus. */
+  /** Password requested, or the passkey was cancelled: the password field takes focus. */
   const [fallback, setFallback] = useState(false);
   /** Asks another tab holding the account to release it, once, as the password unlock does. */
   async function claimed<T>(id: string, attempt: () => Promise<T>) {
@@ -236,6 +240,33 @@ export function UnlockAccount({
     ? plural(mismatch.characters, "# characters", "# characters")
     : "";
   const strong = { strong: (text: string) => <strong>{text}</strong> };
+  const passwordForm = (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void unlock({ password });
+      }}
+    >
+      <SecretField
+        key={fallback ? "fallback" : known ? "known" : "pending"}
+        label={t("Device password")}
+        show={t("Show device password")}
+        hide={t("Hide device password")}
+        value={password}
+        onChange={setPassword}
+        autoComplete="current-password"
+        disabled={!!working}
+        // A phone's keyboard would cover the passkey button: the field waits to be tapped.
+        autoFocus={fallback || (!phone && known && !passkey)}
+      />
+      <button
+        className={`button full-width ${!phone && passkey ? "secondary" : "primary"}`}
+        disabled={!password || !!working}
+      >
+        <KeyRound size={16} /> {t("Unlock")}
+      </button>
+    </form>
+  );
   return (
     <div className="account-flow">
       {accounts.length > 1 && (
@@ -250,12 +281,13 @@ export function UnlockAccount({
                 disabled={!!working}
                 onChange={() => {
                   setSelected(entry.id);
+                  setPassword("");
                   setError("");
                   setMismatch(undefined);
                   setFallback(false);
                 }}
               />
-              <AccountAvatar account={entry} size={28} />
+              <AccountAvatar account={entry} size={phone ? 36 : 28} />
               <span className="account-picker-entry">
                 <strong>{entry.label}</strong>
                 {entry.address && (
@@ -268,7 +300,11 @@ export function UnlockAccount({
       )}
       {accounts.length === 1 && account && (
         <p className="account-picker-one">
-          <AccountAvatar account={account} size={28} />
+          <AccountAvatar
+            account={account}
+            size={phone ? 60 : 28}
+            lock={phone}
+          />
           <span className="account-picker-entry">
             <strong>{account.label}</strong>
             {account.address && (
@@ -277,44 +313,35 @@ export function UnlockAccount({
           </span>
         </p>
       )}
-      {passkey && (
+      {phone ? (
+        <MobileUnlockMethods
+          ready={known}
+          passkey={passkey}
+          usePassword={fallback}
+          busy={!!working}
+          onPasskey={() => void unlockWithPasskey()}
+          onPassword={() => setFallback(true)}
+        >
+          {passwordForm}
+        </MobileUnlockMethods>
+      ) : (
         <>
-          <button
-            type="button"
-            className="button full-width primary"
-            disabled={!!working}
-            onClick={() => void unlockWithPasskey()}
-          >
-            <Fingerprint size={16} /> {unlockWithPasskeyLabel()}
-          </button>
-          <p className="unlock-or">{t("or enter your device password")}</p>
+          {passkey && (
+            <>
+              <button
+                type="button"
+                className="button full-width primary"
+                disabled={!!working}
+                onClick={() => void unlockWithPasskey()}
+              >
+                <PasskeyIcon size={16} /> {unlockWithPasskeyLabel()}
+              </button>
+              <p className="unlock-or">{t("or enter your device password")}</p>
+            </>
+          )}
+          {passwordForm}
         </>
       )}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void unlock({ password });
-        }}
-      >
-        <SecretField
-          key={fallback ? "fallback" : known ? "known" : "pending"}
-          label={t("Device password")}
-          show={t("Show device password")}
-          hide={t("Hide device password")}
-          value={password}
-          onChange={setPassword}
-          autoComplete="current-password"
-          disabled={!!working}
-          // A phone's keyboard would cover the passkey button: the field waits to be tapped.
-          autoFocus={fallback || (known && !passkey)}
-        />
-        <button
-          className={`button full-width ${passkey ? "secondary" : "primary"}`}
-          disabled={!password || !!working}
-        >
-          <KeyRound size={16} /> {t("Unlock")}
-        </button>
-      </form>
       {working && <Working label={working} />}
       {error && (
         <p className="form-error" role="alert">
@@ -369,20 +396,34 @@ export function UnlockAccount({
           </ul>
         </details>
       )}
-      <p className="unlock-or">{t("or")}</p>
-      <FileButton
-        label={t("Restore from recovery file")}
-        disabled={!!working}
-        onFile={(file) => restore(file)}
-      />
-      <div className="account-links">
-        <button type="button" className="text-button" onClick={() => restore()}>
-          <KeyRound size={15} /> {t("Forgot it? Use your recovery words")}
-        </button>
-        <button type="button" className="text-button" onClick={create}>
-          <Plus size={15} /> {t("Create a new account")}
-        </button>
-      </div>
+      {phone ? (
+        <MobileUnlockOptions
+          busy={!!working}
+          restore={restore}
+          create={create}
+        />
+      ) : (
+        <>
+          <p className="unlock-or">{t("or")}</p>
+          <FileButton
+            label={t("Restore from recovery file")}
+            disabled={!!working}
+            onFile={(file) => restore(file)}
+          />
+          <div className="account-links">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => restore()}
+            >
+              <KeyRound size={15} /> {t("Forgot it? Use your recovery words")}
+            </button>
+            <button type="button" className="text-button" onClick={create}>
+              <Plus size={15} /> {t("Create a new account")}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

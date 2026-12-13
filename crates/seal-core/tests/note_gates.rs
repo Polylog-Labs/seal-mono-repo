@@ -141,13 +141,10 @@ impl Gates {
     }
 
     fn nonzero_commitment(&mut self, cmi: usize, dummy: usize, witness: usize) {
-        let dot = (0..DIGEST).fold(Expr::ZERO, |sum, j| {
-            sum + local(COL_OUTPUT + j) * local(witness + j)
-        });
         self.require(
             "nonzero enabled commitment",
             cmi,
-            dot + local(dummy) - Expr::ONE,
+            commitment_body(dummy, witness),
         );
     }
 
@@ -298,8 +295,15 @@ impl PathColumns {
     }
 }
 
+fn commitment_body(dummy: usize, witness: usize) -> Expr {
+    let dot = (0..DIGEST).fold(Expr::ZERO, |sum, j| {
+        sum + local(COL_OUTPUT + j) * local(witness + j)
+    });
+    dot + local(dummy) - Expr::ONE
+}
+
 // Export the actual expression, rather than the reference used to locate it.
-fn root_expr_lean(expr: &Expr) -> String {
+fn expr_lean(expr: &Expr) -> String {
     use p3_uni_stark::SymbolicExpr as S;
 
     match expr {
@@ -307,35 +311,29 @@ fn root_expr_lean(expr: &Expr) -> String {
         S::Leaf(BaseLeaf::Variable(variable)) => {
             let source = match variable.entry {
                 BaseEntry::Main { offset: 0 } => "traceRow",
+                BaseEntry::Main { offset: 1 } => "nextRow",
                 BaseEntry::Periodic => "periodic",
                 BaseEntry::Public => "pv",
-                ref entry => panic!("unexpected public-root source: {entry:?}"),
+                ref entry => panic!("unexpected note gate source: {entry:?}"),
             };
             format!("{source} {}", variable.index)
         }
-        S::Sub { x, y, .. } => format!("({} - {})", root_expr_lean(x), root_expr_lean(y)),
-        S::Mul { x, y, .. } => format!("({} * {})", root_expr_lean(x), root_expr_lean(y)),
-        _ => panic!("unexpected public-root operator"),
+        S::Add { x, y, .. } => format!("({} + {})", expr_lean(x), expr_lean(y)),
+        S::Sub { x, y, .. } => format!("({} - {})", expr_lean(x), expr_lean(y)),
+        S::Mul { x, y, .. } => format!("({} * {})", expr_lean(x), expr_lean(y)),
+        _ => panic!("unexpected note gate operator"),
     }
 }
 
-// Compile the expected equations together with the emitted AIR so their
-// expression identifiers share one namespace. Export only the original AIR
-// expressions, after checking that every lane has exactly one match.
-fn root_lanes(
+// Compile expected equations in the same namespace as the emitted AIR. Program
+// groups consecutive equations by selector and preserves their order. Return
+// the original expressions at their constraint indices, never the search keys.
+fn exported<const N: usize>(
     mut expressions: Vec<Expr>,
-    gate: usize,
-    dummy: usize,
-    public: usize,
-) -> (Vec<usize>, String, String) {
+    expected: [Expr; N],
+) -> [(usize, String); N] {
     let count = expressions.len();
-    for lane in 0..DIGEST {
-        expressions.push(
-            selector(gate)
-                * ((Expr::ONE - local(dummy))
-                    * (local(COL_OUTPUT + lane) - var(BaseEntry::Public, public + lane))),
-        );
-    }
+    expressions.extend(expected);
     let program = Program::compile(&expressions);
     let ids: Vec<_> = program
         .groups
@@ -344,36 +342,48 @@ fn root_lanes(
         .collect();
     assert_eq!(ids.len(), expressions.len());
     let (emitted, expected) = ids.split_at(count);
-    let indices: Vec<_> = expected
-        .iter()
-        .map(|gate| {
-            let mut matches = emitted.iter().enumerate().filter(|(_, id)| *id == gate);
-            let (index, _) = matches.next().expect("missing emitted public-root lane");
-            assert!(
-                matches.next().is_none(),
-                "ambiguous emitted public-root lane"
-            );
-            index
-        })
-        .collect();
-    let lanes = indices
+    std::array::from_fn(|i| {
+        let mut matches = emitted
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| **id == expected[i]);
+        let (index, _) = matches.next().expect("missing emitted note gate");
+        assert!(matches.next().is_none(), "ambiguous emitted note gate");
+        (index, expr_lean(&expressions[index]))
+    })
+}
+
+fn root_lanes(
+    expressions: Vec<Expr>,
+    gate: usize,
+    dummy: usize,
+    public: usize,
+) -> (Vec<usize>, String, String) {
+    let expected = std::array::from_fn::<_, DIGEST, _>(|lane| {
+        selector(gate)
+            * ((Expr::ONE - local(dummy))
+                * (local(COL_OUTPUT + lane) - var(BaseEntry::Public, public + lane)))
+    });
+    let matches = exported(expressions, expected);
+    let lanes = render_lanes(&matches);
+    let indices = matches.iter().map(|(index, _)| *index).collect();
+    (indices, matches[0].1.clone(), lanes)
+}
+
+fn render_lanes(matches: &[(usize, String); DIGEST]) -> String {
+    matches
         .iter()
         .enumerate()
-        .map(|(lane, index)| {
-            format!(
-                "  | {} => {}",
-                if lane + 1 == DIGEST {
-                    "_".into()
-                } else {
-                    lane.to_string()
-                },
-                root_expr_lean(&expressions[*index])
-            )
+        .map(|(lane, (_, expression))| {
+            let pattern = if lane + 1 == DIGEST {
+                "_".into()
+            } else {
+                lane.to_string()
+            };
+            format!("  | {pattern} => {expression}")
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    let first = root_expr_lean(&expressions[indices[0]]);
-    (indices, first, lanes)
+        .join("\n")
 }
 
 fn selector_table(period: &[F]) -> String {
@@ -390,11 +400,11 @@ fn selector_table(period: &[F]) -> String {
         .join(",\n  ")
 }
 
-fn check_root_export(name: &str, generated: &str) {
+fn check_note_export(name: &str, generated: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../formal-verification/hash-based/arklib/SealStark")
         .join(name);
-    if std::env::var_os("SEAL_REGENERATE_ROOT_LANE0").as_deref() == Some("1".as_ref()) {
+    if std::env::var_os("SEAL_REGENERATE_NOTE_GATES").as_deref() == Some("1".as_ref()) {
         fs::write(path, generated).unwrap();
     } else {
         assert_eq!(fs::read_to_string(path).unwrap(), generated);
@@ -446,7 +456,7 @@ def emittedLane (lane : Fin {DIGEST}) (periodic traceRow pv : Nat → F) : F :=
 end SealStark.TransactRootLane0
 "#
     );
-    check_root_export("TransactRootLane0Data.lean", &generated);
+    check_note_export("TransactRootLane0Data.lean", &generated);
 }
 
 #[test]
@@ -494,8 +504,11 @@ def emittedLane (lane : Fin {DIGEST}) (periodic traceRow pv : Nat → F) : F :=
 end SealStark.ConsolidateRootData
 "#
     );
-    check_root_export("ConsolidateRootData.lean", &generated);
+    check_note_export("ConsolidateRootData.lean", &generated);
 }
+
+#[path = "note_gates/input.rs"]
+mod input;
 
 #[test]
 fn transact_commitment_gates() {

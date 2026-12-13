@@ -310,6 +310,9 @@
   gap: 6px;
   min-width: 0;
 }
+.review-batch-tiers {
+  container-type: inline-size;
+}
 .review-batch-segments {
   display: flex;
   gap: 6px;
@@ -324,6 +327,12 @@
   border-radius: 10px;
   font-size: 13px;
   cursor: pointer;
+}
+@media (max-width: 760px) {
+  .review-batch-segment {
+    min-height: 44px;
+    align-items: center;
+  }
 }
 .review-batch-segment:has(input:checked) {
   border-color: var(--blue);
@@ -389,7 +398,18 @@
 .review-batch-fee {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+/* The fee shares the label column on a narrow card, including in the desktop side panel. */
+@container (max-width: 360px) {
+  .review-batch-tier {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .review-batch-fee {
+    grid-column: 2;
+    font-weight: 600;
+  }
 }
 .review-batch-advice {
   margin: 0;
