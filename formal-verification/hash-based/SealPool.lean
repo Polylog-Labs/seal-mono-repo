@@ -28,6 +28,7 @@ import SealPool.OpeningBinding
 import SealPool.ShareRows
 import SealPool.SpendBinding
 import SealPool.History
+import SealPool.SettlementRoots
 import SealPool.Authorization
 import SealPool.SingleSpending
 import SealPool.Conservation

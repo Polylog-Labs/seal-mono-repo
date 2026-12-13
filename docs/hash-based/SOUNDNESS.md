@@ -731,7 +731,7 @@ the leaf. `selected_injective` and `selected_lt` check that these rows
 are disjoint across inputs and inside the trace, including the layout
 where NK precedes CM1.
 
-Four Rust tests locate another 299 expressions in the direct AIRs and
+Five Rust tests locate another 315 expressions in the direct AIRs and
 export the original expressions with their constraint numbers.
 
 | Export | Transact | Consolidation | What Lean checks |
@@ -740,6 +740,7 @@ export the original expressions with their constraint numbers.
 | `RouteData` | 48 | 16 | Key selection, propagation, absorption and public nullifier lanes |
 | `AmountData` | 33 | 33 | Range bits, little-endian reconstruction, limb rotation and register holds |
 | `OwnerData` | 60 | 49 | Key and precommitment headers, secret copies, refund and pending bits, and digest routing |
+| `PendingData` | 16 | 0 | NKP tag, public scope, low and high index words and the selected pending key |
 
 `transactSlot_correct` checks the signed share selector at the two input
 rows. `consolidateSlot_correct` checks the other layout's selector at all
@@ -786,9 +787,59 @@ They assume vanishing of the indicated gates on a trace, a snapshot
 matching the root and the ordinary owner data of the referenced
 output at creation. Both retain the explicit collision alternatives in
 `OrdinaryNullifier.Certified` and
-`NoteAuthentication.SnapshotCollision`. The remaining work includes
-extracting such a trace from an accepted proof, covering pending
-payments and verifying the Rust exporter and Solidity translation.
+`NoteAuthentication.SnapshotCollision`.
+
+[`TransactPending.Checks.certified`](../../formal-verification/hash-based/arklib/SealStark/PendingSlot.lean)
+covers a real pending input in either transact slot. It adds the NKP
+permutation, giving 40 distinct permutations per input. The pending
+bit reaches NKP from PRE. The low and high position words at NKP
+come from the same two counters as the Merkle path. The row hashes
+the pending key tag, the precommitment forwarded to CM1, the five
+public scope words and those two position words. Three transitions
+keep the selected key until NF publishes the nullifier.
+
+`TransactPending.claim_refund` compares two such traces. The snapshots
+may differ by appended notes. The position and scope must agree, the
+public refund bits must select claim and refund respectively, and
+the note at that position must have the creator's pending opening.
+The result gives equal public nullifiers and identifies both spending
+public keys, or exhibits a discrepancy in the path or compared
+openings. It assumes neither equal secrets nor equal output digests.
+
+For the pool model, [`SettlementRoots.reachable`](../../formal-verification/hash-based/SealPool/SettlementRoots.lean)
+derives the scope and a prefix of the commitment log for every accepted
+statement. It follows direct calls, actions, consolidation and settlement
+of each batch row. A skipped row adds no statement. This induction needs
+no openings or extracted witnesses. `Recorded.refund_delay` proves
+that the chosen root was registered at least seven days before a
+successful refund. A direct call cannot register a new root and
+refund against it immediately. In a batch an early row is skipped.
+This is a bound on the root timestamp. The separate pool theorem
+`refundDelay` tracks insertion time under extraction and hash premises.
+
+[`TransactPending.accepted_claim_refund`](../../formal-verification/hash-based/arklib/SealStark/PendingHistory.lean)
+then takes two successful transaction records, each linked to its
+trace by the root, five scope limbs, refund flag and nullifier at the
+selected slot. It assumes openings matching the final commitment log
+and the creator's pending opening at the shared index. Both snapshots
+are prefixes of that log, in either order. The opposite refund flags
+distinguish the records. The pool's nullifier invariant makes their
+nullifiers distinct, so a claim and refund of that leaf together require
+a path, commitment or owner discrepancy. This conclusion is conditional
+on the public words matching those successful records.
+
+[`Reads.recorded`](../../formal-verification/hash-based/arklib/SealStark/PendingStatement.lean)
+derives that correspondence from a single canonical row read by the
+trace, the scope comparison and acceptance of the modeled statement
+for that row. The refund gate equates the pool's nonzero test with
+the AIR's test for one. `packed_recorded` uses the four-word loads
+and Montgomery reduction for a batch of up to 16 rows. It also recovers
+the exact prefix of encoded bytes, independently of the padding suffix.
+
+The proofs assume that the selected constraints vanish. Extracting
+a trace from an accepted proof, checking that deployed execution
+produces the modeled records and verifying the Rust exporter and
+Solidity translation remain open.
 
 To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the
@@ -808,6 +859,7 @@ lake env lean ../evidence/DirectRootAxioms.lean
 lake env lean ../evidence/InputCommitmentAxioms.lean
 lake env lean ../evidence/PathScheduleAxioms.lean
 lake env lean ../evidence/InputSlotAxioms.lean
+lake env lean ../evidence/PendingSlotAxioms.lean
 ```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and

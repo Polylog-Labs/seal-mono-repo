@@ -539,6 +539,35 @@ It pins ArkLib and its dependencies in its Lake manifest.
   public nullifiers agree and that each spending key hashes to the party
   selected by the refund bit, or gives a collision among the compared
   ownership or note blocks. Both spends use the same five public scope lanes.
+* [`TransactPending.claim_refund`](arklib/SealStark/PendingSlot.lean) applies
+  that statement to both slots of the direct transact layout, including
+  a claim and refund in different slots. Sixteen more equations from
+  `pending_key_export` bind the pending key tag, scope, position words
+  and digest selection. The index comes from the path. Each trace uses
+  40 distinct permutations per input, including NKP. The theorem keeps
+  the snapshot and creation hypotheses and the collision alternatives.
+  It does not imply extraction from verifier acceptance or enforcement
+  of the refund deadline.
+* [`SettlementRoots.reachable`](SealPool/SettlementRoots.lean) derives a
+  prefix of the commitment log and the pool scope for each accepted
+  statement, without extracting a witness. In
+  [`TransactPending.accepted_claim_refund`](arklib/SealStark/PendingHistory.lean)
+  the two roots can therefore refer to prefixes in either order. The
+  proof assumes that the public words match two successful records
+  and that the commitment log has the supplied openings. The pool
+  cannot have accepted the same nullifier twice, so successful claim
+  and refund of one pending leaf require a discrepancy in the path,
+  note or owner hashes. `Recorded.refund_delay` proves the seven-day
+  delay from registration of the selected root in direct calls,
+  actions and successful batch rows. This uses the public refund flag.
+* [`Reads.recorded` and `packed_recorded`](arklib/SealStark/PendingStatement.lean)
+  derive the selected fields from a single canonical 76-word row and
+  the scope comparison. The packed version follows the four-word
+  decoder and recovers the exact batch bytes before padding. Both
+  require acceptance of the corresponding modeled statement. The
+  refund gate makes the pool's nonzero test and the circuit's test
+  for one agree. From `arklib/`, run
+  `lake env lean ../evidence/PendingSlotAxioms.lean`.
 * `SealStark.OrdinaryNullifier.certified` checks ordinary nullifier derivation
   in transact and consolidation. The transact C register crosses seven
   transitions. Consolidation feeds the key directly into NF and selects the

@@ -28,15 +28,12 @@ theorem carry (ok : d.Correct) (h : d.Checks s t) {i : Nat}
   rw [ok.takeHi, periodic, active, Nat.cast_one, one_mul] at hi
   exact ⟨(mul_eq_zero.mp lo).resolve_left trans, (mul_eq_zero.mp hi).resolve_left trans⟩
 
-/-- Zero weights between the NK and NF rows transport the index read by NK. -/
-theorem initial (ok : d.Correct) (h : d.Checks s t) :
-    t (d.nf s) d.lo = t (d.input.key s) 9 ∧
-    t (d.nf s) d.hi = t (d.input.key s) 10 := by
-  obtain ⟨le, root⟩ := ok.bounds s
-  suffices ∀ i, d.input.key s ≤ i → i ≤ d.nf s →
-      t i d.lo = t (d.input.key s) 9 ∧ t i d.hi = t (d.input.key s) 10 from
-    this _ le le_rfl
-  intro i start stop
+/-- Until NF the path consumes no bits. This includes the pending key
+row, whose index words must agree with both the ordinary key and NF. -/
+theorem index_before_path (ok : d.Correct) (h : d.Checks s t) {i : Nat}
+    (start : d.input.key s ≤ i) (stop : i ≤ d.nf s) :
+    t i d.lo = t (d.input.key s) 9 ∧ t i d.hi = t (d.input.key s) 10 := by
+  have root := (ok.bounds s).2
   induction i, start using Nat.le_induction with
   | base =>
     have lo := h.lo
@@ -52,6 +49,11 @@ theorem initial (ok : d.Correct) (h : d.Checks s t) :
     simp only [w, Nat.cast_zero, zero_mul, add_zero, sub_eq_zero] at step
     obtain ⟨lo, hi⟩ := ih (by omega)
     exact ⟨step.1.trans lo, step.2.trans hi⟩
+
+theorem initial (ok : d.Correct) (h : d.Checks s t) :
+    t (d.nf s) d.lo = t (d.input.key s) 9 ∧
+    t (d.nf s) d.hi = t (d.input.key s) 10 :=
+  index_before_path ok h (ok.bounds s).1 le_rfl
 
 theorem terminal (ok : d.Correct) (h : d.Checks s t) :
     t (d.nf s + 32) d.lo = 0 ∧ t (d.nf s + 32) d.hi = 0 := by
