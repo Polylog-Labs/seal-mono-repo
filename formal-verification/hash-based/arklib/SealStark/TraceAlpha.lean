@@ -84,6 +84,10 @@ def words (d : Digest) : List KeccakSampling.Word :=
   let value : KeccakSampling.Digest := ⟨big.val, by exact big.isLt⟩
   List.ofFn (KeccakSampling.digestWords value)
 
+/-- Initial flushes have their own address. A refill hashes only the
+previous digest and therefore always uses a 32-byte input. -/
+abbrev FlushKey := { q : Wire // q.length ≠ 32 }
+
 structure Reply where
   lanes : Fin 5 → FieldWord
   digest : Digest
@@ -110,7 +114,7 @@ def draw : ℕ → Wire → List KeccakSampling.Word → OracleComp MerkleSpec (
     | some r => pure (some r)
     | none => draw fuel (wire d.toList) ws
 
-private theorem draw_delays {n : ℕ} (key : Fin n → Wire) (inj : Function.Injective key)
+theorem draw_delays {n : ℕ} (key : Fin n → Wire) (inj : Function.Injective key)
     (label : Fin n → Digest) (long : ∀ i, 672 < (key i).length)
     (fuel : ℕ) (q : Wire) (small : q.length ≤ 672) (pending : List KeccakSampling.Word) :
     DelaysInstall (install n key label) (draw fuel q pending) := by

@@ -132,7 +132,7 @@ the joint salted commitment simulation.
   advantage. Ideal uniform field sampling and the finite-prefix failure
   term are separate from joint transcript simulation.
 
-## Trace root through the first challenge
+## Trace root through the first two challenges
 
 [`TraceAlpha.public_view`](../arklib/SealStark/TraceAlpha.lean) gives an
 exact equality of oracle computations for this prefix. Its simulator
@@ -155,16 +155,24 @@ The proof uses the size separation of these keys and never replaces an
 existing answer. The separate `LeafOracle.preparation_failure` bound
 requires its own salt and prior-query hypotheses.
 
-`TraceAlpha.fresh_stage` additionally preserves any later oracle computation
-and the final cache **after installing the actual private leaf keys**.
-This is the remaining dependency on the trace. A full simulator must
+[`TraceZeta.public_view`](../arklib/SealStark/TraceZeta.lean) extends the
+same equality through the bounded zeta draw. A supplied public rule
+chooses the quotient and randomizer roots from the trace root and alpha
+reply. The second input uses the last alpha digest, even after a refill.
+The rule has no access to the private trace or an oracle between draws.
+There is no proof here that such a rule reproduces the actual prover's
+commitments.
+
+`TraceZeta.fresh_pair` preserves any later oracle computation and the
+final cache **after installing the actual private leaf keys**. This is
+the remaining dependency on the trace. A full simulator must
 open the selected rows consistently with the sampled labels and later
 OOD and FRI values, bound the effect of programming only selected keys
 and compose the steps across spends. Equality here uses the same
 classical random oracle on both sides. Replacing that oracle with
-concrete Keccak, extracting a verifier implementation and establishing
-the typed ideal-challenge bridge in [FirstAlphaBridge](../arklib/SealStark/FirstAlphaBridge.lean)
-are separate obligations.
+concrete Keccak and extracting a verifier implementation are separate
+obligations. The [two-draw comparison](FIAT_SHAMIR_PROBE.md#the-first-two-draws)
+studies uniform challenges under different hypotheses.
 
 ## Replay
 
