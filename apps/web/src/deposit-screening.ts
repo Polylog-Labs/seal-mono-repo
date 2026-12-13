@@ -4,7 +4,7 @@ const DAY = 86_400_000;
 const RETRY = 60_000;
 
 /** Only a well-formed, nonempty snapshot supplies screening results. */
-export async function loadScreeningList(
+async function loadScreeningList(
   request: typeof fetch,
   // A cold browser waits for the server’s 30-second refresh budget and cached fallback.
   timeoutMs = 35_000,
@@ -37,7 +37,7 @@ export async function loadScreeningList(
 }
 
 /** The whole list is public. Funding addresses stay in this browser. */
-export function depositAddressCheck(
+export function createDepositScreening(
   enabled: boolean,
   request: typeof fetch = (...args) => fetch(...args),
 ) {
@@ -53,7 +53,7 @@ export function depositAddressCheck(
     // An older snapshot from the server is usable while its source is offline.
     nextRefresh = Math.max(index.checkedAt + DAY, Date.now() + RETRY);
   };
-  return async (...addresses: string[]) => {
+  const checkDepositAddresses = async (...addresses: string[]) => {
     if (!enabled) return;
     for (const address of addresses)
       if (!/^0x[0-9a-f]{40}$/i.test(address))
@@ -78,8 +78,13 @@ export function depositAddressCheck(
         "This funding address is on the deposit screening list used to operate this app.",
       );
   };
+
+  // Both creating and checking a statement use this optional SDK callback.
+  const statementScreening = enabled
+    ? () => loadScreeningList(request).catch(() => undefined)
+    : undefined;
+  return { checkDepositAddresses, statementScreening };
 }
 
-export const checkDepositAddresses = depositAddressCheck(
-  import.meta.env.VITE_DEPOSIT_SCREENING === "true",
-);
+export const { checkDepositAddresses, statementScreening } =
+  createDepositScreening(import.meta.env.VITE_DEPOSIT_SCREENING === "true");

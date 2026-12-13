@@ -13,8 +13,8 @@ a key to your account, and nothing is shared unless you send the file.
 - **Source of funds.** Before a bank or an exchange accepts money you withdrew from SEAL, it may
   ask where that money came from. A statement lists your deposits with the addresses that funded
   them, your withdrawals with where they went, your payments and swaps, and your balance.
-- **Screening.** Each funding address is checked against the deposit screening list the app uses
-  (see [Screening](#screening)), and the statement records the answer for each one.
+- **Optional screening.** A frontend with [screening](#screening) enabled can include the result
+  for each funding address.
 - **Records.** An accountant can keep your history, balances included, as one file.
 
 ## AML: what a statement is, and isn't
@@ -38,7 +38,7 @@ account.
 3. Optionally, under **Add a name or reference**, fill in **For** (who it's for) and
    **Reference** (a case number they gave you). Both are bound by the key proofs, so the file
    can't be passed off as made for someone else.
-4. Choose **Generate report**. SEAL reads the chain, screens each funding address, makes the key
+4. Choose **Generate report**. SEAL reads the chain, screens funding addresses if enabled, makes the key
    proofs on this device (one proof per two notes, a few seconds each) and downloads the PDF,
    showing each step. Below the result, **What your report contains** shows what the PDF prints
    and what the file reveals.
@@ -56,7 +56,7 @@ The first page names your **account key**, the network and pool, the **statement
 time, what the statement covers, and who it is for. Then come the **balances** as of the
 statement block; the **activity**, one row per transaction with its date, type, what went **Out**,
 what came **In**, the counterparty or funding address, and the transaction (linked to the
-network's block explorer); the **screening** of each funding address; **what this file reveals**;
+network's block explorer); any **screening** of funding addresses; **what this file reveals**;
 and **Verify at `https://app.sealpool.app/verify`** with the hash of the statement's contents.
 
 | Row                         | Shows                                                                                                                   |
@@ -79,19 +79,18 @@ as PDF” from a viewer drops the attachment, so send the original file.
 
 ## Screening
 
-Each address a deposit came from is checked against the deposit screening list the Vercel frontend
-already uses for deposits ([Deposit address screening](DEPOSIT.md#deposit-address-screening)):
-[eth-labels](https://github.com/dawsbot/eth-labels) addresses labelled as sanctioned (OFAC), exploit,
-heist or phishing, served by the app at `/api/deposit-screening`. The statement records the list's
-revision (a git commit of eth-labels), when it was read, and per address **Not on the screening
-list** or **On the screening list**. The statement says **No screening in this statement** if the
-app cannot get a valid list. This includes a deployment that does not serve one, an unavailable
-service, or an empty or malformed response. In that case, the funding addresses remain unchecked.
+The frontend’s [deposit screening setting](DEPOSIT.md#deposit-address-screening) applies to
+both making and checking a report. Screening is off by default. A disabled frontend never
+requests a list. It can still verify the proofs and display any answers already in the file.
 
-The list is public, downloaded whole, so no one learns which addresses you asked about. The
-verifier downloads it again and shows both answers side by side: as stated in the file, and now.
-A list changes over time, so a different answer now is shown, not treated as a failure; a
-screening that leaves out a funding address fails the check.
+When enabled, the app downloads the entire public list from `/api/deposit-screening` and checks
+funding addresses locally. The request contains no funding addresses. The statement records
+the list revision, snapshot time and the answer for each address. If screening is off or a
+valid list is unavailable, the report says **No screening in this statement**.
+
+An enabled verifier can compare the answers in the file with the current list. Changes to the
+list do not invalidate the proofs. A file claiming screening while omitting a funding address
+fails verification.
 
 ## What it reveals, and what it doesn't
 
@@ -103,7 +102,7 @@ Read what your report contains before you send it. Whoever holds the file learns
   is spent later. Not where it goes.
 - **Your account key** (`pk`), the same on every statement you make, so statements given to
   different people can be matched. Also your SEAL address, which is public anyway.
-- **Each funding address**, and whether it was on the screening list.
+- **Each funding address**, plus its screening result if the report includes one.
 
 It never reveals your words or spending key, transactions outside what you chose, or anything
 about other users beyond the fact that they paid you or you paid them.

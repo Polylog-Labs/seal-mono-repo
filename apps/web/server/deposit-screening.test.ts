@@ -84,30 +84,29 @@ async function serve(method = "GET") {
   return { res, body: end.mock.calls[0][0] };
 }
 
-it("enables screening on Vercel production and requires an opt-in for a clone", async () => {
-  expect(depositScreeningEnabled({})).toBe(false);
-  expect(depositScreeningEnabled({ VITE_DEPOSIT_SCREENING: "true" })).toBe(
-    true,
-  );
-  expect(
-    depositScreeningEnabled({
-      VERCEL_ENV: "production",
-      VITE_DEPOSIT_SCREENING: "false",
-    }),
-  ).toBe(true);
+it.each([undefined, "false", "1", "TRUE"])(
+  "does not fetch or serve a list in production without explicit opt-in (%s)",
+  async (value) => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("VITE_DEPOSIT_SCREENING", value);
+    const fetchList = vi.fn();
+    vi.stubGlobal("fetch", fetchList);
+    const { res, body } = await serve();
+    expect(fetchList).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(204);
+    expect(body).toBeUndefined();
+  },
+);
 
-  vi.stubEnv("VERCEL_ENV", undefined);
-  vi.stubEnv("VITE_DEPOSIT_SCREENING", undefined);
-  const fetchList = vi.fn();
-  vi.stubGlobal("fetch", fetchList);
-  const { res } = await serve();
-  expect(res.statusCode).toBe(204);
-  expect(fetchList).not.toHaveBeenCalled();
+it("uses the same opt-in for a local build", () => {
+  expect(depositScreeningEnabled({})).toBe(false);
+  expect(depositScreeningEnabled({ VITE_DEPOSIT_SCREENING: "true" })).toBe(true);
 });
 
 it("serves the last complete snapshot through an outage and preserves its verification time", async () => {
   vi.useFakeTimers();
   vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("VITE_DEPOSIT_SCREENING", "true");
   const request = vi
     .fn()
     .mockResolvedValueOnce(new Response(sha))
@@ -148,6 +147,7 @@ it("rejects an invalid revision and a complete download with no listed addresses
 it("shares a failed cold refresh and serves a complete list after the retry delay", async () => {
   vi.useFakeTimers();
   vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("VITE_DEPOSIT_SCREENING", "true");
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))

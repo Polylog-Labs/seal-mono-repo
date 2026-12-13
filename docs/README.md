@@ -7,7 +7,7 @@ Observers can see what enters and leaves the pool, but not your balance, who you
 deposit funds what you do.
 
 SEAL is self-custodial and permissionless. Your 24 recovery words hold every key. The contracts have
-no upgrade keys, pause switch or deposit allowlist. The Vercel frontend screens funding addresses. Self-hosted builds and relayers start with screening off. Once funds are in the pool, private spending requires no operator approval.
+no upgrade keys, pause switch or deposit allowlist. Frontends and relayers can independently opt into screening funding addresses. Both default to off. Once funds are in the pool, private spending requires no operator approval.
 
 Read the white paper, [SEAL: A Permissionless Shielded Pool for Confidential Trading and DeFi on Ethereum](public/whitepaper.pdf) (PDF).
 

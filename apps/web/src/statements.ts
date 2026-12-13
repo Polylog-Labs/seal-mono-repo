@@ -1,8 +1,8 @@
 /**
  * Account statements in the app (docs/guides/STATEMENTS.md): a report of this account's own
  * history that its owner chooses to share, built from the words and the chain on this device, and
- * the check a recipient runs with an RPC and no account. Nothing is sent anywhere but chain reads
- * and the screening list's download: the file is downloaded, as a PDF that carries the statement.
+ * the check a recipient runs with an RPC and no account. Network requests are chain reads and,
+ * on opted-in frontends, a download of the public list. The PDF is generated locally.
  */
 import {
   PositionWallet,
@@ -15,26 +15,15 @@ import {
   type StatementActivity,
   type StatementBuildStep,
   type StatementScope,
-  type StatementScreeningList,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
 import { plural, t } from "../../shared/i18n/core";
-import { loadScreeningList } from "./deposit-screening";
+import { statementScreening } from "./deposit-screening";
 import { accountRpc } from "./rpc";
 import { browserProve, memoStoreFor, poolHistoryFor } from "./seal-wallet";
 import { loadHelpers, type StarkProgress } from "./stark-prover";
 import { sealWalletStorage } from "./wallet-storage";
 import type { Config, DeploymentCatalog, Session } from "./types";
-
-/**
- * The SEAL app's deposit screening list (`/api/deposit-screening`: eth-labels' sanctioned, exploit
- * and phishing addresses). A missing or invalid snapshot leaves screening unavailable.
- */
-export function screeningList(
-  request: typeof fetch = (...args) => fetch(...args),
-): Promise<StatementScreeningList | undefined> {
-  return loadScreeningList(request).catch(() => undefined);
-}
 
 const contractsOf = (config: Config) => ({
   intentAdapter: config.sealPool?.intentAdapter,
@@ -99,7 +88,7 @@ export async function makeStatement(
     ...request,
     address: wallet.paymentAddress(),
     contracts: contractsOf(config),
-    screening: () => screeningList(),
+    screening: statementScreening,
     onProgress,
   });
 }
@@ -179,7 +168,7 @@ export async function checkStatement(statement: Statement, deployment: Config, r
       deploymentBlock: seal.deploymentBlock,
       contracts: contractsOf(deployment),
     },
-    screening: () => screeningList(),
+    screening: statementScreening,
     ...(own ? {} : { history: poolHistoryFor(deployment) }),
   });
 }
