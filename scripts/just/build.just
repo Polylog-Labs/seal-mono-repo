@@ -92,6 +92,11 @@ hb-build-prover:
 build-stark-prover:
     {{node}} scripts/build/release-stark-prover.ts --write
 
+# Rebuild both browser prover editions and compare the served bytes without re-pinning.
+[group('prover')]
+compare-stark-prover:
+    {{node}} scripts/build/release-stark-prover.ts --compare
+
 # Pack @seal-pool/prover (crates/seal-wasm/js) from the hash-based browser prover and import it by name.
 [group('prover')]
 build-prover-package: hb-build-prover
