@@ -50,29 +50,17 @@ pub async fn journal(
         Err(error) if saved.pool == selected.pool => return Err(error),
         Err(_) => {}
     }
-    match change(saved, selected, rpc, database, path.clone(), key, &target).await {
-        Ok(journal) => Ok(journal),
-        // A Sepolia executor moving pools never waits on its old journal: one this release cannot
-        // read, or with transactions not yet final, is set aside and the executor starts afresh
-        // at its chain nonce. Test ETH is the only thing at stake.
-        Err(_) if selected.chain_id == 11155111 => afresh(path, key, target, selected, rpc).await,
-        Err(error) => Err(error),
-    }
-}
-
-/// Moves the saved pool's journal to the selected pool, keeping wallet nonce and spending.
-async fn change(
-    saved: &Config,
-    selected: &Config,
-    rpc: &Rpc,
-    database: &deadpool_postgres::Pool,
-    path: PathBuf,
-    key: [u8; 32],
-    target: &str,
-) -> Result<Journal> {
-    let mut journal = Journal::open(path, key, &identity(saved))?.context(StartupFailure(
-        "The saved deployment's recovery journal is missing.",
-    ))?;
+    // Only Sepolia can move pools. Keep its fresh-start path for an absent or
+    // unreadable old journal. Once opened, every recovery failure must propagate.
+    let Ok(Some(mut journal)) = Journal::open(path.clone(), key, &identity(saved)) else {
+        return afresh(path, key, target, selected, rpc).await;
+    };
+    ensure!(
+        !journal.data.needs_original_deployment(),
+        StartupFailure(
+            "The previous deployment has unfinished work. Resume the previous pool with the same keys and journal, let it finish, then retry the switch."
+        )
+    );
     let mut next = journal.data.clone();
     // Only finalized chain evidence releases a signed transaction. No old
     // request is re-signed or broadcast while selecting the current deployment.
@@ -105,7 +93,7 @@ async fn change(
         )
         .await?,
     )?);
-    journal.change_deployment(next, target.into())?;
+    journal.change_deployment(next, target)?;
     Ok(journal)
 }
 
@@ -262,23 +250,6 @@ mod tests {
         let database =
             db::lazy_pool("postgresql://test:test@127.0.0.1:1/test?sslmode=require").unwrap();
         let target = identity(&selected);
-        assert!(
-            change(
-                &saved,
-                &selected,
-                &rpc,
-                &database,
-                path.clone(),
-                [9; 32],
-                &target
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            !path.exists(),
-            "A missing saved journal cannot reset wallet accounting"
-        );
         // Starting, a Sepolia executor whose journal is gone begins afresh at its pending nonce.
         let fresh = journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
             .await
@@ -294,6 +265,33 @@ mod tests {
             .insert((now() / 86400).to_string(), "123456".into());
         data.fee_notes
             .insert("fee-note".into(), "private-payload".into());
+        for field in ["batch", "nonce", "rfq"] {
+            let mut outstanding = data.clone();
+            match field {
+                "batch" => outstanding.batch = Some(json!({"raw":"opaque"})),
+                "nonce" => outstanding.nonce_repair = Some(json!({"nonce":6})),
+                _ => {
+                    outstanding.rfq_bundle = Some(journal::RfqBundle {
+                        raw: "opaque".into(),
+                        attempted_block: None,
+                    })
+                }
+            }
+            original.commit(outstanding.clone()).unwrap();
+            let before = fs::read(&path).unwrap();
+            assert!(
+                journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                    .await
+                    .is_err(),
+                "{field}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+            let same = journal(&saved, &saved, &rpc, &database, path.clone(), [9; 32])
+                .await
+                .unwrap();
+            assert!(same.data == outstanding);
+        }
         let pending = Record {
             progress: None,
             digest: "digest".into(),
@@ -328,49 +326,25 @@ mod tests {
         original.commit(data.clone()).unwrap();
         let bytes = fs::read(&path).unwrap();
         assert!(
-            change(
-                &saved,
-                &selected,
-                &rpc,
-                &database,
-                path.clone(),
-                [9; 32],
-                &target
-            )
-            .await
-            .is_err()
+            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                .await
+                .is_err()
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         chain.confirmed.store(true, Ordering::SeqCst);
         chain.wrong_receipt.store(true, Ordering::SeqCst);
         assert!(
-            change(
-                &saved,
-                &selected,
-                &rpc,
-                &database,
-                path.clone(),
-                [9; 32],
-                &target
-            )
-            .await
-            .is_err()
+            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                .await
+                .is_err()
         );
         chain.wrong_receipt.store(false, Ordering::SeqCst);
         chain.reorg.store(true, Ordering::SeqCst);
         assert!(
-            change(
-                &saved,
-                &selected,
-                &rpc,
-                &database,
-                path.clone(),
-                [9; 32],
-                &target
-            )
-            .await
-            .is_err()
+            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                .await
+                .is_err()
         );
         chain.reorg.store(false, Ordering::SeqCst);
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -416,19 +390,6 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), committed);
             assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
         }
-        assert!(
-            change(
-                &saved,
-                &selected,
-                &rpc,
-                &database,
-                path.clone(),
-                [8; 32],
-                &target
-            )
-            .await
-            .is_err()
-        );
         assert_eq!(fs::read(&path).unwrap(), committed);
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         // Starting, an unreadable journal is set aside with its exact bytes rather than refused.

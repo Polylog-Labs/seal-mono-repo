@@ -1733,11 +1733,8 @@ impl Engine {
             .data
             .records
             .iter()
-            .filter_map(|(id, r)| {
-                let follow = r.follow_up.as_ref()?;
-                matches!(follow["state"].as_str(), Some("waiting" | "broadcast"))
-                    .then(|| (id.clone(), follow.clone()))
-            })
+            .filter(|(_, record)| record.pending_follow_up())
+            .filter_map(|(id, record)| Some((id.clone(), record.follow_up.clone()?)))
             .collect();
         for (id, mut follow) in waiting {
             let before = follow.clone();

@@ -71,12 +71,21 @@ executor. Recovered requests must pass authorization, simulation and execution
 policy checks again; the existing nonce journal and spending totals remain
 authoritative. Mainnet policy is unchanged.
 
-The executor lock covers recovery and configuration updates. A pool change
-archives the exact encrypted journal, preserves wallet nonce and daily spending,
-and retires unsigned requests for the replaced deployment. Signed transactions
-must have finalized receipts or a finalized consumed nonce before the switch;
-uncertain signed bytes are preserved and startup explains that it must wait.
-An interrupted configuration save is safe to retry with the same `make run`.
+The executor lock covers recovery and configuration updates. Before switching
+Sepolia pools, finish open batches, RFQ bundles, nonce repairs and payment
+consolidations on the old pool. A transaction receipt alone cannot tell the
+service whether it has saved the batch outcomes and fees. If recovery is
+unfinished, run the previous deployment with its own keys and journal until it
+finishes. Resolve RPC and database failures before trying again.
+
+A switch with a readable journal checks signed direct transactions against final
+receipts or finalized nonces. It archives the exact encrypted journal, preserves
+the executor nonce and daily spending, and retires the old pool's unsigned work.
+If Sepolia cannot read the previous pool's journal, it still starts a new one at
+the pending nonce, setting aside the old file if present. That path cannot
+recover prior spending or requests. Back up the journal and verify the key
+before selecting a new pool. Ethereum mainnet requires a separate instance for
+a new pool. An interrupted configuration save is safe to retry with `make run`.
 
 `make check-config` performs a read-only local configuration/pin check without
 network requests or transactions. Startup errors distinguish configuration,
@@ -269,9 +278,10 @@ keeps both. For a planned replacement, rehearse with two isolated service instan
 on a private fork before scheduling a cutover.
 
 1. Stop accepting new work on the old instance. Let outstanding quotes expire,
-   resolve queued batches, reconcile every signed transaction and confirm the
-   executor nonce at the chosen head. Keep the old identity, fee wallet and
-   journal together for recovery. Stop and fence the old writer.
+   resolve queued batches and payment consolidations, reconcile every signed
+   transaction and confirm the executor and batch signer nonces at the chosen
+   head. Keep the old identity, fee wallet and journal together for recovery.
+   Stop and fence the old writer.
 2. Select the same verified deployment and a **new** private environment path.
    With a disposable copy of the database, run the reviewed binary as the service
    account. The command checks the deployment and applies schema migrations.
@@ -544,7 +554,9 @@ with `seal --raw-keys fees claim`; it stops at the first row it cannot check. Cl
 The reset refuses, and that run drops and replaces nothing, while:
 
 - the service, its hosted maker or a `seal` command on its wallets runs;
-- a signed transaction is not final (it names each);
+- a signed transaction still needs finality checks
+- the journal holds a batch transaction or a payment consolidation still waiting
+  to be sent or confirmed. Finish recovery on the same deployment first
 - any other session is connected to one of its databases, idle or not (it names the role and
   process), or another executor's live requests are in it. A provider that keeps its own
   sessions in the database makes it impossible to reset;
