@@ -166,3 +166,122 @@ describe("pool history checkpoints", () => {
     ]);
   });
 });
+
+describe("wallet logs from the compiled pool ABI", () => {
+  it("decodes repeated deposits, payments and consolidations from out-of-order logs", async () => {
+    const { history, getLogs, event } = fixture();
+    const token = toBeHex(10, 20);
+    const recipient = toBeHex(11, 20);
+    const relayer = toBeHex(12, 20);
+    const nfs = Array.from({ length: 8 }, (_, i) => word(40 + i));
+    const deposit = (index: number) =>
+      event(100, index + 1, "Deposit", [7, word(10), index, 50, 500, word(90)]);
+    const payment = event(101, 0, "Transact", [
+      word(20),
+      word(21),
+      word(11),
+      word(12),
+      word(13),
+      2,
+      word(95),
+      ZeroHash,
+    ]);
+    const merge = event(102, 0, "Consolidate", [
+      nfs,
+      word(14),
+      5,
+      word(96),
+      word(91),
+    ]);
+    getLogs.mockResolvedValueOnce(
+      [
+        event(100, 0, "PositionRegistered", [7, token, 1]),
+        deposit(0),
+        deposit(1),
+        payment,
+        event(101, 1, "Payout", [7, 250, 25, recipient, relayer, 3]),
+        event(101, 2, "PayoutDeferred", [recipient, 22]),
+        merge,
+      ].reverse(),
+    );
+
+    const view = await history.sync();
+    expect(view.indicesOf(word(10))).toEqual([0, 1]);
+    expect(view.indexOf(word(10))).toBe(0);
+    expect(view.spentBy(word(20))).toBe(payment.transactionHash);
+    expect(view.spentBy(nfs[7])).toBe(merge.transactionHash);
+    expect(view.logs).toMatchObject([
+      { event: "PositionRegistered", positionId: word(7), token, mode: 1 },
+      { event: "Deposit", amount: "50", shares: "500", leaf: 0 },
+      { event: "Deposit", amount: "50", shares: "500", leaf: 1 },
+      { event: "Transact", firstIndex: 2, memoHash: word(95) },
+      {
+        event: "Payout",
+        shares: "250",
+        assets: "25",
+        recipient,
+        relayer,
+        fee: "3",
+      },
+      { event: "Consolidate", leaf: 5, nf: nfs, memoHash: word(96) },
+    ]);
+    expect(view.rebuildLogs().logs).toMatchObject([
+      { event: "Deposit", hint: word(90), index: 0 },
+      { event: "Deposit", hint: word(90), index: 1 },
+      { event: "Transact", cm: [word(11), word(12), word(13)] },
+      { event: "Consolidate", hint: word(91), cm: word(14) },
+    ]);
+    expect(view.witnessLeaves(0)).toEqual([]);
+    expect(() => view.witnessLeaves(7)).toThrow(/history has not read/);
+  });
+
+  it("recovers the complete page if the first deposit data was truncated", async () => {
+    const { history, store, getLogs, first, second } = fixture();
+    const truncated = new Log({ ...first, data: "0x" }, first.provider);
+    expect(decodePoolLog(truncated)).toBeUndefined();
+    getLogs.mockResolvedValueOnce([truncated, second]);
+    await expect(history.sync()).rejects.toThrow("Leaf 0 is missing");
+    expect(await store.load()).toBeUndefined();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+  });
+
+  it("waits for a mined head and a canonical response after a reorg", async () => {
+    const { history, getBlock, getLogs, first, store } = fixture();
+    getBlock.mockResolvedValueOnce({ number: latest, hash: "", timestamp: 0 });
+    await expect(history.sync()).rejects.toThrow("no latest block");
+    expect(getLogs).not.toHaveBeenCalled();
+
+    const removed = new Log({ ...first, removed: true }, first.provider);
+    getLogs.mockResolvedValueOnce([removed]);
+    await expect(history.sync()).rejects.toThrow("removed log");
+    expect(await store.load()).toBeUndefined();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+  });
+
+  it.each([{ chainId: 11155111 }, { pool: toBeHex(123, 20) }, { from: 99 }])(
+    "reads from deployment when the store belongs elsewhere: %o",
+    async (other) => {
+      const { history, getLogs, store } = fixture();
+      await store.replace({
+        chainId: 1,
+        pool,
+        from: deploymentBlock,
+        through: kept,
+        hash: word(kept),
+        logs: [],
+        ...other,
+      });
+      expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+      expect(getLogs).toHaveBeenCalledWith({
+        address: pool,
+        fromBlock: deploymentBlock,
+        toBlock: latest,
+      });
+      expect(await store.load()).toMatchObject({
+        chainId: 1,
+        pool,
+        from: deploymentBlock,
+      });
+    },
+  );
+});
