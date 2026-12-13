@@ -4,15 +4,20 @@
 set -euo pipefail
 umask 077
 
+full=false
+if [[ ${1:-} = --all ]]; then
+    full=true
+    shift
+fi
 if [[ $# != 4 ]]; then
-    echo "Usage: $0 SITE_DIR CID HOST.onion ONION_DIR" >&2
+    echo "Usage: $0 [--all] SITE_DIR CID HOST.onion ONION_DIR" >&2
     exit 2
 fi
 site=${1%/}
 cid=$2
 host=$3
 socket=${4%/}/socks
-[[ $site = /* && -d $site && $socket = /* && -S $socket ]] ||
+[[ $site = /* && -d $site && ! -L $site && $socket = /* && -S $socket ]] ||
     { echo "Use absolute paths to the site files and Tor state directory with its socks socket." >&2; exit 2; }
 [[ $cid =~ ^b[a-z2-7]{58}$ && $host =~ ^[a-z2-7]{56}\.onion$ ]] ||
     { echo "Expected a base32 CIDv1 and a v3 onion hostname." >&2; exit 2; }
@@ -41,23 +46,44 @@ check() {
     local route=$1 file=$2
     fetch --noproxy '*' -H "Host: $cid.ipfs.localhost:8791" "http://127.0.0.1:8791$route"
     cmp -s "$tmp/body" "$site/$file" || { echo "IPFS mismatch at $route" >&2; exit 1; }
+    if [[ $file = *.wasm ]]; then check_wasm IPFS "$route"; fi
     fetch --proxy "socks5h://localhost$socket" "http://$host$route"
     cmp -s "$tmp/body" "$site/$file" || { echo "Onion mismatch at $route" >&2; exit 1; }
-    grep -qi '^content-security-policy:' "$tmp/headers" ||
+    grep -Eqi '^content-security-policy:[[:space:]]*[^[:space:]]' "$tmp/headers" ||
         { echo "Missing onion content security policy at $route" >&2; exit 1; }
+    if [[ $file = *.wasm ]]; then check_wasm Onion "$route"; fi
     echo "Both mirrors match $route"
+}
+
+check_wasm() {
+    grep -Eqi '^content-type:[[:space:]]*application/wasm([;[:space:]]|$)' "$tmp/headers" ||
+        { echo "Unexpected $1 WASM content type at $2." >&2; exit 1; }
 }
 
 check / index.html
 check /app index.html
 check /verify index.html
-check /.well-known/seal-build-inputs.json .well-known/seal-build-inputs.json
-check /mirror.json mirror.json
 wasm=("$site"/prover/*/pkg/seal_wasm_bg.wasm)
 [[ ${#wasm[@]} = 1 && -f ${wasm[0]} ]] || { echo "Expected one browser prover." >&2; exit 1; }
-path=${wasm[0]#"$site"/}
-[[ $path =~ ^prover/[a-f0-9]+/pkg/seal_wasm_bg.wasm$ ]] || exit 1
-check "/$path" "$path"
-grep -qi '^content-type: application/wasm' "$tmp/headers" ||
-    { echo "Unexpected onion WASM content type." >&2; exit 1; }
+prover=${wasm[0]%/pkg/seal_wasm_bg.wasm}
+prover=${prover#"$site"/}
+[[ $prover =~ ^prover/[a-f0-9]+$ ]] || exit 1
+required=(.well-known/seal-build-inputs.json mirror.json "$prover"/{pkg,pkg-threads}/seal_wasm_bg.wasm)
+for file in "${required[@]}"; do
+    [[ -f "$site/$file" && ! -L "$site/$file" ]] || { echo "Incomplete reference site." >&2; exit 1; }
+done
+
+if $full; then
+    # Only fetch literal paths from the local, CID-checked release. A remote
+    # index or gateway response cannot select a URL, query or request header.
+    find "$site" -mindepth 1 ! -type d -print0 > "$tmp/files"
+    while IFS= read -r -d '' path; do
+        file=${path#"$site"/}
+        [[ -f $path && ! -L $path && $file =~ ^[A-Za-z0-9._/-]+$ ]] ||
+            { echo "Unexpected path in reference site." >&2; exit 1; }
+        check "/$file" "$file"
+    done < "$tmp/files"
+else
+    for file in "${required[@]}"; do check "/$file" "$file"; done
+fi
 echo "The local pin, IPFS gateway and Tor v3 checks passed."

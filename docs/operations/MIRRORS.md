@@ -161,13 +161,17 @@ An independent IPFS provider can keep serving the site during a VPS outage.
    Supply the absolute path to the independently verified **site files**.
 
    ```sh
-   scripts/mirror/check.sh /srv/seal/releases/approved/site "$CID" "$ONION_HOST" /var/lib/seal/tor
+   scripts/mirror/check.sh --all /srv/seal/releases/approved/site "$CID" "$ONION_HOST" /var/lib/seal/tor
    ```
 
    This checks the recursive pin, recomputes the reference CID, and compares
-   both local subdomain gateway and Tor responses for the wallet, verification
-   page, build inputs, policy and prover WASM. It uses Tor’s owner-only SOCKS
-   socket and checks the onion CSP. It never loads the service environment.
+   the local subdomain gateway and Tor responses for every file in the
+   trusted site directory, including the JS workers, deployment metadata
+   and both prover builds. It also checks the wallet and verification
+   routes, WASM media types and a nonempty onion CSP. For a quicker check
+   after a restart, omit `--all` to sample the three routes, build inputs,
+   mirror policy and both WASM binaries. The check uses Tor’s owner-only
+   SOCKS socket. It never loads the service environment.
    The ordinary site, Kubo API and local gateway stay bound to loopback.
    Check `/relay/checks` and the same-origin `/relay/info` with the actual
    relayer too. Confirm the expected chain and pool in Tor Browser. Review

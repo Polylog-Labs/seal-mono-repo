@@ -11,6 +11,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import {
   checksums,
@@ -305,3 +306,104 @@ test("the relayer checks its cached site and deployment before reusing a build",
   await symlink("mirror.json", file);
   assert.throws(prepare, /cache failed verification/);
 });
+
+test(
+  "the operator check compares both mirrors, including the threaded prover and extra assets",
+  {
+    skip: process.platform !== "linux",
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "seal-mirror-check-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const server = createServer();
+    await new Promise<void>((done, reject) =>
+      server.once("error", reject).listen(join(root, "socks"), done),
+    );
+    t.after(() => server.close());
+    const site = join(root, "site");
+    const threaded = "prover/abcdef/pkg-threads/seal_wasm_bg.wasm";
+    for (const name of [
+      "index.html",
+      "mirror.json",
+      "assets/client.js",
+      ".well-known/seal-build-inputs.json",
+      "prover/abcdef/pkg/seal_wasm_bg.wasm",
+      threaded,
+    ]) {
+      await mkdir(join(site, name, ".."), { recursive: true });
+      await writeFile(join(site, name), name);
+    }
+    const cid = "b" + "a".repeat(58);
+    const onion = "b".repeat(56) + ".onion";
+    await writeFile(join(root, "ipfs"), '#!/bin/bash\necho "$CID"\n', {
+      mode: 0o700,
+    });
+    // Serve the fixture through both curl paths without opening a network connection.
+    await writeFile(
+      join(root, "curl"),
+      `#!/bin/bash
+set -eu
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --output) out=$2; shift ;;
+        --dump-header) headers=$2; shift ;;
+        http://*) url=$1 ;;
+    esac
+    shift
+done
+case $url in
+    http://127.0.0.1:8791/*) mirror=IPFS; file=\${url#http://127.0.0.1:8791/} ;;
+    http://"$ONION"/*) mirror=Tor; file=\${url#http://"$ONION"/} ;;
+    *) exit 2 ;;
+esac
+case $file in ''|app|verify) file=index.html;; esac
+echo "Content-Security-Policy: default-src 'self'" > "$headers"
+if [[ $file = *.wasm && $BAD_TYPE != "$mirror/$file" ]]; then
+    echo 'Content-Type: application/wasm' >> "$headers"
+fi
+cp "$SITE/$file" "$out"
+if [[ $CORRUPT = "$mirror/$file" ]]; then echo changed >> "$out"; fi
+echo 200
+`,
+      { mode: 0o700 },
+    );
+    const script = fileURLToPath(
+      new URL("../../mirror/check.sh", import.meta.url),
+    );
+    function check(all: boolean, corrupt = "", badType = "") {
+      return execFileSync(
+        "bash",
+        [script, ...(all ? ["--all"] : []), site, cid, onion, root],
+        {
+          encoding: "utf8",
+          stdio: "pipe",
+          env: {
+            PATH: root + ":/usr/bin:/bin",
+            SITE: site,
+            CID: cid,
+            ONION: onion,
+            CORRUPT: corrupt,
+            BAD_TYPE: badType,
+          },
+        },
+      );
+    }
+    assert.match(check(false), /pkg-threads/);
+    assert.match(check(true), /assets\/client\.js/);
+    for (const mirror of ["Tor", "IPFS"]) {
+      assert.throws(() => check(false, mirror + "/" + threaded), /mismatch/);
+      assert.throws(
+        () => check(true, mirror + "/assets/client.js"),
+        /mismatch/,
+      );
+      assert.throws(
+        () => check(true, "", mirror + "/" + threaded),
+        /WASM content type/,
+      );
+    }
+    await symlink("index.html", join(site, "link"));
+    assert.throws(() => check(true), /Unexpected path/);
+    await rm(join(site, threaded));
+    assert.throws(() => check(false), /Incomplete reference/);
+  },
+);
