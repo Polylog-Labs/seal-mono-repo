@@ -204,65 +204,30 @@ struct PathColumns {
 }
 
 impl PathColumns {
-    fn equations(&self, gates: &mut Gates) {
-        let trans = Expr::Leaf(BaseLeaf::IsTransition);
-        gates
-            .expected
-            .push(("path direction bit".into(), local(self.bit).bool_check()));
+    fn root_and_flag(&self, gates: &mut Gates) {
         gates.require(
             "keep input flag",
             self.keep,
             next(self.dummy) - local(self.dummy),
         );
-        for (reg, weight) in [(self.lo, self.weight_lo), (self.hi, self.weight_hi)] {
-            gates.expected.push((
-                "index carry".into(),
-                trans.clone()
-                    * (selector(self.keep) * (next(reg) - local(reg))
-                        + selector(weight) * next(self.bit)),
-            ));
-            gates.require("zero terminal index", self.root, local(reg));
-        }
         for j in 0..DIGEST {
-            let cur = local(COL_OUTPUT + j);
-            let left = next(j) - cur.clone();
-            let right = next(DIGEST + j) - cur.clone();
-            gates.expected.push((
-                "path transition".into(),
-                trans.clone()
-                    * (selector(self.link) * (left.clone() + next(self.bit) * (right - left))),
-            ));
             gates.require(
                 "public root",
                 self.root,
                 (Expr::ONE - local(self.dummy))
-                    * (cur - var(BaseEntry::Public, self.public_root + j)),
+                    * (local(COL_OUTPUT + j) - var(BaseEntry::Public, self.public_root + j)),
             );
         }
     }
 
-    fn nullifier_index(&self, gates: &mut Gates, selector: usize, start: usize) {
-        gates.require(
-            "nullifier index low word",
-            selector,
+    fn index_words(&self, start: usize) -> [Expr; 2] {
+        [
             local(start) - local(self.lo),
-        );
-        gates.require(
-            "nullifier index high word",
-            selector,
             local(start + 1) - local(self.hi),
-        );
+        ]
     }
 
-    fn input(
-        &self,
-        gates: &mut Gates,
-        columns: &[Vec<F>],
-        nf_gate: usize,
-        start: usize,
-        nf: usize,
-        root: usize,
-    ) {
+    fn input(&self, columns: &[Vec<F>], nf_gate: usize, start: usize, nf: usize, root: usize) {
         assert_eq!(root, nf + DEPTH);
         assert_eq!(DEPTH, 32);
         active(columns, nf_gate, nf, F::ONE);
@@ -283,15 +248,6 @@ impl PathColumns {
                 active(columns, self.link, row, F::ONE);
             }
         }
-        for j in 0..DIGEST {
-            let left = next(j) - local(j);
-            let right = next(DIGEST + j) - local(j);
-            gates.require(
-                "NF to first path row",
-                nf_gate,
-                left.clone() + next(self.bit) * (right - left),
-            );
-        }
     }
 }
 
@@ -308,6 +264,8 @@ fn expr_lean(expr: &Expr) -> String {
 
     match expr {
         S::Leaf(BaseLeaf::Constant(value)) => value.as_canonical_u32().to_string(),
+        S::Leaf(BaseLeaf::IsFirstRow) => "first".to_string(),
+        S::Leaf(BaseLeaf::IsTransition) => "transition".to_string(),
         S::Leaf(BaseLeaf::Variable(variable)) => {
             let source = match variable.entry {
                 BaseEntry::Main { offset: 0 } => "traceRow",
@@ -370,12 +328,39 @@ fn root_lanes(
     (indices, matches[0].1.clone(), lanes)
 }
 
-fn render_lanes(matches: &[(usize, String); DIGEST]) -> String {
+fn lane_gate<const N: usize>(
+    expressions: &[Expr],
+    name: &str,
+    args: &str,
+    body: impl Fn(usize) -> Expr,
+) -> String {
+    typed_lane_gate::<N>(expressions, name, &format!("({args} : Nat → F)"), body)
+}
+
+fn typed_lane_gate<const N: usize>(
+    expressions: &[Expr],
+    name: &str,
+    args: &str,
+    body: impl Fn(usize) -> Expr,
+) -> String {
+    let matched = exported(expressions.to_vec(), std::array::from_fn::<_, N, _>(body));
+    let lanes = render_lanes(&matched);
+    let indices = matched.map(|(index, _)| index);
+    format!(
+        r#"-- Constraints {indices:?}
+def {name} (lane : Fin {N}) {args} : F :=
+  match lane.val with
+{lanes}
+"#
+    )
+}
+
+fn render_lanes<const N: usize>(matches: &[(usize, String); N]) -> String {
     matches
         .iter()
         .enumerate()
         .map(|(lane, (_, expression))| {
-            let pattern = if lane + 1 == DIGEST {
+            let pattern = if lane + 1 == N {
                 "_".into()
             } else {
                 lane.to_string()
@@ -507,11 +492,21 @@ end SealStark.ConsolidateRootData
     check_note_export("ConsolidateRootData.lean", &generated);
 }
 
+#[path = "note_gates/amount.rs"]
+mod amount;
 #[path = "note_gates/input.rs"]
 mod input;
+#[path = "note_gates/owner.rs"]
+mod owner;
+#[path = "note_gates/path.rs"]
+mod path;
+#[path = "note_gates/route.rs"]
+mod route;
+#[path = "note_gates/slot.rs"]
+mod slot;
 
 #[test]
-fn transact_commitment_gates() {
+fn transact_commitment_gates_export() {
     use transact::*;
     let air = TransactAir::<2, 3>::new();
     let mut gates = Gates {
@@ -562,8 +557,7 @@ fn transact_commitment_gates() {
         root: p.root,
         public_root: l.pv.root,
     };
-    path.equations(&mut gates);
-    path.nullifier_index(&mut gates, p.nk, 1 + SK_LEN);
+    path.root_and_flag(&mut gates);
     gates.require("boolean input flag", p.nk, local(D).bool_check());
     gates.public_key(p.pk);
     gates.ordinary_nullifier_key(p.nk, D, l.pv.scope);
@@ -647,7 +641,9 @@ fn transact_commitment_gates() {
             next(1 + j) - local(1 + j),
         );
     }
-    path.nullifier_index(&mut gates, p.nkp, NKP_INDEX_LANE);
+    let [lo, hi] = path.index_words(NKP_INDEX_LANE);
+    gates.require("pending nullifier index low word", p.nkp, lo);
+    gates.require("pending nullifier index high word", p.nkp, hi);
     gates.note(p.cm1, p.sigma, R, ASSET);
     gates.nonzero_commitment(p.cmi, D, CM_NONZERO);
     for j in 0..DIGEST {
@@ -668,7 +664,7 @@ fn transact_commitment_gates() {
         for (col, row) in [(p.pk, r.pk), (p.pair, r.pair), (p.pre, r.pre)] {
             active(&columns, col, row, F::ONE);
         }
-        path.input(&mut gates, &columns, p.nf[i], r.nk, r.nf, r.root);
+        path.input(&columns, p.nf[i], r.nk, r.nf, r.root);
         assert_eq!(r.cm1 + 1, r.cm);
         assert_eq!(r.cm + 1, r.nf);
         active(&columns, p.cm1, r.cm1, F::ONE);
@@ -707,11 +703,12 @@ fn transact_commitment_gates() {
             var(BaseEntry::Public, l.pv.pub_asset + j) - local(Z_LANE) * local(ASSET + j),
         );
     }
+    path.export("Transact", &gates.emitted, &columns, l.rows, p.nk, &p.nf);
     gates.check();
 }
 
 #[test]
-fn consolidate_commitment_gates() {
+fn consolidate_commitment_gates_export() {
     use consolidate::*;
     let air = ConsolidateAir::<8, 1>::new();
     let l = &air.layout;
@@ -733,8 +730,7 @@ fn consolidate_commitment_gates() {
         root: p.root,
         public_root: l.pv.root,
     };
-    path.equations(&mut gates);
-    path.nullifier_index(&mut gates, p.nk, 1 + SK_LEN);
+    path.root_and_flag(&mut gates);
     gates.require("boolean input flag", p.nk, local(D).bool_check());
     gates.public_key(p.pk);
     gates.ordinary_nullifier_key(p.nk, D, l.pv.scope);
@@ -808,7 +804,6 @@ fn consolidate_commitment_gates() {
             );
         }
         path.input(
-            &mut gates,
             &columns,
             p.nf,
             Layout::at(i, row::IN_CM),
@@ -831,6 +826,14 @@ fn consolidate_commitment_gates() {
     active(&columns, p.cm, row::OUT_CM, F::ONE);
     active(&columns, p.cmo[0], row::OUT_CM, F::ONE);
     gates.output(p.cmo[0], l.pv.cm_out[0]);
+    path.export(
+        "Consolidate",
+        &gates.emitted,
+        &columns,
+        l.rows,
+        p.nk,
+        &[p.nf],
+    );
     gates.check();
 }
 
