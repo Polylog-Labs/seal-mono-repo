@@ -788,8 +788,8 @@ export function DepositFromExchange({
     })
       .then((found) => {
         if (!active || !found) return;
+        // onShown controls publication, even when this scan found an address.
         setAwaitingFinality(!found.shown);
-        if (found.shown) setShown(found.shown);
         setCached(undefined);
         setWaiting(found.waiting);
         if (found.previous) setPrevious(found.previous);
