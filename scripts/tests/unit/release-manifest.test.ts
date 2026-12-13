@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  chmod,
   cp,
   link,
   mkdir,
@@ -23,6 +24,7 @@ import {
   checkSignatures,
   createManifest,
   envelope,
+  main,
   manifestDigest,
   parseBinary,
   signEd25519,
@@ -396,9 +398,10 @@ test("native builds stage the same committed files at the same path in both chec
   assert.ok(!existsSync(first));
 });
 
-test("the native release inventory compares every file, builder input and source commit", async (t) => {
-  const { nativeNames, nativeInventory, pathMappings, verifyNative } =
-    await import("../../build/release-native.ts");
+async function nativeFixture(t: import("node:test").TestContext) {
+  const { nativeNames, nativeInventory, pathMappings } = await import(
+    "../../build/release-native.ts"
+  );
   const { root, site } = await fixture();
   t.after(() => rm(root, { recursive: true, force: true }));
   const commit = "a".repeat(40);
@@ -431,8 +434,36 @@ release: ${TOOLCHAIN.rust}`,
       "seal-stark": "x86-64-v3",
     },
   };
+  const local = join(dir, "native.json");
+  await writeFile(local, JSON.stringify(receipt));
+  return {
+    root,
+    site,
+    commit,
+    dir,
+    binaries,
+    paths,
+    receipt,
+    local,
+    nativeNames,
+    nativeInventory,
+  };
+}
+
+test("the native release inventory compares every file, builder input and source commit", async (t) => {
+  const {
+    root,
+    site,
+    commit,
+    dir,
+    binaries,
+    paths,
+    receipt,
+    local,
+    nativeInventory,
+  } = await nativeFixture(t);
+  const { verifyNative } = await import("../../build/release-native.ts");
   const second = join(root, "second.json");
-  await writeFile(join(dir, "native.json"), JSON.stringify(receipt));
   await writeFile(second, JSON.stringify(receipt));
   const comparison = { path: second, epoch: receipt.epoch };
   assert.deepEqual(
@@ -445,7 +476,6 @@ release: ${TOOLCHAIN.rust}`,
     /timestamp differs from source/,
   );
   const same = join(root, "same.json");
-  const local = join(dir, "native.json");
   await link(local, same);
   for (const other of [local, same])
     assert.throws(
@@ -524,4 +554,124 @@ release: ${TOOLCHAIN.rust}`,
   });
   assert.match(result.problems.join(" "), /require --native/);
   assert.match(result.problems.join(" "), /missing seal-stark/);
+});
+
+test("installed services match the approved build, including the running image", async (t) => {
+  const { root, site, commit, dir, nativeNames } = await nativeFixture(t);
+  const { manifest } = await createManifest({
+    site,
+    native: dir,
+    commit,
+    cid: "test",
+    computeCid: () => "test",
+    uncommittedSources: false,
+  });
+  const signer = generateKeyPairSync("ed25519");
+  const policy: SignerPolicy = {
+    threshold: 1,
+    signers: [
+      {
+        id: "reviewer",
+        scheme: "ed25519",
+        key: signer.publicKey
+          .export({ type: "spki", format: "pem" })
+          .toString(),
+      },
+    ],
+  };
+  const privateKey = signer.privateKey
+    .export({ type: "pkcs8", format: "pem" })
+    .toString();
+  function sign(candidate: typeof manifest) {
+    const signed = envelope(candidate);
+    const signature = signEd25519(signed.digest, privateKey);
+    signed.signatures.push({
+      signer: "reviewer",
+      scheme: "ed25519",
+      signature,
+    });
+    return signed;
+  }
+  const signed = sign(manifest);
+  const installed: string[] = [];
+  for (const name of nativeNames) {
+    const path = join(root, "service " + name);
+    await writeFile(path, name, { mode: 0o755 });
+    installed.push(name + "=" + path);
+  }
+  const options = { native: dir, installed, policy };
+  assert.deepEqual((await verifyRelease(signed, options)).problems, []);
+  const check = async (paths: string[]) =>
+    (
+      await verifyRelease(signed, { ...options, installed: paths })
+    ).problems.join(" ");
+  const dirty = sign({ ...manifest, uncommittedSources: true });
+  assert.match(
+    (await verifyRelease(dirty, options)).problems.join(" "),
+    /clean release/,
+  );
+  const unsigned = envelope(manifest);
+  assert.match(
+    (await verifyRelease(unsigned, options)).problems.join(" "),
+    /Signed by 0/,
+  );
+  for (const missing of [{ policy: undefined }, { native: undefined }]) {
+    const result = await verifyRelease(signed, { ...options, ...missing });
+    assert.match(result.problems.join(" "), /requires.*--native.*--policy/);
+  }
+  for (const invalid of [
+    installed.slice(1),
+    [...installed, installed[0]],
+    ["other=other", ...installed.slice(1)],
+  ]) {
+    assert.match(await check(invalid), /installed executable/i);
+  }
+  for (const name of nativeNames) {
+    const path = join(root, "service " + name);
+    await writeFile(path, "X" + name.slice(1));
+    assert.match(
+      await check(installed),
+      new RegExp("Installed executable " + name + " differs"),
+    );
+    await writeFile(path, name);
+    await chmod(path, 0o644);
+    assert.match(await check(installed), /executable file/);
+    await chmod(path, 0o755);
+  }
+  const withCli = (file: string) => [file, ...installed.slice(1)];
+  await assert.rejects(check(withCli("seal:other=path")), /Use --installed/);
+  await assert.rejects(check(withCli("seal=" + join(root, "missing"))), {
+    code: "ENOENT",
+  });
+  assert.match(await check(withCli("seal=" + dir)), /executable file/);
+  const manifestPath = join(root, "signed.json");
+  const policyPath = join(root, "policy.json");
+  await writeFile(manifestPath, JSON.stringify(signed));
+  await writeFile(policyPath, JSON.stringify(policy));
+  const args = [
+    "--manifest",
+    manifestPath,
+    "--policy",
+    policyPath,
+    "--native",
+    dir,
+    ...installed.flatMap((entry) => ["--installed", entry]),
+  ];
+  assert.equal(await main(["verify", ...args]), 0);
+  await assert.rejects(
+    main(["create", ...args, "--site", site]),
+    /only.*verify/,
+  );
+  if (process.platform === "linux") {
+    // The directory still matches. A running copy of Node is a different image.
+    const running = installed.map((entry) =>
+      entry.startsWith("seal-intent-service=")
+        ? "seal-intent-service=/proc/self/exe"
+        : entry,
+    );
+    assert.match(
+      await check(running),
+      /Installed executable seal-intent-service differs/,
+    );
+  }
 });
