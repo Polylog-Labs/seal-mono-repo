@@ -29,6 +29,12 @@ Record the active Ethereum fork, client versions and the next [announced activat
 
 The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 million gas for the final [Sepolia settlement](SEPOLIA_SANDBOX.md#batch-settlement) only. Ethereum still uses a 16,777,216 gas ceiling. Before a change of gas schedule, repeat the payout checks under the incoming rules on the intended submission route. If a payout no longer fits, stop offering the affected route early enough to finish outstanding batches. Keep holder withdrawals available.
 
+## V1 asset target
+
+The Ethereum target is **WETH, wstETH, WBTC, USDC, USDT, EURC and Tether Gold (XAUt)**. Use canonical WETH for the ETH balance. Native ETH still pays for holder-submitted transactions. AAVE and UNI are outside this token list. Decide separately which assets, if any, offer lending.
+
+The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) currently produce two native ETH positions, USDC and USDT in Aave, and idle WETH, WBTC and wstETH. The seven positions in the previous rehearsal cover a different set of assets. Align the generated calls with the target before signing. For EURC and XAUt, verify contract addresses, decimals, code hashes and fee pricing. Rehearse each enabled route, including a restored account withdrawing without the relayer. Offer swaps only on tested pairs.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
@@ -39,7 +45,7 @@ After the release owner approves activation, prepare the unsigned Safe Transacti
 node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
 ```
 
-Import the file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile. ETH uses the zero address. WETH has its own idle position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+Import the file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. A zero token address registers native ETH, which falls outside the V1 target. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
 
 `just test-seal-fork` rehearses the deployment and Safe activation on a local chain-1 fork. The rehearsal at Ethereum block 26,607,324 exercised seven listings with simulated owner approvals. Replay it with `just test-seal-fork --block 26607324` using an RPC with state at that block. The test writes its results to `.local/seal-pool-fork/deployment.json`. [Fork listing receipt and deposit transactions](evidence/ethereum-pool-activation-fork.json).
 
