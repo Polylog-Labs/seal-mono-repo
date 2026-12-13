@@ -24,6 +24,8 @@ import {
   mirrorDeployments,
   readRewrites,
   redirectsFile,
+  siteCid,
+  siteFiles,
   siteManifest,
   workerPaths,
   type BuildPolicy,
@@ -36,21 +38,6 @@ const { values } = parseArgs({
 const dist = resolve(repository, values.dist ?? "apps/web/dist");
 const out = resolve(repository, values.out ?? ".local/site");
 const site = join(out, "site");
-
-async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      relative(directory, join(entry.parentPath, entry.name)).replaceAll(
-        "\\",
-        "/",
-      ),
-    );
-}
 
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: repository }).toString().trim();
@@ -68,6 +55,15 @@ const vercel = JSON.parse(
 );
 const rewrites = readRewrites(vercel);
 
+const inputs = ".well-known/seal-build-inputs.json";
+const commit = git("rev-parse", "HEAD");
+const build = (await siteFiles(dist)).includes(inputs)
+  ? JSON.parse(await readFile(join(dist, inputs), "utf8"))
+  : null;
+if (build && build.commit !== commit)
+  throw new Error(
+    "Web build belongs to another commit. Run `make site` again.",
+  );
 await rm(out, { recursive: true, force: true });
 await cp(dist, site, { recursive: true });
 await writeFile(join(site, "_redirects"), redirectsFile(rewrites));
@@ -92,7 +88,7 @@ for (const entry of await readdir(site, { withFileTypes: true })) {
 }
 const manifest =
   JSON.stringify(
-    siteManifest(policy, rewrites, workerPaths(vercel, await walk(site))),
+    siteManifest(policy, rewrites, workerPaths(vercel, await siteFiles(site))),
     null,
     2,
   ) + "\n";
@@ -101,7 +97,7 @@ await writeFile(join(out, "mirror.json"), manifest);
 await writeFile(join(site, "mirror.json"), manifest);
 
 const files = await Promise.all(
-  (await walk(site)).map(async (path) => ({
+  (await siteFiles(site)).map(async (path) => ({
     path,
     bytes: await readFile(join(site, path)),
   })),
@@ -109,27 +105,25 @@ const files = await Promise.all(
 const sums = checksums(files);
 await writeFile(join(out, "SHA256SUMS"), sums.text);
 // The settings `seal-intent-service` pins with, without pinning. Needs Kubo; optional.
-let cid: string | null = null;
-try {
-  cid = execFileSync(
-    "ipfs",
-    ["add", "-r", "-Q", "--only-hash", "--cid-version=1", site],
-    { stdio: ["ignore", "pipe", "ignore"] },
-  )
-    .toString()
-    .trim();
-} catch {
-  /* No ipfs here: the CID can be computed wherever Kubo is installed. */
-}
+const cid = siteCid(site);
 const release = {
   format: "seal-site",
   version: 1,
-  commit: git("rev-parse", "HEAD"),
+  commit,
   cid,
   // A build from uncommitted sources cannot be checked against the commit.
   uncommittedSources:
-    git("status", "--porcelain", "--", "apps", "seal-pool/packages/sdk")
-      .length > 0,
+    build?.sourceModified === true ||
+    git(
+      "status",
+      "--porcelain",
+      "--",
+      "apps",
+      "seal-pool/packages/sdk",
+      "scripts",
+      "config",
+      "releases",
+    ).length > 0,
   files: files.length,
   bytes: files.reduce((total, f) => total + f.bytes.length, 0),
   sha256sums: sums.digest,
@@ -147,7 +141,7 @@ const published = JSON.parse(
 );
 if (!cid)
   console.log(
-    `Install Kubo and run \`ipfs add -r -Q --only-hash --cid-version=1 ${site}\` for its CID.`,
+    `Install Kubo and run \`ipfs add -r -Q --hidden --only-hash --cid-version=1 ${site}\` for its CID.`,
   );
 else if (!published.cid)
   console.log(`CID: ${cid} (no release is published yet)`);

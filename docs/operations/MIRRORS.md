@@ -2,7 +2,7 @@
 
 A mirror is a copy of the web app that stays reachable without Vercel or the `sealpool.app` domain. A relayer hosts one by default: `make run` serves the app itself, the way it runs its own PostgreSQL, unless its operator turns it off.
 
-- **Onion service.** The service runs its own `tor` and publishes the app at a `.onion` address. Tor Browser users reach it without revealing their IP to anyone, including the host. The same address is the relayer's API.
+- **Onion service.** The service runs its own `tor` and publishes the app at a `.onion` address. Tor delivers connections without sending the visitor’s IP address to the onion service. The same address is the relayer's API.
 - **IPFS.** The service runs its own IPFS node (Kubo), pins the app and offers it to the IPFS network. Anyone can fetch it by its content ID (CID) and check that it matches this repository.
 
 They start with the service, restart if they exit, and stop with it. No Docker, nginx or Node is needed on the host to serve them.
@@ -11,13 +11,19 @@ They start with the service, restart if they exit, and stop with it. No Docker, 
 
 `make run` hosts the app unless its operator turns it off (`SEAL_MIRROR=0` in the private `.env`). It picks the site in this order:
 
-1. **The official release.** When [`releases/site/release.json`](../../releases/site/release.json) names a CID (or `SEAL_SITE_CID` does), the IPFS node fetches and pins that CID, checks that the files it received hash to it (`ipfs add --only-hash`), and the service serves exactly those files over Tor. Every relayer that serves the release then serves the same, checkable copy, and helps keep it available on IPFS. With a release signer set configured, the CID must also be the one a [signed release manifest](#signed-releases) names; see below.
-2. **A local build.** Otherwise, or while the release cannot be fetched, it serves the output of `make site` in `.local/site`.
+1. **The official release.** When [`releases/site/release.json`](../../releases/site/release.json) names a CID (or `SEAL_SITE_CID` does), the IPFS node fetches and pins that CID, checks that the files it received hash to it (`ipfs add --hidden --only-hash`), and the service serves exactly those files over Tor. Every relayer that serves the release then serves the same, checkable copy, and helps keep it available on IPFS. With a release signer set configured, the CID must also be the one a [signed release manifest](#signed-releases) names; see below.
+2. **A local build.** In automatic mode, a missing or unavailable release falls back to `.local/site` when present. An explicitly required IPFS or onion service with a selected IPFS release stops on a fetch failure.
 3. **Nothing.** With neither, the relayer runs without a mirror and logs `mirror off`.
 
 tor and Kubo run when they are installed; host setup installs both on the first `make run` unless `SEAL_ONION=0` or `SEAL_IPFS=0` turns one off. In this default mode the mirror starts beside the relayer, so fetching a release never delays relaying, and a part that cannot start (tor not installed, the service running as root, a firewall blocking IPFS) is logged as `mirror part skipped` while the rest runs.
 
-Explicit settings are strict: with `SEAL_SITE_DIR`, `SEAL_ONION=1` or `SEAL_IPFS=1` in the `.env`, the mirror starts before the relayer and any part that fails stops the start.
+When you require a local site or either helper, the mirror starts before the relayer.
+A required part that fails stops startup. An explicit `SEAL_SITE_CID`,
+`SEAL_RELEASE_SIGNERS` or `SEAL_RELEASE_MANIFEST` also requires the selected
+IPFS release. Clear `SEAL_SITE_DIR` and enable IPFS in that mode. A missing
+CID, invalid signature or failed fetch stops startup. An optional helper may
+still be skipped. Switching back to a local package requires clearing those
+release settings.
 
 The log reports:
 
@@ -57,7 +63,7 @@ On a machine with Node 22 and npm, from the repository root:
 make site
 ```
 
-This installs the locked dependencies from `config/npm`, builds the web app for the committed Sepolia run (`SITE_TARGET=testnet`, the default; there is no mainnet target until a reviewed deployment exists) and packages it in `.local/site`:
+The default `SITE_TARGET=testnet` installs locked dependencies, builds the committed Sepolia app and packages it in `.local/site`. A separate `SITE_TARGET=mainnet` build requires a reviewed Ethereum deployment. Keep network names and release records distinct.
 
 | Path           | Contents                                                                                                                                                   |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -68,11 +74,103 @@ This installs the locked dependencies from `config/npm`, builds the web app for 
 
 With Kubo installed, `make site` prints the build's CID and whether it is the published release's. The site can be built elsewhere and copied to the host; set `SEAL_SITE_LOCAL` or `SEAL_SITE_DIR` to wherever it lands.
 
+Use Kubo’s `--hidden` option for every directory hash. Without it, the CID omits
+the build record and security contact under `.well-known` and Vite’s manifest.
+Only those three hidden files are allowed. A directory hashed with the earlier
+command has a different CID. Rebuild and sign the new CID before changing a pin.
+Keep the site directory immutable, owned by the operator and separate from all
+secrets, logs, local config and writable Tor or Kubo state.
+
+## Run both mirrors on a relayer VPS
+
+Use a regular service account on a public relayer. The [IPFS provider record](https://docs.ipfs.tech/concepts/privacy-and-encryption/)
+can identify the VPS. Putting the two services on one machine gives users a
+Tor route to a public operator. It does not hide where that operator runs.
+An independent IPFS provider can keep serving the site during a VPS outage.
+
+1. Build on a clean checkout outside the service’s private directory. Verify
+   the target, commit and CID through an independent channel. Check the
+   [release signatures](#signed-releases) before using a real wallet. Give
+   the service a read-only copy of the package. Keep private keys off the
+   build host. The static site has no serverless functions. For a frontend
+   with opt-in screening, leave `VITE_DEPOSIT_SCREENING` unset and verify
+   that `depositScreening` is false in the build record.
+2. Pick short, absolute, private state paths outside the checkout. Reuse the
+   existing Tor directory on upgrades. Preserve ownership and mode `0700`.
+   Back up the [onion key](#back-up-the-onion-key) separately. Never paste it
+   into a ticket, commit, public log or build directory.
+3. For the **first provider** with a locally verified package, set these
+   entries in the relayer's private environment. Replace all example paths.
+   Enabling these services publishes the site. Do this only after the
+   operator approves the target and accepts the [IPFS ports](#open-the-ipfs-port).
+
+   ```dotenv
+   SEAL_SITE_DIR=/srv/seal/releases/approved
+   SEAL_SITE_BIND=127.0.0.1:8790
+   SEAL_ONION=1
+   SEAL_ONION_DIR=/var/lib/seal/tor
+   SEAL_IPFS=1
+   SEAL_IPFS_DIR=/var/lib/seal/ipfs
+   ```
+
+   Run the existing service with `make run`. These explicit settings require
+   both mirrors at startup. To keep relaying even when a helper is down,
+   use the default automatic mode with `SEAL_SITE_LOCAL` in place of
+   `SEAL_SITE_DIR` and unset both helper flags. Never run a second daemon on
+   the same state or ports. For site-only staging, pass these settings as
+   process environment to `make mirror`. It has no relayer API and responds
+   with 503 to relay requests. A staging host must have its own state.
+4. For another provider using a **signed release from IPFS**, unset
+   `SEAL_SITE_DIR`, set `SEAL_SITE_CID`, `SEAL_RELEASE_SIGNERS` and
+   `SEAL_RELEASE_MANIFEST`, and require `SEAL_IPFS=1`. Check that the signed
+   release matches the CID. A local package bypasses signature checks, so
+   keep local and signed-release settings separate. `make run` keeps the
+   public signer policy and signed manifest beside the release record when
+   switching service accounts. Use regular files for all three. Check startup
+   logs for `mirror release verified` before relying on a signed release.
+5. Check the onion hostname against a trusted copy. On first publication
+   read it from `$SEAL_ONION_DIR/service/hostname` and authenticate it
+   independently before announcing it. Wait for Tor to bootstrap and its
+   descriptor to propagate. A hostname alone does not prove reachability.
+   Run the read-only check as the service user with Bash, curl and Kubo.
+   Supply the absolute path to the independently verified **site files**.
+
+   ```sh
+   scripts/mirror/check.sh /srv/seal/releases/approved/site "$CID" "$ONION_HOST" /var/lib/seal/tor
+   ```
+
+   This checks the recursive pin, recomputes the reference CID, and compares
+   both local subdomain gateway and Tor responses for the wallet, verification
+   page, build inputs, policy and prover WASM. It uses Tor’s owner-only SOCKS
+   socket and checks the onion CSP. It never loads the service environment.
+   The ordinary site, Kubo API and local gateway stay bound to loopback.
+   Check `/relay/checks` and the same-origin `/relay/info` with the actual
+   relayer too. Confirm the expected chain and pool in Tor Browser. Review
+   proxy, service and database logging for user identifiers and disable
+   request logging, including at third-party frontends.
+6. On an **independent node**, verify an entire retrieval against the trusted
+   checksum file. Take the primary offline only during staging or an approved
+   failover test. A fresh node and a separate pin test network availability.
+
+   ```sh
+   ipfs pin add "$CID"
+   ipfs get "$CID" -o retrieved
+   (cd retrieved && sha256sum --check ../SHA256SUMS)
+   test "$(ipfs add -r -Q --hidden --only-hash --cid-version=1 retrieved)" = "$CID"
+   ```
+
+7. Restart the service and repeat the checks with the same address and CID.
+   To roll back, select the previous verified package or the previous CID
+   **and its matching signed manifest**. Preserve the Tor and IPFS state
+   paths. For relay-only operation, remove the explicit site and helper
+   settings and set `SEAL_MIRROR=0`. Replicas can remain on IPFS after
+   the original operator stops hosting.
+
 ## Publish a release
 
 A release is published by recording it in the repository, so every relayer that updates serves it:
 
-1. Build it from a clean checkout of the release commit with `make site SITE_TARGET=…`, and note the CID it prints (or run `ipfs add -r -Q --only-hash --cid-version=1 .local/site/site`).
+1. Build it from a clean checkout of the release commit with `make site SITE_TARGET=…`, and note the CID it prints (or run `ipfs add -r -Q --hidden --only-hash --cid-version=1 .local/site/site`).
 2. Record it in [`releases/site/release.json`](../../releases/site/release.json): `cid`, `commit` and `sha256sums` from `.local/site/release.json`. Record the team relayer's onion address, from its `onion mirror ready` log, as `onion`, and the ENS name as `ens`.
 3. Point the ENS name at the CID:
 
@@ -117,7 +215,7 @@ Under `make run`, the site listener also serves the relayer's API: `/relay/*`, `
 
 The packaged app detects this itself. Opened at an `http://….onion` address, every live deployment that discovers its relayer key uses that onion origin as its relayer and discovers its key from `/relay/info`, after checking the chain and pool as usual (`onionRelayerCatalog` in `apps/web/src/config.ts`). `make site` packages the deployment configuration so that every live deployment discovers its key. Opened anywhere else, such as an IPFS gateway, the app keeps the relayer in its configuration. A mirror without a relayer (`make mirror`) answers `/relay/*`, `/archive/*` and `/backup/*` with 503, and the app offers the wallet path.
 
-Tor gives the service no client address, so onion requests are not limited per address. They share one budget of 3,000 requests a minute, apart from the per-address limits of HTTPS clients. Each write still needs its own admission work, which is spent on use, and tor's proof-of-work defence makes flooding the onion service costly. The per-client cooldown between submissions does not apply to onion clients, since they would all share it.
+Tor gives the service no client address. When circuit export is enabled, the relayer applies its client limits to each circuit. They share one budget of 3,000 requests a minute, apart from the per-address limits of HTTPS clients. Each write still needs its own admission work, which is spent on use, and tor's proof-of-work defence makes flooding the onion service costly. The per-client cooldown between submissions does not apply to onion clients, since they would all share it.
 
 ## Running tor safely
 
@@ -125,7 +223,7 @@ Tor gives the service no client address, so onion requests are not limited per a
 - The generated `torrc` sets `MaxMemInQueues 64 MB`: under a flood, tor drops circuits once that much data waits in its queues. Its own default is three quarters of the host's memory: 768 MB on a 1 GB host. tor itself uses 6 to 31 MB.
 - The generated `torrc` does not relay traffic. Its only client port is a Unix socket, `socks` in the onion directory, readable by the service's user alone and limited to onion addresses (`OnionTrafficOnly`). The service uses it to load its own onion address for [`/relay/checks`](SIMPLE_RELAYER.md#frontend-and-health). An onion directory whose path is too long for a socket (over 100 bytes) gets no client port, and that check reports it.
 - Tor 0.4.8 and later can make clients solve a small puzzle under load (proof-of-work defence), which makes flooding the onion service costly. The service turns it on when the installed tor supports it, and logs `onion proof-of-work unavailable` when it does not. The Tor Project's own packages ([deb.torproject.org](https://support.torproject.org/apt/)) include it.
-- Nothing about requests is logged. The site listener has no access log, and tor gives the service no client address.
+- The built-in site listener has no access log. The generated Tor configuration writes service notices locally. Inspect other logging layers independently. The relayer still needs protocol data to process requests.
 
 ## Check a mirror
 
@@ -135,7 +233,7 @@ Anyone can check that a mirror serves this repository's code:
 git checkout <commit from release.json>
 make site
 sha256sum .local/site/SHA256SUMS                                # matches release.json's sha256sums
-ipfs add -r -Q --only-hash --cid-version=1 .local/site/site      # matches the published CID
+ipfs add -r -Q --hidden --only-hash --cid-version=1 .local/site/site      # matches the published CID
 ```
 
 A build from uncommitted sources sets `uncommittedSources: true` in `release.json` and cannot be checked this way. A relayer runs the same `--only-hash` check on every release it fetches before serving it.
@@ -156,5 +254,5 @@ A public gateway such as `dweb.link` can change what it serves. To be sure of th
 - **Account access.** Browser storage is tied to the site address, so an account saved at one address does not appear at another. On a mirror, choose **Restore with recovery words**.
 - **Network calls.** On a relayer's onion address the app relays through that same address (see [The onion address is the relayer too](#the-onion-address-is-the-relayer-too)). On IPFS the app calls the relayer in its packaged configuration, which answers any origin. Every copy still calls the RPC in its configuration; over Tor those calls leave through Tor exits, so they do not reveal the user's IP. Public RPCs sometimes block Tor exits.
 - **Market data.** Tor, IPFS subdomain and ENS gateway copies read public Aave rates, gas estimates and Lido's latest report through the network RPC. A custom RPC selects the same path on other hosts. The latest Lido report supplies the period shown in the app. Providers that refuse historical logs may leave the staking estimate unavailable.
-- **Tor Browser.** The Safer and Safest security levels can block WebAssembly, which proving needs. Use the Standard level for this site.
+- **Tor Browser.** Use Tor Browser for the onion address. A generic browser with a SOCKS proxy can fetch the HTML while withholding Web Crypto from the HTTP onion origin. The wallet refuses to open in that case. The Safer and Safest security levels can block WebAssembly, which proving needs. Use the Standard level for this site.
 - **IPFS addresses.** Each release has a new CID, so browser storage does not carry over between releases. Restore the account with its recovery words. Open the app through a subdomain gateway (`https://<cid>.ipfs.dweb.link/`); path gateways (`/ipfs/<cid>/`) do not work yet.

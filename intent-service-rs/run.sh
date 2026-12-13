@@ -72,11 +72,25 @@ for name in mainnet-config.json testnet-config.json relayer-pins.json summary.js
 		rm -f "$copy/run/$name"
 	fi
 done
-if [ -f "$SEAL_SITE_RELEASE" ]; then
-	install -m 0644 "$SEAL_SITE_RELEASE" "$copy/run/site-release.json"
-else
-	rm -f "$copy/run/site-release.json"
-fi
+# The mirror looks for the public signer policy and signed manifest beside the
+# release record. Keep the three together when changing accounts. Never follow
+# links to unrelated files or retain sidecars from the previous launch.
+site_dir=$(dirname -- "$SEAL_SITE_RELEASE")
+stage_release_file() {
+	if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+		echo "Expected a regular public mirror release file." >&2
+		exit 1
+	fi
+	if [ -f "$1" ]; then
+		install -m 0644 "$1" "$copy/run/$2"
+	else
+		rm -f "$copy/run/$2"
+	fi
+}
+stage_release_file "$SEAL_SITE_RELEASE" site-release.json
+for name in release-signers.json release-manifest.json; do
+	stage_release_file "$site_dir/$name" "$name"
+done
 # The measured gas quotes price. Without it (an empty path) they price each action's configured
 # gas budget.
 measured=

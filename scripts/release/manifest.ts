@@ -29,8 +29,8 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress, verifyMessage } from "ethers";
 import { canonicalJson, sha256Hex } from "../lib/deploy-plan.ts";
@@ -40,7 +40,12 @@ import {
   verifyNative,
 } from "../build/release-native.ts";
 import { starkProverVersion } from "../build/stark-prover-version.ts";
-import { checksums, isDeploymentConfig } from "../lib/mirror.ts";
+import {
+  checksums,
+  isDeploymentConfig,
+  siteCid,
+  siteFiles,
+} from "../lib/mirror.ts";
 
 export const FORMAT = "seal-release-manifest";
 export const SIGNING_DOMAIN = "seal-release-manifest-v2";
@@ -103,22 +108,6 @@ export function manifestDigest(manifest: ReleaseManifest) {
 }
 export const signingMessage = (digest: string) => `${SIGNING_DOMAIN}:${digest}`;
 
-async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      relative(directory, join(entry.parentPath, entry.name)).replaceAll(
-        "\\",
-        "/",
-      ),
-    )
-    .sort();
-}
-
 /** The site directory of a build: a `make site` output (with `site/`) or a plain build. */
 export async function siteLayout(directory: string) {
   const packaged = join(directory, "site");
@@ -144,7 +133,7 @@ export async function siteLayout(directory: string) {
 
 export async function hashSite(site: string) {
   const files = await Promise.all(
-    (await walk(site)).map(async (path) => ({
+    (await siteFiles(site)).map(async (path) => ({
       path,
       bytes: new Uint8Array(await readFile(join(site, path))),
     })),
@@ -330,21 +319,6 @@ export function parseBinary(value: string): BinaryInput {
   return { name: match[1], target: match[2] ?? null, path: match[3] };
 }
 
-/** The CID `ipfs add` gives the site, or null without Kubo. */
-export function siteCid(site: string): string | null {
-  try {
-    return execFileSync(
-      "ipfs",
-      ["add", "-r", "-Q", "--only-hash", "--cid-version=1", site],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    )
-      .toString()
-      .trim();
-  } catch {
-    return null;
-  }
-}
-
 function git(...args: string[]) {
   try {
     return execFileSync("git", args, {
@@ -423,8 +397,21 @@ export async function createManifest(options: {
     0,
     `Not a consistent release:\n- ${problems.join("\n- ")}`,
   );
-  let cid = options.cid ?? layout.release?.cid ?? null;
-  if (!cid) cid = (options.computeCid ?? siteCid)(layout.site);
+  const supplied = options.cid ?? layout.release?.cid ?? null;
+  const computed = (options.computeCid ?? siteCid)(layout.site);
+  if (computed && supplied)
+    assert.equal(
+      computed,
+      supplied,
+      "The supplied release CID differs from the site",
+    );
+  if (layout.release?.cid && options.cid)
+    assert.equal(
+      options.cid,
+      layout.release.cid,
+      "The supplied CID differs from release.json",
+    );
+  const cid = computed ?? supplied;
   if (!cid)
     warnings.push("No CID: install Kubo, or pass --cid from `make site`");
   const toolchain = options.toolchain ?? (await pinnedToolchain());

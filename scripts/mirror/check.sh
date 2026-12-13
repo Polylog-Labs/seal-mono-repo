@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Read-only check on a relayer VPS. Compare both running mirrors with an
+# independently verified site directory. Do not source the relayer's private .env.
+set -euo pipefail
+umask 077
+
+if [[ $# != 4 ]]; then
+    echo "Usage: $0 SITE_DIR CID HOST.onion ONION_DIR" >&2
+    exit 2
+fi
+site=${1%/}
+cid=$2
+host=$3
+socket=${4%/}/socks
+[[ $site = /* && -d $site && $socket = /* && -S $socket ]] ||
+    { echo "Use absolute paths to the site files and Tor state directory with its socks socket." >&2; exit 2; }
+[[ $cid =~ ^b[a-z2-7]{58}$ && $host =~ ^[a-z2-7]{56}\.onion$ ]] ||
+    { echo "Expected a base32 CIDv1 and a v3 onion hostname." >&2; exit 2; }
+
+# A running Kubo node is required. Use its API explicitly, never initialize a
+# second repository or read an operator's default gateway or proxy settings.
+unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
+kubo=("${SEAL_IPFS_BIN:-ipfs}" --api /ip4/127.0.0.1/tcp/5101)
+[[ $("${kubo[@]}" pin ls -q --type=recursive "$cid") = "$cid" ]] ||
+    { echo "The expected CID is not pinned." >&2; exit 1; }
+[[ $("${kubo[@]}" add -r -Q --hidden --only-hash --cid-version=1 "$site") = "$cid" ]] ||
+    { echo "The reference site differs from the expected CID." >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+fetch() {
+    # Ignore .curlrc and refuse redirects. No operator credentials go to either host.
+    local status
+    status=$(curl -q --silent --show-error --connect-timeout 15 --max-time 90 \
+        --max-filesize 16777216 --output "$tmp/body" --dump-header "$tmp/headers" \
+        --write-out '%{http_code}' "$@")
+    [[ $status = 200 ]] || { echo "Mirror returned HTTP $status." >&2; exit 1; }
+}
+
+check() {
+    local route=$1 file=$2
+    fetch --noproxy '*' -H "Host: $cid.ipfs.localhost:8791" "http://127.0.0.1:8791$route"
+    cmp -s "$tmp/body" "$site/$file" || { echo "IPFS mismatch at $route" >&2; exit 1; }
+    fetch --proxy "socks5h://localhost$socket" "http://$host$route"
+    cmp -s "$tmp/body" "$site/$file" || { echo "Onion mismatch at $route" >&2; exit 1; }
+    grep -qi '^content-security-policy:' "$tmp/headers" ||
+        { echo "Missing onion content security policy at $route" >&2; exit 1; }
+    echo "Both mirrors match $route"
+}
+
+check / index.html
+check /app index.html
+check /verify index.html
+check /.well-known/seal-build-inputs.json .well-known/seal-build-inputs.json
+check /mirror.json mirror.json
+wasm=("$site"/prover/*/pkg/seal_wasm_bg.wasm)
+[[ ${#wasm[@]} = 1 && -f ${wasm[0]} ]] || { echo "Expected one browser prover." >&2; exit 1; }
+path=${wasm[0]#"$site"/}
+[[ $path =~ ^prover/[a-f0-9]+/pkg/seal_wasm_bg.wasm$ ]] || exit 1
+check "/$path" "$path"
+grep -qi '^content-type: application/wasm' "$tmp/headers" ||
+    { echo "Unexpected onion WASM content type." >&2; exit 1; }
+echo "The local pin, IPFS gateway and Tor v3 checks passed."

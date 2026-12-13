@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   checksums,
   cidBytes,
@@ -10,6 +19,7 @@ import {
   mirrorDeployments,
   readRewrites,
   redirectsFile,
+  siteFiles,
   siteManifest,
   workerPaths,
 } from "../../lib/mirror.ts";
@@ -171,4 +181,37 @@ test("the published site release record names a CID only once one is published",
   if (record.onion !== null)
     assert.match(record.onion, /^http:\/\/[a-z2-7]{56}\.onion$/);
   if (record.ens !== null) assert.match(record.ens, /^([a-z0-9-]+\.)+eth$/);
+});
+
+test("the packaged and signed file set includes only public metadata and regular files", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "seal-mirror-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, ".well-known"));
+  await mkdir(join(dir, ".vite"));
+  await mkdir(join(dir, "assets"));
+  const expected = [
+    ".vite/manifest.json",
+    ".well-known/seal-build-inputs.json",
+    ".well-known/security.txt",
+    "index.html",
+  ];
+  for (const file of expected) await writeFile(join(dir, file), "public");
+  assert.deepEqual(await siteFiles(dir), expected);
+  await mkdir(join(dir, "sub/".repeat(33)), { recursive: true });
+  await assert.rejects(siteFiles(dir), /too deep/);
+  await rm(join(dir, "sub"), { recursive: true });
+  for (const file of [
+    ".env",
+    ".well-known/token",
+    "assets/.env",
+    ".vite/credentials",
+  ]) {
+    await writeFile(join(dir, file), "private");
+    await assert.rejects(siteFiles(dir), /Unexpected hidden site entry/);
+    await rm(join(dir, file));
+  }
+  if (process.platform !== "win32") {
+    await symlink("index.html", join(dir, "alias"));
+    await assert.rejects(siteFiles(dir), /Unexpected site entry/);
+  }
 });

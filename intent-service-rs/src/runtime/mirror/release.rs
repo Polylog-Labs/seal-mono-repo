@@ -307,7 +307,12 @@ fn locations(setting: &Settings, record: &Path) -> (Option<PathBuf>, PathBuf) {
     };
     let policy = match setting(SIGNERS) {
         Some(path) => Some(PathBuf::from(path)),
-        None => Some(beside(POLICY_FILE)).filter(|path| path.is_file()),
+        // An explicit manifest requires a signer policy. Broken or unreadable policy
+        // paths also fail verification instead of opting out.
+        None => Some(beside(POLICY_FILE)).filter(|path| {
+            setting(MANIFEST).is_some()
+                || !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        }),
     };
     let manifest = setting(MANIFEST).map_or_else(|| beside(MANIFEST_FILE), PathBuf::from);
     (policy, manifest)
@@ -598,6 +603,12 @@ mod tests {
         let dir = signed_only.parent().unwrap();
         let mut settings = BTreeMap::new();
         let path = |name: &str| dir.join(name).display().to_string();
+        settings.insert(MANIFEST.to_owned(), path(MANIFEST_FILE));
+        assert!(checked(&signed_only, &settings).is_err());
+        settings.clear();
+        std::os::unix::fs::symlink(dir.join("absent.json"), dir.join(POLICY_FILE)).unwrap();
+        assert!(checked(&signed_only, &settings).is_err());
+        std::fs::remove_file(dir.join(POLICY_FILE)).unwrap();
         settings.insert(SIGNERS.to_owned(), path("absent.json"));
         assert!(checked(&signed_only, &settings).is_err());
         std::fs::write(dir.join("policy.json"), v["policy"].to_string()).unwrap();
