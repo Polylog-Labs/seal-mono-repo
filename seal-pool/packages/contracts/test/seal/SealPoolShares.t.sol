@@ -96,6 +96,10 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 initial = depositToken(alice, uint256(first) + 1, 1);
         accrue(bps % 5000);
         // Leave room for rounding in the mock reserve so the redemption is positive.
+        // One scaled unit bounds the mock's rounding loss on each reserve movement.
+        // Compare the first holder's quote at the same index across each call.
+        uint256 loss = (aave.liquidityIndex(address(token)) + 1e27 - 1) / 1e27;
+        uint256 beforeSupply = pool.previewRedeem(id, initial);
         uint256 amount = uint256(second) + 10;
         uint256 held = aToken.balanceOf(address(pool));
         uint256 quoted = pool.previewDeposit(address(token), 1, amount);
@@ -103,6 +107,8 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 minted = depositToken(bob, amount, 1);
         assertEq(minted, quoted);
         assertEq(pool.totalShares(id), initial + minted);
+        uint256 beforeBurn = pool.previewRedeem(id, initial);
+        assertLe(beforeSupply, beforeBurn + loss, "incumbent after supply");
 
         held = aToken.balanceOf(address(pool));
         uint256 assets = pool.previewRedeem(id, minted);
@@ -112,6 +118,7 @@ contract SealPoolSharesTest is SealPoolBase {
         assertEq(token.balanceOf(recipient), assets - fee);
         assertEq(token.balanceOf(relayer), fee);
         assertEq(pool.totalShares(id), initial);
+        assertLe(beforeBurn, pool.previewRedeem(id, initial) + loss, "incumbent after burn");
     }
 
     function assertFloor(uint256 value, uint256 numerator, uint256 denominator) private pure {

@@ -18,6 +18,12 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.AaveRate.deposit
 #print axioms SealPool.AaveRate.redeem
 #print axioms SealPool.AaveRate.roundTrip
+#print axioms SealPool.AaveRate.batch
+#print axioms SealPool.AaveRate.step
+#print axioms SealPool.ScaledReserve.afterSupply
+#print axioms SealPool.ScaledReserve.afterBurn
+#print axioms SealPool.AfterCommit.quote
+#print axioms SealPool.AfterCommit.positive
 #print axioms SealPool.QuoteArithmetic.supply
 #print axioms SealPool.QuoteArithmetic.exact_iff
 #print axioms SealPool.QuoteArithmetic.deposit

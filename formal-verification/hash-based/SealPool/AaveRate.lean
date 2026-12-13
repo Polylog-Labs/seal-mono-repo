@@ -14,11 +14,11 @@ variable {D : Type} [DecidableEq D] {dep : Deployment D} {env : Env}
   {s s' : State D} {token amount hint id shares assets : Nat} {pre : D}
 
 -- Work with the balances including the virtual offsets.
-private theorem mint_rate (a s x : Nat) : a * (s + x * s / a) ≤ (a + x) * s := by
+theorem mint_rate (a s x : Nat) : a * (s + x * s / a) ≤ (a + x) * s := by
   rw [Nat.mul_add a s, Nat.add_mul a x s]
   exact Nat.add_le_add_left (Nat.mul_div_le (x * s) a) _
 
-private theorem burn_rate (a s k : Nat) : a * (s - k) ≤ (a - k * a / s) * s := by
+theorem burn_rate (a s k : Nat) : a * (s - k) ≤ (a - k * a / s) * s := by
   rw [Nat.mul_sub, Nat.sub_mul, Nat.mul_comm a k]
   exact Nat.sub_le_sub_left (Nat.div_mul_le_self (k * a) s) _
 
