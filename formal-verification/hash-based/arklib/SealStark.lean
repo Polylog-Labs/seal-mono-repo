@@ -43,6 +43,7 @@ import SealStark.ConstraintFold
 import SealStark.NoteCommitments
 import SealStark.PermutationRows
 import SealStark.PoseidonRows
+import SealStark.SparseProfile
 import SealStark.PendingNullifier
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf

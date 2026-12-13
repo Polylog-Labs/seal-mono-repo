@@ -489,12 +489,24 @@ It pins ArkLib and its dependencies in its Lake manifest.
   constructs the dense equations from the pinned round constants and
   circulant column. Its symbolic compiler assigns every equation the same
   expression node as the corresponding equation in each direct AIR and
-  Plonky3's optimized AIR. This link relies on the compiler's normalization
-  of field expressions. Native machine code and generated Solidity still
-  require refinement. `PoseidonRows.output_note_opens` applies this result to
+  Plonky3's optimized AIR. This comparison relies on the compiler's
+  normalization of field expressions.
+  `PoseidonRows.output_note_opens` applies the dense result to
   consecutive CM1 and CM rows. Under the active lane, range and publication
   equations, the public digest opens to a note with the trace asset and the
   integer share amount reconstructed from the eight 16-bit limbs.
+* `SealStark.SparseRounds.Direct.satisfies` proves that the optimized
+  4/20/4 schedule implies the dense equations above. The Lean kernel checks
+  the basis and constant identities for all twenty partial rounds against
+  the exported KoalaBear parameters. The proof works for any row satisfying
+  the sparse equations, including rows produced by other implementations.
+  `Direct.output` gives all sixteen output lanes and `Direct.digest` gives
+  the first eight. A second Rust comparison checks the 148 equations in
+  each direct symbolic AIR independently of the Solidity compiler. The
+  translation from Rust expressions to Lean, native machine code and
+  generated Solidity still require refinement. See
+  [SOUNDNESS §6.2](../../docs/hash-based/SOUNDNESS.md#62-sparse-poseidon1-rounds)
+  for the invariant, regeneration commands and proof dependencies.
 * `PoseidonRows.permute_bijective` checks the inverse of the concrete
   KoalaBear MDS matrix and proves that every round is bijective on the full
   state. `digest_fiber_card` gives exactly `p^8` unrestricted inputs for each
