@@ -10,6 +10,11 @@ check-sepolia-release:
     @just --quiet build-contracts >&2
     @{{node}} scripts/release/sepolia.ts
 
+# Cross-check finalized settlement calls and receipts using two public Sepolia providers.
+[group('release')]
+check-sepolia-batches from_block to_block:
+    @{{node}} scripts/release/sepolia-batches.ts "$@"
+
 # Package the built wallet as a relayer-served mirror site (run just build-web first).
 [group('release')]
 mirror-package *args:
