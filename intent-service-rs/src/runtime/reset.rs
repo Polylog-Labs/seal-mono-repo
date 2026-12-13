@@ -388,7 +388,7 @@ impl Instance {
         journal: Option<&Journal>,
         databases: &[Database],
     ) -> Result<Vec<String>> {
-        let mut found = self.unfinalized(journal).await?;
+        let mut found = self.journal_blockers(journal).await?;
         for database in databases {
             let reasons = refusals(&database.client, &self.saved, &database.own).await?;
             found.extend(named(database, reasons));
@@ -396,22 +396,29 @@ impl Instance {
         Ok(found)
     }
 
-    /// Signed transactions the chain has not finalized, each named.
-    async fn unfinalized(&self, journal: Option<&Journal>) -> Result<Vec<String>> {
+    /// Work that still needs the saved deployment or a finality check.
+    async fn journal_blockers(&self, journal: Option<&Journal>) -> Result<Vec<String>> {
         let Some(journal) = journal else {
             return Ok(Vec::new());
         };
-        let signed: Vec<_> = journal
+        // A batch has a separate signer. Even a mined batch still needs the slot
+        // records until BatchCommand::Finish clears it from the journal.
+        let mut blockers = Vec::new();
+        if journal.data.batch.is_some() {
+            blockers.push("A batch transaction still needs recovery. Resume the current deployment and let the batch finish before resetting.".into());
+        }
+        if journal.data.records.values().any(|r| r.pending_follow_up()) {
+            blockers.push("A payment consolidation is unfinished. Resume the current deployment and let it finish before resetting.".into());
+        }
+        if !journal
             .data
             .records
             .values()
-            .filter(|record| record.signed.is_some())
-            .collect();
-        if signed.is_empty()
+            .any(|record| record.signed.is_some())
             && journal.data.nonce_repair.is_none()
             && journal.data.rfq_bundle.is_none()
         {
-            return Ok(Vec::new());
+            return Ok(blockers);
         }
         let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
         // Nonces read from another chain would prove nothing.
@@ -422,7 +429,8 @@ impl Instance {
                 "The RPC does not answer for this chain, so signed transactions cannot be shown to be final. This run dropped and replaced nothing."
             )
         );
-        unfinalized(&rpc, &self.saved, journal).await
+        blockers.extend(unfinalized(&rpc, &self.saved, journal).await?);
+        Ok(blockers)
     }
 
     /// Why this command's own work on files would fail, found before anything changes: a file it
@@ -1803,6 +1811,81 @@ mod tests {
         let notes = &journal.unwrap().data.fee_notes;
         for payload in notes.values() {
             assert!(!lines.contains(payload));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unfinished_batch_blocks_reset_and_deployment_change() {
+        let (root, instance) = instance(Vec::new());
+        let mut journal = instance.open_journal().unwrap().unwrap();
+        let mut data = journal.data.clone();
+        data.nonce_repair = None;
+        data.records.clear();
+        journal.commit(data.clone()).unwrap();
+        assert!(
+            instance
+                .refusals(Some(&journal), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // A receipt can precede completion of slot and fee-note accounting.
+        for batch in [
+            json!({"raw":"private", "previousRaw":["replacement"]}),
+            json!({"mined":{"hash":"not-for-the-report"}}),
+        ] {
+            data.batch = Some(batch);
+            journal.commit(data.clone()).unwrap();
+            let before = snapshot(&root);
+            let reasons = instance.refusals(Some(&journal), &[]).await.unwrap();
+            assert_eq!(reasons.len(), 1);
+            assert!(reasons[0].contains("batch"));
+            assert!(!reasons[0].contains("private") && !reasons[0].contains("not-for-the-report"));
+
+            let mut target = data.clone();
+            assert!(
+                journal
+                    .change_deployment(target.clone(), "other".into())
+                    .is_err()
+            );
+            target.batch = None;
+            assert!(journal.change_deployment(target, "other".into()).is_err());
+            assert_eq!(snapshot(&root), before);
+        }
+        data.batch = None;
+        journal.commit(data).unwrap();
+        assert!(
+            instance
+                .refusals(Some(&journal), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pending_consolidations_keep_their_original_deployment() {
+        let (root, instance) = instance(Vec::new());
+        let mut journal = instance.open_journal().unwrap().unwrap();
+        let mut data = journal.data.clone();
+        data.nonce_repair = None;
+        for (state, pending) in [
+            ("waiting", true),
+            ("broadcast", true),
+            ("confirmed", false),
+            ("failed", false),
+            ("unconfirmed", false),
+        ] {
+            let record = data.records.get_mut("request").unwrap();
+            record.completed_at = Some(now());
+            record.follow_up = Some(json!({"state": state}));
+            journal.commit(data.clone()).unwrap();
+            let reasons = instance.refusals(Some(&journal), &[]).await.unwrap();
+            assert_eq!(!reasons.is_empty(), pending, "{state}");
+            assert_eq!(journal.data.needs_original_deployment(), pending, "{state}");
         }
         fs::remove_dir_all(root).unwrap();
     }

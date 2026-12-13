@@ -48,11 +48,13 @@ service is unavailable. Wallet-paid transfers use the same optional delivery
 path. See [Private transfers](../guides/SEND.md) and [Transfer delivery](../protocol/TRANSFER_DELIVERY.md).
 
 The frontend has no direct PostgreSQL path and never receives database
-credentials. On Sepolia, `make run` follows the selected run: when the run names a
-new pool, it moves the saved configuration to that pool with the same executor,
-keys, policy and limits, archives the old pool's journal, and rebinds the
-adapters, pins and solver. Elsewhere an installed service stays bound to its pool,
-and a new pool needs a new instance.
+credentials. On Sepolia, `make run` follows the selected deployment. When it
+names a new pool, it moves the saved configuration with the same executor,
+keys, policy and limits, and rebinds the adapters, pins and solver. Follow the
+[recovery instructions](../../intent-service-rs/SETUP.md) before changing
+pools. Unfinished operations in the previous journal can block the switch.
+Elsewhere an installed service stays bound to its pool. A new pool needs a
+new instance.
 
 ## Mock testnet
 
