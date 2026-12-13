@@ -258,32 +258,28 @@ test("private quote: a refused leg needs a reviewed split before a market order 
   await page.keyboard.press("Escape");
   await expect(refusal).toBeHidden();
 
-  // Leave the fork clock unchanged for the next test. The review stops
-  // before confirmation so no split fee is paid.
-  const snapshot = await rpc.send("evm_snapshot", []);
-  try {
-    const latest = await rpc.getBlock("latest");
-    expect(latest).toBeTruthy();
-    const wait = Number(quote.deadline) + 1 - latest!.timestamp;
-    if (wait > 0) await rpc.send("evm_increaseTime", [wait]);
-    await rpc.send("evm_mine", []);
-    await refreshUntil(page, "USDC");
-    const swap = await openSwap(page, "Swap", "USDC", "WETH");
-    await swap.getByRole("textbox", { name: "Swap amount" }).fill("2000");
-    await expect(
-      swap.getByRole("status", { name: "Estimated swap output" }),
-    ).toHaveText(/^\d[\d,]*\.\d*[1-9]/, { timeout: 90_000 });
-    await swap.getByRole("button", { name: "Review swap" }).click();
-    const review = page.getByRole("dialog", { name: "Review swap" });
-    await expect(review).toContainText("This needs 2 private proofs", {
-      timeout: 60_000,
-    });
-    await expect(review.getByText(/Hold the whole/)).toHaveCount(0);
-    await expect(review).toContainText(
-      /Relayer fee|Gas paid in ETH by your wallet/,
-    );
-  } finally {
-    expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
-  }
+  // Anvil mines every 12 seconds. Advancing just the chain clock would
+  // make its head too far ahead of the relayer to issue the split quote.
+  await eventually(
+    "a block after the refused trade expires",
+    () => rpc.getBlock("latest"),
+    (block) => block !== null && block.timestamp > Number(quote.deadline),
+    225,
+  );
+  await refreshUntil(page, "USDC");
+  const swap = await openSwap(page, "Swap", "USDC", "WETH");
+  await swap.getByRole("textbox", { name: "Swap amount" }).fill("2000");
+  await expect(
+    swap.getByRole("status", { name: "Estimated swap output" }),
+  ).toHaveText(/^\d[\d,]*\.\d*[1-9]/, { timeout: 90_000 });
+  await swap.getByRole("button", { name: "Review swap" }).click();
+  const review = page.getByRole("dialog", { name: "Review swap" });
+  await expect(review).toContainText("This needs 2 private proofs", {
+    timeout: 60_000,
+  });
+  await expect(review.getByText(/Hold the whole/)).toHaveCount(0);
+  await expect(review).toContainText(
+    /Relayer fee|Gas paid in ETH by your wallet/,
+  );
   expect(problems).toEqual([]);
 });
