@@ -9,19 +9,6 @@ enum Route {
     ViaRegister,
 }
 
-fn lane_gate(expressions: &[Expr], name: &str, args: &str, body: impl Fn(usize) -> Expr) -> String {
-    let matched = exported(expressions.to_vec(), std::array::from_fn(body));
-    let lanes = render_lanes(&matched);
-    let indices = matched.map(|(index, _)| index);
-    format!(
-        r#"-- Constraints {indices:?}
-def {name} (lane : Fin {DIGEST}) ({args} : Nat → F) : F :=
-  match lane.val with
-{lanes}
-"#
-    )
-}
-
 struct Columns {
     route: Route,
     register: usize,
@@ -50,7 +37,7 @@ impl Columns {
             commitment,
             keep,
         } = *self;
-        let zero = lane_gate(&expressions, "dummyShare", "periodic traceRow", |j| {
+        let zero = lane_gate::<DIGEST>(&expressions, "dummyShare", "periodic traceRow", |j| {
             selector(commitment) * (local(dummy) * local(register + j))
         });
         let args = "periodic traceRow nextRow";
@@ -58,12 +45,12 @@ impl Columns {
             Route::Direct => (0, String::new()),
             Route::ViaRegister => (
                 register,
-                lane_gate(&expressions, "registerToLeaf", args, |j| {
+                lane_gate::<DIGEST>(&expressions, "registerToLeaf", args, |j| {
                     selector(key) * (next(j) - local(register + j))
                 }),
             ),
         };
-        let forward = lane_gate(&expressions, "forward", args, |j| {
+        let forward = lane_gate::<DIGEST>(&expressions, "forward", args, |j| {
             selector(commitment)
                 * ((Expr::ONE - local(dummy)) * (next(target + j) - local(COL_OUTPUT + j)))
         });
