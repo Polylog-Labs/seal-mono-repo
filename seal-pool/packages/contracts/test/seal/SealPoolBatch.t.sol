@@ -292,6 +292,37 @@ contract SealPoolBatchTest is Test {
         assertFalse(pool.nullifierSpent(nf(1, 0)));
     }
 
+    /// The certificate authenticates the rows. Only settlement spends their nullifiers.
+    function test_skipped_rows_can_settle_under_the_same_certificate() public {
+        deposits(0, 10);
+        uint256 leaves = pool.nextIndex();
+        certify();
+        vm.expectEmit(true, false, false, true, address(pool));
+        emit SealPool.BatchSubmitted(digest, 0, REAL);
+        settle();
+        assertEq(pool.nextIndex(), leaves);
+        assertFalse(pool.nullifierSpent(nf(1, 0)));
+        assertEq(slots[1].recipient.balance, 0);
+
+        // Only root B becomes known. Slot 0 still names root A.
+        assertEq(pool.commitRoot(), vm.parseJsonBytes32(json, ".rootB"));
+        vm.expectEmit(true, false, false, true, address(pool));
+        emit SealPool.BatchSubmitted(digest, REAL - 1, 1);
+        settle();
+        assertEq(pool.nextIndex(), leaves + 3 * (REAL - 1));
+        assertFalse(pool.nullifierSpent(nf(0, 0)));
+        assertEq(slots[0].recipient.balance, 0);
+        assertTrue(pool.nullifierSpent(nf(1, 0)));
+        assertTrue(pool.nullifierSpent(nf(1, 1)));
+        assertEq(slots[1].recipient.balance, 0.299 ether);
+
+        vm.expectEmit(true, false, false, true, address(pool));
+        emit SealPool.BatchSubmitted(digest, 0, REAL);
+        settle();
+        assertEq(pool.nextIndex(), leaves + 3 * (REAL - 1));
+        assertEq(slots[1].recipient.balance, 0.299 ether);
+    }
+
     function test_expired_slots_skipped() public {
         fund(true);
         vm.warp(slots[0].expiry + 1);
