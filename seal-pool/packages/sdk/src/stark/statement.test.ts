@@ -13,6 +13,7 @@ import {
   STATEMENT_VERSION,
   StatementFormatError,
   buildStatement,
+  verifyStatement,
   canonicalJson,
   chainReads,
   keyProofWitness,
@@ -200,6 +201,26 @@ describe("statement selection", () => {
   }
 
   const later = { kind: "range" as const, from: 201, to: 300 };
+
+  it("reports lagging pool history even when the statement block is available", async () => {
+    const { wallet } = account("ordinary");
+    const statement = base();
+    const { block, hash, time } = statement.asOf;
+    const rpc = {
+      getNetwork: async () => ({ chainId: CHAIN }),
+      getBlock: async () => ({ number: block, hash, timestamp: time }),
+    } as unknown as Provider;
+    const result = await verifyStatement(statement, rpc, {
+      deployment: { chainId: CHAIN, pool: POOL, deploymentBlock: 0 },
+      helpers: h,
+      history: wallet.history,
+    });
+    expect(result.valid).toBe(false);
+    expect(result.activity).toBeUndefined();
+    expect(result.checks.filter((c) => c.status === "failed")).toEqual([
+      { status: "failed", text: "The RPC hasn’t reached the statement block yet." },
+    ]);
+  });
 
   it("checks the account key before proving the selected notes", async () => {
     const { wallet, prove } = account("ordinary");
