@@ -24,16 +24,17 @@ renewal settings.
    release or prepares the matching wallet. Running the binary directly
    skips preparation. Set `SEAL_ONION=1` and `SEAL_IPFS=1` in the private
    environment to require both mirrors. Otherwise relaying can start without them.
-4. Check health and history in a second shell. Once synced, `through` should
-   reach the finalized chain height. If it stays null or stalls, check that
-   `SEAL_RPC_URL` can read logs from the deployment block.
+4. Check health and history in a second shell. Loopback is a trusted proxy
+   by default, so these local checks supply the loopback address.
 
    ```sh
-   curl -fsS http://127.0.0.1:8789/relay/health
-   curl -fsS 'http://127.0.0.1:8789/history/logs?after=0&limit=1'
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/health
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' 'http://127.0.0.1:8789/history/logs?after=0&limit=1'
    ```
 
-   Look for `mirror site ready`, `ipfs mirror pinned` and `onion mirror ready`.
+   If `through` stays null or falls behind finality, check that `SEAL_RPC_URL`
+   can read logs from the deployment block. Look for `mirror site ready`,
+   `ipfs mirror pinned` and `onion mirror ready`.
    Confirm the CID from another IPFS node and open the onion URL in Tor
    Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
    Report only the public CID, onion URL and results. Never share secrets or client data.
@@ -425,8 +426,8 @@ Run these read-only checks as the operator, replacing both example origins:
 ```sh
 RELAYER_ORIGIN=https://YOUR_RELAYER_DOMAIN
 APP_ORIGIN=https://YOUR_APP_DOMAIN
-curl --fail --max-time 10 http://127.0.0.1:8789/healthz
-curl --fail --max-time 10 http://127.0.0.1:8789/relay/info
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/healthz
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/info
 curl --fail --max-time 10 "$RELAYER_ORIGIN/healthz"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/relay/info"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/archive/health"
