@@ -1,7 +1,7 @@
 /** Exercise the profitable Rust batch queue on an Ethereum fork with the shipped wallet prover. */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -19,7 +19,7 @@ import {
 } from "ethers";
 import {
   BATCH_TIERS,
-  DEFAULT_BATCH_WINDOW,
+  BATCH_WINDOWS,
   isBatchTier,
   PositionWallet,
   SEAL_POOL,
@@ -38,6 +38,12 @@ import {
 } from "../../lib/measured-gas-sources.ts";
 import { devKey, startForkEnvironment } from "../../lib/position-fork.ts";
 import { checkBatchExpiry } from "./batch-expiry.ts";
+import {
+  batchArtifacts,
+  batchHost,
+  batchRehearsal,
+  batchTiming,
+} from "../../lib/batch-qualification.ts";
 
 const settlement = new Interface(batchAbi);
 type Fork = Awaited<ReturnType<typeof startForkEnvironment>>;
@@ -73,6 +79,7 @@ export interface MixedBatch {
   digest: string;
   gas: number;
   quotedGas: number;
+  timing?: ReturnType<typeof batchTiming>;
   expiryCheck?: Awaited<ReturnType<typeof checkBatchExpiry>>;
   transactions: SettlementReceipt[];
   actions: {
@@ -179,6 +186,14 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
   const info = await (await fetch(new URL("relay/info", service.url))).json();
   assert.equal(getAddress(info.pool), getAddress(pool));
   assert.equal(service.runtime.mode, "profitable");
+  const windows = BATCH_WINDOWS.filter((w) => info.batch.windows.includes(w));
+  assert.deepEqual(windows, info.batch.windows);
+  assert.ok(windows.length, "No usable batch window");
+  if (expiry)
+    assert.ok(
+      windows.includes(3600) && windows.includes(14400),
+      "Expiry rehearsal needs the one-hour and four-hour windows",
+    );
   const signer = getAddress(info.batch.signer);
   const executor = getAddress(info.relayer);
   const batches: MixedBatch[] = [];
@@ -238,7 +253,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
     for (const { wallet, position, deposit } of holders) {
       const recipient = Wallet.createRandom().address;
       // Give just one holder the one-hour deadline for the expiry rehearsal.
-      const window = expiry && slots.length > 0 ? 14_400 : DEFAULT_BATCH_WINDOW;
+      const window = expiry && slots.length > 0 ? 14_400 : windows[0];
       const quote = batchQuote(
         await client.batchQuotes("withdraw", position.id),
         tier,
@@ -270,7 +285,13 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
       console.log(`Tier ${tier} queued ${slots.length}/${tier}`);
     }
 
-    const signal = AbortSignal.timeout(35 * 60_000);
+    // The test wait is independent of the service's per-attempt proving deadline.
+    const signal = AbortSignal.timeout(
+      Math.max(
+        35 * 60,
+        (qualification?.batch.aggregateTimeoutSeconds ?? 1800) + 300,
+      ) * 1000,
+    );
     const finals = await Promise.all(
       slots.map(({ wallet, inFlightId }, index) =>
         wallet.followBatch(inFlightId, client, {
@@ -379,6 +400,28 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
       gas + Number(root.gasUsed) <= quotedGas,
       "The quoted gas must cover the batch and root commit",
     );
+    let timing;
+    if (qualification) {
+      assert.deepEqual(
+        await batchArtifacts(qualification),
+        artifacts,
+        "Qualification inputs changed during the run",
+      );
+      timing = batchTiming(
+        await readFile(
+          resolve(directory, "service/intent-service.log"),
+          "utf8",
+        ),
+        transactions,
+        windows,
+      );
+      assert.equal(
+        timing.aggregateTimeoutSeconds,
+        qualification.batch.aggregateTimeoutSeconds ?? 1800,
+      );
+      if (qualification.batch.threads !== undefined)
+        assert.equal(timing.threads, qualification.batch.threads);
+    }
     let expiryCheck;
     if (expiry) {
       const tx = await rpc.getTransaction(hash);
@@ -430,6 +473,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
     }
     batches.push({
       tier,
+      timing,
       expiryCheck,
       rootCommit: { hash: root.hash, gas: Number(root.gasUsed) },
       digest: batch.args.digest,
@@ -443,6 +487,8 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
       JSON.stringify(
         {
           environment: "Ethereum fork",
+          artifacts,
+          host,
           chainId: config.chainId,
           sourceDigest,
           fork: {
@@ -469,9 +515,13 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
 }
 
 const {
-  values: { tier, block, expiry },
+  values: { tier, block, expiry, binaries, threads, timeout, scratch },
 } = parseArgs({
   options: {
+    binaries: { type: "string" },
+    threads: { type: "string" },
+    timeout: { type: "string" },
+    scratch: { type: "string" },
     tier: { type: "string" },
     block: { type: "string" },
     expiry: { type: "boolean", default: false },
@@ -483,10 +533,27 @@ assert.ok(
 );
 const tiers = expiry ? [4] : tier === undefined ? BATCH_TIERS : [Number(tier)];
 assert.ok(tiers.every(isBatchTier), "Use --tier 4, 8 or 16");
+assert.ok(
+  binaries || [threads, timeout, scratch].every((v) => v === undefined),
+  "Supply --binaries to qualify a specific configuration",
+);
+const qualification = binaries
+  ? batchRehearsal(binaries, threads, timeout, scratch)
+  : undefined;
+const artifacts = qualification && (await batchArtifacts(qualification));
+const host = qualification && (await batchHost(qualification));
 const upstream = process.env.ETHEREUM_MAINNET_RPC;
 assert.ok(upstream, "Set ETHEREUM_MAINNET_RPC to an Ethereum archive RPC.");
 const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true });
 const directory = resolve(".local/ethereum-mixed-batches");
+const reports = resolve(".local/batch-reports");
+if (qualification) await mkdir(reports, { recursive: true, mode: 0o700 });
+const output = qualification
+  ? resolve(
+      reports,
+      `${Date.now()}-${expiry ? "expiry" : "mixed"}-${tiers.join("-")}.json`,
+    )
+  : resolve(directory, expiry ? "expiry-receipts.json" : "receipts.json");
 try {
   assert.equal(BigInt(await source.send("eth_chainId", [])), 1n);
   const number = block === undefined ? "finalized" : Number(block);
@@ -498,17 +565,15 @@ try {
   await readEthereumCreations(process.cwd());
   const env = await startForkEnvironment(directory, {
     web: false,
+    traceBatchTiming: true,
     maker: "off",
     upstream,
+    batchRehearsal: qualification,
     block: fork.number,
   });
   try {
     assert.equal(env.stack.forkHash, fork.hash);
-    await measure(
-      env,
-      tiers,
-      resolve(directory, expiry ? "expiry-receipts.json" : "receipts.json"),
-    );
+    await measure(env, tiers, output);
   } finally {
     await env.stop();
   }

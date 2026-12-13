@@ -1,5 +1,5 @@
 -- Applied by `make run` at every start (and by `make delivery-migrate`). Never by a request.
--- Additive and self-contained: transfer delivery, the intent book, backups, roles and passwords
+-- Self-contained: transfer delivery, the intent book, backups, roles and passwords
 -- are untouched.
 --
 -- Deposits this relayer handles on the hash-based pool.
@@ -7,9 +7,7 @@
 -- `watched`: deposit addresses (`SealDepositAddressFactory`) it watches and sweeps for their
 -- capped fee. A row is one address the app registered: its terms, which every sweep publishes in
 -- its calldata anyway, and what the watcher last saw of it. Nothing here says who registered it:
--- the per-client limit counts each client's registrations per UTC day in `clients`, apart from
--- the addresses, and the counts are dropped after a day. A client is the keyed hash the API
--- already limits requests by, never an IP address.
+-- client budgets are maintained in memory by each service process.
 --
 -- `sponsored`: deposits owners signed for `DepositAdapter` that this relayer submits, one row per
 -- owner and adapter nonce, so two requests with one nonce never both go out.
@@ -51,12 +49,8 @@ ALTER TABLE seal_deposit_addresses.watched ADD COLUMN IF NOT EXISTS from_block b
 -- Remove registrations containing a recovery hash, which this factory cannot derive.
 DELETE FROM seal_deposit_addresses.watched WHERE terms ? 'recoveryHash';
 CREATE INDEX IF NOT EXISTS watched_due ON seal_deposit_addresses.watched(chain_id,factory,next_check_at);
-CREATE TABLE IF NOT EXISTS seal_deposit_addresses.clients(
-  client bytea NOT NULL CHECK(octet_length(client)=32),
-  day bigint NOT NULL CHECK(day>=0),
-  registrations integer NOT NULL CHECK(registrations>0),
-  PRIMARY KEY(client,day)
-);
+-- Retire the previous daily quota table on upgrade. No watch or job depends on its counters.
+DROP TABLE IF EXISTS seal_deposit_addresses.clients;
 CREATE TABLE IF NOT EXISTS seal_deposit_addresses.sponsored(
   chain_id bigint NOT NULL CHECK(chain_id>0),
   adapter bytea NOT NULL CHECK(octet_length(adapter)=20),

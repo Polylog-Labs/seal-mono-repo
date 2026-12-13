@@ -63,6 +63,19 @@ test("Node and Rust are pinned once, and every pin agrees", () => {
       assert.equal(version, rust, path);
 });
 
+test("the automatic mirror build pins each Node archive to the selected version", () => {
+  const version = read("config/node-version").trim();
+  const records = read("config/node-sha256").trim().split("\n");
+  const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+  assert.equal(records.length, platforms.length);
+  for (const platform of platforms) {
+    const filename = "node-v" + version + "-" + platform + ".tar.gz";
+    const pins = records.filter((line) => line.endsWith("  " + filename));
+    assert.equal(pins.length, 1, filename);
+    assert.match(pins[0].split(" ")[0], /^[0-9a-f]{64}$/);
+  }
+});
+
 test("Kubo installs only against the SHA-512 pinned in the repository", () => {
   const script = read("intent-service-rs/host-setup.sh");
   for (const platform of [

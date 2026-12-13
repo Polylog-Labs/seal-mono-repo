@@ -5243,7 +5243,7 @@ export function PositionApp({
           detail:
             state === "pending"
               ? t(
-                  "You can take it back 7 days after sending if it isn’t claimed",
+                  "If unclaimed, you can take it back 7 days after the pool first includes it in a committed root.",
                 )
               : undefined,
           actions: (

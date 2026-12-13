@@ -35,8 +35,47 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
 };
+
+/// One process's registration budget. Only a new watch needs a slot. The database
+/// serializes registrations and calls the check after eliminating renewals and full lists.
+/// The key is a per-process MAC. Neither the address nor its terms belong in these counters.
+#[derive(Default)]
+pub(crate) struct RegistrationQuota(Mutex<DailyCounts>);
+
+struct DailyCounts {
+    day: u64,
+    clients: lru::LruCache<Vec<u8>, u32>,
+}
+
+impl Default for DailyCounts {
+    fn default() -> Self {
+        Self {
+            day: 0,
+            clients: lru::LruCache::new(NonZeroUsize::new(65_536).unwrap()),
+        }
+    }
+}
+
+impl RegistrationQuota {
+    pub(crate) fn take(&self, identity: &[u8], limit: u32, now: u64) -> bool {
+        let mut counts = self.0.lock().expect("deposit registration quota");
+        let day = now / 86_400;
+        // An earlier request may finish waiting for the registration lock after midnight.
+        if day > counts.day {
+            counts.clients.clear();
+            counts.day = day;
+        }
+        let used = counts.clients.get_or_insert_mut(identity.to_vec(), || 0);
+        if *used >= limit {
+            return false;
+        }
+        *used += 1;
+        true
+    }
+}
 
 /// The largest registration body: one set of terms.
 const MAX_BODY: usize = 2_048;
@@ -219,17 +258,23 @@ pub async fn register(
     let Some(from_block) = from_block(&api).await else {
         return unavailable();
     };
-    let identity = (!client.onion).then_some(client.identity.as_slice());
+    let at = now();
     let limits = &api.config.deposit_sweeps;
     match store::register(
         &api.db,
         scope,
         address,
         &terms,
-        identity,
+        // Tor connections without a circuit already share the onion service's budget.
+        || {
+            client.onion
+                || api
+                    .registrations
+                    .take(&client.identity, limits.per_client_per_day, at)
+        },
         limits,
         from_block,
-        now(),
+        at,
     )
     .await
     {

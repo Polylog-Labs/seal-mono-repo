@@ -283,7 +283,7 @@ test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
 # The Sepolia release on an Anvil fork of Sepolia, deployed by scripts/deploy/sepolia.ts --rehearse:
-# USDC and ETH deposited into the mock Aave market, 30 days of interest, withdrawn with it.
+# USDC and DAI deposited into the mock Aave market, 30 days of interest, withdrawn with it.
 [group('fork')]
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"
@@ -300,6 +300,16 @@ test-relayer-fork *args: build-sdk build-contracts
 [group('fork')]
 test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
     {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
+
+# Use the exact service and prover files in a directory, without rebuilding either.
+[group('fork')]
+qualify-mixed-batches binaries *args: build-sdk build-contracts check-stark-prover
+    {{node}} scripts/tests/integration/ethereum-mixed-batches.ts --binaries "$@"
+
+# SEAL-funded margin versus a fresh wallet, real proofs on an Ethereum fork.
+[group('fork')]
+test-pool-margin-fork: build-sdk build-contracts
+    {{node}} scripts/tests/integration/pool-margin-fork.ts
 
 # Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
 [group('fork')]

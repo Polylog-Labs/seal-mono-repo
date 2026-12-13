@@ -269,12 +269,9 @@ export interface MakerOffer {
   buyShares: bigint;
   /** `buyShares` redeemed, in buy-token units: what arrives. */
   buyAssets: bigint;
-  /** The relayer's fee, in shares of the sell position, paid on top of the sale. */
+  /** Additional fee in shares. The hosted flow sets this to zero and reports costs separately. */
   feeShares: bigint;
-  /**
-   * The position the relayer's fee is paid in (its quote's `feeAsset`): the sell position, as
-   * `RfqTaker.quoteFee` asks it. Absent counts as the sell position too.
-   */
+  /** Position for an additional fee. Defaults to the sell position. */
   feePosition?: string;
   /** The maker’s deductions from the executable price, in the bought token’s units. */
   costs?: { network: bigint; spread: bigint };

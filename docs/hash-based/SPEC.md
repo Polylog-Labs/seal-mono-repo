@@ -1305,7 +1305,8 @@ party backs out before settlement by spending an input of its leg.
 | Nullifiers, output commitments | 2 + 3 per intent, plus the bought note | 4 + 6 | 4 + 6 |
 | Sell position and shares | public (`pubAsset`, `publicOut`) | hidden | the taker's position and fee only |
 | Buy position, amount, owner's new `cm` | public (deposit) | hidden | hidden |
-| Price terms (`IntentTerms`) | public (`fill` calldata) | hidden (only `tradeHash`) | hidden |
+| Price terms | public (`IntentTerms` in `fill` calldata) | hidden | hidden |
+| RFQ settlement terms | — | public commitments, deadline and nonce | same |
 | Parties | hidden: owners appear only as precommitments; the solver is public | hidden | hidden; the relayer is public |
 | Token movements | sold tokens to the solver, bought tokens into the pool | none | the fee to the relayer |
 | Submitter, adapter | public | public | public |
@@ -2029,8 +2030,11 @@ adapter a swap, to the convert adapter a conversion) and out = inputs − owned 
 an owned note created by another's action is received. Balances are the owned notes unspent at
 `asOf.block`. What it cannot show: that no notes were left out, and who paid.
 
-**Screening.** `screening {source: "eth-labels", revision, checkedAt, addresses[{address,
-listed}]}` covers every funding address; the verifier rereads the list and shows both answers.
+**Screening.** The optional `screening {source: "eth-labels", revision, checkedAt,
+addresses[{address, listed}]}` field must cover every funding address when present.
+The frontend fetches a list for deposits, report creation and verification only when
+`VITE_DEPOSIT_SCREENING=true`. A verifier can still check an existing report with
+screening disabled. It displays the file’s answers without querying the list.
 
 **Tests.** `seal-pool/packages/sdk/src/stark/statement.test.ts` (format, the key proof's nullifier equals
 `nullifier(sk, cm, leaf, scope)`, activity, PDF), `scripts/tests/integration/statement-fork.ts`
@@ -2314,27 +2318,20 @@ deployment; ⟨2, 1⟩ and ⟨4, 2⟩ are exercised by trace tests.
 | 80 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
 | 88 | `scope[5]` | the pool's scope (§1.6), in the `NK` rows' five free lanes |
 
-**ctx: kept, same encoding as §2.2** (`CTX_TAG`, the same ten words). The pool requires
-`recipient = 0`, `fee = 0` and `actionHash = 0`; what remains bound is `chainId`, `pool`,
-`relayer`, `memoHash`, `hint` and `expiry`.
+**Context and submission.** Consolidation uses the same ten ABI words as §2.2.
+The pool fixes `recipient = 0`, `fee = 0` and `actionHash = 0`. It checks the
+context against the proof's public values (§6.10).
 
-* **Not needed for funds.** The output is the spender's own note and `cmOut` is public and
-  bound by the proof, so a front-runner who submits someone's consolidation only pays its
-  gas: the notes merge exactly as their owner proved.
-* **Still worth its cost** (8 public values, one keccak in the pool, nothing in the AIR):
-  * `chainId` and `pool` stop a replay on another deployment or a fork whose tree has the
-    same root;
-  * `memoHash` binds the memo (§4.13) that carries the merged note's opening to the owner's
-    other devices, so a front-runner cannot swap it for garbage;
-  * `hint` binds the encrypted recovery hint for the merged note (§4.13, op `0x0c`).
-  * `expiry` bounds how long a proof may sit with a relayer;
-  * `relayer`, **binding the submitter**: with `relayer ≠ 0` the pool requires
-    `msg.sender = relayer`. A self-submitted consolidation links the sender's account to it,
-    so privacy calls for a relayer; with no on-chain fee, the relayer is paid off chain or by
-    a separate transact proof's fee, and needs exclusivity so that nobody else lands its
-    transaction. `relayer = 0` lets anyone submit.
-* **Recommendation:** keep ctx with this encoding, and have the pool enforce
-  `recipient = fee = actionHash = 0` and `msg.sender = relayer` when `relayer ≠ 0`.
+* `chainId` and `pool` bind the proof to this deployment.
+* `memoHash` binds the off-chain memo with the merged note's opening. `hint`
+  binds its encrypted recovery hint (§4.13, op `0x0c`).
+* `expiry` is the last block timestamp at which the pool accepts the proof.
+* `relayer` is part of the context. Changing its value invalidates the proof.
+
+Any account can submit the unchanged proof, even when `relayer` is nonzero.
+The pool does not compare `msg.sender` with `relayer`. The submitter pays gas
+and cannot redirect the merged note. Consolidation pays no public fee.
+A self-submitted transaction reveals the sender's address.
 
 ### 6.3 Relation
 

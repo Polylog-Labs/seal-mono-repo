@@ -42,7 +42,7 @@ Pool shows the assets the pool holds, in token amounts and reference USD. **Idle
 
 ## AML
 
-AML (`/?page=aml`, in **More**) makes a source-of-funds report about your own account, as a PDF proved with your account's key, and checks one someone gave you. Each funding address in a report is checked against the app's deposit screening list. [app.sealpool.app/verify](https://app.sealpool.app/verify) is the same check without an account. See [Proof of Funds](STATEMENTS.md).
+AML (`/?page=aml`, in **More**) makes a source-of-funds report about your own account, as a PDF proved with your account's key, and checks one someone gave you. Frontends with deposit screening enabled check each funding address in the report. [app.sealpool.app/verify](https://app.sealpool.app/verify) is the same check without an account. See [Proof of Funds](STATEMENTS.md).
 
 ## Status
 

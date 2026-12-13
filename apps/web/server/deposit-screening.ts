@@ -73,9 +73,7 @@ let saved: Snapshot | undefined;
 let pending: Promise<void> | undefined;
 let retryAt = 0;
 export function depositScreeningEnabled(env: NodeJS.ProcessEnv) {
-  return (
-    env.VERCEL_ENV === "production" || env.VITE_DEPOSIT_SCREENING === "true"
-  );
+  return env.VITE_DEPOSIT_SCREENING === "true";
 }
 
 export async function serveDepositScreening(

@@ -34,6 +34,8 @@ export default defineConfig({
     },
   ],
   webServer: [
+    // Playwright starts the servers in order. Install the shared worker once, before
+    // Vite indexes public/. Replacing it under the running dev server can serve HTML.
     {
       command: `${workers} && npm exec vite -- --host 127.0.0.1 --port 5183 --strictPort`,
       url: dev,
@@ -41,7 +43,8 @@ export default defineConfig({
       timeout: 600_000,
     },
     {
-      command: `${workers} && npm exec vite build -- --outDir dist-stark-prover --emptyOutDir && npm exec vite preview -- --outDir dist-stark-prover --host 127.0.0.1 --port 4183 --strictPort`,
+      command:
+        "npm exec vite build -- --outDir dist-stark-prover --emptyOutDir && npm exec vite preview -- --outDir dist-stark-prover --host 127.0.0.1 --port 4183 --strictPort",
       url: preview,
       reuseExistingServer: false,
       timeout: 900_000,
