@@ -35,7 +35,7 @@ DKT26. P100T has 17 queries for this reason (`OPEN_QUESTIONS.md` Q14); at
 **Direct proofs** (`p3-uni-stark` with `HidingFriPcs`, SPEC §0.6). The transcript is
 `SerializingChallenger32` over keccak256. The rounds, in transcript order:
 1. Commit the trace, extended to degree < k = 2N by N random rows, with 5 random columns
-   appended (`docs/ZK.md` §4).
+   appended (`docs/hash-based/ZK.md` §4).
 2. Constraint challenge α_c. The constraints are folded as `acc = acc·α_c + c`, a polynomial of
    degree (number of constraints − 1) in α_c.
 3. Commit the 8 quotient chunks, each 5 base columns plus 5 random ones, degree < k, and the
@@ -604,7 +604,7 @@ where bits is the round-by-round bound above. The hash enters as premise P2:
   digests of 8 elements give about 124 bits of collision resistance (SPEC §A.7). Field-element
   outputs are taken as uniform in F_p, which is what §4.5's sampling factor assumes.
 
-No term of the soundness bound depends on the zero-knowledge masks (`docs/ZK.md`); they only add columns
+No term of the soundness bound depends on the zero-knowledge masks (`docs/hash-based/ZK.md`); they only add columns
 to N_open.
 
 The oracle-query bound above is classical. A quantum-accessible oracle calls for a
