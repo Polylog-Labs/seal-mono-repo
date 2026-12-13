@@ -66,7 +66,7 @@
 
 SEAL is plausibly post-quantum secure. Its proofs are Plonky3 STARKs using FRI over the KoalaBear field, with no elliptic curves, pairings or trusted setup, and their soundness and zero knowledge rest on Keccak-256 and Poseidon1, so SEAL does not depend on BN254, which the Ethereum Foundation advised in December 2026 to treat as insecure. Note openings travel offchain, sealed with X-Wing, a hybrid of ML-KEM-768 and X25519, and no note ciphertext is stored onchain. The paper states the spend relation, sketches arguments for six security goals under explicit assumptions, and bounds the round-by-round soundness error of the direct proofs at about $2^{-105}$, using results proved up to the Johnson radius and no proximity gap conjecture. These bounds are classical: hash-based STARKs are expected to remain sound against quantum adversaries, but no quantum bound has been computed for these parameters.
 
-On an Apple M4 Pro, a private transfer proves in 0.3--0.4 seconds natively and 0.8--0.9 seconds in a browser. Verified directly, it costs 4.46 million gas. Recursive aggregation lowers the cost to 2.06 million gas per action in a mixed batch of eight, and to 1.18 million per withdrawal in a batch of sixteen. Amounts, timing and network metadata can still link activity.
+On an Apple M4 Pro, a private transfer proves in 0.3--0.4 seconds natively and 0.8--0.9 seconds in a browser. Verified directly, it costs 4.46 million gas. Recursive aggregation lowers the cost to 2.06 million gas per action in a mixed batch of eight, and to 1.18 million per withdrawal in a batch of sixteen. The paper also analyzes what each party learns, including the links that public amounts and timing can still reveal.
 \end{abstract}
 
 
