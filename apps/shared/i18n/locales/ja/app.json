@@ -4983,5 +4983,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "スワップが決済されました。アカウントを更新して最新の残高を確認してください。",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "スワップの決済を確認できませんでした。まだ決済される可能性があります。ノートは{0}まで確保されます。再度取引する前に、アカウントを更新して残高を確認してください。",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "スワップの決済を確認できませんでした。再度取引する前に、アカウントを更新して残高を確認してください。",
-  "Invalid setup code.": "設定コードが無効です。"
+  "Invalid setup code.": "設定コードが無効です。",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "パスキーでこのブラウザのSEALを開けます。別の端末でアカウントを復元するために、復元用の単語24個を保管してください。",
+  "Closes the account at once, in every SEAL tab.": "SEALのすべてのタブで直ちにアカウントをロックします。",
+  "Continue with {method}": "{method}で続ける",
+  "Continue with a passkey": "パスキーで続ける",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "このパスキーではここでウォレットを開けません。デバイスのパスワードを使ってください。",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "この端末を紛失した場合に備えて、復元用の単語24個を保管してください。",
+  "Try your passkey again or restore with your 24 recovery words.": "パスキーでもう一度試すか、24個の単語でアカウントを復元してください。",
+  "This passkey is the only way to unlock this account here.": "このブラウザでこのアカウントを開くには、このパスキーが必要です。",
+  "Your device password will unlock this account.": "デバイスのパスワードでこのアカウントを開けます。"
 }

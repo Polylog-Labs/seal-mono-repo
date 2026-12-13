@@ -41,6 +41,7 @@ export class RemovalVerification {
     if (!method.password) throw new WrongPasswordError();
     const account = await readAccessRecord(id);
     if (!account) throw changed();
+    if (!account.password) throw new WrongPasswordError();
     const { kdf } = account.password;
     const key = await deriveWrappingKey(method.password, kdf);
     // Derive once for the shared device password, but check every wrap. Older accounts
@@ -49,7 +50,7 @@ export class RemovalVerification {
       if (this.verified.has(other)) continue;
       const record = other === id ? account : await readAccessRecord(other);
       if (!record) throw changed();
-      if (!sameKdf(kdf, record.password.kdf)) continue;
+      if (!record.password || !sameKdf(kdf, record.password.kdf)) continue;
       try {
         (await unwrapVaultKeyBytes(record.password, key)).fill(0);
       } catch (error) {

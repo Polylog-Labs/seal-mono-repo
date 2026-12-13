@@ -24,7 +24,7 @@ export function RecoveryNotice({
                 "Without your recovery words, losing access to this browser could cost you your funds.",
               )
             : t(
-                "Your device password only works here. If you lose this device, you’ll need your 24 words.",
+                "Keep your 24 recovery words. You’ll need them if you lose this device.",
               )}
         </p>
       </div>

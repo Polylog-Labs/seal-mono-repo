@@ -108,9 +108,7 @@ for (const width of [1440, 390])
     await expect(switcher(page)).toHaveCount(0);
     const dock = accountDock(page);
     await expect(
-      dock.getByText(
-        "Your device password unlocks it, as it does your other accounts.",
-      ),
+      dock.getByText("Your device password will unlock this account."),
     ).toBeVisible();
     await expect(
       dock.getByLabel("Device password", { exact: true }),

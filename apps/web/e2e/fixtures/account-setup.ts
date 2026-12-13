@@ -93,6 +93,16 @@ export async function createAccount(
   await expect(
     create.getByRole("heading", { name: "Create your account" }),
   ).toBeVisible();
+  const usePassword = create.getByRole("button", {
+    name: "Use device password",
+    exact: true,
+  });
+  await expect(
+    usePassword.or(
+      create.getByRole("button", { name: "Create account", exact: true }),
+    ),
+  ).toBeVisible();
+  if (await usePassword.isVisible()) await usePassword.click();
   await fillDevicePassword(create, password);
   if (options.shots) await shot(page, "1-create-password");
   await create

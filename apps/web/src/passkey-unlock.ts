@@ -1,11 +1,11 @@
 /**
  * Passkey unlock: Face ID, Touch ID, Windows Hello or an Android screen lock opens this browser's
- * copy of an account instead of its device password. Optional, per account, on this device only.
+ * copy of an account. A mobile signup may use this as the only local unlock method.
  *
  * A discoverable, user-verifying platform passkey for this site (RP ID = the page's hostname)
  * evaluates the WebAuthn PRF extension (CTAP hmac-secret) on a random 32-byte salt kept with the
  * account. Its 32-byte output, through HKDF-SHA256, gives an AES-256-GCM key that wraps the same
- * vault key the device password wraps. The access record keeps only that wrap:
+ * vault key. The passkey part of the access record keeps only that wrap:
  *
  *   { version: 1, credentialId: <base64 rawId>, salt: <base64, 32 bytes>,
  *     wrappedKey: { iv: <base64, 12 bytes>, ciphertext: <base64, 48 bytes> } }
@@ -336,12 +336,22 @@ async function assertPrf(credentialId: string, salt: Uint8Array) {
 }
 
 /** A passkey just made for an account, before its key is wrapped and saved. */
-export interface NewPasskey {
-  account: string;
+export interface RegisteredPasskey {
   credentialId: string;
   salt: Uint8Array;
   /** Its PRF output, where the authenticator gave it at creation. The caller zeroes it. */
   prf?: Uint8Array;
+}
+
+export interface NewPasskey extends RegisteredPasskey {
+  account: string;
+}
+
+export async function createPasskey(account: {
+  id: string;
+  name: string;
+}): Promise<NewPasskey> {
+  return { ...(await registerPasskey(account.name)), account: account.id };
 }
 
 /**
@@ -349,10 +359,9 @@ export interface NewPasskey {
  * a moment of one, so nothing slow (Argon2id, storage) may run first. Where the authenticator
  * says it has no PRF, the passkey is forgotten and `PasskeyUnsupportedError` thrown.
  */
-export async function createPasskey(account: {
-  id: string;
-  name: string;
-}): Promise<NewPasskey> {
+export async function registerPasskey(
+  name: string,
+): Promise<RegisteredPasskey> {
   if (!usableOrigin()) throw new PasskeyUnsupportedError();
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   let credential: Credential | null;
@@ -364,8 +373,8 @@ export async function createPasskey(account: {
         user: {
           // Random: the passkey names the account, never its address or keys.
           id: crypto.getRandomValues(new Uint8Array(16)),
-          name: `SEAL · ${account.name}`,
-          displayName: account.name,
+          name: `SEAL · ${name}`,
+          displayName: name,
         },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 },
@@ -396,14 +405,14 @@ export async function createPasskey(account: {
     await forgetPasskeyCredential(credentialId);
     throw new PasskeyUnsupportedError();
   }
-  return { account: account.id, credentialId, salt, prf };
+  return { credentialId, salt, prf };
 }
 
 /**
  * The PRF output of a passkey made without one at creation (most authenticators only say
  * `enabled`, some say nothing): one sign-in with it. None: `PasskeyUnsupportedError`.
  */
-export async function newPasskeyPrf(made: NewPasskey) {
+export async function newPasskeyPrf(made: RegisteredPasskey) {
   if (made.prf) return made.prf;
   const prf = await assertPrf(made.credentialId, made.salt);
   if (!prf) throw new PasskeyUnsupportedError();

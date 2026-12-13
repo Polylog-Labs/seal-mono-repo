@@ -12,8 +12,10 @@ The PDF is static: it holds no script, image, link or embedded font, so opening 
 
 ## Set up your account
 
-1. Choose **Create account**, or **Create a new account** if you already have one.
-2. Choose a **device password**. It locks the account in this browser only and never leaves this device. Make it hard to guess: anyone who copies this browser's data can try passwords offline, and the right one opens the recovery words kept there. The app shows how easy it is to guess and warns about an easy one, but doesn't block it; you can change it later in Settings. Five random words work well; **Suggest a passphrase** makes some for you.
+1. Choose **Get started** next to **Open an account**, or **Create a new account** if you already have one.
+2. Choose how to unlock this browser’s copy.
+   - **On supported phones**, choose **Continue with Face ID** or **Continue with a passkey**. Confirm the phone’s prompts. SEAL verifies the passkey before saving the account. If you cancel, you can retry or choose **Use device password**.
+   - **On any device**, you can set a **device password**. Make it hard to guess. Anyone who copies this browser’s data can try passwords offline. **Suggest a passphrase** offers five random words.
 3. Your account is ready. Choose **Do this later** to explore, or **Save recovery file** to download the PDF. It includes the [backup relayers configured on this device](BACKUP.md#restore-on-a-new-device). On iPhone, look in **Files → Downloads**. If you can't find the file, choose **Download again**.
 4. Open the latest PDF. Enter the six digits at the top right under **Setup code**. The code confirms which PDF you opened. It cannot restore your account. If you have an older file, choose **No code? Choose a recovery file** and select it or enter your 24 words. All three checks run on this device.
 
@@ -60,7 +62,7 @@ Choose **Forgot it? Use your recovery words** on the unlock screen and restore w
 
 ## Unlock day to day
 
-Unlock with your device password, or with Face ID or another passkey if you turned it on ([below](#unlock-with-face-id-or-a-passkey)). Either one opens only this browser's copy. Your balance shows at once, from what the account last saved, and updates when the sync with the chain finishes.
+Unlock with the device password or [passkey](#unlock-with-face-id-or-a-passkey) you chose. Either one opens only this browser's copy. Your balance shows at once, from what the account last saved, and updates when the sync with the chain finishes.
 
 The account locks:
 
@@ -75,21 +77,23 @@ An account is open in one tab at a time. In another tab the app says **Account o
 
 ## Unlock with Face ID or a passkey
 
-Where the browser supports it, you can unlock with Face ID, Touch ID, Windows Hello or your phone's screen lock instead of typing the device password. SEAL offers it once after you create or restore an account; you can turn it on or off any time in **Settings → Account and backup**. Turning it on asks for your device password, and the device password keeps working: if the passkey prompt is cancelled or fails, type it instead.
+If you created the account with a passkey alone, there is no SEAL password to enter. Your device controls how you confirm the prompt. If you lose access to the passkey, restore with the PDF or your 24 words and set a device password. Save your recovery file even if the passkey syncs to other devices.
+
+If you have a device password, you can also enable a passkey after setup or in **Settings → Account and backup**. Your password continues to work.
 
 - **What it protects.** The passkey opens this browser's copy of the account, and only that. It works only on this site's address, and it never holds or replaces your 24 recovery words: they stay encrypted in this browser as before. Anyone who can pass your device's Face ID or screen lock can open the copy, so use it only on a device you alone unlock.
 - **What syncs.** Your phone or computer may sync the passkey to your other devices (iCloud Keychain, Google Password Manager, a password manager). The account doesn't sync with it: on another device the passkey opens nothing until you restore the account there with your recovery words.
 - **The real backup.** Your recovery file and the 24 words. A passkey you lose, or a browser that loses its data, never costs you the account if you still have them.
-- **Turn off** removes it here. Changing the device password keeps it working. **Set up again** replaces the passkey, for example after you deleted it from your keychain.
+- **Turn off** is available only when a password can still open the account. Changing the device password keeps it working. **Set up again** replaces the passkey, for example after you deleted it from your keychain.
 
 It needs a browser and device that can derive an encryption key from a passkey (the WebAuthn PRF extension): recent Chrome, Edge and Safari, and on iPhone and iPad iOS 18 or later, in Safari or in SEAL added to the Home Screen. Where that is missing, Settings doesn't show it. After unlocking with a passkey, switching to another account on this device asks for the device password once.
 
 ## Several accounts
 
-One device can keep several SEAL accounts. Each one has its own 24 recovery words and its own account file, and nothing links them on chain. One device password unlocks all of them on this device: unlock once, then switch between them without typing it again.
+One device can keep several SEAL accounts. Each one has its own 24 recovery words and its own account file, and nothing links them on chain. Accounts that share a device password can switch after one unlock. An account created with only a passkey requires its own passkey.
 
-- **Add one.** On the Overview, choose the account name above your balance, then **Create a new account** (new recovery words, a device password and a recovery file, as for your first) or **Add an existing account** (restore one with its recovery words).
-- **Switch.** Choose another account in the same list and enter its device password. The account open before locks in this tab and its key is dropped: a tab shows one account at a time. If the open account is still sending something or saving, the switch waits until it finishes.
+- **Add one.** On the Overview, choose the account name above your balance, then **Create a new account** (new recovery words and a separate recovery file) or **Add an existing account** (restore one with its recovery words).
+- **Switch.** Choose another account in the same list and unlock it if prompted. The account open before locks in this tab and its key is dropped: a tab shows one account at a time. If the open account is still sending something or saving, the switch waits until it finishes.
 - **Rename.** Choose **⋮ → Rename**. A name is up to 40 characters. It is kept on this device and in the account's file, and never changes a key or an address.
 - **Back up.** Each account has its own recovery file and account file. **⋮ → Download account file** saves the open account's file; to save another account's file, open that account first.
 - **Remove from this device.** **⋮ → Remove from this device** deletes that account's copy in this browser and leaves the others. Its funds stay in the pool, and its recovery words or recovery file bring it back on any device.

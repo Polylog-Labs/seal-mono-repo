@@ -583,3 +583,23 @@ main > .recovery-notice {
     flex-grow: 0;
   }
 }
+
+.account-passkey-signup {
+  gap: 12px;
+}
+.account-passkey-signup .account-step-icon {
+  height: 54px;
+  width: 54px;
+  border-radius: 16px;
+  margin-top: 8px;
+}
+.account-passkey-signup .account-lede {
+  font-size: 15px;
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+.account-passkey-signup .button {
+  min-height: 48px;
+  border-radius: 15px;
+  font-size: 16px;
+}

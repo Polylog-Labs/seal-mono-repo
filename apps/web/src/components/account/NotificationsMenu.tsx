@@ -65,7 +65,10 @@ export function NotificationsMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const { accounts } = useSavedAccounts();
   const name = accountLabel(accounts, session?.address);
-  const weak = useWeakDevicePassword();
+  const password = accounts.some(
+    (a) => a.id === session?.address && !a.passkeyOnly,
+  );
+  const weak = useWeakDevicePassword() && password;
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -89,7 +92,7 @@ export function NotificationsMenu({
     auto.folder.state === "needs-permission" ? auto.folder : undefined;
   // Backup keys derive from the recovery words, so automatic backup works on every SEAL site.
   const offerAutomatic = openBackup && automaticOff;
-  const due = passwordCheckDue(session.address);
+  const due = password && passwordCheckDue(session.address);
   const recovery = !session.vault.recoveryVerifiedAt && openRecovery;
   const count =
     (recovery ? 1 : 0) +
@@ -147,7 +150,7 @@ export function NotificationsMenu({
                 <strong>{t("Save your recovery file")}</strong>
                 <p>
                   {t(
-                    "Your device password only works here. If you lose this device, you’ll need your 24 words.",
+                    "Keep your 24 recovery words. You’ll need them if you lose this device.",
                   )}
                 </p>
                 <button

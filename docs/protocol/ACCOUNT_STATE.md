@@ -92,7 +92,7 @@ plaintext = AES-256-GCM(K("seal.root|vault"), iv, aad = UTF-8 "seal-account-vaul
             { stack, root, pool?, access, createdAt?, app records…, device fields… })
 ```
 
-`root` is the words' 32 bytes of entropy: every key is derived from it again on open, and none is stored. `pool` is this deployment's entry of the document, without `app`; the app records sit beside it. The device fields are kept by this browser only and are never exported: the access record's name, display estimates (`balanceCache`, `lastValuation`) and timestamps (`backupAt`, `stateChangedAt`). The device password wraps the vault key in an access record ([Account Client](ACCOUNT_CLIENT.md#account-file-and-access)), and so may a passkey ([Passkey unlock](ACCOUNT_CLIENT.md#passkey-unlock)).
+`root` is the words' 32 bytes of entropy: every key is derived from it again on open, and none is stored. `pool` is this deployment's entry of the document, without `app`; the app records sit beside it. The device fields are kept by this browser only and are never exported: the access record's name, display estimates (`balanceCache`, `lastValuation`) and timestamps (`backupAt`, `stateChangedAt`). The access record wraps the vault key with a [device password](ACCOUNT_CLIENT.md#account-file-and-access), a [passkey](ACCOUNT_CLIENT.md#passkey-unlock), or both.
 
 Entries of deployments this browser hasn't opened since a restore wait in a registry, sealed like an account file under the vault key (`seal:account-bundles:v1:<account ID>`). The deployment's first open merges its entry into its vault; the entry is dropped after the vault's next save. An export takes what is left in the registry with the saved vaults.
 

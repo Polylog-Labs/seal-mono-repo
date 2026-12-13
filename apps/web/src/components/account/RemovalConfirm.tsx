@@ -2,7 +2,11 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, KeyRound } from "lucide-react";
 import type { SavedAccount } from "../../account-profile";
 import { RemovalVerification } from "../../account-removal";
-import { passkeyMethod } from "../../passkey-unlock";
+import {
+  PasskeyMismatchError,
+  PasskeyUnsupportedError,
+  passkeyMethod,
+} from "../../passkey-unlock";
 import {
   PasskeyIcon,
   usePasskeySupport,
@@ -57,9 +61,14 @@ export function RemovalConfirm({
   const [checked, setChecked] = useState(false);
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
-  const passkey = supported && saved && !usePassword ? saved : null;
+  const passkey =
+    supported && saved && (!usePassword || account?.passkeyOnly) ? saved : null;
   const ready =
-    known && !!account && checked && !working && !!(passkey || password);
+    known &&
+    !!account &&
+    checked &&
+    !working &&
+    !!(passkey || (!account.passkeyOnly && password));
   // The button that opened this group disappears. Keep keyboard navigation here
   // and reveal the controls if the new form grew past the bottom of the screen.
   useLayoutEffect(() => {
@@ -96,9 +105,17 @@ export function RemovalConfirm({
       // Keep a previous account's successful check on a typo. Restart if the final
       // directory check or the removal itself failed.
       if (verification.next !== id) setStep(start());
-      setUsePassword(true);
+      setUsePassword(!account?.passkeyOnly);
       setWorking("");
-      failed(failure, en("The account data could not be removed."));
+      if (
+        account?.passkeyOnly &&
+        (failure instanceof PasskeyUnsupportedError ||
+          failure instanceof PasskeyMismatchError)
+      )
+        setError(
+          en("Try your passkey again or restore with your 24 recovery words."),
+        );
+      else failed(failure, en("The account data could not be removed."));
     }
   }
   return (
@@ -151,7 +168,7 @@ export function RemovalConfirm({
             {t("Verify {account}", { account: account.label })}
           </strong>
         )}
-        {supported && saved && (
+        {supported && saved && !account?.passkeyOnly && (
           <div className="removal-method">
             <button
               type="button"
@@ -178,7 +195,14 @@ export function RemovalConfirm({
             </button>
           </div>
         )}
-        {known && !passkey && (
+        {known && !passkey && account?.passkeyOnly && (
+          <p role="alert">
+            {t(
+              "Try your passkey again or restore with your 24 recovery words.",
+            )}
+          </p>
+        )}
+        {known && !passkey && !account?.passkeyOnly && (
           <SecretField
             key={id}
             label={t("Device password")}

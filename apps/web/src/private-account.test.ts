@@ -19,6 +19,8 @@ import {
   discardNewAccount,
   exportAccountFile,
   finishNewAccount,
+  finishPasskeyAccount,
+  recoveryPhrase,
   listPrivateAccounts,
   prepareNewAccount,
   readAccessRecord,
@@ -38,6 +40,7 @@ import {
   PasskeyCancelledError,
   PasskeyUnsupportedError,
   createPasskey,
+  registerPasskey,
   newPasskeyPrf,
   passkeyVaultKey,
 } from "./passkey-unlock";
@@ -610,6 +613,99 @@ describe("passkey unlock", () => {
     return record?.passkey ? passkeyVaultKey(id, record.passkey) : null;
   }
 
+  it("creates an account with only a passkey and restores its words with a new password", async () => {
+    const platform = fakePasskeys({ prfAtCreate: true });
+    const made = await registerPasskey("Account 1");
+    const { session, vaultKey } = await finishPasskeyAccount(
+      config,
+      "Account 1",
+      made,
+    );
+    track(session);
+    const id = session.address;
+    const saved = (await readAccessRecord(id))!;
+    expect(platform.asserted).toBe(1);
+    expect(saved.version).toBe(3);
+    expect(saved).not.toHaveProperty("password");
+    expect(await passkeyKey(id)).toEqual(vaultKey);
+    expect(await checkPassword(id, password)).toBe(false);
+    await expect(disablePasskeyUnlock(id)).rejects.toThrow(/only way/);
+    expect(await passkeyKey(id)).toEqual(vaultKey);
+    const file = await exportAccountFile(session);
+    expect(
+      await readAccountFile(file.text, session.encryptionKey),
+    ).toBeDefined();
+    const words = await recoveryPhrase(session);
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+    const restored = await restorePrivateAccount(config, words, password, {
+      cost,
+    });
+    track(restored.session);
+    expect(restored.session.address).toBe(id);
+    expect(await checkPassword(id, password)).toBe(true);
+    expect(await passkeyKey(id)).toEqual(vaultKey);
+    await disablePasskeyUnlock(id);
+    expect(await checkPassword(id, password)).toBe(true);
+  });
+
+  it("rejects a passkey-only record with a missing passkey or an added password", async () => {
+    fakePasskeys();
+    const { account, session } = await create();
+    await turnOn(session, account.device);
+    const saved = (await readAccessRecord(account.id))!;
+    const key = `seal:account-access:${account.id}`;
+    const mixed = { ...saved, version: 3 };
+    await writeAccountStorage(key, JSON.stringify(mixed));
+    await expect(readAccessRecord(account.id)).rejects.toThrow("Unsupported");
+    await writeAccountStorage(
+      key,
+      JSON.stringify({ ...mixed, password: undefined, passkey: undefined }),
+    );
+    await expect(readAccessRecord(account.id)).rejects.toThrow("Unsupported");
+  });
+
+  it("a cancelled assertion or missing PRF leaves no new account", async () => {
+    const platform = fakePasskeys({ prfAtCreate: true });
+    const made = await registerPasskey("Account 1");
+    platform.cancelNext = true;
+    await expect(
+      finishPasskeyAccount(config, "Account 1", made),
+    ).rejects.toBeInstanceOf(PasskeyCancelledError);
+    expect(await listPrivateAccounts()).toEqual([]);
+    fakePasskeys({ prf: false, silent: true });
+    const unsupported = await registerPasskey("Account 1");
+    await expect(
+      finishPasskeyAccount(config, "Account 1", unsupported),
+    ).rejects.toBeInstanceOf(PasskeyUnsupportedError);
+    expect(await listPrivateAccounts()).toEqual([]);
+  });
+
+  it("a shared device password cannot unlock or clear a passkey-only sibling", async () => {
+    fakePasskeys();
+    const { session, vaultKey } = await finishPasskeyAccount(
+      config,
+      "Account 1",
+      await registerPasskey("Account 1"),
+    );
+    track(session);
+    const other = await create();
+    const id = session.address;
+    await shareDevicePassword(password, other.account.device);
+    expect(
+      await openWithDeviceKey(config, id, other.account.device),
+    ).toBeNull();
+    const check = new RemovalVerification([other.account.id, id]);
+    await check.verify({ password });
+    expect(check.next).toBe(id);
+    await expect(check.verify({ password })).rejects.toBeInstanceOf(
+      WrongPasswordError,
+    );
+    await check.verify({ passkey: (await readAccessRecord(id))!.passkey! });
+    await check.requireCurrent("all");
+    expect(await passkeyKey(id)).toEqual(vaultKey);
+  });
+
   it("requires a fresh passkey for removal and refuses a disabled wrap", async () => {
     const passkeys = fakePasskeys();
     const { session, account } = await create();
@@ -877,7 +973,7 @@ describe("one device password for every account", () => {
       readAccessRecord(first.account.id),
       readAccessRecord(added.account.id),
     ]);
-    expect(sameKdf(one!.password.kdf, two!.password.kdf)).toBe(true);
+    expect(sameKdf(one!.password!.kdf, two!.password!.kdf)).toBe(true);
     // A restore while unlocked takes it too.
     const words = (await prepareNewAccount(config, "unused", { cost })).phrase;
     const restored = await restorePrivateAccount(
@@ -888,7 +984,7 @@ describe("one device password for every account", () => {
     track(restored.session);
     restored.vaultKey.fill(0);
     const three = await readAccessRecord(restored.session.address);
-    expect(sameKdf(three!.password.kdf, one!.password.kdf)).toBe(true);
+    expect(sameKdf(three!.password!.kdf, one!.password!.kdf)).toBe(true);
     // The device password opens each of them.
     for (const id of [
       first.account.id,
@@ -901,7 +997,7 @@ describe("one device password for every account", () => {
       deviceKeyFromPassword("not the password at all"),
     ).rejects.toBeInstanceOf(WrongPasswordError);
     const key = await deviceKeyFromPassword(password);
-    expect(sameKdf(key.kdf, one!.password.kdf)).toBe(true);
+    expect(sameKdf(key.kdf, one!.password!.kdf)).toBe(true);
   });
 
   it("switches with the key an unlock held: no password", async () => {
@@ -940,10 +1036,10 @@ describe("one device password for every account", () => {
     expect(await openWithDeviceKey(config, own.id, device)).toBeNull();
     expect(await shareDevicePassword(password, device)).toBe(1);
     const moved = await readAccessRecord(sameWords.id);
-    expect(sameKdf(moved!.password.kdf, device.kdf)).toBe(true);
+    expect(sameKdf(moved!.password!.kdf, device.kdf)).toBe(true);
     // The other one moves the first time its own password opens it.
     const ownRecord = await readAccessRecord(own.id);
-    expect(sameKdf(ownRecord!.password.kdf, device.kdf)).toBe(false);
+    expect(sameKdf(ownRecord!.password!.kdf, device.kdf)).toBe(false);
     await adoptDeviceKey(own.id, own.rawKey, device);
     expect(await checkPassword(own.id, password)).toBe(true);
     expect(await checkPassword(own.id, "a password of its own")).toBe(false);
@@ -964,7 +1060,7 @@ describe("one device password for every account", () => {
       expect(await checkPassword(id, "a brand new device password")).toBe(true);
       expect(await checkPassword(id, password)).toBe(false);
       expect(
-        sameKdf((await readAccessRecord(id))!.password.kdf, next.kdf),
+        sameKdf((await readAccessRecord(id))!.password!.kdf, next.kdf),
       ).toBe(true);
     }
   });

@@ -8,7 +8,7 @@ import {
 } from "../../account-session";
 import { accountError, downloadAccountFile } from "./account-actions";
 import { AutoBackupSettings } from "./AutoBackupSettings";
-import { PasskeySettingRow } from "./PasskeyUnlock";
+import { PasskeySettingRow, passkeyUnlockTitle } from "./PasskeyUnlock";
 import { usePersistentStorage } from "../../account-auto-backup";
 import type { AccountPanel } from "./AccountDock";
 import { AccountAvatar } from "./AccountAvatar";
@@ -215,46 +215,61 @@ export function AccountSecuritySettings({
             openPanel={openPanel}
             disabled={busy}
           />
-          <div className="setting-row">
-            <div>
-              <strong>{t("Device password")}</strong>
-              <p>
-                {t(
-                  "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
-                )}
-              </p>
-              {weak && (
-                <p className="field-note setting-warning" role="status">
+          {account?.passkeyOnly ? (
+            <div className="setting-row">
+              <div>
+                <strong>{passkeyUnlockTitle()}</strong>
+                <p>
                   {t(
-                    "Easy to guess. Change it: it guards your recovery words in this browser.",
+                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
                   )}
                 </p>
-              )}
+              </div>
             </div>
-            <div className="account-setting-actions">
-              <button
-                type="button"
-                className="button secondary"
+          ) : account ? (
+            <>
+              <div className="setting-row">
+                <div>
+                  <strong>{t("Device password")}</strong>
+                  <p>
+                    {t(
+                      "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
+                    )}
+                  </p>
+                  {weak && (
+                    <p className="field-note setting-warning" role="status">
+                      {t(
+                        "Easy to guess. Change it: it guards your recovery words in this browser.",
+                      )}
+                    </p>
+                  )}
+                </div>
+                <div className="account-setting-actions">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => openPanel("change-password")}
+                  >
+                    {t("Change device password")}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() => openPanel("check-password")}
+                  >
+                    {t("Test it")}
+                  </button>
+                </div>
+              </div>
+              <PasskeySettingRow
+                session={privateSession}
+                turnOn={() => openPanel("passkey")}
                 disabled={busy}
-                onClick={() => openPanel("change-password")}
-              >
-                {t("Change device password")}
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                disabled={busy}
-                onClick={() => openPanel("check-password")}
-              >
-                {t("Test it")}
-              </button>
-            </div>
-          </div>
-          <PasskeySettingRow
-            session={privateSession}
-            turnOn={() => openPanel("passkey")}
-            disabled={busy}
-          />
+              />
+            </>
+          ) : null}
           <div className="setting-row">
             <div>
               <strong id={`${id}-lock`}>{t("Auto-lock")}</strong>
@@ -296,14 +311,16 @@ export function AccountSecuritySettings({
             <div>
               <strong>{t("Lock now")}</strong>
               <p>
-                {name === undefined
-                  ? t(
-                      "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
-                    )
-                  : t(
-                      "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
-                      { account: name },
-                    )}
+                {account?.passkeyOnly
+                  ? t("Closes the account at once, in every SEAL tab.")
+                  : name === undefined
+                    ? t(
+                        "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
+                      )
+                    : t(
+                        "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
+                        { account: name },
+                      )}
               </p>
             </div>
             <button
