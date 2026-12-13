@@ -2515,7 +2515,11 @@ export class PositionWallet {
 
   /** The account's intents and their status, from the chain. */
   async intents() {
-    const view = await this.sync();
+    return this.intentsAt(await this.sync());
+  }
+
+  /** Order status at the same pool view as notes and balances. No chain or memo reads. */
+  intentsAt(view: PoolView) {
     return this.state.intents.map((i) => {
       const filled = i.nullifiers.some((n) => view.isSpent(n)) && !i.cancelled;
       const status: "open" | "cancelled" | "filled" | "expired" = i.cancelled

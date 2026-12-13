@@ -637,7 +637,15 @@ export class SealAccountWallet {
   private fills = new Map<string, NonNullable<IntentRow["fill"]>>();
 
   async intents(): Promise<IntentRow[]> {
-    return (await this.sdk.intents())
+    await this.sync();
+    return this.currentIntents();
+  }
+
+  /** Read the order status, fills and reserved notes from one account refresh. */
+  currentIntents(): IntentRow[] {
+    if (!this.view) return [];
+    return this.sdk
+      .intentsAt(this.view)
       .filter((row) => !this.discarded.has(lower(row.id)))
       .map((row) => ({
         ...row,

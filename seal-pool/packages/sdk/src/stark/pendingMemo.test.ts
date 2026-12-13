@@ -336,6 +336,19 @@ describe("a direct payment's memo", () => {
     },
   );
 
+  it("does not consume a memo retry when displaying orders for a synced view", async () => {
+    const { w, memos, deliver } = bob();
+    const get = vi.spyOn(memos, "get").mockResolvedValueOnce(undefined);
+    const view = await deliver(directPayment(w.paymentAddress(), 17n));
+    expect(w.intentsAt(view)).toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(w.notes(view)).toEqual([]);
+
+    await w.intents();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(w.notes(view)).toMatchObject([{ shares: 17n }]);
+  });
+
   it.each([404, 503])(
     "persists a checkpoint before a %i response across a wallet restart",
     async (status) => {
