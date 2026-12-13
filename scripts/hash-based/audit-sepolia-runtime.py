@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -17,16 +18,33 @@ def rpc(calls):
                 for i, (method, params) in enumerate(calls)]
     reply = subprocess.run(
         ["curl", "--fail", "--silent", "--max-time", "40",
+         "--write-out", "%{stderr}%{http_code}",
          "-H", "Content-Type: application/json", "--data-binary", "@-",
          os.environ["ETHEREUM_SEPOLIA_RPC"]],
         input=json.dumps(requests), text=True, capture_output=True,
     )
     if reply.returncode:
+        # Include the HTTP status for throttled reads without logging a private RPC URL.
+        status = reply.stderr.strip()
+        if reply.returncode == 22 and re.fullmatch(r"[45][0-9]{2}", status):
+            raise RuntimeError(f"Sepolia RPC returned HTTP {status}")
         raise RuntimeError(f"Sepolia RPC transport failed (curl exit {reply.returncode})")
-    responses = sorted(json.loads(reply.stdout), key=lambda msg: msg["id"])
+    messages = json.loads(reply.stdout)
+    if not isinstance(messages, list) or any(
+        not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0"
+        or type(msg.get("id")) is not int or ("result" in msg) == ("error" in msg)
+        for msg in messages
+    ):
+        raise ValueError("invalid JSON-RPC batch response")
+    responses = sorted(messages, key=lambda msg: msg["id"])
     if [msg["id"] for msg in responses] != list(range(len(calls))):
         raise ValueError("unexpected JSON-RPC response IDs")
-    return [msg.get("result", msg.get("error")) for msg in responses]
+    return [msg.get("result") for msg in responses]
+
+
+def batched(calls, size):
+    for start in range(0, len(calls), size):
+        yield from rpc(calls[start:start + size])
 
 
 def registry(journal, app, relayer, profile):
@@ -172,27 +190,46 @@ def transaction_checks(journal, height):
         if not any(tx["hash"] == contract["hash"] and tx["block"] == contract["block"]
                    for tx in entries):
             raise ValueError(f"missing creation receipt for {contract['name']}")
+    # A receipt and the journal can agree on a block that is no longer canonical.
+    # Fetch each height once. Include transaction hashes, without full transaction objects.
+    blocks = list(dict.fromkeys(tx["block"] for tx in entries))
+    receipts = list(batched([("eth_getTransactionReceipt", [tx["hash"]]) for tx in entries], 6))
+    headers = batched([("eth_getBlockByNumber", [hex(n), False]) for n in blocks], 4)
+    by_height = dict(zip(blocks, headers, strict=True))
     results = []
-    for start in range(0, len(entries), 6):
-        chunk = entries[start:start + 6]
-        replies = rpc([("eth_getTransactionReceipt", [tx["hash"]]) for tx in chunk])
-        for tx, receipt in zip(chunk, replies, strict=True):
-            if not isinstance(receipt, dict) or "transactionHash" not in receipt:
-                status = "missing evidence"
-            else:
-                matches = (
-                    receipt["transactionHash"] == tx["hash"]
-                    and int(receipt["status"], 16) == 1
-                    and int(receipt["blockNumber"], 16) == tx["block"] <= height
-                    and receipt["blockHash"] == tx["blockHash"]
-                    and int(receipt["gasUsed"], 16) == int(tx["gasUsed"])
-                    and receipt["from"].lower() == journal["deployer"].lower()
-                    and (receipt.get("contractAddress") or "").lower()
-                    == (tx.get("address") or "").lower()
-                )
-                status = "matched" if matches else "mismatch"
-            results.append(dict(step=tx["step"], block=tx["block"], hash=tx["hash"], status=status))
+    for tx, receipt in zip(entries, receipts, strict=True):
+        header = by_height[tx["block"]]
+        if (not isinstance(receipt, dict) or "transactionHash" not in receipt
+                or not isinstance(header, dict) or not isinstance(header.get("transactions"), list)
+                or not header.get("hash") or not header.get("number")):
+            status = "missing evidence"
+        else:
+            matches = (
+                receipt["transactionHash"] == tx["hash"]
+                and int(receipt["status"], 16) == 1
+                and int(receipt["blockNumber"], 16) == tx["block"] == int(header["number"], 16)
+                and tx["block"] <= height
+                and receipt["blockHash"] == tx["blockHash"] == header["hash"]
+                and tx["hash"] in header["transactions"]
+                and int(receipt["gasUsed"], 16) == int(tx["gasUsed"])
+                and receipt["from"].lower() == journal["deployer"].lower()
+                and (receipt.get("contractAddress") or "").lower()
+                == (tx.get("address") or "").lower()
+            )
+            status = "matched" if matches else "mismatch"
+        results.append(dict(step=tx["step"], block=tx["block"], hash=tx["hash"], status=status))
     return results
+
+
+def snapshot_id(block, tag):
+    if (not isinstance(block, dict)
+            or not re.fullmatch(r"0x[0-9a-fA-F]+", str(block.get("number")))
+            or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(block.get("hash")))):
+        raise ValueError("missing or invalid Sepolia block")
+    height = int(block["number"], 16)
+    if tag.startswith("0x") and int(tag, 16) != height:
+        raise ValueError("Sepolia RPC returned a different block height")
+    return height, block["hash"].lower()
 
 
 def snapshot(block_tag):
@@ -205,6 +242,7 @@ def snapshot(block_tag):
     chain = int(chain_id, 16)
     if chain != 11155111 or any(doc["chainId"] != chain for doc in (journal, app, relayer, profile)):
         raise ValueError(f"unexpected chain ID {chain}")
+    selected = snapshot_id(block, block_tag)
     tag = block["number"]
     entries = registry(journal, app, relayer, profile)
     immutables = staging_immutables(journal, config, profile)
@@ -242,9 +280,8 @@ def snapshot(block_tag):
     calls = configuration_calls(journal, config, profile, immutables)
     reads = [("eth_call", [{"to": address, "data": cast("calldata", sig, *args)}, tag])
              for _, address, sig, args, _ in calls]
-    replies = []
-    for start in range(0, len(reads), 8):
-        replies.extend(rpc(reads[start:start + 8]))
+    # Public endpoints can throttle a batch of eight contract executions.
+    replies = batched(reads, 2)
     configuration = []
     for (label, address, sig, args, expected), result in zip(calls, replies, strict=True):
         expected_int = int(expected, 16) if isinstance(expected, str) else expected
@@ -253,10 +290,11 @@ def snapshot(block_tag):
                                   expected=expected, reply=result,
                                   status="missing evidence" if observed is None else
                                   "matched" if observed == expected_int else "mismatch"))
-    transactions = transaction_checks(journal, int(tag, 16))
-    if rpc([("eth_getBlockByNumber", [tag, False])])[0]["hash"] != block["hash"]:
+    transactions = transaction_checks(journal, selected[0])
+    confirmed, = rpc([("eth_getBlockByNumber", [tag, False])])
+    if snapshot_id(confirmed, tag) != selected:
         raise RuntimeError("block hash changed while collecting the snapshot")
-    return dict(chain_id=chain, block=int(tag, 16), block_hash=block["hash"],
+    return dict(chain_id=chain, block=selected[0], block_hash=selected[1],
                 runtimes=entries, configuration=configuration, creation_pins=creation_preflight(),
                 transactions=transactions)
 

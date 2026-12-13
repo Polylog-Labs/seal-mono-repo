@@ -1,8 +1,10 @@
 """Local checks for the public Sepolia deployment journal."""
 import importlib.util
+import json
+import os
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 spec = importlib.util.spec_from_file_location(
@@ -24,12 +26,34 @@ class SepoliaReceipts(unittest.TestCase):
             "blockHash": "block", "gasUsed": "0x64", "from": "0xcd",
             "contractAddress": "0xab",
         }
+        self.block = {"number": "0xa", "hash": "block", "transactions": ["other", "tx"]}
 
     def check(self, receipt, height=10):
-        with patch.object(audit, "rpc", return_value=[receipt]) as rpc:
+        calls = [
+            call([("eth_getTransactionReceipt", ["tx"])]),
+            call([("eth_getBlockByNumber", ["0xa", False])]),
+        ]
+        with patch.object(audit, "rpc", side_effect=[[receipt], [self.block]]) as rpc:
             checks = audit.transaction_checks(self.journal, height)
-        rpc.assert_called_once_with([("eth_getTransactionReceipt", ["tx"])])
+        self.assertEqual(rpc.call_args_list, calls)
         return checks[0]["status"]
+
+    def test_receipt_and_journal_cannot_establish_canonical_history_alone(self):
+        for changed in ({"number": "0xb"}, {"hash": "replacement"},
+                        {"transactions": ["a", "b"]}, {"transactions": []}):
+            with self.subTest(changed=changed), patch.dict(self.block, changed):
+                self.assertEqual(self.check(self.receipt), "mismatch")
+        for missing in (None, {}, {"code": -1}, {"transactions": "tx"}):
+            with self.subTest(missing=missing), patch.object(self, "block", missing):
+                self.assertEqual(self.check(self.receipt), "missing evidence")
+
+    def test_shared_block_is_looked_up_once_and_checked_for_each_receipt(self):
+        self.journal["transactions"].append(dict(self.tx, step="Setup", hash="second"))
+        second = dict(self.receipt, transactionHash="second")
+        with patch.object(audit, "rpc", side_effect=[[self.receipt, second], [self.block]]) as rpc:
+            checks = audit.transaction_checks(self.journal, 10)
+        self.assertEqual([r["status"] for r in checks], ["matched", "mismatch"])
+        self.assertEqual(rpc.call_args_list[-1], call([("eth_getBlockByNumber", ["0xa", False])]))
 
     def test_creation_with_nested_contract_and_setup_call(self):
         self.assertEqual(self.check(self.receipt), "matched")
@@ -54,6 +78,53 @@ class SepoliaReceipts(unittest.TestCase):
         self.journal["contracts"][1]["hash"] = "other"
         with self.assertRaisesRegex(ValueError, "missing creation"):
             audit.transaction_checks(self.journal, 10)
+
+
+class SepoliaResponses(unittest.TestCase):
+    def reply(self, data):
+        calls = [("eth_getBlockByNumber", ["finalized", False]), ("eth_chainId", [])]
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit.subprocess, "run") as send:
+            send.return_value.returncode = 0
+            send.return_value.stdout = json.dumps(data)
+            return audit.rpc(calls)
+
+    def test_snapshot_requires_the_requested_height_and_a_complete_hash(self):
+        block = {"number": "0xa", "hash": "0x" + "AB" * 32}
+        for tag in ("finalized", "0xa"):
+            self.assertEqual(audit.snapshot_id(block, tag), (10, block["hash"].lower()))
+        for invalid in (None, {}, dict(block, number="0xb"), dict(block, hash="0x01")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                audit.snapshot_id(invalid, "0xa")
+
+    def test_throttled_requests_report_only_the_http_status(self):
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit.subprocess, "run") as send:
+            send.return_value.returncode = 22
+            send.return_value.stderr = "429"
+            with self.assertRaisesRegex(RuntimeError, "^Sepolia RPC returned HTTP 429$"):
+                audit.rpc([("eth_chainId", [])])
+            send.return_value.stderr = "https://rpc.invalid/path"
+            with self.assertRaisesRegex(RuntimeError, r"^Sepolia RPC transport failed \(curl exit 22\)$"):
+                audit.rpc([("eth_chainId", [])])
+
+    def test_batches_preserve_order_and_the_final_partial_group(self):
+        calls = [("eth_call", [i]) for i in range(5)]
+        with patch.object(audit, "rpc", side_effect=[[0, 1], [2, 3], [4]]) as rpc:
+            self.assertEqual(list(audit.batched(calls, 2)), list(range(5)))
+        self.assertEqual(rpc.call_args_list, [call(calls[:2]), call(calls[2:4]), call(calls[4:])])
+
+    def test_restore_request_order_and_reject_inconsistent_replies(self):
+        block = {"jsonrpc": "2.0", "id": 0, "result": {"number": "0x10"}}
+        chain = {"jsonrpc": "2.0", "id": 1, "result": "0xaa36a7"}
+        self.assertEqual(self.reply([chain, block]), [block["result"], chain["result"]])
+        error = {"jsonrpc": "2.0", "id": 0, "error": {"code": -1}}
+        self.assertEqual(self.reply([error, chain]), [None, chain["result"]])
+        for replies in (chain, [block, block], [chain], [dict(block, id=False), chain],
+                        [dict(block, error={"code": -1}), chain],
+                        [dict(block, jsonrpc="1.0"), chain]):
+            with self.subTest(replies=replies), self.assertRaises(ValueError):
+                self.reply(replies)
 
 
 if __name__ == "__main__":
