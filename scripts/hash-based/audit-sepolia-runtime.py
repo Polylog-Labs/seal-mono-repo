@@ -13,7 +13,7 @@ SEPOLIA = ROOT / "config/sepolia"
 LOCAL_EVM = "http://127.0.0.1:18545"
 
 
-def rpc(calls):
+def _rpc_batch(calls):
     requests = [dict(jsonrpc="2.0", id=i, method=method, params=params)
                 for i, (method, params) in enumerate(calls)]
     reply = subprocess.run(
@@ -40,7 +40,23 @@ def rpc(calls):
     responses = sorted(messages, key=lambda msg: msg["id"])
     if [msg["id"] for msg in responses] != list(range(len(calls))):
         raise ValueError("unexpected JSON-RPC response IDs")
-    return [msg.get("result") for msg in responses]
+    return responses
+
+
+def rpc(calls):
+    responses = _rpc_batch(calls)
+    results = [msg.get("result") for msg in responses]
+    # Some nodes intermittently return null for historical receipts. Retry just
+    # those reads once, preserving explicit errors and the original batch order.
+    missing = [
+        i for i, msg in enumerate(responses)
+        if calls[i][0] == "eth_getTransactionReceipt" and "result" in msg and msg["result"] is None
+    ]
+    if missing:
+        retry = _rpc_batch([calls[i] for i in missing])
+        for i, msg in zip(missing, retry, strict=True):
+            results[i] = msg.get("result")
+    return results
 
 
 def batched(calls, size):
