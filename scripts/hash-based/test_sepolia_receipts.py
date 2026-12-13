@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 import unittest
 from unittest.mock import call, patch
 
@@ -12,6 +13,10 @@ spec = importlib.util.spec_from_file_location(
 )
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
+
+
+def rpc_replies(*batches):
+    return [CompletedProcess([], 0, stdout=json.dumps(batch)) for batch in batches]
 
 
 class SepoliaReceipts(unittest.TestCase):
@@ -70,6 +75,23 @@ class SepoliaReceipts(unittest.TestCase):
                 self.assertEqual(self.check({**self.receipt, key: "0x0"}), "mismatch")
         self.assertEqual(self.check(self.receipt, 9), "mismatch")
 
+    def test_retried_receipts_still_need_the_journal_and_canonical_block(self):
+        def reply(result):
+            return [{"jsonrpc": "2.0", "id": 0, "result": result}]
+
+        for receipt, status in [
+            (self.receipt, "matched"),
+            (None, "missing evidence"),
+            (dict(self.receipt, gasUsed="0x65"), "mismatch"),
+            (dict(self.receipt, blockHash="replacement"), "mismatch"),
+        ]:
+            with self.subTest(status=status), patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                    patch.object(audit.subprocess, "run") as send:
+                send.side_effect = rpc_replies(reply(None), reply(receipt), reply(self.block))
+                checks = audit.transaction_checks(self.journal, 10)
+                self.assertEqual(checks[0]["status"], status)
+                self.assertEqual(send.call_count, 3)
+
     def test_duplicate_or_unrecorded_creation(self):
         self.journal["transactions"].append(self.tx)
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -118,6 +140,34 @@ class SepoliaResponses(unittest.TestCase):
             send.return_value.stderr = "https://rpc.invalid/path"
             with self.assertRaisesRegex(RuntimeError, r"^Sepolia RPC transport failed \(curl exit 22\)$"):
                 audit.rpc([("eth_chainId", [])])
+
+    def test_only_null_receipts_are_read_again_and_returned_to_their_original_entries(self):
+        calls = [("eth_getTransactionReceipt", [name]) for name in ("a", "b", "c", "d")]
+        calls.append(("eth_getBlockByNumber", ["0xa", False]))
+        # The node returns the batch out of order. A JSON-RPC error is not a null result.
+        first = [{"jsonrpc": "2.0", "id": i, "result": result} for i, result in
+                 [(4, None), (2, {"transactionHash": "c"}), (3, None), (0, None)]]
+        first.append({"jsonrpc": "2.0", "id": 1, "error": {"code": -1}})
+        second = [{"jsonrpc": "2.0", "id": 1, "result": {"transactionHash": "d"}},
+                  {"jsonrpc": "2.0", "id": 0, "result": None}]
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit.subprocess, "run") as send:
+            send.side_effect = rpc_replies(first, second)
+            results = audit.rpc(calls)
+        self.assertEqual(results, [None, None, {"transactionHash": "c"}, {"transactionHash": "d"}, None])
+        self.assertEqual(send.call_count, 2)
+        followup = json.loads(send.call_args.kwargs["input"])
+        self.assertEqual([(item["id"], item["method"], item["params"]) for item in followup],
+                         [(0, *calls[0]), (1, *calls[3])])
+
+    def test_a_receipt_retry_still_requires_consistent_response_ids(self):
+        missing = [{"jsonrpc": "2.0", "id": 0, "result": None}]
+        unexpected = [{"jsonrpc": "2.0", "id": 1, "result": {}}]
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit.subprocess, "run") as send:
+            send.side_effect = rpc_replies(missing, unexpected)
+            with self.assertRaisesRegex(ValueError, "unexpected JSON-RPC response IDs"):
+                audit.rpc([("eth_getTransactionReceipt", ["a"])])
 
     def test_batches_preserve_order_and_the_final_partial_group(self):
         calls = [("eth_call", [i]) for i in range(5)]

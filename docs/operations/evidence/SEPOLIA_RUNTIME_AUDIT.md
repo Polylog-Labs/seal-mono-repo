@@ -59,7 +59,9 @@ Use a clean checkout with `just install`, the pinned Forge toolchain and a read-
 just check-sepolia-release > ../sepolia-check.json
 ```
 
-The command builds the SDK and contracts, selects a finalized block and rechecks its number and hash after reading the chain. For each deployment transaction, the RPC must return a receipt and the canonical block at the recorded height. The block hash must match the receipt and journal, and the block must contain the transaction. The audit uses [curl’s retry policy](https://curl.se/docs/manpage.html#--retry) for transient HTTP failures, with up to three retries per batch. If a provider lacks historical receipts or continues to rate-limit reads, repeat the complete check with another provider. The comparison relies on the chosen RPC for canonical history.
+The command builds the SDK and contracts, selects a finalized block and rechecks its number and hash after reading the chain. For each deployment transaction, the RPC must return a receipt and the canonical block at the recorded height. The block hash must match the receipt and journal, and the block must contain the transaction.
+
+The audit uses [curl’s retry policy](https://curl.se/docs/manpage.html#--retry) for transient HTTP failures, with up to three retries per batch. If the RPC returns `null` for a receipt, the audit requests that receipt once more from the same provider. A missing receipt still fails the check. If the provider lacks historical receipts or continues to rate-limit reads, keep the incomplete report separate and repeat the entire check with another provider. The comparison relies on the chosen RPC for canonical history.
 
 The report uses decimal strings for position IDs in `registered(uint256)` calls so the full value survives JSON parsing in JavaScript.
 
