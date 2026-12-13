@@ -192,22 +192,39 @@ test("the web build loads in a fresh checkout before the SDK is built", () => {
   assert.deepEqual(sdk, []);
 });
 
-test("a production build requires a reviewed SealPool deployment", () => {
-  const mainnet = spawnSync(
-    process.execPath,
-    ["--experimental-strip-types", "scripts/build/build-web.ts"],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        PATH: process.env.PATH,
-        VERCEL_ENV: "production",
+test("a production build allows only the screening flag and still requires a reviewed deployment", () => {
+  const refusal = (env: NodeJS.ProcessEnv) => {
+    // No target, so the production target check ends the command before the build starts.
+    const run = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/build/build-web.ts"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, VERCEL_ENV: "production", ...env },
       },
-    },
-  );
-  // The refusal is the production target's own check, made before anything is built.
-  assert.notEqual(mainnet.status, 0);
-  assert.match(mainnet.stderr, /A reviewed SealPool deployment is required/);
+    );
+    assert.notEqual(run.status, 0);
+    return run.stderr;
+  };
+  for (const flag of [undefined, "true", "false", "1"]) {
+    assert.match(
+      refusal({ VITE_DEPOSIT_SCREENING: flag }),
+      /A reviewed SealPool deployment is required/,
+    );
+  }
+  for (const key of [
+    "VITE_DEPOSIT_SCREENING_URL",
+    "VITE_SEAL_RELAYER",
+    "SEAL_TESTNET_RUN",
+  ]) {
+    assert.match(
+      refusal({ VITE_DEPOSIT_SCREENING: "true", [key]: "override" }),
+      new RegExp(
+        "Hosted deployment inputs must come from the repository: " + key,
+      ),
+    );
+  }
 });
 
 test("the hosted app builds the committed Sepolia deployment", () => {
@@ -371,7 +388,9 @@ test("one expired batch slot keeps its funds and pays no executor fee", () => {
     const fees = new Map<string, bigint>();
     for (const [index, slot] of slots.entries()) {
       const action = batch.actions.find((a) => a.recipient === slot.recipient);
-      assert.ok(action && BigInt(action.fee) > 0n && BigInt(action.shares) > 0n);
+      assert.ok(
+        action && BigInt(action.fee) > 0n && BigInt(action.shares) > 0n,
+      );
       const pre = before.withdrawals[index];
       const post = after.withdrawals[index];
       assert.equal(pre.recipient, slot.recipient);
