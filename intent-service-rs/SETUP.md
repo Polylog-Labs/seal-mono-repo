@@ -1,8 +1,43 @@
 # Set up the Rust intent service on a DigitalOcean VPS
 
-Agent runbook for an existing VPS with correct nginx routes and working TLS.
-Preserve nginx, certificates, and renewal settings. This procedure configures the
-Rust service behind `127.0.0.1:8789`; it does not provision a Droplet or deploy contracts.
+This guide assumes an existing VPS with working nginx routes and TLS.
+The Rust service listens on `127.0.0.1:8789`. Preserve nginx, certificates and
+renewal settings.
+
+## DigitalOcean quick start for an existing relayer
+
+1. Confirm the approved commit, network, pool and permission to publish.
+   IPFS peers can see the Droplet IP. Preserve the private environment,
+   executor, journal, database, Tor identity and IPFS repository. Stop the
+   old writer before restarting. Never run `make init` or `make reset` on an
+   existing instance. For a [fresh relayer](../docs/operations/SIMPLE_RELAYER.md),
+   run `make init` once after selecting the deployment.
+2. Check the [DigitalOcean Cloud Firewall](https://docs.digitalocean.com/products/networking/firewalls/how-to/configure-rules/)
+   and the host firewall. Allow TCP and UDP 4001 for public IPFS peers and
+   outbound access for Tor and IPFS. Tor needs no inbound port. Keep 5101,
+   8789, 8790 and 8791 on loopback. Preserve SSH, nginx and TLS settings.
+3. From the repository root, run **`make run`** as the service user. Keep
+   any custom `INTENT_ENV_FILE` and deployment selection. Install missing
+   host packages with sudo if needed. Allow time for compilation. With one
+   build job and cached dependencies, our two-core, 8 GB test host spent
+   about 47 minutes building the Rust binaries. The launcher fetches the
+   release or prepares the matching wallet. Running the binary directly
+   skips preparation. Set `SEAL_ONION=1` and `SEAL_IPFS=1` in the private
+   environment to require both mirrors. Otherwise relaying can start without them.
+4. Check health and history in a second shell. Loopback is a trusted proxy
+   by default, so these local checks supply the loopback address.
+
+   ```sh
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/health
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' 'http://127.0.0.1:8789/history/logs?after=0&limit=1'
+   ```
+
+   If `through` stays null or falls behind finality, check that `SEAL_RPC_URL`
+   can read logs from the deployment block. Look for `mirror site ready`,
+   `ipfs mirror pinned` and `onion mirror ready`.
+   Confirm the CID from another IPFS node and open the onion URL in Tor
+   Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
+   Report only the public CID, onion URL and results. Never share secrets or client data.
 
 ## Quick setup after host installation
 
@@ -185,8 +220,7 @@ sudo -u seal -H /var/lib/seal/.cargo/bin/rustup run 1.94.1 cargo build --release
 ```
 
 Rust 1.94.1 is the package's declared minimum. If the approved revision changes this requirement, use its reviewed
-version. The root Makefile defaults to moving `stable`; this runbook pins the build
-for reproducibility. Record compiler version and commit in the handoff.
+version. The root Makefile pins the same Rust release. Record compiler version and commit in the handoff.
 
 ## 3. Initialize once, or restore
 
@@ -392,8 +426,8 @@ Run these read-only checks as the operator, replacing both example origins:
 ```sh
 RELAYER_ORIGIN=https://YOUR_RELAYER_DOMAIN
 APP_ORIGIN=https://YOUR_APP_DOMAIN
-curl --fail --max-time 10 http://127.0.0.1:8789/healthz
-curl --fail --max-time 10 http://127.0.0.1:8789/relay/info
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/healthz
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/info
 curl --fail --max-time 10 "$RELAYER_ORIGIN/healthz"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/relay/info"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/archive/health"

@@ -1,6 +1,6 @@
 //! A copy of the web app served by the service itself, optionally published as a Tor onion service.
 //!
-//! `SEAL_SITE_DIR` names a directory made by `just mirror-package --target onion`: the web
+//! `SEAL_SITE_DIR` names a directory made by `make site`: the web
 //! build in `site/`, and in `mirror.json` the response headers and rewrites the hosted app uses.
 //! The site listens on loopback only (`SEAL_SITE_BIND`, default `127.0.0.1:8790`).
 //!
@@ -26,7 +26,7 @@
 //! release record), its CID must be the one a manifest they signed names
 //! (`SEAL_RELEASE_MANIFEST`, else `release-manifest.json` beside the record), at least `threshold`
 //! of them signed it and none of their signatures is invalid; any other release is refused. With
-//! no policy, the CID alone decides, and every check warns that nobody's approval was checked.
+//! neither signing file, the CID alone decides and the mirror logs a warning.
 
 use std::{
     collections::BTreeMap,
@@ -147,19 +147,23 @@ fn site_bind() -> Result<SocketAddr> {
 impl Site {
     /// A site packaged by `make site`: the build in `site/`, its manifest beside it.
     fn open(directory: &Path, bind: SocketAddr) -> Result<Self> {
-        Self::with_manifest(
-            &directory.join("site"),
-            &directory.join("mirror.json"),
-            bind,
-        )
+        let root = directory.join("site");
+        // Serve the same policy as a second host retrieving this exact CID.
+        let policy = fs::read(directory.join("mirror.json")).context(StartupFailure(
+            "No mirror.json beside the site. Rebuild it with `make site`.",
+        ))?;
+        ensure!(
+            fs::read(root.join("mirror.json")).is_ok_and(|file| file == policy),
+            StartupFailure("The two copies of mirror.json must match. Rebuild with `make site`.")
+        );
+        Self::open_release(&root, bind)
     }
 
     /// A release fetched by its CID: the site directory itself, which carries its manifest.
     fn open_release(root: &Path, bind: SocketAddr) -> Result<Self> {
-        Self::with_manifest(root, &root.join("mirror.json"), bind)
-    }
-
-    fn with_manifest(root: &Path, manifest: &Path, bind: SocketAddr) -> Result<Self> {
+        check_site_tree(root, root).context(StartupFailure(
+            "Unexpected link, special file or hidden entry in the mirror. Rebuild with `make site`.",
+        ))?;
         ensure!(
             site_bind_allowed(bind, remote_onion(&environment)?),
             StartupFailure(
@@ -167,7 +171,7 @@ impl Site {
             )
         );
         let manifest: Manifest = serde_json::from_slice(
-            &fs::read(manifest).context(StartupFailure(
+            &fs::read(root.join("mirror.json")).context(StartupFailure(
                 "The site has no mirror.json. Run `make site` and point SEAL_SITE_DIR at its output.",
             ))?,
         )
@@ -410,7 +414,8 @@ async fn output(program: &Path, args: &[&OsStr], ipfs_repo: Option<&Path>) -> Re
     command
         .args(args)
         .stdin(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     if let Some(repo) = ipfs_repo {
         command.env("IPFS_PATH", repo);
     }
@@ -578,8 +583,13 @@ impl Ipfs {
                 .await
                 .context(StartupFailure("Cannot configure the IPFS repository."))?;
         }
+        let peer = node.run(&["config", "Identity.PeerID"]).await?;
+        ensure!(
+            !peer.is_empty(),
+            StartupFailure("The IPFS repository has no peer ID.")
+        );
         // Held as `Self` from here, so a failed start stops the node.
-        let node = Self {
+        let running = Self {
             task: tokio::spawn(supervise(
                 "ipfs",
                 ipfs,
@@ -589,21 +599,19 @@ impl Ipfs {
             cid: String::new(),
             node,
         };
-        let mut ready = false;
-        for _ in 0..600 {
-            if tokio::net::TcpStream::connect(IPFS_API).await.is_ok() {
-                ready = true;
-                break;
+        let started = time::timeout(Duration::from_secs(60), async {
+            while !running.node.ready(&peer).await {
+                time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        })
+        .await;
         ensure!(
-            ready,
+            started.is_ok(),
             StartupFailure(
-                "The IPFS node did not start within 60 seconds. Run `ipfs daemon` with IPFS_PATH set to its repository to see why."
+                "The IPFS node did not start within 60 seconds. Check loopback ports 5101 and 8791 and run `ipfs daemon` with IPFS_PATH set to its repository."
             )
         );
-        Ok(node)
+        Ok(running)
     }
 
     /// Pins a local build of the site and offers it to the network.
@@ -691,10 +699,29 @@ impl Node {
         output(&self.program, &args, Some(&self.repo)).await
     }
 
+    /// Kubo can accept TCP connections before it writes the repository's api file.
+    /// An early CLI invocation then opens the locked repo instead of using the daemon.
+    /// Wait for both listeners and ask the API which node it is before pinning anything.
+    async fn ready(&self, peer: &str) -> bool {
+        let address = loopback_multiaddr(IPFS_API);
+        if fs::read_to_string(self.repo.join("api"))
+            .map(|s| s.trim() != address)
+            .unwrap_or(true)
+            || tokio::net::TcpStream::connect(IPFS_GATEWAY).await.is_err()
+        {
+            return false;
+        }
+        self.run(&["--api", &address, "id", "-f=<id>"])
+            .await
+            .is_ok_and(|id| id == peer)
+    }
+
     /// The CID of a directory, with the settings anyone can use to check it. Pins it unless
     /// `only_hash`.
     async fn cid_of(&self, site: &Path, only_hash: bool) -> Result<String> {
-        let mut args = vec!["add", "-r", "-Q", "--cid-version=1"];
+        // Hash the same files as SHA256SUMS, including the build record in .well-known.
+        check_site_tree(site, site)?;
+        let mut args = vec!["add", "-r", "-Q", "--hidden", "--cid-version=1"];
         args.push(if only_hash {
             "--only-hash"
         } else {
@@ -704,6 +731,41 @@ impl Node {
         args.push(site);
         self.run(&args).await
     }
+}
+
+/// `--hidden` must never publish a stray dotfile or a link outside the build.
+fn check_site_tree(root: &Path, directory: &Path) -> Result<()> {
+    ensure!(
+        fs::symlink_metadata(directory)?.is_dir(),
+        "Expected a site directory"
+    );
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(root)?;
+        let kind = entry.file_type()?;
+        ensure!(kind.is_dir() || kind.is_file(), "Unexpected site entry");
+        ensure!(relative.components().count() <= 32, "Site tree is too deep");
+        if relative
+            .components()
+            .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
+        {
+            let allowed = match relative.to_str() {
+                Some(".well-known" | ".vite") => kind.is_dir(),
+                Some(
+                    ".well-known/security.txt"
+                    | ".well-known/seal-build-inputs.json"
+                    | ".vite/manifest.json",
+                ) => kind.is_file(),
+                _ => false,
+            };
+            ensure!(allowed, "Unexpected hidden site entry");
+        }
+        if kind.is_dir() {
+            check_site_tree(root, &path)?;
+        }
+    }
+    Ok(())
 }
 
 /// A CIDv1 in base32, as `ipfs add --cid-version=1` prints it.
@@ -738,9 +800,19 @@ fn release_cid(setting: &Settings) -> Result<Option<String>> {
                         record["format"] == RELEASE_FORMAT && record["version"] == 1,
                         StartupFailure("releases/site/release.json has an unsupported format.")
                     );
-                    record["cid"].as_str().map(str::to_owned)
+                    match &record["cid"] {
+                        serde_json::Value::String(cid) => Some(cid.clone()),
+                        serde_json::Value::Null if record.get("cid").is_some() => None,
+                        _ => bail!(StartupFailure(
+                            "The release record needs a CID string or null."
+                        )),
+                    }
                 }
-                Err(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(error)
+                        .context(StartupFailure("Cannot read the site release record."));
+                }
             }
         }
     };
@@ -869,6 +941,35 @@ fn flag(setting: &Settings, name: &str) -> Result<Option<bool>> {
     }
 }
 
+/// The launcher asks as the service user after loading its private environment.
+/// Only a fixed target name crosses into the public, isolated build process.
+pub fn build_target() -> Result<Option<&'static str>> {
+    if !needs_build(&environment)? {
+        return Ok(None);
+    }
+    Ok(
+        match crate::config::Config::read_file()?["chainId"].as_u64() {
+            Some(11155111) => Some("testnet"),
+            Some(1) => Some("mainnet"),
+            _ => None,
+        },
+    )
+}
+
+fn needs_build(setting: &Settings) -> Result<bool> {
+    if !matches!(setting(MIRROR).as_deref(), Some("auto" | "1"))
+        || (flag(setting, IPFS)? == Some(false)
+            && flag(setting, ONION)? == Some(false)
+            && !remote_onion(setting)?)
+        || setting(SITE_DIR).is_some()
+        || setting(SITE_LOCAL).is_some()
+        || release_cid(setting)?.is_some()
+    {
+        return Ok(false);
+    }
+    Ok(release::signing(setting, &release_record(setting)).is_none())
+}
+
 /// What to start, from the environment. `None` when the mirror is off.
 fn plan() -> Result<Option<Plan>> {
     plan_with(&environment)
@@ -890,30 +991,49 @@ fn plan_with(setting: &Settings) -> Result<Option<Plan>> {
         StartupFailure("SEAL_ONION_REMOTE=1 runs no tor here: unset SEAL_ONION.")
     );
     let onion = if remote { Some(false) } else { onion };
-    let strict = directory.is_some() || remote || onion == Some(true) || ipfs == Some(true);
-    if !strict && !auto {
+    let required = directory.is_some() || remote || onion == Some(true) || ipfs == Some(true);
+    if !required && !auto {
         return Ok(None);
     }
+    // An explicit release selection must never degrade to an unrelated local package.
+    let selected = setting(SITE_CID).is_some()
+        || setting(release::SIGNERS).is_some()
+        || setting(release::MANIFEST).is_some();
+    ensure!(
+        !selected || (directory.is_none() && ipfs != Some(false) && (auto || ipfs == Some(true))),
+        StartupFailure("A selected IPFS release needs IPFS enabled and SEAL_SITE_DIR unset.")
+    );
+    let strict = required || selected;
     let want = |setting: Option<bool>| match setting {
         Some(true) => Want::Need,
         Some(false) => Want::Off,
         None if auto => Want::Try,
         None => Want::Off,
     };
-    let (onion, ipfs) = (want(onion), want(ipfs));
+    let onion = want(onion);
+    let ipfs = if selected { Want::Need } else { want(ipfs) };
+    // Never substitute a local build for a signed release, including on fetch failure.
+    // An operator can still select a package explicitly with SEAL_SITE_DIR.
+    let signing = release::signing(setting, &release_record(setting));
     let local = setting(SITE_LOCAL).map_or_else(|| PathBuf::from(LOCAL_SITE), PathBuf::from);
-    let local = local.join("mirror.json").is_file().then_some(local);
-    // A published release is served only when the configured release signers signed it
-    // (`release::check`). One they did not sign stops an explicit mirror; `make run`'s mirror
-    // serves the local build instead, or nothing.
-    let published = match (&directory, release_cid(setting)?) {
-        (None, Some(cid)) if ipfs != Want::Off => {
-            match release::check(setting, &release_record(setting), &cid) {
-                Ok(()) => Some(cid),
-                Err(error) if strict => return Err(error),
-                Err(_) => None,
-            }
-        }
+    let local = (signing.is_none() && local.join("mirror.json").is_file()).then_some(local);
+    let cid = release_cid(setting)?;
+    ensure!(
+        !selected || cid.is_some(),
+        StartupFailure("Set SEAL_SITE_CID or provide a release record with a CID.")
+    );
+    if directory.is_none() && signing.is_some() && (cid.is_none() || ipfs == Want::Off) {
+        let reason = "A signed mirror needs a release CID and IPFS enabled.";
+        ensure!(!strict, StartupFailure(reason));
+        direct::log("mirror off", json!({"reason":reason}));
+        return Ok(None);
+    }
+    let published = match (&directory, cid) {
+        (None, Some(cid)) if ipfs != Want::Off => match release::check(signing.as_ref(), &cid) {
+            Ok(()) => Some(cid),
+            Err(error) if strict => return Err(error),
+            Err(_) => return Ok(None),
+        },
         (_, cid) => cid,
     };
     let source = match (directory, published) {
@@ -921,7 +1041,8 @@ fn plan_with(setting: &Settings) -> Result<Option<Plan>> {
         // The release comes through the IPFS node; with the node turned off, the local build.
         (None, Some(cid)) if ipfs != Want::Off => Source::Release {
             cid,
-            fallback: local,
+            // A strict operator who selects a CID must never silently serve another release.
+            fallback: if strict { None } else { local },
         },
         (None, _) => match local {
             Some(local) => Source::Package(local),
@@ -1174,6 +1295,11 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        fs::copy(
+            directory.join("mirror.json"),
+            directory.join("site/mirror.json"),
+        )
+        .unwrap();
         directory
     }
 
@@ -1236,6 +1362,7 @@ mod tests {
                 serde_json::from_slice(&fs::read(directory.join("mirror.json")).unwrap()).unwrap();
             manifest["rewrites"][0]["destination"] = destination.into();
             fs::write(directory.join("mirror.json"), manifest.to_string()).unwrap();
+            fs::write(directory.join("site/mirror.json"), manifest.to_string()).unwrap();
             site(&directory)
         };
         assert!(rewrite("/../secret.txt").is_err());
@@ -1248,6 +1375,7 @@ mod tests {
             serde_json::from_slice(&fs::read(directory.join("mirror.json")).unwrap()).unwrap();
         manifest["headers"]["Content-Security-Policy"] = "default-src *".into();
         fs::write(directory.join("mirror.json"), manifest.to_string()).unwrap();
+        fs::write(directory.join("site/mirror.json"), manifest.to_string()).unwrap();
         assert!(site(&directory).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
@@ -1303,6 +1431,55 @@ mod tests {
         assert!(circuits_wanted(&setting("1")).unwrap());
         assert!(circuits_wanted(&setting("yes")).is_err());
         assert!(torrc(Path::new("/srv/tor#x"), target, true, false).is_err());
+    }
+
+    #[test]
+    fn only_the_public_build_metadata_can_be_hidden_in_a_site() {
+        let directory = fixture();
+        let root = directory.join("site");
+        fs::create_dir(root.join(".well-known")).unwrap();
+        fs::create_dir(root.join(".vite")).unwrap();
+        for path in [
+            ".well-known/security.txt",
+            ".well-known/seal-build-inputs.json",
+            ".vite/manifest.json",
+        ] {
+            fs::write(root.join(path), "public").unwrap();
+        }
+        check_site_tree(&root, &root).unwrap();
+        let deep = root.join("sub/".repeat(33));
+        fs::create_dir_all(&deep).unwrap();
+        assert!(check_site_tree(&root, &root).is_err());
+        fs::remove_dir_all(root.join("sub")).unwrap();
+        for path in [
+            ".env",
+            "assets/.private",
+            ".well-known/backup",
+            ".vite/token",
+        ] {
+            let file = root.join(path);
+            fs::write(&file, "unpublished").unwrap();
+            assert!(check_site_tree(&root, &root).is_err());
+            fs::remove_file(file).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(directory.join("secret.txt"), root.join("alias")).unwrap();
+            assert!(check_site_tree(&root, &root).is_err());
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_partial_start_or_different_api_is_not_a_ready_node() {
+        let repo = tempfile::tempdir().unwrap();
+        let node = Node {
+            program: "ipfs".into(),
+            repo: repo.path().into(),
+        };
+        assert!(!node.ready("expected").await);
+        fs::write(repo.path().join("api"), "/ip4/127.0.0.1/tcp/5001").unwrap();
+        assert!(!node.ready("expected").await);
     }
 
     #[test]
@@ -1378,6 +1555,61 @@ mod tests {
     }
 
     #[test]
+    fn startup_builds_only_when_no_other_source_or_release_policy_was_selected() {
+        let directory = fixture();
+        let record = directory.join("release.json");
+        let build = |extra: &[(&str, &str)]| {
+            let mut settings = BTreeMap::from([
+                (MIRROR.to_string(), "auto".to_string()),
+                (
+                    SITE_RELEASE.to_string(),
+                    record.to_str().unwrap().to_string(),
+                ),
+            ]);
+            for (key, value) in extra {
+                settings.insert(key.to_string(), value.to_string());
+            }
+            needs_build(&move |key: &str| settings.get(key).cloned())
+        };
+        let write = |cid| {
+            fs::write(
+                &record,
+                json!({"format": RELEASE_FORMAT, "version": 1, "cid": cid}).to_string(),
+            )
+            .unwrap();
+        };
+        write(json!(null));
+        assert!(build(&[]).unwrap());
+        assert!(build(&[(IPFS, "0"), (ONION, "1")]).unwrap());
+        assert!(build(&[(IPFS, "1"), (ONION, "0")]).unwrap());
+        assert!(build(&[(IPFS, "0"), (ONION, "0"), (ONION_REMOTE, "1")]).unwrap());
+        for flags in [
+            vec![(MIRROR, "0")],
+            vec![(IPFS, "0"), (ONION, "0")],
+            vec![(SITE_DIR, "/manual")],
+            vec![(SITE_LOCAL, "/operator")],
+            vec![(SITE_CID, CID)],
+            vec![(release::SIGNERS, "/policy")],
+            vec![(release::MANIFEST, "/manifest")],
+        ] {
+            assert!(!build(&flags).unwrap(), "{flags:?}");
+        }
+        for name in ["release-signers.json", "release-manifest.json"] {
+            let file = directory.join(name);
+            fs::write(&file, b"{}").unwrap();
+            assert!(!build(&[]).unwrap());
+            fs::remove_file(file).unwrap();
+        }
+        write(json!(CID));
+        assert!(!build(&[]).unwrap());
+        write(json!(false));
+        assert!(build(&[]).is_err());
+        fs::write(&record, b"invalid").unwrap();
+        assert!(build(&[]).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn make_run_hosts_the_published_release_else_a_local_build_unless_turned_off() {
         let local = fixture();
         let local_text = local.to_str().unwrap();
@@ -1429,15 +1661,32 @@ mod tests {
                 fallback: Some(local.clone()),
             }
         );
-        // So does a configured CID, even with no record.
+        let strict = plan_of(&[
+            (IPFS, "1"),
+            (SITE_LOCAL, local_text),
+            (SITE_CID, CID),
+            (SITE_RELEASE, release_text),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            strict.source,
+            Source::Release {
+                cid: CID.into(),
+                fallback: None
+            }
+        );
+        // Selecting a CID precludes a fallback even with a local build present.
         let configured = plan_of(&[
             (MIRROR, "auto"),
             (SITE_CID, CID),
-            (SITE_LOCAL, absent_text),
+            (SITE_LOCAL, local_text),
             (SITE_RELEASE, absent_text),
         ])
         .unwrap()
         .unwrap();
+        assert!(configured.strict);
+        assert_eq!(configured.ipfs, Want::Need);
         assert_eq!(
             configured.source,
             Source::Release {
@@ -1481,6 +1730,20 @@ mod tests {
             vec![(MIRROR, "yes")],
             vec![(MIRROR, "auto"), (ONION, "true")],
             vec![(MIRROR, "auto"), (SITE_CID, "QmNotBase32")],
+            vec![
+                (MIRROR, "auto"),
+                (SITE_CID, CID),
+                (IPFS, "0"),
+                (SITE_LOCAL, local_text),
+            ],
+            vec![(SITE_DIR, local_text), (SITE_CID, CID)],
+            vec![(SITE_DIR, local_text), (release::SIGNERS, absent_text)],
+            vec![
+                (MIRROR, "auto"),
+                (release::MANIFEST, absent_text),
+                (SITE_RELEASE, absent_text),
+                (SITE_LOCAL, local_text),
+            ],
         ] {
             assert!(plan_of(&bad).is_err(), "{bad:?}");
         }
@@ -1489,8 +1752,7 @@ mod tests {
         fs::remove_dir_all(local).unwrap();
     }
 
-    /// With a signer policy beside the record, a release it did not sign is not served: `make
-    /// run` falls back to the local build, and an explicit IPFS mirror does not start.
+    /// A rejected release skips automatic hosting and stops an explicit mirror.
     #[test]
     fn a_release_the_signers_did_not_sign_is_not_served() {
         let local = fixture();
@@ -1513,10 +1775,10 @@ mod tests {
             (SITE_LOCAL, local_text),
             (SITE_RELEASE, release_text),
         ];
-        assert_eq!(
-            plan_of(&auto).unwrap().unwrap().source,
-            Source::Package(local.clone())
-        );
+        assert_eq!(plan_of(&auto).unwrap(), None);
+        let mut offline = auto.to_vec();
+        offline.push((IPFS, "0"));
+        assert_eq!(plan_of(&offline).unwrap(), None);
         assert!(
             plan_of(&[
                 (IPFS, "1"),
@@ -1525,7 +1787,49 @@ mod tests {
             ])
             .is_err()
         );
+        fs::remove_file(&release).unwrap();
+        assert_eq!(plan_of(&auto).unwrap(), None);
         fs::remove_dir_all(local).unwrap();
+    }
+
+    #[test]
+    fn a_signed_mirror_cannot_switch_to_a_local_package_on_fetch_failure() {
+        let directory = fixture();
+        let record = directory.join("release.json");
+        fs::write(
+            &record,
+            json!({"format": RELEASE_FORMAT, "version": 1, "cid": CID}).to_string(),
+        )
+        .unwrap();
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/release-vectors.json")).unwrap();
+        let mut release = vectors["release"].clone();
+        release["signatures"] = json!([
+            vectors["signatures"]["alice"],
+            vectors["signatures"]["carol"]
+        ]);
+        fs::write(directory.join("release-manifest.json"), release.to_string()).unwrap();
+        let auto = [
+            (MIRROR, "auto"),
+            (SITE_LOCAL, directory.to_str().unwrap()),
+            (SITE_RELEASE, record.to_str().unwrap()),
+        ];
+        assert_eq!(plan_of(&auto).unwrap(), None);
+        fs::write(
+            directory.join("release-signers.json"),
+            vectors["policy"].to_string(),
+        )
+        .unwrap();
+        let plan = plan_of(&auto).unwrap().unwrap();
+        assert!(!plan.strict);
+        assert_eq!(
+            plan.source,
+            Source::Release {
+                cid: CID.into(),
+                fallback: None
+            }
+        );
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -1545,11 +1849,8 @@ mod tests {
     async fn a_fetched_release_carries_its_own_manifest() {
         let directory = fixture();
         // A release is the `site/` directory alone, with the manifest inside it.
-        fs::copy(
-            directory.join("mirror.json"),
-            directory.join("site/mirror.json"),
-        )
-        .unwrap();
+        fs::write(directory.join("mirror.json"), "{}").unwrap();
+        assert!(site(&directory).is_err());
         let release =
             Site::open_release(&directory.join("site"), "127.0.0.1:8790".parse().unwrap()).unwrap();
         let router = release.router().unwrap();

@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
-    process,
+    process::ExitCode,
     str::FromStr,
 };
 use tokio::signal::{self, unix};
@@ -22,9 +22,14 @@ mod storage;
 mod transport;
 mod xwing;
 
-#[tokio::main]
-async fn main() {
-    if let Err(error) = run().await {
+fn main() -> ExitCode {
+    let service = tokio::runtime::Runtime::new().expect("start the service runtime");
+    let result = service.block_on(run());
+    // Aborting a supervisor schedules its cancellation. Give Tokio time to drop the
+    // child handles before exiting, or Tor and Kubo can outlive us and hold both
+    // repositories across a restart. Never wait indefinitely on blocking work.
+    service.shutdown_timeout(std::time::Duration::from_secs(2));
+    if let Err(error) = result {
         // Print only typed static context, never provider/database error chains.
         if let Some(failure) = error.downcast_ref::<config::ConfigurationFailure>() {
             eprintln!("Intent service command failed: {failure}");
@@ -35,10 +40,9 @@ async fn main() {
                 "Intent service command failed; check its configuration and service availability."
             );
         }
-        process::exit(1);
+        return ExitCode::FAILURE;
     }
-    // Everything `run` owns is already stopped. Exiting here does not wait on tasks it abandoned.
-    process::exit(0);
+    ExitCode::SUCCESS
 }
 
 async fn run() -> anyhow::Result<()> {
@@ -143,6 +147,15 @@ async fn run() -> anyhow::Result<()> {
         "maker" => anyhow::bail!(
             "The maker runs inside the relayer: set SEAL_MAKER_CONFIG to its configuration and start the relayer with run"
         ),
+        "mirror-build-target" => {
+            anyhow::ensure!(
+                args.next().is_none(),
+                "Unexpected mirror-build-target argument"
+            );
+            if let Some(target) = runtime::mirror::build_target()? {
+                println!("{target}");
+            }
+        }
         "mirror" => {
             anyhow::ensure!(args.next().is_none(), "Unexpected mirror argument");
             runtime::mirror::run_alone(shutdown()).await?;

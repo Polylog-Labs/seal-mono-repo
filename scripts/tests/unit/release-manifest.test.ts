@@ -76,6 +76,7 @@ test("a manifest names every site file, the catalog, its proof manifests and the
     const { manifest, warnings } = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       binaries: [parseBinary(`seal:x86_64-unknown-linux-gnu=${binary}`)],
       commit: "a".repeat(40),
       uncommittedSources: false,
@@ -112,6 +113,7 @@ test("a manifest names every site file, the catalog, its proof manifests and the
     const again = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       binaries: [parseBinary(`seal:x86_64-unknown-linux-gnu=${binary}`)],
       commit: "a".repeat(40),
       uncommittedSources: false,
@@ -206,9 +208,27 @@ test("a `make site` output is read with its SHA256SUMS and release record", asyn
         uncommittedSources: false,
       }),
     });
+    await assert.rejects(
+      createManifest({
+        site: packaged,
+        toolchain: TOOLCHAIN,
+        computeCid: () => "bafywrong",
+      }),
+      /release CID differs from the site/,
+    );
+    await assert.rejects(
+      createManifest({
+        site: packaged,
+        cid: "bafyother",
+        toolchain: TOOLCHAIN,
+        computeCid: noCid,
+      }),
+      /supplied CID differs from release.json/,
+    );
     const { manifest } = await createManifest({
       site: packaged,
       toolchain: TOOLCHAIN,
+      computeCid: noCid,
     });
     assert.equal(manifest.site.cid, "bafypackaged");
     assert.equal(manifest.commit, "c".repeat(40));
@@ -230,6 +250,7 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
     const { manifest } = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       toolchain: TOOLCHAIN,
       commit: null,
       uncommittedSources: false,
@@ -394,6 +415,7 @@ test("the native release inventory compares every file, builder input and source
     native: dir,
     commit,
     cid: "test",
+    computeCid: () => "test",
     uncommittedSources: false,
   });
   assert.deepEqual(manifest.binaries, binaries);

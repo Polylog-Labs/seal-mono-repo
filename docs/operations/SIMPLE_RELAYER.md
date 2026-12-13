@@ -1,5 +1,7 @@
 # Run a Relayer
 
+For an initialized Droplet, follow the [DigitalOcean quick start](../../intent-service-rs/SETUP.md#digitalocean-quick-start-for-an-existing-relayer).
+
 For a fresh Sepolia instance, first install and verify the selected deployment as described in [the testnet runbook](SEPOLIA_SANDBOX.md). From the repository root:
 
 ```sh
@@ -844,7 +846,7 @@ its own keys can do.
 
 ## Tor and IPFS mirrors
 
-A relayer hosts the app by default. `make run` serves the published site release (or a local `make site` build) as an onion service and pins it on IPFS, so the app can stay reachable without Vercel. With neither, it runs without a mirror. The onion address also serves this relayer's API, so Tor users relay through it without leaving Tor. Host setup installs tor and Kubo; `SEAL_MIRROR=0` in the private `.env` turns the mirror off, and `SEAL_ONION=0` or `SEAL_IPFS=0` turns off one part. See [Tor and IPFS mirrors](MIRRORS.md).
+A relayer hosts the app by default. `make run` serves the published wallet release or a local package as an onion service and pins it on IPFS. When neither is available and no release policy is configured, the launcher builds and caches the committed wallet for the selected network. The onion address also serves this relayer's API, so Tor users relay through it without leaving Tor. Host setup installs tor and Kubo; `SEAL_MIRROR=0` in the private `.env` turns the mirror off, and `SEAL_ONION=0` or `SEAL_IPFS=0` turns off one part. See [Tor and IPFS mirrors](MIRRORS.md).
 
 ## Any site may call the service
 
