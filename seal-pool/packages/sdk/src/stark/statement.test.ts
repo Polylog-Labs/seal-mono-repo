@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { Interface, ZeroHash, getAddress, id, toBeHex, zeroPadValue, type Provider, type TransactionReceipt } from "ethers";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
+import { positionId } from "./position.js";
 import { pvDigest } from "./rfq.js";
 import {
+  STATEMENT_LIMITS,
   STATEMENT_VERSION,
   StatementFormatError,
   canonicalJson,
@@ -57,6 +59,7 @@ describe("format", () => {
   it("canonical JSON sorts keys and leaves out undefined", () => {
     expect(canonicalJson({ b: 1, a: [true, "x"], c: undefined })).toBe('{"a":[true,"x"],"b":1}');
     expect(() => canonicalJson({ a: 1.5 })).toThrow(StatementFormatError);
+    expect(() => canonicalJson([1n])).toThrow(StatementFormatError);
   });
   it("the digest ignores the proofs and covers everything else", () => {
     const s = base();
@@ -76,6 +79,41 @@ describe("format", () => {
     ).toThrow(/not a payment to or from this account/);
     expect(() => parseStatement({ ...s, notes: [s.notes[0], s.notes[0]] })).toThrow(/leaf twice/);
   });
+
+  it("preserves the largest representable leaf, share amount and field word in JSON", () => {
+    const s = base();
+    s.notes[0].leaf = STATEMENT_LIMITS.leaf - 1;
+    s.notes[0].shares = ((1n << 128n) - 1n).toString();
+    s.proofs[0].publicValues[0] = 2_130_706_432;
+    s.reference = "a".repeat(STATEMENT_LIMITS.text);
+    expect(parseStatement(canonicalJson(s))).toEqual(s);
+  });
+
+  it.each([
+    ["leaf", STATEMENT_LIMITS.leaf, "expected a non-negative integer"],
+    ["shares", (1n << 128n).toString(), "expected a 128-bit decimal string"],
+    ["shares", "01", "expected a 128-bit decimal string"],
+    ["position", toBeHex(1n << 161n, 32), "expected a position id"],
+  ] as const)("refuses notes[0].%s = %s and identifies the field", (field, value, reason) => {
+    const s = base();
+    const notes = [{ ...s.notes[0], [field]: value }];
+    expect(() => parseStatement({ ...s, notes })).toThrow(`notes[0].${field}: ${reason}`);
+  });
+
+  it("rejects a word at the field modulus even when the proof length is correct", () => {
+    const s = base();
+    s.proofs[0].publicValues[75] = 2_130_706_433;
+    expect(() => parseStatement(s)).toThrow("proofs[0].publicValues[75]");
+  });
+
+  it("identifies malformed JSON, noncanonical scope and malformed account or proof fields", () => {
+    const s = base();
+    expect(() => parseStatement("{")).toThrow("statement: not JSON");
+    expect(() => parseStatement({ ...s, scope: { kind: "all", from: 0 } })).toThrow("scope: expected all or range");
+    expect(() => parseStatement({ ...s, account: { pk, address: POOL } })).toThrow("account.address: expected a SEAL address");
+    expect(() => parseStatement({ ...s, reference: "a".repeat(STATEMENT_LIMITS.text + 1) })).toThrow("reference: expected text");
+    expect(() => parseStatement({ ...s, proofs: [{ ...s.proofs[0], proof: "0xabc" }] })).toThrow("proofs[0].proof: expected hex");
+  });
 });
 
 describe("reading a statement file", () => {
@@ -87,6 +125,13 @@ describe("reading a statement file", () => {
     expect(await readStatementFile(bytes.buffer)).toEqual(s);
     await expect(readStatementFile(encode("plain text"))).rejects.toThrow(/isn’t a PDF/);
     await expect(readStatementFile(encode("%PDF-1.7\n%%EOF"))).rejects.toThrow(/no SEAL statement/);
+  });
+
+  it("reports the reason a statement embedded in a PDF cannot be opened", async () => {
+    const invalid = JSON.stringify({ ...base(), version: 1 });
+    const file = encode(`%PDF-1.7\n1 0 obj\n<< /Type /EmbeddedFile /Length ${encode(invalid).length} >>\n` +
+      `stream\n${invalid}\nendstream\nendobj\n%%EOF`);
+    await expect(readStatementFile(file)).rejects.toThrow(/inside this PDF.*version 1 isn’t supported/);
   });
 
   it("distinguishes a repeated attachment from two different statements", async () => {
@@ -192,6 +237,48 @@ describe("activity", () => {
     expect(activity.balances).toEqual([{ position: USDC.id, shares: "400000", notes: [1] }]);
     expect(activity.fundingAddresses).toEqual(["0x00000000000000000000000000000000000000C0"]);
   });
+  it.each(["open", "claimed", "refunded"] as const)("accounts for a sent payment that is %s", async (status) => {
+    const recipientPk = h.accountPk("zoo ".repeat(23) + "vote");
+    const payment = {
+      kind: "pending" as const, leaf: 1, position: USDC.id, shares: "600000", recipientPk, refundPk: pk, rho: BLIND,
+    };
+    const pre = h.pendPre(recipientPk, pk, payment.rho);
+    const cm = h.noteCommitment(USDC.id, payment.shares, pre);
+    const nf = h.pendingNullifier(pre, cm, payment.leaf, scope);
+    const placed = [...notes, { index: 2, note: payment, cm, nf, owned: false }];
+    const history: PoolEvent[] = [
+      ...logs.slice(0, 2),
+      { ...at(3, 0, "0x03"), event: "Transact", nf: [nfA, id("unused input")],
+        cm: [cm, change, id("unused output")], firstIndex: 1, memoHash: ZeroHash, hint: ZeroHash },
+    ];
+    if (status !== "open") {
+      // A claim and a refund consume the same nullifier. Only the refund creates our own output.
+      const blind = [2, 3, 4, 5, 6, 7, 8];
+      const key = status === "refunded" ? pk : recipientPk;
+      const returned = h.noteCommitment(USDC.id, payment.shares, h.precommitment(key, blind));
+      history.push({ ...at(4, 0, "0x04"), event: "Transact", nf: [nf, id("other input")],
+        cm: [returned, id("other output"), id("last output")], firstIndex: 4, memoHash: ZeroHash, hint: ZeroHash });
+      if (status === "refunded") placed.push({
+        index: 3, owned: true, cm: returned, nf: h.nullifier(sk, returned, 4, scope),
+        note: { kind: "note", leaf: 4, position: USDC.id, shares: payment.shares, blind },
+      });
+    }
+    const snapshot = new PoolView({ number: 4, hash: ZeroHash, timestamp: 400 }, history);
+    const activity = await statementActivity(placed, snapshot, chain, {});
+    const transfer = { position: USDC.id, value: payment.shares, unit: "shares" };
+    expect(activity.rows[1].out).toEqual([transfer]);
+    expect(activity.rows[1].reclaimable).toEqual([{
+      amount: transfer, status, ...(status === "open" ? {} : { transaction: "0x04" }),
+    }]);
+    if (status === "refunded") {
+      expect(activity.rows[2]).toMatchObject({ kind: "refund", in: [transfer], out: [], transaction: "0x04" });
+      expect(activity.balances).toEqual([{ position: USDC.id, shares: "1000000", notes: [1, 3] }]);
+    } else {
+      expect(activity.rows.map((row) => row.kind)).toEqual(["deposit", "sent"]);
+      expect(activity.balances).toEqual([{ position: USDC.id, shares: "400000", notes: [1] }]);
+    }
+  });
+
   const adapter = "0x0000000000000000000000000000000000000012";
   const owner = "0x0000000000000000000000000000000000000013";
   const executor = "0x0000000000000000000000000000000000000014";
@@ -203,6 +290,26 @@ describe("activity", () => {
   function receiptWith(...logs: { address: string; topics: string[]; data: string }[]) {
     return async () => ({ logs }) as unknown as TransactionReceipt;
   }
+
+  it.each([
+    ["intentAdapter", "swap"],
+    ["convertAdapter", "conversion"],
+  ] as const)("attributes a deposit through %s without reporting the executor as a funding source", async (field, kind) => {
+    const receipt = receiptWith({ address: adapter, topics: [], data: "0x" });
+    const sender = vi.fn(chain.sender);
+    const activity = await statementActivity(notes, view, { ...chain, receipt, sender }, { [field]: adapter });
+    expect(activity.rows[0]).toMatchObject({
+      kind,
+      in: [{ position: USDC.id, value: "1000000", unit: "tokens" }],
+    });
+    expect(activity.rows[0].funding).toBeUndefined();
+    const report = statementReport(base(), activity, { positions: [USDC] });
+    expect(report.rows[0].party).toEqual([
+      { text: kind === "swap" ? "SEAL intents contract" : "Within this account" },
+    ]);
+    expect(activity.fundingAddresses).toEqual([]);
+    expect(sender).not.toHaveBeenCalled();
+  });
 
   it("attributes a sponsored deposit to the owner of the matching commitment", async () => {
     const sponsored = (who: string, cm: string) => events.encodeEventLog(
@@ -231,6 +338,11 @@ describe("activity", () => {
       address, via: "deposit-address", depositAddress: account,
     })));
     expect(activity.fundingAddresses).toEqual(expected);
+    const report = statementReport(base(), activity, { positions: [USDC] });
+    expect(report.rows[0].party.map((p) => p.text)).toEqual(expected.flatMap((address) => [
+      address,
+      address === account ? "deposit address (no token transfers found)" : `through deposit address ${account}`,
+    ]));
   });
 
   it("includes both boundary seconds in a date range without changing the complete activity", async () => {
@@ -245,6 +357,50 @@ describe("activity", () => {
     const report = statementReport(statement, activity, { positions: [USDC] });
     expect(report.rows.map((row) => row.type)).toEqual(["Withdrawal"]);
     expect(await readStatementFile(statementPdf(statement, activity, { positions: [USDC] }))).toEqual(statement);
+  });
+
+  it("keeps earning share units and transaction links on a multi-page statement", async () => {
+    const earning = { ...USDC, id: positionId(USDC.token, "aave"), mode: "aave" as const };
+    const statement = base();
+    const positions = [USDC, earning];
+    const history: PoolEvent[] = [
+      { ...at(1, 0, id("register")), event: "PositionRegistered", positionId: earning.id, token: earning.token, mode: 1 },
+    ];
+    const incoming = Array.from({ length: 48 }, (_, index) => {
+      const blind = [index + 1, ...BLIND.slice(1)];
+      const note = { kind: "note" as const, leaf: 3 * index, position: earning.id, shares: "1250000000000", blind };
+      const cm = h.noteCommitment(note.position, note.shares, h.precommitment(pk, blind));
+      history.push({
+        ...at(2 + index, 0, id(`transfer ${index}`)),
+        event: "Transact",
+        nf: [id(`first input ${index}`), id(`second input ${index}`)],
+        cm: [cm, id(`change ${index}`), id(`other output ${index}`)],
+        firstIndex: note.leaf,
+        memoHash: ZeroHash,
+        hint: ZeroHash,
+      });
+      return { index, note, cm, nf: h.nullifier(sk, cm, note.leaf, scope), owned: true };
+    });
+    const snapshot = new PoolView({ number: 50, hash: ZeroHash, timestamp: 5000 }, history);
+    const activity = await statementActivity(incoming, snapshot, chain, {});
+    statement.asOf = { block: 50, hash: ZeroHash, time: 5000 };
+    statement.notes = incoming.map(({ note }) => note);
+    // This tests the attachment format. The fork suite verifies the proof contents.
+    const formatFixture = statement.proofs[0];
+    statement.proofs = Array.from({ length: incoming.length / 2 }, (_, i) => ({
+      ...formatFixture, notes: [2 * i, 2 * i + 1],
+    }));
+    const report = statementReport(statement, activity, { positions });
+    expect(report.shares).toBe(true);
+    expect(report.rows).toHaveLength(48);
+    expect(report.balances).toEqual([{ amount: "60", asset: "USDC (earning)", position: earning.id, shares: true }]);
+    expect(report.rows[0].in).toEqual([{ amount: "1.25", asset: "USDC (earning)", shares: true }]);
+    const pdf = statementPdf(statement, activity, { positions });
+    const text = new TextDecoder("latin1").decode(pdf);
+    expect(text.match(/\/Type \/Page /g)?.length).toBeGreaterThan(1);
+    expect(text).toContain("Amounts marked * are pool shares");
+    for (const row of activity.rows) expect(text).toContain(`https://sepolia.etherscan.io/tx/${row.transaction}`);
+    expect(await readStatementFile(pdf)).toEqual(statement);
   });
 
   it("prints it to a PDF that carries the statement", async () => {

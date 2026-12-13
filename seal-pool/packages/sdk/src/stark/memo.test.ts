@@ -14,7 +14,9 @@ import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
 import { REPOSITORY } from "./testProver.js";
 import {
   CIPHERTEXT_BYTES,
+  DEPOSIT_NONCE_BYTES,
   ENVELOPE_BYTES,
+  HINT_BYTES,
   MEMO_BYTES,
   OPS,
   PLAINTEXT_BYTES,
@@ -22,11 +24,13 @@ import {
   SUITE,
   accountKeys,
   actionHint,
+  depositHint,
   memoOf,
   notePlaintext,
   ROLE_NOTE,
   ROLE_PENDING,
   openActionHint,
+  openDepositHint,
   openEnvelope,
   openNoteMemo,
   sealNoteMemo,
@@ -272,6 +276,58 @@ test("a memo: Bob opens the envelope, the sender's words open the hint", () => {
   );
 });
 
+test("a deposit hint binds a fixed-width nonce to one account, chain and pool", () => {
+  const key = new Uint8Array(32).fill(1);
+  const pool = "0x00000000000000000000000000000000000000a1";
+  const otherPool = "0x00000000000000000000000000000000000000a2";
+  const nonce = new Uint8Array(DEPOSIT_NONCE_BYTES).fill(3);
+  const hint = depositHint(key, 1n, pool, nonce);
+  assert.deepEqual(openDepositHint(key, 1n, pool, hint), nonce);
+  assert.equal(openDepositHint(key, 1n, otherPool, hint), undefined);
+  assert.equal(openDepositHint(key, 11155111n, pool, hint), undefined);
+  assert.equal(openDepositHint(new Uint8Array(32), 1n, pool, hint), undefined);
+  assert.equal(openDepositHint(key, 1n, pool, hint.slice(0, -2)), undefined);
+  for (const size of [DEPOSIT_NONCE_BYTES - 1, DEPOSIT_NONCE_BYTES + 1]) {
+    assert.throws(
+      () => depositHint(key, 1n, pool, new Uint8Array(size)),
+      /deposit nonce size/,
+    );
+  }
+});
+
+test("both values fit in 26 hint bytes and only a direct payment can omit the second", () => {
+  const outputs = [word(5n), word(6n), word(7n)];
+  const args = [
+    new Uint8Array(32).fill(1),
+    1n,
+    "0x00000000000000000000000000000000000000a1",
+    word(4n),
+    outputs,
+  ] as const;
+  // Each length gets four bits. The two values share 26 bytes.
+  const a = (1n << 120n) - 1n;
+  const b = (1n << 88n) - 1n;
+  for (const op of ["transfer", "direct"] as const) {
+    const hint = actionHint(...args, op, a, b);
+    assert.deepEqual(openActionHint(...args, hint), { op, a, b });
+    assert.throws(() => actionHint(...args, op, a + 1n), RangeError);
+  }
+  assert.throws(() => actionHint(...args, "transfer", a, b + 1n), RangeError);
+  assert.throws(() => actionHint(...args, "transfer", 0n, a + 1n), RangeError);
+  assert.throws(() => actionHint(...args, "direct", a, -1n), RangeError);
+  const direct = actionHint(...args, "direct", a, b + 1n);
+  assert.deepEqual(openActionHint(...args, direct), { op: "direct", a, b: 0n });
+});
+
+test("memo construction requires both the full envelope and the fixed-size hint", () => {
+  const envelope = new Uint8Array(ENVELOPE_BYTES);
+  const hint = new Uint8Array(HINT_BYTES);
+  for (const delta of [-1, 1]) {
+    assert.throws(() => memoOf(new Uint8Array(ENVELOPE_BYTES + delta), hint), /memo parts/);
+    assert.throws(() => memoOf(envelope, new Uint8Array(HINT_BYTES + delta)), /memo parts/);
+  }
+});
+
 /** Every operation's hint as seal-core seals it (seal/crates/core/testdata/sdk-vectors.json,
  * `seal gen-sdk-vectors`): sealed byte for byte here, and opened to the same values. */
 test("action hints: seal-core's vectors", () => {
@@ -343,6 +399,15 @@ test("a pending note's memo carries its refund key and rho (role 5)", () => {
   const plaintext = notePlaintext(note, new Uint8Array(132).fill(7));
   assert.equal(bytesToHex(plaintext), PENDING_PLAINTEXT);
   assert.deepEqual(readNote(plaintext), note);
+  for (const length of [131, 133]) {
+    assert.throws(() => notePlaintext(note, new Uint8Array(length)), /padding size/);
+  }
+  for (const refundPk of [pending.refundPk.slice(0, -2), "0x7f000001" + "00".repeat(28)]) {
+    assert.throws(
+      () => notePlaintext({ ...note, pending: { ...pending, refundPk } }, new Uint8Array(132)),
+      /refundPk: 8 canonical field elements/,
+    );
+  }
   // A limb at or above the modulus is no field element: the memo carries no note.
   const big = Uint8Array.from(plaintext);
   big.set([0x7f, 0, 0, 1], 161);
