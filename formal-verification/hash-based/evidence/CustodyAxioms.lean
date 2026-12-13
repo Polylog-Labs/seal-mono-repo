@@ -28,6 +28,15 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.Example.nonvacuous
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline
+#print axioms SealPool.History.extension
+#print axioms SealPool.AfterCommit.extension
+#print axioms SealPool.AfterCommit.timestamp
+#print axioms SealPool.AfterCommit.noteAt
+#print axioms SealPool.DirectExit.validUntil
+#print axioms SealPool.DirectExit.expired
+#print axioms SealPool.DirectExit.executeAt
+#print axioms SealPool.preparedWithdrawal
+#print axioms SealPool.Example.preparedAaveExit
 #print axioms SealPool.Example.deferredExit
 #print axioms SealPool.Example.deferredAaveExit
 

@@ -11,6 +11,7 @@ import SealPool.Frame
 import SealPool.IdleBacking
 import SealPool.AaveRate
 import SealPool.DirectExit
+import SealPool.PreparedExit
 import SealPool.Proved
 import SealPool.LiveNullifiers
 import SealPool.Example

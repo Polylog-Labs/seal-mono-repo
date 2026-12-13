@@ -8,7 +8,8 @@ assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
 to print the axiom dependencies of the eleven proofs, the exit and claim
-results, the Aave pricing lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
+results, the Aave pricing lemmas, concrete examples and the frontier proofs.
+The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -120,7 +121,7 @@ an idle position. A holder needs the note opening and key, the leaf index and en
 tree data to build a path, a distinct fresh dummy nullifier, room for three outputs
 and a nonzero recipient. The call sequence assumes a root the pool can commit and
 use. A real exit also requires an honest prover for the deployed keys, a verifier
-that accepts the resulting proof, a gas-paying account, inclusion before expiry
+that accepts the resulting proof, a gas-paying account, inclusion by the deadline
 and an asset that transfers the exact amount. The note must stay live through
 execution. A recipient that rejects ETH must later be able to call `claim` and
 receive ETH.
@@ -133,6 +134,37 @@ share burn and nullifier. In `SealPool.sol`,
 a zero redemption or failed reserve withdrawal reverts a direct exit. The batch path
 skips such a row, as it does when the redemption cannot cover its fee. An inexact
 receipt reverts in either path. The ETH reserve also requires WETH unwrapping.
+
+### What can change after the holder prepares a withdrawal?
+
+[`preparedWithdrawal`](SealPool/PreparedExit.lean) fixes the statement, Merkle
+path, two nullifiers, recipient and inclusive deadline at preparation. The pool
+commits the root at a nonzero timestamp. Any finite sequence of successful
+model calls may then run, including deposits, other spends, repeated commitments
+and batches with skipped slots. [`History.extension`](SealPool/History.lean)
+proves that old leaf and note indices, proof records and nonzero root timestamps
+survive each call. This part needs no extraction or hash assumptions.
+
+At inclusion the note must still be live. The dummy must remain unused and
+distinct from the real nullifier. The tree needs room for three leaves. The
+withdrawal proof uses the same opening, hash and extraction assumptions as
+`directWithdrawal`. The caller may differ from the recipient. For Aave, the
+positive redemption amount comes from the reserve **at inclusion** and the
+withdrawal must succeed. Settlement marks exactly the two nullifiers in the
+statement. A failed ETH push credits the recipient. After the
+deadline, `DirectExit.expired` rules out a successful direct step.
+
+The result applies to one chain history. It gives no guarantee of inclusion,
+resistance to a reorganisation, market liquidity or acceptance of concrete
+proof bytes. The [Foundry comparison](../../seal-pool/packages/contracts/test/seal/SealPoolReal.t.sol)
+uses the real direct verifier, a seeded proof and a mock Aave reserve. It
+submits the original calldata at expiry after another private payment, a new
+root and a reserve price increase. A separate test checks rejection one second
+after expiry and verifies that neither nullifier was marked.
+
+From the repository root, run `just formally-verify`, then
+`just test-contracts --match-contract SealPoolRealTest --match-test test_prepared_exit_`.
+The axiom report above includes the general theorem and the concrete Aave example.
 
 ### Aave share pricing
 
@@ -162,6 +194,7 @@ implementation obligations.
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
 | 5 Aave exit | `directAaveWithdrawal` | **proved** for a positive quote and a successful reserve withdrawal |
+| 5 Withdrawal after other calls | `preparedWithdrawal` | **proved** for a committed root under the inclusion conditions above |
 
 Goal 6 (unlinkability) is a property of the proofs' zero-knowledge, not of this model.
 
@@ -255,6 +288,12 @@ remains unmarked.
 100 ETH units from a sender distinct from the depositor and the recipient. The
 recipient first rejects ETH and then successfully claims the entire credit.
 The example has a valid transaction witness and no remaining premises.
+
+`Example.preparedAaveExit` fixes the withdrawal at a one-leaf root. A second
+deposit doubles the supplied assets from 100 to 200 and interest adds 14.
+The proof for the original 100 million shares still works at the deadline.
+The holder receives ⌊100 × 215 / 201⌋ = 106 units. The reserve retains 108
+units and the other holder's 100 million shares remain outstanding.
 
 `Example.deferredAaveExit` starts with a deposit of 100 ETH units into an empty
 reserve and a credit of 100,000,000 shares. Seven units of yield bring the

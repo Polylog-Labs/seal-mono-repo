@@ -172,15 +172,46 @@ private theorem effects {p : Accepted D} (ex : p.Extracted dep.H) :
       simp [Accepted.inputValue, Accepted.inputs, Accepted.asset, Accepted.redeemed,
         noteValue, Accepted.outputs, conserved]
 
+/-- Every successful call preserves old note indices, commitments, proof records
+and the first nonzero timestamp of each recorded root. No extractor is needed
+for these statements about the transition itself. -/
+structure Extension (s s' : State D) : Prop where
+  incl : s.accepted <+: s'.accepted
+  notes : s.notes <+: s'.notes
+  leaves : s.leaves <+: s'.leaves
+  times : ∀ r, s.rootTime r ≠ 0 → s'.rootTime r = s.rootTime r
+
+theorem Extension.trans {s₁ s₂ s₃ : State D} (a : Extension s₁ s₂)
+    (b : Extension s₂ s₃) : Extension s₁ s₃ := by
+  refine ⟨a.incl.trans b.incl, a.notes.trans b.notes, a.leaves.trans b.leaves, ?_⟩
+  intro r hr
+  have same := a.times r hr
+  exact (b.times r (by rw [same]; exact hr)).trans same
+
+private theorem commit_time (H : Hash D) {r : D} (known : s.rootTime r ≠ 0) :
+    (commit H now s).rootTime r = s.rootTime r := by
+  simp only [commit]
+  split
+  · rename_i fresh
+    exact upd_other _ _ (fun eq => known (eq ▸ fresh))
+  · rfl
+
+private theorem use_time (H : Hash D) (root : D) {r : D} (known : s.rootTime r ≠ 0) :
+    (useRoot H now s root).rootTime r = s.rootTime r := by
+  simp only [useRoot]
+  split
+  · exact commit_time H known
+  · rfl
+
 /-- Later witnesses do not affect earlier extraction. This lets the induction work
 backwards from extraction at the final state, including across a batch. -/
-private structure Growth (dep : Deployment D) (now : Nat) (s s' : State D) : Prop where
-  incl : s.accepted <+: s'.accepted
+private structure Growth (dep : Deployment D) (now : Nat) (s s' : State D) : Prop
+    extends Extension s s' where
   keeps : Extracted dep s' → History dep now s → History dep now s'
 
 private theorem Growth.trans {s₁ s₂ s₃ : State D}
     (a : Growth dep now s₁ s₂) (b : Growth dep now s₂ s₃) : Growth dep now s₁ s₃ :=
-  ⟨a.incl.trans b.incl, fun ex h =>
+  ⟨a.toExtension.trans b.toExtension, fun ex h =>
     b.keeps ex (a.keeps (fun p hp => ex p (b.incl.subset hp)) h)⟩
 
 private theorem accept {p : Accepted D} (atTime : p.time = now)
@@ -191,7 +222,7 @@ private theorem accept {p : Accepted D} (atTime : p.time = now)
     (times : s'.rootTime = s.rootTime)
     (burn : ∀ id, s'.totalShares id + p.redeemed id = s.totalShares id) :
     Growth dep now s s' := by
-  refine ⟨⟨[p], proofs.symm⟩, ?_⟩
+  refine ⟨⟨⟨[p], proofs.symm⟩, ⟨_, notes.symm⟩, ⟨_, tree.symm⟩, fun r _ => congrFun times r⟩, ?_⟩
   intro ex h
   have valid := ex p (by rw [proofs]; simp)
   obtain ⟨cm, range, value⟩ := effects (dep := dep) valid
@@ -295,20 +326,13 @@ private theorem direct {st : TxStmt D} {a : CtxArgs} {w : TxWitness D}
     (tx : TxStep dep env s st a w s') : Growth dep env.now s s' := by
   obtain ⟨_, _, scope, _, _, root, delay, _, _, _, mid, hs, hp⟩ := tx
   refine Growth.trans (s₂ := useRoot dep.H env.now s st.root) ?_ (after_tx ?_ hs hp)
-  · exact ⟨⟨[], List.append_nil _⟩, fun _ h => h.used _⟩
+  · exact ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+      fun _ h => use_time dep.H st.root h⟩, fun _ h => h.used _⟩
   · intro h
     have original : History dep env.now s := by
       refine ⟨h.leaves, h.bounded, ?_, h.recorded, h.accounted⟩
       intro r known
-      have retained : (useRoot dep.H env.now s st.root).rootTime r = s.rootTime r := by
-        simp only [useRoot, commit]
-        split
-        · split
-          · rename_i fresh
-            have ne : r ≠ currentRoot dep.H s := by intro eq; subst r; exact known fresh
-            exact upd_other _ _ ne
-          · rfl
-        · rfl
+      have retained := use_time (now := env.now) dep.H st.root known
       rw [← retained] at known ⊢
       exact h.known r known
     exact ⟨scope, _, original.selected root, delay⟩
@@ -321,7 +345,8 @@ private theorem consolidate {st : ConsStmt D} {w : ConsWitness D}
   split at ins
   · simp only [Option.map_some, Option.some.injEq] at ins
     subst s'
-    refine ⟨⟨[.cons st w env.now], rfl⟩, ?_⟩
+    refine ⟨⟨⟨[.cons st w env.now], rfl⟩, ⟨[_], rfl⟩, ⟨[st.cmOut], rfl⟩,
+      fun _ h => use_time dep.H st.root h⟩, ?_⟩
     intro ex h
     have recorded : Recorded dep s.notes (.cons st w env.now) :=
       ⟨scope, _, h.selected root, by simp [Accepted.refund]⟩
@@ -333,7 +358,8 @@ private theorem consolidate {st : ConsStmt D} {w : ConsWitness D}
 private theorem batch {slots : List (Slot D)} (h : Settle dep env s slots s') :
     Growth dep env.now s s' := by
   induction h with
-  | nil => exact ⟨⟨[], List.append_nil _⟩, fun _ h => h⟩
+  | nil => exact ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, fun _ _ => rfl⟩,
+      fun _ h => h⟩
   | skip _ _ _ ih => exact ih
   | @settle s sl rest mid paid last checks fresh hs hp _ ih =>
     apply Growth.trans _ ih
@@ -351,7 +377,8 @@ private theorem deposit {n : Note D} (time : n.time = now) (size : n.shares ≤ 
     (notes : s'.notes = s.notes ++ [n]) (times : s'.rootTime = s.rootTime)
     (mint : s'.totalShares = upd s.totalShares n.asset (s.totalShares n.asset + n.shares)) :
     Growth dep now s s' := by
-  refine ⟨⟨[], (List.append_nil _).trans proofs.symm⟩, ?_⟩
+  refine ⟨⟨⟨[], (List.append_nil _).trans proofs.symm⟩, ⟨[n], notes.symm⟩,
+    ⟨_, tree.symm⟩, fun r _ => congrFun times r⟩, ?_⟩
   intro _ h
   constructor
   · rw [tree, notes, h.leaves]
@@ -378,15 +405,21 @@ private theorem deposit {n : Note D} (time : n.time = now) (size : n.shares ≤ 
 
 private theorem step {c : Call D} (h : Step dep env s c s') : Growth dep env.now s s' := by
   cases h with
-  | registerPosition | claim | donate | accrue => exact ⟨⟨[], List.append_nil _⟩, fun _ h =>
+  | registerPosition | claim | donate | accrue =>
+    exact ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, fun _ _ => rfl⟩, fun _ h =>
       ⟨h.leaves, h.bounded, h.known, h.recorded, h.accounted⟩⟩
   | @deposit token amount pre mode hint _ _ _ _ _ _ _ size _ =>
     exact deposit (n := ⟨pre, positionId token mode, depositShares s token amount mode, env.now⟩)
       rfl size rfl rfl rfl rfl rfl
-  | commitRoot => exact ⟨⟨[], List.append_nil _⟩, fun _ h => h.committed⟩
+  | commitRoot => exact ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+      fun _ h => commit_time dep.H h⟩, fun _ h => h.committed⟩
   | transact _ ht | transactForAction _ ht => exact direct ht
   | consolidate hc => exact consolidate hc
   | settleVerified _ _ _ _ hs => exact batch hs
+
+/-- This includes inline root commitments and settlement with skipped slots. -/
+theorem extension {c : Call D} (h : Step dep env s c s') : Extension s s' :=
+  (step h).toExtension
 
 /-- Every extracted history has a snapshot for every accepted proof. No hash
 premise is needed for this structural statement. -/

@@ -32,26 +32,33 @@ def witness (dep : Deployment D) (s : State D) (n : Note D) (k : Nat) (sk blind 
   ⟨n.asset, [realInput dep.H s.leaves k sk blind n.shares, disabled dep.H sk rho],
     [⟨n.pre, 0⟩, ⟨n.pre, 0⟩, ⟨n.pre, 0⟩]⟩
 
-def args (env : Env) (to : Addr) : CtxArgs := ⟨to, 0, 0, 0, 0, 0, env.now⟩
+/-- A fixed inclusive deadline, independent of the block that includes the withdrawal. -/
+def argsUntil (expiry : Nat) (to : Addr) : CtxArgs := ⟨to, 0, 0, 0, 0, 0, expiry⟩
 
-def statement (dep : Deployment D) (s : State D) (n : Note D) (k : Nat) (sk rho : D)
-    (env : Env) (to : Addr) : TxStmt D :=
+def args (env : Env) (to : Addr) : CtxArgs := argsUntil env.now to
+
+def statementUntil (dep : Deployment D) (s : State D) (n : Note D) (k : Nat) (sk rho : D)
+    (expiry : Nat) (to : Addr) : TxStmt D :=
   let z := cmOf dep.H n.pre n.asset 0
   { root := currentRoot dep.H s, nf := [noteNullifier dep sk k n, dummyNullifier dep sk rho],
     cmOut := [z, z, z], pubAsset := n.asset, publicOut := n.shares,
-    ctx := dep.ctxHash (args env to), scope := dep.scope, refund := false }
+    ctx := dep.ctxHash (argsUntil expiry to), scope := dep.scope, refund := false }
+
+def statement (dep : Deployment D) (s : State D) (n : Note D) (k : Nat) (sk rho : D)
+    (env : Env) (to : Addr) : TxStmt D :=
+  statementUntil dep s n k sk rho env.now to
 
 variable {dep : Deployment D} {s : State D} {n : Note D} {k : Nat} {sk blind rho : D}
 
 /-- The constructed statement has an actual relation witness. The share bound is part
 of the relation, whereas the contract-level exit goal only assumes sufficient shares. -/
-theorem valid (env : Env) (to : Addr)
+theorem validUntil (expiry : Nat) (to : Addr)
     (opening : n.pre = preOf dep.H (pkOf dep.H sk) blind)
     (leaf : s.leaves[k]? = some (cmOf dep.H n.pre n.asset n.shares))
     (space : s.leaves.length + 3 ≤ MAX_LEAVES) (positive : n.shares ≠ 0)
     (bounded : n.shares < SHARE_BOUND)
     (distinct : dummyNullifier dep sk rho ≠ noteNullifier dep sk k n) :
-    RTransact dep.H (statement dep s n k sk rho env to) (witness dep s n k sk blind rho) := by
+    RTransact dep.H (statementUntil dep s n k sk rho expiry to) (witness dep s n k sk blind rho) := by
   have present : k < s.leaves.length := by
     apply Nat.lt_of_not_le
     intro h
@@ -69,15 +76,34 @@ theorem valid (env : Env) (to : Addr)
     rcases hi with rfl | rfl
     · exact ⟨by simp [realInput], by simp [realInput], path, bounded⟩
     · exact ⟨by simp [disabled], by simp [disabled], rfl, by show 0 < SHARE_BOUND; decide⟩
-  · simp [statement, witness, realInput, disabled, Input.nf, Input.X, Input.cm, Input.pre,
+  · simp [statementUntil, witness, realInput, disabled, Input.nf, Input.X, Input.cm, Input.pre,
       Input.nkBlock, noteNullifier, dummyNullifier, opening]
   · intro o ho
     simp [witness] at ho
     subst o
     show 0 < SHARE_BOUND; decide
-  · simp [witness, realInput, disabled, statement]
-  · simp [statement, Ne.symm distinct]
-  · simp [statement, witness, positive]
+  · simp [witness, realInput, disabled, statementUntil]
+  · simp [statementUntil, Ne.symm distinct]
+  · simp [statementUntil, witness, positive]
+
+/-- The same-block case used by the existing direct withdrawal theorems. -/
+theorem valid (env : Env) (to : Addr)
+    (opening : n.pre = preOf dep.H (pkOf dep.H sk) blind)
+    (leaf : s.leaves[k]? = some (cmOf dep.H n.pre n.asset n.shares))
+    (space : s.leaves.length + 3 ≤ MAX_LEAVES) (positive : n.shares ≠ 0)
+    (bounded : n.shares < SHARE_BOUND)
+    (distinct : dummyNullifier dep sk rho ≠ noteNullifier dep sk k n) :
+    RTransact dep.H (statement dep s n k sk rho env to) (witness dep s n k sk blind rho) :=
+  validUntil env.now to opening leaf space positive bounded distinct
+
+/-- After the deadline there is no successful direct transition, even if the
+holder's original proof is still valid for the recorded root. -/
+theorem expired {env : Env} {expiry : Nat} {to : Addr} {st : TxStmt D} {w : TxWitness D}
+    (late : expiry < env.now) (paid : State D) :
+    ¬ Step dep env s (.transact st (argsUntil expiry to) w) paid := by
+  intro step
+  cases step with
+  | transact _ tx => exact (Nat.not_le_of_gt late) tx.1
 
 /-- Pay the amount already redeemed. If an ETH push fails, add the whole
 payment to any previous credits for this recipient. -/
@@ -101,34 +127,39 @@ private theorem pay_holder (env : Env) {token amount to : Nat}
 
 /-- The two ways the pool can fund a holder's payment. The quote is computed on
 the state before the note is spent. -/
-private def Funded (dep : Deployment D) (env : Env) (s : State D) (n : Note D)
+def Funded (dep : Deployment D) (env : Env) (s : State D) (n : Note D)
     (assets : Nat) : Prop :=
   (modeOf n.asset = 0 ∧ assets = n.shares ∧ assets ≤ s.bal (tokenOf n.asset)) ∨
   (modeOf n.asset = 1 ∧ dep.aaveEnabled = true ∧ env.aaveFails = false ∧
     assets = aaveAssets s n.asset n.shares)
 
-/-- Committing a root and settling the proof leave the redemption quote unchanged.
-Burn shares, then pay the holder in assets. -/
-private theorem executeFunded (env : Env) {to : Addr} (recipient : to ≠ 0)
+/-- Settle the fixed statement from `source` using the balances and reserve
+price at inclusion. This is the contract transition. The separate witness proof
+needs the opening, the source leaf and the share bound. -/
+theorem executeAt (env : Env) (source : State D) {expiry : Nat}
+    (timely : env.now ≤ expiry)
+    (root : s.rootTime (currentRoot dep.H source) ≠ 0 ∨
+      currentRoot dep.H source = currentRoot dep.H s)
+    {to : Addr} (recipient : to ≠ 0)
     {assets : Nat} (funded : Funded dep env s n assets) (nonzero : assets ≠ 0)
     (positive : n.shares ≠ 0) (supply : n.shares ≤ s.totalShares n.asset)
     (space : s.leaves.length + 3 ≤ MAX_LEAVES)
     (fresh : s.nullifierSpent (noteNullifier dep sk k n) = false)
     (unused : s.nullifierSpent (dummyNullifier dep sk rho) = false)
     (distinct : dummyNullifier dep sk rho ≠ noteNullifier dep sk k n) :
-    ∃ s₁ s₂ deferred, Step dep env s .commitRoot s₁ ∧
-      Step dep env s₁ (.transact (statement dep s n k sk rho env to) (args env to)
-        (witness dep s n k sk blind rho)) s₂ ∧
+    ∃ s₂ deferred,
+      Step dep env s (.transact (statementUntil dep source n k sk rho expiry to) (argsUntil expiry to)
+        (witness dep source n k sk blind rho)) s₂ ∧
       s₂.payments = s.payments ++ [⟨tokenOf n.asset, to, assets, deferred⟩] ∧
       (deferred = true ↔ tokenOf n.asset = 0 ∧ env.pushFails to = true) ∧
       (deferred = true → pendingOf s₂ to = pendingOf s to + assets) ∧
       s₂.totalShares n.asset = s.totalShares n.asset - n.shares ∧
-      s₂.nullifierSpent (noteNullifier dep sk k n) = true ∧
+      s₂.nullifierSpent = mark s.nullifierSpent
+        [noteNullifier dep sk k n, dummyNullifier dep sk rho] ∧
       (modeOf n.asset = 1 → s₂.aBal (tokenOf n.asset) + assets = s.aBal (tokenOf n.asset)) := by
-  let st := statement dep s n k sk rho env to
-  let w := witness dep s n k sk blind rho
-  let committed := commit dep.H env.now s
-  let used := useRoot dep.H env.now committed st.root
+  let st := statementUntil dep source n k sk rho expiry to
+  let w := witness dep source n k sk blind rho
+  let used := useRoot dep.H env.now s st.root
   have fits : used.leaves.length + st.cmOut.length ≤ MAX_LEAVES := space
   have settle : ∃ mid, settleTx used st w env.now = some mid := by
     simp [settleTx, insertLeaves, fits]
@@ -159,17 +190,17 @@ private theorem executeFunded (env : Env) {to : Addr} (recipient : to ≠ 0)
   obtain ⟨book, recorded, credits, _, debited, _⟩ := redeem_spec redeemed
   obtain ⟨paid, deferred, hp, payment, status, credit, burned, spent, remaining⟩ :=
     pay_holder (to := to) env balance nonzero
-  refine ⟨committed, paid, deferred, Step.commitRoot, Step.transact rfl ?_, ?_, status,
+  refine ⟨paid, deferred, Step.transact rfl ?_, ?_, status,
     ?_, ?_, ?_, ?_⟩
-  · refine ⟨Nat.le_refl _, rfl, rfl, rfl, rfl, Or.inr rfl, by simp [statement], ?_, ?_, ?_, mid, hm, ?_⟩
-    · simp [statement, Ne.symm distinct]
+  · refine ⟨timely, rfl, rfl, rfl, rfl, root, by simp [statementUntil], ?_, ?_, ?_, mid, hm, ?_⟩
+    · simp [statementUntil, Ne.symm distinct]
     · intro nf member
-      simp only [statement, List.mem_cons, List.mem_nil_iff, or_false] at member
+      simp only [statementUntil, List.mem_cons, List.mem_nil_iff, or_false] at member
       rcases member with rfl | rfl
       · exact fresh
       · exact unused
-    · simp [statement, positive]
-    · rw [ite_eq_right (show (statement dep s n k sk rho env to).publicOut ≠ 0 from positive)]
+    · simp [statementUntil, positive]
+    · rw [ite_eq_right (show (statementUntil dep source n k sk rho expiry to).publicOut ≠ 0 from positive)]
       change payout dep env mid n.asset n.shares to _ 0 = some paid
       simp only [payout, redeemed, Nat.not_lt_zero, false_or, Nat.sub_zero, recipient, and_false,
         ite_false, hp]
@@ -180,10 +211,43 @@ private theorem executeFunded (env : Env) {to : Addr} (recipient : to ≠ 0)
     unfold pendingOf
     rw [credits, pending]; rfl
   · rw [burned, debited, upd_same, shares]; rfl
-  · rw [spent, book.spent, marks]
-    exact mark_mem _ (by simp [st, statement])
+  · rw [spent, book.spent, marks]; rfl
   · rw [remaining]
     exact debit
+
+/-- Committing a root and settling the proof leave the redemption quote unchanged.
+Burn shares, then pay the holder in assets. -/
+private theorem executeFunded (env : Env) {to : Addr} (recipient : to ≠ 0)
+    {assets : Nat} (funded : Funded dep env s n assets) (nonzero : assets ≠ 0)
+    (positive : n.shares ≠ 0) (supply : n.shares ≤ s.totalShares n.asset)
+    (space : s.leaves.length + 3 ≤ MAX_LEAVES)
+    (fresh : s.nullifierSpent (noteNullifier dep sk k n) = false)
+    (unused : s.nullifierSpent (dummyNullifier dep sk rho) = false)
+    (distinct : dummyNullifier dep sk rho ≠ noteNullifier dep sk k n) :
+    ∃ s₁ s₂ deferred, Step dep env s .commitRoot s₁ ∧
+      Step dep env s₁ (.transact (statement dep s n k sk rho env to) (args env to)
+        (witness dep s n k sk blind rho)) s₂ ∧
+      s₂.payments = s.payments ++ [⟨tokenOf n.asset, to, assets, deferred⟩] ∧
+      (deferred = true ↔ tokenOf n.asset = 0 ∧ env.pushFails to = true) ∧
+      (deferred = true → pendingOf s₂ to = pendingOf s to + assets) ∧
+      s₂.totalShares n.asset = s.totalShares n.asset - n.shares ∧
+      s₂.nullifierSpent (noteNullifier dep sk k n) = true ∧
+      (modeOf n.asset = 1 → s₂.aBal (tokenOf n.asset) + assets = s.aBal (tokenOf n.asset)) := by
+  obtain ⟨paid, deferred, tx, pay, status, credits, burn, marks, reserve⟩ :=
+    executeAt (s := commit dep.H env.now s) (blind := blind) env s (Nat.le_refl _)
+      (Or.inr rfl) recipient funded nonzero positive supply space fresh unused distinct
+  refine ⟨_, paid, deferred, Step.commitRoot, tx, pay, status, credits, burn, ?_, reserve⟩
+  rw [marks]
+  exact mark_mem _ (by simp)
+
+/-- Idle backing covers the note's full balance at the state of inclusion. -/
+theorem idleBalance {t : Nat} (hr : Reachable dep t s) (idle : modeOf n.asset = 0)
+    (supply : n.shares ≤ s.totalShares n.asset) : n.shares ≤ s.bal (tokenOf n.asset) := by
+  have small : n.asset < 2 ^ 160 := Nat.lt_of_div_eq_zero (by decide) idle
+  have backed := backingIdle dep t s hr n.asset small
+  simp only [positionId, Nat.zero_mul, Nat.add_zero] at backed
+  rw [tokenOf, Nat.mod_eq_of_lt small]
+  omega
 
 /-- For an idle note, every burned share pays one asset unit. -/
 theorem execute (env : Env) {to : Addr} (recipient : to ≠ 0)
@@ -247,12 +311,7 @@ theorem directWithdrawal {dep : Deployment D} {s : State D} {t k : Nat} {n : Not
   have bounded := (history.bounded n (List.mem_of_getElem? note)).1
   have supply := liveNoteCovered hr he hh note live
   have fresh := exitUnspent dep t s hr he hh k n sk blind note live opening collision
-  have small : n.asset < 2 ^ 160 := Nat.lt_of_div_eq_zero (by decide) idle
-  have balance : n.shares ≤ s.bal (tokenOf n.asset) := by
-    have backed := backingIdle dep t s hr n.asset small
-    simp only [positionId, Nat.zero_mul, Nat.add_zero] at backed
-    rw [tokenOf, Nat.mod_eq_of_lt small]
-    omega
+  have balance := DirectExit.idleBalance hr idle supply
   obtain ⟨s₁, s₂, deferred, first, second, effects⟩ :=
     DirectExit.execute (blind := blind) env recipient idle positive supply balance space fresh unused distinct
   exact ⟨_, _, _, s₁, s₂, deferred,
