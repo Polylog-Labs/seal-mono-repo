@@ -1,6 +1,7 @@
 /* Only MobileTokenSheet mounts this dialog. The list scrolls under the fixed search row. */
 :root:has(.mobile-token-sheet[open]) {
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 .mobile-token-sheet {
   position: fixed;

@@ -8,7 +8,7 @@ import {
   overviewBalance,
   walletDeposit,
 } from "./fixtures/app";
-import { config, environment, rpc } from "./fixtures/environment";
+import { config, environment, forkAddress, rpc } from "./fixtures/environment";
 
 for (const [symbol, deposit] of [
   ["ETH", "1"],
@@ -30,7 +30,7 @@ for (const [symbol, deposit] of [
       await (await fetch(`${environment.relayerUrl}/relay/info`)).json()
     ).relayer;
     const adapter = new Contract(
-      config.sealPool.convertAdapter,
+      forkAddress("convertAdapter"),
       CONVERT_ADAPTER_ABI,
       rpc,
     );

@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { PoolPosition } from "@seal-pool/sdk";
 import mock from "../../test-support/fork-deployment.ts";
 import {
   PositionSwapTicket,
@@ -12,7 +11,7 @@ import {
   type PositionFunds,
 } from "../../src/position-funds";
 import { applyAppearance, readAppearance } from "../../src/use-theme";
-import type { Config } from "../../src/types";
+import type { PoolPosition } from "../../src/types";
 // The application's stylesheets, in main.tsx's order.
 import "../../src/styles.css";
 import "../../src/preview/preview.css";
@@ -39,8 +38,8 @@ import "../../src/position-app.css";
  * Synthetic data for browser tests; never imported by the application.
  */
 applyAppearance(readAppearance());
-const config = mock as unknown as Config;
-const positions = config.walletDeployment!.positions;
+const config = mock;
+const positions = config.walletDeployment.positions;
 const usdc = (mode: string) =>
   positions.find((p) => p.symbol === "USDC" && p.mode === mode)!;
 const idle = usdc("idle"),

@@ -18,6 +18,12 @@ import {
   token,
 } from "./fixtures/environment";
 
+function depositAdapter() {
+  const address = config.sealPool.depositAdapter;
+  if (!address) throw new Error("Missing deposit adapter on the fork");
+  return new Contract(address, DEPOSIT_ADAPTER, rpc);
+}
+
 test("the global switch keeps MetaMask connected for a sponsored Shield deposit", async ({
   page,
   context,
@@ -114,11 +120,7 @@ test("the funded local wallet deposits ETH and sponsors USDC with MetaMask on an
   await expect(review).toContainText("Intent service fee");
   await review.getByRole("button", { name: "Sign and deposit" }).click();
   await expect(dock(page)).toContainText("Deposit complete");
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   const deposits = await adapter.queryFilter(
     adapter.filters.SponsoredDeposit(owner),
     initialBlock,
@@ -144,11 +146,7 @@ test("the hash-based relayer sponsors a USDC deposit from a zero-ETH wallet", as
   const initialBlock = await rpc.getBlockNumber();
   const usdc = token("USDC");
   const amount = parseUnits("100", 6);
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   expect(await rpc.getBalance(wallet.address)).toBe(0n);
 
   const panel = await openDeposit(page, "USDC");
@@ -408,9 +406,10 @@ for (const asset of ["ETH", "USDC"] as const) {
     expect(BigInt(swept.fee)).toBeLessThan(amount);
     const receipt = await rpc.getTransactionReceipt(swept.transactionHash);
     expect(receipt?.status).toBe(1);
-    expect(receipt?.to?.toLowerCase()).toBe(
-      config.sealPool.depositAddressFactory.toLowerCase(),
-    );
+    const factory = config.sealPool.depositAddressFactory;
+    if (!factory)
+      throw new Error("Missing deposit address factory on the fork");
+    expect(receipt?.to?.toLowerCase()).toBe(factory.toLowerCase());
     await expect(state("swept")).toContainText("credited", {
       timeout: 35_000,
     });
@@ -558,11 +557,7 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   await expect(shieldDock).toContainText("Deposit complete", {
     timeout: 90_000,
   });
-  const adapter = new Contract(
-    config.sealPool.depositAdapter,
-    DEPOSIT_ADAPTER,
-    rpc,
-  );
+  const adapter = depositAdapter();
   const [deposit] = await adapter.queryFilter(
     adapter.filters.SponsoredDeposit(owner),
     block,

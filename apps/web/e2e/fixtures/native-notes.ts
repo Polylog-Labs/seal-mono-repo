@@ -10,7 +10,7 @@ import type { Config, Session } from "../../src/types";
 export async function fixtureNotes(
   config: Config,
   session: Session,
-  holdings: { position: string; shares: string; received?: boolean }[],
+  holdings: readonly { position: string; shares: string; received?: boolean }[],
 ) {
   const helpers = await loadHelpers();
   const pk = helpers.accountPk(vaultWords(session.vault));
