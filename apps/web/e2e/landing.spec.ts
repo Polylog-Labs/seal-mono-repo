@@ -60,7 +60,12 @@ test("landing scrolls through the account, trading, privacy and recovery guides 
       page
         .locator("img")
         .evaluateAll((images) =>
-          images.every((image) => image.complete && image.naturalWidth > 0),
+          images.every(
+            (image) =>
+              image instanceof HTMLImageElement &&
+              image.complete &&
+              image.naturalWidth > 0,
+          ),
         ),
     )
     .toBe(true);

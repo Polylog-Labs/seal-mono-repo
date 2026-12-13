@@ -26,7 +26,7 @@ team and its servers vanish ([Trustless Manifesto](https://trustlessness.eth.lim
   relayer answers requests from any website, so mirrors and alternative frontends work too.
 - **Private cancel on every network.** A relayer can cancel an order for you without learning who
   you are, and you can always cancel from your wallet.
-- **Permissionless contracts.** The Vercel frontend [screens funding addresses](DEPOSIT.md#deposit-address-screening). Screening is off by default for self-hosted builds and relayers. The pool contracts have no address list or pause switch. An Aave withdrawal depends on available liquidity. An [AML statement](STATEMENTS.md#screening) records the same screening for each of your funding addresses.
+- **Permissionless contracts.** A frontend can opt into [screening funding addresses](DEPOSIT.md#deposit-address-screening). Frontends and relayers each default to screening off. The pool contracts have no address list or pause switch. An Aave withdrawal depends on available liquidity. An [AML statement](STATEMENTS.md#screening) records any checks the frontend completed.
 - **Relayers can serve the app.** A relayer started with `make run` also serves the app over Tor and
   IPFS by default, so it can stay reachable without our website. It needs a site to serve: the
   published release, or a copy its operator built with `make site`. No release is published yet, and
@@ -42,13 +42,13 @@ team and its servers vanish ([Trustless Manifesto](https://trustlessness.eth.lim
 
 - **Private by default.** Balances, transfers and who placed an order stay private. Deposits and
   withdrawals are public, because they move tokens in and out of the pool.
-- **Proofs are made on your device.** Nothing secret is sent to a relayer.
+- **Proofs are made on your device.** Spending keys stay on your device. A selected relayer
+  sees the submitted action. A hosted market maker receives the requested trade details.
 - **Payment messages stay off chain.** A transfer's encrypted message is delivered through
-  relayers, which keep it; the chain records only its hash, so there is no onchain archive of them
-  to collect now and decrypt later. Messages use hybrid post-quantum encryption, so copies someone
-  keeps stay sealed against a future quantum computer
-  ([post-quantum plan](POST_QUANTUM.md)). If a payment is never claimed, the sender can take it back
-  after 7 days.
+  relayers. The chain records the memo hash. A relayer can keep a copy of the ciphertext.
+  If a future quantum computer breaks X25519, the memo still relies on ML-KEM-768 and the
+  [other encryption assumptions](POST_QUANTUM.md). A sender can take back an unclaimed
+  **reclaimable** payment after 7 days.
 - **No analytics in the app.** The app loads no analytics. Portfolio prices come from the chain
   through your own RPC by default, on every copy of the app; under Settings you can choose Binance
   instead for speed, which lets Binance and SEAL's price feed see your IP address.

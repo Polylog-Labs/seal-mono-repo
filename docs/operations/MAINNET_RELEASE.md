@@ -152,6 +152,8 @@ just test-relayer-fork --rehearsal "$run" --direct-expiry
 just test-relayer-fork --rehearsal "$run"
 ```
 
+The relayer suite checks the checkout, service and batch prover against the fork manifest before it starts. It uses the release paths above. If the two executables are in one directory, add `--binaries "$dir"` to both relayer commands. Keep the files in place for the entire run.
+
 Each suite reads a snapshot from the loopback node and loads it into an independent Anvil process on chain 31337. The suite checks the Ethereum origin, activation block hash, runtime pins and registrations before funding test accounts. The relayer suite mines ten local blocks to populate Anvil’s fee history, then starts a release build of the relayer. Save each log with the manifest. Check the printed deployment commit, manifest digest and pool address.
 
 The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position. Its [withdrawal check](../../scripts/tests/support/holder-withdrawal.ts) compares the 76 public values with the call, events, wallet scope and pool reads. Across the two blocks around each exit, it checks root registration, both spent nullifiers, the three appended outputs, the share burn, the recipient’s asset balance and the sender’s gas cost. Compare `manifestSha256` on the exits and the partial ETH withdrawal (`DIRECT_WITHDRAW`) with the fork report. See the [model comparison](../../formal-verification/hash-based/evidence/DIRECT_WITHDRAW.md) for the scope of this evidence.
@@ -159,6 +161,18 @@ The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `PO
 Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.
 
 Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
+
+#### Exercise the maker, recovery and group payments on a separate app fork
+
+Set `dir` to the directory containing the reviewed `seal`, `seal-intent-service` and `seal-stark` executables. Each command deploys a fresh local fixture. Compare the commit and SHA-256 values on the `APP_BINARIES` line with the release record. The launcher rechecks all three binaries, the batch root key and both browser prover modules when the test finishes. Without `--binaries`, it compiles the CLI in release mode and the relayer in debug mode.
+
+```sh
+just full-e2e-test --binaries "$dir" --builder-fallback
+just full-e2e-test --binaries "$dir" --restore-db --failover-rpc hash-based-core.spec.ts hash-based-deposit.spec.ts
+just full-e2e-test --binaries "$dir" hash-based-batch.spec.ts --grep "a group of four payments"
+```
+
+Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. The local builder test checks resubmission across endpoints. Measure inclusion with the selected public network operators separately.
 
 #### Rebuild and compare the L1 verifiers
 

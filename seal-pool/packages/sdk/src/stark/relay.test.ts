@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { memoHash } from "./memo.js";
 import { satisfiesWork } from "../admission.js";
 import {
   FINAL_BATCH_SLOT_STATES,
@@ -8,6 +9,7 @@ import {
   RelayerError,
   batchQuote,
   isFinalBatchSlot,
+  memoryMemoStore,
   readRelayBatchInfo,
   relayBatches,
   relayClient,
@@ -87,6 +89,21 @@ describe("Retry-After", () => {
     expect(retryAfterSeconds("1.5", now)).toBeUndefined();
     expect(retryAfterSeconds("soon", now)).toBeUndefined();
   });
+});
+
+it("rejects an unsupported operation before requesting a quote", async () => {
+  const { request, calls } = scripted([]);
+  const client = relayClient({
+    url: "http://relayer.test",
+    chainId: CHAIN,
+    pool: POOL,
+    fetch: request,
+  });
+  // @ts-expect-error JavaScript callers can pass an operation outside RelayOperation.
+  await expect(client.quote("rfq", FEE_POSITION)).rejects.toThrow(
+    "The relayer does not submit rfq",
+  );
+  expect(calls).toHaveLength(0);
 });
 
 describe("a relay client on a 429", () => {
@@ -245,6 +262,17 @@ describe("a relay client on a 429", () => {
 });
 
 describe("a memo write", () => {
+  it("retrieves the same bytes after a duplicate delivery", async () => {
+    const store = memoryMemoStore();
+    const memo = "0x" + "Ab".repeat(1502);
+    const hash = memoHash(memo);
+    expect(await store.get(hash)).toBeUndefined();
+    await store.put(memo);
+    await store.put(memo.toLowerCase());
+    expect(store.size()).toBe(1);
+    expect(await store.get(hash.toUpperCase())).toBe(memo.toLowerCase());
+  });
+
   it("carries the relayer's admission work over the memo's own bytes", async () => {
     const memo = `0x02${"ab".repeat(1501)}`;
     const token = `${Math.floor(Date.now() / 1000) + 600}.${"cd".repeat(32)}`;
@@ -314,6 +342,47 @@ describe("a relay client pricing the inline commit", () => {
       operation: "transfer",
       newRoot: true,
     });
+  });
+
+  it("checks the deployment before accepting relay capabilities", async () => {
+    for (const mismatch of [
+      { stack: "other" },
+      { chainId: "11155111" },
+      { pool: info.relayer },
+    ]) {
+      const { request } = scripted([() => ok({ ...info, ...mismatch })]);
+      await expect(client(request).info()).rejects.toThrow(
+        "This relayer serves another pool",
+      );
+    }
+  });
+
+  it("quotes the next action against its own position and current root", async () => {
+    const position = "0x" + "12".padStart(64, "0");
+    const next = {
+      ...quoteOf(true, "360000"),
+      id: "cd".repeat(32),
+      feePosition: position,
+    };
+    const { request, calls } = scripted([
+      () => ok(quoteOf(false)),
+      () => ok(next),
+    ]);
+    const source = client(request);
+    const first = source.relay(await source.quote("transfer", FEE_POSITION));
+    const second = await first.next!("transfer", position, { newRoot: true });
+    expect(second).toMatchObject({
+      quoteId: next.id,
+      feePosition: position,
+      fee: { shares: 360000n },
+      newRoot: true,
+    });
+    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+      operation: "transfer",
+      feePosition: position,
+      newRoot: true,
+    });
+    expect(first.quoteId).toBe(quoteOf(false).id);
   });
 
   it("refuses a quote that prices another case", async () => {
@@ -416,6 +485,26 @@ describe("a relay client on the batch route", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("does not move a payment to a different tier when its one-hour slot disappears", async () => {
+    const remaining = grid(true).quotes.filter(
+      ({ quote, window }) => quote.tier !== 16 || window !== 3600,
+    );
+    const { request, calls } = scripted([
+      () => ok(grid()),
+      () => ok({ quotes: remaining }),
+    ]);
+    const source = client(request);
+    const quotes = await source.batchQuotes("transfer", FEE_POSITION);
+    const relay = source.relay(batchQuote(quotes, 16, 14400)!, {
+      timeoutSeconds: 14400,
+    });
+    await expect(relay.requote!(true)).rejects.toThrow(
+      "The relayer no longer offers this batch slot",
+    );
+    expect(calls).toHaveLength(2);
+    expect(relay).toMatchObject({ tier: 16, timeoutSeconds: 14400 });
+  });
+
   it("refuses an answer with a slot for another action, a tier or wait it doesn't offer, or one slot twice", async () => {
     const good = grid().quotes;
     const answers = [
@@ -509,6 +598,91 @@ describe("a relay client on the batch route", () => {
       ),
     ).toBe(false);
     expect(relayBatches({} as never, "transfer")).toBe(false);
+  });
+
+  it("stops after a missing slot without polling again", async () => {
+    const { request, calls } = scripted([
+      () => new Response('{"message":"missing slot"}', { status: 404 }),
+      () => ok({ state: "settled" }),
+    ]);
+    await expect(
+      client(request).followBatch("missing", { pollMilliseconds: 1 }),
+    ).rejects.toMatchObject({ httpStatus: 404, message: "missing slot" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not report a final reply received after the caller stopped following", async () => {
+    const stop = new AbortController();
+    const { request, calls } = scripted([() => ok({ state: "released" })]);
+    const onStatus = vi.fn();
+    const read = client(request).followBatch("slot", {
+      signal: stop.signal,
+      onStatus,
+    });
+    stop.abort(new Error("account closed"));
+    await expect(read).rejects.toBe(stop.signal.reason);
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(calls[0].init?.signal?.aborted).toBe(true);
+  });
+
+  it("can stop one stalled status read without cancelling another slot", async () => {
+    const session = new AbortController();
+    const first = new AbortController();
+    const second = new AbortController();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const relayer = relayClient({
+      url: "http://relayer.test",
+      chainId: CHAIN,
+      pool: POOL,
+      signal: session.signal,
+      fetch: async (_url, init) => {
+        signals.push(init?.signal);
+        return new Promise<Response>(() => {});
+      },
+    });
+    const a = relayer.followBatch("a", { signal: first.signal });
+    const b = relayer.followBatch("b", { signal: second.signal });
+    first.abort(new Error("left one slot"));
+    await expect(a).rejects.toBe(first.signal.reason);
+    expect(signals.map((s) => s?.aborted)).toEqual([true, false]);
+    session.abort(new Error("closed the wallet"));
+    await expect(b).rejects.toBe(session.signal.reason);
+    expect(signals[1]?.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+  });
+
+  it("stops a batch Retry-After before the next status request", async () => {
+    vi.useFakeTimers();
+    try {
+      const { request, calls } = scripted([
+        () => tooMany("15"),
+        () => ok({ state: "settled" }),
+      ]);
+      const stop = new AbortController();
+      const failed = vi.fn();
+      void client(request)
+        .followBatch("slot", { signal: stop.signal })
+        .catch(failed);
+      await vi.advanceTimersByTimeAsync(1000);
+      stop.abort(new Error("left batch"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failed).toHaveBeenCalledExactlyOnceWith(stop.signal.reason);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("respects cancellation from the last progress callback", async () => {
+    const stop = new AbortController();
+    const { request } = scripted([() => ok({ state: "settled" })]);
+    const followed = client(request).followBatch("slot", {
+      signal: stop.signal,
+      onStatus: () => stop.abort(new Error("wallet closed")),
+    });
+    await expect(followed).rejects.toThrow("wallet closed");
   });
 
   it("follows a slot to a final state, reporting each new state once", async () => {

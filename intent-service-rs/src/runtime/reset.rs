@@ -1910,7 +1910,6 @@ mod tests {
                  INSERT INTO seal_rfq.listings VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('10',20),'hex'),'{}',1,1);
                  INSERT INTO seal_deposit_addresses.watched(chain_id,factory,address,terms,state,expires_at,next_check_at)
                    VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('11',20),'hex'),'{}','watching',1,1);
-                 INSERT INTO seal_deposit_addresses.clients VALUES(decode(repeat('12',32),'hex'),1,1);
                  INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
                    VALUES(repeat('17',32),1,'p','e','settled','{}','','',1);
                  INSERT INTO seal_batch.locks VALUES('k',repeat('17',32));

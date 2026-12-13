@@ -11,7 +11,7 @@
  *
  * A manifest covers the site's files (SHA-256 each, the SHA256SUMS digest and the IPFS CID), the
  * deployment catalogs the app loads (each file's SHA-256 and the contract runtimes it selects), every
- * pinned browser prover file, and the CLI and relayer binaries. Signatures are detached from it:
+ * pinned browser prover file, and the CLI, relayer and batch prover binaries. Signatures are detached from it:
  * each signs `seal-release-manifest-v2:<digest>`, where the digest is the SHA-256 of the
  * manifest's canonical JSON, and a release is accepted when k of the n signers in a policy file
  * signed it. Schemes are pluggable (`SCHEMES`); see scripts/release/README.md.
@@ -29,13 +29,23 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress, verifyMessage } from "ethers";
 import { canonicalJson, sha256Hex } from "../lib/deploy-plan.ts";
+import {
+  nativeNames,
+  nativeTarget,
+  verifyNative,
+} from "../build/release-native.ts";
 import { starkProverVersion } from "../build/stark-prover-version.ts";
-import { checksums, isDeploymentConfig } from "../lib/mirror.ts";
+import {
+  checksums,
+  isDeploymentConfig,
+  siteCid,
+  siteFiles,
+} from "../lib/mirror.ts";
 
 export const FORMAT = "seal-release-manifest";
 export const SIGNING_DOMAIN = "seal-release-manifest-v2";
@@ -98,22 +108,6 @@ export function manifestDigest(manifest: ReleaseManifest) {
 }
 export const signingMessage = (digest: string) => `${SIGNING_DOMAIN}:${digest}`;
 
-async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      relative(directory, join(entry.parentPath, entry.name)).replaceAll(
-        "\\",
-        "/",
-      ),
-    )
-    .sort();
-}
-
 /** The site directory of a build: a `make site` output (with `site/`) or a plain build. */
 export async function siteLayout(directory: string) {
   const packaged = join(directory, "site");
@@ -139,7 +133,7 @@ export async function siteLayout(directory: string) {
 
 export async function hashSite(site: string) {
   const files = await Promise.all(
-    (await walk(site)).map(async (path) => ({
+    (await siteFiles(site)).map(async (path) => ({
       path,
       bytes: new Uint8Array(await readFile(join(site, path))),
     })),
@@ -309,6 +303,7 @@ async function deploymentFiles(site: string, files: Record<string, string>) {
 
 export async function hashBinary(binary: BinaryInput) {
   const bytes = await readFile(binary.path);
+  assert.ok(bytes.length, "Empty binary " + binary.name);
   return {
     name: binary.name,
     target: binary.target,
@@ -322,21 +317,6 @@ export function parseBinary(value: string): BinaryInput {
   const match = value.match(/^([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?=(.+)$/);
   assert.ok(match, `Use --binary NAME[:TARGET]=PATH, not ${value}`);
   return { name: match[1], target: match[2] ?? null, path: match[3] };
-}
-
-/** The CID `ipfs add` gives the site, or null without Kubo. */
-export function siteCid(site: string): string | null {
-  try {
-    return execFileSync(
-      "ipfs",
-      ["add", "-r", "-Q", "--only-hash", "--cid-version=1", site],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    )
-      .toString()
-      .trim();
-  } catch {
-    return null;
-  }
 }
 
 function git(...args: string[]) {
@@ -363,10 +343,30 @@ export async function pinnedToolchain(root = repository) {
   return { node, rust, nodeUsed: process.versions.node };
 }
 
+function ethereumRelease(deployments: ReleaseManifest["deployments"]) {
+  return deployments.some((entry) =>
+    entry.deployments.some((d) => d.chainId === 1 && d.contracts.length > 0),
+  );
+}
+
+function releaseInputs(
+  options: { binaries?: BinaryInput[]; native?: string },
+  commit: string | null,
+) {
+  if (!options.native) return options.binaries ?? [];
+  assert.ok(!options.binaries?.length, "Supply --native or --binary, not both");
+  assert.ok(
+    commit && /^[a-f0-9]{40}$/.test(commit),
+    "Expected a full source commit",
+  );
+  return verifyNative(options.native, commit);
+}
+
 export async function createManifest(options: {
   site: string;
   cid?: string | null;
   binaries?: BinaryInput[];
+  native?: string;
   commit?: string | null;
   uncommittedSources?: boolean;
   toolchain?: ReleaseManifest["toolchain"];
@@ -397,8 +397,21 @@ export async function createManifest(options: {
     0,
     `Not a consistent release:\n- ${problems.join("\n- ")}`,
   );
-  let cid = options.cid ?? layout.release?.cid ?? null;
-  if (!cid) cid = (options.computeCid ?? siteCid)(layout.site);
+  const supplied = options.cid ?? layout.release?.cid ?? null;
+  const computed = (options.computeCid ?? siteCid)(layout.site);
+  if (computed && supplied)
+    assert.equal(
+      computed,
+      supplied,
+      "The supplied release CID differs from the site",
+    );
+  if (layout.release?.cid && options.cid)
+    assert.equal(
+      options.cid,
+      layout.release.cid,
+      "The supplied CID differs from release.json",
+    );
+  const cid = computed ?? supplied;
   if (!cid)
     warnings.push("No CID: install Kubo, or pass --cid from `make site`");
   const toolchain = options.toolchain ?? (await pinnedToolchain());
@@ -425,7 +438,16 @@ export async function createManifest(options: {
       ) ?? "x"
     ).length > 0;
   if (uncommittedSources) warnings.push("Built from uncommitted sources");
-  const binaries = await Promise.all((options.binaries ?? []).map(hashBinary));
+  if (ethereumRelease(deployments)) {
+    assert.ok(
+      options.native,
+      "Ethereum releases require --native DIR with all three release binaries",
+    );
+    assert.ok(!uncommittedSources, "Use a clean release checkout");
+  }
+  const binaries = await Promise.all(
+    releaseInputs(options, commit).map(hashBinary),
+  );
   const names = binaries.map(
     (binary) => `${binary.name}:${binary.target ?? ""}`,
   );
@@ -586,6 +608,7 @@ export async function verifyRelease(
   options: {
     site?: string;
     binaries?: BinaryInput[];
+    native?: string;
     policy?: SignerPolicy;
     computeCid?: (site: string) => string | null;
   } = {},
@@ -626,7 +649,31 @@ export async function verifyRelease(
         );
     }
   } else notes.push("Site files not checked: pass --site");
-  for (const binary of options.binaries ?? []) {
+  const supplied = releaseInputs(options, manifest.commit);
+  const id = (b: { name: string; target: string | null }) =>
+    b.name + ":" + (b.target ?? "");
+  const inputs = new Set(supplied.map(id));
+  if (
+    inputs.size !== supplied.length ||
+    new Set(manifest.binaries.map(id)).size !== manifest.binaries.length
+  )
+    problems.push("Duplicate binary name and target");
+  for (const listed of manifest.binaries)
+    if (!inputs.has(id(listed))) problems.push("Missing binary " + id(listed));
+  if (ethereumRelease(manifest.deployments)) {
+    if (!options.native)
+      problems.push("Ethereum releases require --native DIR");
+    if (manifest.uncommittedSources)
+      problems.push("Uncommitted Ethereum release");
+    for (const name of nativeNames)
+      if (
+        !manifest.binaries.some(
+          (b) => b.name === name && b.target === nativeTarget,
+        )
+      )
+        problems.push("Incomplete Ethereum manifest: missing " + name);
+  }
+  for (const binary of supplied) {
     const listed = manifest.binaries.find(
       (item) => item.name === binary.name && item.target === binary.target,
     );
@@ -635,7 +682,7 @@ export async function verifyRelease(
       problems.push(
         `Binary ${binary.name} ${binary.target ?? ""} is not in the manifest`,
       );
-    else if (listed.sha256 !== actual.sha256)
+    else if (listed.bytes !== actual.bytes || listed.sha256 !== actual.sha256)
       problems.push(
         `Binary ${binary.name} ${binary.target ?? ""} differs from the manifest`,
       );
@@ -674,6 +721,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       site: { type: "string" },
       cid: { type: "string" },
       binary: { type: "string", multiple: true },
+      native: { type: "string" },
       out: { type: "string" },
       manifest: { type: "string" },
       policy: { type: "string" },
@@ -698,6 +746,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { manifest, warnings } = await createManifest({
         site: resolve(values.site),
         cid: values.cid,
+        native: values.native,
         binaries,
       });
       const out = values.out ?? ".local/release/release-manifest.json";
@@ -772,6 +821,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const signed: SignedRelease = await readJson(values.manifest);
       const result = await verifyRelease(signed, {
         site: values.site ? resolve(values.site) : undefined,
+        native: values.native,
         binaries,
         policy: values.policy ? await readJson(values.policy) : undefined,
       });

@@ -42,6 +42,31 @@ describe("recovery sheet PDF", () => {
     expect(Buffer.from(recoverySheetPdf(phrase, account)).equals(Buffer.from(pdf))).toBe(true);
   });
 
+  it("prints each backup origin once without making it clickable or adding it to the words", async () => {
+    const relayers = ["https://relay.example:8443", "http://127.0.0.1:9426", "https://relay.example:8443"];
+    const sheet = recoverySheetPdf(phrase, { ...account, backupRelayers: relayers });
+    const rendered = latin1(sheet);
+    expect(rendered).toContain("(Backup relayers) Tj");
+    expect(rendered.match(/HTTPS\s+relay \. example:8443/g)).toHaveLength(1);
+    expect(rendered).toMatch(/HTTP\s+127 \. 0 \. 0 \. 1:9426/);
+    expect(rendered).not.toMatch(/\/URI|\/JavaScript|\/Launch|https?:\/\//i);
+    expect(attachment.exec(rendered)?.[3]).toBe(`${phrase}\n`);
+    expect(await readRecoverySheet(sheet)).toBe(phrase);
+  });
+
+  it("drops noncanonical relayer hints and only considers the first ten entries", () => {
+    const invalid = [
+      "not an address", "ftp://relay.example", "https://relay.example/",
+      "https://relay.example/path", "https://name@relay.example", "https://relay.example?query",
+      "https://relay.example#id", "https://relay.example:443", "https://RELAY.example",
+      `https://${"long.".repeat(59)}example`,
+    ];
+    const sheet = recoverySheetPdf(phrase, {
+      ...account, backupRelayers: [...invalid, "https://eleventh.example"],
+    });
+    expect(sheet).toEqual(pdf);
+  });
+
   it("reads back from the bytes, an ArrayBuffer or text, whatever the file is called", async () => {
     expect(await readRecoverySheet(pdf)).toBe(phrase);
     expect(await readRecoverySheet(pdf.slice().buffer)).toBe(phrase);

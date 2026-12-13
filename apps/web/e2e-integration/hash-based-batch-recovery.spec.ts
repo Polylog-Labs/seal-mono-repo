@@ -38,7 +38,7 @@ import {
   send,
   waiting,
 } from "./fixtures/batch";
-import { rpc } from "./fixtures/environment";
+import { restoreForkClock, rpc } from "./fixtures/environment";
 
 // Five to eight browser proofs, a deposit for each, and an aggregated proof.
 test.setTimeout(2_700_000);
@@ -165,7 +165,7 @@ async function pastDeadlines(observe: () => Promise<void>) {
     await rpc.send("evm_mine", []);
     await observe();
   } finally {
-    expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
+    await restoreForkClock(snapshot);
   }
 }
 
@@ -177,11 +177,6 @@ async function pastDeadlines(observe: () => Promise<void>) {
  */
 async function spendWhatCameBack(page: Page, amount: string, to: string) {
   await page.context().unroute(`${relayer}/relay/status/**`);
-  // The relayer prices on the newest block it has seen, which the clock's jump made one from
-  // the future, and refreshes on a block numbered past it: putting the clock back rewound the
-  // numbers too, so blocks past every one the jump made let it price again, as a real chain's
-  // next block would.
-  for (let i = 0; i < 12; i++) await rpc.send("evm_mine", []);
   await sendDirect(page, amount, to);
   await queueEmpty();
 }
@@ -211,8 +206,6 @@ async function leaveQueueEmpty(page: Page) {
     const report = await batchQueue();
     if (report.queue.queued + (report.inFlight?.slots ?? 0) === 0) return;
     await page.context().unroute(`${relayer}/relay/status/**`);
-    // The relayer prices again once a block is past any the fork's clock jump made.
-    for (let i = 0; i < 12; i++) await rpc.send("evm_mine", []);
     await nav(page, "Activity");
     const sendNow = waiting(page).getByRole("button", { name: /^Send now/ });
     for (let left = await sendNow.count(); left > 0; left--)

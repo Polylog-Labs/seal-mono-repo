@@ -57,13 +57,13 @@ interface IERC20Bal {
 /// A private sell order priced by a Dutch auction. The owner's proof binds every field through
 /// `actionHash = intentHash(terms)`. Positions are SealPool position ids (`token | mode << 160`).
 /// @param sellPosition Position sold; the proof's `publicOut` is exactly `sellShares` of it.
-/// @param sellShares Shares sold.
+/// @param sellShares Number of position shares sold. The tokens paid out depend on the position's mode.
 /// @param buyPosition Position of the owner's new note (its mode picks idle or Aave).
 /// @param startAmount Buy tokens for a fill at or before `auctionStart`.
-/// @param endAmount Buy tokens for a fill at or after `auctionEnd`: the owner's floor.
+/// @param endAmount Minimum amount the owner receives, in the buy token's smallest units.
 /// @param auctionStart When the price starts to fall from `startAmount`.
-/// @param auctionEnd When it reaches `endAmount`.
-/// @param expiresAt Last fill time; also the proof's ctx `expiry`.
+/// @param auctionEnd When the price reaches the floor. If equal to `auctionStart`, it drops just after this time.
+/// @param expiresAt Last Unix timestamp at which the order can fill. Also the proof's context expiry.
 /// @param receivePrecommitment `pre` of the owner's new note (SPEC §1.4).
 /// @param nonce Makes the intent unique.
 struct IntentTerms {
@@ -79,8 +79,14 @@ struct IntentTerms {
     bytes32 nonce;
 }
 
-/// An intent as a solver submits it: the terms and the owner's transact proof, whose ctx is
-/// `(recipient = this adapter, relayer = 0, fee = 0, intentHash(terms), memoHash, hint, expiresAt)`.
+/// An order as submitted by a solver. The owner's proof binds the transaction context
+/// `(recipient = this adapter, relayer = 0, fee = 0, actionHash = intentHash(terms),`
+/// `memoHash, hint, expiry = terms.expiresAt)`.
+/// @param terms The positions, shares to sell, price schedule, expiry, receive precommitment and nonce.
+/// @param proof The owner's zero-knowledge proof authorizing the withdrawal of `sellShares` to this adapter.
+/// @param pv The proof's 76 public values, including the sell position, shares and context hash (SPEC §2.2).
+/// @param memoHash Keccak-256 hash of the off-chain memo, or zero if no memo is bound.
+/// @param hint Encrypted hint for recovering the owner's change and identifying the bought note, or zero if omitted.
 struct Intent {
     IntentTerms terms;
     bytes proof;
@@ -198,8 +204,8 @@ contract IntentAdapter {
         return keccak256(abi.encode(INTENT_DOMAIN, block.chainid, address(this), terms));
     }
 
-    /// @notice Buy tokens owed for a fill at `time`: linear from `startAmount` at `auctionStart`
-    /// to `endAmount` at `auctionEnd`, the decay rounded down (in the owner's favour).
+    /// @notice Buy tokens credited to the owner at `time`. Linear decay rounds down in the owner's favour.
+    /// If both timestamps coincide, `startAmount` applies through that second and `endAmount` thereafter.
     function amountAt(IntentTerms calldata t, uint256 time) public pure returns (uint256) {
         if (time <= t.auctionStart) return t.startAmount;
         if (time >= t.auctionEnd) return t.endAmount;

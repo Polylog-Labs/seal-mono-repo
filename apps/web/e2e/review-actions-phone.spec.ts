@@ -82,13 +82,15 @@ test("the desktop transfer panel shrinks when the review becomes progress", asyn
   await expect(panel).toBeVisible();
   const recipientCheck = panel.getByRole("checkbox", { name: /^I checked/ });
   if (await recipientCheck.count()) await recipientCheck.check();
-  const reviewHeight = await panel.evaluate((modal) => modal.offsetHeight);
+  const reviewHeight = await panel.evaluate(
+    (modal) => modal.getBoundingClientRect().height,
+  );
   await panel.getByRole("button", { name: "Confirm transfer" }).click();
   await expect(
     panel.getByRole("region", { name: "Transaction progress" }),
   ).toBeVisible();
   await expect
-    .poll(() => panel.evaluate((modal) => modal.offsetHeight))
+    .poll(() => panel.evaluate((modal) => modal.getBoundingClientRect().height))
     .toBeLessThan(reviewHeight);
   await expect(
     page.getByRole("region", { name: "Your transfers" }),

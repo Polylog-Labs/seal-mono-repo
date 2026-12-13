@@ -3,12 +3,26 @@ import * as utils from "ethers";
 import { readNetworkGas } from "./network-gas";
 import { parsePublicGas } from "../src/public-gas";
 const now = Date.now();
-const hash = "0x" + "12".repeat(32);
+const hash = "0x" + "ab".repeat(32);
 const oracle = new utils.Interface([
   "function getL1FeeUpperBound(uint256) view returns(uint256)",
   "function getOperatorFee(uint256) view returns(uint256)",
 ]);
-function fixture(chainId: number, reorg = false, old = false) {
+type Header = { number?: string; hash?: string; baseFeePerGas?: string };
+function fixture(
+  chainId: number,
+  {
+    old,
+    gasPrice = "0x77359400", // 2 gwei
+    latest,
+    confirmed,
+  }: {
+    old?: boolean;
+    gasPrice?: string;
+    latest?: Header;
+    confirmed?: Header;
+  } = {},
+) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -17,13 +31,13 @@ function fixture(chainId: number, reorg = false, old = false) {
       calls.push(method);
       let result;
       if (method === "eth_chainId") result = `0x${chainId.toString(16)}`;
-      else if (method === "eth_gasPrice")
-        result = "0x77359400"; // 2 gwei
+      else if (method === "eth_gasPrice") result = gasPrice;
       else if (method === "eth_getBlockByNumber")
         result = {
           number: "0x64",
-          hash: reorg && params[0] !== "latest" ? "0x" + "34".repeat(32) : hash,
+          hash,
           baseFeePerGas: "0x3b9aca00",
+          ...(params[0] === "latest" ? latest : confirmed),
           timestamp: `0x${Math.floor((now - (old ? 600_000 : 0)) / 1000).toString(16)}`,
         };
       else if (method === "eth_call") {
@@ -73,11 +87,11 @@ it("rejects wrong-chain, stale and reorganized pricing", async () => {
   await expect(
     readNetworkGas("https://rpc.invalid", 1, new AbortController().signal),
   ).rejects.toThrow("Wrong fee network");
-  fixture(1, false, true);
+  fixture(1, { old: true });
   await expect(
     readNetworkGas("https://rpc.invalid", 1, new AbortController().signal),
   ).rejects.toThrow("Stale fee block");
-  fixture(1, true);
+  fixture(1, { confirmed: { hash: utils.ZeroHash } });
   await expect(
     readNetworkGas("https://rpc.invalid", 1, new AbortController().signal),
   ).rejects.toThrow("Fee block changed");
@@ -93,4 +107,36 @@ it("fails rather than silently omitting an unavailable Base oracle charge", asyn
   await expect(
     readNetworkGas("https://rpc.invalid", 8453, new AbortController().signal),
   ).rejects.toThrow("Invalid fee response");
+});
+
+it("compares the block number and hash bytes on the final public gas read", async () => {
+  const gas = () =>
+    readNetworkGas("https://rpc.invalid", 1, new AbortController().signal);
+  for (const number of ["0x0", "0x20000000000000"]) {
+    fixture(1, { latest: { number } });
+    await expect(gas()).rejects.toThrow("Stale fee block");
+  }
+  fixture(1, { confirmed: { number: "0x65" } });
+  await expect(gas()).rejects.toThrow("Fee block changed");
+  fixture(1, { confirmed: { hash: "0x" + "AB".repeat(32) } });
+  expect((await gas()).blockNumber).toBe(100);
+});
+
+it("uses the base fee as a floor and requires a positive price", async () => {
+  const gas = () =>
+    readNetworkGas("https://rpc.invalid", 1, new AbortController().signal);
+  fixture(1, { gasPrice: "0x1" });
+  expect(await gas()).toMatchObject({
+    gasPriceWei: "1000000000",
+    priorityFeeWei: "0",
+  });
+  fixture(1, { gasPrice: "0x0", latest: { baseFeePerGas: undefined } });
+  await expect(gas()).rejects.toThrow("Invalid gas price");
+});
+
+it("reports an unavailable HTTP endpoint before using its response", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+  await expect(
+    readNetworkGas("https://rpc.invalid", 1, new AbortController().signal),
+  ).rejects.toThrow("Network fee RPC unavailable");
 });

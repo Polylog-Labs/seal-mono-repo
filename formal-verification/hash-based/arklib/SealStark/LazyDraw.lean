@@ -365,6 +365,18 @@ def restore (c : RawCache) (q : Wire) (v : RefillTrace.View) : RawCache :=
     if x.length = 32 then (v.cache (RefillTrace.index x)).map digestEquiv.symm
     else if x = q then some (digestEquiv.symm v.first) else c x
 
+theorem restore_short (cache : RawCache) (q : Wire) (v : RefillTrace.View) (w : Wire)
+    (len : w.length = 32) :
+    restore cache q v w = (v.cache (RefillTrace.index w)).map AlphaPrefix.digestEquiv.symm :=
+  ite_eq_left len
+
+theorem project_restore (cache : RawCache) (q : Wire) (v : RefillTrace.View) :
+    project (restore cache q v) = v.cache := by
+  funext x
+  have len : (refill x).length = 32 := by simp [refill,wire]
+  rw [project, restore_short _ _ _ _ len, index_refill]
+  simp [Function.comp_def]
+
 theorem restored (c : RawCache) (w : World) (fuel : ℕ) (q : Wire) (len : q.length ≠ 32) :
     restore c q (RefillTrace.publish (project c) w (fuel+1) q) =
       (result c (complete c w) (fuel+1) q []).2 := by
@@ -392,28 +404,23 @@ def view (c : RawCache) (q : Wire) (z : Option Ext5) (v : RefillTrace.View) :
 
 def publicResult (r : Result) : Response × RawCache := (report r.1,r.2)
 
-theorem long {b : Bool} (seed : Seed) (key : Key b) : (encode seed key).length ≠ 32 := by
-  unfold encode
-  rw [key_length]
-  split <;> decide
-
-theorem factor {b : Bool} (seed : Seed) (key : Key b) (extra : ℕ) (c : RawCache) (w : World) :
-    view c (encode seed key) (ChallengeView.sample seed key extra (project c) w)
-      (RefillTrace.publish (project c) w (3 + extra) (encode seed key)) =
-    publicResult (result c (complete c w) (3 + extra) (encode seed key) []) := by
+theorem factor (q : FlushKey) (extra : ℕ) (c : RawCache) (w : World) :
+    view c q.val (ChallengeView.sample q extra (project c) w)
+      (RefillTrace.publish (project c) w (3 + extra) q.val) =
+    publicResult (result c (complete c w) (3 + extra) q.val []) := by
   apply Prod.ext
   · simp only [view,ChallengeView.sample,RefillTrace.publish,publicResult,result,complete]
-    cases report (run (fixed (project c) w) (3 + extra) (encode seed key) []) <;> rfl
+    cases report (run (fixed (project c) w) (3 + extra) q.val []) <;> rfl
   · rw [show 3 + extra = (2 + extra) + 1 by omega]
-    exact restored c w (2 + extra) (encode seed key) (long seed key)
+    exact restored c w (2 + extra) q.val q.property
 
-theorem observed {b : Bool} (seed : Seed) (key : Key b) (extra : ℕ) (c : RawCache)
-    (new : c (encode seed key) = none) {α : Type} (next : Response × RawCache → ProbComp α) :
-    (lazyDraw c (3 + extra) (encode seed key) [] >>= fun r => next (publicResult r)) =ᵈ
+theorem observed (q : FlushKey) (extra : ℕ) (c : RawCache)
+    (new : c q.val = none) {α : Type} (next : Response × RawCache → ProbComp α) :
+    (lazyDraw c (3 + extra) q.val [] >>= fun r => next (publicResult r)) =ᵈ
       (($ᵗ World) >>= fun w => next
-        (view c (encode seed key) (ChallengeView.sample seed key extra (project c) w)
-          (RefillTrace.publish (project c) w (3 + extra) (encode seed key)))) := by
-  have h := fresh c (2 + extra) (encode seed key) [] (long seed key) new
+        (view c q.val (ChallengeView.sample q extra (project c) w)
+          (RefillTrace.publish (project c) w (3 + extra) q.val))) := by
+  have h := fresh c (2 + extra) q.val [] q.property new
   rw [show 2 + extra + 1 = 3 + extra by omega] at h
   have law := h.bind_left (fun r => next (publicResult r))
   simp only [bind_map_left] at law
@@ -425,18 +432,18 @@ local instance : SampleableType Ext5 := SampleableType.ofFintype _
 /-- The real lazy random oracle against conditional sampling, for any
 observer of the encoded reply and the entire remaining digest cache.
 The observer has access to every answer from before the fresh call. -/
-theorem direct {b : Bool} (seed : Seed) (key : Key b) (extra : ℕ) (c : RawCache)
-    (new : c (encode seed key) = none) (seen : Finset D)
+theorem direct (q : FlushKey) (extra : ℕ) (c : RawCache)
+    (new : c q.val = none) (seen : Finset D)
     (outside : ∀ d ∉ seen, project c d = none)
     {α : Type} (next : Response × RawCache → ProbComp α) :
     discreteTVDist
-      (lazyDraw c (3 + extra) (encode seed key) [] >>= fun r => next (publicResult r))
-      (($ᵗ Ext5) >>= fun z => RefillTrace.program seed key extra (project c) z >>= fun v =>
-        next (view c (encode seed key) (some z) v)) ≤
+      (lazyDraw c (3 + extra) q.val [] >>= fun r => next (publicResult r))
+      (($ᵗ Ext5) >>= fun z => RefillTrace.program q extra (project c) z >>= fun v =>
+        next (view c q.val (some z) v)) ≤
     1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 := by
-  have cost := RefillTrace.direct seed key extra (project c) seen outside
-    (fun z v => next (view c (encode seed key) z v))
-  have exactLaw := discreteTVDist.eq_zero_of_evalDistEq (observed seed key extra c new next)
+  have cost := RefillTrace.direct q extra (project c) seen outside
+    (fun z v => next (view c q.val z v))
+  have exactLaw := discreteTVDist.eq_zero_of_evalDistEq (observed q extra c new next)
   exact (discreteTVDist.triangle _ _ _).trans
     ((add_le_add (le_of_eq exactLaw) cost).trans (by rw [zero_add]))
 

@@ -29,7 +29,15 @@ export const config = environment.config;
 export const positions = config.sealPool.positions;
 export const units = (symbol: string, amount: string) =>
   parseUnits(amount, listed(symbol).decimals);
-function listed(symbol: string) {
+export function forkAddress(
+  name: "convertAdapter" | "intentAdapter" | "rfqAdapter",
+) {
+  const address = config.sealPool[name];
+  if (!address) throw new Error("Missing fork address for " + name);
+  return address;
+}
+
+export function listed(symbol: string) {
   const position = positions.find((p) => p.symbol === symbol);
   if (!position) throw new Error("Unknown fork token " + symbol);
   return position;
@@ -45,6 +53,27 @@ export const rpc = new JsonRpcProvider(environment.rpcUrl, config.chainId, {
   cacheTimeout: -1,
 });
 rpc.pollingInterval = 250;
+
+/** Rewinding Anvil also rewinds its height. The relayer remembers the highest
+ * announced block, including blocks mined while the fork clock was ahead.
+ * Advance past that height without moving the clock forward again. */
+export async function restoreForkClock(snapshot: string) {
+  let highest: number;
+  let reverted: boolean;
+  try {
+    highest = await rpc.getBlockNumber();
+  } finally {
+    reverted = await rpc.send("evm_revert", [snapshot]);
+  }
+  if (reverted !== true) throw new Error("Could not restore the fork snapshot");
+  const restored = await rpc.getBlockNumber();
+  await rpc.send("anvil_mine", [
+    toQuantity(Math.max(1, highest + 1 - restored)),
+    "0x0",
+  ]);
+  if ((await rpc.getBlockNumber()) <= highest)
+    throw new Error("Fork did not advance past the temporary blocks");
+}
 
 /** Anvil test account 8: funded by the fork launcher, and used by no other part of the stack. */
 const FUNDER = 8;

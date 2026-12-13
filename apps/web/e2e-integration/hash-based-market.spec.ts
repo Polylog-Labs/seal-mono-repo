@@ -9,7 +9,7 @@ import {
   refreshUntil,
   walletDeposit,
 } from "./fixtures/app";
-import { config, environment, rpc } from "./fixtures/environment";
+import { environment, forkAddress, listed, rpc } from "./fixtures/environment";
 import { openSwap } from "./fixtures/swap";
 
 test("a hash-based limit order appears in the book and a market swap credits the bought token", async ({
@@ -65,7 +65,7 @@ test("a hash-based limit order appears in the book and a market swap credits the
     page.getByText(/Received [\d,.]+ (USDC|WETH)/).first(),
   );
   const adapter = new Contract(
-    config.sealPool.intentAdapter,
+    forkAddress("intentAdapter"),
     [
       "event IntentFilled(bytes32 indexed id,address indexed solver,uint256 sellPosition,uint256 buyPosition,uint256 sellAmount,uint256 credit,uint256 fee,uint256 shares,bytes32 commitment)",
     ],
@@ -140,7 +140,7 @@ test("a native ETH deposit stays in ETH and swaps to USDC through Uniswap V3", a
   await expect(progress).toHaveAttribute("data-same-bar", "true");
   await expect(progress).toHaveAttribute("aria-valuenow", "100");
   const adapter = new Contract(
-    config.sealPool.intentAdapter,
+    forkAddress("intentAdapter"),
     [
       "event IntentFilled(bytes32 indexed id,address indexed solver,uint256 sellPosition,uint256 buyPosition,uint256 sellAmount,uint256 credit,uint256 fee,uint256 shares,bytes32 commitment)",
     ],
@@ -155,11 +155,7 @@ test("a native ETH deposit stays in ETH and swaps to USDC through Uniswap V3", a
       event instanceof EventLog &&
       event.args.sellPosition === 1n << 160n &&
       (event.args.buyPosition & ((1n << 160n) - 1n)) ===
-        BigInt(
-          config.sealPool.positions.find(
-            (p: { symbol: string }) => p.symbol === "USDC",
-          ).token,
-        ),
+        BigInt(listed("USDC").token),
   );
   expect(fill).toBeDefined();
   const receipt = await fill!.getTransactionReceipt();

@@ -5,22 +5,15 @@ import { marketAuctionStart } from "./position-swap-quote";
  * What a trade puts in the balance, after every fee the person pays, per route, in the bought
  * token's units and on the basis the fill credits it:
  *
- * - **Market swap**: an intent whose Dutch auction a solver fills. The adapter credits
- *   `amountAt(terms, fill time)`, from the order's opening (`startAmount`) down to its minimum
- *   (`endAmount`), and nothing comes off it: the adapter's `feeBps` of that credit, which the
- *   solver pays on top, is in the opening, as the solver's gas is: the quote less both, in the
- *   bought token (`marketAuctionStart`). The terms name that fee only while it is above 0. No
- *   relayer takes a fee for publishing the order, but one whose notes no committed root holds yet
- *   pays it to commit a root now, in the sold token on top of the sale. Not known exactly before
- *   the fill: at least the minimum, at most the opening.
- * - **Limit order**: the same intent with `startAmount = endAmount`, so a fill credits exactly
- *   that amount; the solver pays the protocol fee and gas out of what it makes.
- * - **Private quote**: a maker pays the taker one note of `buyShares`, worth `buyAssets`. The
- *   relayer that submits the pair is paid by a fee note in the leg (`RfqTaker.quoteFee`): today
- *   always in shares of the sold position, on top of the sale, so nothing comes off what arrives.
- *   The RFQ adapter itself takes no fee. Exact.
+ * - A market swap credits the auction price at fill time. The opening factors in
+ *   solver gas and any protocol fee. The solver pays that fee on top of the credit.
+ *   A fill can commit the current root for newly received notes.
+ * - A limit order fixes the credit with `startAmount = endAmount`. If its inputs
+ *   need a root commitment, the app asks the connected signer to send it first.
+ * - A hosted private quote credits `buyShares`. The maker factors spread and any
+ *   network cost into this offer. The wallet sets the separate taker fee to zero.
  *
- * A split before an order (its note is broken first) pays its relayer in the sold token too.
+ * A preparatory note split can incur a separate relay fee in the sold token.
  *
  * Every figure here is in token base units: what the person receives rounds down, what they pay
  * rounds up, and Activity's "Received" reads the same quantities afterwards (`activity-swaps.ts`:
@@ -49,7 +42,7 @@ export interface TradeFee extends TokenUnits {
   unpriced?: boolean;
 }
 
-/** A relayer's fee in the sold token: a split's, or a root it commits now. */
+/** An additional fee in the sold token, such as the cost of splitting a note. */
 export type SellFee = TokenUnits & { amount?: bigint };
 
 export interface TradeReceive {

@@ -15,7 +15,34 @@ fn make_run_starts_the_service_with_saved_host_settings() {
     }
     fs::write(
         &binary,
-        "#!/bin/sh\nprintf 'run=%s\\n' \"$SEAL_TESTNET_RUN\"\nprintf '%s\\n' \"$@\"\n",
+        r#"#!/bin/sh
+set -eu
+if [ "$3" = mirror-build-target ]; then
+    test "$1" = --env && test -f "$2" && test "$SEAL_TESTNET_RUN" = "$PWD/config/sepolia" || exit 1
+    echo testnet
+    exit 0
+fi
+if [ "$3" = run ]; then
+    test "$SEAL_COMMIT" = "$(git rev-parse HEAD)" || exit 1
+    test "$SEAL_SITE_LOCAL" = "$PWD/.local/mirrors/testnet" || exit 1
+fi
+printf 'run=%s\n' "${SEAL_TESTNET_RUN:-}"
+printf '%s\n' "$@"
+"#,
+    )
+    .unwrap();
+    // Only the fixed target and public paths should reach the wallet build.
+    fs::create_dir_all(root.join("scripts/mirror")).unwrap();
+    fs::write(
+        root.join("scripts/mirror/prepare.sh"),
+        r#"#!/bin/sh
+set -eu
+test "$1" = testnet
+test "$2" = "$PWD/config/sepolia"
+test "$3" = "$PWD/.local/mirrors"
+test -z "${PRIVATE_FIXTURE:-}${INTENT_ENV_FILE:-}${SEAL_TESTNET_RUN:-}"
+printf '%s/%s\n' "$3" "$1"
+"#,
     )
     .unwrap();
     let runner = root.join("host runner");
@@ -34,6 +61,30 @@ fn make_run_starts_the_service_with_saved_host_settings() {
         ),
     )
     .unwrap();
+    // Health reports this exact revision even with an unrelated inherited label.
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-qm",
+            "launcher fixture",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     // The launcher names the run from the working directory, with symlinks resolved.
     let selected = root.canonicalize().unwrap().join("config/sepolia");
     // The root Makefile builds the service and `seal`, the wallet it proves with.
@@ -52,6 +103,8 @@ fn make_run_starts_the_service_with_saved_host_settings() {
                 .arg("run")
                 .arg(format!("SUBSIDIZE={subsidy}"))
                 .current_dir(cwd)
+                .env("SEAL_COMMIT", "old")
+                .env("PRIVATE_FIXTURE", "must not reach the build")
                 .env_remove("INTENT_RUNNER")
                 .env_remove("SEAL_TESTNET_RUN")
                 .output()

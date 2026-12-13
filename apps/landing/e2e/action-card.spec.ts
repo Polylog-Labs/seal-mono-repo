@@ -69,8 +69,8 @@ for (const [width, preview] of [
       page,
       context,
     }) => {
-      // The real app sets up an account before it fills the draft.
-      if (!preview) test.setTimeout(120_000);
+      // Both flows boot the wallet in a new tab. The real app also sets up an account.
+      test.setTimeout(preview ? 60_000 : 120_000);
       await page.setViewportSize({ width, height: 1000 });
       await setup(page, context, preview);
       if (!preview) {
@@ -125,7 +125,12 @@ for (const [width, preview] of [
       );
       await expect(page).toHaveURL("http://127.0.0.1:5195/");
       expect(await app.evaluate(() => window.opener)).toBeNull();
-      if (!preview) {
+      if (preview) {
+        // Check the destination before checking the draft in its dialog or swap ticket.
+        await expect(
+          app.locator(".sandbox-shell .environment-mode-pill"),
+        ).toHaveText("Sandbox", { timeout: 30_000 });
+      } else {
         // The real app opens on its own network and reads the draft once.
         await expect(
           app.getByRole("button", { name: "Network: Sepolia", exact: true }),
@@ -194,6 +199,8 @@ test("ordinary visits and invalid order links keep the real-account overview", a
   page,
   context,
 }) => {
+  // This case visits six links, each of which starts the wallet.
+  test.setTimeout(120_000);
   await setup(page, context, true);
   // Older links name /app; they open the same app at the root.
   for (const hash of [
@@ -204,7 +211,9 @@ test("ordinary visits and invalid order links keep the real-account overview", a
   ])
     for (const path of ["/", "/app"]) {
       await page.goto("http://127.0.0.1:5196" + path + hash);
-      await expect(page.locator(".topbar h1")).toHaveText("Overview");
+      await expect(page.locator(".topbar h1")).toHaveText("Overview", {
+        timeout: 30_000,
+      });
       await expect(page).toHaveURL("http://127.0.0.1:5196/" + hash);
       await expect(page.locator(".demo-banner")).toHaveCount(0);
     }
@@ -324,6 +333,8 @@ test("asset picker opens at its final position from the first frame", async ({
   page,
   context,
 }) => {
+  // Exercise three layouts with 6× CPU throttling, including search and dismissal.
+  test.setTimeout(90_000);
   await setup(page, context);
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole("tab", { name: "Swap", exact: true }).click();
@@ -349,6 +360,8 @@ test("asset picker opens at its final position from the first frame", async ({
           width: number;
           height: number;
         }[] = [];
+        if (!(button instanceof HTMLButtonElement))
+          throw new Error("Expected an asset picker button");
         button.click();
         const until = performance.now() + 250;
         // At 6× CPU throttling the first paint can take the entire window.

@@ -48,7 +48,7 @@ use p3_symmetric::{
 use p3_uni_stark::{StarkConfig, StarkGenericConfig, Val};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use seal_core::config::NUM_RANDOM_CODEWORDS;
+use seal_core::config::{NUM_RANDOM_CODEWORDS, ProofMemory};
 
 pub type F = KoalaBear;
 pub type EF = QuinticTrinomialExtensionField<F>;
@@ -283,12 +283,20 @@ impl InnerCfg {
 
     /// Low-level constructor used by the deterministic fixture writer and the two constructors above.
     pub fn with_rngs(p: FriP, mask_rng: StdRng, salt_rng: StdRng) -> Self {
+        Self::with_memory(p, mask_rng, salt_rng, ProofMemory::Standard)
+    }
+
+    /// As `with_rngs`, with a choice of working memory for a client proof.
+    pub fn with_memory(p: FriP, mask_rng: StdRng, salt_rng: StdRng, memory: ProofMemory) -> Self {
         let (h, c) = hash_compress();
-        let mmcs = HidingMmcs::new(h, c, 0, salt_rng);
+        let mmcs = HidingMmcs::new(h, c, 0, salt_rng).with_pruned_layers(memory.pruned_layers());
         let fri = fri_params(&p, HidingChMmcs::new(mmcs.clone()));
         let native = NativeFriParams::try_from_native::<F, _>(&fri).expect("FRI params");
         let pcs = InnerPcs::new(Dft::default(), mmcs, fri, NUM_RANDOM_CODEWORDS, mask_rng);
-        let cfg = InnerStark::new(pcs, Chal::new(default_koalabear_poseidon1_16()));
+        let cfg = InnerStark::new(
+            memory.configure(pcs),
+            Chal::new(default_koalabear_poseidon1_16()),
+        );
         Self {
             cfg: Arc::new(cfg),
             p,

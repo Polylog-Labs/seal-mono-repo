@@ -678,7 +678,7 @@ pub(crate) fn position_token(position: U256) -> Result<Address> {
     Ok(stark::position_parts(position)?.0)
 }
 
-fn log(event: &str, details: Value) {
+fn log(event: &'static str, details: Value) {
     super::direct::log(event, details);
 }
 
@@ -975,10 +975,7 @@ impl Solver {
                 continue;
             };
             crate::transport::metrics::METRICS.batch("intent_fill", 1, sent.gas);
-            log(
-                "solver_fill_sent",
-                json!({"intents":[open.id],"hash":sent.hash,"gas":sent.gas,"private":!sent.public}),
-            );
+            log("solver_fill_sent", json!({}));
             self.sent = Some(Sent {
                 intents: vec![open.id],
                 notes: planned.nullifiers.to_vec(),
@@ -1135,9 +1132,8 @@ impl Solver {
         Ok(Ok((estimate, gas_cost)))
     }
 
-    /// Says why `open` is left unfilled on this pass: `solver_fill_skipped` with the intent, the
-    /// reason and `details`. Each reason is said once per intent, and again only after another
-    /// one, so an auction waiting to reach the market is reported once, not on every pass.
+    /// Counts a skipped fill once per intent until its reason changes. An auction waiting
+    /// for the market to reach its price contributes a single skip across repeated passes.
     /// Intents expired at `now` are forgotten.
     ///
     /// The reasons: `terms` (the intent no longer checks, or expires too soon to be mined),
@@ -1152,7 +1148,7 @@ impl Solver {
         if !self.noted(open, reason, now) {
             return;
         }
-        details["intent"] = json!(open.id);
+        // Only the static reason is counted. Never associate it with an order ID.
         details["reason"] = json!(reason);
         log("solver_fill_skipped", details);
     }
@@ -1235,7 +1231,7 @@ impl Solver {
             (false, true) => "solver_fill_confirmed",
             (false, false) => "solver_fill_reverted",
         };
-        log(event, json!({"intents":sent.intents,"hash":sent.hash}));
+        log(event, json!({}));
         let Some(sent) = self.sent.take() else {
             return Ok(true);
         };

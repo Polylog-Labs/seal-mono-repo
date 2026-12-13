@@ -4,12 +4,6 @@
   "installCommand": "cd ../.. && npm --prefix config/npm ci",
   "buildCommand": "cd ../.. && node --experimental-strip-types scripts/build/build-web.ts --target testnet",
   "outputDirectory": "dist",
-  "crons": [
-    {
-      "path": "/api/deposit-screening",
-      "schedule": "5 3 * * *"
-    }
-  ],
   "functions": {
     "api/*.ts": {
       "includeFiles": "../../config/npm/node_modules/@seal-pool/sdk/{package.json,dist/*.js}"

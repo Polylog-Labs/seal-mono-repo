@@ -1,7 +1,64 @@
+import { execFileSync } from "node:child_process";
+import { lstat, readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { FRONTEND_SECURITY_HEADERS } from "./frontend-policy.ts";
 
-/** A static copy of the web app that runs without Vercel: served over Tor and pinned on IPFS. */
+// The web build deliberately ships only these hidden files.
+const publicMetadata = new Set([
+  ".well-known/security.txt",
+  ".well-known/seal-build-inputs.json",
+  ".vite/manifest.json",
+]);
+
+/** Kubo's --hidden includes all dotfiles. Only the public build metadata belongs in a site.
+ * Reject links, special files and unexpected hidden entries before copying or hashing it. */
+export async function siteFiles(directory: string): Promise<string[]> {
+  if (!(await lstat(directory)).isDirectory())
+    throw new Error("Expected a site directory");
+  const entries = await readdir(directory, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const path = relative(
+      directory,
+      join(entry.parentPath, entry.name),
+    ).replaceAll("\\", "/");
+    if (/[\r\n\\]/.test(entry.name))
+      throw new Error("Unexpected site filename");
+    const parts = path.split("/");
+    if (parts.length > 32) throw new Error("Site tree is too deep");
+    if (parts.some((part) => part.startsWith("."))) {
+      const allowed = entry.isDirectory()
+        ? path === ".well-known" || path === ".vite"
+        : publicMetadata.has(path);
+      if (!allowed) throw new Error("Unexpected hidden site entry");
+    }
+    if (entry.isFile()) files.push(path);
+    else if (!entry.isDirectory()) throw new Error("Unexpected site entry");
+  }
+  return files.sort();
+}
+
+/** Compute the CID over every file in a checked site without pinning it.
+ * Kubo is optional when building a release offline. */
+export function siteCid(site: string): string | null {
+  try {
+    return execFileSync(
+      "ipfs",
+      ["add", "-r", "-Q", "--hidden", "--only-hash", "--cid-version=1", site],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .toString()
+      .trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export interface Rewrite {
   source: string;
   destination: string;

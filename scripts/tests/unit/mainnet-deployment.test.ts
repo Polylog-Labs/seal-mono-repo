@@ -399,6 +399,19 @@ test("a replica preserves roles and launch listings and cannot load into chain 1
     rehearsalPool(fork, { ...child, getBlock: async () => null }),
     /fork origin/,
   );
+  for (const refused of [false, true]) {
+    await assert.rejects(
+      rehearsalPool(fork, {
+        ...child,
+        send: async (method, args) => {
+          if (method !== "anvil_loadState") return child.send(method, args);
+          if (refused) throw new Error("restore unsupported");
+          return false;
+        },
+      }),
+      refused ? /Could not restore the Anvil state/ : /Snapshot restore failed/,
+    );
+  }
   assert.equal(loaded, 0);
   const copy = await rehearsalPool(fork, child);
   assert.equal(loaded, 1);

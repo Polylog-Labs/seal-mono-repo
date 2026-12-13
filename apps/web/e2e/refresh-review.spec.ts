@@ -32,7 +32,7 @@ for (const [name, viewport] of [
       "To withdraw 1,000 USDC, first refresh the note it comes from.",
     );
     await expect(page.locator(".funds-review .fine-print")).toHaveText(
-      "A maker saw your 1,993.941 USDC note in a private quote that didn’t settle. One private step gives it a new identity: still yours, same amount, minus a 0.368 USDC fee. Next: review your withdrawal of 1,000 USDC.",
+      "A maker saw your 1,993.942 USDC note in a private quote that didn’t settle. One private step gives it a new identity: still yours, same amount, minus a 0.368 USDC fee. Next: review your withdrawal of 1,000 USDC.",
     );
     const terms = page.getByRole("complementary", {
       name: "Transaction review",
@@ -44,7 +44,7 @@ for (const [name, viewport] of [
           rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim()),
         ),
     ).toEqual([
-      "Note1,993.941 USDC",
+      "Note1,993.942 USDC",
       "Relay fee0.368 USDC",
       "NextReview your withdrawal",
     ]);

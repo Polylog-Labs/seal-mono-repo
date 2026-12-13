@@ -21,6 +21,7 @@ export function verifyContactRecord(
   contacts: string[],
   policies: string[],
   now = Date.now(),
+  renewWithinDays = 0,
 ): void {
   const fields = new Map<string, string[]>();
   for (const raw of record.split(/\r?\n/)) {
@@ -58,6 +59,8 @@ export function verifyContactRecord(
     !(Date.parse(expires[0]) > now)
   )
     throw new Error(`Missing, invalid or expired Expires at ${canonical}`);
+  if (Date.parse(expires[0]) <= now + renewWithinDays * 86_400_000)
+    throw new Error(`Renew security.txt at ${canonical} by ${expires[0]}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
@@ -66,9 +69,13 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       contact: { type: "string", multiple: true },
       policy: { type: "string", multiple: true },
       published: { type: "boolean" },
+      "renew-within-days": { type: "string" },
     },
   });
   const { contact, policy } = values;
+  const days = values["renew-within-days"] ?? "0";
+  if (!/^\d+$/.test(days) || !Number.isSafeInteger(Number(days)))
+    throw new Error("--renew-within-days needs a nonnegative whole number");
   if (
     !contact?.length ||
     !policy?.length ||
@@ -112,7 +119,14 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       site.url,
       site.directory + "/dist/.well-known/security.txt",
     );
-    verifyContactRecord(record, site.url, contact, policy);
+    verifyContactRecord(
+      record,
+      site.url,
+      contact,
+      policy,
+      Date.now(),
+      Number(days),
+    );
     console.log(
       `Verified ${values.published ? "published" : "built"} security.txt for ${new URL(site.url).host}`,
     );

@@ -1,7 +1,7 @@
 # Signed releases
 
 A SEAL release is everything users run: the website, the proof files it loads, the deployments it
-connects to, and the `seal` and `seal-intent-service` binaries. A **release manifest** names all of
+connects to, and the `seal`, `seal-intent-service` and `seal-stark` binaries. A **release manifest** names all of
 it by hash, and a release counts as published when **k of n** release signers have signed the
 manifest. Anyone can then check what they were served against it: a user's browser, a mirror
 operator, the [external probe](../ops/probe.ts) or a reviewer with a clean checkout.
@@ -36,7 +36,7 @@ from qualification, with their existing package and format versions.
 | `site`           | SHA-256 of every site file, the digest of `SHA256SUMS` (as `make site` writes it) and the CID                                  |
 | `deployments`    | Each deployment catalog or configuration in the site: its SHA-256 and the chain, pool and contract runtime hashes |
 | `prover` | The pinned browser prover manifest and SHA-256 of the worker, WASM editions and supporting JavaScript                                                                         |
-| `binaries`       | Name, target triple, size and SHA-256 of each CLI and relayer binary                                                           |
+| `binaries`       | Name, target triple, size and SHA-256 of the wallet CLI, relayer and batch prover                                                           |
 
 Creating a manifest fails when the site contradicts itself: when `SHA256SUMS` or `release.json`
 beside a `make site` output does not match its files, or when deployed contracts disagree with the reviewed receipts and relayer pins, or when a browser prover file differs from its release pin.
@@ -49,15 +49,16 @@ in any order.
 ## Commands
 
 ```sh
-# Build the site and binaries from a clean checkout of the release commit.
-make site SITE_TARGET=production
-cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml
-make intent-build
+# From a clean release checkout with reviewed chain-1 deployment records.
+just build-release-native
+just check-stark-prover
+just compare-stark-prover
+make site SITE_TARGET=mainnet
 
-# Write the manifest (default .local/release/release-manifest.json).
+# Use the other builder’s independently received build record.
+just compare-release-native "$other_native_json"
 node --experimental-strip-types scripts/release/manifest.ts create --site .local/site \
-  --binary seal:x86_64-unknown-linux-gnu=seal-cli/target/release/seal \
-  --binary seal-intent-service:x86_64-unknown-linux-gnu=intent-service-rs/target/release/seal-intent-service
+  --native .local/release-native
 
 # The message each signer signs.
 node --experimental-strip-types scripts/release/manifest.ts digest --manifest .local/release/release-manifest.json
@@ -73,9 +74,15 @@ node --experimental-strip-types scripts/release/manifest.ts sign --manifest .loc
 
 # Check a site, binaries and signatures against the manifest.
 node --experimental-strip-types scripts/release/manifest.ts verify --manifest .local/release/release-manifest.json \
-  --site .local/site --binary seal:x86_64-unknown-linux-gnu=seal-cli/target/release/seal \
+  --site .local/site --native .local/release-native \
   --policy signers.json
 ```
+
+For Ethereum, both creation and verification require `--native DIR`. The build record must
+name the same commit as the manifest and list the pinned compiler release, target,
+CPU profiles, build timestamp and native package versions. Every listed binary must match in
+size and SHA-256. For staging releases assembled with `--binary NAME:TARGET=PATH`,
+repeat that flag for every listed artifact during verification.
 
 `verify` exits 0 only when every file given matches, the CID matches (when Kubo is installed to
 recompute it) and, with `--policy`, at least `threshold` of the listed signers signed and no listed
@@ -123,7 +130,7 @@ minisign) is one more function and a test.
 2. **Publish.** Each release adds its signed manifest beside
    [`releases/site/release.json`](../../releases/site/release.json) (as
    `releases/site/release-manifest.json`), in the same commit that names the CID.
-3. **Check.** The probe compares the live `index.html` with the manifest (`--manifest`); relayers
+3. **Check.** The probe compares every file listed in the manifest with the live site. Relayers
    check the CID they pin against it (done: with a signer policy configured, a relayer's mirror
    serves only a release its signers signed; see
    [Signed releases](../../docs/operations/MIRRORS.md#signed-releases)); later the app checks its own configuration and proof files
@@ -133,25 +140,76 @@ minisign) is one more function and a test.
 
 ### Reproducible builds
 
-A signer signs only what they could rebuild. The target is: **two independent Linux builds of the
-release commit produce byte-for-byte identical site files and binaries.**
+Two independent builders must reproduce the same release commit, site inventory,
+prover and native executables before signing. Record the source SHA, builder identities,
+build image digest, package versions and comparison results in the release review.
+Two directories on one machine test path independence. A second operator on a
+different machine must repeat the procedure.
 
-- **Two builders.** Two people, on two machines they control (or one of them a CI runner and one
-  not), each build from a clean clone of the tagged commit: `make site SITE_TARGET=production` and
-  the release binaries for `x86_64-unknown-linux-gnu`. On both builders install the Rust 1.94.1 `wasm32-unknown-unknown` target and run `just check-release-wasm` to compare both rebuilt browser modules with the shipped bytes.
-- **Same toolchain.** Node from `config/node-version`, Rust from the Makefile pin, `just install` from the lockfile,
-  `cargo --locked`; the build image named by digest (for example `ubuntu:24.04@sha256:…`) with its
-  package versions recorded.
-- **Same environment.** A fixed `SOURCE_DATE_EPOCH` (the commit's timestamp), `TZ=UTC`,
-  `LC_ALL=C`, the same checkout path, `umask 022`, and for Rust
-  `RUSTFLAGS="--remap-path-prefix=$PWD=/build"` and `CARGO_INCREMENTAL=0`.
-- **Compare.** Each builder runs `manifest.ts create` and publishes the manifest digest. Equal
-  digests mean equal bytes for everything the manifest covers; the builders then sign. Unequal
-  digests name the files that differ (`verify --site` against the other builder's manifest), and
-  the release waits until the cause is found and removed.
-- **Attest.** Each builder's signature means "I built this commit myself and got this manifest".
-  The k-of-n threshold then requires agreement between independent builds, not trust in one.
+#### Linux executables
 
-Known work before builds match: the site's proof bundles are copied, not rebuilt, so they already
-match; the Vite bundle must be checked for embedded paths or times; the Rust binaries need the
-path remapping above and a pinned linker from the build image.
+Use Ubuntu 24.04 on x86-64, Node from `config/node-version`, just 1.59.0 and rustup
+with the Makefile’s Rust 1.94.1 toolchain. Install GCC 13, GNU binutils, libc development
+headers, pkg-config and OpenSSL 3 development headers. Use the same package builds on
+both hosts. The JSON record includes the actual compiler and Ubuntu package versions
+for GCC, binutils, libc, libgcc, OpenSSL and pkg-config. The linker is GCC 13 driving
+GNU ld.bfd. Preserve that build record alongside each release digest.
+
+`just build-release-native` uses each workspace's locked Cargo dependencies, a fresh
+target directory, the commit timestamp as `SOURCE_DATE_EPOCH`, UTC, locale C,
+umask 022 and no incremental compilation. It remaps checkout, Cargo home and rustup
+home paths for Rust and native C sources. A dirty tree, changed commit, missing or empty
+executable or local path left in an output stops the build. The outputs are in
+`.local/release-native/`, alongside `native.json`.
+
+Cargo includes the locations of path dependencies outside each workspace in crate
+metadata. This includes the vendored prover dependencies and the CLI's path to the
+client. To keep those inputs identical, the builder extracts a Git archive of the
+commit into a private `/tmp/seal-native-<commit>/` directory. Use an executable
+`/tmp` with space for the sources and build products. Build the same commit once
+at a time per host. A pre-existing directory stops the build. After an interruption,
+check ownership and confirm the previous build has stopped before clearing its work.
+
+| Binary | Rust target | CPU profile |
+| --- | --- | --- |
+| `seal` | `x86_64-unknown-linux-gnu` | x86-64 baseline |
+| `seal-intent-service` | `x86_64-unknown-linux-gnu` | x86-64 baseline |
+| `seal-stark` | `x86_64-unknown-linux-gnu` | x86-64-v3, including AVX2, BMI1/2 and FMA |
+
+Verify support for the full v3 profile on each proposed batch host before timing it.
+`make run` builds the operator’s prover with `target-cpu=native` by default. That
+host-specific build can have a different digest and performance. Use the actual
+reviewed files for qualification and service, check their installed hashes against
+the signed manifest and repeat qualification if any executable changes. A local
+operator rebuild needs its own comparison before it can be used.
+
+On a host that has completed the [relayer setup](../../intent-service-rs/SETUP.md),
+run the verified `seal-intent-service` executable directly as the service account.
+Follow the same `prepare-run`, `postgres`, `run` sequence as
+[the launcher](../../intent-service-rs/run.sh). Use the approved deployment directory
+and set `SEAL_COMMIT` to the full reviewed commit, `SEAL_CLI` to the absolute path of
+the verified `seal` and `SEAL_STARK_BIN` to the verified `seal-stark`. Check the private
+environment file and `batch.sealStark` for overrides. The latter takes precedence over
+the environment. Confirm the effective `batch.rootKey` or `SEAL_BATCH_ROOT_KEY` against
+the pinned 16-slot key. Record the SHA-256 of the files at their final paths. Keep
+the prior executable set and associated configuration for a coordinated rollback.
+
+Exchange the two `native.json` files. On each clean checkout, run
+`just compare-release-native /path/to/other/native.json`. This rehashes the three
+local executables, checks the source timestamp against Git and compares both build
+records, including every package version. The command rejects two paths to the same file.
+A copy still has identical contents. Authenticate the second builder and obtain their
+record independently. These checks cannot establish how or where a binary was built.
+Compare the complete manifest digest too. Resolve every difference before signing.
+
+#### Browser prover
+
+`just check-stark-prover` verifies the five **shipped** files and their input hashes.
+To rebuild them, install the toolchain in `crates/rust-toolchain.toml`
+(`nightly-2026-03-04` with `rust-src` and `wasm32-unknown-unknown`), wasm-pack
+0.13.1 and wasm-bindgen 0.2.130. The threaded build uses nightly build-std.
+Run `just compare-stark-prover` from a clean checkout. It builds both editions under
+`.local/hash-based/wasm` and compares each served file’s path, byte count and SHA-256
+with the existing pin. Record the compiler host. The current pin was built on
+`aarch64-apple-darwin`. Investigate any host-dependent difference before release.
+Only use `just build-stark-prover` when deliberately replacing the reviewed pins.

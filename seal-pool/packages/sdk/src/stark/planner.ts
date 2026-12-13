@@ -64,12 +64,26 @@ export class InsufficientSharesError extends Error {
 
 /**
  * One or two notes holding at least `shares`: the smallest note that does, else the two largest.
+ * When a committed root is available, try notes under it first. A spend
+ * of those notes needs no inline root commit. Fall back to all notes if the
+ * committed ones need consolidation or cannot cover the amount.
  * Undefined when only more notes together hold it (consolidate first).
  */
 export function pickInputs<T extends Spendable>(
   notes: readonly T[],
   shares: bigint,
+  committed?: (note: T) => boolean,
 ): T[] | undefined {
+  if (committed) {
+    const held = notes.filter(committed);
+    if (
+      held.length < notes.length &&
+      held.reduce((sum, n) => sum + n.shares, 0n) >= shares
+    ) {
+      const picked = pickInputs(held, shares);
+      if (picked) return picked;
+    }
+  }
   const sorted = bySize(notes.filter((n) => n.shares > 0n));
   const total = sorted.reduce((sum, n) => sum + n.shares, 0n);
   if (total < shares) throw new InsufficientSharesError(total, shares);

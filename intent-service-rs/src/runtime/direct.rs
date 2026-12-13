@@ -39,15 +39,10 @@ mod deferred;
 mod gap_tests;
 mod rfq;
 
-pub fn log(event: &str, fields: Value) {
-    println!(
-        "{}",
-        json!({"time":now(), "level":level(event), "event":event, "details":fields})
-    );
-}
+pub use super::diagnostics::log;
 
 /// `warn` for an event that says something did not happen as intended; `info` otherwise.
-fn level(event: &str) -> &'static str {
+pub(super) fn level(event: &str) -> &'static str {
     const WARN: [&str; 12] = [
         "fail",
         "reject",
@@ -75,7 +70,9 @@ fn summarize(data: &journal::Data, since: u64) {
     let mut failed = BTreeMap::<String, u64>::new();
     let (mut in_flight, mut deferred) = (0u64, 0u64);
     for record in data.records.values() {
-        let operation = record.operation.clone().unwrap_or_else(|| "unknown".into());
+        let operation =
+            super::diagnostics::operation(record.operation.as_deref().unwrap_or_default())
+                .to_owned();
         match record.completed_at {
             Some(at) if at >= since => {
                 let counts = if record.state == "confirmed" {
@@ -90,13 +87,14 @@ fn summarize(data: &journal::Data, since: u64) {
             None => in_flight += 1,
         }
     }
+    super::diagnostics::flush();
     log(
         "summary",
-        json!({"windowSeconds":now().saturating_sub(since),"confirmed":confirmed,"failed":failed,"inFlight":in_flight,"deferred":deferred,"nextNonce":data.next_nonce}),
+        json!({"windowSeconds":now().saturating_sub(since),"confirmed":confirmed,"failed":failed,"inFlight":in_flight,"deferred":deferred}),
     );
 }
 
-const SUMMARY_SECONDS: u64 = 300;
+pub(crate) const SUMMARY_SECONDS: u64 = 300;
 pub struct Direct {
     sender: mpsc::Sender<(Value, oneshot::Sender<Result<Value>>)>,
     sponsored: mpsc::Sender<(Sponsored, oneshot::Sender<Result<primitives::B256>>)>,
@@ -174,7 +172,9 @@ impl View {
         self.deferred.clear();
         for record in data.records.values() {
             if record.state == "deferred" && record.completed_at.is_none() {
-                let reason = record.reason.clone().unwrap_or_else(|| "pending".into());
+                let reason =
+                    super::diagnostics::reason(record.reason.as_deref().unwrap_or("pending"))
+                        .to_owned();
                 *self.deferred.entry(reason).or_default() += 1;
             }
         }
@@ -1666,11 +1666,8 @@ impl Engine {
             || record.reason != entry.reason
             || matches!(state, "cancelled" | "nonce_consumed");
         let reason = record.reason.clone();
-        let transaction_hash = record.hash.clone();
         let event = record.state.clone();
         let completed = record.completed_at.is_some();
-        let progress = record.progress.clone();
-        let _ = progress;
         self.journal
             .commit(next)
             .context(AdmissionError::StorageUnavailable)?;
@@ -1678,21 +1675,20 @@ impl Engine {
             self.release_lanes(id).await;
         }
         if changed {
-            let event = if state == "rejected" {
-                "intent rejected".to_owned()
-            } else if state == "nonce_consumed" {
-                "executor nonce reconciled".to_owned()
-            } else if state == "cancelled" {
-                "nonce cancellation confirmed".to_owned()
-            } else if state == "signed" {
-                "transaction broadcast retry pending".to_owned()
-            } else {
-                format!("transaction {event}")
+            let event = match state {
+                "rejected" => "intent rejected",
+                "nonce_consumed" => "executor nonce reconciled",
+                "cancelled" => "nonce cancellation confirmed",
+                "signed" => "transaction broadcast retry pending",
+                _ => match event.as_str() {
+                    "confirmed" => "transaction confirmed",
+                    "broadcast" => "transaction broadcast",
+                    "failed" => "transaction failed",
+                    "unconfirmed" => "transaction unconfirmed",
+                    _ => "transaction updated",
+                },
             };
-            log(
-                &event,
-                json!({"intent":id,"operation":entry.operation,"transactionHash":transaction_hash,"reason":reason,"contractError":result["contractError"],"cancellationHash":result["cancellationHash"]}),
-            );
+            log(event, json!({"operation":entry.operation,"reason":reason}));
         }
         Ok(())
     }
@@ -1793,7 +1789,6 @@ impl Engine {
             }
             if follow != before {
                 let state = follow["state"].clone();
-                let hash = follow["transactionHash"].clone();
                 let mut next = self.journal.data.clone();
                 if let Some(record) = next.records.get_mut(&id) {
                     record.follow_up = Some(follow);
@@ -1803,8 +1798,14 @@ impl Engine {
                     continue;
                 }
                 log(
-                    &format!("consolidation {}", state.as_str().unwrap_or("updated")),
-                    json!({"intent":id,"transactionHash":hash}),
+                    match state.as_str() {
+                        Some("broadcast") => "consolidation broadcast",
+                        Some("confirmed") => "consolidation confirmed",
+                        Some("failed") => "consolidation failed",
+                        Some("unconfirmed") => "consolidation unconfirmed",
+                        _ => "consolidation updated",
+                    },
+                    json!({}),
                 );
             }
         }

@@ -287,14 +287,14 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
   const sent = (value: string, token = "USDC"): DetailRow => ({
     label: "Sent",
     value,
-    amount: true,
+    amount: "nearest",
     token,
     place: "lead",
   });
   const lead = (label: string, value: string, token?: string): DetailRow => ({
     label,
     value,
-    amount: true,
+    amount: "nearest",
     token,
     place: "lead",
   });
@@ -384,7 +384,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
       {
         title: "Reclaimable send",
         summary:
-          "You can take it back 7 days after sending if it isn’t claimed.",
+          "If unclaimed, you can take it back 7 days after the pool first includes it in a committed root.",
         status: { label: "Claimed", tone: "done" },
         time,
         rows: [
@@ -465,7 +465,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
         rows: [
           lead("Withdrawn", "200 USDC", "USDC"),
           { label: "To", value: "Your funding wallet", place: "lead" },
-          { label: "Fee", value: "0.1 USDC", amount: true },
+          { label: "Fee", value: "0.1 USDC", amount: "up" },
         ],
         transactions: [tx("Withdrawal", 13)],
       },

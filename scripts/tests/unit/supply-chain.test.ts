@@ -63,6 +63,19 @@ test("Node and Rust are pinned once, and every pin agrees", () => {
       assert.equal(version, rust, path);
 });
 
+test("the automatic mirror build pins each Node archive to the selected version", () => {
+  const version = read("config/node-version").trim();
+  const records = read("config/node-sha256").trim().split("\n");
+  const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+  assert.equal(records.length, platforms.length);
+  for (const platform of platforms) {
+    const filename = "node-v" + version + "-" + platform + ".tar.gz";
+    const pins = records.filter((line) => line.endsWith("  " + filename));
+    assert.equal(pins.length, 1, filename);
+    assert.match(pins[0].split(" ")[0], /^[0-9a-f]{64}$/);
+  }
+});
+
 test("Kubo installs only against the SHA-512 pinned in the repository", () => {
   const script = read("intent-service-rs/host-setup.sh");
   for (const platform of [
@@ -166,15 +179,18 @@ test("wallet and landing release records must publish the approved contacts and 
       `Policy: ${policy}`,
       "Expires: 2030-01-01T00:00:00Z",
     ].join("\r\n");
-    const check = (contents: string) =>
+    const check = (contents: string, days = 0) =>
       verifyContactRecord(
         contents,
         canonical,
         [contact, backup],
         [policy],
         now,
+        days,
       );
     check(record);
+    check(record, 364);
+    assert.throws(() => check(record, 365), /Renew security/);
     assert.throws(() => check(record.replace(contact, backup)), /contact/);
     assert.throws(
       () => check(record.replace(`Policy: ${policy}`, "# no policy")),
@@ -206,12 +222,13 @@ test("the release preflight checks the built files for both site origins", async
   await copyFile(join(root, script), join(fixture, script));
   const contact = "mailto:report@example.invalid";
   const policy = "https://example.invalid/policy";
-  const run = () =>
+  const run = (...extra: string[]) =>
     execFileSync(
       process.execPath,
       [
         "--experimental-strip-types",
         script,
+        ...extra,
         "--contact",
         contact,
         "--policy",
@@ -232,6 +249,9 @@ test("the release preflight checks the built files for both site origins", async
     );
   }
   assert.match(run(), /app\.sealpool\.app[\s\S]*for sealpool\.app/);
+  assert.throws(() => run("--renew-within-days", "2"), /Renew security/);
+  for (const days of ["", "-1", "1.1", "NaN", "Infinity"])
+    assert.throws(() => run(`--renew-within-days=${days}`), /whole number/);
   const landing = join(fixture, "apps/landing/dist/.well-known/security.txt");
   await writeFile(
     landing,

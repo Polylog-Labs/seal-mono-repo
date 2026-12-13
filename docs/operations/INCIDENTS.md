@@ -24,6 +24,24 @@ Keep the contact sheet (phone numbers, registrar and hosting support lines, ever
 offline and outside this repository. Two people agree on every message before it is posted, and
 on every new address (URL, CID, onion address) users are sent to.
 
+### Reporting contact
+
+Keep the primary and backup responders and the renewal owner on the private
+roster. Check both sites and the reviewed [disclosure policy](https://sealpool.app/security-policy.txt)
+after publishing. For advance notice, run this check with a renewal window that
+leaves the team enough time to update both records. This example uses 30 days.
+
+```sh
+node --experimental-strip-types scripts/ops/check-security-contacts.ts --published \
+  --contact mailto:security@sealpool.app --policy https://sealpool.app/security-policy.txt \
+  --renew-within-days 30
+```
+
+The check makes public HTTP requests only. With approval, send a benign test
+report, confirm receipt by both responders and exercise escalation. Record
+the date, outcome and follow-up in the launch decision. Keep messages and
+private addresses off the public tracker.
+
 ## What users are told, everywhere
 
 - **Never** ask users to sign, approve, connect, upload a file or type their recovery words in
@@ -47,8 +65,17 @@ on every new address (URL, CID, onion address) users are sent to.
   the exact bytes of every file listed in the [release manifest](../../scripts/release/README.md);
 - the relayer's `/relay/health`: live, on the expected chain, signing, a chain head younger than
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
+- On chain 1, the pool and full relayer commit must match the locally verified release.
+  The commit is a label. Verify the [installed executables](../../scripts/release/README.md#linux-executables)
+  against the signed manifest at their final paths, including after a restart or rollback.
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
   executor's runway at its daily budget.
+- For each optional `--backup https://archive.example`, the probe reads only
+  `/archive/backup/info`. It checks the format, bucket size and separate read
+  and write signals. It never requests an account slot or follows advertised peers.
+  Omit the flag for services without backups. Repeat it for each approved archive.
+  An archive may be readable even when it needs [more capacity](SIMPLE_RELAYER.md#set-a-backup-budget).
+  Monitor physical free space on the database and WAL volumes separately.
 
 It exits 1 when a check fails and 2 on a usage error, so any cron job or uptime monitor that
 alerts on a non-zero exit can run it:
@@ -67,7 +94,8 @@ operator, cadence and last rehearsal in the candidate evidence. Supply the appro
 wallet and relayer endpoints, and a local copy of the verified signed release manifest.
 
 From the probe host, rehearse with an unhealthy test relayer and, separately, a test wallet
-serving HTML that differs from the approved manifest. For each case, verify that the designated
+serving HTML that differs from the approved manifest. Also check that an old relayer
+revision triggers a separate alert on chain 1. For each case, verify that the designated
 destination receives an alert, then restore the healthy target and verify that the alert clears.
 Record the outcomes and timestamps in the candidate evidence. Keep destinations and credentials
 in the private operations roster.
@@ -233,11 +261,29 @@ signers (transaction [hash]). The pool manager cannot move user funds. No action
 3. Check recovery against independently retained records. Retrieve known encrypted deliveries and account backups, compare their contents, and check open-order status and reservations. Reconcile accepted writes after the backup point with surviving service replicas, clients and the canonical chain. Document any missing interval and affected functions. A chain receipt alone cannot reconstruct an encrypted delivery opening.
 4. Keep the old writer fenced. Use the matching executor journal and private configuration, verify the chain and pool pins, and reconcile pending signed transactions and executor nonces before allowing new signatures. Start one recovered lane, check archive health and book reads, then verify a new authorized action before restoring normal traffic. Restore other lanes with their own keys and journals.
 
-The local drill uses the app and Rust relayer on an Ethereum fork. Its first run leaves an open order, payment delivery and account backup. It stops the signer, restores a dump into a fresh TLS cluster, checks those records through the restarted service and repeats the payment flow with new accounts. Run it with the fork RPC and block from the qualification record.
+### Rehearse database recovery on a fork
+
+The browser sends and collects a payment and makes withdrawals through the Rust
+relayer. The drill reads every stored memo through the service and checks its
+Keccak hash. It stops the signer, restores the dump to a fresh PostgreSQL
+cluster, restarts the service and checks the same memos again. New accounts
+then use the restored service. Check account backups, outstanding orders and
+operator records separately as described above.
 
 ```sh
-just full-e2e-test --restore-db --grep 'a 300 USDC limit order'
+SEAL_FORK_MIN_PRICE_SECONDS=2100 just full-e2e-test --restore-db hash-based-core.spec.ts
 ```
+
+Set `ETHEREUM_MAINNET_RPC` to an archive endpoint. The default fork starts at
+the latest finalized block. `SEAL_FORK_BLOCK` pins a specific block. Record
+the selected block with the results.
+
+Anvil advances its clock while ETH/USD and USDC/USD stay at their original
+rounds. The optional `SEAL_FORK_MIN_PRICE_SECONDS` check verifies that
+both rounds have enough time left for setup and both browser runs before
+starting a new fork. The example asks for 35 minutes. Choose the duration using previous
+runs on the same host. If time is short, choose a newer finalized block after
+the feed updates. Each wallet quote still uses the normal freshness checks.
 
 ## RPC outage
 
@@ -250,7 +296,7 @@ just full-e2e-test --restore-db --grep 'a 300 USDC limit order'
 3. Watch `seal_chain_head_age_seconds` and `seal_rpc_errors_total` return to normal, then adjust
    `SEAL_RPC_RATE` to the new provider's limit.
 
-On the pinned Ethereum fork, `just full-e2e-test --failover-rpc --grep 'a 300 USDC limit order'` exercises the operator switch. A loopback RPC endpoint first serves the working fork, then returns HTTP 503. The drill checks that the relayer reports the missing head, restarts on the other endpoint, verifies the pool and executor, and repeats the browser payment. Both endpoints serve the same Anvil state. Rehearse with the two configured providers on the release host as well.
+On the same type of fork, `just full-e2e-test --failover-rpc hash-based-core.spec.ts` exercises the operator switch. Combine `--restore-db` and `--failover-rpc` to test both before the second browser run. A loopback RPC endpoint first serves the working fork, then returns HTTP 503. The drill checks that the relayer reports the missing head, restarts on the other endpoint, verifies the pool and executor, and repeats the browser payment. Both endpoints serve the same Anvil state. Rehearse with the two configured providers on the release host as well.
 
 **Tell users:** "Our relayer cannot reach Ethereum through its provider, so swaps and relayed
 actions are delayed. Your funds are safe. The app reads the chain through its own RPC, and the

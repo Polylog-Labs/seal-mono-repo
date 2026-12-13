@@ -71,7 +71,7 @@ async function watchFrames(page: Page) {
       const orders = document.querySelector(".overview-orders .orders-panel");
       const positions = document.querySelector(".overview-assets");
       const figure = balance?.querySelector('[data-testid="private-balance"]');
-      const frame = {
+      const frame: Omit<Frame, "t"> = {
         boot: [...document.querySelectorAll(".boot-screen")].some(shown),
         progress: [...document.querySelectorAll(".boot-progress")].some(shown),
         cover: !!document.querySelector(".boot-cover"),
@@ -295,9 +295,12 @@ test("with nothing saved to show, the Overview appears by the bound, each sectio
   const frames = await watchFrames(page);
   chain.hold();
   await page.reload();
-  await expect(page.locator(".overview-top .balance-card")).toBeVisible({
-    timeout: 10_000,
-  });
+  // Loading the wallet and opening storage precede the hold. Wait for the
+  // recorded frame so the assertion below measures the interval the user sees.
+  await expect.poll(async () => (await frames()).opened).toBeDefined();
+  await expect
+    .poll(async () => (await frames()).frames.at(-1)?.balance)
+    .toBe("loading");
   const { frames: seen, opened } = await frames();
   const shown = sectionsTogether(seen);
   // The bound, from when the account opened: not sooner, and never waiting for the chain, which

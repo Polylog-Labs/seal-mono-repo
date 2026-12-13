@@ -1,0 +1,287 @@
+import { Log, type Provider, ZeroHash, toBeHex } from "ethers";
+import { describe, expect, it, vi } from "vitest";
+import { SEAL_POOL } from "./abi.js";
+import {
+  KEPT_DEPTH,
+  LOG_SPAN,
+  PoolHistory,
+  decodePoolLog,
+  memoryHistoryStore,
+} from "./history.js";
+
+const deploymentBlock = 100;
+const pool = toBeHex(0xabc, 20);
+const word = (n: number) => toBeHex(n, 32);
+const kept = deploymentBlock + 2;
+const latest = kept + KEPT_DEPTH;
+
+function fixture(head = latest) {
+  const store = memoryHistoryStore();
+  const getBlock = vi.fn(async (tag: number | "latest") => {
+    const number = tag === "latest" ? head : tag;
+    return { number, hash: word(number), timestamp: 1_700_000_000 + number };
+  });
+  type Range = { fromBlock: number; toBlock: number };
+  const getLogs = vi.fn<(filter: Range) => Promise<Log[]>>();
+  const provider = { getBlock, getLogs } as unknown as Provider;
+  const history = new PoolHistory({
+    chainId: 1,
+    pool,
+    deploymentBlock,
+    provider,
+    store,
+  });
+  function event(block: number, index: number, name: string, args: unknown[]) {
+    return new Log(
+      {
+        ...SEAL_POOL.encodeEventLog(SEAL_POOL.getEvent(name)!, args),
+        address: pool,
+        blockNumber: block,
+        blockHash: word(block),
+        transactionIndex: 0,
+        transactionHash: word(block + 1000),
+        index,
+        removed: false,
+      },
+      provider,
+    );
+  }
+  const deposit = (block: number, leaf: number) =>
+    event(block, 0, "Deposit", [7, word(10 + leaf), leaf, 50, 500, ZeroHash]);
+  const first = deposit(deploymentBlock, 0);
+  const second = deposit(deploymentBlock + 1, 1);
+  getLogs.mockImplementation(async ({ fromBlock, toBlock }) =>
+    [first, second].filter(
+      (log) => log.blockNumber >= fromBlock && log.blockNumber <= toBlock,
+    ),
+  );
+  return { history, store, getLogs, getBlock, event, first, second };
+}
+
+describe("pool history checkpoints", () => {
+  it("retries an incomplete page from deployment after a failed sync", async () => {
+    const { history, store, getLogs, second } = fixture();
+    getLogs.mockResolvedValueOnce([second]);
+
+    await expect(history.sync()).rejects.toThrow("Leaf 0 is missing");
+    const afterFailure = await store.load();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+    expect(afterFailure).toBeUndefined();
+    expect(getLogs).toHaveBeenCalledTimes(2);
+    expect(getLogs).toHaveBeenLastCalledWith({
+      address: pool,
+      fromBlock: deploymentBlock,
+      toBlock: latest,
+    });
+    expect((await store.load())?.logs).toHaveLength(2);
+  });
+
+  it("recovers a checkpoint saved by an older wallet with a missing leaf", async () => {
+    const { history, store, getLogs, second } = fixture();
+    await store.replace({
+      chainId: 1,
+      pool,
+      from: deploymentBlock,
+      through: kept,
+      hash: word(kept),
+      logs: [decodePoolLog(second)!],
+    });
+    await expect(history.sync()).rejects.toThrow("Leaf 0 is missing");
+    expect(await store.load()).toBeUndefined();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+    expect(getLogs).toHaveBeenNthCalledWith(1, {
+      address: pool,
+      fromBlock: kept + 1,
+      toBlock: latest,
+    });
+    expect(getLogs).toHaveBeenNthCalledWith(2, {
+      address: pool,
+      fromBlock: deploymentBlock,
+      toBlock: latest,
+    });
+  });
+
+  it("shares a sync, keeps only deep logs and rebuilds after a reorg", async () => {
+    const { history, store, getLogs, getBlock, event, first, second } =
+      fixture();
+    const root = event(latest, 0, "RootCommitted", [word(30), 2]);
+    getLogs.mockResolvedValueOnce([root, second, first]);
+    const sync = history.sync();
+    expect(history.sync()).toBe(sync);
+    const view = await sync;
+    expect(view.logs.map((log) => log.block)).toEqual([100, 101, latest]);
+    expect(view.committedRoot(2)?.root).toBe(word(30));
+    expect((await store.load())?.through).toBe(kept);
+    expect((await store.load())?.logs).toHaveLength(2);
+
+    // An interrupted tail download leaves the verified checkpoint intact.
+    getLogs.mockRejectedValueOnce(new Error("offline"));
+    await expect(history.sync()).rejects.toThrow("offline");
+    expect((await history.sync()).roots).toEqual([]);
+    expect(getLogs).toHaveBeenLastCalledWith({
+      address: pool,
+      fromBlock: kept + 1,
+      toBlock: latest,
+    });
+
+    getBlock.mockResolvedValueOnce({
+      number: kept,
+      hash: word(900),
+      timestamp: 1_700_000_100,
+    });
+    getLogs.mockResolvedValueOnce([first]);
+    expect((await history.sync()).leaves).toEqual([word(10)]);
+    expect(getLogs).toHaveBeenLastCalledWith({
+      address: pool,
+      fromBlock: deploymentBlock,
+      toBlock: latest,
+    });
+    await history.reset();
+    expect(await store.load()).toBeUndefined();
+  });
+
+  it("retries a provider's range limit without skipping a boundary log", async () => {
+    const end = deploymentBlock + LOG_SPAN - 1;
+    const { history, getLogs, first, event } = fixture(end);
+    const middle = deploymentBlock + Math.floor(LOG_SPAN / 2);
+    const second = event(middle, 0, "Deposit", [
+      7,
+      word(11),
+      1,
+      50,
+      500,
+      ZeroHash,
+    ]);
+    getLogs
+      .mockRejectedValueOnce(new Error("block range limit"))
+      .mockResolvedValueOnce([first])
+      .mockResolvedValueOnce([second]);
+
+    const view = await history.sync();
+    expect(view.leaves).toEqual([word(10), word(11)]);
+    expect(getLogs.mock.calls).toEqual([
+      [{ address: pool, fromBlock: deploymentBlock, toBlock: end }],
+      [{ address: pool, fromBlock: deploymentBlock, toBlock: middle - 1 }],
+      [{ address: pool, fromBlock: middle, toBlock: end }],
+    ]);
+  });
+});
+
+describe("wallet logs from the compiled pool ABI", () => {
+  it("decodes repeated deposits, payments and consolidations from out-of-order logs", async () => {
+    const { history, getLogs, event } = fixture();
+    const token = toBeHex(10, 20);
+    const recipient = toBeHex(11, 20);
+    const relayer = toBeHex(12, 20);
+    const nfs = Array.from({ length: 8 }, (_, i) => word(40 + i));
+    const deposit = (index: number) =>
+      event(100, index + 1, "Deposit", [7, word(10), index, 50, 500, word(90)]);
+    const payment = event(101, 0, "Transact", [
+      word(20),
+      word(21),
+      word(11),
+      word(12),
+      word(13),
+      2,
+      word(95),
+      ZeroHash,
+    ]);
+    const merge = event(102, 0, "Consolidate", [
+      nfs,
+      word(14),
+      5,
+      word(96),
+      word(91),
+    ]);
+    getLogs.mockResolvedValueOnce(
+      [
+        event(100, 0, "PositionRegistered", [7, token, 1]),
+        deposit(0),
+        deposit(1),
+        payment,
+        event(101, 1, "Payout", [7, 250, 25, recipient, relayer, 3]),
+        event(101, 2, "PayoutDeferred", [recipient, 22]),
+        merge,
+      ].reverse(),
+    );
+
+    const view = await history.sync();
+    expect(view.indicesOf(word(10))).toEqual([0, 1]);
+    expect(view.indexOf(word(10))).toBe(0);
+    expect(view.spentBy(word(20))).toBe(payment.transactionHash);
+    expect(view.spentBy(nfs[7])).toBe(merge.transactionHash);
+    expect(view.logs).toMatchObject([
+      { event: "PositionRegistered", positionId: word(7), token, mode: 1 },
+      { event: "Deposit", amount: "50", shares: "500", leaf: 0 },
+      { event: "Deposit", amount: "50", shares: "500", leaf: 1 },
+      { event: "Transact", firstIndex: 2, memoHash: word(95) },
+      {
+        event: "Payout",
+        shares: "250",
+        assets: "25",
+        recipient,
+        relayer,
+        fee: "3",
+      },
+      { event: "Consolidate", leaf: 5, nf: nfs, memoHash: word(96) },
+    ]);
+    expect(view.rebuildLogs().logs).toMatchObject([
+      { event: "Deposit", hint: word(90), index: 0 },
+      { event: "Deposit", hint: word(90), index: 1 },
+      { event: "Transact", cm: [word(11), word(12), word(13)] },
+      { event: "Consolidate", hint: word(91), cm: word(14) },
+    ]);
+    expect(view.witnessLeaves(0)).toEqual([]);
+    expect(() => view.witnessLeaves(7)).toThrow(/history has not read/);
+  });
+
+  it("recovers the complete page if the first deposit data was truncated", async () => {
+    const { history, store, getLogs, first, second } = fixture();
+    const truncated = new Log({ ...first, data: "0x" }, first.provider);
+    expect(decodePoolLog(truncated)).toBeUndefined();
+    getLogs.mockResolvedValueOnce([truncated, second]);
+    await expect(history.sync()).rejects.toThrow("Leaf 0 is missing");
+    expect(await store.load()).toBeUndefined();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+  });
+
+  it("waits for a mined head and a canonical response after a reorg", async () => {
+    const { history, getBlock, getLogs, first, store } = fixture();
+    getBlock.mockResolvedValueOnce({ number: latest, hash: "", timestamp: 0 });
+    await expect(history.sync()).rejects.toThrow("no latest block");
+    expect(getLogs).not.toHaveBeenCalled();
+
+    const removed = new Log({ ...first, removed: true }, first.provider);
+    getLogs.mockResolvedValueOnce([removed]);
+    await expect(history.sync()).rejects.toThrow("removed log");
+    expect(await store.load()).toBeUndefined();
+    expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+  });
+
+  it.each([{ chainId: 11155111 }, { pool: toBeHex(123, 20) }, { from: 99 }])(
+    "reads from deployment when the store belongs elsewhere: %o",
+    async (other) => {
+      const { history, getLogs, store } = fixture();
+      await store.replace({
+        chainId: 1,
+        pool,
+        from: deploymentBlock,
+        through: kept,
+        hash: word(kept),
+        logs: [],
+        ...other,
+      });
+      expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
+      expect(getLogs).toHaveBeenCalledWith({
+        address: pool,
+        fromBlock: deploymentBlock,
+        toBlock: latest,
+      });
+      expect(await store.load()).toMatchObject({
+        chainId: 1,
+        pool,
+        from: deploymentBlock,
+      });
+    },
+  );
+});

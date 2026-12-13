@@ -18,14 +18,15 @@ import {
   useRfqProgress,
   type RfqProgress,
 } from "../../src/rfq-progress";
-import type { DarkPoolResult, MakerOffer } from "../../src/rfq-route";
+import type {
+  ListedMaker,
+  MakerOffer,
+  QuoteDisplay,
+  RfqStage,
+} from "../../src/rfq-route";
 import { rfqReceive } from "../../src/trade-receive";
 import { applyAppearance, readAppearance } from "../../src/use-theme";
-import type { Config, TokenSymbol } from "../../src/types";
-import {
-  type RfqListing,
-  type RfqStage,
-} from "@seal-pool/sdk";
+import type { TokenSymbol } from "../../src/types";
 // The application's stylesheets, in main.tsx's order.
 import "../../src/styles.css";
 import "../../src/preview/preview.css";
@@ -39,7 +40,6 @@ import "../../src/compact-modals.css";
 import "../../src/account-polish.css";
 import "../../src/shell.css";
 import "../../src/position-app.css";
-import { testXWingKey } from "../../test-support/xwing-key";
 
 /**
  * A private-quote trade being settled, as the Swap page shows it: the quote list
@@ -49,8 +49,8 @@ import { testXWingKey } from "../../test-support/xwing-key";
  * Synthetic data for browser tests; never imported by the application.
  */
 applyAppearance(readAppearance());
-const config = mock as unknown as Config;
-const positions = config.walletDeployment!.positions;
+const config = mock;
+const positions = config.walletDeployment.positions;
 const sell = positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!;
 const buy = positions.find((p) => p.symbol === "USDT" && p.mode === "idle")!;
 const query = new URLSearchParams(location.search);
@@ -60,15 +60,11 @@ const MAKER = "0x86bB9144D439d6227092f08004Cd58E5912ccA61";
 const REQUEST = `0x${"5a".repeat(32)}`;
 const now = Date.now();
 const seconds = Math.floor(now / 1000);
-const listing: RfqListing = {
-  version: 2,
+const listing: ListedMaker = {
   maker: MAKER,
-  encryptionKey: testXWingKey("ab", "rfq").slice(2),
   pairs: [{ sellPosition: sell.id, buyPosition: buy.id }],
   minShares: 10n ** 12n,
   maxShares: 5n * 10n ** 15n,
-  expiresAt: seconds + 3600,
-  signature: "0x",
 };
 // 100 USDC for 99.6908 USDT; the quote was taken half a minute ago.
 const offer: MakerOffer = {
@@ -79,12 +75,11 @@ const offer: MakerOffer = {
   feeShares: 692_210n * 10n ** 6n,
   validUntil: seconds + (query.get("expired") ? -5 : 60),
 };
-const result = {
+const result: QuoteDisplay = {
   phase: "quoted",
   round: { request: { id: REQUEST } },
-  relayQuote: {},
   offers: [offer],
-} as unknown as DarkPoolResult;
+};
 /** The stages up to `last`, as `acceptQuote` reports them over a typical trade. */
 const timeline: [RfqStage, number][] = [
   ["proving", 300],

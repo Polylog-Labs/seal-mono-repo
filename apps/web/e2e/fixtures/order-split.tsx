@@ -47,10 +47,12 @@ const note = 2400_000000n,
   order = 100_000000n;
 // Idle USDC: 10^6 shares a token unit.
 const SHARES = 1_000_000n;
-const notes = [
-  { leaf: 1n, value: note * SHARES },
-  { leaf: 2n, value: small * SHARES },
-];
+const notes = [note, small].map((value, index) => ({
+  cm: "0x" + (index + 1).toString(16).padStart(64, "0"),
+  shares: value * SHARES,
+  index,
+  committed: true,
+}));
 const balance = note + small;
 const plan = orderNotes(notes, order * SHARES)!;
 const held = plan.held / SHARES;

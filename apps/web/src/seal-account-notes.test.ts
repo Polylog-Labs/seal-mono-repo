@@ -4,6 +4,7 @@ import {
   InsufficientSharesError,
   type PositionWallet,
 } from "@seal-pool/sdk/stark";
+import { orderNotes, splitFeeHold, splitsFirst } from "./order-notes";
 import { errorText } from "./errors";
 import { SealAccountWallet } from "./seal-account";
 import { FundsTooLowError } from "./seal-errors";
@@ -17,6 +18,7 @@ function account(
   spent: number[],
   inFlightNullifiers: string[] = [],
   provider = {} as Provider,
+  clock = { time: 1 },
 ) {
   const held = [0, 1, 2].map((index) => ({
     file: { sk: [1n] },
@@ -45,12 +47,19 @@ function account(
         },
       ]
     : [];
-  const view = { time: 1, logs: [] };
+  const legs: PositionWallet["state"]["legs"] = [];
+  const view = {
+    get time() {
+      return clock.time;
+    },
+    logs: [],
+    committedRoot: () => true,
+  };
   const sdk = {
     state: {
       pool: "0x" + "22".repeat(20),
       intents: [],
-      legs: [],
+      legs,
       inFlight,
       sent: [],
     },
@@ -58,7 +67,14 @@ function account(
     sync: async () => view,
     notes: () => held,
     spendable: () =>
-      held.filter((n) => !n.spent && !inFlightNullifiers.includes(n.nf)),
+      held.filter(
+        (n) =>
+          !n.spent &&
+          !inFlightNullifiers.includes(n.nf) &&
+          !legs.some(
+            (l) => l.deadline >= view.time && l.nullifiers.includes(n.nf),
+          ),
+      ),
     // A batched payment of 25 over one 30-share note: its change is 5.
     inFlightFunds: () =>
       inFlightNullifiers.length
@@ -98,6 +114,53 @@ describe("notes with one commitment at several leaves", () => {
     expect(wallet.inFlightFunds).toMatchObject([
       { position: USDC, spends: 30n, change: 5n, batch: true },
     ]);
+  });
+});
+
+describe("orders after a private quote", () => {
+  const leg = (deadline: number) => ({
+    tradeHash: nf(11),
+    deadline,
+    nullifiers: [nf(1)],
+    receives: nf(12),
+  });
+
+  it("keeps the leg reserved through its deadline and reviews a split after expiry", async () => {
+    const clock = { time: 1 };
+    const wallet = account([], [], undefined, clock);
+    wallet.sdk.state.legs.push(leg(1));
+    await wallet.sync();
+    expect(wallet.heldShares(USDC)).toBe(30n);
+    expect(wallet.freeNotes(USDC).map((n) => n.index)).toEqual([0, 2]);
+    expect(wallet.rfqExposedNotes(USDC).size).toBe(0);
+
+    clock.time = 2;
+    await wallet.sync();
+    expect(wallet.heldShares(USDC)).toBe(0n);
+    const free = wallet.freeNotes(USDC);
+    expect(free).toHaveLength(3);
+    const exposed = wallet.rfqExposedNotes(USDC);
+    expect(exposed).toEqual(new Set([BigInt(CM)]));
+    expect(wallet.rfqExposedNotes(nf(13)).size).toBe(0);
+    const plan = orderNotes(free, 30n, exposed);
+    expect(plan).toEqual({ held: 30n, resplit: true });
+    expect(splitsFirst(free, 30n, exposed, true)).toBe(true);
+    expect(splitsFirst(free, 30n, exposed, false)).toBe(true);
+    expect(splitFeeHold(free, plan!, 30n, 1n)).toBeUndefined();
+    expect(splitFeeHold(free, plan!, 30n, 31n)).toBe("fee");
+  });
+
+  it("ignores a spent or in-flight copy when another leaf has the same commitment", async () => {
+    for (const wallet of [account([1]), account([], [nf(1)])]) {
+      wallet.sdk.state.legs.push(leg(0));
+      await wallet.sync();
+      const exposed = wallet.rfqExposedNotes(USDC);
+      expect(exposed.size).toBe(0);
+      expect(orderNotes(wallet.freeNotes(USDC), 60n, exposed)).toEqual({
+        held: 60n,
+        leaves: [BigInt(CM), BigInt(CM)],
+      });
+    }
   });
 });
 
@@ -216,4 +279,33 @@ describe("open orders over notes with one commitment", () => {
     await wallet.sync();
     expect(new Set(wallet.spendable.map((n) => n.nf)).size).toBe(3);
   });
+});
+
+it("shows a payment discovered by an order refresh on Transfers", async () => {
+  const wallet = account([]);
+  const sdk = wallet.sdk;
+  const first = await sdk.sync();
+  const [payment] = sdk.notes(first);
+  let reads = 0;
+  sdk.sync = async () => {
+    reads++;
+    return first;
+  };
+  sdk.notes = () =>
+    reads > 1 ? [{ ...payment, kind: "claimable", source: "received" }] : [];
+  sdk.spendable = () => [];
+  sdk.intents = async () => {
+    await sdk.sync();
+    return [];
+  };
+  sdk.intentsAt = () => [];
+
+  await wallet.sync();
+  expect(wallet.currentIntents()).toEqual([]);
+  expect(reads).toBe(1);
+  expect(wallet.claimable).toEqual([]);
+
+  expect(await wallet.intents()).toEqual([]);
+  expect(reads).toBe(2);
+  expect(wallet.claimable.map((note) => note.cm)).toEqual([CM]);
 });

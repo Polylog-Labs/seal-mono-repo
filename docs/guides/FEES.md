@@ -39,8 +39,12 @@ Direct submission pays network gas without an execution service charge. An unava
 
 ## Order fees
 
-A swap or limit order sends no transaction of its own: its proof goes to the relayer's order book for free, and the solver's fill is the one transaction. The solver pays its gas, which comes off the market quote as the review's **Solver gas**. A swap of notes from the last few minutes costs nothing extra: the fill commits the pool's newest root as it goes. A withdrawal, payment or collect of such notes commits that root in its own transaction, and its relay fee includes that cost. The solver also pays the protocol fee on each fill, as a share of what you receive, in the received token. The fee starts at **0%**. The pool manager can set it from 0% to **0.25%**; a decrease applies at once and an increase takes 14 days. The review shows it while it is above 0%. You receive at least the amount in the review, whatever the fee.
+Publishing a swap or limit order to the order book is free. The solver pays gas to fill it. For a market swap, the review shows **Solver gas** as a deduction from the market quote.
+
+If the pool has yet to record a root containing your funds, a market swap can record it during the fill. A limit order needs that root before publication. You can wait or sign a separate wallet transaction to record the root and pay its gas. If you split a note first, the review shows the separate fee for the split.
+
+The solver pays the protocol fee on top of your credit in the received token. The fee starts at **0%** and is capped at **0.25%**. A decrease takes effect immediately. An increase takes at least 14 days. The review shows any active fee. A fill must still credit the amount required by your order.
 
 Price impact and the slippage you allow affect what a market order receives. The solver's own route costs, such as Uniswap liquidity fees, are the solver's. See [Swap](SWAP.md#costs-and-dependencies).
 
-Makers earn through the spread in their quotes. A relayer, including Polylog's, can charge only the separate execution fee authorized by the user. See [Private quotes](SWAP.md#private-quotes).
+In the hosted [Private quotes](SWAP.md#private-quotes) flow, the maker includes its spread and any network cost in the amount it offers you. The wallet sets the separate public relayer fee to zero.

@@ -17,7 +17,7 @@ use crate::{
         journal::{self, Journal},
     },
     tests::{postgres::Database, support},
-    transport::{api, rpc::Rpc},
+    transport::{api, deposit_addresses::RegistrationQuota, rpc::Rpc},
 };
 use alloy::{
     primitives::{Address, B256, Bytes, U256, address, b256},
@@ -378,6 +378,18 @@ const SCOPE: Scope = Scope {
     chain_id: 11155111,
     factory: FACTORY,
 };
+#[test]
+fn daily_registration_limits_are_ephemeral_and_a_late_request_cannot_reset_them() {
+    let quota = RegistrationQuota::default();
+    let key = [1; 32];
+    assert!(quota.take(&key, 1, 86_399));
+    assert!(!quota.take(&key, 1, 86_399));
+    assert!(quota.take(&key, 1, 86_400));
+    assert!(!quota.take(&key, 1, 86_399));
+    assert!(!quota.take(&key, 1, 86_401));
+    assert!(RegistrationQuota::default().take(&key, 1, 86_401));
+}
+
 fn address(n: u64) -> Address {
     Address::left_padding_from(&n.to_be_bytes())
 }
@@ -396,6 +408,7 @@ async fn registrations_are_capped_per_client_unfunded_ones_make_room_and_entries
     };
     let (alice, bob) = ([1u8; 32], [2u8; 32]);
     let now = 1_000 * 86_400 + 100;
+    let quota = &RegistrationQuota::default();
     let register = |n: u64, client: Option<[u8; 32]>, at: u64| {
         let pool = pool.clone();
         let limits = limits.clone();
@@ -405,7 +418,7 @@ async fn registrations_are_capped_per_client_unfunded_ones_make_room_and_entries
                 SCOPE,
                 address(n),
                 &nth(n),
-                client.as_ref().map(|c| c.as_slice()),
+                || client.is_none_or(|key| quota.take(&key, limits.per_client_per_day, at)),
                 &limits,
                 500,
                 at,
@@ -472,6 +485,14 @@ async fn registrations_are_capped_per_client_unfunded_ones_make_room_and_entries
         register(6, Some(alice), now + 7_500).await,
         Err(Refused::ClientLimit)
     );
+    // Refusing an over-quota registration rolls back the candidate eviction.
+    assert_eq!(store::active(&pool, SCOPE, now + 7_500).await.unwrap(), 3);
+    assert!(
+        store::get(&pool, SCOPE, address(6))
+            .await
+            .unwrap()
+            .is_none()
+    );
     // Only funded addresses left: the list is full.
     for n in [4, 5] {
         let mut funded = store::get(&pool, SCOPE, address(n)).await.unwrap().unwrap();
@@ -484,7 +505,9 @@ async fn registrations_are_capped_per_client_unfunded_ones_make_room_and_entries
         Err(Refused::Full)
     );
     assert_eq!(register(7, None, now + 7_700).await, Err(Refused::Full));
-    // Nothing about who registered an address is stored with it: one counter per client and day.
+    assert!(quota.take(&bob, limits.per_client_per_day, now + 7_700));
+    assert!(!quota.take(&bob, limits.per_client_per_day, now + 7_700));
+    // No client key goes to PostgreSQL, even in a separate counter table.
     let client = pool.get().await.unwrap();
     let columns: Vec<String> = client
         .query(
@@ -497,6 +520,24 @@ async fn registrations_are_capped_per_client_unfunded_ones_make_room_and_entries
         .map(|row| row.get(0))
         .collect();
     assert!(!columns.iter().any(|c| c.contains("client")));
+    let client_table = || async {
+        client
+            .query_one(
+                "SELECT to_regclass('seal_deposit_addresses.clients') IS NOT NULL",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    };
+    assert!(!client_table().await);
+    // Upgrade a database that still holds ephemeral counters from the old service.
+    client.batch_execute(
+        "CREATE TABLE seal_deposit_addresses.clients(client bytea, day bigint, registrations integer);
+         INSERT INTO seal_deposit_addresses.clients VALUES(decode(repeat('12',32),'hex'),1,1);"
+    ).await.unwrap();
+    migrate(&pool).await;
+    assert!(!client_table().await);
     // An unfunded address expires after its day: it is not due, no longer counts, and stays
     // readable for a week before it is deleted.
     let mut quiet = store::get(&pool, SCOPE, address(4)).await.unwrap().unwrap();
@@ -559,7 +600,7 @@ async fn due_addresses_are_leased_so_two_lanes_never_read_one_at_once() {
     let limits = DepositSweeps::default();
     let now = 5_000_000;
     for n in 1..=3 {
-        store::register(&pool, SCOPE, address(n), &nth(n), None, &limits, 0, now)
+        store::register(&pool, SCOPE, address(n), &nth(n), || true, &limits, 0, now)
             .await
             .unwrap()
             .unwrap();
@@ -1036,7 +1077,7 @@ async fn a_watcher_round_follows_the_chain_and_repeats_safely() {
     let now = 7_000_000;
     let limits = config.deposit_sweeps.clone();
     let address = address_of(FACTORY, &terms().checked().unwrap());
-    let registered = store::register(&pool, SCOPE, address, &terms(), None, &limits, 0, now)
+    let registered = store::register(&pool, SCOPE, address, &terms(), || true, &limits, 0, now)
         .await
         .unwrap()
         .unwrap();

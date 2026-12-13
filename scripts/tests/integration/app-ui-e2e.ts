@@ -1,18 +1,25 @@
 // Start a SealPool fork, run the production wallet in Chromium, then stop the services.
 // Use --serve to keep the stack running, --restore-db to rehearse a restore,
 // or --failover-rpc to rehearse a provider outage before a second browser run.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { JsonRpcProvider } from "ethers";
+import {
+  appArtifacts,
+  takeAppBinaries,
+} from "../../lib/batch-qualification.ts";
 import { startForkEnvironment } from "../../lib/position-fork.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
+import { selectForkBlock } from "../support/fork-prices.ts";
 import { rehearseRpcFailover } from "./relayer-rpc-failover.ts";
 import { rehearseRelayerRestore } from "./relayer-restore.ts";
 import { rehearseBuilderFallback } from "./rfq-builder-fork.ts";
 
 const args = process.argv.slice(2);
+const appBinaries = takeAppBinaries(args);
 const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
@@ -54,26 +61,20 @@ if (!upstream)
   throw new Error(
     "Set SEAL_FORK_RPC_URL to an Ethereum mainnet RPC (an archive endpoint), or write .local/mainnet-rpc.env.",
   );
-const block = process.env.SEAL_FORK_BLOCK
-  ? Number(process.env.SEAL_FORK_BLOCK)
-  : await (async () => {
-      const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true });
-      try {
-        const finalized = await source.getBlock("finalized");
-        if (!finalized?.hash)
-          throw new Error("Ethereum RPC did not return a finalized block.");
-        return finalized.number;
-      } finally {
-        source.destroy();
-      }
-    })();
-if (!Number.isSafeInteger(block) || block <= 0)
-  throw new Error("SEAL_FORK_BLOCK must be a mainnet block number.");
+const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true });
+const block = await selectForkBlock(
+  source,
+  process.env.SEAL_FORK_BLOCK,
+  process.env.SEAL_FORK_MIN_PRICE_SECONDS,
+).finally(() => source.destroy());
 
 const directory = resolve(repositoryRoot, ".local/app-ui-e2e");
+const artifacts = appBinaries && (await appArtifacts(appBinaries));
+if (artifacts) console.log("APP_BINARIES", JSON.stringify(artifacts));
 const started = Date.now();
 // Each start deploys a new pool and wipes the directory but Anvil's fork cache.
 const environment = await startForkEnvironment(directory, {
+  appBinaries,
   upstream,
   // The upstream is an archive endpoint: market quotes read it at the fork block, not Anvil.
   marketRpc: upstream,
@@ -147,6 +148,12 @@ try {
     // Fresh accounts execute through the recovered service using the original executor journal.
     exitCode = await runBrowser();
   }
+  if (appBinaries)
+    assert.deepEqual(
+      await appArtifacts(appBinaries),
+      artifacts,
+      "Wallet rehearsal inputs changed",
+    );
   console.log(
     `${exitCode === 0 ? "PASS" : "FAIL"}: app UI integration in ${Math.round((Date.now() - started) / 1000)} s. Relayer log: ${description.serviceLog}`,
   );

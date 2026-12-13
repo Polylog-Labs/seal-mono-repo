@@ -2,13 +2,15 @@
 // which its own transaction commits inline. A leaf landing first leaves that root behind: the
 // relayer's simulation refuses it (`UnknownRoot`) and the wallet proves again. A refund needs an
 // old committed root; an order filled later commits one first.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonRpcProvider, toBeHex } from "ethers";
+import { SEAL_POOL } from "./abi.js";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
 import { InsufficientSharesError } from "./planner.js";
 import {
+  COMMIT_WAIT_SECONDS,
   PositionWallet,
   RefundNotReadyError,
   emptyPositionWalletState,
@@ -62,7 +64,11 @@ const pool = (leaves: number, ...roots: number[]) =>
 const currentOf = (leaves: number) => hex(0xc000 + leaves);
 
 /** A wallet whose syncs read `views` in turn, over a pool contract that answers from them. */
-function wallet(views: PoolView[], prove = vi.fn()) {
+function wallet(
+  views: PoolView[],
+  prove = vi.fn(),
+  options: { signal?: AbortSignal; pollMilliseconds?: number } = {},
+) {
   const w = new PositionWallet({
     chainId: CHAIN,
     pool: POOL,
@@ -75,7 +81,8 @@ function wallet(views: PoolView[], prove = vi.fn()) {
     proofsVerifiedByProver: true,
     state: emptyPositionWalletState(CHAIN, POOL),
     save: async () => {},
-    pollMilliseconds: 1,
+    signal: () => options.signal,
+    pollMilliseconds: options.pollMilliseconds ?? 1,
   });
   let syncs = 0;
   let last = views[0];
@@ -136,6 +143,13 @@ describe("the root a proof names", () => {
       leaves: 64,
       fresh: true,
     });
+  });
+
+  it("refuses a current root if the chain and the synced logs disagree", async () => {
+    const { internals } = wallet([pool(65, 59)]);
+    await expect(internals.rootNow(pool(64, 59), 61)).rejects.toThrow(
+      "does not match its logs",
+    );
   });
 
   it("proves against the current root and again when a leaf landed first", async () => {
@@ -231,6 +245,17 @@ describe("the root a proof names", () => {
     expect(staleRoot({ revert: { name: "UnknownRoot" } })).toBe(true);
     expect(staleRoot(new Error("insufficient funds"))).toBe(false);
   });
+
+  it("recognizes UnknownRoot in a wrapped RPC error or a wallet's short message", () => {
+    const data = SEAL_POOL.encodeErrorResult("UnknownRoot");
+    expect(staleRoot({ info: { error: { data } } })).toBe(true);
+    expect(staleRoot({ shortMessage: `execution reverted: ${data}` })).toBe(
+      true,
+    );
+    const unrelated = { info: {} };
+    unrelated.info = { error: unrelated };
+    expect(staleRoot(unrelated)).toBe(false);
+  });
 });
 
 describe("refunds and orders", () => {
@@ -321,5 +346,163 @@ describe("picking notes", () => {
     expect(w.commitsRoot(USDC.id, 90n)).toBe(false);
     // Only a consolidation first holds it: its note is new.
     expect(w.commitsRoot(USDC.id, 140n)).toBe(true);
+  });
+});
+
+describe("waiting for the root of a deferred order", () => {
+  const view = pool(64, 59);
+  const ready = pool(64, 59, 64);
+  const limit = COMMIT_WAIT_SECONDS * 1000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("needs a commit callback before it can wait on newer notes", async () => {
+    const { internals, syncs } = wallet([view]);
+    await expect(internals.rootCommitted(view, 61)).rejects.toThrow(
+      "rootCommit",
+    );
+    expect(syncs()).toBe(0);
+  });
+
+  it("stops at the deadline even if the pool read never responds", async () => {
+    const { w, internals } = wallet([view]);
+    const sync = vi
+      .spyOn(w, "sync")
+      .mockReturnValue(new Promise<PoolView>(() => {}));
+    const commit = vi.fn(async () => {});
+    const failed = vi.fn();
+    void internals.rootCommitted(view, 61, commit).catch(failed);
+    await vi.advanceTimersByTimeAsync(limit - 1);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: expect.stringContaining("weren't ready"),
+      }),
+    );
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("caps a long polling interval and preserves the last RPC failure", async () => {
+    const { w, internals } = wallet([view], vi.fn(), {
+      pollMilliseconds: limit * 2,
+    });
+    const unavailable = new Error("block still unavailable");
+    const sync = vi.spyOn(w, "sync").mockRejectedValue(unavailable);
+    const failed = vi.fn();
+    void internals.rootCommitted(view, 61, async () => {}).catch(failed);
+    await vi.advanceTimersByTimeAsync(limit);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(unavailable);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refuses a late result even if a suspended page has not run its timers", async () => {
+    const { w, internals } = wallet([ready]);
+    vi.spyOn(w, "sync").mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + limit);
+      return ready;
+    });
+    await expect(
+      internals.rootCommitted(view, 61, async () => {}),
+    ).rejects.toThrow("weren't ready");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts the wait after the user finishes confirming the commit", async () => {
+    const { internals } = wallet([ready]);
+    const commit = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, limit + 1000));
+    });
+    const result = internals.rootCommitted(view, 61, commit);
+    await vi.advanceTimersByTimeAsync(limit + 1000);
+    await expect(result).resolves.toMatchObject({ root: { leaves: 64 } });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("recovers after a failed poll without sending another commit", async () => {
+    const { w, internals } = wallet([ready]);
+    const sync = vi
+      .spyOn(w, "sync")
+      .mockRejectedValueOnce(new Error("temporarily unavailable"));
+    const commit = vi.fn(async () => {});
+    const result = internals.rootCommitted(view, 61, commit);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toMatchObject({ root: { leaves: 64 } });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not ask for a transaction after a cancellation", async () => {
+    const stop = new AbortController();
+    const { internals, syncs } = wallet([ready], vi.fn(), {
+      signal: stop.signal,
+    });
+    const commit = vi.fn();
+    stop.abort(new Error("order cancelled"));
+    await expect(internals.rootCommitted(view, 61, commit)).rejects.toBe(
+      stop.signal.reason,
+    );
+    expect(commit).not.toHaveBeenCalled();
+    expect(syncs()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("observes a rejected commit even if the callback cancels the order", async () => {
+    const stop = new AbortController();
+    const { internals, syncs } = wallet([ready], vi.fn(), {
+      signal: stop.signal,
+    });
+    const commit = async () => {
+      stop.abort(new Error("order cancelled"));
+      throw new Error("commit failed");
+    };
+    await expect(internals.rootCommitted(view, 61, commit)).rejects.toBe(
+      stop.signal.reason,
+    );
+    expect(syncs()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears a transient RPC failure when a later read succeeds without the root", async () => {
+    const { w, internals } = wallet([view], vi.fn(), {
+      pollMilliseconds: limit / 2,
+    });
+    const sync = vi
+      .spyOn(w, "sync")
+      .mockRejectedValueOnce(new Error("temporary error"));
+    const result = expect(
+      internals.rootCommitted(view, 61, async () => {}),
+    ).rejects.toThrow("weren't ready");
+    await vi.advanceTimersByTimeAsync(limit);
+    await result;
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("preserves the cancellation reason during a poll and clears the next timer", async () => {
+    const stop = new AbortController();
+    const { internals, syncs } = wallet([view, ready], vi.fn(), {
+      signal: stop.signal,
+    });
+    const commit = vi.fn(async () => {});
+    const result = internals.rootCommitted(view, 61, commit);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(syncs()).toBe(1);
+    stop.abort(new Error("left the order"));
+    await expect(result).rejects.toBe(stop.signal.reason);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(limit);
+    expect(syncs()).toBe(1);
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 });

@@ -17,12 +17,12 @@
  */
 import { type Log, type Provider } from "ethers";
 import { SEAL_POOL } from "./abi.js";
+import { logPages } from "./logPages.js";
 import type { RebuildLogs } from "./types.js";
 
 /** Logs at least this deep are kept between syncs. */
 export const KEPT_DEPTH = 64;
-/** The widest log query; a provider that refuses it is asked for halves. */
-export const LOG_SPAN = 50_000;
+export { LOG_SPAN } from "./logPages.js";
 
 interface At {
   block: number;
@@ -333,11 +333,6 @@ export interface PoolHistoryOptions {
   store?: PoolHistoryStore;
 }
 
-const rangeLimited = (error: unknown) =>
-  /range|limit|too many|exceed|block range|response size|query returned more/i.test(
-    String((error as { message?: unknown })?.message ?? error),
-  );
-
 /** The pool's history, held once for every wallet of a pool. */
 export class PoolHistory {
   private readonly store: PoolHistoryStore;
@@ -386,6 +381,16 @@ export class PoolHistory {
     const from = kept ? kept.through + 1 : deploymentBlock;
     const fresh = await this.download(from, head.number);
     const logs = [...(kept?.logs ?? []), ...fresh];
+    // Validate the combined leaf sequence before advancing the checkpoint.
+    // Older wallets could save a page with a gap. In that case the next
+    // sync needs to start from deployment to fetch the missing log.
+    let view: PoolView;
+    try {
+      view = new PoolView(head, logs);
+    } catch (error) {
+      if (kept) await this.store.clear();
+      throw error;
+    }
     const keepThrough = head.number - KEPT_DEPTH;
     if (keepThrough >= from) {
       const block = await provider.getBlock(keepThrough);
@@ -399,34 +404,18 @@ export class PoolHistory {
           logs: logs.filter((l) => l.block <= keepThrough),
         });
     }
-    return new PoolView(head, logs);
+    return view;
   }
 
   private async download(from: number, to: number): Promise<PoolEvent[]> {
     const out: PoolEvent[] = [];
-    let span = LOG_SPAN;
-    while (from <= to) {
-      const end = Math.min(to, from + span - 1);
-      let logs: Log[];
-      try {
-        logs = await this.options.provider.getLogs({
-          address: this.options.pool,
-          fromBlock: from,
-          toBlock: end,
-        });
-      } catch (error) {
-        if (span > 1 && rangeLimited(error)) {
-          span = Math.max(1, Math.floor(span / 2));
-          continue;
-        }
-        throw error;
-      }
+    const { provider, pool } = this.options;
+    for await (const logs of logPages(provider, { address: pool }, from, to)) {
       logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
       for (const log of logs) {
         const event = decodePoolLog(log);
         if (event) out.push(event);
       }
-      from = end + 1;
     }
     return out;
   }

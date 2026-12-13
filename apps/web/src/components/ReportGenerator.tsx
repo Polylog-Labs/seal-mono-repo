@@ -8,6 +8,7 @@ import {
   statementFileName,
   type MadeStatement,
 } from "../statements";
+import { statementScreening } from "../deposit-screening";
 import { StatementView } from "./StatementView";
 import type { Config, Session } from "../types";
 import { en, say, t } from "../../../shared/i18n/core";
@@ -77,7 +78,7 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
   const progress =
     step?.step === "chain"
       ? t("Reading the chain…")
-      : step?.step === "screening"
+      : step?.step === "screening" && statementScreening
         ? t("Screening the funding addresses…")
         : step?.step === "proving"
           ? t("Proving with your key: {done} of {total}…", {
