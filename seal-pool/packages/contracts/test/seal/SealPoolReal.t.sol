@@ -325,6 +325,55 @@ contract SealPoolRealTest is Test {
         assertApproxEqAbs(got, 550 * E18, 1e9, "deposit plus 10%");
     }
 
+    function test_prepared_exit_after_transfer_and_yield() public {
+        // Prepare once against the original five deposits. Both proofs use this root.
+        bytes32 root = pool.commitRoot();
+        uint256 committedAt = pool.rootTime(root);
+        Step memory exit = step("aave");
+        bytes memory prepared = transactCall(exit);
+        uint256 id = pool.positionId(address(token), 1);
+        uint256 shares = pool.totalShares(id);
+        uint256 original = pool.previewRedeem(id, shares);
+        assertEq(root, vm.parseJsonBytes32(json, ".aave.root"));
+        assertEq(exit.fee, 0);
+
+        // An unrelated private payment advances the tree before the holder submits.
+        vm.warp(committedAt + 12);
+        doTransfer();
+        assertNotEq(pool.commitRoot(), root);
+        assertEq(pool.rootTime(root), committedAt);
+        assertEq(pool.nextIndex(), 8);
+        aave.setLiquidityIndex(address(token), 1.1e27);
+        token.mint(address(aave), 50 * E18);
+        uint256 owed = pool.previewRedeem(id, shares);
+        assertGt(owed, original);
+
+        // The same calldata is valid through the deadline. Redemption uses the later price.
+        uint256 before = token.balanceOf(alice);
+        vm.warp(exit.expiry);
+        run("prepared withdrawal at expiry", alice, address(pool), 0, prepared);
+        assertEq(token.balanceOf(alice) - before, owed);
+        assertEq(pool.totalShares(id), 0);
+        assertEq(pool.nextIndex(), 11);
+        assertEq(pool.rootTime(root), committedAt);
+        assertTrue(pool.nullifierSpent(nf("aave", 0)));
+        assertTrue(pool.nullifierSpent(nf("aave", 1)));
+    }
+
+    function test_prepared_exit_past_deadline_keeps_the_note() public {
+        pool.commitRoot();
+        Step memory s = step("aave");
+        uint256 id = pool.positionId(address(token), 1);
+        uint256 shares = pool.totalShares(id);
+        vm.warp(s.expiry + 1);
+        vm.expectRevert(SealPool.Expired.selector);
+        pool.transact(s.proof, s.pv, s.recipient, s.relayer, s.fee, s.actionHash, s.memoHash, s.hint, s.expiry);
+        assertEq(pool.totalShares(id), shares);
+        assertEq(pool.nextIndex(), 5);
+        assertFalse(pool.nullifierSpent(nf("aave", 0)));
+        assertFalse(pool.nullifierSpent(nf("aave", 1)));
+    }
+
     function test_intent_fill() public {
         IntentTerms memory t = terms();
         assertEq(
