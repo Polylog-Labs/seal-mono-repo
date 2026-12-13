@@ -91,6 +91,21 @@ describe("Retry-After", () => {
   });
 });
 
+it("rejects an unsupported operation before requesting a quote", async () => {
+  const { request, calls } = scripted([]);
+  const client = relayClient({
+    url: "http://relayer.test",
+    chainId: CHAIN,
+    pool: POOL,
+    fetch: request,
+  });
+  // @ts-expect-error JavaScript callers can pass an operation outside RelayOperation.
+  await expect(client.quote("rfq", FEE_POSITION)).rejects.toThrow(
+    "The relayer does not submit rfq",
+  );
+  expect(calls).toHaveLength(0);
+});
+
 describe("a relay client on a 429", () => {
   beforeEach(() => {
     vi.useFakeTimers();

@@ -6,16 +6,19 @@ import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { describe, expect, it } from "vitest";
 import {
+  PACKED_VIEWING_KEY_BYTES,
   SEAL_ADDRESS_ALPHABET,
   SEAL_ADDRESS_BYTES,
   SEAL_ADDRESS_LENGTH,
   SEAL_ADDRESS_PREFIX,
+  XWING_PUBLIC_KEY_BYTES,
   SealAddressError,
   decodeAddressBytes,
   encodeAddressBytes,
   isSealAddressText,
   packAddressViewingKey,
   sealCheckLetter,
+  unpackAddressViewingKey,
   type SealAddressProblem,
 } from "../paymentAddressFormat.js";
 import {
@@ -255,6 +258,16 @@ const V = JSON.parse(readFileSync(FILE, "utf8"));
 describe("SEAL addresses", () => {
   it("match the published vectors", () => {
     expect(rendered).toBe(readFileSync(FILE, "utf8"));
+  });
+  it.each([-1, 1])("refuses address and key buffers that are off by %i byte", (delta) => {
+    expect(() => encodeAddressBytes(new Uint8Array(SEAL_ADDRESS_BYTES + delta))).toThrow("1,226 bytes");
+    expect(() => packAddressViewingKey(new Uint8Array(XWING_PUBLIC_KEY_BYTES + delta))).toThrow("viewing key length");
+    expect(() => unpackAddressViewingKey(new Uint8Array(PACKED_VIEWING_KEY_BYTES + delta))).toThrow("viewing key length");
+  });
+  it("checks the viewing key before encoding an address", () => {
+    const { pk } = V.accounts[0];
+    const viewingKey = new Uint8Array(XWING_PUBLIC_KEY_BYTES);
+    expect(() => encodeSealAddress({ pk, viewingKey })).toThrow(SealAddressError);
   });
   it("decode to their keys", () => {
     for (const a of V.accounts) {

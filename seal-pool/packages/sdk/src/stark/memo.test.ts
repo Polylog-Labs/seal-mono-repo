@@ -34,6 +34,7 @@ import {
   openEnvelope,
   openNoteMemo,
   sealNoteMemo,
+  randomBlind,
   readNote,
   rootSeed,
   scopeOf,
@@ -48,6 +49,23 @@ const V = JSON.parse(
   readFileSync(new URL("../vectors/xwing-vectors.json", here), "utf8"),
 );
 const hex = (s: string) => hexToBytes(s.startsWith("0x") ? s.slice(2) : s);
+
+test("a blind drops the high bit and redraws words outside the field", () => {
+  // Each buffer is seven big-endian words. Reject p, p with its high bit
+  // set, and the largest 31-bit integer. Retain p - 1 in either encoding.
+  const draws = [
+    "7f000001ff000001ffffffff7f000000ff0000008000000101020304",
+    "00000000000000020000000300000004000000050000000600000007",
+  ];
+  const blind = randomBlind((length) => {
+    assert.equal(length, 28);
+    const draw = draws.shift();
+    assert.ok(draw);
+    return hex(draw);
+  });
+  assert.deepEqual(blind, [0x7f000000, 0x7f000000, 1, 0x01020304, 0, 2, 3]);
+  assert.equal(draws.length, 0);
+});
 
 test("sizes are seal-pool-mono's and seal-client's", () => {
   assert.equal(SUITE, V.suite.id);
