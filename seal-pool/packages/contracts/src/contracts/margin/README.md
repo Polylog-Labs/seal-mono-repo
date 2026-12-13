@@ -1,9 +1,37 @@
-# Wallet-funded margin
+# Optional Aave margin accounts
 
-`SealPublicMarginAdapter` manages isolated Aave accounts for wallet-funded spot margin and Lido yield loops. Each account has a controller and nonce. Its first action determines whether it trades or loops. Aave tracks collateral, variable debt, and liquidation risk at the account address.
+Each adapter deploys its own `SealMarginAccount` implementation. A clone supplies collateral and borrows on Aave V3. Uniswap V3 swaps support spot leverage. With WETH and wstETH configured, a separate account can stake through Lido and loop the position. The first action fixes the account's purpose. Aave records collateral, debt and liquidation risk against the clone. SEAL depositors never back that debt.
 
-Margin and loop opens bind the maximum debt, swap input, and flash fee. They can also bind a minimum post-action health factor. The adapter pays close and unloop proceeds to the controller, with a signed minimum. A staking route needs both WETH and wstETH configured.
+These contracts are experimental. The core pool, its verifiers and its Sepolia deployment have no dependency on them. The wallet and hosted relayer do not offer pool-funded margin.
 
-These contracts are optional. The hash-based pool, its verifiers, and their Sepolia deployment do not depend on them. The margin accounts use assets from the controller's public wallet. The controller can send a transaction directly or sign it for a relayer.
+## Which route to use
 
-`MarginExtensionFork.t.sol` exercises an open and close against Aave and Uniswap, a Lido loop and unwind, and rollback of an open outside its swap budget. Run it with `ETH_RPC_URL` set to a mainnet RPC.
+`SealPublicMarginAdapter` accepts assets from a public wallet. Its controller sends a transaction or signs for a relayer. It supports several markets per account and pays proceeds back to the wallet. A user can already withdraw to a fresh wallet and use this route.
+
+`SealPoolMarginAdapter` combines a direct SEAL withdrawal and a margin action. A failed trade restores the notes. A relayer can submit both the opening and the exit, so the signing address never needs funds or approvals. Each account has one collateral and debt pair. The controller can change Uniswap fee tiers between actions.
+
+Both routes use the same STARK verifier when spending notes. The account, signing address, funding amount, market, trades, health and liquidation are public. A fresh signing key reduces links to a user's main wallet. Key reuse, direct submission, timing, amounts and relayer metadata can still identify the user. An ECDSA key controls the external position and lacks the post-quantum security properties of SEAL's hash-based proofs.
+
+## Pool-funded flow
+
+| Action | Authorization | Destination |
+| --- | --- | --- |
+| `OPEN`, `LOOP`, `ADD_COLLATERAL`, `REPAY` | One direct spend and a controller signature | Exact margin to the account. Surplus and overpayment to an idle SEAL note. |
+| `REDUCE`, `CLOSE`, `UNLOOP` | Controller signature | Net collateral to an idle SEAL note. |
+| `CLOSE` with `pendingShield` | Controller signature | Net collateral stays on the clone until `SHIELD`. |
+| `SHIELD` | Controller signature | Pending collateral to an idle note without a second protocol fee. |
+
+1. Derive a fresh controller locally with [the reference helper](../../../../../../scripts/lib/pool-margin.ts). For the first spend use its first nullifier as `salt`. Keep the same salt for later actions. Derive the account with `accountFor(controller, salt)`. To recover, scan the adapter's `PositionOpened` events, derive each candidate from its salt and compare controller addresses locally. Keep the margin key and recovery words off RPC and relayer connections.
+2. Sign `MarginTypes.Action` as EIP-712 `MarginAction` under `SEAL Pool Margin`, version `1`, the chain ID and the adapter address. Use nonce zero on creation and the clone's next nonce thereafter. Bind the deadline, market, amounts, fee ceilings, swap limits and post-action health floor. OPEN, LOOP, REDUCE and partial UNLOOP require a health floor above 1.0 in 18-decimal units. Choose a buffer for price moves and interest.
+3. For `fund`, prove an ordinary direct withdrawal with the adapter as recipient, the typed digest as `actionHash`, and the signed relayer, fee and deadline. Pass the proof, public values, memo hash and hint to `fund`. The adapter invokes `transactForAction`. Either idle or Aave shares can fund it. OPEN and ADD_COLLATERAL take collateral. REPAY and LOOP take the debt token. Native ETH wraps to WETH.
+4. For an exit call `settle`. The account enforces the signed cap on the protocol fee, computed on withdrawn collateral at `MarginFees.privateFeeBps()`. The net amount must meet `minAssetsOut`. A nonzero relayer fee requires submission by that relayer. It comes from the pool payout on funding and the released collateral on settlement. Fees to the relayer are capped at 10% of the specified margin or gross proceeds.
+
+Use a fresh `PositionWallet.prepareDepositNote()` for each possible refund or exit. Put its precommitment in `refundPrecommitment` or `outputPrecommitment` respectively and its deposit hint in `recoveryHash`. Set the matching `minRefundShares` or `minSharesOut`. The pool spend's hint is separate. A positive deposit requires a nonzero precommitment and hint. Only the wallet can check they belong together. Use the registered idle token address as `settlementPosition`, or zero to return WETH as ETH.
+
+If deposits are unavailable, sign a separate CLOSE with `pendingShield` and zero deposit fields. This can remove debt while funds remain public on the clone. A later SHIELD needs a working deposit route. There is no wallet payout or administrative recovery path.
+
+## Checks
+
+Run `just test-contracts` for local tests. Set `ETH_RPC_URL` to an Ethereum mainnet RPC and optionally `FORK_BLOCK` to include the Aave, Uniswap and Lido fork tests. Those tests stub proof verification.
+
+Run `just test-pool-margin-fork` for the pinned WASM prover and on-chain verifier on local Anvil. Optionally set `ETHEREUM_MAINNET_RPC` and `STARK_SDK_FORK_BLOCK`. It measures a native ETH withdrawal, wrap, approval, wallet-funded open, close, unwrap and redeposit against a two-transaction pool-funded round trip. The wallet gets a simulated gas balance. Deployment and gas provisioning are excluded. The test restores the controller and exit note from the words.
