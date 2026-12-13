@@ -685,10 +685,79 @@ the NK row. Each proof also derives that a dummy contributes zero shares.
 `InputCommitment.Link.occupied` combines those results with the public-root
 and nonzero checks. Given the remaining path and counter equations and a
 public root matching the snapshot, a real input identifies a note at its
-index or gives a hash collision. The proof uses no separate assumption that
-the commitment is nonzero. It still needs a trace satisfying the emitted
-gates. Extracting that trace from verifier acceptance and linking the hash
-permutation to all of the path rows remain open.
+index or gives a hash collision. The proof derives the nonzero condition
+from the emitted gates.
+
+**From the path to the index in the nullifier key.** The Rust exporter
+also selects 54 equations from those same symbolic AIRs. The numbers
+below are zero-based constraint indices. The two transact inputs have
+separate selectors for their first step. All eight consolidation inputs
+use the same selector, repeated every 64 rows.
+
+| Gate | Transact | Consolidate |
+| --- | ---: | ---: |
+| Direction bit is Boolean | 148 | 148 |
+| Read both index words at NK | 151–152 | 232–233 |
+| First step from the NF input | 299–306, 323–330 | 264–271 |
+| Later steps from the preceding digest | 331–338 | 272–279 |
+| Carry the two counters | 339–340 | 280–281 |
+| Both counters vanish at the root | 363–364 | 312–313 |
+
+`PathSchedule.transact_correct` and `consolidate_correct` check the
+expressions, their periods and the trace subgroup generators. On trace
+row `i` the transition factor is `g^i - g⁻¹`. It vanishes on the last
+row. The proof checks that every transition it uses is earlier and cancels
+the nonzero factor before using a carry or a path equation.
+
+The counters start in lanes 9 and 10 of the NK input. They stay fixed
+until NF. The first 16 direction bits consume the low word and the last
+16 consume the high word. `PathSchedule.Schedule.inputRows` reconstructs
+both phases and the path from the same bits. The first step selects the
+commitment from the NF **input**. Each later step uses the previous path
+digest. `Schedule.hashRows_of_poseidon` supplies all 32 digests from the
+row equations with the specified MDS matrix and supplied round constants.
+
+`Schedule.occupied` now needs no independently supplied path, direction
+bits or index witness. `Schedule.ordinary` uses the same position in the
+ordinary nullifier certificate. It additionally assumes the amount, note
+and owner equations, the commitment hash, the key header and scope, the
+nullifier publication route and the creation of the referenced output.
+
+`Schedule.ordinary_from_sparse` specializes this certificate to the
+direct sparse permutation in §6.2. It uses 36
+permutation rows for one input. CM1 and CM open the note. NK and NF
+compute the key and the nullifier. The remaining 32 rows authenticate
+the leaf. `selected_injective` and `selected_lt` check that these rows
+are disjoint across inputs and inside the trace, including the layout
+where NK precedes CM1.
+
+Two Rust tests locate another 124 expressions in the direct AIRs and
+export the original expressions with their constraint numbers.
+
+| Export | Transact | Consolidation | What Lean checks |
+| --- | ---: | ---: | --- |
+| `SlotData` | 30 | 30 | Note tag, asset, padding, CM1 digest copy, share registers, key tag and public scope |
+| `RouteData` | 48 | 16 | Key selection, propagation, absorption and public nullifier lanes |
+
+`transactSlot_correct` checks the signed share selector at the two input
+rows. `consolidateSlot_correct` checks the other layout's selector at all
+eight inputs. Both reuse the commitment forwarding gates. The activated
+key header reads the same flag as the root check. The scope and the
+published nullifier come from the public vector that supplies that root.
+
+`transactPublication_correct` follows the key register for seven transitions.
+For each slot it uses that slot's NF selector for the absorbed key and the
+public digest. `ConsolidateRoute.correct` reads the key from the previous
+row. It checks all eight publication coefficients at each of the eight
+NF rows. The same coefficients also take negative values elsewhere.
+
+The theorem assumes vanishing of the indicated gates on a trace, the
+amount and owner checks, a snapshot matching the root, and the ordinary
+owner data of the referenced output at creation. It retains the explicit
+collision alternatives in `OrdinaryNullifier.Certified` and
+`NoteAuthentication.SnapshotCollision`. It does not prove that acceptance
+of a serialized proof supplies such a trace, cover pending payments, or
+verify the Rust exporter or its translation to Solidity.
 
 To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the
@@ -700,12 +769,14 @@ cargo test --locked --release -p seal-core --test note_gates
 ```
 
 Run `just formally-verify-stark-arklib` from the repository root and
-inspect the proof dependencies with both commands.
+inspect the proof dependencies with these commands.
 
 ```sh
 cd formal-verification/hash-based/arklib
 lake env lean ../evidence/DirectRootAxioms.lean
 lake env lean ../evidence/InputCommitmentAxioms.lean
+lake env lean ../evidence/PathScheduleAxioms.lean
+lake env lean ../evidence/InputSlotAxioms.lean
 ```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and

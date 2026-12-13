@@ -429,7 +429,24 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `checks_iff`, `reject_changed_lane` and `witness` characterize the gates
   and give both a rejection result and a construction for arbitrary
   public words. From `arklib/`, run `lake env lean ../evidence/DirectRootAxioms.lean`.
-  [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#6-1-empty-merkle-leaves-and-backing).
+  [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing).
+* `SealStark.PathSchedule.Schedule.inputRows` reconstructs the 32 Merkle
+  steps and both index counters from 54 more emitted equations. It keeps
+  the direction bits shared between selection and index reconstruction.
+  `Schedule.occupied` rules out a missing leaf unless the rows give a
+  collision. `Schedule.ordinary` connects the same index to the published
+  nullifier under the owner, amount, note, hash and publication hypotheses
+  listed in the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing).
+  From `arklib/`, run `lake env lean ../evidence/PathScheduleAxioms.lean`.
+* `SealStark.PathSchedule.Schedule.ordinary_from_sparse` derives the
+  ordinary input's commitment, position and published nullifier from
+  one trace and one public word vector. It uses the two commitment rows,
+  the key, the nullifier and the 32 path steps. The proof checks that
+  these 36 permutation rows per input are distinct and within the trace.
+  The owner and amount checks, creation of the referenced output, the
+  snapshot and the collision alternatives are explicit in the statement.
+  See the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing)
+  and run `lake env lean ../evidence/InputSlotAxioms.lean` from `arklib/`.
 * `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.
   At each enabled input it follows the commitment into a 32-level path, reconstructs
   the index from two 16-bit counters and looks up the creator's note. The eight
