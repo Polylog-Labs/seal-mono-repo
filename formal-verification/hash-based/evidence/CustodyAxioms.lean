@@ -31,6 +31,10 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.BatchPayout.unique_result
 #print axioms SealPool.BatchPayout.rejected_iff
 #print axioms SealPool.BatchPayout.invalid_slot
+#print axioms SealPool.BatchPayout.ledger_inTime
+#print axioms SealPool.BatchPayout.replay_inTime
+#print axioms SealPool.BatchPayout.expired_rows_isolated
+#print axioms SealPool.BatchPayout.all_expired
 #print axioms SealPool.exitUnspent
 #print axioms SealPool.exitLive
 

@@ -203,6 +203,31 @@ final state. A failed replay means there is no successful step. A single
 invalid static check rules out the entire batch, even on a skipped row.
 The Aave cap includes skipped rows.
 
+[`BatchPayout.replay_inTime`](SealPool/BatchExpiry.lean) compares replay with
+the same ordered rows after removing those past their deadlines. It fixes the
+starting state and block time. Rows at the deadline stay in the batch. The
+original batch must fit both caps, every removed row must pass its static
+checks and at least one row must remain. Under those conditions, the two
+replays agree on failure or return the same post-state, ordered payouts and
+statuses of surviving rows. The proof filters statuses by row index because
+an unknown root takes precedence over expiry. `expired_rows_isolated` gives
+the same equivalence for the model's pool steps. If every row has expired,
+`all_expired` proves that an enabled batch meeting its static checks can
+execute with no change of state.
+
+The comparison concerns the pool loop after verification. Removing a row
+changes the certified input. The theorem gives no permission to edit a proof
+or reuse it on another input. Gas costs, transaction inclusion, external
+contract behavior and agreement with deployed bytecode remain separate checks.
+
+The [Solidity comparison](../../seal-pool/packages/contracts/test/seal/BatchSettlement.t.sol)
+runs all 256 patterns of eight ETH withdrawals. Each row is at its deadline or
+one second late. The test compares the filtered and original calls from the
+same snapshot and checks the commitment root, leaf count, asset balance,
+shares, fees, recipients and both nullifiers per row. It uses a digest verifier
+to bind the two different input lists in the fixture. `just test-batch-payouts`
+separately checks the fixed certified batch against the Lean replay.
+
 [`BatchStatus.classify`](SealPool/BatchStatus.lean) applies skip reasons in
 pool order. A missing root takes precedence over expiry, followed by spent
 nullifiers, an early refund and finally a failed Aave redemption. The replay

@@ -251,6 +251,63 @@ contract BatchSettlementTest is SealPoolBase {
         new BatchSettlement(IRootVerifier(address(0xbeef)));
     }
 
+    /// Compare every possible pattern of eight deadlines, including none and all expired.
+    function test_expired_rows_leave_survivors_unchanged() public {
+        for (uint256 mask; mask < 256; ++mask) {
+            uint256 snap = vm.snapshotState();
+            this.compareExpiry(mask); // Give each pair of batches its own memory.
+            assertTrue(vm.revertToStateAndDelete(snap));
+        }
+    }
+
+    /// Compare the two loops from BatchPayout.replay_inTime on the same initial state.
+    /// The digest verifier binds each list separately. The real proof tests live in SealPoolBatch.
+    function compareExpiry(uint256 expired) external {
+        Row[] memory rows = new Row[](8);
+        uint256 live;
+        for (uint256 i; i < rows.length; ++i) {
+            rows[i] = withdrawal(i);
+            if (expired & (1 << i) == 0) ++live;
+        }
+        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        uint256[76][] memory kept = new uint256[76][](live);
+        SealPool.BatchSlot[] memory sides = new SealPool.BatchSlot[](live);
+        uint256 next;
+        for (uint256 i; i < rows.length; ++i) {
+            if (expired & (1 << i) != 0) {
+                --slots[i].expiry;
+                rebind(pvs[i], slots[i]);
+            } else {
+                kept[next] = pvs[i];
+                sides[next++] = slots[i];
+            }
+        }
+        // Every live deadline equals the inclusion timestamp. The other rows are one second late.
+        vm.warp(block.timestamp + 1 hours);
+        uint256 beforeFees = relayer.balance;
+        uint256 beforeShares = pool.totalShares(eth);
+        uint256 beforeLeaves = pool.nextIndex();
+        uint256 snap = vm.snapshotState();
+        // No empty call when all rows expire. The reference state is the initial one.
+        if (live != 0) settle(kept, sides);
+        bytes32 root = pool.currentRoot();
+        uint256 balance = address(pool).balance;
+        assertTrue(vm.revertToStateAndDelete(snap));
+
+        settle(pvs, slots);
+        assertEq(pool.currentRoot(), root, "same commitments in order");
+        assertEq(address(pool).balance, balance, "same asset debit");
+        assertEq(pool.nextIndex(), beforeLeaves + 3 * live);
+        assertEq(pool.totalShares(eth), beforeShares - live * E / 10);
+        assertEq(relayer.balance, beforeFees + live * E / 1000);
+        for (uint256 i; i < rows.length; ++i) {
+            bool paid = expired & (1 << i) == 0;
+            assertEq(fresh(i).balance, paid ? E / 10 - E / 1000 : 0);
+            assertEq(pool.nullifierSpent(nf(pvs[i], 0)), paid);
+            assertEq(pool.nullifierSpent(nf(pvs[i], 1)), paid);
+        }
+    }
+
     /// Each reason a row is skipped, through the route: the other row settles and only its
     /// relayer is paid.
     function test_each_skip_reason() public {
