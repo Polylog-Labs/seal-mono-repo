@@ -1,11 +1,9 @@
 /**
- * The whitepaper's price-per-action table (docs/protocol/WHITEPAPER.tex, Table "costs", and its
- * Markdown copy): the measured gas of each user action priced at Ethereum mainnet's 30-day median
- * gas price and ETH price, and at a fixed 1 gwei for comparison.
+ * Price the receipts in Tables 5 and A1 of the SEAL whitepaper.
  *
- * Gas comes from config/measured-gas.json (`just measure-gas`, mainnet fork) and
- * config/whitepaper-gas.json (the local Anvil and Geth runs the paper cites). The gas price is the median
- * base fee plus the median 50th-percentile priority fee over the 30 whole UTC days before today,
+ * The receipts use the Ethereum creation bytecode pinned at 0360331c, under Osaka rules.
+ * Gas prices use the median base fee plus the median 50th-percentile priority fee over the
+ * 30 whole UTC days before today,
  * sampled as 90 runs of 128 blocks (one every eight hours) read with `eth_feeHistory` from the
  * first public RPC that answers. The ETH price is the median of those days' closes in Coinbase's public daily candles.
  * Requests carry no identifying data. --snapshot FILE saves the result and reuses it.
@@ -26,223 +24,261 @@ const RPCS = [
 ];
 const FIXED_GWEI = 1;
 
-interface Measurement {
-  id: string;
-  gas: number;
-  /** Absent for a receipt recorded before calldata was logged. */
-  calldataBytes?: number;
-}
 interface Row {
   label: string;
-  source: "fork" | "anvil";
-  id: string;
-  /** Divide the receipt's gas and calldata by this many actions. */
+  gas: number;
+  calldataBytes: number;
+  /** Divide this receipt across the actions in the summary table. */
   per?: number;
 }
 
+// Local Osaka receipts, 13 December 2026. The pool, consolidation and mixed-batch
+// fixtures reproduce https://github.com/Polylog-Labs/seal-mono-repo/pull/142.
+// The remaining actions use fresh proofs and the same pinned contracts. See Appendix A.
+const receipts = {
+  depositEth: { label: "Deposit ETH · idle", gas: 120_484, calldataBytes: 164 },
+  depositToken: {
+    label: "Deposit an ERC-20 · idle",
+    gas: 134_603,
+    calldataBytes: 164,
+  },
+  depositAave: {
+    label: "Deposit an ERC-20 · Aave",
+    gas: 203_754,
+    calldataBytes: 164,
+  },
+  sponsored: {
+    label: "Sponsored deposit with a permit",
+    gas: 408_869,
+    calldataBytes: 708,
+  },
+  sweep: {
+    label: "Deposit-address sweep · first use",
+    gas: 278_582,
+    calldataBytes: 228,
+  },
+  commit: {
+    label: "Commit a root · shared across deposits",
+    gas: 1_028_479,
+    calldataBytes: 4,
+  },
+  transfer: {
+    label: "Private transfer · self-submitted",
+    gas: 4_456_311,
+    calldataBytes: 81_220,
+  },
+  transferTwo: {
+    label: "Private transfer · two notes, relayed, fee note",
+    gas: 4_478_156,
+    calldataBytes: 82_372,
+  },
+  reclaimable: {
+    label: "Reclaimable payment · relayed, fee note",
+    gas: 4_447_693,
+    calldataBytes: 80_900,
+  },
+  claim: {
+    label: "Claim a reclaimable payment",
+    gas: 4_411_904,
+    calldataBytes: 81_604,
+  },
+  refund: {
+    label: "Reclaim a payment after seven days",
+    gas: 4_375_344,
+    calldataBytes: 81_412,
+  },
+  withdraw: {
+    label: "Withdraw an ERC-20 · idle, relayed",
+    gas: 4_436_610,
+    calldataBytes: 82_628,
+  },
+  withdrawEth: {
+    label: "Withdraw ETH · one note, relayed",
+    gas: 4_433_929,
+    calldataBytes: 81_796,
+  },
+  withdrawTwo: {
+    label: "Withdraw ETH · two notes, relayed",
+    gas: 4_482_407,
+    calldataBytes: 82_372,
+  },
+  withdrawAave: {
+    label: "Withdraw from Aave with yield",
+    gas: 4_611_992,
+    calldataBytes: 82_180,
+  },
+  consolidate: {
+    label: "Merge three notes into one",
+    gas: 4_578_538,
+    calldataBytes: 88_932,
+  },
+  mergeEight: {
+    label: "Merge eight notes into one",
+    gas: 4_668_982,
+    calldataBytes: 88_484,
+  },
+  mergeFee: {
+    label: "Pay the relayer for a merge",
+    gas: 4_364_504,
+    calldataBytes: 82_564,
+  },
+  intent: {
+    label: "Intent fill with a 10 bps fee",
+    gas: 4_627_739,
+    calldataBytes: 81_540,
+  },
+  orders: {
+    label: "Intent fill · two orders, two proofs",
+    gas: 9_244_282,
+    calldataBytes: 164_484,
+  },
+  rfq: {
+    label: "RFQ trade · both legs",
+    gas: 8_790_619,
+    calldataBytes: 162_436,
+  },
+  call: {
+    label: "Contract call · ETH output redeposited",
+    gas: 4_712_284,
+    calldataBytes: 83_364,
+  },
+  verifyTransfer: {
+    label: "Verify only · transfer proof",
+    gas: 4_189_650,
+    calldataBytes: 81_764,
+  },
+  verifyMerge: {
+    label: "Verify only · eight-note merge proof",
+    gas: 4_330_421,
+    calldataBytes: 89_476,
+  },
+  fri: {
+    label: "Mixed batch · authenticate FRI paths",
+    gas: 2_302_970,
+    calldataBytes: 57_284,
+  },
+  inputs: {
+    label: "Mixed batch · authenticate input paths",
+    gas: 2_478_560,
+    calldataBytes: 61_700,
+  },
+  certify: {
+    label: "Mixed batch · certify",
+    gas: 9_676_530,
+    calldataBytes: 80_772,
+  },
+  settle: {
+    label: "Mixed batch · settle",
+    gas: 2_040_587,
+    calldataBytes: 4_516,
+  },
+  batch1: {
+    label: "Batch of 1 ETH withdrawal",
+    gas: 14_730_460,
+    calldataBytes: 199_536,
+  },
+  batch2: {
+    label: "Batch of 2 ETH withdrawals",
+    gas: 15_106_585,
+    calldataBytes: 201_520,
+  },
+  batch4: {
+    label: "Batch of 4 ETH withdrawals",
+    gas: 15_500_229,
+    calldataBytes: 199_024,
+  },
+  batch8: {
+    label: "Batch of 8 ETH withdrawals",
+    gas: 16_531_256,
+    calldataBytes: 200_112,
+  },
+  batch16: {
+    label: "Batch of 16 ETH withdrawals",
+    gas: 18_810_536,
+    calldataBytes: 207_760,
+  },
+};
+
+function total(label: string, calls: Row[]): Row {
+  return {
+    label,
+    gas: calls.reduce((sum, call) => sum + call.gas, 0),
+    calldataBytes: calls.reduce((sum, call) => sum + call.calldataBytes, 0),
+  };
+}
+
+const mixed = total("Mixed batch · eight actions in total", [
+  receipts.fri,
+  receipts.inputs,
+  receipts.certify,
+  receipts.settle,
+]);
+const mergeTotal = total("Merge eight notes including the fee payment", [
+  receipts.mergeFee,
+  receipts.mergeEight,
+]);
+
 const TABLE: Row[] = [
-  { label: "Deposit ETH · idle", source: "fork", id: "deposit-idle" },
+  receipts.depositEth,
+  receipts.sponsored,
+  receipts.sweep,
+  receipts.commit,
+  receipts.transfer,
+  receipts.transferTwo,
+  receipts.claim,
+  receipts.refund,
+  receipts.withdraw,
+  receipts.withdrawTwo,
+  receipts.withdrawAave,
+  receipts.consolidate,
+  receipts.intent,
+  receipts.rfq,
+  receipts.call,
+  { ...mixed, label: "Mixed batch of 8 · per action", per: 8 },
   {
-    label: "Sponsored deposit with a permit · relayed †",
-    source: "anvil",
-    id: "sponsored-deposit",
-  },
-  {
-    label: "Deposit-address sweep · deploys the address †",
-    source: "anvil",
-    id: "deposit-address-sweep",
-  },
-  {
-    label: "Commit a root (shared by all deposits since the last)",
-    source: "fork",
-    id: "commit-root",
-  },
-  {
-    label: "Private payment · two notes, relayed, fee note",
-    source: "fork",
-    id: "transfer-2-relayed",
-  },
-  {
-    label: "Claim a payment · relayed, fee note",
-    source: "fork",
-    id: "transfer-1-relayed",
-  },
-  {
-    label: "Reclaim a payment after seven days †",
-    source: "anvil",
-    id: "refund",
-  },
-  {
-    label: "Withdraw ETH · two notes, relayed, public fee",
-    source: "fork",
-    id: "withdraw-2-relayed",
-  },
-  {
-    label: "Withdraw ETH in a batch of 8, per action ‡",
-    source: "anvil",
-    id: "batch-8",
-    per: 8,
-  },
-  {
-    label: "Withdraw ETH in a batch of 16, per action ‡",
-    source: "anvil",
-    id: "batch-16",
+    ...receipts.batch16,
+    label: "Batch of 16 ETH withdrawals · per withdrawal",
     per: 16,
-  },
-  {
-    label: "Withdraw from Aave with yield †",
-    source: "anvil",
-    id: "withdraw-aave",
-  },
-  {
-    label: "Intent fill with a 10 bps fill fee †",
-    source: "anvil",
-    id: "intent-fill",
-  },
-  { label: "RFQ trade · both legs †", source: "anvil", id: "rfq" },
-  { label: "Merge 8 notes into one", source: "fork", id: "consolidate-8" },
-  {
-    label: "Contract call · output redeposited †",
-    source: "anvil",
-    id: "contract-call",
   },
 ];
 
 const APPENDIX: Row[] = [
-  { label: "Deposit ETH · idle", source: "fork", id: "deposit-idle" },
-  {
-    label: "Commit a root (the relayer's keeper)",
-    source: "fork",
-    id: "commit-root",
-  },
-  {
-    label: "Claim a payment · one note, relayed, fee note",
-    source: "fork",
-    id: "transfer-1-relayed",
-  },
-  {
-    label: "Private payment · two notes, relayed, fee note",
-    source: "fork",
-    id: "transfer-2-relayed",
-  },
-  {
-    label: "Withdraw ETH · two notes, relayed, public fee",
-    source: "fork",
-    id: "withdraw-2-relayed",
-  },
-  { label: "Merge 8 notes into one", source: "fork", id: "consolidate-8" },
-  {
-    label: "Merge notes through a relayer · its fee transact and the merge",
-    source: "fork",
-    id: "consolidate-relayed",
-  },
-  { label: "Deposit ETH · idle †", source: "anvil", id: "deposit-eth-idle" },
-  {
-    label: "Deposit an ERC-20 · idle †",
-    source: "anvil",
-    id: "deposit-erc20-idle",
-  },
-  {
-    label: "Deposit an ERC-20 · Aave †",
-    source: "anvil",
-    id: "deposit-erc20-aave",
-  },
-  {
-    label: "Sponsored deposit with a permit · relayed †",
-    source: "anvil",
-    id: "sponsored-deposit",
-  },
-  {
-    label: "Deposit-address sweep · deploys the address †",
-    source: "anvil",
-    id: "deposit-address-sweep",
-  },
-  {
-    label: "Private payment · self-submitted †",
-    source: "anvil",
-    id: "transfer-self",
-  },
-  {
-    label: "Private payment · relayed, fee note †",
-    source: "anvil",
-    id: "transfer-relayed",
-  },
-  { label: "Claim a reclaimable payment †", source: "anvil", id: "claim" },
-  {
-    label: "Refund a reclaimable payment after seven days †",
-    source: "anvil",
-    id: "refund",
-  },
-  {
-    label: "Withdraw an ERC-20 · idle, relayed †",
-    source: "anvil",
-    id: "withdraw-erc20",
-  },
-  {
-    label: "Withdraw ETH · idle, relayed †",
-    source: "anvil",
-    id: "withdraw-eth",
-  },
-  {
-    label: "Withdraw from Aave with yield †",
-    source: "anvil",
-    id: "withdraw-aave",
-  },
-  {
-    label: "Intent fill with a 10 bps fill fee †",
-    source: "anvil",
-    id: "intent-fill",
-  },
-  {
-    label: "Intent fill · two open orders, two proofs †",
-    source: "anvil",
-    id: "intent-fill-two",
-  },
-  { label: "RFQ trade · both legs †", source: "anvil", id: "rfq" },
-  {
-    label: "Merge 3 notes and 5 dummies · third-party submitter †",
-    source: "anvil",
-    id: "consolidate-3",
-  },
-  {
-    label: "Contract call · output redeposited †",
-    source: "anvil",
-    id: "contract-call",
-  },
-  {
-    label: "Verify only · transfer fixture †",
-    source: "anvil",
-    id: "verify-transfer",
-  },
-  {
-    label: "Batch of 1 ETH withdrawal · four transactions ‡",
-    source: "anvil",
-    id: "batch-1",
-  },
-  {
-    label: "Batch of 2 ETH withdrawals · four transactions ‡",
-    source: "anvil",
-    id: "batch-2",
-  },
-  {
-    label: "Batch of 4 ETH withdrawals · four transactions ‡",
-    source: "anvil",
-    id: "batch-4",
-  },
-  {
-    label: "Batch of 8 ETH withdrawals · four transactions ‡",
-    source: "anvil",
-    id: "batch-8",
-  },
-  {
-    label: "Batch of 16 ETH withdrawals · four transactions ‡",
-    source: "anvil",
-    id: "batch-16",
-  },
+  receipts.depositEth,
+  receipts.depositToken,
+  receipts.depositAave,
+  receipts.sponsored,
+  receipts.sweep,
+  receipts.commit,
+  receipts.transfer,
+  receipts.transferTwo,
+  receipts.reclaimable,
+  receipts.claim,
+  receipts.refund,
+  receipts.withdraw,
+  receipts.withdrawEth,
+  receipts.withdrawTwo,
+  receipts.withdrawAave,
+  receipts.consolidate,
+  receipts.mergeEight,
+  receipts.mergeFee,
+  mergeTotal,
+  receipts.intent,
+  receipts.orders,
+  receipts.rfq,
+  receipts.call,
+  receipts.verifyTransfer,
+  receipts.verifyMerge,
+  receipts.fri,
+  receipts.inputs,
+  receipts.certify,
+  receipts.settle,
+  mixed,
+  receipts.batch1,
+  receipts.batch2,
+  receipts.batch4,
+  receipts.batch8,
+  receipts.batch16,
 ];
-
-const read = async (path: string) =>
-  JSON.parse(await readFile(new URL(`../../${path}`, import.meta.url), "utf8"));
 
 /**
  * The first answer from the public RPCs that `accept` takes. Public endpoints rate-limit and some
@@ -276,18 +312,6 @@ async function rpc(
 const median = (values: bigint[]) => {
   const sorted = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return sorted[Math.floor(sorted.length / 2)];
-};
-
-const fork = await read("config/measured-gas.json");
-const anvil = await read("config/whitepaper-gas.json");
-assert.equal(fork.version, 1, "config/measured-gas.json version");
-assert.equal(anvil.version, 1, "config/whitepaper-gas.json version");
-const find = (row: Row): Measurement => {
-  const list: Measurement[] =
-    row.source === "fork" ? fork.measurements : anvil.measurements;
-  const found = list.find((m) => m.id === row.id);
-  assert.ok(found, `no ${row.source} measurement ${row.id}`);
-  return found;
 };
 
 const DAYS = 30;
@@ -435,11 +459,9 @@ console.log(
 const md = process.argv.includes("--md");
 const dollars = (n: number) => (md ? `$${n.toFixed(2)}` : `\\$${n.toFixed(2)}`);
 for (const row of process.argv.includes("--appendix") ? APPENDIX : TABLE) {
-  const m = find(row);
   const per = row.per ?? 1;
-  const gas = m.gas / per;
-  const bytes =
-    m.calldataBytes === undefined ? "—" : group(m.calldataBytes / per);
+  const gas = row.gas / per;
+  const bytes = group(row.calldataBytes / per);
   const cells = [
     row.label,
     group(gas),

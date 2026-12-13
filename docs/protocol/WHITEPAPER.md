@@ -6,7 +6,7 @@ _Polylog Labs_
 
 December 2026
 
-**Abstract.** SEAL is a shielded pool protocol for the EVM that acts as a private exchange and DeFi adapter. Users hold balances as private notes, each a claim on shares of a position held idle in the pool or supplied to Aave. Notes can be traded with market makers inside the pool or used to execute trades against existing decentralized exchanges on Ethereum. Payments, withdrawals and trade legs all use one transact circuit with two inputs and three outputs, so they share one anonymity set. A private request for quote (RFQ) settles a taker's and a maker's proofs atomically inside the pool, and a zkIntent[^zkintent], an order authorized by a proof instead of a signature, can be filled by any solver against public liquidity. The pool has fixed verifiers and no pause switch, screens no one at the protocol level, charges no protocol fee on deposits, withdrawals, transfers, RFQ trades or yield, and needs no operator for a user to withdraw. SEAL uses Plonky3 STARKs with FRI over the KoalaBear field. Its proof system uses Keccak-256 and Poseidon1 and avoids elliptic curves, pairings and a trusted setup. Note openings travel offchain in X-Wing envelopes combining ML-KEM-768 and X25519. Protecting the contents of a recorded envelope and hiding which recipient it addresses are distinct security goals. The paper states the spend relation, sketches arguments for six security goals under explicit assumptions, and bounds the round-by-round soundness error of the direct proofs at about 2⁻¹⁰⁵, using results proved up to the Johnson radius and no proximity-gap conjecture. On an Apple M4 Pro, a private transfer proves in 0.3–0.4 seconds natively and 0.8–0.9 seconds in a browser. In local tests under Osaka rules, the proposed verifiers used 4.46 million gas for a direct pool transfer and 16.50 million gas to settle eight payments with one recursive proof, or 2.06 million per payment. Amounts, timing and network metadata can still link activity, and the concrete soundness bounds are classical: hash-based STARKs are expected to remain sound against quantum adversaries, but no quantum bound has been computed for these parameters.
+**Abstract.** SEAL is a shielded pool protocol for the EVM that acts as a private exchange and DeFi adapter. Users hold balances as private notes, each a claim on shares of a position held idle in the pool or supplied to Aave. Notes can be traded with market makers inside the pool or used to execute trades against existing decentralized exchanges on Ethereum. Payments, withdrawals and trade legs all use one transact circuit with two inputs and three outputs, so they share one anonymity set. A private request for quote (RFQ) settles a taker's and a maker's proofs atomically inside the pool, and a zkIntent[^zkintent], an order authorized by a proof instead of a signature, can be filled by any solver against public liquidity. The pool has fixed verifiers and no pause switch, screens no one at the protocol level, charges no protocol fee on deposits, withdrawals, transfers, RFQ trades or yield, and needs no operator for a user to withdraw. SEAL uses Plonky3 STARKs with FRI over the KoalaBear field. Its proof system uses Keccak-256 and Poseidon1 and avoids elliptic curves, pairings and a trusted setup. Note openings travel offchain in X-Wing envelopes combining ML-KEM-768 and X25519. Protecting the contents of a recorded envelope and hiding which recipient it addresses are distinct security goals. The paper states the spend relation, sketches arguments for six security goals under explicit assumptions, and bounds the round-by-round soundness error of the direct proofs at about 2⁻¹⁰⁵, using results proved up to the Johnson radius and no proximity-gap conjecture. On an Apple M4 Pro, a private transfer proves in 0.3–0.4 seconds natively and 0.8–0.9 seconds in a browser. Under Osaka rules, a direct transfer cost 4.46 million gas. In a batch of six withdrawals and two transfers, the pool verified one recursive proof and settled all eight actions for 2.06 million gas per action. A full batch of sixteen ETH withdrawals cost 1.18 million gas per withdrawal. Amounts, timing and network metadata can still link activity, and the concrete soundness bounds are classical: hash-based STARKs are expected to remain sound against quantum adversaries, but no quantum bound has been computed for these parameters.
 
 **Motivation.** SEAL builds on a principle central to Zcash, that users have a right to uncompromising financial privacy. A user should be able to pay a counterparty without exposing their account history to third parties, and any disclosure to a third party should remain the user's choice. SEAL brings these properties to Ethereum, where trading on a public exchange can reveal a position while it is still being built (Section 4).
 
@@ -29,10 +29,10 @@ From the outset, SEAL used CROPS and the walk-away test as design requirements. 
 **Contribution.** Most of SEAL's components exist elsewhere. Zcash established the shielded-note model, several Ethereum protocols already let a shielded balance swap on public DEXs or earn Aave yield, Panther, Renegade and Penumbra have designs for trading from shielded balances, and UniswapX popularized Dutch-auction intents filled by competing solvers[^zcash] [^prior-systems]. Table 4 compares these systems with SEAL. This paper makes five contributions.
 
 1. A multi-asset shielded pool on Ethereum L1 whose proofs are zero-knowledge STARKs verified directly by Solidity contracts, with no elliptic curves, pairings or trusted setup in the proofs, the pool or the verifiers. One uniform transact circuit with two inputs and three outputs serves every payment, withdrawal and trade leg, so these actions share one anonymity set (Sections 1 and 2).
-2. A recursive aggregation path, built on Plonky3's recursion library, that folds up to 16 client proofs into one root proof, which the pool verifies for the whole batch in one transaction for eight slots and in three or four for sixteen, with a measured cost model (Sections 2 and 7).
+2. A recursive aggregation path, built on Plonky3's recursion library, that folds up to 16 client proofs into one root proof, which the pool verifies and settles for the whole batch in four transactions, with a measured cost model (Sections 2 and 7).
 3. Two ways to trade from the same notes under fixed verifiers and without protocol-level screening, namely an atomic two-proof RFQ settled inside the pool, with an analysis of the maker's last-look option, and zkIntents that any solver can fill through a Dutch auction against public liquidity and that are cancelled without any signature (Section 4).
 4. A design that keeps note ciphertexts offchain and uses X-Wing for payment memos and relayer submissions, with a comparison against pools that publish encrypted notes (Section 8).
-5. Proving-time and gas measurements with real proofs on an Ethereum mainnet fork, and an analysis of what each party can learn and affect (Sections 2, 7 and 10 and Appendix A).
+5. Proving times on client hardware, transaction costs on a local chain under Ethereum's Osaka rules, and an analysis of what each party can learn and affect (Sections 2, 7 and 10 and Appendix A).
 
 SEAL grows out of the author's Tornado Cash 2.0 submission to ETHGlobal Bangkok in 2024, which used zero-knowledge proofs and intents to let shielded deposits earn Aave interest[^ethglobal].
 
@@ -142,7 +142,7 @@ No client AIR uses a lookup argument: each is a single-table proof with no bus, 
 | Browser proving, one thread (s) | 4.35–4.80         | 13.4–17.0            |
 | Peak browser memory (MiB)       | 850–874           | 1,711–1,719          |
 | Proof (bytes)                   | 79,264–79,456     | 83,740–86,428        |
-| Verifier execution (gas)        | 2,954,698         | 2,943,866            |
+| Verifier execution (gas)        | 2,896,476         | 2,919,437            |
 
 _Table 2. SEAL's direct proofs at profile P100T. Every timing is from an Apple M4 Pro MacBook Pro with 24 GB. Native proving is multi-threaded. Browser proving uses headless Chromium 159 with 12 threads and WebKit 27.2 with 8, or one thread; the one-thread consolidation is from an earlier run on the same machine. Proof size is the flat EVM encoding of the committed fixtures. Verifier gas is the execution of one `verify` call on the transfer and eight-note fixtures in Forge, excluding base cost and calldata._
 
@@ -185,11 +185,11 @@ Each recursive layer is a multi-table STARK whose circuit runs the verifier of t
 
 **Zero knowledge across layers.** The recursive layers are not zero-knowledge, but their prover is a public algorithm of the client proofs, so aggregating simulated client proofs simulates the batch, under the same concrete-π heuristic[^zk-analysis]. The aggregator learns the client proofs and when they arrive.
 
-**Split sixteen-slot verification.** A sixteen-slot root proof exceeds the gas cap with its settlement, so separate transactions authenticate the Merkle multiproofs of the input and FRI trees and store their hashes, a third replays the transcript, runs the other checks, requires both hashes and certifies the batch, and a fourth settles it. A stored hash binds to a proof only through that transcript and authorizes nothing. This route has not been independently audited[^spec].
+**Split sixteen-slot verification.** A full batch can exceed the gas cap for one transaction. Two transactions authenticate the Merkle multiproofs of the FRI and input trees and store their hashes. A third replays the transcript, checks both hashes and certifies the batch. A fourth settles it. A stored hash binds to a proof only through that transcript and authorizes nothing. This route has not been independently audited[^spec].
 
 ### Onchain verification
 
-The Solidity verifiers are generated from the AIRs and the root key, and regeneration must reproduce the committed code. A direct verifier replays the transcript over calldata, calls a separate constraint contract to fold the constraints at ζ, checks the DEEP quotients and FRI folds per query and walks the Merkle multiproofs, with constants in immutable data contracts whose code hashes it checks. A Rust mirror of each verifier is checked against Plonky3, and the Solidity code against the mirror. On the reference transfer fixture, the verifier's `verify` used 2,954,698 gas of execution, 1.22 million to fold the constraints and 1.18 million in the queries, and its 81,764 bytes of calldata add 1,277,264 gas at standard pricing. Section 7 gives the root verifier's cost[^spec].
+The Solidity verifiers are generated from the AIRs and the root key, and regeneration must reproduce the committed code. A direct verifier replays the transcript over calldata, calls a separate constraint contract to fold the constraints at ζ, checks the DEEP quotients and FRI folds per query and walks the Merkle multiproofs, with constants in immutable data contracts whose code hashes it checks. A Rust mirror of each verifier is checked against Plonky3, and the Solidity code against the mirror. For the transfer proof in the test suite, `verify` used 2,896,476 gas in Forge, including call overhead. Folding the constraints took about 1.17 million gas and checking the queries took 1.18 million. The 81,764 bytes of calldata cost another 1,277,264 gas at standard pricing. Section 7 gives the root verifier's cost[^spec].
 
 **Design choices.** KoalaBear's 31-bit elements suit 32-bit arithmetic on CPUs and in WebAssembly, where the prover uses 128-bit SIMD, and a quartic extension would need 84 to 125 queries for a 100-bit bound. Direct proofs use Keccak-256 for commitments and transcript because the EVM computes it cheaply. FRI is the commitment scheme of Plonky3's uni-STARK and of the recursion backend SEAL uses, and the repository records no evaluation of Spartan or WHIR. Poseidon1 was preferred over Poseidon2, at the same circuit cost, because it keeps a full MDS layer in every round and the pool cannot change its hash. Section 7 discusses EIP-8288 and leanPCS.
 
@@ -352,44 +352,31 @@ The pool needs no change for new kinds of trading. Any contract can act as an ad
 
 ## 7. Transaction gas and recursive aggregation
 
-Table 5 gives the gas, calldata and network fee of selected actions with the reference verifiers at Ethereum mainnet's 30-day median gas price and ETH price, and at 1 gwei per gas for comparison. The unmarked rows were measured on 11 December 2026 on an Anvil fork of Ethereum mainnet under Osaka rules, with real proofs from the pinned prover submitted by the reference relayer. Each receipt includes the base transaction cost, calldata, proof verification and pool state changes. A relayer's service fee and any trading fee are separate. Publishing a zkIntent, exchanging RFQ quotes, letting an order expire and accruing yield on Aave shares require no SEAL transaction. Sepolia runs the Amsterdam rules, which price gas differently, so its receipts are not comparable with the table's. From the deployment at block 12,308,218 to block 12,309,317, a relayed transact on Sepolia used 5.19 to 5.27 million gas with 80,836 to 82,180 bytes of calldata, `commitRoot` about 1.11 million, a first sponsored deposit 831,697 and most direct deposits 0.17 to 0.21 million.
+A private transfer used 4,456,311 gas, a relayed ERC-20 withdrawal used 4,436,610 and a consolidation of three notes used 4,578,538. Anvil 1.5.1 and Geth 1.17.11 agreed on gas use, status and logs for these actions and the mixed batch below under Osaka rules[^verifier-gas]. Each receipt includes the base transaction cost, calldata, proof verification and pool state changes.
 
-In the reference measurements, a transfer proof and its calldata together cost about 4.2 million gas to verify. A deposit carries no proof and costs about 0.12 million gas, and its root is committed later, once for many deposits. At the median gas price in Table 5 a relayed private payment costs $1.28 on L1, or $7.61 at 1 gwei, so gas would consume a large share of a small payment. The recursive path below spreads verification across many actions.
+At the prices in Table 5, the network fee for a direct transfer was $1.25, compared with $0.58 per action in the mixed batch. A relayer's service fee and any trading fee are separate. Deposits carry no proof and share the cost of the next root commitment, about 1.03 million gas. Publishing a zkIntent, exchanging RFQ quotes, letting an order expire and accruing yield on Aave shares require no SEAL transaction.
 
-| **Action**                                            | **Gas used** | **Calldata (B)** | **Median fee** | **At 1 gwei** |
-| ----------------------------------------------------- | -----------: | ---------------: | -------------: | ------------: |
-| Deposit ETH · idle                                    |      120,868 |              164 |          $0.03 |         $0.20 |
-| Sponsored deposit with a permit · relayed †           |      409,265 |              708 |          $0.12 |         $0.68 |
-| Deposit-address sweep · deploys the address †         |      278,988 |              228 |          $0.08 |         $0.47 |
-| Commit a root (shared by all deposits since the last) |    1,028,479 |                4 |          $0.29 |         $1.72 |
-| Private payment · two notes, relayed, fee note        |    4,558,173 |           81,796 |          $1.28 |         $7.61 |
-| Claim a payment · relayed, fee note                   |    4,421,045 |           82,180 |          $1.24 |         $7.39 |
-| Reclaim a payment after seven days †                  |    4,412,675 |           80,484 |          $1.24 |         $7.37 |
-| Withdraw ETH · two notes, relayed, public fee         |    4,491,603 |           80,452 |          $1.26 |         $7.50 |
-| Withdraw ETH in a batch of 8, per action ‡            |    2,157,600 |           25,090 |          $0.61 |         $3.60 |
-| Withdraw ETH in a batch of 16, per action ‡           |    1,225,500 |           13,129 |          $0.34 |         $2.05 |
-| Withdraw from Aave with yield †                       |    4,654,664 |           81,412 |          $1.31 |         $7.78 |
-| Intent fill with a 10 bps fill fee †                  |    4,699,755 |           82,116 |          $1.32 |         $7.85 |
-| RFQ trade · both legs †                               |    8,916,508 |          162,820 |          $2.51 |        $14.90 |
-| Merge 8 notes into one                                |    4,569,784 |           87,556 |          $1.28 |         $7.63 |
-| Contract call · output redeposited †                  |    4,840,279 |           80,612 |          $1.36 |         $8.09 |
+| **Action**                                      | **Gas used** | **Calldata (B)** | **Median fee** | **At 1 gwei** |
+| ----------------------------------------------- | -----------: | ---------------: | -------------: | ------------: |
+| Deposit ETH · idle                              |      120,484 |              164 |          $0.03 |         $0.20 |
+| Sponsored deposit with a permit                 |      408,869 |              708 |          $0.11 |         $0.68 |
+| Deposit-address sweep · first use               |      278,582 |              228 |          $0.08 |         $0.47 |
+| Commit a root · shared across deposits          |    1,028,479 |                4 |          $0.29 |         $1.72 |
+| Private transfer · self-submitted               |    4,456,311 |           81,220 |          $1.25 |         $7.44 |
+| Private transfer · two notes, relayed, fee note |    4,478,156 |           82,372 |          $1.26 |         $7.48 |
+| Claim a reclaimable payment                     |    4,411,904 |           81,604 |          $1.24 |         $7.37 |
+| Reclaim a payment after seven days              |    4,375,344 |           81,412 |          $1.23 |         $7.31 |
+| Withdraw an ERC-20 · idle, relayed              |    4,436,610 |           82,628 |          $1.25 |         $7.41 |
+| Withdraw ETH · two notes, relayed               |    4,482,407 |           82,372 |          $1.26 |         $7.49 |
+| Withdraw from Aave with yield                   |    4,611,992 |           82,180 |          $1.29 |         $7.70 |
+| Merge three notes into one                      |    4,578,538 |           88,932 |          $1.28 |         $7.65 |
+| Intent fill with a 10 bps fee                   |    4,627,739 |           81,540 |          $1.30 |         $7.73 |
+| RFQ trade · both legs                           |    8,790,619 |          162,436 |          $2.47 |        $14.69 |
+| Contract call · ETH output redeposited          |    4,712,284 |           83,364 |          $1.32 |         $7.87 |
+| Mixed batch of 8 · per action                   |    2,062,331 |           25,534 |          $0.58 |         $3.45 |
+| Batch of 16 ETH withdrawals · per withdrawal    |    1,175,659 |           12,985 |          $0.33 |         $1.96 |
 
-_Table 5. Gas, calldata and fees for selected actions with the reference verifiers. The fee uses the median base fee (0.148 gwei) and median tip (0.020 gwei) of Ethereum mainnet over the 30 days to 11 December 2026, with ETH at its 30-day median of $1,670.55. The last column shows the fee at 1 gwei and the same ETH price. Unmarked rows were measured on 11 December 2026 on a local fork of Ethereum mainnet, with transactions sent by the reference relayer. Rows marked † come from end-to-end runs on a local chain on 10 December 2026. Rows marked ‡ are batch settlements measured on 11 December 2026 on a local chain, with the four transactions' gas and calldata split across the batch's actions. All rows use Ethereum's current (Osaka) rules. `scripts/spec/whitepaper-costs.ts` regenerates the fees, and Appendix A lists the reference measurements._
-
-**Verifier comparison.** Grouped field arithmetic reduces the gas used by the direct and recursive verifiers. Anvil 1.5.1 and Geth 1.17.11 recorded the same gas for identical proofs and calldata on a local chain under Osaka rules. The receipts below compare the reference implementation (c6644c9) with the proposed verifiers (0360331), which require a new deployment[^verifier-gas].
-
-| Osaka receipt | Reference gas | Proposed gas |
-| --- | ---: | ---: |
-| Pool transfer | 4,514,533 | 4,456,311 |
-| Pool withdrawal | 4,494,832 | 4,436,610 |
-| Pool consolidation | 4,602,967 | 4,578,538 |
-| Authenticate FRI paths | 2,302,970 | 2,302,970 |
-| Authenticate input paths | 2,478,560 | 2,478,560 |
-| Certify batch | 10,378,690 | 9,676,530 |
-| Settle batch | 2,040,587 | 2,040,587 |
-| Eight payments, four calls in total | 17,200,807 | 16,498,647 |
-
-The batch used eight real payments and a 16-slot key. Certification saved 702,160 gas (6.77%), accounting for the entire 4.08% reduction across the four calls. Both totals exclude a separate root commitment. When Geth replayed each call from its Osaka prestate under Amsterdam rules, both versions reached the calldata floor on direct calls. The four batch calls still fell from 23,256,073 to 22,553,913 gas. This replay used a 24 million gas limit for settlement.
+_Table 5. Gas, calldata and network fees under Osaka rules. Network fees use the median base fee (0.148 gwei) plus the median tip (0.020 gwei) on Ethereum mainnet over the 30 days to 11 December 2026. Both fee columns use the median ETH price of $1,670.55 for that period. Batch rows give the average cost per action across all four transactions. Appendix A gives the totals._
 
 ### Recursive aggregation
 
@@ -401,23 +388,25 @@ $$
 \mathrm{tx}(S) = R + F + S\,c + \textstyle\sum_{\text{real slots}} s_i ,
 $$
 
-where R is the root verification, F the batch's fixed pool work, c the per-slot calldata and statement work, and s_i the settlement of a real slot. The pool verifies one sixteen-slot root proof in four transactions, each under Osaka's 16,777,216-gas transaction cap[^gas-cap]: two authenticate the Merkle multiproofs of the FRI and input trees and store their hashes, a third checks the rest of the proof and certifies the batch's digest, and the last settles the slots (Section 2.5). In the proposed eight-payment benchmark, the two authentication calls and certification used 14,458,060 gas together. In the reference ETH withdrawal benchmarks, these three calls used 15.0 to 15.2 million gas across the batch sizes tested, and settling an ETH withdrawal added about 270,000. A batch with fewer than 16 real slots is completed with one repeated padding row.
+where R is the root verification, F the batch's fixed pool work, c the per-slot calldata and statement work, and s_i the settlement of a real slot. The settlement contract uses one sixteen-slot verification key. A single padding row fills any unused slots. Each of the four transactions fits within Osaka's 16,777,216-gas cap[^gas-cap] (Section 2.5).
 
-**Batches of 1 to 16.** A user who takes the batch route proves a client proof whose action hash is the fixed batch tag, whatever the batch's size, and fixes the fee, payee and deadline before proving, so changing any of them invalidates the proof. Payments, claims, reclaims and withdrawals can share a batch, with at most two Aave payouts. At settlement the pool skips a slot whose note was spent, whose deadline passed or whose root it does not know, and pays the relayer's fee only for slots it settled. With the reference verifiers, a batch cost less than direct settlement from four slots, and sixteen ETH withdrawals settled for 1.23 million gas each, 27% of a relayed direct withdrawal (Table 6)[^spec].
+**Mixed batch.** The batch contained five ETH withdrawals, one ERC-20 withdrawal and two private transfers. The two authentication calls used 2,302,970 gas for the FRI paths and 2,478,560 for the input paths. Certification used 9,676,530 gas, bringing the cost of root verification to 14,458,060. Settlement used another 2,040,587 gas. The four transactions used 16,498,647 gas in total, or 2,062,331 per action, excluding the separate root commitment[^verifier-gas].
 
-| **Slots** | **Total gas** | **Gas per slot** | **Against direct** |
-| --------: | ------------: | ---------------: | -----------------: |
-|         1 |    15,499,372 |       15,499,372 |              +245% |
-|         2 |    15,810,942 |        7,905,471 |               +76% |
-|         4 |    16,269,321 |        4,067,330 |                −9% |
-|         8 |    17,260,801 |        2,157,600 |               −52% |
-|        16 |    19,608,000 |        1,225,500 |               −73% |
+**Batches of 1 to 16.** A user who takes the batch route proves a client proof whose action hash is the fixed batch tag, whatever the batch's size, and fixes the fee, payee and deadline before proving, so changing any of them invalidates the proof. Payments, claims, reclaims and withdrawals can share a batch, with at most two Aave payouts. At settlement the pool skips a slot whose note was spent, whose deadline passed or whose root it does not know, and pays the relayer's fee only for slots it settled. Of the batch sizes tested, four was the smallest that cost less per ETH withdrawal than the direct route. At sixteen withdrawals the cost fell to 1,175,659 gas each, 26% of the direct cost (Table 6)[^spec].
 
-_Table 6. Settling a batch of N ETH withdrawals with fresh recipients and relayers through the four transactions using the reference verifiers, measured on 11 December 2026 on Anvil under Osaka rules with fresh client and root proofs, against 4,491,603 gas for a relayed direct withdrawal (Table 5). Every row is a measured receipt total._
+| **Withdrawals** | **Total gas** | **Gas per withdrawal** | **Against direct** |
+| --------------: | ------------: | ---------------------: | -----------------: |
+|               1 |    14,730,460 |             14,730,460 |              +229% |
+|               2 |    15,106,585 |              7,553,293 |               +69% |
+|               4 |    15,500,229 |              3,875,057 |               −14% |
+|               8 |    16,531,256 |              2,066,407 |               −54% |
+|              16 |    18,810,536 |              1,175,659 |               −74% |
+
+_Table 6. Gas for batches of ETH withdrawals under Osaka rules. Each withdrawal used a fresh recipient and relayer address. The first withdrawal spent two notes and each subsequent withdrawal spent one. The last column gives the percentage change from a direct two-note ETH withdrawal at 4,482,407 gas (Table 5)._
 
 **The relayer's queue.** The reference relayer quotes the batch route beside the direct one. The wallet picks a tier, a batch of 4, 8 or 16 whose share it pays (8 by default, 16 the cheapest), and a wait of up to 1, 4 or 12 hours, and the relayer adds a margin, 10% by default. It keeps admitted slots in a queue with their nullifiers locked and publishes the queue: how many slots wait, how much of the next batch their fees cover, the gas price against its 30-day median, and how likely each tier is to settle within each wait. It commits a slot's new root, aggregates and sends a batch only when the queued fees cover all of it at the next block's base fee plus 12.5% and the tip, plus the margin, and then only once the batch is full, no slot has joined for two blocks, its oldest slot has waited twenty minutes, or a slot would otherwise miss its deadline, in which case a 2% margin is enough; before each transaction it checks that the fees still cover what remains and simulates the call, and it credits a slot as settled from the pool's events, whoever sent the settlement. Each transaction's fee cap keeps what the batch has spent and may still spend within the live fees, so the relayer can lose only what was mined before a batch it abandons: when gas rises past that cap until the slots' deadlines, or when owners spend their notes after the batch starts. A slot the relayer cannot settle before its deadline is released, and the wallet can prove it again on the direct route; a user who wants speed pays the direct fee[^relayer].
 
-**Aggregation on cheap hardware.** Aggregation is the relayer's work, not the user's, and a relayer should be able to run on the cheapest servers available. Table 7 gives the time and peak memory to aggregate sixteen client proofs. Below 6 GiB of memory the prover keeps each large low-degree extension of K, W and R as its coefficients and recomputes a block of rows when it is read, and the root's Merkle trees drop their lowest digest layers and recompute them at the queried paths; the proofs are byte for byte those of the dense prover. The virtual machines ran on the same M4 Pro under memory limits with no swap, and a cloud vCPU is usually slower than an Apple core, so a droplet of the same size will take longer. A batch client proof uses Poseidon1 and the batch client profile (Section 2) so that a circuit can verify it; it takes 0.64 seconds natively and 17.4 seconds in WebAssembly on one thread, three to four times as long as a direct proof (Table 2), and is not interchangeable with one, so the wallet chooses the route before proving. The Sepolia pool deployed at block 12,315,535 uses `BatchSettlement` to settle batches with the sixteen-slot aggregate verifier[^spec].
+**Aggregation on cheap hardware.** Aggregation is the relayer's work, not the user's, and a relayer should be able to run on the cheapest servers available. Table 7 gives the time and peak memory to aggregate sixteen client proofs. Below 6 GiB of memory the prover keeps each large low-degree extension of K, W and R as its coefficients and recomputes a block of rows when it is read, and the root's Merkle trees drop their lowest digest layers and recompute them at the queried paths; the proofs are byte for byte those of the dense prover. The virtual machines ran on the same M4 Pro under memory limits with no swap, and a cloud vCPU is usually slower than an Apple core, so a droplet of the same size will take longer. A batch client proof uses Poseidon1 and the batch client profile (Section 2) so that a circuit can verify it; it takes 0.64 seconds natively and 17.4 seconds in WebAssembly on one thread, three to four times as long as a direct proof (Table 2), and is not interchangeable with one, so the wallet chooses the route before proving.
 
 | **Machine**                   | **Memory limit** | **Aggregation (s)** | **Peak memory (GB)** | **Price per month** |
 | ----------------------------- | ---------------: | ------------------: | -------------------: | ------------------: |
@@ -427,7 +416,7 @@ _Table 6. Settling a batch of N ETH withdrawals with fresh recipients and relaye
 
 _Table 7. Aggregating the same sixteen client proofs into one root proof with `seal-stark aggregate`, measured on 11 December 2026: wall time with circuit setup, and peak resident memory. The virtual machines run on the M4 Pro under a memory limit with no swap; prices are DigitalOcean's Basic droplets of the same size._
 
-**Mempool aggregation.** EIP-8288 would let transactions carry STARKs and hash-based signatures for aggregation, so that a block includes one recursive proof covering all of them and each is charged a fraction of the direct cost, 60,000 gas per STARK in the current draft. The companion leanPCS draft makes hash-based verification cheaper still. Most of a STARK's verification cost lies in its polynomial-commitment openings, so leanPCS lets a transaction declare those openings as claims that the block's recursive proof checks, while the contract runs only the cheap remainder of the verifier in the EVM. In the draft's benchmarks, a zero-knowledge proof of membership in a depth-32 Keccak-256 Merkle tree, the core of a Tornado-style withdrawal, costs about 31,700 gas with 273 bytes of calldata, against about 200,000 gas for a pairing-based SNARK today and 4.46 million for a direct SEAL transfer with the proposed verifiers[^mempool-aggregation]. Those openings are also the part of a proof that grows with its security level: on today's EVM every extra bit means more queries and more gas, while under leanPCS the opening checks move into the block's proof and the contract's remaining cost hardly depends on them. SEAL could therefore raise its proofs from about 100 to 128 bits of security and still pay far less on L1 than direct verification costs today. Buterin has argued that privacy protocols should move to such aggregated hash-based verification as soon as it is available, and has proposed shipping EIP-8288 and leanPCS in a minimal upgrade by June 2027[^vitalik-pq] [^curve-reactions]. SEAL's proofs are already hash-based, but leanPCS fixes a 128-bit binary field, so adopting it would mean re-proving SEAL's relations in that field and would need a new pool, since SEAL's verifiers are fixed.
+**Mempool aggregation.** EIP-8288 would let transactions carry STARKs and hash-based signatures for aggregation, so that a block includes one recursive proof covering all of them and each is charged a fraction of the direct cost, 60,000 gas per STARK in the current draft. The companion leanPCS draft makes hash-based verification cheaper still. Most of a STARK's verification cost lies in its polynomial-commitment openings, so leanPCS lets a transaction declare those openings as claims that the block's recursive proof checks, while the contract runs only the cheap remainder of the verifier in the EVM. In the draft's benchmarks, a zero-knowledge proof of membership in a depth-32 Keccak-256 Merkle tree, the core of a Tornado-style withdrawal, costs about 31,700 gas with 273 bytes of calldata, against about 200,000 gas for a pairing-based SNARK today and 4.46 million for a direct SEAL transfer[^mempool-aggregation]. Those openings are also the part of a proof that grows with its security level: on today's EVM every extra bit means more queries and more gas, while under leanPCS the opening checks move into the block's proof and the contract's remaining cost hardly depends on them. SEAL could therefore raise its proofs from about 100 to 128 bits of security and still pay far less on L1 than direct verification costs today. Buterin has argued that privacy protocols should move to such aggregated hash-based verification as soon as it is available, and has proposed shipping EIP-8288 and leanPCS in a minimal upgrade by June 2027[^vitalik-pq] [^curve-reactions]. SEAL's proofs are already hash-based, but leanPCS fixes a 128-bit binary field, so adopting it would mean re-proving SEAL's relations in that field and would need a new pool, since SEAL's verifiers are fixed.
 
 ## 8. Post-quantum security
 
@@ -516,46 +505,51 @@ Aave introduces separate dependencies. A reserve pause, a liquidity shortage or 
 
 SEAL brings Zcash-style shielded notes to Ethereum L1 and builds private trading on top of them. The holder of a shielded note can negotiate a private quote that settles atomically inside the pool, publish a zkIntent that any solver can fill against public liquidity, or earn Aave yield. Adherence to CROPS is a spectrum, and SEAL plans to move further along it through independent relayers and broader verification coverage[^crops].
 
-Fills against public liquidity, conversions and contract calls are visible onchain, and timing or a distinctive amount can still link activity. SEAL's proofs, pool and verifiers use no elliptic curves or pairings and no trusted setup, and their soundness and zero knowledge rest on hash functions, so the December 2026 warning on BN254 that applies to Tornado Cash, RAILGUN and Privacy Pools does not apply to SEAL. X-Wing protects payment memos and relay submissions under the assumptions above. The pool stores no note ciphertext. The parties who receive an action or quote learn its contents. The price of hash-based proofs on Ethereum is gas. With the proposed verifiers under Osaka rules, a direct withdrawal used 4.44 million gas and a batch of eight payments averaged 2.06 million gas per payment. Token issuers and Aave can restrict withdrawals even when a spend satisfies the circuit, so a user's ability to exit depends on the position and its underlying asset as well as the pool.
+Fills against public liquidity, conversions and contract calls are visible onchain, and timing or a distinctive amount can still link activity. SEAL's proofs, pool and verifiers use no elliptic curves or pairings and no trusted setup, and their soundness and zero knowledge rest on hash functions, so the December 2026 warning on BN254 that applies to Tornado Cash, RAILGUN and Privacy Pools does not apply to SEAL. X-Wing protects payment memos and relay submissions under the assumptions above. The pool stores no note ciphertext. The parties who receive an action or quote learn its contents. Under Osaka rules, a direct transfer used 4.46 million gas and a direct withdrawal used 4.44 million. Sharing the cost of root verification brought the average to 2.06 million gas per action in a mixed batch of eight and 1.18 million per withdrawal in a batch of sixteen ETH withdrawals. Token issuers and Aave can restrict withdrawals even when a spend satisfies the circuit, so a user's ability to exit depends on the position and its underlying asset as well as the pool.
 
 ## Appendix A. Full gas measurements
 
-Table A1 lists the reference measurements, including variants by submitter and the batch routes. The selection in Table 5 is drawn from it.
+Table A1 gives the receipts behind Table 5 and Table 6. We measured gas on 13 December 2026 with Anvil 1.5.1 under Osaka rules, using the contract bytecode pinned at commit [0360331](https://github.com/Polylog-Labs/seal-mono-repo/commit/0360331c2aa026ea2c1c4815231d60ade5af924f) and local token and lending contracts. The two verifier calls, the direct transfer, the ERC-20 withdrawal, the three-note merge and the mixed batch use the repository's fixed proofs[^verifier-gas]. We generated fresh proofs for the other spends. Gas varies with the proof bytes and pool state.
 
-| Action | Gas used | Calldata (B) | Median fee | At 1 gwei |
-| ------ | -------: | -----------: | ---------: | --------: |
-| Deposit ETH · idle | 120,868 | 164 | $0.03 | $0.20 |
-| Commit a root (the relayer's keeper) | 1,028,479 | 4 | $0.29 | $1.72 |
-| Claim a payment · one note, relayed, fee note | 4,421,045 | 82,180 | $1.24 | $7.39 |
-| Private payment · two notes, relayed, fee note | 4,558,173 | 81,796 | $1.28 | $7.61 |
-| Withdraw ETH · two notes, relayed, public fee | 4,491,603 | 80,452 | $1.26 | $7.50 |
-| Merge 8 notes into one | 4,569,784 | 87,556 | $1.28 | $7.63 |
-| Merge notes through a relayer · its fee transact and the merge | 9,009,116 | 167,624 | $2.53 | $15.05 |
-| Deposit ETH · idle † | 120,868 | 164 | $0.03 | $0.20 |
-| Deposit an ERC-20 · idle † | 134,987 | 164 | $0.04 | $0.23 |
-| Deposit an ERC-20 · Aave † | 204,162 | 164 | $0.06 | $0.34 |
-| Sponsored deposit with a permit · relayed † | 409,265 | 708 | $0.12 | $0.68 |
-| Deposit-address sweep · deploys the address † | 278,988 | 228 | $0.08 | $0.47 |
-| Private payment · self-submitted † | 4,411,764 | 81,796 | $1.24 | $7.37 |
-| Private payment · relayed, fee note † | 4,516,772 | 81,412 | $1.27 | $7.55 |
-| Claim a reclaimable payment † | 4,474,774 | 81,796 | $1.26 | $7.48 |
-| Refund a reclaimable payment after seven days † | 4,412,675 | 80,484 | $1.24 | $7.37 |
-| Withdraw an ERC-20 · idle, relayed † | 4,532,737 | 81,316 | $1.27 | $7.57 |
-| Withdraw ETH · idle, relayed † | 4,461,699 | 80,452 | $1.25 | $7.45 |
-| Withdraw from Aave with yield † | 4,654,664 | 81,412 | $1.31 | $7.78 |
-| Intent fill with a 10 bps fill fee † | 4,699,755 | 82,116 | $1.32 | $7.85 |
-| Intent fill · two open orders, two proofs † | 9,353,076 | 164,292 | $2.63 | $15.62 |
-| RFQ trade · both legs † | 8,916,508 | 162,820 | $2.51 | $14.90 |
-| Merge 3 notes and 5 dummies · third-party submitter † | 4,542,053 | 86,404 | $1.28 | $7.59 |
-| Contract call · output redeposited † | 4,840,279 | 80,612 | $1.36 | $8.09 |
-| Verify only · transfer fixture † | 4,247,872 | 81,764 | $1.19 | $7.10 |
-| Batch of 1 ETH withdrawal · four transactions ‡ | 15,499,372 | 201,168 | $4.36 | $25.89 |
-| Batch of 2 ETH withdrawals · four transactions ‡ | 15,810,942 | 201,520 | $4.44 | $26.41 |
-| Batch of 4 ETH withdrawals · four transactions ‡ | 16,269,321 | 200,592 | $4.57 | $27.18 |
-| Batch of 8 ETH withdrawals · four transactions ‡ | 17,260,801 | 200,720 | $4.85 | $28.83 |
-| Batch of 16 ETH withdrawals · four transactions ‡ | 19,608,000 | 210,064 | $5.51 | $32.76 |
+| **Action**                                      | **Gas used** | **Calldata (B)** | **Median fee** | **At 1 gwei** |
+| ----------------------------------------------- | -----------: | ---------------: | -------------: | ------------: |
+| Deposit ETH · idle                              |      120,484 |              164 |          $0.03 |         $0.20 |
+| Deposit an ERC-20 · idle                        |      134,603 |              164 |          $0.04 |         $0.22 |
+| Deposit an ERC-20 · Aave                        |      203,754 |              164 |          $0.06 |         $0.34 |
+| Sponsored deposit with a permit                 |      408,869 |              708 |          $0.11 |         $0.68 |
+| Deposit-address sweep · first use               |      278,582 |              228 |          $0.08 |         $0.47 |
+| Commit a root · shared across deposits          |    1,028,479 |                4 |          $0.29 |         $1.72 |
+| Private transfer · self-submitted               |    4,456,311 |           81,220 |          $1.25 |         $7.44 |
+| Private transfer · two notes, relayed, fee note |    4,478,156 |           82,372 |          $1.26 |         $7.48 |
+| Reclaimable payment · relayed, fee note         |    4,447,693 |           80,900 |          $1.25 |         $7.43 |
+| Claim a reclaimable payment                     |    4,411,904 |           81,604 |          $1.24 |         $7.37 |
+| Reclaim a payment after seven days              |    4,375,344 |           81,412 |          $1.23 |         $7.31 |
+| Withdraw an ERC-20 · idle, relayed              |    4,436,610 |           82,628 |          $1.25 |         $7.41 |
+| Withdraw ETH · one note, relayed                |    4,433,929 |           81,796 |          $1.24 |         $7.41 |
+| Withdraw ETH · two notes, relayed               |    4,482,407 |           82,372 |          $1.26 |         $7.49 |
+| Withdraw from Aave with yield                   |    4,611,992 |           82,180 |          $1.29 |         $7.70 |
+| Merge three notes into one                      |    4,578,538 |           88,932 |          $1.28 |         $7.65 |
+| Merge eight notes into one                      |    4,668,982 |           88,484 |          $1.31 |         $7.80 |
+| Pay the relayer for a merge                     |    4,364,504 |           82,564 |          $1.22 |         $7.29 |
+| Merge eight notes including the fee payment     |    9,033,486 |          171,048 |          $2.54 |        $15.09 |
+| Intent fill with a 10 bps fee                   |    4,627,739 |           81,540 |          $1.30 |         $7.73 |
+| Intent fill · two orders, two proofs            |    9,244,282 |          164,484 |          $2.59 |        $15.44 |
+| RFQ trade · both legs                           |    8,790,619 |          162,436 |          $2.47 |        $14.69 |
+| Contract call · ETH output redeposited          |    4,712,284 |           83,364 |          $1.32 |         $7.87 |
+| Verify only · transfer proof                    |    4,189,650 |           81,764 |          $1.18 |         $7.00 |
+| Verify only · eight-note merge proof            |    4,330,421 |           89,476 |          $1.22 |         $7.23 |
+| Mixed batch · authenticate FRI paths            |    2,302,970 |           57,284 |          $0.65 |         $3.85 |
+| Mixed batch · authenticate input paths          |    2,478,560 |           61,700 |          $0.70 |         $4.14 |
+| Mixed batch · certify                           |    9,676,530 |           80,772 |          $2.72 |        $16.17 |
+| Mixed batch · settle                            |    2,040,587 |            4,516 |          $0.57 |         $3.41 |
+| Mixed batch · eight actions in total            |   16,498,647 |          204,272 |          $4.63 |        $27.56 |
+| Batch of 1 ETH withdrawal                       |   14,730,460 |          199,536 |          $4.13 |        $24.61 |
+| Batch of 2 ETH withdrawals                      |   15,106,585 |          201,520 |          $4.24 |        $25.24 |
+| Batch of 4 ETH withdrawals                      |   15,500,229 |          199,024 |          $4.35 |        $25.89 |
+| Batch of 8 ETH withdrawals                      |   16,531,256 |          200,112 |          $4.64 |        $27.62 |
+| Batch of 16 ETH withdrawals                     |   18,810,536 |          207,760 |          $5.28 |        $31.42 |
 
-_Table A1. Gas, calldata and fees for each reference transaction. The fee uses the median base fee (0.148 gwei) and median tip (0.020 gwei) of Ethereum mainnet over the 30 days to 11 December 2026, with ETH at its 30-day median of $1,670.55. The last column shows the fee at 1 gwei and the same ETH price. Unmarked rows were measured on 11 December 2026 on a local fork of Ethereum mainnet, with transactions sent by the reference relayer. Rows marked † come from full end-to-end runs on a local chain and vary by about 1% from run to run. Rows marked ‡ are batch settlements measured on 11 December 2026 on a local chain: their totals include the two transactions that authenticate the root proof's Merkle paths and the one that certifies it. All rows use Ethereum's current (Osaka) rules. Gas also varies with the token and the pool's state. The raw measurements are in the SEAL repository._
+_Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the prices in Table 5. The verifier calls include transaction and calldata costs. Batch totals include both authentication calls, certification and settlement. Root commitments are priced separately. `scripts/spec/whitepaper-costs.ts` computes the fees._
 
 [^zkintent]: An intent states a desired outcome and its constraints, such as the tokens, a price limit and a deadline, and leaves third-party solvers to construct the transactions that satisfy it. An ordinary transaction instead names the exact contracts, inputs and route, and its signer bears the execution, slippage and MEV risk directly. A zkIntent is authorized by a zero-knowledge proof rather than a signature, so it need not reveal who authorized it, and the proof itself reveals no link between the order and the trader's funding wallet (Section 4).
 
@@ -681,7 +675,7 @@ _Table A1. Gas, calldata and fees for each reference transaction. The fee uses t
 
 [^aave]: [Aave, Health factor and liquidations](https://aave.com/help/borrowing/liquidations)
 
-[^verifier-gas]: SEAL, [Direct and recursive verifier gas comparison](https://github.com/Polylog-Labs/seal-mono-repo/pull/142)
+[^verifier-gas]: SEAL, [Onchain gas measurements for direct and recursive proofs](https://github.com/Polylog-Labs/seal-mono-repo/pull/142)
 
 [^gas-cap]: [EIP-7825, Transaction Gas Limit Cap](https://eips.ethereum.org/EIPS/eip-7825)
 
