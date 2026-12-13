@@ -299,7 +299,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
 }
 
 /// Where the policy and manifest are read from: their settings, else beside the release record.
-fn locations(setting: &Settings, record: &Path) -> (Option<PathBuf>, PathBuf) {
+pub(super) fn locations(setting: &Settings, record: &Path) -> (Option<PathBuf>, PathBuf) {
     let beside = |name: &str| {
         record
             .parent()

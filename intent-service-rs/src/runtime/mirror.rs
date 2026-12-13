@@ -800,9 +800,19 @@ fn release_cid(setting: &Settings) -> Result<Option<String>> {
                         record["format"] == RELEASE_FORMAT && record["version"] == 1,
                         StartupFailure("releases/site/release.json has an unsupported format.")
                     );
-                    record["cid"].as_str().map(str::to_owned)
+                    match &record["cid"] {
+                        serde_json::Value::String(cid) => Some(cid.clone()),
+                        serde_json::Value::Null if record.get("cid").is_some() => None,
+                        _ => bail!(StartupFailure(
+                            "The release record needs a CID string or null."
+                        )),
+                    }
                 }
-                Err(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(error)
+                        .context(StartupFailure("Cannot read the site release record."));
+                }
             }
         }
     };
@@ -929,6 +939,37 @@ fn flag(setting: &Settings, name: &str) -> Result<Option<bool>> {
         Some("1") => Ok(Some(true)),
         _ => bail!(StartupFailure("SEAL_ONION and SEAL_IPFS must be 0 or 1.")),
     }
+}
+
+/// The launcher asks as the service user after loading its private environment.
+/// Only a fixed target name crosses into the public, isolated build process.
+pub fn build_target() -> Result<Option<&'static str>> {
+    if !needs_build(&environment)? {
+        return Ok(None);
+    }
+    Ok(
+        match crate::config::Config::read_file()?["chainId"].as_u64() {
+            Some(11155111) => Some("testnet"),
+            Some(1) => Some("mainnet"),
+            _ => None,
+        },
+    )
+}
+
+fn needs_build(setting: &Settings) -> Result<bool> {
+    if !matches!(setting(MIRROR).as_deref(), Some("auto" | "1"))
+        || (flag(setting, IPFS)? == Some(false)
+            && flag(setting, ONION)? == Some(false)
+            && !remote_onion(setting)?)
+        || setting(SITE_DIR).is_some()
+        || setting(SITE_LOCAL).is_some()
+        || release_cid(setting)?.is_some()
+    {
+        return Ok(false);
+    }
+    let (policy, manifest) = release::locations(setting, &release_record(setting));
+    Ok(policy.is_none()
+        && matches!(manifest.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
 }
 
 /// What to start, from the environment. `None` when the mirror is off.
@@ -1509,6 +1550,61 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         plan_with(&move |name: &str| settings.get(name).cloned().filter(|v| !v.is_empty()))
+    }
+
+    #[test]
+    fn startup_builds_only_when_no_other_source_or_release_policy_was_selected() {
+        let directory = fixture();
+        let record = directory.join("release.json");
+        let build = |extra: &[(&str, &str)]| {
+            let mut settings = BTreeMap::from([
+                (MIRROR.to_string(), "auto".to_string()),
+                (
+                    SITE_RELEASE.to_string(),
+                    record.to_str().unwrap().to_string(),
+                ),
+            ]);
+            for (key, value) in extra {
+                settings.insert(key.to_string(), value.to_string());
+            }
+            needs_build(&move |key: &str| settings.get(key).cloned())
+        };
+        let write = |cid| {
+            fs::write(
+                &record,
+                json!({"format": RELEASE_FORMAT, "version": 1, "cid": cid}).to_string(),
+            )
+            .unwrap();
+        };
+        write(json!(null));
+        assert!(build(&[]).unwrap());
+        assert!(build(&[(IPFS, "0"), (ONION, "1")]).unwrap());
+        assert!(build(&[(IPFS, "1"), (ONION, "0")]).unwrap());
+        assert!(build(&[(IPFS, "0"), (ONION, "0"), (ONION_REMOTE, "1")]).unwrap());
+        for flags in [
+            vec![(MIRROR, "0")],
+            vec![(IPFS, "0"), (ONION, "0")],
+            vec![(SITE_DIR, "/manual")],
+            vec![(SITE_LOCAL, "/operator")],
+            vec![(SITE_CID, CID)],
+            vec![(release::SIGNERS, "/policy")],
+            vec![(release::MANIFEST, "/manifest")],
+        ] {
+            assert!(!build(&flags).unwrap(), "{flags:?}");
+        }
+        for name in ["release-signers.json", "release-manifest.json"] {
+            let file = directory.join(name);
+            fs::write(&file, b"{}").unwrap();
+            assert!(!build(&[]).unwrap());
+            fs::remove_file(file).unwrap();
+        }
+        write(json!(CID));
+        assert!(!build(&[]).unwrap());
+        write(json!(false));
+        assert!(build(&[]).is_err());
+        fs::write(&record, b"invalid").unwrap();
+        assert!(build(&[]).is_err());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

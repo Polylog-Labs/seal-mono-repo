@@ -8,6 +8,8 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -214,4 +216,92 @@ test("the packaged and signed file set includes only public metadata and regular
     await symlink("index.html", join(dir, "alias"));
     await assert.rejects(siteFiles(dir), /Unexpected site entry/);
   }
+});
+
+test("the relayer checks its cached site and deployment before reusing a build", async (t) => {
+  if (process.platform === "win32")
+    return t.skip("The relayer uses POSIX tools");
+  const root = await mkdtemp(join(tmpdir(), "seal site "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const deployment = join(root, "config/sepolia");
+  await mkdir(deployment, { recursive: true });
+  await writeFile(join(deployment, "testnet-config.json"), "{}");
+  const pins = join(deployment, "relayer-pins.json");
+  await writeFile(pins, "{}");
+  git("init", "-q");
+  git("add", "config");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgSign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "-qm",
+    "Deployment fixture",
+  );
+  const cache = join(root, "cache");
+  const commit = git("rev-parse", "HEAD");
+  const directory = join(cache, "testnet-" + commit);
+  const site = join(directory, "site");
+  await mkdir(join(site, ".well-known"), { recursive: true });
+  const file = join(site, "index.html");
+  await writeFile(file, "wallet");
+  await writeFile(join(site, "mirror.json"), "{}");
+  await writeFile(join(directory, "mirror.json"), "{}");
+  const inputs = {
+    target: "testnet",
+    commit,
+    sourceModified: false,
+    files: {},
+  };
+  const writePackage = async (record: typeof inputs) => {
+    const path = ".well-known/seal-build-inputs.json";
+    const bytes = Buffer.from(JSON.stringify(record, null, 2) + "\n");
+    await writeFile(join(site, path), bytes);
+    const files = [
+      { path, bytes },
+      { path: "index.html", bytes: Buffer.from("wallet") },
+      { path: "mirror.json", bytes: Buffer.from("{}") },
+    ];
+    await writeFile(join(directory, "SHA256SUMS"), checksums(files).text);
+  };
+  const script = fileURLToPath(
+    new URL("../../mirror/prepare.sh", import.meta.url),
+  );
+  const prepare = () =>
+    execFileSync("sh", [script, "testnet", deployment, cache], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 5000,
+    }).trim();
+  for (const wrong of [
+    { target: "mainnet" },
+    { commit: "0".repeat(40) },
+    { sourceModified: true },
+  ]) {
+    await writePackage({ ...inputs, ...wrong });
+    assert.throws(prepare, /cache failed verification/);
+  }
+  await writePackage(inputs);
+  assert.equal(prepare(), directory);
+  await writeFile(pins, '{"pool":"different"}');
+  assert.throws(prepare, /differs from the committed/);
+  await writeFile(pins, "{}");
+  const extra = join(site, "untracked.txt");
+  await writeFile(extra, "private");
+  assert.throws(prepare, /cache failed verification/);
+  await rm(extra);
+  await writeFile(file, "different");
+  assert.throws(prepare, /cache failed verification/);
+  await rm(file);
+  assert.throws(prepare, /cache failed verification/);
+  await symlink("mirror.json", file);
+  assert.throws(prepare, /cache failed verification/);
 });

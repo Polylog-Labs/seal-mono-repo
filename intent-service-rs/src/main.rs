@@ -147,6 +147,15 @@ async fn run() -> anyhow::Result<()> {
         "maker" => anyhow::bail!(
             "The maker runs inside the relayer: set SEAL_MAKER_CONFIG to its configuration and start the relayer with run"
         ),
+        "mirror-build-target" => {
+            anyhow::ensure!(
+                args.next().is_none(),
+                "Unexpected mirror-build-target argument"
+            );
+            if let Some(target) = runtime::mirror::build_target()? {
+                println!("{target}");
+            }
+        }
         "mirror" => {
             anyhow::ensure!(args.next().is_none(), "Unexpected mirror argument");
             runtime::mirror::run_alone(shutdown()).await?;

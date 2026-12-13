@@ -1,29 +1,51 @@
 # Tor and IPFS Mirrors
 
-A mirror is a copy of the web app that stays reachable without Vercel or the `sealpool.app` domain. A relayer hosts one by default: `make run` serves the app itself, the way it runs its own PostgreSQL, unless its operator turns it off.
-
-- **Onion service.** The service runs its own `tor` and publishes the app at a `.onion` address. Tor delivers connections without sending the visitor’s IP address to the onion service. The same address is the relayer's API.
-- **IPFS.** The service runs its own IPFS node (Kubo), pins the app and offers it to the IPFS network. Anyone can fetch it by its content ID (CID) and check that it matches this repository.
-
-They start with the service, restart if they exit, and stop with it. No Docker, nginx or Node is needed on the host to serve them.
+A relayer VPS can serve the wallet and the relayer API at one Tor v3 onion
+address. Its IPFS node (Kubo) pins the same static wallet and offers it to
+peers. A second operator can pin the CID independently. Only the static files
+are shared over IPFS. Neither mirror needs a public web port or domain.
 
 ## What `make run` serves
 
-`make run` hosts the app unless its operator turns it off (`SEAL_MIRROR=0` in the private `.env`). It picks the site in this order:
+On an initialized relayer, run `make run` from the approved checkout. See the
+[DigitalOcean quick start](../../intent-service-rs/SETUP.md#digitalocean-quick-start-for-an-existing-relayer).
+Running the binary directly skips the launcher and its site preparation.
 
-1. **The official release.** When [`releases/site/release.json`](../../releases/site/release.json) names a CID (or `SEAL_SITE_CID` does), the IPFS node fetches and pins that CID, checks that the files it received hash to it (`ipfs add --hidden --only-hash`), and the service serves exactly those files over Tor. Every relayer that serves the release then serves the same, checkable copy, and helps keep it available on IPFS. With a release signer set configured, the CID must also be the one a [signed release manifest](#signed-releases) names; see below.
-2. **A local build.** In automatic mode, a missing or unavailable release falls back to `.local/site` when present. An explicitly required IPFS or onion service with a selected IPFS release stops on a fetch failure.
-3. **Nothing.** With neither, the relayer runs without a mirror and logs `mirror off`.
+1. **An explicit package or release.** `SEAL_SITE_DIR` selects a packaged
+   site. Alternatively, select `SEAL_SITE_CID` or a release signer policy
+   with IPFS enabled. These selections are mutually exclusive. Missing
+   required files, a failed signature check or an unavailable selected CID
+   stop startup.
+2. **A published release.** When [the release record](../../releases/site/release.json)
+   names a CID, Kubo fetches it and checks the bytes. In automatic mode an
+   existing manual package can stand in if the release is unreachable.
+   An explicitly required IPFS or Tor mirror with a selected IPFS release
+   stops on fetch failure.
+3. **A local package.** The launcher uses `SEAL_SITE_LOCAL` or an existing
+   `.local/site` from `make site`. The operator maintains these packages.
+4. **First run without a release.** When no site, CID or signing policy is
+   configured, the launcher builds the wallet from the current Git commit.
+   It checks the selected catalog and relayer pins against the committed
+   deployment. Sepolia uses `config/sepolia`. Ethereum needs reviewed files
+   in `config/ethereum` and passes the normal mainnet build checks.
+   A custom deployment needs its own matching package.
 
-tor and Kubo run when they are installed; host setup installs both on the first `make run` unless `SEAL_ONION=0` or `SEAL_IPFS=0` turns one off. In this default mode the mirror starts beside the relayer, so fetching a release never delays relaying, and a part that cannot start (tor not installed, the service running as root, a firewall blocking IPFS) is logged as `mirror part skipped` while the rest runs.
+The build runs with a temporary checkout and home, an empty inherited
+environment apart from the system path, and locked npm dependencies.
+On Linux a root launcher uses `setpriv` to run the wallet build as `nobody`.
+The automatic build disables frontend screening. If the pinned Node version is missing, the
+launcher verifies a temporary download against [the archive hashes](../../config/node-sha256).
+It removes the build workspace after packaging. Restarting at the same commit
+checks the network, commit and files in `.local/mirrors/<target>-<commit>` and reuses them.
+A root launcher switching users uses `/usr/local/lib/seal-intent-service/mirrors`.
+Move a damaged cache entry aside before restarting. A local build has no
+release signatures. Use a [signed release](#signed-releases) for production.
 
-When you require a local site or either helper, the mirror starts before the relayer.
-A required part that fails stops startup. An explicit `SEAL_SITE_CID`,
-`SEAL_RELEASE_SIGNERS` or `SEAL_RELEASE_MANIFEST` also requires the selected
-IPFS release. Clear `SEAL_SITE_DIR` and enable IPFS in that mode. A missing
-CID, invalid signature or failed fetch stops startup. An optional helper may
-still be skipped. Switching back to a local package requires clearing those
-release settings.
+Host setup installs Tor and Kubo. The relayer starts and supervises both.
+In automatic mode a missing site or helper is reported and relaying can
+continue. Set `SEAL_ONION=1` and `SEAL_IPFS=1` to require both, or turn either
+off with `0`. To opt out entirely, remove explicit mirror settings and set
+`SEAL_MIRROR=0` in the service’s private environment.
 
 The log reports:
 
@@ -33,7 +55,7 @@ The log reports:
 {"event":"onion mirror ready","details":{"address":"http://….onion","proofOfWork":true}}
 ```
 
-To serve only the mirror, without a relayer, run `make mirror`. Anyone can do this to keep the app reachable.
+For a standalone mirror, select a published release or run `make site` first, then `make mirror`. Standalone mode serves no relayer API.
 
 | Setting             | Default                                   | Meaning                                                                        |
 | ------------------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
@@ -72,7 +94,7 @@ The default `SITE_TARGET=testnet` installs locked dependencies, builds the commi
 | `SHA256SUMS`   | One SHA-256 per site file                                                                                                                                  |
 | `release.json` | The commit, file count, the digest of `SHA256SUMS` and, with Kubo installed, the CID                                                                       |
 
-With Kubo installed, `make site` prints the build's CID and whether it is the published release's. The site can be built elsewhere and copied to the host; set `SEAL_SITE_LOCAL` or `SEAL_SITE_DIR` to wherever it lands.
+With Kubo installed and initialized, `make site` prints the build's CID and whether it is the published release's. The site can be built elsewhere and copied to the host; set `SEAL_SITE_LOCAL` or `SEAL_SITE_DIR` to wherever it lands.
 
 Use Kubo’s `--hidden` option for every directory hash. Without it, the CID omits
 the build record and security contact under `.well-known` and Vite’s manifest.

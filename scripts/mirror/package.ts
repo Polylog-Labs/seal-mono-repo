@@ -33,7 +33,11 @@ import {
 
 const repository = resolve(import.meta.dirname, "../..");
 const { values } = parseArgs({
-  options: { dist: { type: "string" }, out: { type: "string" } },
+  options: {
+    dist: { type: "string" },
+    out: { type: "string" },
+    "defer-cid": { type: "boolean" },
+  },
 });
 const dist = resolve(repository, values.dist ?? "apps/web/dist");
 const out = resolve(repository, values.out ?? ".local/site");
@@ -105,7 +109,8 @@ const files = await Promise.all(
 const sums = checksums(files);
 await writeFile(join(out, "SHA256SUMS"), sums.text);
 // The settings `seal-intent-service` pins with, without pinning. Needs Kubo; optional.
-const cid = siteCid(site);
+// On a fresh relayer the private Kubo repository is initialized only at service startup.
+const cid = values["defer-cid"] ? null : siteCid(site);
 const release = {
   format: "seal-site",
   version: 1,
@@ -139,7 +144,9 @@ console.log(`SHA256SUMS digest: ${sums.digest}`);
 const published = JSON.parse(
   await readFile(join(repository, "releases/site/release.json"), "utf8"),
 );
-if (!cid)
+if (values["defer-cid"])
+  console.log("The relayer will calculate the CID when it pins the site.");
+else if (!cid)
   console.log(
     `Install Kubo and run \`ipfs add -r -Q --hidden --only-hash --cid-version=1 ${site}\` for its CID.`,
   );
