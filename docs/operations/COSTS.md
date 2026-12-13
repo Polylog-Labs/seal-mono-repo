@@ -84,7 +84,9 @@ just qualify-mixed-batches "$bin_dir" --threads 4 --timeout 1800
 just qualify-mixed-batches "$bin_dir" --threads 4 --timeout 1800 --expiry
 ```
 
-Use the operator's actual settings in place of the examples. Omit the two options to exercise compiled defaults. The default scratch base for this test is `.local/batch-rehearsal-scratch`. Use `--scratch DIR` for another dedicated base or `--scratch off` to keep arrays in RAM. Keep at least 6 GB free for disk-backed proving. Repeat the 4, 8 and 16 wallet runs with representative background requests on this host. Use `--tier` to repeat one occupancy. The expiry replay needs both the one-hour and four-hour windows.
+Use the operator's actual settings in place of the examples. Omit the two options to exercise compiled defaults. Host qualification creates and checks the scratch base, which defaults to `.local/batch-rehearsal-scratch`. Use `--scratch DIR` for another dedicated base or `--scratch off` to keep arrays in RAM. Keep at least 6 GB free for disk-backed proving. Repeat the 4, 8 and 16 wallet runs with representative background requests on this host. Use `--tier` to repeat one occupancy. The expiry replay needs both the one-hour and four-hour windows.
+
+The wallet and deployment rehearsals select binaries without setting a scratch directory. They use the prover’s normal storage policy. A successful rehearsal on a development machine leaves the launch host’s capacity unmeasured.
 
 Keep the dated JSON files in `.local/batch-reports/` with the release evidence. Compare the commit and SHA-256 values with the reviewed binaries, browser release and root key. Each record includes CPU features, host RAM, scratch capacity, queue delay, deadline at selection, attempts, step times, RSS at each completed step and the process high-water mark so far. The high-water mark includes earlier steps. A timeout can interrupt a step before it reports. Inspect the private service log for an unfinished run and keep raw logs private.
 

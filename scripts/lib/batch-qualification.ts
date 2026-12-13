@@ -7,32 +7,8 @@ import { availableParallelism, cpus, totalmem } from "node:os";
 import { resolve } from "node:path";
 import type { RehearsalFork } from "./rehearsal-fork.ts";
 
-export type BatchRehearsal = {
-  service: string;
-  batch: {
-    sealStark: string;
-    rootKey: string;
-    scratch: string;
-    threads?: number;
-    aggregateTimeoutSeconds?: number;
-  };
-};
-
-export function batchRehearsal(
-  directory?: string,
-  threads?: string,
-  timeout?: string,
-  scratch?: string,
-): BatchRehearsal {
-  function setting(value: string | undefined, low: number, high: number) {
-    if (value === undefined) return;
-    const n = Number(value);
-    assert.ok(
-      Number.isSafeInteger(n) && n >= low && n <= high,
-      `Expected ${low} to ${high}`,
-    );
-    return n;
-  }
+/** Select the service and prover without changing the prover's resource defaults. */
+export function batchBinaries(directory?: string) {
   return {
     service: resolve(
       directory ?? "intent-service-rs/target/release",
@@ -43,6 +19,34 @@ export function batchRehearsal(
       rootKey: resolve(
         "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key",
       ),
+    },
+  };
+}
+
+type BatchBinaries = ReturnType<typeof batchBinaries>;
+export type BatchRehearsal = ReturnType<typeof batchRehearsal>;
+
+/** Only the host qualification run prepares and checks an explicit scratch directory. */
+export function batchRehearsal(
+  directory?: string,
+  threads?: string,
+  timeout?: string,
+  scratch?: string,
+) {
+  function setting(value: string | undefined, low: number, high: number) {
+    if (value === undefined) return;
+    const n = Number(value);
+    assert.ok(
+      Number.isSafeInteger(n) && n >= low && n <= high,
+      `Expected ${low} to ${high}`,
+    );
+    return n;
+  }
+  const { service, batch } = batchBinaries(directory);
+  return {
+    service,
+    batch: {
+      ...batch,
       scratch:
         scratch === "off"
           ? "off"
@@ -66,7 +70,7 @@ async function hash(path: string) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export type AppBinaries = BatchRehearsal & { cli: string };
+export type AppBinaries = BatchBinaries & { cli: string };
 
 /** Remove our option before the wallet launcher forwards the remaining arguments to Playwright. */
 export function takeAppBinaries(args: string[]): AppBinaries | undefined {
@@ -78,7 +82,7 @@ export function takeAppBinaries(args: string[]): AppBinaries | undefined {
     "Supply --binaries DIR once",
   );
   args.splice(i, 2);
-  return { ...batchRehearsal(dir), cli: resolve(dir, "seal") };
+  return { ...batchBinaries(dir), cli: resolve(dir, "seal") };
 }
 
 export async function appArtifacts(files: AppBinaries) {
@@ -95,7 +99,7 @@ export async function appArtifacts(files: AppBinaries) {
   };
 }
 
-export async function batchArtifacts({ service, batch }: BatchRehearsal) {
+export async function batchArtifacts({ service, batch }: BatchBinaries) {
   return {
     commit: rehearsalCommit(),
     sha256: {

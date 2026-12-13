@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import {
+  batchBinaries,
   batchHost,
   batchRehearsal,
   batchTiming,
@@ -41,8 +42,15 @@ test("the app uses one release directory and preserves browser arguments", () =>
   assert.ok(files);
   assert.equal(files.cli, resolve("build dir/seal"));
   assert.equal(files.service, resolve("build dir/seal-intent-service"));
-  assert.equal(files.batch.sealStark, resolve("build dir/seal-stark"));
-  assert.deepEqual(files.batch, batchRehearsal("build dir").batch);
+  // Only host qualification provisions a scratch disk. Passing its directory to
+  // the app makes the first real aggregation fail on a clean checkout.
+  assert.deepEqual(files.batch, {
+    sealStark: resolve("build dir/seal-stark"),
+    rootKey: resolve(
+      "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key",
+    ),
+  });
+  assert.deepEqual(batchBinaries("build dir").batch, files.batch);
   assert.deepEqual(args, ["--restore-db", "--grep", "withdrawal"]);
   assert.equal(takeAppBinaries(args), undefined);
   for (const rest of [[], ["--builder-fallback"], ["a", "--binaries", "b"]])
@@ -181,6 +189,11 @@ test("evidence fails on stale margins, incompatible waits, missing proof or unma
 });
 test("service defaults stay implicit, explicit timing settings have the relayer's bounds", () => {
   const defaults = batchRehearsal("dir").batch;
+  assert.equal(defaults.scratch, resolve(".local/batch-rehearsal-scratch"));
+  assert.equal(
+    batchRehearsal("dir", undefined, undefined, "other").batch.scratch,
+    resolve("other"),
+  );
   assert.equal(defaults.threads, undefined);
   assert.equal(defaults.aggregateTimeoutSeconds, undefined);
   const explicit = batchRehearsal("dir", "4", "3600", "off").batch;

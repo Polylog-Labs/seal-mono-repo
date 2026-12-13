@@ -22,7 +22,7 @@ import { redactUrl, resolveAnvil, startAnvil } from "./deploy-chain.ts";
 import { repositoryRoot } from "./intent-service-binary.ts";
 import {
   batchArtifacts,
-  batchRehearsal,
+  batchBinaries,
   checkSettlementBinaries,
   type AppBinaries,
   type BatchRehearsal,
@@ -329,7 +329,7 @@ export async function startForkEnvironment(
   if (![31337, 31339].includes(chainId))
     throw new Error("Use a local Ethereum fork chain ID (31337 or 31339).");
   const binaries = rehearsal
-    ? batchRehearsal(options.rehearsalBinaries)
+    ? batchBinaries(options.rehearsalBinaries)
     : (options.batchRehearsal ?? appBinaries);
   if (rehearsal && binaries)
     checkSettlementBinaries(rehearsal, await batchArtifacts(binaries));
