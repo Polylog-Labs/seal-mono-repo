@@ -2,7 +2,11 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { Wallet } from "ethers";
 import * as utils from "ethers";
-import { GuardedRpcProvider, type RpcSafetyPolicy } from "../src/rpc.js";
+import {
+  GuardedRpcProvider,
+  validateRpcPolicy,
+  type RpcSafetyPolicy,
+} from "../src/rpc.js";
 import { RpcResponseError } from "../src/rpcBatch.js";
 
 const digest = (n: number) => utils.toBeHex(utils.toBeHex(n), 32);
@@ -582,10 +586,38 @@ it("rejects duplicate endpoints and endpoints with a fragment", () => {
   );
 });
 
+it("checks the checkpoint and policy bounds before making a request", () => {
+  const checkpoint = { number: 0, hash: digest(0) };
+  const minimum = {
+    checkpoint,
+    maxHeadAgeSeconds: 0,
+    maxHeadLagBlocks: 0,
+    requestTimeoutMs: 1,
+  };
+  expect(() => validateRpcPolicy(minimum)).not.toThrow();
+  const invalid = [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1];
+  for (const change of [
+    ...invalid.flatMap((n) => [
+      { checkpoint: { ...checkpoint, number: n } },
+      { maxHeadAgeSeconds: n },
+      { maxHeadLagBlocks: n },
+      { requestTimeoutMs: n },
+    ]),
+    { requestTimeoutMs: 0 },
+    { checkpoint: { ...checkpoint, hash: "0x01" } },
+  ])
+    expect(() => validateRpcPolicy({ ...minimum, ...change })).toThrow(
+      "Invalid RPC continuity policy",
+    );
+});
+
 // Keep finality tests independent of the timing of the HTTP fixtures.
 type BlockReply = { number: string; hash: string; timestamp: string };
 function finalityRpc(
-  edit: (tag: unknown, reply: BlockReply) => BlockReply = (_, reply) => reply,
+  edit: (
+    tag: unknown,
+    reply: BlockReply,
+  ) => BlockReply | Promise<BlockReply> = (_, reply) => reply,
 ) {
   const state: Endpoint = { head: 20, finalized: 15, calls: [] };
   const rpc = new GuardedRpcProvider(
@@ -670,4 +702,167 @@ it("discards a header with an incomplete block hash", async () => {
   await expect(rpc.send("eth_blockNumber", [])).rejects.toMatchObject({
     cause: { message: "RPC returned an invalid block" },
   });
+});
+
+it.each([
+  ["0xa", "RPC disagrees with the accepted chain checkpoint"],
+  ["0xf", "Noncanonical finalized head"],
+])(
+  "checks the number on the header requested at %s",
+  async (number, message) => {
+    const { rpc } = finalityRpc((tag, reply) =>
+      tag === number ? { ...reply, number: "0xb" } : reply,
+    );
+    await expect(rpc.send("eth_blockNumber", [])).rejects.toMatchObject({
+      cause: { message },
+    });
+  },
+);
+
+it("compares finalized hashes by their bytes", async () => {
+  const { finalize } = finalityRpc((tag, reply) =>
+    tag === "finalized"
+      ? { ...reply, hash: "0x" + reply.hash.slice(2).toUpperCase() }
+      : reply,
+  );
+  expect((await finalize()).hash.toLowerCase()).toBe(digest(15));
+});
+
+it("refuses two different finalized hashes at the same height", async () => {
+  const { state, finalize } = finalityRpc();
+  await finalize();
+  state.divergent = state.finalized;
+  await expect(finalize()).rejects.toMatchObject({
+    cause: { message: "Conflicting finalized history" },
+  });
+});
+
+function signal() {
+  let resume!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  return { resume, wait };
+}
+
+it.each([false, true])(
+  "rechecks a checkpoint accepted during a slower numbered read (conflict %s)",
+  async (conflict) => {
+    const paused = signal();
+    const ready = signal();
+    const { rpc, state, finalize } = finalityRpc(async (tag, reply) => {
+      if (tag === "0x11") {
+        paused.resume();
+        await ready.wait;
+      }
+      return reply;
+    });
+    await finalize();
+    state.finalized = 17;
+    const slow = finalize();
+    await paused.wait;
+    try {
+      state.finalized = 16;
+      expect(await finalize()).toMatchObject({ hash: digest(16) });
+      state.calls.length = 0;
+      if (conflict) state.divergent = 16;
+    } finally {
+      ready.resume();
+    }
+    if (conflict) {
+      await expect(slow).rejects.toMatchObject({
+        cause: { message: "RPC disagrees with the accepted chain checkpoint" },
+      });
+    } else {
+      expect(await slow).toMatchObject({ hash: digest(17) });
+    }
+    expect(state.calls).toContainEqual({
+      method: "eth_getBlockByNumber",
+      params: ["0x10", false],
+    });
+    state.divergent = undefined;
+    state.calls.length = 0;
+    rpc.retryWithNextEndpoint();
+    await rpc.send("eth_blockNumber", []);
+    expect(
+      state.calls.find((call) => call.method === "eth_getBlockByNumber"),
+    ).toEqual({
+      method: "eth_getBlockByNumber",
+      params: [conflict ? "0x10" : "0x11", false],
+    });
+  },
+);
+
+it("keeps the accepted checkpoint separate from the caller's block object", async () => {
+  const { rpc, state, finalize } = finalityRpc();
+  await finalize();
+  state.finalized = 16;
+  const returned = await finalize();
+  returned.number = "0x12";
+  returned.hash = digest(999);
+  state.calls.length = 0;
+  rpc.retryWithNextEndpoint();
+  expect(await rpc.send("eth_blockNumber", [])).toBe("0x14");
+  expect(state.calls).toContainEqual({
+    method: "eth_getBlockByNumber",
+    params: ["0x10", false],
+  });
+});
+
+it("falls back if history advances twice while a provider catches up", async () => {
+  const a: Endpoint = { calls: [], finalized: 15 };
+  const b: Endpoint = { calls: [], finalized: 16 };
+  const primary = "https://first.invalid";
+  const paused = signal();
+  const release = signal();
+  const checking = signal();
+  const resume = signal();
+  const rpc = new GuardedRpcProvider(
+    [primary, "https://second.invalid"],
+    1,
+    policy,
+    async (url, method, params) => {
+      const endpoint = url === primary ? a : b;
+      endpoint.calls.push({ method, params });
+      const reply = answer(endpoint, { method, params, id: 1 });
+      if (!("result" in reply)) throw new Error("Unexpected fixture request");
+      if (endpoint === a && method === "eth_getBlockByNumber") {
+        if (params[0] === "0x12") {
+          paused.resume();
+          await release.wait;
+        } else if (params[0] === "0x10") {
+          checking.resume();
+          await resume.wait;
+        }
+      }
+      return reply.result;
+    },
+  );
+  onTestFinished(() => rpc.destroy());
+  const finalize = () => rpc.send("eth_getBlockByNumber", ["finalized", false]);
+  await finalize();
+  a.finalized = 18;
+  const slow = finalize();
+  try {
+    await paused.wait;
+    rpc.retryWithNextEndpoint();
+    expect(await finalize()).toMatchObject({ hash: digest(16) });
+    release.resume();
+    // The new check of block 16 is itself still in flight when 17 arrives.
+    await Promise.race([checking.wait, slow]);
+    b.finalized = 17;
+    expect(await finalize()).toMatchObject({ hash: digest(17) });
+    a.divergent = 17;
+  } finally {
+    release.resume();
+    resume.resume();
+  }
+  expect(await slow).toMatchObject({ hash: digest(17) });
+  expect(a.calls).toContainEqual({
+    method: "eth_getBlockByNumber",
+    params: ["0x11", false],
+  });
+  a.calls.length = 0;
+  expect(await rpc.send("eth_blockNumber", [])).toBe("0x14");
+  expect(a.calls).toEqual([]);
 });
