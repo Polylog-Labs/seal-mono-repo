@@ -640,18 +640,52 @@ trace satisfying all these equations remains open. The packed settlement
 decoder, FRI folds and transcript programs have separate refinement
 obligations.
 
-To regenerate both modules and then compare them with the production AIRs,
+**Nonempty commitments.** The same exporter locates three further gates per
+AIR in the production constraint list. The order of the key and commitment
+rows reverses between the two circuits.
+
+| Direct input | Boolean flag at NK | Nonzero check at CM | Flag copied to the next row | First slot, NK / CM / root |
+| --- | ---: | ---: | ---: | --- |
+| Transact | 166 | 274 | 365 | 0 / 6 / 39 |
+| Consolidate | 239 | 214 | 314 | 12 / 11 / 45 |
+
+`InputCommitment.transact_correct` and `consolidate_correct` check the
+generated expressions, original periods, register separation and selector
+values at all required rows. The proof covers 39 copy steps in each transact
+input and 34 in each consolidation input. The Boolean flag at the key row
+therefore agrees with the flag at the commitment and public-root rows.
+
+`InputCommitment.Profile.nonempty` rules out the all-zero commitment for an
+enabled input. `allows_iff` proves the converse for these three gates and the
+eight public-root lanes of one slot. Given any public words, the possible
+pairs of flag and commitment are precisely a dummy with any commitment or
+a real input with a nonzero commitment. A witness can select a single
+nonzero lane even if the sum of all eight lanes cancels. This equivalence
+does not assert satisfiability of the intermediate hash or path equations.
+
+`InputCommitment.Profile.occupied` uses the commitment and public-root
+checks together. With the remaining forwarding and path equations and the
+public snapshot root, a real input identifies an existing note at its index
+or gives two distinct hash inputs with the same output. The theorem has
+no premise that the commitment is nonzero.
+
+To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the
 second command.
 
 ```sh
-SEAL_REGENERATE_ROOT_LANE0=1 cargo test --locked --release -p seal-core --test note_gates root_lane
+SEAL_REGENERATE_NOTE_GATES=1 cargo test --locked --release -p seal-core --test note_gates export
 cargo test --locked --release -p seal-core --test note_gates
 ```
 
 Run `just formally-verify-stark-arklib` from the repository root and
-`lake env lean ../evidence/DirectRootAxioms.lean` in
-`formal-verification/hash-based/arklib` to inspect the proof dependencies.
+inspect the proof dependencies with both commands.
+
+```sh
+cd formal-verification/hash-based/arklib
+lake env lean ../evidence/DirectRootAxioms.lean
+lake env lean ../evidence/InputCommitmentAxioms.lean
+```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and
 consolidation authenticate the computed note commitment at a 32-bit position
