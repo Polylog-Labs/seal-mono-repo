@@ -1007,13 +1007,8 @@ export class PositionWallet {
     shares: bigint,
   ) {
     const leaves = view.roots.at(-1)?.leaves ?? 0;
-    const held = notes.filter((n) => n.index < leaves);
-    if (held.length < notes.length && sumShares(held) >= shares) {
-      const picked = pickInputs(held, shares);
-      if (picked) return picked;
-    }
     try {
-      return pickInputs(notes, shares);
+      return pickInputs(notes, shares, (n) => n.index < leaves);
     } catch (error) {
       if (error instanceof InsufficientSharesError)
         throw new InsufficientSharesError(

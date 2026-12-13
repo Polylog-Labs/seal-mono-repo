@@ -186,6 +186,8 @@ import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
   orderNotes,
+  quoteSplit,
+  spendNotes,
   splitFeeHold,
   splitsFirst,
   worthSplitting,
@@ -300,7 +302,6 @@ import { useLastValuation } from "./saved-valuation";
 import { ASSETS, type TokenSymbol } from "./assets";
 import { formatSwapAmount } from "./swap-amount";
 import { orderTerms, reviewAmount } from "./order-terms";
-import { type RefreshFor } from "./refresh-review";
 import {
   capAmountText,
   formatTokenAmount,
@@ -322,7 +323,6 @@ import type { PoolPosition } from "./types";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
-  pickInputs,
   relayOperation as relayOperationOf,
   type BatchSlotQueued,
   type BatchTier,
@@ -2601,22 +2601,6 @@ export function PositionApp({
       ],
     };
   }
-  /**
-   * Notes others have seen, to refresh before anything spends them. On the hash-based pool a payment
-   * to claim is claimed into a fresh note before it is spent, and an RFQ leg that did not settle
-   * leaves its notes unspent and unseen on chain: none is refreshed first.
-   */
-  const refreshFirst = (_from: PositionWallet) => new Set<bigint>();
-  /** A refresh before the action (`refreshFirst`): none on the hash-based pool. */
-  async function reviewRefresh(
-    _from: PositionWallet,
-    _position: string,
-    _debit: bigint,
-    _what: RefreshFor,
-    _spend: { assets: bigint } | { shares: bigint },
-  ): Promise<boolean> {
-    return false;
-  }
   async function reviewOperation(
     minimum = "",
     estimate?: string,
@@ -3023,12 +3007,6 @@ export function PositionApp({
           throw new Error(
             "Your balance can’t cover this trade and its relay fee. Choose a smaller amount.",
           );
-        if (
-          await reviewRefresh(wallet, source, sold + offer.feeShares, "trade", {
-            assets: parseUnits(amount, selected.decimals),
-          })
-        )
-          return;
         const into =
           positions.find(
             (p) => p.id.toLowerCase() === offer.buyPosition.toLowerCase(),
@@ -3060,11 +3038,7 @@ export function PositionApp({
         const tradeNotes = () =>
           notesSignature({
             available: freeShares(wallet, source),
-            plan: orderNotes(
-              freeNotes(source),
-              sold + offer.feeShares,
-              refreshFirst(wallet),
-            ),
+            plan: spendNotes(wallet.freeNotes(source), sold + offer.feeShares),
           });
         const tradeReview: NonNullable<typeof review> = {
           ...darkPoolReview(
@@ -3177,18 +3151,14 @@ export function PositionApp({
         const title = marketOrder
           ? en("Review swap")
           : en("Review limit order");
-        // An order holds its whole input notes until it closes; its change only
-        // returns then. A note that already fits is sold on its own; otherwise
-        // the wallet picks (largest first, two at most). When that holds more
-        // than the order, the note is split first, without asking: the review
-        // shows one quiet step, and the split's fee counts in the total cost.
-        // Never sell a note an RFQ maker saw in a leg that did not settle: split it first.
+        // A public order names the reviewed inputs, or an exact new note
+        // when the review includes a split. A maker quote uses the SDK pick.
         const readOrderFunds = () => {
-          const free = freeNotes(source);
+          const free = wallet.freeNotes(source);
           return {
             free,
-            available: free.reduce((sum, note) => sum + note.value, 0n),
-            plan: orderNotes(free, shares, refreshFirst(wallet)),
+            available: free.reduce((sum, n) => sum + n.shares, 0n),
+            plan: orderNotes(free, shares, wallet.rfqExposedNotes(source)),
           };
         };
         const funds = readOrderFunds();
@@ -3203,7 +3173,7 @@ export function PositionApp({
           entry?.shares ? (value * entry.assets) / entry.shares : 0n;
         const heldAssets = toAssets(heldShares);
         const holdsMore = worthSplitting(heldShares, shares);
-        const resplit = plan?.resplit === true;
+        const resplit = plan.resplit === true;
         // A swap fills within about a minute, so holding its whole note that long costs nothing,
         // and a split first would mean a second proof. A limit order can hold its note for hours:
         // only it is split. A note a maker saw is always split, swap or not.
@@ -3218,11 +3188,7 @@ export function PositionApp({
         if (split) {
           // The split's relay fee: the review waits for its quote.
           preparingFor(en("Getting fee…"));
-          const relay = await spendRelay(
-            "transfer",
-            source,
-            wallet.commitsRoot(source, shares, plan.leaves),
-          ).catch(() => undefined);
+          const relay = await splitQuote(source, shares);
           if (relay) splitRelay = { relay, feeShares: relay.fee?.shares ?? 0n };
           else if (!connection) hold = relayerDown ? "offline" : "no-payer";
           else if (!(await walletHasGas(connection))) hold = "no-gas";
@@ -3502,9 +3468,9 @@ export function PositionApp({
                       "Your balance changed while you reviewed. Review the limit order again.",
                     ),
               );
-            let notes = plan?.leaves;
+            let notes = plan.leaves;
             // Held whole when the review's choice says so: the order then runs one proof.
-            const splitting = split && !way.hold;
+            const splitting = resplit || (split && !way.hold);
             // Refused before the split is paid for: its new notes need a root committed before
             // a limit order can rest on them, and only a connected wallet sends that commit.
             if (splitting && !marketOrder && !connection)
@@ -3604,10 +3570,6 @@ export function PositionApp({
           throw new Error(
             "The conversion is too small to cover its relay fee.",
           );
-        if (
-          await reviewRefresh(wallet, source, shares, "conversion", { shares })
-        )
-          return;
         const minAssets = ((assets - relayFee) * 995n) / 1000n;
         const expected: bigint = await previewDeposit(
           wallet,
@@ -5415,9 +5377,8 @@ export function PositionApp({
     >(),
   );
   /**
-   * What the relayer takes for a swap of `assets` of `id`, as its review will price it: a split's
-   * fee when the note is split first, else the root it commits now when the notes aren't in a
-   * committed root, else nothing. Unknown (no quote): undefined.
+   * The split fee shown in the swap ticket. A swap without a split pays
+   * no relay fee. An unavailable quote leaves the estimate unknown.
    */
   const swapRelayFee = async (
     id: string,
@@ -5426,26 +5387,27 @@ export function PositionApp({
     const entry = balances[id];
     if (!wallet || !entry?.shares || !entry.assets) return undefined;
     const shares = (assets * entry.shares) / entry.assets;
-    const notes = freeNotes(id);
-    const exposed = refreshFirst(wallet);
-    const split = splitsFirst(notes, shares, exposed, true);
-    const plan = orderNotes(notes, shares, exposed);
+    const notes = wallet.freeNotes(id);
+    const split = splitsFirst(notes, shares, wallet.rfqExposedNotes(id), true);
     // A swap that holds its notes whole pays the relayer nothing: its fill commits the pool's
     // current root inline when they are newer than every committed root.
     if (!split) return { amount: 0n };
-    const newRoot = wallet.commitsRoot(id, shares, plan?.leaves);
-    const key = id + ":" + String(newRoot);
-    let cached = swapFeeQuotes.current.get(key);
-    if (!cached || Date.now() - cached.at > 25_000) {
-      cached = {
-        at: Date.now(),
-        relay: spendRelay("transfer", id, newRoot).catch(() => undefined),
-      };
-      swapFeeQuotes.current.set(key, cached);
-    }
-    const fee = (await cached.relay)?.fee?.shares;
+    const fee = (await splitQuote(id, shares, true))?.fee?.shares;
     if (fee === undefined) return undefined;
     return { amount: (fee * entry.assets + entry.shares - 1n) / entry.shares };
+  };
+  /** Only an estimate may reuse a quote. Review asks for a fresh one. */
+  const splitQuote = async (id: string, shares: bigint, estimate = false) => {
+    if (!wallet) return undefined;
+    const quote = (newRoot: boolean) => {
+      const key = id + ":" + String(newRoot);
+      const cached = estimate && swapFeeQuotes.current.get(key);
+      if (cached && Date.now() - cached.at <= 25_000) return cached.relay;
+      const relay = spendRelay("transfer", id, newRoot).catch(() => undefined);
+      if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
+      return relay;
+    };
+    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`
@@ -5653,18 +5615,9 @@ export function PositionApp({
     const free = wallet.freeNotes(hold.position);
     const sum = (notes: readonly { shares: bigint }[]) =>
       notes.reduce((total, n) => total + n.shares, 0n);
-    const committed = free.filter((n) => n.committed);
-    let notes: { shares: bigint }[] | undefined;
-    try {
-      notes =
-        (committed.length < free.length && sum(committed) >= spends
-          ? pickInputs(committed, spends)
-          : undefined) ?? pickInputs(free, spends);
-    } catch {
-      return undefined;
-    }
-    if (!notes?.length) return undefined;
-    const whole = sum(notes);
+    const plan = spendNotes(free, spends);
+    if (!plan) return undefined;
+    const whole = plan.held;
     const totals = await vaultTotals(wallet, hold.position);
     const assets = (shares: bigint) =>
       shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
@@ -6959,11 +6912,6 @@ export function PositionApp({
       .filter((row) => row.status === "open")
       .flatMap((row) => row.notes),
   );
-  /** The SDK excludes notes reserved by open orders, live RFQs and pending actions. */
-  const freeNotes = (id: string) =>
-    (wallet?.collectable ?? [])
-      .filter((n) => n.note.asset === BigInt(id))
-      .map((n) => ({ leaf: n.proof.leaf, value: n.note.value }));
   /** Shares of a position held by open orders: each holds its whole input notes until it closes. */
   const sharesHeld = (id: string) => {
     const held = (wallet?.spendable ?? [])
@@ -9469,8 +9417,8 @@ export function PositionApp({
                   ? (id, assets, market, minimum) => {
                       const entry = balances[id];
                       if (!entry?.shares || !entry.assets) return undefined;
-                      const notes = freeNotes(id);
-                      const exposed = refreshFirst(wallet);
+                      const notes = wallet.freeNotes(id);
+                      const exposed = wallet.rfqExposedNotes(id);
                       if (
                         !splitsFirst(
                           notes,
