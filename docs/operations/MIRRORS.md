@@ -17,12 +17,14 @@ Running the binary directly skips the launcher and its site preparation.
    required files, a failed signature check or an unavailable selected CID
    stop startup.
 2. **A published release.** When [the release record](../../releases/site/release.json)
-   names a CID, Kubo fetches it and checks the bytes. In automatic mode an
-   existing manual package can stand in if the release is unreachable.
+   names a CID, Kubo fetches it and checks the bytes. In automatic mode, an
+   existing manual package can stand in for an unreachable release only
+   when neither a signer policy nor a signed manifest is present.
    An explicitly required IPFS or Tor mirror with a selected IPFS release
    stops on fetch failure.
 3. **A local package.** The launcher uses `SEAL_SITE_LOCAL` or an existing
-   `.local/site` from `make site`. The operator maintains these packages.
+   `.local/site` from `make site` when neither signing file is present.
+   The operator maintains these packages.
 4. **First run without a release.** When no site, CID or signing policy is
    configured, the launcher builds the wallet from the current Git commit.
    It checks the selected catalog and relayer pins against the committed
@@ -138,7 +140,8 @@ An independent IPFS provider can keep serving the site during a VPS outage.
    Run the existing service with `make run`. These explicit settings require
    both mirrors at startup. To keep relaying even when a helper is down,
    use the default automatic mode with `SEAL_SITE_LOCAL` in place of
-   `SEAL_SITE_DIR` and unset both helper flags. Never run a second daemon on
+   `SEAL_SITE_DIR` and unset both helper flags. This local fallback requires
+   an unsigned setup without signing files. Never run a second daemon on
    the same state or ports. For site-only staging, pass these settings as
    process environment to `make mirror`. It has no relayer API and responds
    with 503 to relay requests. A staging host must have its own state.
@@ -262,10 +265,11 @@ A build from uncommitted sources sets `uncommittedSources: true` in `release.jso
 
 ## Signed releases
 
-A CID says which files a relayer serves, not that anyone approved them. A [signed release manifest](../../scripts/release/README.md) does: k of n release signers sign one manifest that names the release's CID, and a relayer serves a published release only when those signers signed it.
+A CID identifies the files. A [signed release manifest](../../scripts/release/README.md) records approval by a threshold of trusted signers.
 
-- **With a signer policy** (`SEAL_RELEASE_SIGNERS`, or `releases/site/release-signers.json` once the team commits one, in the format `{threshold, signers: [{id, scheme, key}]}` that `manifest.ts verify --policy` reads), the relayer reads the signed manifest (`SEAL_RELEASE_MANIFEST`, else `releases/site/release-manifest.json`) before fetching anything. It serves the release only when the manifest's digest is its canonical JSON's, the manifest names exactly the CID being served, at least `threshold` listed signers signed it (`eip191` or `ed25519`), and no listed signer's signature is invalid. Signatures from anyone outside the policy are ignored. Anything else is refused and logged as `mirror release rejected` with the reason: a missing or unreadable manifest or policy, another CID, too few signatures, a bad signature or a changed manifest. `make run` then serves the local build instead, or no mirror; an explicit mirror (`SEAL_IPFS=1` or `SEAL_ONION=1`) stops the start. A configured policy file that does not exist is refused too, rather than read as "no signers".
-- **Without a policy**, as today, the CID alone decides. Each start logs `mirror release signature check skipped` (a warning), saying that nobody's approval of the release was checked and whether a signed manifest was present.
+- **With a signer policy** (`SEAL_RELEASE_SIGNERS`, or `releases/site/release-signers.json` once the team commits one, in the format `{threshold, signers: [{id, scheme, key}]}` that `manifest.ts verify --policy` reads), the relayer reads the signed manifest (`SEAL_RELEASE_MANIFEST`, else `releases/site/release-manifest.json`) before fetching anything. It serves the release only when the manifest's digest is its canonical JSON's, the manifest names exactly the CID being served, at least `threshold` listed signers signed it (`eip191` or `ed25519`), and no listed signer's signature is invalid. Signatures from anyone outside the policy are ignored. Anything else is refused and logged as `mirror release rejected` with the reason: a missing or unreadable manifest or policy, another CID, too few signatures, a bad signature or a changed manifest. In automatic mode the relayer continues with the mirror off. An explicit release or required mirror stops startup. Missing IPFS connectivity also leaves a signed mirror offline. Neither failure can select an unsigned local fallback. A configured policy file that does not exist is refused too, rather than read as "no signers".
+- **With a manifest alone** the mirror refuses to serve the release. Install the trusted signer policy separately. Either signing file disables fallback to `SEAL_SITE_LOCAL` and `.local/site`.
+- **With neither signing file** the CID alone decides. Each start logs `mirror release signature check skipped`. An operator selecting a local `SEAL_SITE_DIR` must verify its contents independently.
 
 Local builds (`.local/site` and `SEAL_SITE_DIR`) are the operator's own and are not checked against a manifest.
 

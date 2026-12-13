@@ -26,7 +26,7 @@
 //! release record), its CID must be the one a manifest they signed names
 //! (`SEAL_RELEASE_MANIFEST`, else `release-manifest.json` beside the record), at least `threshold`
 //! of them signed it and none of their signatures is invalid; any other release is refused. With
-//! no policy, the CID alone decides, and every check warns that nobody's approval was checked.
+//! neither signing file, the CID alone decides and the mirror logs a warning.
 
 use std::{
     collections::BTreeMap,
@@ -967,9 +967,7 @@ fn needs_build(setting: &Settings) -> Result<bool> {
     {
         return Ok(false);
     }
-    let (policy, manifest) = release::locations(setting, &release_record(setting));
-    Ok(policy.is_none()
-        && matches!(manifest.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+    Ok(release::signing(setting, &release_record(setting)).is_none())
 }
 
 /// What to start, from the environment. `None` when the mirror is off.
@@ -1014,24 +1012,28 @@ fn plan_with(setting: &Settings) -> Result<Option<Plan>> {
     };
     let onion = want(onion);
     let ipfs = if selected { Want::Need } else { want(ipfs) };
+    // Never substitute a local build for a signed release, including on fetch failure.
+    // An operator can still select a package explicitly with SEAL_SITE_DIR.
+    let signing = release::signing(setting, &release_record(setting));
     let local = setting(SITE_LOCAL).map_or_else(|| PathBuf::from(LOCAL_SITE), PathBuf::from);
-    let local = local.join("mirror.json").is_file().then_some(local);
-    // A published release is served only when the configured release signers signed it
-    // (`release::check`). One they did not sign stops an explicit mirror; `make run`'s mirror
-    // serves the local build instead, or nothing.
+    let local = (signing.is_none() && local.join("mirror.json").is_file()).then_some(local);
     let cid = release_cid(setting)?;
     ensure!(
         !selected || cid.is_some(),
         StartupFailure("Set SEAL_SITE_CID or provide a release record with a CID.")
     );
+    if directory.is_none() && signing.is_some() && (cid.is_none() || ipfs == Want::Off) {
+        let reason = "A signed mirror needs a release CID and IPFS enabled.";
+        ensure!(!strict, StartupFailure(reason));
+        direct::log("mirror off", json!({"reason":reason}));
+        return Ok(None);
+    }
     let published = match (&directory, cid) {
-        (None, Some(cid)) if ipfs != Want::Off => {
-            match release::check(setting, &release_record(setting), &cid) {
-                Ok(()) => Some(cid),
-                Err(error) if strict => return Err(error),
-                Err(_) => None,
-            }
-        }
+        (None, Some(cid)) if ipfs != Want::Off => match release::check(signing.as_ref(), &cid) {
+            Ok(()) => Some(cid),
+            Err(error) if strict => return Err(error),
+            Err(_) => return Ok(None),
+        },
         (_, cid) => cid,
     };
     let source = match (directory, published) {
@@ -1750,8 +1752,7 @@ mod tests {
         fs::remove_dir_all(local).unwrap();
     }
 
-    /// With a signer policy beside the record, a release it did not sign is not served: `make
-    /// run` falls back to the local build, and an explicit IPFS mirror does not start.
+    /// A rejected release skips automatic hosting and stops an explicit mirror.
     #[test]
     fn a_release_the_signers_did_not_sign_is_not_served() {
         let local = fixture();
@@ -1774,10 +1775,10 @@ mod tests {
             (SITE_LOCAL, local_text),
             (SITE_RELEASE, release_text),
         ];
-        assert_eq!(
-            plan_of(&auto).unwrap().unwrap().source,
-            Source::Package(local.clone())
-        );
+        assert_eq!(plan_of(&auto).unwrap(), None);
+        let mut offline = auto.to_vec();
+        offline.push((IPFS, "0"));
+        assert_eq!(plan_of(&offline).unwrap(), None);
         assert!(
             plan_of(&[
                 (IPFS, "1"),
@@ -1786,7 +1787,49 @@ mod tests {
             ])
             .is_err()
         );
+        fs::remove_file(&release).unwrap();
+        assert_eq!(plan_of(&auto).unwrap(), None);
         fs::remove_dir_all(local).unwrap();
+    }
+
+    #[test]
+    fn a_signed_mirror_cannot_switch_to_a_local_package_on_fetch_failure() {
+        let directory = fixture();
+        let record = directory.join("release.json");
+        fs::write(
+            &record,
+            json!({"format": RELEASE_FORMAT, "version": 1, "cid": CID}).to_string(),
+        )
+        .unwrap();
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/release-vectors.json")).unwrap();
+        let mut release = vectors["release"].clone();
+        release["signatures"] = json!([
+            vectors["signatures"]["alice"],
+            vectors["signatures"]["carol"]
+        ]);
+        fs::write(directory.join("release-manifest.json"), release.to_string()).unwrap();
+        let auto = [
+            (MIRROR, "auto"),
+            (SITE_LOCAL, directory.to_str().unwrap()),
+            (SITE_RELEASE, record.to_str().unwrap()),
+        ];
+        assert_eq!(plan_of(&auto).unwrap(), None);
+        fs::write(
+            directory.join("release-signers.json"),
+            vectors["policy"].to_string(),
+        )
+        .unwrap();
+        let plan = plan_of(&auto).unwrap().unwrap();
+        assert!(!plan.strict);
+        assert_eq!(
+            plan.source,
+            Source::Release {
+                cid: CID.into(),
+                fallback: None
+            }
+        );
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
