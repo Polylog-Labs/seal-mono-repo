@@ -243,9 +243,9 @@ export interface AccountVault {
   keyFormat: 1;
   /** Account keys, with the 32 bytes of entropy behind the 24 recovery words. */
   keys: import("./account-root").VaultKeys;
-  /** When the recovery file was dropped back in and matched: required before the first deposit. */
+  /** When the recovery sheet was checked by code, file or words. */
   recoveryVerifiedAt?: number;
-  /** When the recovery file was last downloaded. */
+  /** Last download attempt. A browser can cancel it without telling the app. */
   recoverySavedAt?: number;
   /** Wallets this account withdrew to lately, newest first; see withdraw-destinations.ts. */
   withdrawDestinations?: string[];

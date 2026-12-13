@@ -419,6 +419,7 @@ import {
 import { AccountSecuritySettings } from "./components/account/AccountSecuritySettings";
 import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
+import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
@@ -898,7 +899,9 @@ export function PositionApp({
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
   /** Deposit was asked for before an account was open: it opens once one is. */
-  const depositAfterAccount = useRef(false);
+  const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
+    undefined,
+  );
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
   const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
@@ -2237,8 +2240,12 @@ export function PositionApp({
   useEffect(() => {
     if (accountPanel || !depositAfterAccount.current) return;
     // The account flow closed: open the deposit it was for, or drop it if no account opened.
-    depositAfterAccount.current = false;
-    if (access.session) openAction("deposit");
+    const creating = depositAfterAccount.current === "create";
+    depositAfterAccount.current = undefined;
+    // Skipping recovery should land on the open wallet, not send the user
+    // straight back to the recovery check on the deposit form.
+    if (access.session && (!creating || !depositGate(access.session.vault)))
+      openAction("deposit");
   }, [accountPanel, access.session]);
   /**
    * Opens a review at once and prepares it in place. `draft` is what the form already knows (its
@@ -4650,7 +4657,9 @@ export function PositionApp({
       !access.session &&
       access.state !== "opening-local"
     ) {
-      depositAfterAccount.current = true;
+      depositAfterAccount.current = access.accounts.length
+        ? "unlock"
+        : "create";
       if (access.accounts.length > 0) unlock();
       else setAccountPanel("create");
       return;
@@ -7301,6 +7310,17 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
+  const needsRecovery =
+    session?.vault.access && !session.vault.recoveryVerifiedAt;
+  const protectFunds =
+    incoming.length > 0 ||
+    (balancesShown &&
+      (Object.values(balances).some((b) => b.shares > 0n) ||
+        Object.values(inFlightFunds).some((hold) => hold.assets > 0n)));
+  const openRecovery = () => setAccountPanel("recovery-file");
+  const recoveryNotice = needsRecovery && !accountPanel && (
+    <RecoveryNotice urgent={protectFunds} open={openRecovery} disabled={busy} />
+  );
   /** A send in the asset: each of the asset's positions' funds, once the balances show. */
   const sendFundsOf = (symbol: string) =>
     balancesShown
@@ -9053,17 +9073,20 @@ export function PositionApp({
       }}
       known={known}
       depositAddress={
-        <DepositFromExchange
-          key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
-          config={config}
-          position={depositAddressPosition(config, selected.symbol)}
-          vault={session?.vault}
-          cache={session ?? undefined}
-          signer={connection?.signer}
-          openAccount={accountBusy ? undefined : unlock}
-          connect={() => connectWallet()}
-          onSwept={refreshQuietly}
-        />
+        <>
+          {recoveryNotice}
+          <DepositFromExchange
+            key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
+            config={config}
+            position={depositAddressPosition(config, selected.symbol)}
+            vault={session?.vault}
+            cache={session ?? undefined}
+            signer={connection?.signer}
+            openAccount={accountBusy ? undefined : unlock}
+            connect={() => connectWallet()}
+            onSwept={refreshQuietly}
+          />
+        </>
       }
       amountProblem={
         fundsAction === "send" && sendMode === "link" && amount
@@ -9137,6 +9160,7 @@ export function PositionApp({
       notifications={
         <NotificationsMenu
           session={session}
+          openRecovery={openRecovery}
           checkPassword={() => setAccountPanel("check-password")}
           changePassword={() => setAccountPanel("change-password")}
           openBackup={() => setAccountPanel("backup")}
@@ -9167,6 +9191,7 @@ export function PositionApp({
           />
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
+        {protectFunds && recoveryNotice}
         {page === "overview" && (
           <>
             <AccountOverview
@@ -9554,17 +9579,20 @@ export function PositionApp({
               setAutoReview(true);
             }}
             depositAddress={(symbol) => (
-              <DepositFromExchange
-                key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
-                config={config}
-                position={depositAddressPosition(config, symbol)}
-                vault={session?.vault}
-                cache={session ?? undefined}
-                signer={connection?.signer}
-                openAccount={accountBusy ? undefined : unlock}
-                connect={() => connectWallet()}
-                onSwept={refreshQuietly}
-              />
+              <>
+                {!protectFunds && recoveryNotice}
+                <DepositFromExchange
+                  key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
+                  config={config}
+                  position={depositAddressPosition(config, symbol)}
+                  vault={session?.vault}
+                  cache={session ?? undefined}
+                  signer={connection?.signer}
+                  openAccount={accountBusy ? undefined : unlock}
+                  connect={() => connectWallet()}
+                  onSwept={refreshQuietly}
+                />
+              </>
             )}
             funds={fundsBySymbol}
             onCancelOrder={setCancelling}
@@ -9682,6 +9710,7 @@ export function PositionApp({
             }
             receive={
               <>
+                {!protectFunds && recoveryNotice}
                 {privateAddress && (
                   <div className="transfer-receive-address">
                     <SealAddressChip
@@ -10013,6 +10042,7 @@ export function PositionApp({
       {receiveModal && (
         <PositionReceiveDialog
           key={actionDialog}
+          recoveryNotice={recoveryNotice}
           address={privateAddress || undefined}
           addresses={
             privateAddress && (
@@ -10056,6 +10086,7 @@ export function PositionApp({
       {actionDialog === "request" && privateAddress && (
         <PositionPaymentRequest
           config={config}
+          recoveryNotice={recoveryNotice}
           recipient={privateAddress}
           close={() => setActionDialog(undefined)}
         />
@@ -10132,6 +10163,7 @@ export function PositionApp({
         )}
       {claim && !actionModal && !receiveModal && !otherTab && (
         <ClaimLinkPanel
+          recoveryNotice={recoveryNotice}
           amount={claim.amount && say(claim.amount)}
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}

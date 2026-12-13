@@ -95,6 +95,14 @@ async function expectPhoneFit(page: Page, where: string) {
   expect(layout.small, `${where}: fields under 16 px`).toEqual([]);
 }
 
+test("iPhone: setup accepts the printed code without opening a file picker", async ({
+  page,
+}) => {
+  await installPool(page, mock);
+  await createAccount(page, { shots: true });
+  await expect(accountDock(page)).toHaveCount(0);
+});
+
 test("iPhone: create with a Safari-style password, reload, unlock; the access record never changes", async ({
   page,
 }) => {

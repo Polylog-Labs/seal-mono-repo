@@ -36,10 +36,7 @@ export type AccountPanel =
 
 const titles: Record<AccountPanel, [string, string?]> = {
   open: [en("Your private account")],
-  create: [
-    en("Create your account"),
-    en("Device password, recovery file, check."),
-  ],
+  create: [en("Create your account")],
   restore: [
     en("Restore your account"),
     en("Your recovery words, on any device or SEAL site."),
@@ -54,10 +51,7 @@ const titles: Record<AccountPanel, [string, string?]> = {
     en("Restore your account"),
     en("Your recovery words find your backup."),
   ],
-  "recovery-file": [
-    en("Your recovery file"),
-    en("Save it, then drop it back in to check it."),
-  ],
+  "recovery-file": [en("Your recovery file")],
   // Named for the platform where it is known ("Unlock with Face ID").
   passkey: [en("Unlock with passkey")],
   "passkey-offer": [en("Unlock with passkey")],
@@ -84,6 +78,10 @@ export function AccountDock({
   onOpened?: (session: Session) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState(false);
+  useEffect(() => {
+    if (panel !== "create") setCreated(false);
+  }, [panel]);
   const phone = usePhoneLayout();
   const passkeys = usePasskeySupport();
   /** A file picked on the unlock screen, carried into the restore steps. */
@@ -176,7 +174,7 @@ export function AccountDock({
   return (
     <Modal
       key={panel}
-      title={title}
+      title={panel === "create" && created ? t("Your account is ready") : title}
       subtitle={mobileUnlock && !switching ? undefined : subtitle}
       close={close}
       locked={busy}
@@ -219,13 +217,17 @@ export function AccountDock({
           hasAccounts={access.accounts.length > 0}
           open={session}
           onBusy={setBusy}
-          onCreated={opened}
+          onCreated={async (...args) => {
+            await opened(...args);
+            setCreated(true);
+          }}
           done={finish}
         />
       )}
       {panel === "recovery-file" && session && (
         <div className="account-flow">
           <RecoveryFileSteps
+            key={session.address}
             config={config}
             session={session}
             onBusy={setBusy}

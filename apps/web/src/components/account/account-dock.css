@@ -512,3 +512,74 @@
   margin-top: 4px;
   color: var(--danger-text);
 }
+
+@media (max-width: 640px) {
+  .account-flow > .recovery-check {
+    gap: 10px;
+  }
+  .recovery-check .account-step-icon {
+    display: none;
+  }
+}
+
+.account-step .setup-code {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.account-step .setup-code input {
+  width: 100%;
+  min-height: 48px;
+  text-align: center;
+  font: 600 22px var(--mono);
+  letter-spacing: 0.28em;
+  padding-inline: 0.28em 0;
+}
+
+.recovery-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--blue-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+main > .recovery-notice {
+  margin-bottom: 14px;
+}
+.recovery-notice > svg {
+  align-self: flex-start;
+  color: var(--blue);
+}
+.recovery-notice[role="alert"] {
+  background: var(--danger-surface);
+  border-color: var(--danger-border);
+}
+.recovery-notice[role="alert"] > svg,
+.recovery-notice[role="alert"] strong {
+  color: var(--danger-text);
+}
+.recovery-notice > div {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.recovery-notice p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.recovery-notice .button {
+  flex: 1 0 auto;
+  max-width: 100%;
+  white-space: normal;
+}
+@container (min-width: 650px) {
+  main > .recovery-notice .button {
+    flex-grow: 0;
+  }
+}

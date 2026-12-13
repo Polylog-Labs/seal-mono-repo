@@ -54,6 +54,10 @@ the panel does not cancel an already submitted authorization.
 
 ## Deposit addresses
 
+If you skipped recovery during setup, save and check your recovery file before
+the app displays or registers a deposit address. You can still check for and
+recover funds already sent.
+
 In **Deposit** or **Shield**, choose **Send to an address** and the asset, and send that asset, on
 the network shown, to the address. On Sepolia or a local fork send only test tokens, never real
 funds or an exchange withdrawal. On an Ethereum mainnet release that enables exchange withdrawals,

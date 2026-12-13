@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "./fixtures/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { readRecoverySheet } from "@seal-pool/sdk";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool } from "./fixtures/seal-pool";
+import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import {
   accountDock,
@@ -12,6 +12,8 @@ import {
   openPage,
   privateAddress,
   restoreAccount,
+  setupCode,
+  unlockAccount,
 } from "./fixtures/account-setup";
 
 /** Drags a file from the desktop onto a drop target, as a person does. */
@@ -102,6 +104,9 @@ test("the PDF downloaded at setup passes the drag-in check and restores the acco
   await expect(
     check.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();
+  await check
+    .getByRole("button", { name: "No code? Choose a recovery file" })
+    .click();
   await expect(
     check.getByLabel("Your recovery file", { exact: true }),
   ).toHaveAttribute("accept", /\.pdf/);
@@ -142,4 +147,124 @@ test("the PDF downloaded at setup passes the drag-in check and restores the acco
   } finally {
     await again.close();
   }
+});
+
+test("skip without a download, then check the PDF from Receive without choosing a file", async ({
+  page,
+}) => {
+  await installPool(page, mock);
+  const dock = accountDock(page);
+  const downloads: string[] = [];
+  page.on("download", (d) => downloads.push(d.suggestedFilename()));
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  await dock
+    .getByLabel("Device password", { exact: true })
+    .fill(DEVICE_PASSWORD);
+  await dock
+    .getByLabel("Confirm device password", { exact: true })
+    .fill(DEVICE_PASSWORD);
+  await dock
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  await expect(
+    dock.getByRole("heading", { name: "Your account is ready" }),
+  ).toBeVisible();
+  await dock
+    .getByRole("button", { name: "Do this later", exact: true })
+    .click();
+  await expect(dock).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: "Deposit", exact: true }),
+  ).toHaveCount(0);
+  expect(downloads).toHaveLength(0);
+  const bell = page.getByRole("button", { name: /^Notifications/ });
+  await bell.click();
+  await expect(
+    page.getByRole("dialog", { name: "Notifications" }),
+  ).toContainText("Save your recovery file");
+  await bell.click();
+  await privateAddress(page);
+  const notice = page.locator(".transfer-receive-tab .recovery-notice");
+  await expect(notice).toContainText("Before you receive money");
+  await notice.getByRole("button", { name: "Save and check" }).click();
+  const [pdf] = await Promise.all([
+    page.waitForEvent("download"),
+    dock.getByRole("button", { name: "Save recovery file" }).click(),
+  ]);
+  const code = await setupCode((await pdf.path())!);
+  const field = dock.getByLabel("Setup code", { exact: true });
+  await field.fill(code === "000000" ? "000001" : "000000");
+  const confirm = dock.getByRole("button", { name: "Check recovery file" });
+  await confirm.click();
+  await expect(dock.getByRole("alert")).toContainText(
+    "That code doesn’t match.",
+  );
+  await dock.getByRole("button", { name: "Close dialog" }).click();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Save and check" }).click();
+  await expect(dock.locator("input[type=file]")).toHaveCount(0);
+  await field.fill(code);
+  await confirm.click();
+  await expect(dock.getByText("Setup code confirmed.")).toBeVisible();
+  await dock.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await bell.click();
+  await expect(
+    page.getByRole("dialog", { name: "Notifications" }),
+  ).not.toContainText("Save your recovery file");
+  expect(downloads).toHaveLength(1);
+});
+
+test("a funded account keeps a visible reminder until checked and keeps its balance", async ({
+  page,
+}) => {
+  await page.route("**/api/market?kind=prices", (route) =>
+    route.fulfill({
+      json: { quotes: { USDC: { usd: 1, updatedAt: Date.now() } } },
+    }),
+  );
+  await page.route("https://data-api.binance.vision/**", (route) =>
+    route.abort(),
+  );
+  await installPool(page, mock);
+  const position = mock.walletDeployment.positions.find(
+    (p) => p.symbol === "USDC" && p.mode === "idle",
+  )!.id;
+  const { commitment, password } = await page.evaluate(
+    async ({ config, position }) => {
+      const fixture = "/e2e/fixtures/funded-account.ts";
+      const access = "/e2e/fixtures/account-access.ts";
+      const { fundedAccountFixture } = await import(/* @vite-ignore */ fixture);
+      const { FIXTURE_PASSWORD } = await import(/* @vite-ignore */ access);
+      return {
+        commitment: await fundedAccountFixture(config, position, "25000000"),
+        password: FIXTURE_PASSWORD,
+      };
+    },
+    { config: { ...mock, rpcUrl }, position },
+  );
+  await fundedSealPool(page, mock, BigInt(commitment));
+  await page.reload();
+  await unlockAccount(page, password);
+  await expectRestoredBalance(page);
+  const notice = page.locator("main > .recovery-notice");
+  await expect(notice).toHaveAttribute("role", "alert");
+  await expect(notice).toContainText("Protect your funds");
+  await notice.getByRole("button", { name: "Save and check" }).click();
+  const dock = accountDock(page);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dock.getByRole("button", { name: "Save recovery file" }).click(),
+  ]);
+  await dock
+    .getByLabel("Setup code", { exact: true })
+    .fill(await setupCode((await download.path())!));
+  await dock.getByRole("button", { name: "Check recovery file" }).click();
+  await dock.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dock).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await expectRestoredBalance(page);
 });
