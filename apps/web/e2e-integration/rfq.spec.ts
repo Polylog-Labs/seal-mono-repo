@@ -3,6 +3,8 @@ import type { RfqQuote, RfqTrade } from "@seal-pool/sdk/stark";
 import {
   closeReceipt,
   confirmAndFinish,
+  confirmReview,
+  dock,
   openFundedAccount,
   overviewBalance,
   refreshUntil,
@@ -234,11 +236,11 @@ test("private quote: a refused leg needs a reviewed split before a market order 
   );
   await usdcQuote(page);
   const quote: RfqQuote = await (await response).json();
-  const refused: RfqTrade = {
+  const refused = {
     state: "refused",
     tradeHash: quote.tradeHash,
     reason: "The maker declined.",
-  };
+  } satisfies RfqTrade;
   await page.route("**/relay/rfq/accept", async (route) => {
     const { quoteId, leg } = route.request().postDataJSON();
     expect(quoteId).toBe(quote.quoteId);
@@ -246,17 +248,15 @@ test("private quote: a refused leg needs a reviewed split before a market order 
     expect(leg.proof).toMatch(/^0x[0-9a-f]+$/i);
     await route.fulfill({ json: refused });
   });
-  const reserved = page.getByText(/Your notes stay reserved until/).first();
-  await confirmAndFinish(
-    page,
-    "Review trade",
-    "Accept quote",
-    /Your notes stay reserved/,
-    300_000,
-    reserved,
-  );
-  await expect(reserved).toContainText("The maker declined.");
+  // A refusal is the expected outcome here. The success helper treats
+  // a request status dialog as an error, even as its text is appearing.
+  await confirmReview(page, "Review trade", "Accept quote");
+  const refusal = dock(page).getByRole("dialog", { name: "Request status" });
+  await expect(refusal).toBeVisible({ timeout: 300_000 });
+  await expect(refusal).toContainText(refused.reason);
+  await expect(refusal).toContainText("Your notes stay reserved until");
   await page.keyboard.press("Escape");
+  await expect(refusal).toBeHidden();
 
   // Leave the fork clock unchanged for the next test. The review stops
   // before confirmation so no split fee is paid.
