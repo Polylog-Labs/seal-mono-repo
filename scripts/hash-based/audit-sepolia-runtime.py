@@ -176,7 +176,9 @@ def configuration_calls(journal, config, profile, immutables):
         calls.append((f"{name} pool reserve", pool, "aTokenOf(address)", [asset["address"]], addresses[name]))
     for position in config["positions"]:
         label = f"{position['symbol']} {position['mode']} registered"
-        calls.append((label, pool, "registered(uint256)", [int(position["id"], 16)], 1))
+        # Keep the uint256 exact when the Node release script parses the report.
+        position_id = str(int(position["id"], 16))
+        calls.append((label, pool, "registered(uint256)", [position_id], 1))
     return calls
 
 

@@ -89,6 +89,17 @@ class SepoliaResponses(unittest.TestCase):
             send.return_value.stdout = json.dumps(data)
             return audit.rpc(calls)
 
+    def test_position_arguments_survive_the_javascript_release_report(self):
+        journal = audit.read_json(audit.SEPOLIA / "deployment-receipts.json")
+        pool = audit.read_json(audit.SEPOLIA / "testnet-config.json")["sealPool"]
+        profile = audit.read_json(audit.CONTRACTS / "deployments/profiles/position-sepolia.json")
+        with patch.object(audit, "cast", return_value="0x00"):
+            immutable = audit.staging_immutables(journal, pool, profile)
+        calls = audit.configuration_calls(journal, pool, profile, immutable)
+        positions = [args[0] for _, _, sig, args, _ in calls if sig == "registered(uint256)"]
+        self.assertTrue(positions)
+        self.assertEqual(positions, [str(int(p["id"], 16)) for p in pool["positions"]])
+
     def test_snapshot_requires_the_requested_height_and_a_complete_hash(self):
         block = {"number": "0xa", "hash": "0x" + "AB" * 32}
         for tag in ("finalized", "0xa"):
