@@ -8,7 +8,8 @@ assumptions are separate obligations.
 
 After building, run `lake env lean evidence/CustodyAxioms.lean` in this directory
 to print the axiom dependencies of the eleven proofs, the exit and claim
-results, the Aave pricing lemmas, five concrete examples and the frontier proofs. The only dependencies reported are Lean's
+results, the pricing and batch payment lemmas, five concrete examples and the frontier
+proofs. The only dependencies reported are Lean's
 `propext`, `Quot.sound` and, for some results, `Classical.choice`.
 
 The model includes the following pool rules.
@@ -109,8 +110,8 @@ The model assumes the following about the world outside the pool:
     KoalaBear-to-integer lift are not modelled (FV-2, #41).
 * The verifiers are not modelled. A proof-carrying step is allowed for any statement, and the
   witness is a ghost argument.
-* A batch pays each slot's fee separately. The contract sums a run of slots with the same
-  relayer and token into one payment, which has the same total.
+* A batch pays each settled slot's fee separately in the model. The contract groups
+  fees by token and relayer. See [batch payments](#batch-payments) for the comparison.
 * Gas and the root proof of a batch are not modelled.
 
 ### Conditions for a direct exit
@@ -142,8 +143,73 @@ one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
 preserve or increase the backing per share. The immediate redemption quote for
 just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
-Bounds on EVM intermediate values and exact reserve transfers remain separate
-implementation obligations.
+The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
+unsigned 256-bit additions, multiplication and division. For any reachable state,
+assuming extraction for accepted proofs, the supply of each position plus the
+virtual shares is below 2^160. This follows from the tree capacity and the range
+of each recorded note. The result leaves room for both price calculations under
+the following sufficient conditions, in the token's smallest units.
+
+* For deposits of at most 2^96, the multiplication fits. The aToken balance plus
+  one must fit in 256 bits. The separate checks on the number of shares minted
+  still apply.
+* For redemptions of fewer than 2^128 shares, an aToken balance below 2^128
+  suffices. This is an assumption on the external balance at the time of pricing.
+
+These bounds do not change what the contract accepts. For a specific quote with
+both adjusted balances positive and in range, `QuoteArithmetic.exact_iff` gives
+the exact input limit. Divide the largest unsigned 256-bit integer by the
+adjusted multiplier, rounding down. The proof covers the expression in the
+source. The actual balance reads, reserve transfers and compiled implementation
+still need independent checks.
+
+### Batch payments
+
+[`BatchPayout.replay_iff`](SealPool/BatchPayout.lean) relates an executable
+replay to both directions of the `settleVerified` transition. For the given
+state, environment and decoded slots, a successful replay gives exactly one
+final state. A failed replay means there is no successful step. A single
+invalid static check rules out the entire batch, even on a skipped row.
+The Aave cap includes skipped rows.
+
+[`BatchStatus.classify`](SealPool/BatchStatus.lean) applies skip reasons in
+pool order. A missing root takes precedence over expiry, followed by spent
+nullifiers, an early refund and finally a failed Aave redemption. The replay
+uses the state left by earlier rows, including the current shares and assets.
+`BatchPayout.settlement` proves that each settled row appends three leaves
+and one accepted proof. If all rows skip, the whole state stays unchanged.
+Only settled rows with public output pay anything. Every fee fits the assets
+redeemed and every positive fee names a nonzero relayer.
+
+The grouped schedule pays the recipient first. It accumulates positive fees
+until the token or relayer changes, then flushes the previous fee. It pays the
+last run at the end. For each token and payee, this schedule owes exactly the
+increase in the model's payment log, including deferred ETH. The proof uses
+natural numbers. It does not establish equivalence of callback behavior, gas,
+integer overflow, availability or compiled code.
+
+Run `just test-batch-payouts` from the repository root after `just install`.
+The [Forge tests](../../seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol)
+verify a 16-slot proof with eight occupied slots. ETH payees reject transfers
+so that every payment produces a deferred credit or a token transfer event.
+The [Lean check](evidence/CheckBatchPayout.lean) reads the public values and
+side data from the fixture and the pre-call root timestamps, spent flags and
+block time from Forge. It compares the skip events in order, the settlement
+counts, the increase in leaf count and each payment in order by token, payee
+and amount.
+
+| Starting state | Settled | Skipped | Leaves added |
+| --- | ---: | ---: | ---: |
+| Both roots known, all inputs available | 8 | 0 | 24 |
+| Only the first root committed | 1 | 7 | 3 |
+| One input spent, exactly at expiry | 7 | 1 | 21 |
+| Replay one second later, all inputs spent and expired | 0 | 8 | 0 |
+
+This fixture uses idle ETH and a mock ERC-20. One row has no public payout.
+The fixture has distinct nullifiers across rows. The check refuses a fixture
+that would require updating another row's pre-call spent flag. It exercises
+the classifier and grouped payment schedule. Witness extraction and a
+comparison of the full state remain separate obligations. The Aave and early refund branches need separate comparisons.
 
 ## Goals (over reachable states)
 
@@ -158,7 +224,9 @@ implementation obligations.
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
+| 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
 | 5 Aave exit | `directAaveWithdrawal` | **proved** for a positive quote and a successful reserve withdrawal |

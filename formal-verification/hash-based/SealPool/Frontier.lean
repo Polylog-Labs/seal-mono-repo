@@ -243,7 +243,8 @@ private theorem batch_bound {slots : List (Slot D)} (rows : Settle dep env s slo
   | skip _ _ _ ih => exact ih
   | settle _ _ hs hp _ ih => exact fun _ => ih (output_bound hs hp)
 
-private theorem capacity {now : Nat} (reached : Reachable dep now s) :
+/-- A reachable frontier has at most the number of leaves the pool can insert. -/
+theorem capacity {now : Nat} (reached : Reachable dep now s) :
     s.leaves.length ≤ MAX_LEAVES := by
   induction reached with
   | init => exact Nat.zero_le _
