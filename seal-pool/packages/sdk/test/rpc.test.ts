@@ -109,6 +109,27 @@ afterEach(async () => {
   );
 });
 
+it("rechecks the head on a chain ID read after 30 seconds with the age limit disabled", async () => {
+  let clock = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  const state: Endpoint = { calls: [], age: 3600 };
+  const rpc = new GuardedRpcProvider(await endpoints([state]), 1, {
+    ...policy,
+    maxHeadAgeSeconds: 0,
+  });
+  onTestFinished(() => rpc.destroy());
+  const latest = () =>
+    state.calls.filter((call) => call.params[0] === "latest");
+  expect(await rpc.send("eth_chainId", [])).toBe("0x1");
+  expect(latest()).toHaveLength(1);
+  clock += 29_999;
+  expect(await rpc.send("eth_chainId", [])).toBe("0x1");
+  expect(latest()).toHaveLength(1);
+  clock++;
+  expect(await rpc.send("eth_chainId", [])).toBe("0x1");
+  expect(latest()).toHaveLength(2);
+});
+
 it("expires warm qualification, shares concurrent refreshes and retries a recovered endpoint", async () => {
   let clock = 100;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
@@ -438,6 +459,7 @@ it("fails over persistent log-head lag only after qualifying the fallback", asyn
 it.each([
   { code: -32602, message: "Invalid filter" },
   { code: 3, message: "pruned history unavailable", data: "0xdead" },
+  { code: -32000, message: "pruned history unavailable", data: "0xdead" },
 ])(
   "does not retry invalid requests or reverts as unavailable history: %j",
   async (logError) => {
@@ -792,6 +814,35 @@ it.each([false, true])(
     });
   },
 );
+
+it("keeps a newer checkpoint when an older finalized lookup finishes last", async () => {
+  const paused = signal();
+  const release = signal();
+  const { rpc, state, finalize } = finalityRpc(async (tag, reply) => {
+    if (tag === "0x10") {
+      paused.resume();
+      await release.wait;
+    }
+    return reply;
+  });
+  await finalize();
+  state.finalized = 16;
+  const older = finalize();
+  try {
+    await paused.wait;
+    state.finalized = 17;
+    expect(await finalize()).toMatchObject({ hash: digest(17) });
+  } finally {
+    release.resume();
+  }
+  await older;
+  state.calls.length = 0;
+  rpc.retryWithNextEndpoint();
+  await rpc.send("eth_blockNumber", []);
+  expect(
+    state.calls.find((call) => call.method === "eth_getBlockByNumber"),
+  ).toEqual({ method: "eth_getBlockByNumber", params: ["0x11", false] });
+});
 
 it("keeps the accepted checkpoint separate from the caller's block object", async () => {
   const { rpc, state, finalize } = finalityRpc();
