@@ -498,6 +498,7 @@ try {
   await readEthereumCreations(process.cwd());
   const env = await startForkEnvironment(directory, {
     web: false,
+    traceBatchTiming: true,
     maker: "off",
     upstream,
     block: fork.number,

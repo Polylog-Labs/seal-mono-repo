@@ -8,6 +8,7 @@ pub(crate) mod book;
 pub(crate) mod child;
 pub(crate) mod deposit_screening;
 pub(crate) mod deposit_sweeps;
+pub(crate) mod diagnostics;
 pub(crate) mod direct;
 mod gap;
 pub(crate) mod history;

@@ -104,6 +104,8 @@ export type MakerMode = "live" | "paper" | "off";
 
 export interface ForkOptions {
   maker?: MakerMode;
+  /** Enable timing evidence for synthetic, loopback batch rehearsals only. */
+  traceBatchTiming?: boolean;
   /** Clone this verified deployment on a private child fork for settlement tests. */
   rehearsal?: RehearsalFork;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
@@ -550,6 +552,7 @@ export async function startForkEnvironment(
             ? { SEAL_MEASURED_GAS: "off" }
             : {}),
           SEAL_SOLVER_PRIVATE_KEY: devKey(9),
+          ...(options.traceBatchTiming ? { SEAL_BATCH_REHEARSAL: "1" } : {}),
           ...(maker ? { SEAL_MAKER_CONFIG: maker.file } : {}),
         },
         configure: (runtime) => {

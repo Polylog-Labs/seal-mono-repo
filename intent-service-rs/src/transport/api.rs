@@ -14,7 +14,6 @@ use super::{
     rpc::{Rpc, now},
     wire,
 };
-use alloy::primitives::{U256, utils};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
@@ -313,6 +312,9 @@ pub struct Api {
     pub db: deadpool_postgres::Pool,
     pub quote_key: [u8; 32],
     pub admission_key: [u8; 32],
+    /// Admission challenges may outlive a restart. Client budgets and their key never do.
+    client_key: [u8; 32],
+    pub(super) registrations: super::deposit_addresses::RegistrationQuota,
     clients: Mutex<RateLimit>,
     prefixes: Mutex<LruCache<Vec<u8>, Bucket>>,
     book_reads: Mutex<BookReadLimit>,
@@ -365,6 +367,8 @@ impl Api {
             db,
             quote_key,
             admission_key,
+            client_key: crypto::random_key(),
+            registrations: Default::default(),
             clients: Mutex::new(RateLimit::new(MAX_CLIENTS)),
             prefixes: Mutex::new(LruCache::new(CLIENT_HISTORY)),
             book_reads: Mutex::new(BookReadLimit::default()),
@@ -855,12 +859,12 @@ fn request_budget(
 }
 
 fn onion_identity(api: &Api) -> Vec<u8> {
-    hex::decode(crypto::mac(&api.admission_key, b"seal.client:onion")).expect("HMAC hex")
+    hex::decode(crypto::mac(&api.client_key, b"seal.client:onion")).expect("HMAC hex")
 }
 
 fn circuit_identity(api: &Api, circuit: u32) -> Vec<u8> {
     hex::decode(crypto::mac(
-        &api.admission_key,
+        &api.client_key,
         format!("seal.client:onion-circuit:{circuit}").as_bytes(),
     ))
     .expect("HMAC hex")
@@ -1107,7 +1111,7 @@ fn client_keys(api: &Api, peer: SocketAddr, headers: &HeaderMap) -> anyhow::Resu
         ),
     };
     let mac = |text: String| {
-        hex::decode(crypto::mac(&api.admission_key, text.as_bytes())).expect("HMAC hex")
+        hex::decode(crypto::mac(&api.client_key, text.as_bytes())).expect("HMAC hex")
     };
     Ok((
         mac(format!("seal.client:{normalized}")),
@@ -1266,10 +1270,7 @@ async fn quote(
         .await
     {
         Ok(q) => {
-            direct::log(
-                "quote issued",
-                json!({"operation":q.operation,"route":q.route,"feePosition":q.fee_position,"fee":q.fee,"usdc":q.network_cost.usdc_amount.as_ref().and_then(|s|s.parse::<U256>().ok()).and_then(|v|utils::format_units(v,6).ok()),"markupBps":q.network_cost.service_markup_bps}),
-            );
+            direct::log("quote issued", json!({"operation":q.operation}));
             Json(q).into_response()
         }
         Err(error) => quote_refused(&error, &input),
@@ -1284,7 +1285,7 @@ fn quote_refused(error: &anyhow::Error, input: &relay::QuoteRequest) -> Response
     let (reason, message) = quote_failure(error);
     direct::log(
         "quote unavailable",
-        json!({"operation":input.operation,"route":input.route,"feePosition":input.fee_position,"reason":reason}),
+        json!({"operation":input.operation,"reason":reason}),
     );
     fail(StatusCode::UNPROCESSABLE_ENTITY, &message)
 }
