@@ -47,8 +47,8 @@ function rate(
   const [now, limit, next, at] = [bps, cap, pendingBps, availableAt].map(
     Number,
   );
-  // The contract's own cap is reported as read: a deployment from before the 25 bps cap (Sepolia's
-  // has 30) still shows its rates. A rate above SEAL's cap, now or scheduled, is refused.
+  // Preserve the adapter's reported cap even when it exceeds the wallet limit.
+  // Both limits apply to active and scheduled rates.
   if (
     !Number.isInteger(limit) ||
     limit < 0 ||

@@ -76,7 +76,7 @@ describe("readProtocolFees", () => {
     expect(calls).toEqual([]);
   });
 
-  it("reports a contract cap above 25 bps as read, as Sepolia's 30 bps adapter has", async () => {
+  it("reports the contract cap even when it exceeds the wallet limit", async () => {
     const { provider } = chain({ [INTENT]: intent({ MAX_FEE_BPS: 30n }) });
     const fees = await readProtocolFees(provider, { intentAdapter: INTENT });
     expect(fees.intentFill).toEqual({
