@@ -213,3 +213,30 @@ Run `just compare-stark-prover` from a clean checkout. It builds both editions u
 with the existing pin. Record the compiler host. The current pin was built on
 `aarch64-apple-darwin`. Investigate any host-dependent difference before release.
 Only use `just build-stark-prover` when deliberately replacing the reviewed pins.
+
+### Verify installed executables
+
+Choose the signer policy independently and compare the printed commit and
+release digest with the approved release. Run the following as the service
+account with the three effective paths, after resolving any overrides in
+the private configuration. Keep the build directory and its `native.json`
+separate from the installation.
+
+```sh
+node --experimental-strip-types scripts/release/manifest.ts verify \
+  --manifest "$signed_manifest" --policy "$trusted_policy" --native "$reviewed_build" \
+  --installed "seal=$cli" --installed "seal-intent-service=$service" \
+  --installed "seal-stark=$prover"
+```
+
+After starting the service on Linux, repeat with `service=/proc/$pid/exe`
+using the actual service PID from the supervisor. This checks the running
+image even if the file on disk was replaced. Recheck after a restart, upgrade
+or rollback. If the process exits, obtain the current PID before retrying.
+Record the digest, commit and three SHA-256 values with the release evidence.
+
+The check requires a signed, clean build and compares each executable file
+with the signed bytes for its role. It does not inspect private configuration,
+establish which helper paths will be used later, or verify CPU compatibility.
+Keep the policy, binaries and their parent directories protected from writes
+by the service. Add `--site DIR` to check the wallet files in the same run.

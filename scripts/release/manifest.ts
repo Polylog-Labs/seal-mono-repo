@@ -28,8 +28,8 @@ import {
   verify as verifyBytes,
   type KeyObject,
 } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress, verifyMessage } from "ethers";
@@ -602,6 +602,49 @@ export function checkSignatures(signed: SignedRelease, policy: SignerPolicy) {
   };
 }
 
+/** Check the operator's final paths separately from the build directory.
+ * Open once so a symlink (including /proc/PID/exe) cannot change between
+ * checking the file type and hashing the bytes on the same descriptor.
+ */
+async function installedProblems(manifest: ReleaseManifest, entries: string[]) {
+  const files = entries.map((value) => {
+    assert.match(
+      value,
+      /^[A-Za-z0-9_.-]+=.+$/,
+      "Use --installed NAME=PATH for each installed executable",
+    );
+    return parseBinary(value);
+  });
+  if (
+    files.length !== nativeNames.length ||
+    nativeNames.some((name) => !files.some((f) => f.name === name))
+  )
+    return ["Supply each installed executable once with --installed NAME=PATH"];
+  const problems: string[] = [];
+  for (const { name, path } of files) {
+    const expected = manifest.binaries.find(
+      (b) => b.name === name && b.target === nativeTarget,
+    );
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || !(info.mode & 0o111))
+        problems.push(name + " must be an executable file");
+      else if (
+        !expected ||
+        info.size !== expected.bytes ||
+        sha256Hex(await file.readFile()) !== expected.sha256
+      )
+        problems.push(
+          "Installed executable " + name + " differs from the manifest",
+        );
+    } finally {
+      await file.close();
+    }
+  }
+  return problems;
+}
+
 /** Everything a verifier can check: the digest, the files given, and the signatures. */
 export async function verifyRelease(
   signed: SignedRelease,
@@ -609,6 +652,7 @@ export async function verifyRelease(
     site?: string;
     binaries?: BinaryInput[];
     native?: string;
+    installed?: string[];
     policy?: SignerPolicy;
     computeCid?: (site: string) => string | null;
   } = {},
@@ -701,6 +745,14 @@ export async function verifyRelease(
         `Ignored signatures from signers outside the policy: ${signatures.unknown.join(", ")}`,
       );
   } else notes.push("Signatures not checked: pass --policy");
+  if (options.installed) {
+    if (!options.native || !options.policy)
+      problems.push("Checking installed files requires --native and --policy");
+    else if (manifest.uncommittedSources !== false)
+      problems.push("Installed files require a clean release commit");
+    else if (!problems.length)
+      problems.push(...(await installedProblems(manifest, options.installed)));
+  }
   return { problems, notes, signatures };
 }
 
@@ -722,6 +774,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       cid: { type: "string" },
       binary: { type: "string", multiple: true },
       native: { type: "string" },
+      installed: { type: "string", multiple: true },
       out: { type: "string" },
       manifest: { type: "string" },
       policy: { type: "string" },
@@ -731,6 +784,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       signature: { type: "string" },
     },
   });
+  assert.ok(
+    !values.installed || command === "verify",
+    "--installed is only valid for verify",
+  );
   const binaries = (values.binary ?? []).map(parseBinary);
   switch (command) {
     case "create": {
@@ -822,6 +879,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const result = await verifyRelease(signed, {
         site: values.site ? resolve(values.site) : undefined,
         native: values.native,
+        installed: values.installed,
         binaries,
         policy: values.policy ? await readJson(values.policy) : undefined,
       });
@@ -831,6 +889,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         console.log(
           `Signed by: ${result.signatures.valid.join(", ") || "nobody"}`,
         );
+      if (values.installed && !result.problems.length) {
+        console.log(
+          "Installed executables match release " +
+            signed.digest +
+            " at " +
+            signed.manifest.commit,
+        );
+        for (const b of signed.manifest.binaries)
+          console.log(b.sha256 + "  " + b.name);
+      }
       console.log(
         result.problems.length
           ? "The release does not verify."
