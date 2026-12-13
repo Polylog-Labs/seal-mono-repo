@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyPositionWalletState,
+  reservedByInFlight,
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
 import {
@@ -50,6 +51,35 @@ describe("a pool's state", () => {
     expect(read.inFlight[0].deadline).toBe(1_800_000_000n);
     expect({ ...read, inFlight: [] }).toEqual({ ...state, inFlight: [] });
     expect(json(read)).toBe(json(roundTrip(read)));
+  });
+
+  it("restores a stopped wallet prompt without reserving its inputs again", () => {
+    const pending = sampleState();
+    const record = pending.inFlight[0];
+    record.via = "wallet";
+    record.state = "submitted";
+    delete record.transactionHash;
+    delete record.relayer;
+    const now = BigInt(Math.floor(record.createdAt / 1000));
+    expect(reservedByInFlight(pending.inFlight, now)).toContain(
+      record.nullifiers[0],
+    );
+    const stopped = roundTrip(pending);
+    stopped.inFlight[0].released = true;
+    stopped.inFlight[0].notes = [];
+    for (const merged of [
+      mergePoolStates(pending, stopped),
+      mergePoolStates(stopped, pending),
+    ]) {
+      const restored = roundTrip(merged);
+      expect(reservedByInFlight(restored.inFlight, now).size).toBe(0);
+      expect(restored.inFlight[0]).toMatchObject({
+        nullifiers: record.nullifiers,
+        commitments: record.commitments,
+        released: true,
+        notes: [],
+      });
+    }
   });
 
   it("reads back a batch slot in flight: its route, what it resends and its release", () => {
