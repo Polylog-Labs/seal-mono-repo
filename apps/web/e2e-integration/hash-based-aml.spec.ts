@@ -29,6 +29,19 @@ async function openAml(page: Page) {
 const entries = (statement: Locator, type: string) =>
   statement.getByRole("row").filter({ has: statement.page().getByText(type, { exact: true }) });
 
+test("a new account explains why it cannot download a proof of funds yet", async ({ page }) => {
+  const downloads: string[] = [];
+  page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  await page.goto("/");
+  await createAccount(page);
+  const aml = await openAml(page);
+  const yours = aml.getByRole("region", { name: "Generate report" });
+  await yours.getByRole("button", { name: "Generate report" }).click();
+  await expect(yours.getByRole("alert")).toContainText("Include a deposit or a claimed payment.", { timeout: 60_000 });
+  await expect(aml.getByRole("region", { name: "What your report contains" })).toHaveCount(0);
+  expect(downloads).toEqual([]);
+});
+
 test("an AML report made in the app verifies on /verify, and a changed copy doesn't", async ({ browser }, info) => {
   test.setTimeout(900_000);
   const context = await browser.newContext({ acceptDownloads: true });

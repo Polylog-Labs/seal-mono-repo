@@ -296,6 +296,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "Более быстрая транзакция превысила бы лимит комиссии за газ у солвера.",
   "A happy seal": "Счастливый тюленчик",
   "A key proof does not verify": "Пруф ключа не проходит проверку",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "Для пруфа ключа в отчёте нужна обычная нота. Включите депозит или платёж, который вы уже забрали.",
   "A key proof names another nullifier than the note’s": "Пруф ключа указывает не тот нуллифаер, что у ноты",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "В ссылке может быть не больше {0} {1}. Забрать средства может любой, кто её увидит, поэтому большую сумму отправляйте на адрес.",
   "A link holds at most {cap} {symbol}.": "В ссылке может быть не больше {cap} {symbol}.",
