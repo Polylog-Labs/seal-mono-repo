@@ -1,8 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { Wallet } from "ethers";
 import * as utils from "ethers";
 import { GuardedRpcProvider, type RpcSafetyPolicy } from "../src/rpc.js";
+import { RpcResponseError } from "../src/rpcBatch.js";
 
 const digest = (n: number) => utils.toBeHex(utils.toBeHex(n), 32);
 const policy: RpcSafetyPolicy = {
@@ -569,4 +570,104 @@ it("checks the chain alongside a read, first before a broadcast, and qualifies i
   } finally {
     rpc.destroy();
   }
+});
+
+it("rejects duplicate endpoints and endpoints with a fragment", () => {
+  const url = "https://rpc.invalid";
+  expect(() => new GuardedRpcProvider([url, url], 1, policy)).toThrow(
+    "Invalid RPC endpoint set",
+  );
+  expect(() => new GuardedRpcProvider([url + "#block"], 1, policy)).toThrow(
+    "Invalid RPC endpoint",
+  );
+});
+
+// Keep finality tests independent of the timing of the HTTP fixtures.
+type BlockReply = { number: string; hash: string; timestamp: string };
+function finalityRpc(
+  edit: (tag: unknown, reply: BlockReply) => BlockReply = (_, reply) => reply,
+) {
+  const state: Endpoint = { head: 20, finalized: 15, calls: [] };
+  const rpc = new GuardedRpcProvider(
+    ["https://rpc.invalid"],
+    1,
+    policy,
+    async (_, method, params) => {
+      state.calls.push({ method, params });
+      const reply = answer(state, { method, params, id: 1 });
+      if (!("result" in reply)) throw new Error("Unexpected fixture request");
+      return method === "eth_getBlockByNumber"
+        ? edit(params[0], reply.result)
+        : reply.result;
+    },
+  );
+  onTestFinished(() => rpc.destroy());
+  const finalize = () => rpc.send("eth_getBlockByNumber", ["finalized", false]);
+  return { rpc, state, finalize };
+}
+
+it("retains the highest accepted finalized checkpoint through older replies", async () => {
+  const { rpc, state, finalize } = finalityRpc();
+  expect(await finalize()).toMatchObject({ hash: digest(15) });
+  state.finalized = 17;
+  expect(await finalize()).toMatchObject({ hash: digest(17) });
+  state.finalized = 16;
+  await finalize();
+  state.calls.length = 0;
+  rpc.retryWithNextEndpoint();
+  expect(await rpc.send("eth_blockNumber", [])).toBe("0x14");
+  expect(state.calls).toContainEqual({
+    method: "eth_getBlockByNumber",
+    params: ["0x11", false],
+  });
+});
+
+it("refuses a finalized height beyond the latest block and a lagging height on a warm endpoint", async () => {
+  const { rpc, state, finalize } = finalityRpc();
+  await finalize();
+  state.head = 17;
+  await expect(rpc.send("eth_blockNumber", [])).rejects.toMatchObject({
+    cause: { message: "RPC returned an invalid or lagging head" },
+  });
+  state.head = 20;
+  state.finalized = 21;
+  await expect(finalize()).rejects.toMatchObject({
+    cause: { message: "Finalized head exceeds chain head" },
+  });
+});
+
+it("checks the numbered block again before accepting a new finalized head", async () => {
+  const { state, finalize } = finalityRpc((tag, reply) =>
+    tag === "0x10" ? { ...reply, hash: digest(999) } : reply,
+  );
+  await finalize();
+  state.finalized = 16;
+  await expect(finalize()).rejects.toMatchObject({
+    cause: { message: "Noncanonical finalized head" },
+  });
+});
+
+it("distinguishes an unsupported finalized tag from a failed connection", async () => {
+  const { rpc } = finalityRpc((tag, reply) => {
+    if (tag === "finalized")
+      throw new RpcResponseError({ code: -32602, message: "Unsupported tag" });
+    return reply;
+  });
+  expect(await rpc.send("eth_blockNumber", [])).toBe("0x14");
+  const { rpc: unavailable } = finalityRpc((tag, reply) => {
+    if (tag === "finalized") throw new Error("Connection interrupted");
+    return reply;
+  });
+  await expect(unavailable.send("eth_blockNumber", [])).rejects.toMatchObject({
+    cause: { message: "Connection interrupted" },
+  });
+});
+
+it("discards a header with an incomplete block hash", async () => {
+  const { rpc } = finalityRpc((tag, reply) =>
+    tag === "latest" ? { ...reply, hash: "0x1" } : reply,
+  );
+  await expect(rpc.send("eth_blockNumber", [])).rejects.toMatchObject({
+    cause: { message: "RPC returned an invalid block" },
+  });
 });

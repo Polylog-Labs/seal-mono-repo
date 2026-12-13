@@ -1,0 +1,281 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  ZeroAddress,
+  ZeroHash,
+  dataLength,
+  getAddress,
+  hexlify,
+  recoverAddress,
+  toBeHex,
+  verifyTypedData,
+  Wallet,
+} from "ethers";
+import { DEPOSIT_ADDRESS_FACTORY as factoryAbi } from "./abi.js";
+import {
+  DEPOSIT_RESCUE_TYPES,
+  decodeDepositQuote,
+  depositAddressArgs,
+  depositAddressImplementation,
+  depositAddressNonce,
+  depositAddressOf,
+  depositAddressRescuer,
+  depositFeeCap,
+  depositRescueDigest,
+  depositRescueDomain,
+  deriveDepositAddress,
+  encodeDepositQuote,
+  encodeDepositRescue,
+  encodeDepositSweep,
+  signDepositRescue,
+  validateDepositTerms,
+} from "./depositAddress.js";
+import {
+  PERMIT_FIELDS,
+  depositDigest,
+  depositRequestTuple,
+  signDeposit,
+  signDepositPermit,
+} from "./deposit.js";
+import { openDepositHint, wordKeys } from "./memo.js";
+import { positionId } from "./position.js";
+import { REPOSITORY, loadNodeProver } from "./testProver.js";
+
+// seal-core writes these vectors from its independent implementation.
+const vectors = JSON.parse(
+  readFileSync(REPOSITORY + "crates/seal-core/testdata/keys.json", "utf8"),
+);
+const words: string = vectors.accounts[vectors.secretsOfAccount].phrase;
+const keys = wordKeys(words);
+const vector = vectors.depositAddresses[0];
+const factory: string = vector.factory;
+const chainId = BigInt(vectors.chainId);
+const options = {
+  helpers: await loadNodeProver(),
+  words,
+  chainId,
+  pool: vectors.pool as string,
+  factory,
+  depositKey: keys.depositAddressKey,
+  recoveryKey: keys.recoveryKey,
+  position: vector.position as string,
+  index: vector.index as number,
+  fees: { maxFee: BigInt(vector.maxFee), maxFeeBps: Number(vector.maxFeeBps) },
+};
+const deposit = deriveDepositAddress(options);
+const { terms, address, token } = deposit;
+// All Solidity integers decode as bigint, including uint16.
+const expectedTerms = {
+  ...terms,
+  position: BigInt(vector.position),
+  maxFeeBps: BigInt(vector.maxFeeBps),
+};
+
+describe("exchange deposits", () => {
+  it("matches the Rust nonce and recovery hint, including after restoration", () => {
+    expect(deposit.nonce).toBe(vector.nonce);
+    expect(terms.hint).toBe(vector.hint);
+    const recovered = openDepositHint(
+      keys.recoveryKey,
+      chainId,
+      options.pool,
+      terms.hint,
+    )!;
+    expect(hexlify(recovered)).toBe("0x" + vector.nonce);
+    expect(
+      depositAddressRescuer(keys.depositAddressKey, chainId, factory, recovered)
+        .address,
+    ).toBe(terms.rescuer);
+    expect(
+      depositAddressOf({
+        factory,
+        terms,
+        implementation: depositAddressImplementation(factory),
+      }),
+    ).toBe(address);
+    expect(
+      deriveDepositAddress({ ...options, index: options.index + 1 }).address,
+    ).not.toBe(address);
+    expect(
+      deriveDepositAddress({
+        ...options,
+        fees: { ...options.fees, maxFee: 1n },
+      }).address,
+    ).not.toBe(address);
+  });
+
+  it("requires an idle position on Ethereum", () => {
+    const mainnet = { ...options, chainId: 1n };
+    expect(() => deriveDepositAddress(mainnet)).toThrow(/idle position/);
+    const idle = deriveDepositAddress({
+      ...mainnet,
+      position: positionId(token, "idle"),
+    });
+    expect(idle.token).toBe(token);
+    expect(idle.terms.position).toBe(positionId(token, "idle"));
+  });
+
+  it("quotes and sweeps the same 192-byte terms with the lower of both fee limits", () => {
+    expect(dataLength(depositAddressArgs(terms))).toBe(192);
+    const encoded = encodeDepositQuote(terms);
+    expect(encoded.slice(10)).toBe(depositAddressArgs(terms).slice(2));
+    expect(
+      factoryAbi.decodeFunctionData("quote", encoded)[0].toObject(),
+    ).toEqual(expectedTerms);
+    for (const [amount, cap] of [
+      [199n, 0n],
+      [200n, 1n],
+      [399_999_999n, 1_999_999n],
+      [400_000_000n, 2_000_000n],
+      [500_000_000n, 2_000_000n],
+    ]) {
+      expect(depositFeeCap(amount, terms)).toBe(cap);
+      const reply = factoryAbi.encodeFunctionResult("quote", [
+        address,
+        amount,
+        cap,
+      ]);
+      expect(decodeDepositQuote(reply)).toEqual({
+        account: address,
+        amount,
+        cap,
+      });
+      const [actual, fee] = factoryAbi.decodeFunctionData(
+        "sweep",
+        encodeDepositSweep(terms, cap),
+      );
+      expect(actual.toObject()).toEqual(expectedTerms);
+      expect(fee).toBe(cap);
+    }
+  });
+
+  it("encodes the owner's rescue for the signed token, address and deadline", () => {
+    const request = {
+      token: ZeroAddress,
+      to: getAddress(toBeHex(123, 20)),
+      fee: 1n,
+      nonce: 4n,
+      deadline: 1_900_000_000n,
+    };
+    const signature = signDepositRescue(
+      deposit.rescuer.privateKey,
+      chainId,
+      address,
+      request,
+    );
+    const digest = depositRescueDigest(chainId, address, request);
+    expect(recoverAddress(digest, signature)).toBe(terms.rescuer);
+    expect(
+      verifyTypedData(
+        depositRescueDomain(chainId, address),
+        DEPOSIT_RESCUE_TYPES,
+        request,
+        signature,
+      ),
+    ).toBe(terms.rescuer);
+    const [decoded, rescue, sig] = factoryAbi.decodeFunctionData(
+      "rescue",
+      encodeDepositRescue(terms, request, signature),
+    );
+    expect(decoded.toObject()).toEqual(expectedTerms);
+    expect(rescue.toObject()).toEqual(request);
+    expect(sig).toBe(signature);
+  });
+
+  it("enforces the integer widths of fees, nonces and address indexes", () => {
+    const nonce = (key: Uint8Array, index: number) =>
+      depositAddressNonce(key, chainId, factory, terms.position, terms, index);
+    expect(() => nonce(new Uint8Array(31), 0)).toThrow(/32 bytes/);
+    expect(() =>
+      depositAddressRescuer(
+        options.depositKey,
+        chainId,
+        factory,
+        new Uint8Array(15),
+      ),
+    ).toThrow(/16 bytes/);
+    for (const index of [-1, 1.5, 2 ** 31])
+      expect(() => nonce(options.depositKey, index)).toThrow(/index/);
+    expect(nonce(options.depositKey, 2 ** 31 - 1)).toHaveLength(16);
+    for (const maxFee of [-1n, 1n << 128n])
+      expect(() => validateDepositTerms({ ...terms, maxFee })).toThrow(/cap/);
+    for (const maxFeeBps of [-1, 0.5, 1001])
+      expect(() => validateDepositTerms({ ...terms, maxFeeBps })).toThrow(
+        /rate/,
+      );
+    validateDepositTerms({
+      ...terms,
+      maxFee: (1n << 128n) - 1n,
+      maxFeeBps: 1000,
+    });
+    for (const precommitment of ["0x12", ZeroHash])
+      expect(() => validateDepositTerms({ ...terms, precommitment })).toThrow(
+        /precommitment/,
+      );
+    expect(() => validateDepositTerms({ ...terms, hint: "0x00" })).toThrow(
+      /hint/,
+    );
+    expect(() =>
+      validateDepositTerms({ ...terms, rescuer: ZeroAddress }),
+    ).toThrow(/rescuer/);
+  });
+});
+
+it("uses the adapter nonce for the sponsored deposit and the token nonce for its permit", async () => {
+  const signer = Wallet.createRandom();
+  const adapter = toBeHex(105, 20);
+  const request = {
+    owner: signer.address,
+    position: terms.position,
+    amount: "1000000",
+    precommitment: terms.precommitment,
+    minShares: "12",
+    memoHash: ZeroHash,
+    hint: terms.hint,
+    executor: toBeHex(106, 20),
+    maxFee: "500",
+    nonce: "4",
+    deadline: "1900000000",
+  };
+  expect(depositRequestTuple(request)).toEqual([
+    signer.address,
+    BigInt(terms.position),
+    1_000_000n,
+    terms.precommitment,
+    12n,
+    ZeroHash,
+    terms.hint,
+    request.executor,
+    500n,
+    4n,
+    1_900_000_000n,
+  ]);
+  const signature = await signDeposit(signer, chainId, adapter, request);
+  expect(
+    recoverAddress(depositDigest(chainId, adapter, request), signature),
+  ).toEqual(signer.address);
+  const meta = { name: "Test Token", version: "1" };
+  const permit = await signDepositPermit(
+    signer,
+    chainId,
+    adapter,
+    token,
+    meta,
+    request,
+    32n,
+  );
+  expect(
+    verifyTypedData(
+      { ...meta, chainId, verifyingContract: token },
+      { Permit: PERMIT_FIELDS },
+      {
+        owner: signer.address,
+        spender: adapter,
+        value: 1_000_000n,
+        nonce: 32n,
+        deadline: 1_900_000_000n,
+      },
+      permit,
+    ),
+  ).toEqual(signer.address);
+});

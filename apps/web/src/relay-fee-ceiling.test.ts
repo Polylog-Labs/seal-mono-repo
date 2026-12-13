@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { Interface, ZeroAddress } from "ethers";
+import { FeeData, Interface, JsonRpcProvider, ZeroAddress } from "ethers";
 import { isBatchTier } from "@seal-pool/sdk/stark";
 import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
 import mixed from "../../../docs/operations/evidence/ethereum-mixed-batches-fork.json";
@@ -406,3 +406,53 @@ it.each(["direct", "batch"] as const)(
     }
   },
 );
+
+it("requires both deposit amounts in order and a tier for each batch charge", async () => {
+  await expect(
+    checkMainnetFee(config, "deposit", id, { expected: 0n, maximum: 1n }),
+  ).rejects.toThrow(/Invalid deposit fee/);
+  await expect(
+    checkMainnetFee(config, "deposit", id, { expected: 2n, maximum: 1n }),
+  ).rejects.toThrow(/Invalid deposit fee/);
+  await expect(
+    checkMainnetFee(config, "transfer", id, [{ fee: "1" }]),
+  ).rejects.toThrow(/Unsupported batch fee tier/);
+  expect(() =>
+    feeCeilingWei("convert", 1n, false, {
+      tier: 4,
+      mode: "idle",
+      token: ZeroAddress,
+    }),
+  ).toThrow(/Unsupported batch/);
+});
+
+it("requires a priority fee and a configured feed before approving a token charge", async ({
+  onTestFinished,
+}) => {
+  const rpc = new JsonRpcProvider("http://127.0.0.1:1", 1, {
+    staticNetwork: true,
+  });
+  onTestFinished(() => rpc.destroy());
+  vi.mocked(accountRpc).mockReturnValue(rpc);
+  const read = vi
+    .spyOn(rpc, "getFeeData")
+    .mockResolvedValueOnce(new FeeData(null, null, null))
+    .mockResolvedValue(new FeeData(null, null, 1n));
+  await expect(checkMainnetFee(config, "withdraw", id, 1n)).rejects.toThrow(
+    /verify the Ethereum gas price/,
+  );
+  const deployment = config.sealPool!;
+  const other = {
+    ...config,
+    sealPool: {
+      ...deployment,
+      positions: [
+        { ...deployment.positions[0], token: "0x" + "23".repeat(20) },
+      ],
+    },
+  };
+  await expect(checkMainnetFee(other, "withdraw", id, 1n)).rejects.toThrow(
+    /no fee price feed/,
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+});

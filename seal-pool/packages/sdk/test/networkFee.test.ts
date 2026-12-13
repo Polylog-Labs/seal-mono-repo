@@ -123,3 +123,68 @@ it("fails on wrong chain, missing OP oracle, unavailable fee reads and changed b
     /changed/,
   );
 });
+
+it("requires a positive uint256 gas limit and price before querying Ethereum", async () => {
+  const { rpc } = fixture(1);
+  const send = vi.spyOn(rpc, "send");
+  const profile = { chainId: 1n, model: "ethereum" } as const;
+  for (const value of [0n, -1n, 1n << 256n]) {
+    for (const field of ["gasLimit", "maxFeePerGas"]) {
+      await expect(
+        quoteNetworkFee(rpc, profile, { ...request, [field]: value }),
+      ).rejects.toThrow("Invalid network fee request");
+    }
+  }
+  expect(send).not.toHaveBeenCalled();
+  await expect(
+    quoteNetworkFee(rpc, profile, { ...request, gasIncludesL1: true }),
+  ).rejects.toThrow("Unexpected bundled L1 gas estimate");
+  vi.spyOn(rpc, "getBlock").mockResolvedValueOnce(null);
+  await expect(quoteNetworkFee(rpc, profile, request)).rejects.toThrow(
+    "Fee block unavailable",
+  );
+});
+
+it("uses exactly one data estimate for an OP transaction and sends its original bytes to the oracle", async () => {
+  const { rpc, calls } = fixture(8453);
+  const profile = {
+    chainId: 8453n,
+    model: "op-stack",
+    gasPriceOracle: utils.toBeHex(1, 20),
+  } as const;
+  const { gasLimit, maxFeePerGas } = request;
+  const gas = { gasLimit, maxFeePerGas };
+  const unsignedTransaction = utils.Transaction.from({
+    chainId: profile.chainId,
+    type: 2,
+    ...gas,
+  }).unsignedSerialized;
+  for (const invalid of [gas, { ...request, unsignedTransaction }]) {
+    await expect(quoteNetworkFee(rpc, profile, invalid)).rejects.toThrow(
+      /exclusively/,
+    );
+  }
+  for (const size of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await expect(
+      quoteNetworkFee(rpc, profile, { ...gas, unsignedTransactionSize: size }),
+    ).rejects.toThrow("Invalid transaction byte budget");
+  }
+  for (const bytes of ["0x", "not hex"]) {
+    await expect(
+      quoteNetworkFee(rpc, profile, { ...gas, unsignedTransaction: bytes }),
+    ).rejects.toThrow("Invalid serialized transaction");
+  }
+  expect(calls).toHaveLength(0);
+  const quote = await quoteNetworkFee(rpc, profile, {
+    ...gas,
+    unsignedTransaction,
+  });
+  expect(quote).toMatchObject({ dataEstimate: "serialized", totalWei: 10150n });
+  expect(calls).toHaveLength(2);
+  expect(calls.find((call) => call.name === "getL1Fee")?.args[0]).toBe(
+    unsignedTransaction,
+  );
+  expect(calls.find((call) => call.name === "getOperatorFee")?.args[0]).toBe(
+    gasLimit,
+  );
+});

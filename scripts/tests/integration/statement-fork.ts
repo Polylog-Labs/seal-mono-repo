@@ -44,7 +44,7 @@ const BOB =
   "absurd document sheriff demise dress october topic angry exact priority boat stay bleak divert boss raw option best history hunt unable toy exhaust face";
 const USDC = FORK_ASSETS.find((a) => a.symbol === "USDC")!;
 
-type Prover = StarkHelpers & { proveTransact(w: string): unknown; proveConsolidate(w: string): unknown };
+type Prover = StarkHelpers & Parameters<typeof nodeProve>[0];
 const pkg = join(root, "releases/prover/seal-wasm/pkg/");
 const prover = (await import(pathToFileURL(join(pkg, "seal_wasm.js")).href)) as Prover & {
   initSync(o: { module: Uint8Array }): unknown;
@@ -54,7 +54,10 @@ prover.initSync({ module: readFileSync(join(pkg, "seal_wasm_bg.wasm")) });
 const profile = JSON.parse(await readFile("seal-pool/packages/contracts/deployments/profiles/ethereum.json", "utf8"));
 const upstream = process.env.ETHEREUM_MAINNET_RPC ?? profile.publicRpc;
 const source = new JsonRpcProvider(upstream, 1, { staticNetwork: true, batchMaxCount: 1 });
-const forkBlock = (await source.getBlockNumber()) - 2;
+const forkBlock = process.env.STARK_SDK_FORK_BLOCK
+  ? Number(process.env.STARK_SDK_FORK_BLOCK)
+  : (await source.getBlockNumber()) - 2;
+assert.ok(Number.isSafeInteger(forkBlock) && forkBlock > 0);
 source.destroy();
 await mkdir(join(directory, "anvil-home"), { recursive: true, mode: 0o700 });
 const anvil = await startAnvil({
