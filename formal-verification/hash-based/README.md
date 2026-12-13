@@ -559,6 +559,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `lake env lean ../evidence/RootOpeningAxioms.lean` from `arklib/`.
   The EVM refinement still needs to connect these reads and writes to live
   memory, including preservation of the indices and the origin of the digests.
+* [Compiled FRI indices](evidence/COMPILED_INDEX.md) links the opcodes in
+  both direct verifier runtimes and the 16-slot verifier to the index formulas.
+  `just check-compiled-index` compares the Lean inputs with the local Forge build.
+  `CompiledIndex.direct_yul` and `settlement_yul` cover the straight-line
+  blocks. The calling code and the rest of the runtimes remain separate obligations.
 * `SealStark.RootQueryRows` links the 20 settlement queries to all eight
   physical FRI row addresses. The build reads the arity, height and lower-word
   selectors from the root data contract and checks the generated `revmax`

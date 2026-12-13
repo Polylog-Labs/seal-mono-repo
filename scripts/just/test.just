@@ -189,6 +189,11 @@ formally-verify-stark-arklib:
     cd formal-verification/hash-based/arklib && lake build
     cd formal-verification/hash-based/arklib && lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
 
+# Compare Lean's FRI index blocks with the compiled verifier runtimes.
+[group('prover')]
+check-compiled-index: build-contracts
+    python3 -B scripts/hash-based/compiled_reversal.py
+
 # Check the pinned hash-based browser prover (releases/prover/seal-wasm) against its manifest and sources.
 [group('prover')]
 check-stark-prover:
