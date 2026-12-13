@@ -3085,7 +3085,7 @@ each proof, assuming a joint reduction can charge those interactive sums. It giv
 one estimate per tree. Applying it to the deployed protocol still requires a
 Fiat–Shamir reduction for the shared transcript, recursive extraction, commitment
 binding and a proof that the implementation realizes the modeled verifier.
-[Settlement keys and reproduction commands](SOUNDNESS.md#8-4-settlement-keys)
+[Settlement keys and reproduction commands in §8.4](SOUNDNESS.md#8-the-batch-layers)
 
 For a separate comparison, the benchmark applies Plonky3's uni-STARK estimator to each layer's tables
 (`shape::proven_bits`), with these inputs:

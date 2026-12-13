@@ -103,15 +103,40 @@ const batch = JSON.parse(
   indices: number[];
 };
 
-test("the root parameters in §A.6 match the generated verifier and fixture", () => {
+function verifierConstants(verifier: string) {
   const constants = read(
-    "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol",
+    `seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/${verifier}Constants.sol`,
   );
-  function constant(name: string) {
+  return (name: string) => {
     const match = constants.match(new RegExp(`constant ${name} = (\\d+);`));
-    assert.ok(match, name);
+    assert.ok(match, `${verifier}.${name}`);
     return Number(match[1]);
+  };
+}
+
+test("the direct profiles and trace dimensions match both generated verifiers", () => {
+  for (const [verifier, profile, id] of [
+    ["TransactP100T", "Transact P100T", "2.8"],
+    ["ConsolidateP100T", "Consolidation P100T", "6.8"],
+  ]) {
+    const constant = verifierConstants(verifier);
+    // The hiding prover doubles the trace degree before the LDE (evm/shape.rs).
+    const logBlowup = constant("LOG_LDE") - constant("LOG_TRACE") - 1;
+    assert.deepEqual(row("0.6", profile).slice(0, 3), [
+      String(logBlowup),
+      String(constant("NUM_QUERIES")),
+      String(constant("POW_BITS")),
+    ]);
+    const shape = `${constant("TRACE_N")} × ${constant("TRACE_WIDTH")}`;
+    assert.equal(row(id, "Trace")[0].split(" (")[0], shape);
+    assert.deepEqual(row(id, "Public values"), [
+      String(constant("NUM_PUBLIC")),
+    ]);
   }
+});
+
+test("the root parameters in §A.6 match the generated verifier and fixture", () => {
+  const constant = verifierConstants("RootTransact16P100");
   const queries = constant("NUM_QUERIES");
   assert.equal(batch.indices.length, queries);
   assert.deepEqual(row("A.6", "Queries"), [String(queries)]);
