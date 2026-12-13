@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { toBeHex, type Provider } from "ethers";
-import { InsufficientSharesError, PositionWallet } from "@seal-pool/sdk/stark";
+import {
+  InsufficientSharesError,
+  type PositionWallet,
+} from "@seal-pool/sdk/stark";
 import { errorText } from "./errors";
 import { SealAccountWallet } from "./seal-account";
 import { FundsTooLowError } from "./seal-errors";
@@ -96,32 +99,6 @@ describe("notes with one commitment at several leaves", () => {
       { position: USDC, spends: 30n, change: 5n, batch: true },
     ]);
   });
-});
-
-it("shows a payment discovered by an order refresh on Transfers", async () => {
-  const wallet = account([]);
-  const sdk = wallet.sdk;
-  const first = await sdk.sync();
-  const [payment] = sdk.notes(first);
-  let reads = 0;
-  sdk.sync = async () => {
-    reads++;
-    return first;
-  };
-  sdk.notes = () =>
-    reads > 1 ? [{ ...payment, kind: "claimable", source: "received" }] : [];
-  sdk.spendable = () => [];
-  sdk.intents = PositionWallet.prototype.intents;
-  sdk.intentsAt = PositionWallet.prototype.intentsAt;
-
-  await wallet.sync();
-  expect(wallet.currentIntents()).toEqual([]);
-  expect(reads).toBe(1);
-  expect(wallet.claimable).toEqual([]);
-
-  expect(await wallet.intents()).toEqual([]);
-  expect(reads).toBe(2);
-  expect(wallet.claimable.map((note) => note.cm)).toEqual([CM]);
 });
 
 describe("a direct payment this account sent", () => {
@@ -239,4 +216,33 @@ describe("open orders over notes with one commitment", () => {
     await wallet.sync();
     expect(new Set(wallet.spendable.map((n) => n.nf)).size).toBe(3);
   });
+});
+
+it("shows a payment discovered by an order refresh on Transfers", async () => {
+  const wallet = account([]);
+  const sdk = wallet.sdk;
+  const first = await sdk.sync();
+  const [payment] = sdk.notes(first);
+  let reads = 0;
+  sdk.sync = async () => {
+    reads++;
+    return first;
+  };
+  sdk.notes = () =>
+    reads > 1 ? [{ ...payment, kind: "claimable", source: "received" }] : [];
+  sdk.spendable = () => [];
+  sdk.intents = async () => {
+    await sdk.sync();
+    return [];
+  };
+  sdk.intentsAt = () => [];
+
+  await wallet.sync();
+  expect(wallet.currentIntents()).toEqual([]);
+  expect(reads).toBe(1);
+  expect(wallet.claimable).toEqual([]);
+
+  expect(await wallet.intents()).toEqual([]);
+  expect(reads).toBe(2);
+  expect(wallet.claimable.map((note) => note.cm)).toEqual([CM]);
 });
