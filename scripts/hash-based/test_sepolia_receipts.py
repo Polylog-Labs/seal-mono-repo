@@ -75,7 +75,8 @@ class SepoliaReceipts(unittest.TestCase):
                 self.assertEqual(self.check({**self.receipt, key: "0x0"}), "mismatch")
         self.assertEqual(self.check(self.receipt, 9), "mismatch")
 
-    def test_retried_receipts_still_need_the_journal_and_canonical_block(self):
+    @patch("time.sleep")
+    def test_retried_receipts_still_need_the_journal_and_canonical_block(self, pause):
         def reply(result):
             return [{"jsonrpc": "2.0", "id": 0, "result": result}]
 
@@ -87,10 +88,14 @@ class SepoliaReceipts(unittest.TestCase):
         ]:
             with self.subTest(status=status), patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
                     patch.object(audit.subprocess, "run") as send:
-                send.side_effect = rpc_replies(reply(None), reply(receipt), reply(self.block))
+                replies = [reply(None)] * (7 if receipt is None else 2)
+                send.side_effect = rpc_replies(*replies, reply(receipt), reply(self.block))
+                pause.reset_mock()
                 checks = audit.transaction_checks(self.journal, 10)
                 self.assertEqual(checks[0]["status"], status)
-                self.assertEqual(send.call_count, 3)
+                self.assertEqual(send.call_count, len(replies) + 2)
+                self.assertEqual(pause.call_count, len(replies))
+                self.assertTrue(all(0 < wait.args[0] <= 1 for wait in pause.call_args_list))
 
     def test_duplicate_or_unrecorded_creation(self):
         self.journal["transactions"].append(self.tx)
@@ -141,7 +146,8 @@ class SepoliaResponses(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"^Sepolia RPC transport failed \(curl exit 22\)$"):
                 audit.rpc([("eth_chainId", [])])
 
-    def test_only_null_receipts_are_read_again_and_returned_to_their_original_entries(self):
+    @patch("time.sleep")
+    def test_only_null_receipts_are_read_again_and_returned_to_their_original_entries(self, pause):
         calls = [("eth_getTransactionReceipt", [name]) for name in ("a", "b", "c", "d")]
         calls.append(("eth_getBlockByNumber", ["0xa", False]))
         # The node returns the batch out of order. A JSON-RPC error is not a null result.
@@ -152,15 +158,32 @@ class SepoliaResponses(unittest.TestCase):
                   {"jsonrpc": "2.0", "id": 0, "result": None}]
         with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
                 patch.object(audit.subprocess, "run") as send:
-            send.side_effect = rpc_replies(first, second)
+            third = [{"jsonrpc": "2.0", "id": 0, "error": {"code": -1}}]
+            send.side_effect = rpc_replies(first, second, third)
             results = audit.rpc(calls)
         self.assertEqual(results, [None, None, {"transactionHash": "c"}, {"transactionHash": "d"}, None])
-        self.assertEqual(send.call_count, 2)
-        followup = json.loads(send.call_args.kwargs["input"])
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(pause.call_count, 2)
+        final = json.loads(send.call_args_list[2].kwargs["input"])
+        self.assertEqual(final, [dict(jsonrpc="2.0", id=0, method=calls[0][0], params=calls[0][1])])
+        followup = json.loads(send.call_args_list[1].kwargs["input"])
         self.assertEqual([(item["id"], item["method"], item["params"]) for item in followup],
                          [(0, *calls[0]), (1, *calls[3])])
 
-    def test_a_receipt_retry_still_requires_consistent_response_ids(self):
+    @patch("time.sleep")
+    def test_null_receipts_can_recover_on_the_last_attempt(self, pause):
+        calls = [("eth_getTransactionReceipt", [name]) for name in ("a", "b")]
+        first = [{"result": None}, {"result": None}]
+        partial = [{"result": {"transactionHash": "a"}}, {"result": None}]
+        final = [{"result": {"transactionHash": "b"}}]
+        with patch.object(audit, "_rpc_batch", side_effect=[first, partial] +
+                          [[{"result": None}]] * 5 + [final]) as send:
+            self.assertEqual(audit.rpc(calls), [{"transactionHash": "a"}, {"transactionHash": "b"}])
+        self.assertEqual(send.call_args_list, [call(calls)] * 2 + [call(calls[1:])] * 6)
+        self.assertEqual(pause.call_args_list, [call(0.25), call(0.5), call(0.75)] + [call(1)] * 4)
+
+    @patch("time.sleep")
+    def test_a_receipt_retry_still_requires_consistent_response_ids(self, pause):
         missing = [{"jsonrpc": "2.0", "id": 0, "result": None}]
         unexpected = [{"jsonrpc": "2.0", "id": 1, "result": {}}]
         with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
@@ -168,6 +191,7 @@ class SepoliaResponses(unittest.TestCase):
             send.side_effect = rpc_replies(missing, unexpected)
             with self.assertRaisesRegex(ValueError, "unexpected JSON-RPC response IDs"):
                 audit.rpc([("eth_getTransactionReceipt", ["a"])])
+            pause.assert_called_once()
 
     def test_batches_preserve_order_and_the_final_partial_group(self):
         calls = [("eth_call", [i]) for i in range(5)]

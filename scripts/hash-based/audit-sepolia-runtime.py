@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from compiled_runtime import CONTRACTS, ROOT, candidate_artifact, cast, compiled_runtime, read_json
 
@@ -45,18 +46,21 @@ def _rpc_batch(calls):
 
 def rpc(calls):
     responses = _rpc_batch(calls)
-    results = [msg.get("result") for msg in responses]
-    # Some nodes intermittently return null for historical receipts. Retry just
-    # those reads once, preserving explicit errors and the original batch order.
-    missing = [
-        i for i, msg in enumerate(responses)
-        if calls[i][0] == "eth_getTransactionReceipt" and "result" in msg and msg["result"] is None
-    ]
-    if missing:
+    # As in the settlement audit, allow eight reads in total. Some providers
+    # intermittently return null for a whole batch of historical receipts.
+    # Preserve the first non-null answer or explicit error for each request.
+    for attempt in range(1, 8):
+        missing = [
+            i for i, msg in enumerate(responses)
+            if calls[i][0] == "eth_getTransactionReceipt" and "result" in msg and msg["result"] is None
+        ]
+        if not missing:
+            break
+        time.sleep(min(attempt * 0.25, 1))
         retry = _rpc_batch([calls[i] for i in missing])
         for i, msg in zip(missing, retry, strict=True):
-            results[i] = msg.get("result")
-    return results
+            responses[i] = msg
+    return [msg.get("result") for msg in responses]
 
 
 def batched(calls, size):
