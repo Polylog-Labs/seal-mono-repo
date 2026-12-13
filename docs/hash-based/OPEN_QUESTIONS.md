@@ -1,14 +1,18 @@
 # Open questions
 
-Design questions, decided or open, with what each decision rests on. Never change a
-cryptographic parameter to make something pass: such a change is a question here first.
+These notes record proposals and decisions at the time they were discussed.
+Some refer to earlier circuits or keys. See the [specification](SPEC.md) for
+release parameters and the [soundness analysis](SOUNDNESS.md) for the
+conditions on the estimates.
+
+Review any proposed cryptographic parameter change here before changing the implementation.
 
 ## Q1. `ctx` keeps 240 of the 256 bits of the keccak hash.
 
 `ctx` packs `keccak256(abi.encode(CTX_TAG, chainId, pool, recipient, relayer, fee, actionHash, memoHash, hint, expiry))` into eight
 30-bit limbs. That keeps 240 bits, so second-preimage resistance on the binding is about
-2^240 classically and 2^120 against Grover. This is above the proofs' own level (at least 100
-proven bits, SPEC §0.6). It was chosen so that every limb is canonical in KoalaBear without a
+2^240 classically and 2^120 against Grover. This is above the design target of 100 bits
+for the proofs (SPEC §0.6). It was chosen so that every limb is canonical in KoalaBear without a
 range check. Recorded for review, not blocking.
 
 The formal model names this **premise K240** (SPEC §2.2): keccak256 reduced mod 2^240 is
@@ -47,7 +51,7 @@ hasher (SPEC §0.2).
 * The aggregation proofs reveal at most what the client proofs reveal.
 * The aggregator learns nothing private that a direct-path relayer would not.
 
-**Composition** (`docs/ZK.md` §8).
+**Composition** (`docs/hash-based/ZK.md` §8).
 * The batch proof is Agg(client proofs, public statements, the aggregator's own coins), a
   public algorithm.
 * For two witness tuples of the same statements, the client proofs are indistinguishable,
@@ -211,10 +215,10 @@ chain. The wallet checks the note commitment after a tag match.
 
 ## Q13. Hiding level of 4-element Merkle salts. **5 salt elements.**
 
-Found by the zero-knowledge argument (#45, `docs/ZK.md` §7). Every committed row is hashed with
+Found by the zero-knowledge argument (#45, `docs/hash-based/ZK.md` §7). Every committed row is hashed with
 4 uniform KoalaBear elements of salt (`config::SALT`): 123.95 bits. The IOP itself is
 honest-verifier ZK with error about 2^-123, and every masking condition holds with a wide
-margin (`docs/ZK.md` §6). The hiding of the salted Merkle trees is the weakest term of the
+margin (`docs/hash-based/ZK.md` §6). The hiding of the salted Merkle trees is the weakest term of the
 non-interactive proof:
 * **Direct attack.** Learning an unopened row needs the exact salted preimage of one of the
   ≤ 112 leaf digests a proof reveals. The advantage is ≤ t_q · 2^-117 for t_q hash
@@ -232,15 +236,15 @@ transact proof and +896 per consolidation, plus 4 hashed bytes per salt. It woul
 regenerate the verifiers, and the batch circuits and root key (`RecValHidingMmcs<…, SALT>`).
 
 **Decision: 5 salt elements** (`config::SALT = 5`) for every profile where
-the argument of `docs/ZK.md` applies: the direct proofs (P100T) and the batch client proofs
+the argument of `docs/hash-based/ZK.md` applies: the direct proofs (P100T) and the batch client proofs
 (P100_BATCH inner), which share the hiding MMCS. Under the generic bound the hiding error is
 now t_q · 2^-126.6 (transact), 2^-125.4 (consolidation) and 2^-127.4 (batch client); the direct
-attack costs about t_q · 2^-148 (`docs/ZK.md` §7). The direct verifiers and fixtures are
+attack costs about t_q · 2^-148 (`docs/hash-based/ZK.md` §7). The direct verifiers and fixtures are
 regenerated here; the batch circuits and root key are regenerated on the M4 (#48).
 
-## Q14. The direct proofs' 100 bits rest on DKT26 Theorem 5.12. **17 queries at p100t.**
+## Q14. Do the direct round bounds need DKT26 Theorem 5.12? **17 queries at P100T.**
 
-Found by the soundness bound (#42, `docs/SOUNDNESS.md`). Every recomputed bound is at least
+Found by the soundness bound (#42, `docs/hash-based/SOUNDNESS.md`). Every recomputed bound is at least
 100 bits, and every condition of the theorems it uses holds at our parameters:
 
 | Proof | Bound with DKT26 Thm 5.12 | With BCHKS25 Thm 4.2 instead | Estimator |
@@ -267,27 +271,29 @@ queries instead of 16 give 103.2 bits for transact under BCHKS25's count alone (
 about 1/16 more query calldata. Any such change is a cryptographic parameter, so nothing changes
 until decided.
 
-**Decision: 17 queries at P100T**, so that the direct proofs clear 100 bits
-without DKT26. Recomputed (`seal_core::soundness`, `docs/SOUNDNESS.md` §5):
+**Decision.** With 17 queries the modeled direct round bounds clear the 100-bit
+target under both counts. The release values come from [SOUNDNESS §5](SOUNDNESS.md#5-numbers).
 
 | Proof | DKT26 Thm 5.12 | BCHKS25 Thm 4.2 |
 |---|---|---|
 | Transact, P100T, 17 queries | 105.67 | **103.22** (m = 3) |
-| Consolidation, P100T, 17 queries | 105.31 | **102.54** (m = 3) |
+| Consolidation, P100T, 17 queries | 105.31 | **102.49** (m = 3) |
 
-DKT26 is no longer a premise of the 100-bit claim for the direct proofs. The batch profiles are
-unchanged: the batch client proof (P100) is at 102.77 bits under BCHKS25's count, so it does not
-rest on DKT26; R and L1–W have not been computed under BCHKS25 (`docs/SOUNDNESS.md` §9), so the
-premise remains named for them.
+The batch client uses 22 queries and gives 105.98 bits under BCHKS25's
+count. The recursive layers and root retain the premise identified in
+[SOUNDNESS §9](SOUNDNESS.md#9-premises). These interactive estimates leave
+the full Fiat–Shamir reduction open.
 
 ## Q15. Bounds of L1–L4, K and W. **Measured at 8 and 16 slots.**
 
-The lowest round-by-round bound across the outer layers is 108.55 bits (W), with 22 client,
-48 intermediate and 22 root queries. SPEC §A.7 records the bounds and `docs/SOUNDNESS.md`
-§8.3 the individual terms. Because every level exports a digest, L2 and above have the same
-tables at 8 and 16 slots. Other batch shapes require their own measurement.
+For both settlement keys the weakest modeled round of the intermediate
+layers gives 108.55 bits (W). The current counts are 22 client, 48 intermediate
+and 20 root queries. The root uses 24 bits of query proof of work and has a
+102.59-bit weakest modeled round. See SPEC §A.7 and [SOUNDNESS §§8.3–8.4](SOUNDNESS.md#8-the-batch-layers)
+for the individual terms, key hashes and conditional whole-tree estimates.
+Other batch shapes require their own measurement.
 
-**Reproduce.** Run `cargo test --release --locked -p seal-agg --lib
+**Reproduce.** From `crates/`, run `cargo test --release --locked -p seal-agg --lib
 production_recursion_layer_budgets -- --ignored --nocapture`. It rebuilds both settlement
 trees, checks the committed keys byte for byte and prints every layer's terms. If any layer
 or either whole tree is below 100, it is a question here before any parameter changes.
@@ -303,15 +309,19 @@ experiments).
 
 ## Q17. Proof submitters. **Open submission.**
 
-Any account can submit a valid proof through its intended entry point. A public fee goes to the
-relayer named in the bound context, or to the submitter if the relayer is zero. Action proofs
-still bind the calling adapter as recipient (SPEC §4.1). Consolidation pays no fee (SPEC §6.10).
+Any account can submit a proof through its intended entry point. For a direct
+payout the public fee goes to the bound relayer, or to the caller if the relayer
+is zero. Action proofs bind the adapter as recipient (SPEC §4.1). A batch row
+with a nonzero fee must name a relayer (§B.4). Consolidation itself pays no
+fee (§6.10).
 
-## Sixteen-slot withdrawal gas budget (issue #1). **Decided.**
+## Sixteen-slot withdrawal gas budget
 
-A projection anchored to the eight-withdrawal Anvil receipt puts sixteen ETH withdrawals
-with distinct fresh recipient and relayer addresses at 17,074,311 gas. This exceeds the
-transaction limit of 16,777,216 by 297,095. The owner permits the submitter to split expensive batches and asks that
-optimization continue against the full withdrawal case. Each transaction must fit the
-16,777,216 gas limit. Production key generation also waits for the recovery-hint and
-identical-proof memory work to land.
+An earlier projection for sixteen ETH withdrawals with distinct recipient
+and relayer addresses gave 17,074,311 gas. That exceeded the Osaka
+single-transaction limit by 297,095 gas.
+
+The release route separates authentication, certification and settlement.
+Each transaction must fit its own limit under the target fork's rules. See
+[SPEC §§B.4–B.5](SPEC.md#b4-batch-settlement-normative) for the split and
+[deployment measurements](../operations/COSTS.md) for the effect of the payout mix.

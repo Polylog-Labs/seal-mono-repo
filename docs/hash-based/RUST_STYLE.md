@@ -1,4 +1,4 @@
-# Rust style for `seal/` (circuit, prover, verifier generators)
+# Rust style for `crates/` (circuit, prover, verifier generators)
 
 Every crate under `seal/` must follow these rules. They are aimed at audit: a reader checks one place per fact.
 
@@ -16,7 +16,7 @@ Every crate under `seal/` must follow these rules. They are aimed at audit: a re
    - The EVM verifier generators share one compiled-program and template pipeline. Per-AIR code is only the shape and the constants.
    - CLI commands share one argument, IO and fixture layer.
 4. **Code quality.**
-   - Small functions with doc comments that state the invariant and cite the spec section (`SPEC §2.3`, in `docs/SPEC.md`).
+   - Small functions with doc comments that state the invariant and cite the spec section (`SPEC §2.3`, in `docs/hash-based/SPEC.md`).
    - Types over tuples (`Digest`, `PositionId`, `Ctx`).
    - `Result` over `panic!`/`unwrap` outside tests and fixed-size invariants; no `unsafe`.
    - `clippy -D warnings` clean; no dead code.

@@ -3,7 +3,7 @@
 This document argues that the proofs a wallet makes are zero-knowledge. It is written for an
 outside reviewer. It states what is randomised, which published result the argument rests
 on, where the implementation differs from that result's protocol, and how each condition
-holds at our parameters. `docs/SPEC.md` §0.6, §0.7, §2.2, §6.2, §7.4, §A.1 and §A.8 are the
+holds at our parameters. `docs/hash-based/SPEC.md` §0.6, §0.7, §2.2, §6.2, §7.4, §A.1 and §A.8 are the
 normative context; this file is linked from §0.7.
 
 **Scope.** The client proofs are the only proofs that see a witness (SPEC §0.7):
