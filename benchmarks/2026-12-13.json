@@ -1,0 +1,306 @@
+{
+  "notice": "Measured on 13 December 2026 on Anvil 1.5.1 under Osaka rules with local tokens and lending contracts. Geth 1.17.11 agreed on gas used, status and logs for the fixed private transfer, ERC-20 withdrawal, three-note consolidation and four mixed-batch transactions. Prices use the 30 days to 11 December 2026, with a median base fee of 0.148 gwei, median tip of 0.020 gwei and median ETH price of $1,670.55.",
+  "title": "SEAL onchain verification and settlement benchmarks",
+  "date": "2026-12-13",
+  "environment": {
+    "chain": "Local Anvil 1.5.1 with Osaka rules, chain ID 31337, local tokens and lending contracts",
+    "build": "Foundry 1.5.1, Solidity 0.8.36 targeting Cancun. Use the Ethereum compiler profiles in seal-pool/packages/contracts/foundry.toml. Check the Keccak-256 hash of each creation bytecode before constructor arguments.",
+    "benchmarkSources": "The measurements use optimized verifiers. To rebuild them, apply the benchmark patch in a disposable checkout of v0.3.0-rc.1 with git apply benchmarks/2026-12-13-verifiers.patch, then run just install and just build-contracts. The patch restores the six generated Solidity sources and the measured creation hashes. No patch or package installation is needed to regenerate the tables.",
+    "patchSha256": "20b3e06da2d2862a51a7c1abfb81b6289e576af5a4c54ccf2b090d8a98a8f631",
+    "profile": "seal-pool/packages/contracts/deployments/profiles/ethereum.json",
+    "profileSha256": "209d094a906e45a6b7ff904bb9af4c07c04819eb7d226032de1fd795aedaea91",
+    "creationCodeKeccak256": {
+      "Poseidon1KB16": "0x8b8f9e72491a303ae2e6eca7e4f65dd11c34386ca2aea8c297768492effff767",
+      "TransactP100TData": "0x6c1f18305aad642b6cb1bb83d7d30ff4c21d78c9293df63c944fb2172daf2642",
+      "TransactVerifierP100T": "0xf34929f5a37b440841512f2a3f13f519f2f314e68c11922fc64fb7ffada923d1",
+      "ConsolidateP100TData": "0x5705d0494b8dbfa30d45b690c03aef386982b150f7f0c956c41d5a3e40f13636",
+      "ConsolidateVerifierP100T": "0x376e897a123d5dc429b0b7419cd523b6cb5f81fb14f506c2e41ebf9efc027e18",
+      "RootTransact16P100Data0": "0x3dea7a51f351e7f6484df26ee7c2c2631a7e7ca819cd79d18026e32c1ad58311",
+      "RootTransact16P100Data1": "0x01455cb9ec8c2f2dad7578db70b2af027faea589474a1aa36628d91db0c4c6c1",
+      "RootTransact16P100Data2": "0x574a5efaf5850255c388f7e550c1117f37aea2ef1957fd6ba068f01dccc123df",
+      "RootVerifierTransact16P100": "0x37241b316c9ebf969d48aab43e8303cc55fb19916bd45bbe8bc9347359e375a6",
+      "BatchSettlement": "0x905b7324136b8152447bca1e7b4a5d8e73ebe585b11b2840dfa3760ea327b35a",
+      "SealPool": "0xf21c37b9daec76481e77fcfb7eaf9b3d35e51d0607f2e651a9499a357f9e1bc2",
+      "IntentAdapter": "0xbc43dafafde1c059d442c82cce74464905d1249572ddf2a5e9aec11b74055fea",
+      "RfqAdapter": "0x45658b4e286871bc33ff4d9b66202af0d5f64e150ad40eba6742eeb6de99ad65",
+      "DepositAdapter": "0x6c7b3bfa9bd6d13e4466086ecc153edfda29786f3e9807db43e4ec2752913692",
+      "CallAdapter": "0x12ccce6edfbc554a3601e8b63d2f18640b90de006c640974911464c5ac5a7db4",
+      "ConvertAdapter": "0xf3f16fd3e78ef88529260373aa1785512e9ff21504d56fc1fd800a9b4e925720",
+      "SealRouteSolver": "0x793a74dbc721683166c71e626a0110a5eb95e253276232fc7339c73d4083f29e",
+      "SealDepositAddressFactory": "0x7e64fd49952983c981d3637554bd18aa80344282b2d94064f01ffe4c7e099ada"
+    }
+  },
+  "method": {
+    "units": "Receipt gasUsed includes transaction and calldata costs. Calldata length includes the four-byte selector. Deployment and setup transactions are excluded.",
+    "verifierExecution": "Table 2 reports the Forge execution cost of one verify call, including call overhead. The verifier-only receipts in Table A1 also include the base transaction cost and calldata. From seal-pool/packages/contracts, run forge test --match-test '^test_verify_(transfer|eight)' -vv. Read the verify call gas in the logs, excluding test setup.",
+    "direct": "Use the P100T fixtures for the two verify calls, self-submitted transfer, relayed ERC-20 withdrawal and three-note consolidation. For pool-real, replay deposits and record the root before each spend. Other spends use fresh proofs. Repeated deposits use funded positions.",
+    "mixed": "Use the 16-slot root key with five ETH withdrawals, one ERC-20 withdrawal and two transfers. Record the first root after the first two deposits and the second after the remaining deposits.",
+    "withdrawals": "For each batch size, generate fresh ETH withdrawals. The first spends two notes and the rest spend one. Each uses a fresh recipient and relayer. Compare each average to the direct two-note ETH withdrawal.",
+    "batches": "Sum the two authenticateCompact transactions (fri, inputs), certify and settle. Exclude the separate root commitment. Divide by the number of real actions before rounding.",
+    "variance": "Fresh proofs and changes in pool state can change calldata length and gas use. Use the recorded receipts to reproduce the published tables exactly.",
+    "pricing": "The 30-day interval ends at the exclusive UTC timestamp in prices.end. baseFee and tip are wei per gas and eth is USD per ETH. Multiply gas by the sum of baseFee and tip and by eth, then divide by 10^18. The comparison column uses 1 gwei per gas. Compute fees before rounding the gas average."
+  },
+  "prices": {
+    "days": 30,
+    "end": "2026-12-11T00:00:00.000Z",
+    "baseFee": "148000000",
+    "tip": "20000000",
+    "eth": 1670.55
+  },
+  "fixtureDirectory": "seal-pool/packages/contracts/test/fixtures/seal",
+  "fixtureSha256": {
+    "transact-transfer-p100t.json": "e7e1d861b1ecad11d8b1133d77a873af5f5539916d427f356d013b742af3e752",
+    "consolidate-eight-p100t.json": "4f105e854fa4d3aab179fd3a51c6731b30ded9b69e73b650ce64851a9e82bbbf",
+    "pool-real-p100t.json": "f5c708b895995ae048296b7b02b207fbd191c1223aef35cc77c37626a0d2c305",
+    "pool-consolidate-p100t.json": "e89cfa96aa8145850ead532e8145c420401c1aedf1b62cd828ce25a5e2d859a4",
+    "batch/batch.json": "448f8e8273b2d89cd61b5860dba0b096583cd8d1fa918cb5f3572d327a650667",
+    "batch/paths/root.fri": "4988713dd2e57c703aa718a27bec4c1a6292cc9e45650be58a26f6dadaa16d95",
+    "batch/paths/root.inputs": "f9a447c64bc610e27a5cbf6240bf731e2ef36b345d442aa7b0e0edfee62e8a53",
+    "batch/paths/root.prefix": "58732bff69db6d0e95009f85ab084503412b68167b11465d716498d2f7ee5477"
+  },
+  "verifierExecutionGas": {
+    "test_verify_transfer": 2896476,
+    "test_verify_eight": 2919437
+  },
+  "receipts": {
+    "deposit-eth-idle": {
+      "label": "Deposit ETH · idle",
+      "gas": 120484,
+      "calldataBytes": 164
+    },
+    "deposit-erc20-idle": {
+      "label": "Deposit an ERC-20 · idle",
+      "gas": 134603,
+      "calldataBytes": 164
+    },
+    "deposit-erc20-aave": {
+      "label": "Deposit an ERC-20 · Aave",
+      "gas": 203754,
+      "calldataBytes": 164
+    },
+    "sponsored-deposit": {
+      "label": "Sponsored deposit with a permit",
+      "gas": 408869,
+      "calldataBytes": 708
+    },
+    "deposit-address-sweep": {
+      "label": "Deposit-address sweep · first use",
+      "gas": 278582,
+      "calldataBytes": 228
+    },
+    "commit-root": {
+      "label": "Commit a root · shared across deposits",
+      "gas": 1028479,
+      "calldataBytes": 4
+    },
+    "transfer-self": {
+      "label": "Private transfer · self-submitted",
+      "gas": 4456311,
+      "calldataBytes": 81220
+    },
+    "transfer-relayed": {
+      "label": "Private transfer · two notes, relayed, fee note",
+      "gas": 4478156,
+      "calldataBytes": 82372
+    },
+    "transfer-reclaimable": {
+      "label": "Reclaimable payment · relayed, fee note",
+      "gas": 4447693,
+      "calldataBytes": 80900
+    },
+    "claim": {
+      "label": "Claim a reclaimable payment",
+      "gas": 4411904,
+      "calldataBytes": 81604
+    },
+    "refund": {
+      "label": "Reclaim a payment after seven days",
+      "gas": 4375344,
+      "calldataBytes": 81412
+    },
+    "withdraw-erc20": {
+      "label": "Withdraw an ERC-20 · idle, relayed",
+      "gas": 4436610,
+      "calldataBytes": 82628
+    },
+    "withdraw-eth": {
+      "label": "Withdraw ETH · one note, relayed",
+      "gas": 4433929,
+      "calldataBytes": 81796
+    },
+    "withdraw-eth-two": {
+      "label": "Withdraw ETH · two notes, relayed",
+      "gas": 4482407,
+      "calldataBytes": 82372
+    },
+    "withdraw-aave": {
+      "label": "Withdraw from Aave with yield",
+      "gas": 4611992,
+      "calldataBytes": 82180
+    },
+    "consolidate-3": {
+      "label": "Merge three notes into one",
+      "gas": 4578538,
+      "calldataBytes": 88932
+    },
+    "consolidate-8": {
+      "label": "Merge eight notes into one",
+      "gas": 4668982,
+      "calldataBytes": 88484
+    },
+    "consolidate-fee": {
+      "label": "Pay the relayer for a merge",
+      "gas": 4364504,
+      "calldataBytes": 82564
+    },
+    "intent-fill": {
+      "label": "Intent fill with a 10 bps fee",
+      "gas": 4627739,
+      "calldataBytes": 81540
+    },
+    "intent-fill-two": {
+      "label": "Intent fill · two orders, two proofs",
+      "gas": 9244282,
+      "calldataBytes": 164484
+    },
+    "rfq": {
+      "label": "RFQ trade · both legs",
+      "gas": 8790619,
+      "calldataBytes": 162436
+    },
+    "contract-call": {
+      "label": "Contract call · ETH output redeposited",
+      "gas": 4712284,
+      "calldataBytes": 83364
+    },
+    "verify-transfer": {
+      "label": "Verify only · transfer proof",
+      "gas": 4189650,
+      "calldataBytes": 81764
+    },
+    "verify-consolidate": {
+      "label": "Verify only · eight-note merge proof",
+      "gas": 4330421,
+      "calldataBytes": 89476
+    },
+    "fri": {
+      "label": "Mixed batch · authenticate FRI paths",
+      "gas": 2302970,
+      "calldataBytes": 57284
+    },
+    "inputs": {
+      "label": "Mixed batch · authenticate input paths",
+      "gas": 2478560,
+      "calldataBytes": 61700
+    },
+    "certify": {
+      "label": "Mixed batch · certify",
+      "gas": 9676530,
+      "calldataBytes": 80772
+    },
+    "settle": {
+      "label": "Mixed batch · settle",
+      "gas": 2040587,
+      "calldataBytes": 4516
+    }
+  },
+  "withdrawalBatches": {
+    "1": {
+      "fri": {
+        "gas": 2268050,
+        "calldataBytes": 56420
+      },
+      "inputs": {
+        "gas": 2463830,
+        "calldataBytes": 61316
+      },
+      "certify": {
+        "gas": 9676078,
+        "calldataBytes": 80772
+      },
+      "settle": {
+        "gas": 322502,
+        "calldataBytes": 1028
+      }
+    },
+    "2": {
+      "fri": {
+        "gas": 2306030,
+        "calldataBytes": 57380
+      },
+      "inputs": {
+        "gas": 2484220,
+        "calldataBytes": 61828
+      },
+      "certify": {
+        "gas": 9674633,
+        "calldataBytes": 80772
+      },
+      "settle": {
+        "gas": 641702,
+        "calldataBytes": 1540
+      }
+    },
+    "4": {
+      "fri": {
+        "gas": 2217500,
+        "calldataBytes": 55172
+      },
+      "inputs": {
+        "gas": 2433170,
+        "calldataBytes": 60548
+      },
+      "certify": {
+        "gas": 9674726,
+        "calldataBytes": 80772
+      },
+      "settle": {
+        "gas": 1174833,
+        "calldataBytes": 2532
+      }
+    },
+    "8": {
+      "fri": {
+        "gas": 2193580,
+        "calldataBytes": 54532
+      },
+      "inputs": {
+        "gas": 2422450,
+        "calldataBytes": 60292
+      },
+      "certify": {
+        "gas": 9676526,
+        "calldataBytes": 80772
+      },
+      "settle": {
+        "gas": 2238700,
+        "calldataBytes": 4516
+      }
+    },
+    "16": {
+      "fri": {
+        "gas": 2296510,
+        "calldataBytes": 57124
+      },
+      "inputs": {
+        "gas": 2478980,
+        "calldataBytes": 61700
+      },
+      "certify": {
+        "gas": 9674215,
+        "calldataBytes": 80772
+      },
+      "settle": {
+        "gas": 4360831,
+        "calldataBytes": 8164
+      }
+    }
+  },
+  "reproduce": {
+    "environment": "Run from the repository root with Node.js 22.23.5. The commands use only the tagged files and Node built-ins. All four work offline.",
+    "table5": "node --experimental-strip-types scripts/spec/whitepaper-costs.ts",
+    "table6": "node --experimental-strip-types scripts/spec/whitepaper-costs.ts --batches",
+    "tableA1": "node --experimental-strip-types scripts/spec/whitepaper-costs.ts --appendix",
+    "check": "node --experimental-strip-types scripts/spec/check-whitepaper-costs.ts"
+  }
+}

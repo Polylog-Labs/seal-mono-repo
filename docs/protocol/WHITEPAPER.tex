@@ -51,18 +51,22 @@
 \fi
 \setlength{\parskip}{0pt}
 \renewcommand{\thefootnote}{\fnsymbol{footnote}}
-\renewcommand{\bibfont}{\small}
+\renewcommand{\bibfont}{\small\interlinepenalty=10000}
 \setlength{\bibsep}{2pt}
 
 \title{\textbf{SEAL: A Permissionless Shielded Pool for}\\\textbf{Confidential Trading and DeFi on Ethereum}}
-\author{Alexander John Lee\\[0.2em]\normalsize\itshape Polylog Labs}
+\author{Alexander John Lee\\[0.2em]\normalsize\itshape Polylog Labs\\[0.1em]\small\upshape\href{mailto:alexanderjohnlee33@gmail.com}{alexanderjohnlee33@gmail.com}}
 \date{December 2026}
 
 \begin{document}
 \maketitle
 \setcounter{footnote}{0}
 \begin{abstract}
-\noindent SEAL is a shielded pool protocol for the EVM that acts as a private exchange and DeFi adapter. Users hold balances as private notes, each a claim on shares of a position held idle in the pool or supplied to Aave. Notes can be traded with market makers inside the pool or used to execute trades against existing decentralized exchanges on Ethereum. Payments, withdrawals and trade legs all use one transact circuit with two inputs and three outputs, so they share one anonymity set. A private request for quote (RFQ) settles a taker's and a maker's proofs atomically inside the pool, and a zkIntent\footnote{An intent states a desired outcome and its constraints, such as the tokens, a price limit and a deadline, and leaves third-party solvers to construct the transactions that satisfy it. An ordinary transaction instead names the exact contracts, inputs and route, and its signer bears the execution, slippage and MEV risk directly. A zkIntent is authorized by a zero-knowledge proof rather than a signature, so it need not reveal who authorized it, and the proof itself reveals no link between the order and the trader's funding wallet (Section~\ref{sec:3}).}, an order authorized by a proof instead of a signature, can be filled by any solver against public liquidity. The pool has fixed verifiers and no pause switch, screens no one at the protocol level, charges no protocol fee on deposits, withdrawals, transfers, RFQ trades or yield, and needs no operator for a user to withdraw. SEAL uses Plonky3 STARKs with FRI over the KoalaBear field. Its proof system uses Keccak-256 and Poseidon1 and avoids elliptic curves, pairings and a trusted setup. Note openings travel offchain in X-Wing envelopes combining ML-KEM-768 and X25519. Protecting the contents of a recorded envelope and hiding which recipient it addresses are distinct security goals. The paper states the spend relation, sketches arguments for six security goals under explicit assumptions, and bounds the round-by-round soundness error of the direct proofs at about $2^{-105}$, using results proved up to the Johnson radius and no proximity-gap conjecture. On an Apple M4 Pro, a private transfer proves in 0.3--0.4 seconds natively and 0.8--0.9 seconds in a browser. Under Osaka rules, a direct transfer cost 4.46 million gas. In a batch of six withdrawals and two transfers, the pool verified one recursive proof and settled all eight actions for 2.06 million gas per action. A full batch of sixteen ETH withdrawals cost 1.18 million gas per withdrawal. Amounts, timing and network metadata can still link activity, and the concrete soundness bounds are classical: hash-based STARKs are expected to remain sound against quantum adversaries, but no quantum bound has been computed for these parameters.
+\noindent SEAL is a shielded pool protocol for the EVM that acts as a private exchange and DeFi adapter. Users hold balances as private notes, each a claim on shares of a position held idle in the pool or supplied to Aave. Notes can be traded with market makers inside the pool or used to execute trades against existing decentralized exchanges on Ethereum. Payments, withdrawals and trade legs all use one transact circuit with two inputs and three outputs, so they share one anonymity set. A private request for quote (RFQ) settles a taker's and a maker's proofs atomically inside the pool, and a zkIntent\footnote{An intent states a desired outcome and its constraints, such as the tokens, a price limit and a deadline, and leaves third-party solvers to construct the transactions that satisfy it. An ordinary transaction instead names the exact contracts, inputs and route, and its signer bears the execution, slippage and MEV risk directly. A zkIntent is authorized by a zero-knowledge proof rather than a signature, so it need not reveal who authorized it, and the proof itself reveals no link between the order and the trader's funding wallet (Section~\ref{sec:3}).}, an order authorized by a proof instead of a signature, can be filled by any solver against public liquidity. The pool has fixed verifiers and no pause switch, screens no one at the protocol level, charges no protocol fee on deposits, withdrawals, transfers, RFQ trades or yield, and needs no operator for a user to withdraw.
+
+SEAL is plausibly post-quantum secure. Its proofs are Plonky3 STARKs using FRI over the KoalaBear field, with no elliptic curves, pairings or trusted setup, and their soundness and zero knowledge rest on Keccak-256 and Poseidon1, so SEAL does not depend on BN254, which the Ethereum Foundation advised in December 2026 to treat as insecure. Note openings travel offchain, sealed with X-Wing, a hybrid of ML-KEM-768 and X25519, and no note ciphertext is stored onchain. The paper states the spend relation, sketches arguments for six security goals under explicit assumptions, and bounds the round-by-round soundness error of the direct proofs at about $2^{-105}$, using results proved up to the Johnson radius and no proximity gap conjecture. These bounds are classical: hash-based STARKs are expected to remain sound against quantum adversaries, but no quantum bound has been computed for these parameters.
+
+On an Apple M4 Pro, a private transfer proves in 0.3--0.4 seconds natively and 0.8--0.9 seconds in a browser. Verified directly, it costs 4.46 million gas. Recursive aggregation lowers the cost to 2.06 million gas per action in a mixed batch of eight, and to 1.18 million per withdrawal in a batch of sixteen. Amounts, timing and network metadata can still link activity.
 \end{abstract}
 
 
@@ -83,7 +87,7 @@ Tornado Cash has been one of the most widely used privacy protocols on Ethereum 
 
 Privacy chains and privacy rollups take a different approach and run private execution in a separate environment. Aztec, a privacy-focused ZK rollup on Ethereum, reports more than 3,000 validators, no centralized sequencer and no privileged viewing keys, and it reached Stage 2 on L2BEAT (now ETHBEAT) in June 2026~\cite{aztec}. Its private state, however, lives on a separate chain. Assets must be bridged in, and private applications reach Ethereum L1 contracts only through asynchronous cross-chain messages, so a private trade cannot settle against L1 liquidity in the same transaction. Deeper liquidity and broader adoption could narrow that gap. Aztec's post-quantum roadmap targets a full migration by 2030 and requires replacing its proving system, note encryption, address derivation and the KZG commitments behind its data availability, partly in step with Ethereum~\cite{aztec-pq}. After the BN254 warning, Aztec Labs released Oxide as open source, under which a proof alone cannot move bridged funds: their release also needs the approval of a trusted execution environment (TEE), and Buterin described this 2-of-2 between cryptography and TEEs as a layer of protection against BN254 risk~\cite{aztec-oxide}. A shielded pool on Ethereum L1 instead composes with existing DeFi contracts in the same transaction. SEAL's proofs are already hash-based and its message encryption is already post-quantum, so its remaining classical dependencies are Ethereum's own, such as ECDSA accounts, together with two adapters that check an ECDSA signature from a user's public wallet (Section~\ref{sec:6}).
 
-From the outset, SEAL used CROPS and the walk-away test as design requirements. If SEAL's hosted site and services disappear, a user can still withdraw with their recovery words, the wallet or command-line client built from the open-source repository, an Ethereum RPC and ETH for gas. A STARK needs no proving key, so the user needs no separately distributed proof files. The pool enforces the same public rules for every user and has no address screening or pause switch. Open-source clients let anyone rebuild the wallet or run competing services. Users generate proofs on their own devices and choose what to disclose. Fixed verifiers limit governance power and put the burden of security on public review, testing and formal verification~\cite{crops}. The design also keeps the protocol small and its user flows familiar, so that existing wallets and exchanges can integrate it without adding a trusted party. Adoption matters for privacy as well as usability, since more users enlarge the anonymity set (Section~\ref{sec:8}).
+From the outset, SEAL used CROPS and the walk-away test as design requirements. If SEAL's hosted site and services disappear, a user who retains the necessary note openings can still withdraw with their recovery words, an open-source client, an Ethereum RPC and ETH for gas (Section~\ref{sec:2}). A STARK needs no proving key, so the user needs no separately distributed proof files. The pool enforces the same public rules for every user and has no address screening or pause switch. Open-source clients let anyone rebuild the wallet or run competing services. Users generate proofs on their own devices and choose what to disclose. Fixed verifiers limit governance power and put the burden of security on public review, testing and formal verification~\cite{crops}. The design also keeps the protocol small and its user flows familiar, so that existing wallets and exchanges can integrate it without adding a trusted party. Adoption matters for privacy as well as usability, since more users enlarge the anonymity set (Section~\ref{sec:8}).
 
 
 \paragraph{Contribution.} Most of SEAL's components exist elsewhere. Zcash established the shielded-note model, several Ethereum protocols already let a shielded balance swap on public DEXs or earn Aave yield, Panther, Renegade and Penumbra have designs for trading from shielded balances, and UniswapX popularized Dutch-auction intents filled by competing solvers~\cite{zcash,prior-systems}. Table~\ref{tab:2} compares these systems with SEAL. This paper makes five contributions.
@@ -197,7 +201,7 @@ Every SEAL proof is a Plonky3 STARK over KoalaBear, with Poseidon1 inside the ci
 \section{Proof system and recursion}\label{sec:proofs}
 
 
-Every SEAL proof is a Plonky3 STARK~\cite{plonky,stark}: an algebraic intermediate representation (AIR) committed in Merkle trees over a Reed--Solomon code, checked with DEEP-ALI and FRI~\cite{fri,deep} and made non-interactive by Fiat--Shamir~\cite{bcs}. Client proofs use Plonky3 0.9.0-rc.2 in its zero-knowledge mode, the recursive layers use Plonky3-recursion with a small patch~\cite{recursion}, and all figures are from the SEAL repository~\cite{repository}. Direct proofs use the parameter profile that the repository names P100T, set for a soundness target of 100 bits: blowup $2^{10}$, 17 queries, FRI folding by 8 and a 22-bit proof of work, with Keccak-256 commitments and transcript. Batch client proofs use P100 with two more queries, that is blowup $2^{9}$, 22 queries and a 16-bit proof of work, with Poseidon1 commitments and transcript so that a circuit can verify them. The recursive layers have their own parameters (Section~\ref{sec:proofs-recursion}).
+Every SEAL proof is a Plonky3 STARK~\cite{plonky,stark}: an algebraic intermediate representation (AIR) committed in Merkle trees over a Reed--Solomon code, checked with DEEP-ALI and FRI~\cite{fri,deep} and made non-interactive by Fiat--Shamir~\cite{bcs}. Client proofs use Plonky3 0.9.0-rc.2 in its zero-knowledge mode, and the recursive layers use Plonky3-recursion with a small patch~\cite{recursion}. The SEAL repository contains the proof implementations~\cite{repository}. Appendix \ref{app:A} describes the gas measurements. Direct proofs use the parameter profile that the repository names P100T, set for a soundness target of 100 bits: blowup $2^{10}$, 17 queries, FRI folding by 8 and a 22-bit proof of work, with Keccak-256 commitments and transcript. Batch client proofs use P100 with two more queries, that is blowup $2^{9}$, 22 queries and a 16-bit proof of work, with Poseidon1 commitments and transcript so that a circuit can verify them. The recursive layers have their own parameters (Section~\ref{sec:proofs-recursion}).
 
 \subsection{Arithmetization}\label{sec:proofs-air}
 
@@ -302,7 +306,9 @@ Note details are delivered offchain in encrypted messages, and the chain records
 
 \paragraph{Sponsored deposits.} A user who holds tokens in a public wallet but no ETH can sign a deposit request with that wallet. A relayer submits it through the deposit adapter, pays the gas and takes a fee in the deposited token, up to a maximum the user signed. The adapter checks the ECDSA signature, accepts an ERC-2612 permit in place of an approval, and deposits the rest for the user's precommitment. The signature authorizes only the public wallet's tokens and never touches the proofs or the notes~\cite{spec}.
 
-\paragraph{Recovery.} Every key of an account and the secret of every note it keeps derive from its 24 recovery words. Each action also binds a 32-byte recovery hint into its proof's context, and the pool emits it. The hint is sealed with an HKDF-SHA-256 keystream under a key from the words, so it looks random to anyone else. From the words and the pool's logs alone, a wallet can rebuild its deposits, change, payment links, order and RFQ proceeds and consolidations. The opening of a payment from another user arrives only offchain, so it must come from an encrypted backup, the account file, the payment file or a relayer's archive while the message is kept~\cite{transfer-delivery,keys}.
+\paragraph{Recovery.} The wallet derives its keys from 24 recovery words. Each proof binds a 32-byte recovery hint that the pool publishes in its logs. The wallet encrypts the hint with a keystream derived from the words using HKDF-SHA-256. With the words and logs, the app can reconstruct deposits, change, unclaimed payment links, consolidations and proceeds from filled orders. It can also recover notes received in a private quote (RFQ). Market makers and command-line wallet users need their local database or an account export to recover their own RFQ proceeds.
+
+An incoming payment depends on a note opening that the sender delivers offchain. To recover it, the recipient needs the encrypted backup, the account file, the sender's payment file or a copy of the message while a relayer still holds it~\cite{transfer-delivery,keys}.
 
 
 \begin{figure}[t]
@@ -328,7 +334,7 @@ Note details are delivered offchain in encrypted messages, and the chain records
 
 The wallet seals a relay submission to the relayer's X-Wing submission key. The padded frame occupies 96 KiB for a direct transact and 192 KiB for a consolidation with its fee transaction or a batch slot. If a relayer does not submit in time, the wallet can prove the action again for another. Both proofs spend the same input notes and so publish the same nullifiers, so at most one can settle.
 
-\paragraph{Message delivery.} Relayers also carry the encrypted messages that deliver note openings, sealed to the recipient's viewing key with X-Wing (Section~\ref{sec:6}). Each message is 1,502 bytes, padded with random bytes, and its Keccak-256 hash is bound in the proof's context and emitted by the pool, so a relayer stores a message only once a settled action commits to it and can withhold a message but never alter one. Every action carries one, including withdrawals, whose message is sealed to the sender's own key, so a message's presence does not reveal the kind of action. A wallet reads the whole feed and tries each message with its own key, so its requests do not depend on which payments it received. A relayer learns a wallet's network address and when it is online, but not which messages the wallet can open or whether two payments share a recipient. Messages are deleted after ten days, and the sender's payment file remains a fallback. Relayers can also store encrypted account backups, which they cannot read~\cite{transfer-delivery}.
+\paragraph{Message delivery.} Relayers also carry the encrypted messages that deliver note openings, sealed to the recipient's viewing key with X-Wing (Section~\ref{sec:6}). Each message is 1,502 bytes, padded with random bytes, and its Keccak-256 hash is bound in the proof's context and emitted by the pool, so a relayer stores a message only once a settled action commits to it and can withhold a message but never alter one. Every action carries one, including withdrawals, whose message is sealed to the sender's own key, so a message's presence does not reveal the kind of action. A wallet reads the whole feed and tries each message with its own key, so its requests do not depend on which payments it received. The relayer sees the wallet's network address and when it connects. The download pattern alone does not reveal which messages the wallet can open. Messages are deleted after ten days, and the sender's payment file remains a fallback. Relayers can also store encrypted account backups, which they cannot read~\cite{transfer-delivery}.
 
 \paragraph{Order hubs.} A relayer can also act as an order hub, accepting zkIntents (Section~\ref{sec:3}). A wallet sends a zkIntent to a hub and tries another if that hub fails. Connected hubs pull public orders from one another and each checks an order's proof, terms and chain state before listing it, so an order can spread without any hub trusting another. The protocol pays no separate reward for forwarding an order. An order needs a reachable hub and an RFQ needs a relayer that hosts a maker, while deposits, transfers and withdrawals need neither~\cite{intents,rfq}.
 
@@ -559,7 +565,11 @@ where $R$ is the root verification, $F$ the batch's fixed pool work, $c$ the per
 \end{tabular}
 \end{table}
 
-\paragraph{The relayer's queue.} The reference relayer quotes the batch route beside the direct one. The wallet picks a tier, a batch of 4, 8 or 16 whose share it pays (8 by default, 16 the cheapest), and a wait of up to 1, 4 or 12 hours, and the relayer adds a margin, 10\% by default. It keeps admitted slots in a queue with their nullifiers locked and publishes the queue: how many slots wait, how much of the next batch their fees cover, the gas price against its 30-day median, and how likely each tier is to settle within each wait. It commits a slot's new root, aggregates and sends a batch only when the queued fees cover all of it at the next block's base fee plus 12.5\% and the tip, plus the margin, and then only once the batch is full, no slot has joined for two blocks, its oldest slot has waited twenty minutes, or a slot would otherwise miss its deadline, in which case a 2\% margin is enough; before each transaction it checks that the fees still cover what remains and simulates the call, and it credits a slot as settled from the pool's events, whoever sent the settlement. Each transaction's fee cap keeps what the batch has spent and may still spend within the live fees, so the relayer can lose only what was mined before a batch it abandons: when gas rises past that cap until the slots' deadlines, or when owners spend their notes after the batch starts. A slot the relayer cannot settle before its deadline is released, and the wallet can prove it again on the direct route; a user who wants speed pays the direct fee~\cite{relayer}.
+\paragraph{The relayer's queue.} The reference relayer quotes fees for direct submission and for batching. The wallet chooses a pricing tier of 4, 8 or 16 actions and a maximum wait of 1, 4 or 12 hours. The default tier is 8. Tier 16 costs the least per action but may require a longer wait. The relayer reserves each slot's nullifiers while it waits. It reports queue length, fee coverage, the gas price relative to its 30-day median and the estimated chance of settlement within each window.
+
+The relayer records any new roots before aggregation. It estimates the gas price by adding 12.5\% to the next block's base fee, then adding the tip. A batch can start only when the fees cover its estimated cost plus a margin. With the default 10\% margin, it starts when the batch is full, no slot has joined for two blocks or the oldest slot has waited twenty minutes. If a slot would otherwise miss its deadline, it starts immediately with a margin as low as 2\%.
+
+Before each transaction, the relayer checks which slots remain valid, simulates the call and caps gas spending at the fees available from those slots. If gas prices rise or users spend their notes elsewhere, the relayer may have to abandon the batch and absorb gas costs already incurred. The relayer uses pool events to identify settled slots regardless of who submitted the transaction. Once a slot expires, the wallet can generate a new proof for direct submission~\cite{relayer}.
 
 \paragraph{Aggregation on cheap hardware.} Aggregation is the relayer's work, not the user's, and a relayer should be able to run on the cheapest servers available. Table~\ref{tab:aggregation} gives the time and peak memory to aggregate sixteen client proofs. Below 6 GiB of memory the prover keeps each large low-degree extension of K, W and R as its coefficients and recomputes a block of rows when it is read, and the root's Merkle trees drop their lowest digest layers and recompute them at the queried paths; the proofs are byte for byte those of the dense prover. The virtual machines ran on the same M4 Pro under memory limits with no swap, and a cloud vCPU is usually slower than an Apple core, so a droplet of the same size will take longer. A batch client proof uses Poseidon1 and the batch client profile (Section~\ref{sec:proofs}) so that a circuit can verify it; it takes 0.64 seconds natively and 17.4 seconds in WebAssembly on one thread, three to four times as long as a direct proof (Table~\ref{tab:1}), and is not interchangeable with one, so the wallet chooses the route before proving.
 
@@ -594,7 +604,7 @@ A pairing-based SNARK such as Groth16 or PLONK over BN254 rests on discrete loga
 
 The proofs carry no ciphertext. Their zero knowledge comes from random masks and salts rather than from a hardness assumption about a group, so a recorded proof gives an adversary with a quantum computer nothing to decrypt. What remains is the computational security of the ChaCha12 generator that expands the device's randomness, and of the hash functions as random oracles.
 
-\subsection{Hybrid message encryption}
+\subsection{Hybrid message encryption}\label{sec:hybrid}
 
 
 Payment memos and relay submissions use X-Wing~\cite{xwing}, a hybrid key-encapsulation mechanism that combines ML-KEM-768~\cite{ml-kem} with X25519~\cite{curve}. Both formats use HKDF-SHA-256 with the encapsulation and full recipient public key to derive a ChaCha20-Poly1305 key. A memo also carries a separately derived key commitment. A relay submission authenticates the quote identifier, chain and pool as associated data~\cite{cryptography,transfer-delivery}. The selected relayer reads the action. The hosted RFQ maker receives the requested positions and amount directly and sees the accepted taker leg.
@@ -649,7 +659,7 @@ A deposit reveals its token, mode, amount, timing, source of funds and new commi
 
 A private transfer reveals its time, two nullifiers, three output commitments and the root it proves against, but not its asset, its amounts or how many of its inputs and outputs carry value. The root discloses a tree snapshot, so a spend's plausible sources are limited to the leaves present under that root. A refund must use a root recorded at least seven days earlier that already contains the note, so a refund made at the earliest moment proves against an early root and narrows that set. A conversion reveals the source and destination positions and the amount, and a contract call reveals its target and both token amounts.
 
-A reclaimable payment's sender knows its nullifier and can recognize its first spend. The wallet therefore claims it into an ordinary note, after a random wait, before using it for a withdrawal or trade. A direct payer sees the note it creates but lacks the key needed to recognize its spend~\cite{transfer-delivery}. Which address a recorded message was sent to rests on ML-KEM-768 alone (Section~\ref{sec:6}).
+A reclaimable payment's sender knows its nullifier and can recognize its first spend. The wallet therefore claims it into an ordinary note, after a random wait, before using it for a withdrawal or trade. A direct payer sees the note it creates but lacks the key needed to recognize its spend~\cite{transfer-delivery}. An observer who can link either component of an X-Wing encapsulation to a known public key can identify the recipient without reading the memo (Section~\ref{sec:hybrid}).
 
 A public hedge by an RFQ maker can suggest a trade's size or direction. The wallet scans all pool logs for account sync and values private shares locally. Submitting from a familiar Ethereum address gives observers a more direct link~\cite{transfer-delivery,intents,rfq,rpc}.
 
@@ -661,7 +671,9 @@ A public hedge by an RFQ maker can suggest a trade's size or direction. The wall
 
 SEAL accepts deposits without a protocol-level address check. The hosted frontend screens deposit funding addresses against a public dataset of labelled addresses, and refuses a listed address before review and again before the wallet signs. A self-hosted build defaults to screening off, and a relayer operator can opt into screening the sponsored deposits and deposit addresses it handles. These checks run in interfaces, so a deposit sent directly to the pool follows the usual path~\cite{crops,deposit-screening}.
 
-Disclosure is the user's choice. A note's opening, its position, shares, precommitment and blinding, lets anyone recompute its commitment and find the deposit or transfer that created it, and a user can share the openings of the notes behind a withdrawal together with the public transactions. Whoever receives an opening learns that note's amount and that it belongs to the user, and cannot spend it. The hash-based wallet does not yet export a signed account statement that packages such a disclosure. A note's nullifier needs its owner's spending key, so a recipient of openings alone cannot see when the notes are spent~\cite{spec}.
+Users can export a PDF account statement covering their full history or a chosen period. Its machine-readable attachment contains note openings and transact proofs bound to the statement's hash. Each proof covers one or two ordinary notes at their original leaf indices in a tree containing only those notes. The proofs demonstrate control of the spending key and expire at time zero, so they cannot settle.
+
+The recipient checks the openings against the pool's logs. The proofs reveal ordinary notes' nullifiers. For pending notes the recipient derives them from the openings. This reveals past and future spends of the disclosed notes without granting spending authority. The statement does not establish the user's identity or prove that the history is complete~\cite{spec,statements}.
 
 
 \section{Security}\label{sec:10}
@@ -670,7 +682,9 @@ Disclosure is the user's choice. A note's opening, its position, shares, precomm
 \paragraph{Development and review.} The author designed the architecture and refined it during implementation with Claude models and Codex, which carried out much of the implementation. The review used these models in a red-team role. Structured checklists challenged assumptions about who could spend, what a callback could change and whether positions remained backed. An agentic search then scanned the codebase for the failure patterns documented in the DeFiHackLabs incident archive~\cite{incident-review}, including token callbacks, access-control failures and discrepancies between the amount requested and the amount a token actually delivers. The repository records those checks and the regression tests they produced. Each Solidity verifier is checked against Plonky3's verifier through a Rust mirror on transcripts, intermediate values and mutated proofs. Plonky3's zero-knowledge mode has not been audited. Formal verification is ongoing (Section~\ref{sec:7})~\cite{security}.
 
 
-\paragraph{Walk-away exit.} The command-line wallet rebuilds an account from its recovery words by reading every pool log from the deployment block, claims received payments, consolidates each position down to two notes and withdraws them to an address of the user's choice, paying gas from the user's own Ethereum key. Its test suite runs this against a fresh local deployment of the pool, its verifiers and adapters. The words alone do not recover payments that other users sent, notes paid to precommitments the user handed out, such as RFQ proceeds, or notes reserved by an open order or a live RFQ leg, so users keep the encrypted account file as well~\cite{crops}.
+\paragraph{Walk-away exit.} With the recovery material described in Section~\ref{sec:2}, the command-line wallet can withdraw without the hosted app or a relayer. The wallet scans the pool's logs and can import an account file for incoming payments. Makers and command-line users recover RFQ proceeds from their database or account export. An open order reserves its inputs until cancellation or expiry, and a live quote reserves them until its deadline.
+
+The wallet claims pending payments, consolidates notes and withdraws to the chosen address. The user pays gas from their own Ethereum account. The test suite exercises this exit against a local pool with its verifiers and adapters~\cite{crops,keys}.
 
 
 \paragraph{Immutability and migration.} Cryptographic agility usually comes from making a system upgradeable, so that a weak component can be replaced in place. On Ethereum that power typically sits with a key holder or a token vote, which could also censor users or seize funds, and the replacement itself must be trusted. SEAL instead fixes its verifiers, has no pause switch and treats migration as its upgrade path. If a circuit, a verifier or an assumption proved weaker than claimed, users would withdraw and a new pool would be deployed, as the Ethereum Foundation advised Tornado Cash users after the BN254 warning~\cite{curve-warning}. The pool's token balances bound the loss, since a forged proof can drain what a position holds but cannot create tokens outside it. Zcash showed the cost of the other kind of failure. In May 2026 a flaw found in the Orchard circuit, present since 2022, could have allowed unlimited undetectable counterfeiting, and Zcash deployed an emergency fix, restricted Orchard to withdrawals and moved funds through a turnstile into a new, formally verified pool, Ironwood, in July 2026~\cite{orchard}. A flaw of that kind is a bug in a circuit rather than a broken assumption, and formal verification is the defense against it. SEAL therefore aims to formally verify all six of its security goals: the integrity goals in its Lean model of the pool, and unlinkability through the zero knowledge of its proofs. Until then, review, testing and the proofs completed so far (Section~\ref{sec:7}) are the main defenses, and a confirmed flaw would lead to a migration~\cite{crops,security}.
@@ -704,9 +718,9 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{binance} Elliptic, The largest theft in history: North Korea likely behind the \$6.4 billion Binance hack, October 30, 2026 (\url{https://www.elliptic.co/insights/binance-largest-hack-in-history/}) and CNBC, Binance resumes withdrawals following \$6.3 billion hack, October 31, 2026 (\url{https://www.cnbc.com/2026/10/31/binance-hack-asset-coverage-withdrawals.html})
 
-\bibitem{exchange-custody} Coinbase, IP geofencing (\url{https://www.coinbase.com/blog/using-crypto-tech-to-promote-sanctions-compliance}), Coinbase, access from prohibited regions (\url{https://help.coinbase.com/en/coinbase/managing-my-account/other/prohibited-regions}) and SEAL, backup and recovery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/RECOVERY.md}).
+\bibitem{exchange-custody} Coinbase, IP geofencing (\url{https://www.coinbase.com/blog/using-crypto-tech-to-promote-sanctions-compliance}), Coinbase, access from prohibited regions (\url{https://help.coinbase.com/en/coinbase/managing-my-account/other/prohibited-regions}) and SEAL, backup and recovery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/RECOVERY.md}).
 
-\bibitem{crops} Ethereum Foundation mandate (\url{https://ethereum.org/foundation/mandate/}) with SEAL's CROPS commitments (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/CROPS.md})
+\bibitem{crops} Ethereum Foundation mandate (\url{https://ethereum.org/foundation/mandate/}) with SEAL's CROPS commitments (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/CROPS.md})
 
 \bibitem{zcash} Zcash Protocol Specification (\url{https://zips.z.cash/protocol/protocol.pdf})
 
@@ -732,7 +746,7 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{zerocash} Ben-Sasson et al., Zerocash, IEEE S\&P 2014 (\url{https://eprint.iacr.org/2014/349})
 
-\bibitem{spec} SEAL, SealPool specification (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md})
+\bibitem{spec} SEAL, SealPool specification (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/hash-based/SPEC.md})
 
 \bibitem{poseidon} Grassi et al., Poseidon, USENIX Security 2021 (\url{https://eprint.iacr.org/2019/458})
 
@@ -748,11 +762,11 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{recursion} Plonky3-recursion (\url{https://github.com/Plonky3/Plonky3-recursion})
 
-\bibitem{repository} SEAL source repository (\url{https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.0})
+\bibitem{repository} SEAL source repository (\url{https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.1})
 
 \bibitem{plonky-lookups} Plonky3, batch-stark with a hiding PCS is not zero knowledge: per-AIR LogUp terminals are sent unmasked, issue 2590 (\url{https://github.com/Plonky3/Plonky3/issues/2590})
 
-\bibitem{soundness} SEAL, Proof soundness (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SOUNDNESS.md})
+\bibitem{soundness} SEAL, Proof soundness (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/hash-based/SOUNDNESS.md})
 
 \bibitem{beyond-johnson} Dao, Kominers and Thaler, Reed--Solomon codes beyond Johnson (\url{https://eprint.iacr.org/2026/2056})
 
@@ -774,31 +788,31 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{fri-rbr} Garreta, Mohnblatt and Wagner, A simplified round-by-round soundness proof of FRI (\url{https://eprint.iacr.org/2025/1993})
 
-\bibitem{fv} SEAL, A Lean model of SealPool (\url{https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.0/formal-verification/hash-based})
+\bibitem{fv} SEAL, A Lean model of SealPool (\url{https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.1/formal-verification/hash-based})
 
 \bibitem{zk-starks} Haböck and Al Kindi, A note on adding zero-knowledge to STARKs (\url{https://eprint.iacr.org/2024/1037})
 
-\bibitem{zk-analysis} SEAL, Zero knowledge (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/ZK.md})
+\bibitem{zk-analysis} SEAL, Zero knowledge (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/hash-based/ZK.md})
 
 \bibitem{logup} Haböck, Multivariate lookups based on logarithmic derivatives (\url{https://eprint.iacr.org/2022/1530})
 
-\bibitem{transfer-delivery} SEAL, Transfer delivery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/TRANSFER_DELIVERY.md}) and SealPool specification, memos (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md})
+\bibitem{transfer-delivery} SEAL, Transfer delivery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/TRANSFER_DELIVERY.md}) and SealPool specification, memos (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/hash-based/SPEC.md})
 
 \bibitem{create-two} EIP-1014, CREATE2 (\url{https://eips.ethereum.org/EIPS/eip-1014})
 
-\bibitem{deposit-address} SEAL, Deposit (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/DEPOSIT.md})
+\bibitem{deposit-address} SEAL, Deposit (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/DEPOSIT.md})
 
-\bibitem{keys} SEAL, Keys and recovery hints (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/KEYS.md}) and backup and recovery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/RECOVERY.md})
+\bibitem{keys} SEAL, Keys and recovery hints (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/KEYS.md}) and backup and recovery (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/RECOVERY.md})
 
-\bibitem{relayer} SEAL, Intent service (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/operations/RELAYER.md}) and its batch route (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/intent-service-rs/README.md\#batch-route})
+\bibitem{relayer} SEAL, Intent service (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/operations/RELAYER.md}) and its batch route (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/intent-service-rs/README.md\#batch-route})
 
-\bibitem{intents} SEAL, ZK intents (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/ZK_INTENTS.md}) and Fees \& costs (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/FEES.md})
+\bibitem{intents} SEAL, ZK intents (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/ZK_INTENTS.md}) and Fees \& costs (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/FEES.md})
 
-\bibitem{rfq} SEAL, Private RFQ (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/RFQ.md})
+\bibitem{rfq} SEAL, Private RFQ (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/RFQ.md})
 
 \bibitem{copy-trading} Cao, Du, Yang and Zhang, Copycat Skills and Disclosure Costs: Evidence from Peer Companies' Digital Footprints, Journal of Accounting Research 59(4), 2021 (\url{https://scholarsphere.psu.edu/resources/34dd3cf1-96b2-4432-80b8-adc85591567f})
 
-\bibitem{maker} SEAL, Run a maker (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/MAKER.md})
+\bibitem{maker} SEAL, Run a maker (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/MAKER.md})
 
 \bibitem{last-look} Cartea, Jaimungal and Walton, Foreign Exchange Markets with Last Look (\url{https://arxiv.org/abs/1806.04460})
 
@@ -812,13 +826,13 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{miden-threshold} Bankless, Miden opens its invite-only partner mainnet, privacy guardrails included, October 26, 2026 (\url{https://www.bankless.com/read/news/miden-opens-its-invite-only-partner-mainnet-privacy-guardrails-included}) and Miden node, Add threshold encryption for stored private transaction data, issue 2374 (\url{https://github.com/0xMiden/node/issues/2374})
 
-\bibitem{fee-policy} SEAL, Protocol fee policy (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/FEE_POLICY.md})
+\bibitem{fee-policy} SEAL, Protocol fee policy (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/FEE_POLICY.md})
 
-\bibitem{earn} SEAL, Earn (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/EARN.md}) and Protocol fee policy (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/FEE_POLICY.md})
+\bibitem{earn} SEAL, Earn (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/EARN.md}) and Protocol fee policy (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/FEE_POLICY.md})
 
 \bibitem{aave} Aave, Health factor and liquidations (\url{https://aave.com/help/borrowing/liquidations})
 
-\bibitem{verifier-gas} SEAL, Onchain gas measurements for direct and recursive proofs (\url{https://github.com/Polylog-Labs/seal-mono-repo/pull/142})
+\bibitem{verifier-gas} SEAL, Onchain verification and settlement benchmarks, 13 December 2026 (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/benchmarks/2026-12-13.json})
 
 \bibitem{gas-cap} EIP-7825, Transaction Gas Limit Cap (\url{https://eips.ethereum.org/EIPS/eip-7825})
 
@@ -837,13 +851,13 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 \bibitem{shor} Shor, Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer (\url{https://arxiv.org/abs/quant-ph/9508027})
 
 \bibitem{xwing} Connolly, Schwabe and Westerbaan, X-Wing: general-purpose hybrid post-quantum KEM, draft-connolly-cfrg-xwing-kem-11 (\url{https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11})
-\bibitem{xwing-anonymity} Bao and Pan, Anonymity of X-Wing and its Variants, Cryptology ePrint Archive, 2026/396 (\url{https://opencryptology.org/2026/396}).
+\bibitem{xwing-anonymity} Bao and Pan, Anonymity of X-Wing and its Variants, Cryptology ePrint Archive, 2026/396 (\url{https://eprint.iacr.org/2026/396}).
 
 \bibitem{ml-kem} NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (\url{https://csrc.nist.gov/pubs/fips/203/final})
 
 \bibitem{curve} RFC 7748, Elliptic Curves for Security (\url{https://www.rfc-editor.org/rfc/rfc7748})
 
-\bibitem{cryptography} SEAL, Cryptographic assumptions (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/CRYPTOGRAPHY.md}) and SealPool specification, memos (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md})
+\bibitem{cryptography} SEAL, Cryptographic assumptions (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/protocol/CRYPTOGRAPHY.md}) and SealPool specification, memos (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/hash-based/SPEC.md})
 
 \bibitem{tornado-quantum} Pierre, keewoolee and donnoh, A quantum adversary shrinks Tornado Cash anonymity set by 7x, Ethereum Research, December 3, 2026 (\url{https://ethresear.ch/t/a-quantum-adversary-shrinks-tornado-cash-anonymity-set-by-7x/26329})
 
@@ -851,7 +865,7 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{privacy-pools-notes} 0xbow, Privacy Pools v1 and v2 (\url{https://docs.privacypools.com/introduction/v1-vs-v2}), Deposits (\url{https://docs.privacypools.com/operations/deposit}), Discoverable and out-of-band notes (\url{https://docs.privacypools.com/concepts/discoverable-vs-oob}), Keys (\url{https://docs.privacypools.com/concepts/keys}), Deployments (\url{https://docs.privacypools.com/deployments}), Privacy Pools v2 \texttt{Note} event (\url{https://github.com/0xbow-io/privacy-pools-v2-monorepo/blob/main/packages/contracts/src/interfaces/IPoolVault.sol}) and Privacy Pools v1 SDK (\url{https://github.com/0xbow-io/privacy-pools-core})
 
-\bibitem{rpc} SEAL, what your RPC sees (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/PRIVACY.md\#what-your-rpc-sees})
+\bibitem{rpc} SEAL, what your RPC sees (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/PRIVACY.md\#what-your-rpc-sees})
 
 \bibitem{zcash-anonymity} Kappos et al., An Empirical Analysis of Anonymity in Zcash, USENIX Security 2018 (\url{https://arxiv.org/abs/1805.03180})
 
@@ -861,15 +875,17 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 \bibitem{anonymity-metric} Serjantov and Danezis, Towards an Information Theoretic Metric for Anonymity, PET 2002 (\url{https://doi.org/10.1007/3-540-36467-6_4})
 
-\bibitem{deposit-screening} SEAL, Deposit address screening (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/DEPOSIT.md})
+\bibitem{deposit-screening} SEAL, Deposit address screening (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/DEPOSIT.md})
+
+\bibitem{statements} SEAL, Account statements (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/guides/STATEMENTS.md})
 
 \bibitem{incident-review} DeFiHackLabs incident archive (\url{https://github.com/SunWeb3Sec/DeFiHackLabs})
 
-\bibitem{security} SEAL security model (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/security/SECURITY.md})
+\bibitem{security} SEAL security model (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/security/SECURITY.md})
 
 \bibitem{orchard} Wilcox, McGee and Hornby, The Orchard Counterfeiting Vulnerability and Next Steps, Zcash Community Forum, 2026 (\url{https://forum.zcashcommunity.com/t/the-orchard-counterfeiting-vulnerability-and-next-steps/56015}) and The Block, Zcash activates Ironwood upgrade, launching new shielded pool after Orchard vulnerability, July 28, 2026 (\url{https://www.theblock.co/news/ecosystems/2026-07-28-zcash-ironwood-upgrade-launching-new-shielded-pool-after-orchard-vulnerability-409934})
 
-\bibitem{multisig} SEAL, Pool manager multisig (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/operations/MULTISIGS.md})
+\bibitem{multisig} SEAL, Pool manager multisig (\url{https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.1/docs/operations/MULTISIGS.md})
 
 \bibitem{blocklisting} Circle on Tornado Cash (\url{https://www.circle.com/blog/the-responsibility-of-trust}), USDC blocklisting (\url{https://www.circle.com/legal/usdc-terms}), USDC token design (\url{https://github.com/circlefin/stablecoin-evm/blob/master/doc/tokendesign.md?plain=1}) and Tether's Ethereum token contract (\url{https://github.com/tetherto/TetherToken/blob/master/contracts/TetherToken.sol})
 \end{thebibliography}
@@ -882,11 +898,11 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 \section{Full gas measurements}\label{app:A}
 
 
-Table~\ref{tab:A1} gives the receipts behind Table~\ref{tab:3} and Table~\ref{tab:cohort}. We measured gas on 13 December 2026 with Anvil 1.5.1 under Osaka rules, using the contract bytecode pinned at commit \href{https://github.com/Polylog-Labs/seal-mono-repo/commit/0360331c2aa026ea2c1c4815231d60ade5af924f}{\texttt{0360331}} and local token and lending contracts. The two verifier calls, the direct transfer, the ERC-20 withdrawal, the three-note merge and the mixed batch use the repository's fixed proofs~\cite{verifier-gas}. We generated fresh proofs for the other spends. Gas varies with the proof bytes and pool state.
+Table~\ref{tab:A1} reports the measurements behind Tables~\ref{tab:3} and~\ref{tab:cohort}. We measured gas on 13 December 2026 with Anvil 1.5.1 under Osaka rules, using local token and lending contracts. We used fixed proofs for the two verifier calls, the direct transfer, the ERC-20 withdrawal, the three-note merge and the mixed batch. We generated fresh proofs for the other spends. Gas varies with proof bytes and pool state. The benchmark record~\cite{verifier-gas} lists the creation bytecode hashes, proof fixture checksums, gas used and calldata length per transaction, and the prices used to compute fees. It also gives the commands to reproduce all three tables offline.
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.48\linewidth}rrrr@{}}
-\caption{Gas, calldata and fees under Osaka rules. The fee columns use the prices in Table~\ref{tab:3}. The verifier calls include transaction and calldata costs. Batch totals include both authentication calls, certification and settlement. Root commitments are priced separately. \texttt{scripts/spec/whitepaper-costs.ts} computes the fees.}\label{tab:A1}\\
+\caption{Gas, calldata and fees under Osaka rules. The fee columns use the prices in Table~\ref{tab:3}. The verifier calls include transaction and calldata costs. Batch totals include both authentication calls, certification and settlement. Root commitments are priced separately.}\label{tab:A1}\\
 \toprule
 \textbf{Action} & \textbf{Gas used} & \textbf{Calldata (B)} & \textbf{Median fee} & \textbf{At 1 gwei} \\
 \midrule
