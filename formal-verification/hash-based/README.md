@@ -852,7 +852,13 @@ It pins ArkLib and its dependencies in its Lake manifest.
   first challenge for fresh, distinct leaf keys in a shared random oracle.
   `TraceZeta.fresh_pair` delays installing those keys until after the
   second draw for a supplied public commitment rule, preserving the
-  continuation and final cache. `DigestRoute.mixed`
+  continuation and final cache. With independent uniform salts,
+  [`TraceObserver.adaptive`](arklib/SealStark/TraceHistory.lean) removes
+  the private trace table from the observer's simulation. It charges
+  duplicate keys and earlier and later calls at the trace length.
+  The [bound and assumptions](evidence/WITHDRAW_TRANSCRIPT.md#adaptive-queries-before-openings)
+  stop before the first opening.
+  `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
   first-digest calls and `Q * max 1 fuel` total digest calls.
