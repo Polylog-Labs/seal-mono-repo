@@ -73,6 +73,8 @@ export async function startLocalIntentService(
     fork?: {
       /** A fresh executor key: the test mnemonic's accounts carry code on mainnet. */
       executorKey: string;
+      /** Run the measured release binary on this disposable fork. */
+      serviceBinary?: string;
       executorWei: bigint;
       configure: (runtime: any) => void | Promise<void>;
       /** Further private environment entries, such as the reserve and solver keys. */
@@ -239,7 +241,9 @@ export async function startLocalIntentService(
           BigInt(token) === 0n ? 2000 : (prices[asset.symbol] ?? 1),
         );
     }
-    const binary = await intentServiceBinary(options.release);
+    const binary =
+      options.fork?.serviceBinary ??
+      (await intentServiceBinary(options.release));
     database = await startLocalPostgres(join(options.directory, "postgres"));
     const port = options.port ?? (await freePort());
     const url = `http://127.0.0.1:${port}`;

@@ -32,7 +32,13 @@ import {
   walletDeposit,
   watchProblems,
 } from "./fixtures/app";
-import { config, environment, fundedWallet, rpc } from "./fixtures/environment";
+import {
+  config,
+  environment,
+  fundedWallet,
+  restoreForkClock,
+  rpc,
+} from "./fixtures/environment";
 
 const seal = config.sealPool as {
   pool: string;
@@ -535,7 +541,7 @@ test("a matured reclaim spends wallet gas when a connected relayer cannot quote"
         gasWallet,
       );
     } finally {
-      expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
+      await restoreForkClock(snapshot);
     }
   } finally {
     await alice.context.close();

@@ -4639,6 +4639,7 @@
   "Your limit orders": "Tus órdenes límite",
   "Your main address can’t be removed.": "Tu dirección principal no se puede quitar.",
   "Your main balance": "Tu saldo principal",
+  "This relayer doesn’t offer a one-hour wait. Only notes in a committed root can join this batch.": "Este relayer no ofrece una espera de una hora. Solo pueden incluirse en este lote las notas que ya figuran en una raíz confirmada.",
   "Your newest funds aren’t in a committed root yet, so this can wait an hour at most.": "Tus fondos más recientes aún no están en una raíz confirmada, así que puede esperar como máximo una hora.",
   "Your notes": "Tus notas",
   "Your notes are combined first, then this runs: a few proofs.": "Primero se combinan tus notas y luego se ejecuta esto: unas cuantas pruebas.",

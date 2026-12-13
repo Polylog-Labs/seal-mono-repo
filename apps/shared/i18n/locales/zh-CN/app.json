@@ -4493,6 +4493,7 @@
   "Your limit orders": "你的限价单",
   "Your main address can’t be removed.": "主地址不能移除。",
   "Your main balance": "你的主余额",
+  "This relayer doesn’t offer a one-hour wait. Only notes in a committed root can join this batch.": "此中继器不提供等待一小时的选项。只有已包含在已提交根中的票据才能加入此批次。",
   "Your newest funds aren’t in a committed root yet, so this can wait an hour at most.": "你最新的资金还不在已提交的根中，所以最多只能等待一小时。",
   "Your notes": "你的票据",
   "Your notes are combined first, then this runs: a few proofs.": "先合并你的票据，再执行此操作：需要几个证明。",

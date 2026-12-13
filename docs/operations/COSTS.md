@@ -66,9 +66,35 @@ The gas allowance is the sum of the wallets’ quotes. The root commitment was m
 
 To repeat the run, set `ETHEREUM_MAINNET_RPC` to an archive endpoint and run `just test-mixed-batches --block 26609704`. Add `--tier 4` for a smaller run. The report is written to `.local/ethereum-mixed-batches/receipts.json`. Fresh wallets and proofs change the exact receipts. All transactions stay on chain 31337. The local base fee is held low to isolate gas usage from the price of joining a batch.
 
-The three-member run at block 26,612,054 took 789 seconds to aggregate on a two-core VPS with four prover threads and no concurrent builds. That leaves 111 seconds against the relayer’s default timeout. The fork test allows 1,800 seconds. For a launch rehearsal, compare `BATCH_SETTLEMENT.timing.aggregationSeconds` with the operator’s configured timeout under expected load. The relayer reports the last successful aggregation separately from queue time and block inclusion.
+### Historical proving times and the release host
 
-Allow time for retries. On the two-core rehearsal host the first 4- and 8-wallet proof attempts exceeded the 900-second aggregation timeout. The relayer requeued the slots. The successful 8- and 16-wallet runs used a native CPU build of the aggregation CLI. Operators still need to time the release binary under their expected load and measure public inclusion separately.
+The three-member run at block 26,612,054 took 789 seconds on a two-core VPS with four prover threads and no concurrent builds. The 111 seconds of headroom applied to the **former 900-second timeout**. The first four- and eight-wallet attempts exceeded that timeout and returned to the queue. The successful eight- and sixteen-wallet attempts used an aggregation CLI compiled for the host CPU. These measurements predate the release build comparison.
+
+A fresh relayer defaults to **1,800 seconds per attempt**. An explicit `batch.aggregateTimeoutSeconds` in a saved configuration survives an upgrade. Read the effective value and thread count from the startup event `batch route ready`. The separate fork suite's 1,800-second timeout is a test setting. Neither the old result nor a test setting establishes capacity for a new binary.
+
+| Time the signed deadline must leave | Calculation | Default seconds |
+| --- | --- | ---: |
+| Selection | Prover timeout plus four 12-second slots | 1,848 |
+| Admission | Selection plus five minutes of queue time | 2,148 |
+| Offered window | Admission plus two minutes to prove on the client | 2,268 |
+
+To qualify a Linux host, use a clean checkout, the two executables to be run by the service and a private scratch directory on the intended disk. Set `ETHEREUM_MAINNET_RPC` to an archive endpoint. The operator runs these tests as an ordinary user with PostgreSQL available. The service runs in profitable mode and signs only on a disposable local chain. The command builds the SDK and contracts and uses the pinned browser prover. It runs the supplied service and prover files directly.
+
+```sh
+bin_dir=.local/release-native
+just qualify-mixed-batches "$bin_dir" --threads 4 --timeout 1800
+just qualify-mixed-batches "$bin_dir" --threads 4 --timeout 1800 --expiry
+```
+
+Use the operator's actual settings in place of the examples. Omit the two options to exercise compiled defaults. Host qualification creates and checks the scratch base, which defaults to `.local/batch-rehearsal-scratch`. Use `--scratch DIR` for another dedicated base or `--scratch off` to keep arrays in RAM. Keep at least 6 GB free for disk-backed proving. Repeat the 4, 8 and 16 wallet runs with representative background requests on this host. Use `--tier` to repeat one occupancy. The expiry replay needs both the one-hour and four-hour windows.
+
+The wallet and deployment rehearsals select binaries without setting a scratch directory. They use the prover’s normal storage policy. A successful rehearsal on a development machine leaves the launch host’s capacity unmeasured.
+
+Keep the dated JSON files in `.local/batch-reports/` with the release evidence. Compare the commit and SHA-256 values with the reviewed binaries, browser release and root key. Each record includes CPU features, host RAM, scratch capacity, queue delay, deadline at selection, attempts, step times, RSS at each completed step and the process high-water mark so far. The high-water mark includes earlier steps. A timeout can interrupt a step before it reports. Inspect the private service log for an unfinished run and keep raw logs private.
+
+Run under the same resource limits as the service. Host memory can exceed the resources available inside a container. At startup, `processAvailableBytes` estimates what the test process can still use. `processConstraintBytes` records [Node’s estimate](https://nodejs.org/docs/latest-v22.x/api/process.html#processconstrainedmemory) of the OS constraint, or `null` if no finite constraint is reported. This can reflect a cgroup throttling threshold.
+
+For each of the four signed hashes, the report pairs the signing time with the time the service first observed a confirmed receipt. This includes polling delay. Public builder acceptance and inclusion on Ethereum require separate measurements. Record the workload and worst remaining timeout and deadline margins alongside payouts and nullifier outcomes. Leave batching disabled on an unqualified host. A run that needed a retry, missed a deadline or exceeded available resources needs investigation before approval.
 
 ### Settlement at a withdrawal deadline
 

@@ -301,6 +301,11 @@ test-relayer-fork *args: build-sdk build-contracts
 test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
     {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
 
+# Use the exact service and prover files in a directory, without rebuilding either.
+[group('fork')]
+qualify-mixed-batches binaries *args: build-sdk build-contracts check-stark-prover
+    {{node}} scripts/tests/integration/ethereum-mixed-batches.ts --binaries "$@"
+
 # SEAL-funded margin versus a fresh wallet, real proofs on an Ethereum fork.
 [group('fork')]
 test-pool-margin-fork: build-sdk build-contracts

@@ -99,6 +99,7 @@ const root = process.cwd();
 const { values } = parseArgs({
   options: {
     rehearsal: { type: "string" },
+    binaries: { type: "string" },
     "write-gas": { type: "boolean" },
     "direct-expiry": { type: "boolean" },
   },
@@ -108,6 +109,10 @@ const directExpiry = values["direct-expiry"] ?? false;
 assert.ok(
   values.rehearsal === undefined || !writeGas,
   "The rehearsal cannot overwrite gas measurements",
+);
+assert.ok(
+  values.binaries === undefined || values.rehearsal !== undefined,
+  "Use --binaries with --rehearsal",
 );
 const rehearsal =
   values.rehearsal === undefined
@@ -147,6 +152,7 @@ async function loadProver(): Promise<Prover> {
 const say = (text: string) => console.log(`\n== ${text}`);
 const env = await startForkEnvironment(directory, {
   rehearsal,
+  rehearsalBinaries: values.binaries,
   web: false,
   fundTokens: false,
   maker: "off",
