@@ -88,6 +88,39 @@ describe("wallet reservations after a restart", () => {
     expect(holdsNotes(record, view.chainTime)).toBe(true);
   });
 
+  it.each([false, true])(
+    "restoring a stopped prompt in any order respects the broadcast's release (%s)",
+    (released) => {
+      const prompt = payment({ state: "submitted" });
+      const stopped = { ...prompt, released: true as const, notes: [] };
+      const sent = payment({
+        state: "broadcast",
+        transactionHash: tx,
+        ...(released ? { released: true, notes: [] } : {}),
+      });
+      // Try all six delivery orders. One device stopped the signing prompt,
+      // another received the hash and may have confirmed a revert.
+      const copies = [prompt, stopped, sent];
+      for (const first of copies) {
+        for (const last of copies) {
+          if (first === last) continue;
+          const middle = copies.find(
+            (copy) => copy !== first && copy !== last,
+          )!;
+          const restored = mergeInFlight(mergeInFlight(first, middle), last);
+          expect(restored.transactionHash).toBe(tx);
+          expect(restored.notes).toEqual(sent.notes);
+          // The ten-minute prompt grace period is over. A known broadcast
+          // still holds both inputs through the proof deadline, inclusively.
+          expect(reservedByInFlight([restored], sent.deadline)).toEqual(
+            new Set(released ? [] : [...prompt.notes, ...prompt.nullifiers]),
+          );
+          expect(holdsNotes(restored, sent.deadline + 1n)).toBe(false);
+        }
+      }
+    },
+  );
+
   it("keeps a cancelled input released in either backup order", () => {
     const original = payment();
     const restored = payment({ notes: ["two"], updatedAt: 200_000 });

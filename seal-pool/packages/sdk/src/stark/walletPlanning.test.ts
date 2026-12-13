@@ -1,12 +1,19 @@
-// Exercise the public wallet API through input selection. The prover records
-// the selected inputs and public amounts, then stops before proof generation.
-import { JsonRpcProvider, Mnemonic, toBeHex, ZeroHash } from "ethers";
+// Exercise wallet input selection through the public API. The prover records
+// public fields only. The proof checks below use the pinned WASM verifier.
+import {
+  JsonRpcProvider,
+  Mnemonic,
+  toBeHex,
+  type TransactionRequest,
+  VoidSigner,
+  ZeroHash,
+} from "ethers";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { SEAL_POOL } from "./abi.js";
+import { ERC20, SEAL_POOL } from "./abi.js";
 import { decodeSealAddress } from "./address.js";
 import { type PoolEvent, PoolView } from "./history.js";
 import { otherMode, type PoolPosition, positionId } from "./position.js";
-import type { TransactWitness } from "./types.js";
+import { nodeProve, type TransactWitness } from "./types.js";
 import type { PositionActionRelay } from "./relay.js";
 import { loadNodeProver } from "./testProver.js";
 import {
@@ -164,6 +171,62 @@ function account(amounts: number[], committed = amounts.length) {
   };
 }
 
+describe("deposit approvals", () => {
+  it.each([
+    { allowance: 0n, approvals: [25n] },
+    { allowance: 7n, approvals: [0n, 25n] },
+    { allowance: 25n, approvals: [] },
+    { allowance: 30n, approvals: [] },
+  ])(
+    "checks minimum shares after confirming approvals from an allowance of $allowance",
+    async ({ allowance, approvals }) => {
+      const { wallet, rpc, unchanged } = account([]);
+      const confirmed: bigint[] = [];
+      const sendTransaction = vi.fn(
+        async ({ to, data, value }: TransactionRequest) => {
+          expect(to).toBe(token);
+          expect(value).toBe(0n);
+          const [spender, amount] = ERC20.decodeFunctionData("approve", data!);
+          expect(spender).toBe(pool);
+          const hash = toBeHex(confirmed.length + 1, 32);
+          return {
+            hash,
+            wait: async () => {
+              confirmed.push(amount);
+              return { hash, status: 1 };
+            },
+          };
+        },
+      );
+      const signer = Object.assign(new VoidSigner(executor), {
+        sendTransaction,
+      });
+      const calls = vi
+        .spyOn(rpc, "call")
+        .mockImplementation(async ({ to, data }) => {
+          if (to === token) {
+            expect(
+              Array.from(ERC20.decodeFunctionData("allowance", data!)),
+            ).toEqual([executor, pool]);
+            return ERC20.encodeFunctionResult("allowance", [allowance]);
+          }
+          expect(to).toBe(pool);
+          expect(confirmed).toEqual(approvals);
+          expect(
+            Array.from(SEAL_POOL.decodeFunctionData("previewDeposit", data!)),
+          ).toEqual([token, 0n, 25n]);
+          return SEAL_POOL.encodeFunctionResult("previewDeposit", [24n]);
+        });
+      await expect(wallet.deposit(signer, idle, 25n, 25n)).rejects.toThrow(
+        "now gets 24 shares, fewer than the minimum 25",
+      );
+      expect(calls).toHaveBeenCalledTimes(2);
+      expect(sendTransaction).toHaveBeenCalledTimes(approvals.length);
+      unchanged();
+    },
+  );
+});
+
 describe("payment and withdrawal inputs", () => {
   it("binds the account to its deployment and its viewing key to the payment address", () => {
     const { wallet, state, unchanged } = account([30]);
@@ -265,6 +328,42 @@ describe("payment and withdrawal inputs", () => {
   });
 });
 
+describe("a prover reply without the proof bytes", () => {
+  it.each([
+    ["direct", "The transact proof does not verify"],
+    ["batch", "The batch slot proof does not verify"],
+    ["consolidate", "The consolidation proof does not verify"],
+  ] as const)(
+    "keeps every note available on the %s route",
+    async (route, reason) => {
+      const { wallet, rpc, relay, unchanged } = account([30, 20]);
+      vi.spyOn(rpc, "call").mockImplementation(async ({ data }) => {
+        const args = SEAL_POOL.decodeFunctionData("previewRedeem", data!);
+        return SEAL_POOL.encodeFunctionResult("previewRedeem", [args[1]]);
+      });
+      // The pinned WASM verifier checks each incomplete reply.
+      const empty = { proof: "0x", publicValues: [] };
+      wallet.options.prove = nodeProve({
+        proveTransact: () => ({ ...empty, method: "transact" }),
+        proveBatch: () => ({ ...empty, method: "batch" }),
+        proveConsolidate: () => ({ ...empty, method: "consolidate" }),
+      });
+      const onProof = vi.fn();
+      wallet.options.onProof = () => onProof();
+      const action =
+        route === "consolidate"
+          ? wallet.consolidate(undefined, idle)
+          : wallet.withdraw(undefined, idle, 20n, adapter, 0n, {
+              ...relay,
+              route,
+            });
+      await expect(action).rejects.toThrow(reason);
+      expect(onProof).not.toHaveBeenCalled();
+      unchanged();
+    },
+  );
+});
+
 describe("orders and consolidation", () => {
   it("requires a consolidation if the price of a new root takes the order past two notes", async () => {
     const { wallet, cms, unchanged } = account([20, 10, 10], 1);
@@ -346,6 +445,41 @@ describe("orders and consolidation", () => {
     await expect(
       wallet.consolidate(undefined, idle, { ...relay, fee }),
     ).rejects.toThrow("No note of this position pays");
+    unchanged();
+  });
+
+  it.each([
+    { committed: 2, newRoot: true },
+    { committed: 3, newRoot: false },
+  ])(
+    "prices consolidation before a fragmented withdrawal with $committed committed leaves",
+    async ({ committed, newRoot }) => {
+      const { wallet, relay, unchanged } = account([30, 20, 10], committed);
+      const next = vi.fn(async () => {
+        throw new Error("Consolidation unavailable");
+      });
+      await expect(
+        wallet.withdraw(undefined, idle, 55n, adapter, 0n, { ...relay, next }),
+      ).rejects.toThrow("Consolidation unavailable");
+      expect(next).toHaveBeenCalledExactlyOnceWith("consolidate", idle, {
+        newRoot,
+      });
+      unchanged();
+    },
+  );
+
+  it("rechecks which notes can pay a consolidation quote that now includes a root commit", async () => {
+    const { wallet, relay, unchanged } = account([30, 20, 10], 2);
+    const first = { precommitment: toBeHex(5, 32), shares: 1n };
+    const requote = vi.fn(async () => ({
+      ...relay,
+      newRoot: true,
+      fee: { ...first, shares: 31n },
+    }));
+    await expect(
+      wallet.consolidate(undefined, idle, { ...relay, fee: first, requote }),
+    ).rejects.toThrow("No note of this position pays");
+    expect(requote).toHaveBeenCalledExactlyOnceWith(true);
     unchanged();
   });
 

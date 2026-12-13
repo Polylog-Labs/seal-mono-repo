@@ -608,6 +608,61 @@ describe("a direct payment's memo", () => {
     expect(state.notes).toHaveLength(1);
   });
 
+  function requestedPayment(precommitment: string) {
+    return {
+      format: "seal-payment",
+      stack: "hash-based",
+      kind: "direct",
+      chainId: Number(CHAIN),
+      pool: POOL,
+      position: USDC.id,
+      shares: "17",
+      commitment: h.noteCommitment(USDC.id, "17", precommitment),
+      precommitment,
+    } as const;
+  }
+
+  it("uses the saved RFQ request to open a payment file without a blind", async () => {
+    const { w, state } = bob();
+    const { precommitment } = await w.rfqReceive();
+    const file = requestedPayment(precommitment);
+    // The same account, restored without the request, cannot derive the opening.
+    const restored = bob();
+    await expect(restored.w.importDirect(file)).rejects.toThrow(
+      /another account/,
+    );
+    expect(restored.save).not.toHaveBeenCalled();
+
+    restored.state.requests.push(structuredClone(state.requests[0]));
+    await expect(restored.w.importDirect(file)).resolves.toMatchObject({
+      commitment: file.commitment,
+      shares: 17n,
+      onChain: false,
+    });
+    const [note] = restored.state.notes;
+    expect(h.precommitment(restored.w.pk, note.blind!)).toBe(precommitment);
+    // Re-importing the file cannot make an unconfirmed payment spendable.
+    await restored.w.importDirect(file);
+    expect(restored.state.notes).toHaveLength(1);
+    expect(await restored.w.balances()).toEqual([
+      { position: USDC, shares: 0n, notes: 0 },
+    ]);
+  });
+
+  it("does not save a payment when the request nonce belongs to another quote", async () => {
+    const { w, state, save } = bob();
+    const { precommitment } = await w.rfqReceive();
+    await w.rfqReceive();
+    const [first, second] = state.requests;
+    first.nonce = second.nonce;
+    save.mockClear();
+    await expect(
+      w.importDirect(requestedPayment(precommitment)),
+    ).rejects.toThrow("The precommitment is not this account's");
+    expect(state.notes).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("leaves the wallet unchanged when a payment file belongs elsewhere", async () => {
     const { w, state, save } = bob();
     const d = directPayment(w.paymentAddress(), 17n);

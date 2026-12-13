@@ -1,10 +1,12 @@
 // Account statements: the format, the key proof's nullifiers, the derived activity and the PDF.
 // The chain-backed checks (the hasher's root, the pool's ctx) run in scripts/tests/integration/
 // statement-fork.ts.
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { Interface, Mnemonic, ZeroHash, getAddress, id, toBeHex, zeroPadValue, type Provider, type TransactionReceipt } from "ethers";
 import { encodeSealAddress } from "./address.js";
-import { loadNodeProver } from "./testProver.js";
+import { REPOSITORY, loadNodeProver } from "./testProver.js";
+import { nodeProve } from "./types.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { positionId } from "./position.js";
 import { pvDigest } from "./rfq.js";
@@ -229,6 +231,22 @@ describe("statement selection", () => {
     expect(prove).not.toHaveBeenCalled();
   });
 
+  it("requires a verified proof for the notes in this statement", async () => {
+    const { wallet } = account("ordinary");
+    const fixture = "seal-pool/packages/contracts/test/fixtures/seal/transact-withdraw-p100t.json";
+    const { calldata: proof, pv: publicValues } = JSON.parse(
+      readFileSync(REPOSITORY + fixture, "utf8"),
+    ) as { calldata: string; pv: number[] };
+    expect(h.verifyTransact(proof, publicValues)).toBe(true);
+
+    wallet.options.prove = nodeProve({ ...h, proveTransact: () => ({ proof: "0x", publicValues }) });
+    await expect(buildStatement(wallet)).rejects.toThrow("A key proof does not verify");
+
+    // The withdrawal verifies in isolation, but it names a different note.
+    wallet.options.prove = nodeProve({ ...h, proveTransact: () => ({ proof, publicValues }) });
+    await expect(buildStatement(wallet)).rejects.toThrow("A key proof names another nullifier");
+  });
+
   it.each(["empty", "pending", "spent"] as const)("refuses a report without a key proof (%s)", async (input) => {
     const { wallet, prove } = account(input);
     const onProgress = vi.fn();
@@ -410,6 +428,8 @@ describe("activity", () => {
       "SponsoredDeposit", [who, USDC.id, executor, 1_000_100, 100, 1_000_000, cm, ZeroHash],
     );
     const receipt = receiptWith(
+      // Skip an unrelated anonymous log before finding the matching event.
+      { address: adapter, topics: [], data: "0x" },
       { address: POOL, ...sponsored(executor, deposited) },
       { address: adapter, ...sponsored(executor, change) },
       { address: adapter, ...sponsored(owner, deposited) },
