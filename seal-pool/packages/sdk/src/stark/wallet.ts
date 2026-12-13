@@ -55,6 +55,7 @@ import {
 } from "./abi.js";
 import { convertHash } from "./convert.js";
 import {
+  KEPT_DEPTH,
   PoolHistory,
   type PoolEvent,
   type PoolHistoryStore,
@@ -108,6 +109,7 @@ import {
 } from "./position.js";
 import {
   isFinalBatchSlot,
+  MEMO_READS_AT_ONCE,
   readMemos,
   type MemoStore,
   type PositionActionRelay,
@@ -228,7 +230,7 @@ export interface PositionWalletState {
   inFlight: InFlightRecord[];
   /** Incoming pending payments announced by memos, waiting for their payment file. */
   announced: AnnouncedPayment[];
-  /** Pool logs whose memos were read. */
+  /** Length of the contiguous prefix whose memo reads are complete. */
   memosScanned: number;
 }
 
@@ -557,6 +559,16 @@ export class PositionWallet {
   private readonly sk: number[];
   private busy = false;
   private last?: PoolView;
+  private applying = Promise.resolve();
+  private syncNeedsSave = false;
+  // The saved cursor stops at the first unresolved log. While the wallet is
+  // open, remember the gaps so a retry need not read the whole suffix again.
+  private memoGaps?: {
+    cursor: number;
+    through: number;
+    pending: number[];
+    retriedAt?: string;
+  };
   /** Chain time of the last sync. */
   chainTime = 0n;
 
@@ -642,26 +654,45 @@ export class PositionWallet {
    * actions in flight. Returns the pool's view.
    */
   async sync(): Promise<PoolView> {
-    const view = await this.history.sync();
-    this.last = view;
-    this.chainTime = BigInt(view.time);
-    let changed = await this.scanMemos(view);
-    changed =
-      reconcileInFlightRecords(this.state.inFlight, {
-        chainTime: this.chainTime,
-        spent: (nf) => view.isSpent(nf),
-        inserted: (cm) => view.indexOf(cm) !== undefined,
-        spentBy: (nf) => view.spentBy(nf),
-      }) || changed;
-    if (changed) await this.save();
-    return view;
+    return this.applyHistory(await this.history.sync());
   }
 
   /** Reads every pool log from the deployment again and every memo: recovery from the words. */
   async rebuild(): Promise<PoolView> {
     await this.history.reset();
-    this.state.memosScanned = 0;
-    return this.sync();
+    return this.applyHistory(await this.history.sync(), true);
+  }
+
+  // Overlapping refreshes can share the history read. Apply their results in
+  // order so they also share one retry budget and save the newest cursor last.
+  private async applyHistory(view: PoolView, rebuild = false) {
+    const update = this.applying.then(async () => {
+      if (rebuild) {
+        this.state.memosScanned = 0;
+        this.memoGaps = undefined;
+      }
+      const previous = this.last;
+      this.last = view;
+      this.chainTime = BigInt(view.time);
+      let changed = await this.scanMemos(view, previous);
+      changed =
+        reconcileInFlightRecords(this.state.inFlight, {
+          chainTime: this.chainTime,
+          spent: (nf) => view.isSpent(nf),
+          inserted: (cm) => view.indexOf(cm) !== undefined,
+          spentBy: (nf) => view.spentBy(nf),
+        }) || changed;
+      if (changed || this.syncNeedsSave) {
+        // A failed save leaves the in-memory cursor ahead of the saved one.
+        this.syncNeedsSave = true;
+        await this.save();
+        this.syncNeedsSave = false;
+      }
+    });
+    // Propagate a failure to its caller, but let later refreshes run.
+    this.applying = update.catch(() => {});
+    await update;
+    return view;
   }
 
   private async view() {
@@ -669,31 +700,85 @@ export class PositionWallet {
   }
 
   /** Incoming payments: the memo of each action, fetched by its `memoHash`, opened if it is ours. */
-  private async scanMemos(view: PoolView) {
+  private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
     if (!store) return false;
     let changed = false;
     const logs = view.logs;
-    const carrying = logs
-      .slice(this.state.memosScanned)
-      .filter(
-        (log) =>
-          (log.event === "Transact" || log.event === "Consolidate") &&
-          BigInt(log.memoHash) !== 0n,
-      ) as MemoLog[];
-    // Read side by side, a window at a time, and open them in log order.
+    let cursor = Math.min(this.state.memosScanned, logs.length);
+    let gaps =
+      this.memoGaps?.cursor === cursor && this.memoGaps.through <= logs.length
+        ? this.memoGaps
+        : undefined;
+    // A reorganisation may replace a payment without changing the log count.
+    // Compare the public prefix before reusing its read positions.
+    if (previous && previous !== view) {
+      const through = gaps?.through ?? cursor;
+      for (let i = 0; i < through; i++) {
+        const a = previous.logs[i];
+        const b = logs[i];
+        if (
+          a &&
+          a.tx === b.tx &&
+          a.index === b.index &&
+          ("memoHash" in a ? a.memoHash : undefined) ===
+            ("memoHash" in b ? b.memoHash : undefined)
+        )
+          continue;
+        cursor = Math.min(cursor, i);
+        gaps = undefined;
+        break;
+      }
+    }
+    // Rotate at most one window of retries per head, even when the UI polls
+    // repeatedly. Fetch new messages without waiting for a gap to close.
+    const limit = gaps?.retriedAt === view.head.hash ? 0 : MEMO_WINDOW;
+    const retry = gaps?.pending.slice(0, limit) ?? [];
+    const pending = gaps?.pending.slice(limit) ?? [];
+    const carrying: { index: number; log: MemoLog }[] = [];
+    const include = (index: number) => {
+      const log = logs[index];
+      if (
+        (log.event === "Transact" || log.event === "Consolidate") &&
+        BigInt(log.memoHash) !== 0n
+      )
+        carrying.push({ index, log });
+    };
+    for (const index of retry.sort((a, b) => a - b)) include(index);
+    for (let i = gaps?.through ?? cursor; i < logs.length; i++) include(i);
+
     for (let start = 0; start < carrying.length; start += MEMO_WINDOW) {
       const window = carrying.slice(start, start + MEMO_WINDOW);
+      const failed = new Set<number>();
       const memos = await readMemos(
         store,
-        window.map((log) => log.memoHash),
+        window.map(({ log }) => log.memoHash),
+        MEMO_READS_AT_ONCE,
+        (i) => failed.add(i),
       );
-      for (const [at, log] of window.entries()) {
+      for (const [at, { index, log }] of window.entries()) {
+        // A sender can publish after mining. Revisit missing memos while the
+        // log is in the live tail. A failed read at any age still needs a reply.
+        // The decision never depends on whether this account can open a memo.
+        if (
+          memos[at] === undefined &&
+          (failed.has(at) || log.block > view.head.number - KEPT_DEPTH)
+        )
+          pending.push(index);
         if (this.openMemo(log, memos[at])) changed = true;
       }
     }
-    if (this.state.memosScanned !== logs.length) {
-      this.state.memosScanned = logs.length;
+    const next = pending.reduce((n, index) => Math.min(n, index), logs.length);
+    this.memoGaps = pending.length
+      ? {
+          cursor: next,
+          through: logs.length,
+          pending,
+          retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
+        }
+      : undefined;
+    if (this.state.memosScanned !== next) {
+      this.state.memosScanned = next;
       changed = true;
     }
     return changed;

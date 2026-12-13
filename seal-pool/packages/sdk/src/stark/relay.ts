@@ -130,18 +130,26 @@ export const MEMO_READS_AT_ONCE = 8;
  * The memos bound by `hashes`, in the same order, read `atOnce` at a time. A memo the store
  * lacks, or one whose read fails, is undefined. Every reader asks for every log's memo, so
  * reading them side by side reveals nothing the same reads one by one would not.
+ * `onReadError` reports the index of a failed request so a scanner can distinguish
+ * a temporarily unavailable store from an ordinary "not found" response.
  */
 export async function readMemos(
   store: MemoStore,
   hashes: readonly string[],
   atOnce = MEMO_READS_AT_ONCE,
+  onReadError?: (index: number) => void,
 ): Promise<(string | undefined)[]> {
   const memos = new Array<string | undefined>(hashes.length);
   let next = 0;
   const reader = async () => {
     while (next < hashes.length) {
       const index = next++;
-      memos[index] = await store.get(hashes[index]).catch(() => undefined);
+      try {
+        memos[index] = await store.get(hashes[index]);
+      } catch {
+        memos[index] = undefined;
+        onReadError?.(index);
+      }
     }
   };
   await Promise.all(
