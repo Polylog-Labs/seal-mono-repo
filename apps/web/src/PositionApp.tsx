@@ -1478,8 +1478,8 @@ export function PositionApp({
     // Revaluing a balance after a local action cannot postpone the next chain sync.
     syncedView?: PositionWallet["view"],
   ) {
-    // Also refreshes which notes back open intents, before balances are read.
-    const intents = client.options.intents ? await client.intents() : [];
+    // A second sync here could open a delayed payment after we read the notes.
+    const intents = client.options.intents ? client.currentIntents() : [];
     const totals: Record<string, VaultTotals> = {};
     const flights: Record<string, InFlightHold> = {};
     const entries = await Promise.all(
@@ -1965,7 +1965,7 @@ export function PositionApp({
       }
       if (working.current) return;
       const { sent, refused } = await resumeOrders({
-        rows: await client.intents(),
+        rows: client.currentIntents(),
         listed,
         skip: state.tried,
         publish: (intent) => publishSealIntent(config, intent),
@@ -1983,7 +1983,7 @@ export function PositionApp({
           return next;
         });
       if (sent.length || adopted.length) {
-        const rows = await client.intents();
+        const rows = client.currentIntents();
         if (mount.current && orderResume.current === state) setIntentRows(rows);
       }
     } finally {

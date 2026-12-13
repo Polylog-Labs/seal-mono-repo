@@ -92,6 +92,20 @@ provisionally for a short while before that. Anyone reads them: `GET /memos/{mem
 `GET /memos/feed?after=N&limit=M` (`entries`, `next`, `hasMore`, `head`). A store can withhold a
 memo but never alter one.
 
+A wallet can see a mined payment before the relayer publishes its memo. The SDK
+retries a missing memo while the log is in the most recent 64 blocks. A failed
+request, including an HTTP 503, stays eligible at any age. Each open wallet retries
+at most 64 earlier gaps per block hash and scans new logs as usual. Overlapping
+refreshes share that budget. If saving fails, the wallet reports the error and
+retries the save on the next refresh even when no new logs arrive. The saved
+scan position stops at the first gap. Reopening the wallet can read later logs
+again. Retries depend only on public events and store replies.
+
+After restoring a store from a prolonged outage, run `PositionWallet.rebuild()`
+to rescan older absences and any payments a previous wallet version passed over.
+A missing memo can also be recovered from the sender's payment file. Keep the
+file private. Rescanning cannot reconstruct a memo the store never received.
+
 **Pool changes.** The relayer reads `SealPool.nextIndex()` once per observed block. It includes
 the block number, Unix timestamp and number of leaves in `GET /relay/info` as
 `history.tip` with fields `block`, `timestamp` and `leaves`. This field is null before the
