@@ -254,6 +254,8 @@ test("an unreachable relayer, a missing security header and a changed index.html
 test("the probe CLI reports a relayer outage and mismatched release, then clears each on recovery", async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), "seal-probe-rehearsal-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
+  const release = "a".repeat(40);
+  let commit = release;
   let relayerDown = false;
   let writable = true;
   let servedHtml = INDEX;
@@ -267,7 +269,7 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
           .writeHead(relayerDown ? 503 : 200, {
             "content-type": "application/json",
           })
-          .end(JSON.stringify(health()));
+          .end(JSON.stringify(health({ commit })));
         break;
       case "/archive/backup/info":
         response
@@ -287,23 +289,28 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}`;
   const manifest = join(scratch, "release.json");
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      manifest: {
-        deployments: [
-          {
-            deployments: [{ chainId: 1, pool, contracts: [{ address: pool }] }],
-          },
-        ],
-        site: {
-          files: {
-            "index.html": createHash("sha256").update(INDEX).digest("hex"),
+  const writeRelease = (commit?: string) =>
+    writeFile(
+      manifest,
+      JSON.stringify({
+        manifest: {
+          commit,
+          deployments: [
+            {
+              deployments: [
+                { chainId: 1, pool, contracts: [{ address: pool }] },
+              ],
+            },
+          ],
+          site: {
+            files: {
+              "index.html": createHash("sha256").update(INDEX).digest("hex"),
+            },
           },
         },
-      },
-    }),
-  );
+      }),
+    );
+  await writeRelease(release);
   const command = fileURLToPath(new URL("../../ops/probe.ts", import.meta.url));
   const run = async (failures: string[]) => {
     let output;
@@ -340,6 +347,10 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
     assert.deepEqual(failed(JSON.parse(output)), failures);
   };
   await run([]);
+  commit = "b".repeat(40);
+  await run(["relayer revision"]);
+  commit = release;
+  await run([]);
   writable = false;
   await run([`backup ${url} writes`]);
   writable = true;
@@ -352,6 +363,14 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   await run([`site ${url} release`]);
   servedHtml = INDEX;
   await run([]);
+
+  for (const value of [undefined, release.slice(0, 7), "z".repeat(40)]) {
+    await writeRelease(value);
+    await assert.rejects(run([]), {
+      code: 2,
+      stderr: /full Ethereum release commit/,
+    });
+  }
 });
 
 test("the backup flag rejects wallet paths and credentials without printing them", async () => {
@@ -376,6 +395,30 @@ test("the backup flag rejects wallet paths and credentials without printing them
       },
     );
   }
+});
+
+test("a release monitor checks the full relayer revision without logging a supplied label", () => {
+  const expected = "a".repeat(40);
+  const configured = options({ commit: expected });
+  assert.deepEqual(
+    failed(evaluateHealth(health({ commit: expected }), configured)),
+    [],
+  );
+  for (const commit of [
+    null,
+    undefined,
+    "a".repeat(7),
+    "a".repeat(39) + "b",
+    "unexpected-label",
+  ]) {
+    const result = evaluateHealth(health({ commit }), configured);
+    assert.deepEqual(failed(result), ["relayer revision"]);
+    assert.doesNotMatch(JSON.stringify(result), /unexpected-label/);
+  }
+  assert.deepEqual(
+    failed(evaluateHealth(health({ commit: null }), options())),
+    [],
+  );
 });
 
 test("a different pool on the correct chain fails the relayer check", () => {

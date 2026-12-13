@@ -24,6 +24,24 @@ Keep the contact sheet (phone numbers, registrar and hosting support lines, ever
 offline and outside this repository. Two people agree on every message before it is posted, and
 on every new address (URL, CID, onion address) users are sent to.
 
+### Reporting contact
+
+Keep the primary and backup responders and the renewal owner on the private
+roster. Check both sites and the reviewed [disclosure policy](https://sealpool.app/security-policy.txt)
+after publishing. For advance notice, run this check with a renewal window that
+leaves the team enough time to update both records. This example uses 30 days.
+
+```sh
+node --experimental-strip-types scripts/ops/check-security-contacts.ts --published \
+  --contact mailto:security@sealpool.app --policy https://sealpool.app/security-policy.txt \
+  --renew-within-days 30
+```
+
+The check makes public HTTP requests only. With approval, send a benign test
+report, confirm receipt by both responders and exercise escalation. Record
+the date, outcome and follow-up in the launch decision. Keep messages and
+private addresses off the public tracker.
+
 ## What users are told, everywhere
 
 - **Never** ask users to sign, approve, connect, upload a file or type their recovery words in
@@ -47,6 +65,9 @@ on every new address (URL, CID, onion address) users are sent to.
   the exact bytes of every file listed in the [release manifest](../../scripts/release/README.md);
 - the relayer's `/relay/health`: live, on the expected chain, signing, a chain head younger than
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
+- On chain 1, the pool and full relayer commit must match the locally verified release.
+  The commit is a label. Verify the [installed executables](../../scripts/release/README.md#linux-executables)
+  against the signed manifest at their final paths, including after a restart or rollback.
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
   executor's runway at its daily budget.
 - For each optional `--backup https://archive.example`, the probe reads only
@@ -73,7 +94,8 @@ operator, cadence and last rehearsal in the candidate evidence. Supply the appro
 wallet and relayer endpoints, and a local copy of the verified signed release manifest.
 
 From the probe host, rehearse with an unhealthy test relayer and, separately, a test wallet
-serving HTML that differs from the approved manifest. For each case, verify that the designated
+serving HTML that differs from the approved manifest. Also check that an old relayer
+revision triggers a separate alert on chain 1. For each case, verify that the designated
 destination receives an alert, then restore the healthy target and verify that the alert clears.
 Record the outcomes and timestamps in the candidate evidence. Keep destinations and credentials
 in the private operations roster.
