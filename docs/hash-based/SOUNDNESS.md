@@ -695,6 +695,57 @@ Poseidon1-16 requires a concrete assumption about valid note openings at the
 fixed sentinel. This term is separate from collision resistance and the
 Fiat–Shamir proof-system error.
 
+### 6.2 Sparse Poseidon1 rounds
+
+Transact and consolidate use the same width-16 Poseidon1 equations. Each
+full round commits all sixteen post-MDS lanes. During the twenty partial
+rounds a row commits just one cube per round in columns 80–99. The AIR
+changes coordinates and moves round constants to reduce the cost of
+checking those cubes. A proof about the dense permutation therefore needs
+a connection to the sparse equations.
+
+Let `x` be the dense state at the start of partial round `i`, before
+adding the vector `r` of raw round constants. The sparse state is
+`z = Aᵢ (x + bᵢ)`. The first basis and shift come from the AIR. The
+last basis is the identity and the last shift is zero. With dense MDS
+matrix `M`, sparse mix `Sᵢ` and scalar offset `dᵢ` (zero in the last
+round), `SealStark.SparseRounds.Direct.certificate` checks these identities
+in the KoalaBear field for each round.
+
+* Row zero and column zero of `Aᵢ` are the corresponding row and column of
+  the identity. Also `bᵢ[0] = r[0]`. The cube reads `x[0] + r[0]`.
+* `Sᵢ Aᵢ = Aᵢ₊₁ M`.
+* `M update(bᵢ − r, 0, dᵢ) = bᵢ₊₁`, where `update` overwrites one lane.
+
+`Valid.advance` proves that writing any word `y` to dense lane zero after
+adding `r`, or writing `y + dᵢ` to sparse lane zero, preserves the
+invariant after mixing. The row equation fixes `y` to the cube. Induction
+over the twenty committed words restores the dense state at the start of
+the last four full rounds. `Direct.output` identifies columns 148–163 with
+the permutation of the input for every row satisfying the sparse checks.
+
+The Rust test in `crates/seal-core/tests/poseidon_rows.rs` checks the
+parameters and generates the intermediate bases and shifts. Lean checks
+the witnesses. A separate Rust test compares the resulting schedule with
+the first 148 symbolic constraints of both direct AIRs, collecting sums
+and scalar multiples without using the Solidity expression compiler.
+Translating the Rust operations and constants to the Lean definitions
+remains a trust boundary. This reasoning establishes an arithmetic
+identity. It does not establish collision resistance, the empty-leaf
+assumption, or that an accepted proof has a satisfying trace.
+
+From `crates/`, run the first command only to regenerate the data. The
+second command checks the committed data and both comparisons.
+
+```sh
+SEAL_REGENERATE_NOTE_GATES=1 cargo test --locked --release -p seal-core --test poseidon_rows sparse_rounds_export
+cargo test --locked --release -p seal-core --test poseidon_rows --test note_gates
+```
+
+Run `just formally-verify-stark-arklib` from the root. To inspect the
+axioms, run `lake env lean ../evidence/SparseRoundsAxioms.lean` in
+`formal-verification/hash-based/arklib`.
+
 ## 7. Against Plonky3's estimator
 
 The estimator is `p3-security` 0.9.0-rc.2 (`Profile::security_of`, `shape::proven_bits`). It
