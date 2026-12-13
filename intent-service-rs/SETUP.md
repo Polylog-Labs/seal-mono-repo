@@ -22,12 +22,19 @@ renewal settings.
    release or prepares the matching wallet. Running the binary directly
    skips preparation. Set `SEAL_ONION=1` and `SEAL_IPFS=1` in the private
    environment to require both mirrors. Otherwise relaying can start without them.
-4. Check `curl -fsS http://127.0.0.1:8789/relay/health` and look for
-   `mirror site ready`, `ipfs mirror pinned` and `onion mirror ready`.
+4. Check health and history in a second shell. Once synced, `through` should
+   reach the finalized chain height. If it stays null or stalls, check that
+   `SEAL_RPC_URL` can read logs from the deployment block.
+
+   ```sh
+   curl -fsS http://127.0.0.1:8789/relay/health
+   curl -fsS 'http://127.0.0.1:8789/history/logs?after=0&limit=1'
+   ```
+
+   Look for `mirror site ready`, `ipfs mirror pinned` and `onion mirror ready`.
    Confirm the CID from another IPFS node and open the onion URL in Tor
-   Browser. Follow the [mirror checks](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps)
-   to verify the files and the pool. Report only the public CID, onion URL
-   and check results. Never share secrets or client data.
+   Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
+   Report only the public CID, onion URL and results. Never share secrets or client data.
 
 ## Quick setup after host installation
 
