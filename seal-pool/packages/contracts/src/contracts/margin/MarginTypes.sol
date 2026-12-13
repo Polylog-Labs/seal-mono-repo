@@ -108,26 +108,30 @@ library MarginTypes {
         uint256 maxSwapInput;
         uint256 maxFlashFee;
         uint160 sqrtPriceLimitX96;
+        /// @dev Deposit precommitment for a pool-funded exit. Zero on funded actions.
         uint256 outputPrecommitment;
+        /// @dev Deposit precommitment for surplus funding or a REPAY overpayment.
         uint256 refundPrecommitment;
         uint256 minAssetsOut;
         uint256 minSharesOut;
         uint256 minRefundShares;
         address relayer;
         uint256 relayerFee;
+        /// @dev Deposit hint paired with the exit or refund precommitment.
         bytes32 recoveryHash;
         address payoutRecipient;
+        /// @dev CLOSE may keep the net proceeds on the account for a later SHIELD.
         bool pendingShield;
-        /// @dev Zero disables the check. Otherwise OPEN, LOOP, REDUCE, CLOSE and UNLOOP revert unless Aave's
-        /// post-action health factor is at least this value (1e18 = 1.0). Rescue actions ignore it.
+        /// @dev Post-action Aave health floor (1e18 = 1.0). Zero disables the check where permitted.
+        /// The pool-funded adapter requires >1e18 on OPEN, LOOP, REDUCE and partial UNLOOP.
+        /// ADD_COLLATERAL and REPAY ignore it.
         uint256 minHealthFactor;
         /// @dev LOOP: the Aave E-mode category to enter before borrowing; zero keeps the account's current
         /// category. Zero on every other operation.
         uint8 eModeCategory;
-        /// @dev Private adapter: the pool position that receives the action's private note, idle or Aave. It
-        /// must hold the token the action settles: the input token of a funded action (the collateral for OPEN
-        /// and ADD_COLLATERAL, the debt asset for REPAY and LOOP) and the collateral of every other action.
-        /// Public adapter: zero.
+        /// @dev Pool-funded adapter: idle settlement token (zero for native ETH). Refund the input
+        /// on funded actions and deposit collateral on exits. WETH may settle as ETH.
+        /// Zero for the public adapter and deferred deposits.
         address settlementPosition;
     }
 
