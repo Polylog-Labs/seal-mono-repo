@@ -132,6 +132,7 @@ import type {
   TransactResult,
   TransactWitness,
 } from "./types.js";
+import { abortable, pause } from "./wait.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -467,29 +468,6 @@ export function staleRoot(error: unknown): boolean {
 }
 
 const lower = (s: string) => s.toLowerCase();
-/** `work`, or the signal's reason as soon as it aborts. */
-function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return work;
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    // The work can itself trigger cancellation. Still observe its rejection.
-    if (signal.aborted) stop();
-    else signal.addEventListener("abort", stop, { once: true });
-    work
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", stop));
-  });
-}
-/** Waits `ms`, or rejects with the signal's reason as soon as it aborts. */
-function pause(ms: number, signal?: AbortSignal) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return abortable(
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-    signal,
-  ).finally(() => clearTimeout(timer));
-}
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
@@ -1535,9 +1513,16 @@ export class PositionWallet {
   }
 
   /** Follows the chain until every commitment of a relayed action is in the pool. */
-  private async landed(id: string, commitments: string[], deadline: bigint) {
+  private async landed(
+    id: string,
+    commitments: string[],
+    deadline: bigint,
+    signal?: AbortSignal,
+  ) {
     for (;;) {
-      const view = await this.sync();
+      signal?.throwIfAborted();
+      const view = await abortable(this.sync(), signal);
+      signal?.throwIfAborted();
       if (commitments.every((cm) => view.indexOf(cm) !== undefined))
         return view;
       if (BigInt(view.time) > deadline) {
@@ -1546,9 +1531,7 @@ export class PositionWallet {
           "The relayed action expired before it landed. Nothing moved.",
         );
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.options.pollMilliseconds ?? 2000),
-      );
+      await pause(this.options.pollMilliseconds ?? 2000, signal);
     }
   }
 
@@ -2894,7 +2877,8 @@ export class PositionWallet {
    * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
    * will not settle, so its notes are free again (the record still follows the chain, so a slot
    * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
-   * skipped and never charged. `signal` stops the wait with its reason and changes nothing.
+   * skipped and never charged. `signal` stops watching with its reason. It cannot cancel a
+   * submitted action, release its notes or undo a broadcast already recorded.
    * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
    * (`sendNow` included) while it does.
    */
@@ -2919,7 +2903,13 @@ export class PositionWallet {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || record.route !== "batch" || !record.quoteId)
       throw new Error("This action is not waiting in a batch");
-    const status = await relay.followBatch(record.quoteId, options);
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const status = await abortable(
+      relay.followBatch(record.quoteId, options),
+      signal,
+    );
+    signal?.throwIfAborted();
     if (!isFinalBatchSlot(status.state))
       throw new Error(`The relayer reports ${status.state} as final`);
     // No position-operation lock: following picks no notes and sends nothing, so several slots
@@ -2931,10 +2921,11 @@ export class PositionWallet {
         await this.markInFlight(id, "broadcast", {
           transactionHash: status.transactionHash,
         });
-      await this.landed(id, record.commitments, record.deadline);
+      await this.landed(id, record.commitments, record.deadline, signal);
       return status;
     }
-    await this.sync();
+    await abortable(this.sync(), signal);
+    signal?.throwIfAborted();
     // The state may have been read again meanwhile: release the record it holds now.
     const open = this.state.inFlight.find((r) => r.id === id);
     if (open && !isFinalInFlight(open.state) && !open.released) {
