@@ -837,24 +837,34 @@ export function relayClient(options: {
           return { transactionHash: status.transactionHash, status };
         },
         requote: async (newRoot) => {
-          if (!batch)
-            return client.relay(
-              await client.quote(operation, quote.feePosition, { newRoot }),
-            );
-          const again: BatchWindow =
+          const again =
             newRoot && wait > FRESH_ROOT_BATCH_WINDOW
               ? FRESH_ROOT_BATCH_WINDOW
               : wait;
-          const slot = batchQuote(
-            await client.batchQuotes(operation, quote.feePosition, {
-              newRoot,
-            }),
-            quote.tier!,
-            again,
-          );
-          if (!slot)
+          const next = batch
+            ? batchQuote(
+                await client.batchQuotes(operation, quote.feePosition, {
+                  newRoot,
+                }),
+                quote.tier!,
+                again,
+              )
+            : await client.quote(operation, quote.feePosition, { newRoot });
+          if (!next)
             throw new Error("The relayer no longer offers this batch slot");
-          return client.relay(slot, { timeoutSeconds: again });
+          // A rotation calls for a new review before proving for another
+          // executor or sealing the submission to another recipient.
+          if (
+            next.transport !== "private-queue" ||
+            next.submissionKey !== quote.submissionKey ||
+            next.relayer.toLowerCase() !== quote.relayer.toLowerCase()
+          )
+            throw new Error(
+              "The relayer configuration changed. Refresh before trying again.",
+            );
+          return client.relay(next, {
+            timeoutSeconds: batch ? again : undefined,
+          });
         },
         next: async (next, position, { newRoot = false } = {}) =>
           client.relay(await client.quote(next, position, { newRoot })),

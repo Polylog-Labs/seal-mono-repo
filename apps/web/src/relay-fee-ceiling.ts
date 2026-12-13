@@ -5,7 +5,7 @@ import budgets from "../../../config/gas-estimates.json";
 import measured from "../../../config/measured-gas.json";
 import paper from "../../../config/whitepaper-gas.json";
 import { ethereumFeeds, type Feed } from "./onchain-prices";
-import { accountRpc, latestBlock } from "./rpc";
+import { accountRpc, latestBlock, type MinedBlock } from "./rpc";
 import type { Config } from "./types";
 
 type Operation =
@@ -133,6 +133,8 @@ export async function checkMainnetFee(
   id: string,
   fee: Fees,
   newRoot = false,
+  // Reuse the block just read to validate a replacement quote's deadline.
+  atBlock?: MinedBlock,
 ) {
   if ((config.fork?.chainId ?? config.chainId) !== 1) return;
   const charges = chargesFor(operation, fee);
@@ -141,7 +143,10 @@ export async function checkMainnetFee(
   const position = pool?.positions.find((p) => BigInt(p.id) === BigInt(id));
   if (!pool || !position) throw new Error("Invalid fee position.");
   const rpc = accountRpc(config);
-  const [block, fees] = await Promise.all([latestBlock(rpc), rpc.getFeeData()]);
+  const [block, fees] = await Promise.all([
+    atBlock ?? latestBlock(rpc),
+    rpc.getFeeData(),
+  ]);
   if (block.baseFeePerGas == null || fees.maxPriorityFeePerGas == null)
     throw new Error("The wallet could not verify the Ethereum gas price.");
   const nextBase = roundUp(block.baseFeePerGas * 9n, 8n);
