@@ -164,14 +164,55 @@ There is no proof here that such a rule reproduces the actual prover's
 commitments.
 
 `TraceZeta.fresh_pair` preserves any later oracle computation and the
-final cache **after installing the actual private leaf keys**. This is
-the remaining dependency on the trace. A full simulator must
-open the selected rows consistently with the sampled labels and later
-OOD and FRI values, bound the effect of programming only selected keys
-and compose the steps across spends. Equality here uses the same
-classical random oracle on both sides. Replacing that oracle with
-concrete Keccak and extracting a verifier implementation are separate
-obligations. The [two-draw comparison](FIAT_SHAMIR_PROBE.md#the-first-two-draws)
+final cache **after installing the actual private leaf keys**.
+
+## Adaptive queries before openings
+
+[`TraceObserver.adaptive`](../arklib/SealStark/TraceHistory.lean) compares
+the observer's output with a simulation that omits the private trace
+table. The observer has access to every trace label and both bounded
+replies, including exhaustion. It can keep querying the same classical
+random oracle after seeing them. The final cache stays private.
+
+Let `k` be the number of trace rows in the extended domain. Each preimage
+ends in the 20-byte encoding of five independent uniform field elements.
+All rows can depend on the entire vector of new salts. Earlier requests
+may choose the statement, row function, public commitment rule and
+observer. The rule and the observer have no access to the new salts
+except through the experiment. The simulator runs the same public rule.
+
+For at most `P` earlier and `Q` later trace-sized oracle requests the
+total variation distance is at most
+
+```text
+(k * (k - 1) / 2 + k * (P + Q)) / 2130706433^5
+```
+
+| Direct profile | k | Request size | Bound when P + Q ≤ 2^64 |
+| --- | ---: | ---: | ---: |
+| Transact | 2^19 | 868 bytes | 2^-71 |
+| Consolidation | 2^20 | 864 bytes | 2^-70 |
+
+1. [`forget`](../arklib/SealStark/TraceObserver.lean) bounds the change
+   in output by the chance that the reference cache contains a private
+   key. Until the first hit both runs answer each adaptive request alike.
+2. [`reference_budget`](../arklib/SealStark/TraceBudget.lean) counts the
+   reference cache entries. Parent hashes, both challenge inputs and
+   all refills have different lengths from the private trace inputs.
+3. [`privacy`](../arklib/SealStark/TracePrivacy.lean) conditions on the
+   reference run before counting salt assignments. One birthday term
+   covers duplicate keys. The second term covers the entire history
+   including requests that preceded the trace.
+4. [`prior_budget`](../arklib/SealStark/TraceHistory.lean) derives the
+   initial cache bound from an adaptive prelude with private coins.
+   `local_bound` checks the two numerical inequalities above.
+
+These are local bounds for one trace. No row has been opened. Extending
+the comparison requires consistent selected openings, later OOD and FRI
+values, a simulation of the prover's commitments and composition across
+spends. Connecting the salt model to the actual generator, replacing the
+random oracle with concrete Keccak and extracting the implementation are
+separate obligations. The [two-draw comparison](FIAT_SHAMIR_PROBE.md#the-first-two-draws)
 studies uniform challenges under different hypotheses.
 
 ## Replay
@@ -182,6 +223,7 @@ With the pinned Rust, Lean and Foundry toolchains, run
 python3 scripts/hash-based/inventory-withdraw-transcript.py --fixture all > direct-ranges.json
 python3 scripts/hash-based/test_direct_transcript.py
 (cd formal-verification/hash-based/arklib && lake build SealStark.TraceAlpha && lake env lean ../evidence/TraceAlphaChecks.lean)
+(cd formal-verification/hash-based/arklib && lake build SealStark.TraceHistory && lake env lean ../evidence/TraceObserverAxioms.lean)
 (cd crates && cargo test --locked --release -p seal-core --lib transact_proofs_of_one_witness_differ)
 ```
 

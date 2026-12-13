@@ -34,6 +34,10 @@ import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
 import SealStark.ZetaHistory
+import SealStark.TraceObserver
+import SealStark.TraceBudget
+import SealStark.TracePrivacy
+import SealStark.TraceHistory
 import SealStark.RepeatSession
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure
