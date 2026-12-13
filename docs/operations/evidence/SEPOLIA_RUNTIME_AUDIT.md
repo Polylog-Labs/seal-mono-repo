@@ -39,6 +39,27 @@ batch. Authentication and certification cost additional gas.
 | 12,321,710 | 4 | 0 | 0 | 1,515,113 | 1,926,872 |
 | 12,322,105 | 4 | 0 | 0 | 1,515,125 | 1,926,888 |
 
+To cross-check the final settlement calls against both configured public Sepolia
+providers, run this from the repository root after installing the JavaScript dependencies.
+
+```sh
+just check-sepolia-batches 12315535 12331978
+```
+
+Use an inclusive range of at most 50,000 blocks. The command checks finality, block
+membership, transaction signatures, receipt status, the padded row digest, transfer
+outputs and any payout or skipped-slot events. It retries unavailable reads.
+Missing evidence, an empty range of settlements, an indirect call or disagreement
+between providers causes a nonzero exit. No signing key is used. Output contains
+range totals and the end block hash. A deferred payout counts as a payout event
+and separately as a deferral. Neither establishes the recipient's final balance.
+
+The example range ended at block hash
+`0x3e6a7c3c443d9d82a7e04ac6b928fc1ca6a8a1f3830883806d8e60749ca5aaf5`.
+The same three final calls totaled 7,924 signed bytes and 4,683,979 gas. The check
+cannot identify the wallets, establish completeness if both providers omit the
+same events or replace the funded rehearsal with independent balance checks.
+
 To locate these receipts with a read-only Sepolia RPC, run this from the repository root.
 
 ```sh
