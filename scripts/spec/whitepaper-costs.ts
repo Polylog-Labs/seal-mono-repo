@@ -1,20 +1,20 @@
 /**
- * Price the receipts in Tables 5 and A1 of the SEAL whitepaper.
+ * Reproduce Tables 5, 6 and A1 of the SEAL whitepaper.
  *
- * The receipts use the Ethereum creation bytecode pinned at 0360331c, under Osaka rules.
+ * The default is the published price snapshot, offline. Use --live for current prices.
  * Gas prices use the median base fee plus the median 50th-percentile priority fee over the
- * 30 whole UTC days before today,
- * sampled as 90 runs of 128 blocks (one every eight hours) read with `eth_feeHistory` from the
+ * 30 whole UTC days before today, sampled as 90 runs of 128 blocks (one every eight hours) read with `eth_feeHistory` from the
  * first public RPC that answers. The ETH price is the median of those days' closes in Coinbase's public daily candles.
  * Requests carry no identifying data. --snapshot FILE saves the result and reuses it.
  *
- *   node --experimental-strip-types scripts/spec/whitepaper-costs.ts [--md] [--appendix] [--snapshot FILE]
+ *   node --experimental-strip-types scripts/spec/whitepaper-costs.ts [--md] [--batches | --appendix] [--live | --snapshot FILE]
  *
- * Prints the caption values and the rows of the table, or of Table A1 with --appendix, as LaTeX or
- * (--md) Markdown, to paste into both copies of the paper.
+ * Print Table 5 by default, Table 6 with --batches, or Table A1 with --appendix.
+ * Output LaTeX or, with --md, Markdown.
  */
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import benchmark from "../../benchmarks/2026-12-13.json" with { type: "json" };
 
 const RPCS = [
   "https://ethereum-rpc.publicnode.com",
@@ -32,174 +32,12 @@ interface Row {
   per?: number;
 }
 
-// Local Osaka receipts, 13 December 2026. The pool, consolidation and mixed-batch
-// fixtures reproduce https://github.com/Polylog-Labs/seal-mono-repo/pull/142.
-// The remaining actions use fresh proofs and the same pinned contracts. See Appendix A.
-const receipts = {
-  depositEth: { label: "Deposit ETH · idle", gas: 120_484, calldataBytes: 164 },
-  depositToken: {
-    label: "Deposit an ERC-20 · idle",
-    gas: 134_603,
-    calldataBytes: 164,
-  },
-  depositAave: {
-    label: "Deposit an ERC-20 · Aave",
-    gas: 203_754,
-    calldataBytes: 164,
-  },
-  sponsored: {
-    label: "Sponsored deposit with a permit",
-    gas: 408_869,
-    calldataBytes: 708,
-  },
-  sweep: {
-    label: "Deposit-address sweep · first use",
-    gas: 278_582,
-    calldataBytes: 228,
-  },
-  commit: {
-    label: "Commit a root · shared across deposits",
-    gas: 1_028_479,
-    calldataBytes: 4,
-  },
-  transfer: {
-    label: "Private transfer · self-submitted",
-    gas: 4_456_311,
-    calldataBytes: 81_220,
-  },
-  transferTwo: {
-    label: "Private transfer · two notes, relayed, fee note",
-    gas: 4_478_156,
-    calldataBytes: 82_372,
-  },
-  reclaimable: {
-    label: "Reclaimable payment · relayed, fee note",
-    gas: 4_447_693,
-    calldataBytes: 80_900,
-  },
-  claim: {
-    label: "Claim a reclaimable payment",
-    gas: 4_411_904,
-    calldataBytes: 81_604,
-  },
-  refund: {
-    label: "Reclaim a payment after seven days",
-    gas: 4_375_344,
-    calldataBytes: 81_412,
-  },
-  withdraw: {
-    label: "Withdraw an ERC-20 · idle, relayed",
-    gas: 4_436_610,
-    calldataBytes: 82_628,
-  },
-  withdrawEth: {
-    label: "Withdraw ETH · one note, relayed",
-    gas: 4_433_929,
-    calldataBytes: 81_796,
-  },
-  withdrawTwo: {
-    label: "Withdraw ETH · two notes, relayed",
-    gas: 4_482_407,
-    calldataBytes: 82_372,
-  },
-  withdrawAave: {
-    label: "Withdraw from Aave with yield",
-    gas: 4_611_992,
-    calldataBytes: 82_180,
-  },
-  consolidate: {
-    label: "Merge three notes into one",
-    gas: 4_578_538,
-    calldataBytes: 88_932,
-  },
-  mergeEight: {
-    label: "Merge eight notes into one",
-    gas: 4_668_982,
-    calldataBytes: 88_484,
-  },
-  mergeFee: {
-    label: "Pay the relayer for a merge",
-    gas: 4_364_504,
-    calldataBytes: 82_564,
-  },
-  intent: {
-    label: "Intent fill with a 10 bps fee",
-    gas: 4_627_739,
-    calldataBytes: 81_540,
-  },
-  orders: {
-    label: "Intent fill · two orders, two proofs",
-    gas: 9_244_282,
-    calldataBytes: 164_484,
-  },
-  rfq: {
-    label: "RFQ trade · both legs",
-    gas: 8_790_619,
-    calldataBytes: 162_436,
-  },
-  call: {
-    label: "Contract call · ETH output redeposited",
-    gas: 4_712_284,
-    calldataBytes: 83_364,
-  },
-  verifyTransfer: {
-    label: "Verify only · transfer proof",
-    gas: 4_189_650,
-    calldataBytes: 81_764,
-  },
-  verifyMerge: {
-    label: "Verify only · eight-note merge proof",
-    gas: 4_330_421,
-    calldataBytes: 89_476,
-  },
-  fri: {
-    label: "Mixed batch · authenticate FRI paths",
-    gas: 2_302_970,
-    calldataBytes: 57_284,
-  },
-  inputs: {
-    label: "Mixed batch · authenticate input paths",
-    gas: 2_478_560,
-    calldataBytes: 61_700,
-  },
-  certify: {
-    label: "Mixed batch · certify",
-    gas: 9_676_530,
-    calldataBytes: 80_772,
-  },
-  settle: {
-    label: "Mixed batch · settle",
-    gas: 2_040_587,
-    calldataBytes: 4_516,
-  },
-  batch1: {
-    label: "Batch of 1 ETH withdrawal",
-    gas: 14_730_460,
-    calldataBytes: 199_536,
-  },
-  batch2: {
-    label: "Batch of 2 ETH withdrawals",
-    gas: 15_106_585,
-    calldataBytes: 201_520,
-  },
-  batch4: {
-    label: "Batch of 4 ETH withdrawals",
-    gas: 15_500_229,
-    calldataBytes: 199_024,
-  },
-  batch8: {
-    label: "Batch of 8 ETH withdrawals",
-    gas: 16_531_256,
-    calldataBytes: 200_112,
-  },
-  batch16: {
-    label: "Batch of 16 ETH withdrawals",
-    gas: 18_810_536,
-    calldataBytes: 207_760,
-  },
-};
+const { receipts } = benchmark;
 
-function total(label: string, calls: Row[]): Row {
+function total(
+  label: string,
+  calls: Pick<Row, "gas" | "calldataBytes">[],
+): Row {
   return {
     label,
     gas: calls.reduce((sum, call) => sum + call.gas, 0),
@@ -214,70 +52,78 @@ const mixed = total("Mixed batch · eight actions in total", [
   receipts.settle,
 ]);
 const mergeTotal = total("Merge eight notes including the fee payment", [
-  receipts.mergeFee,
-  receipts.mergeEight,
+  receipts["consolidate-fee"],
+  receipts["consolidate-8"],
 ]);
 
+const batches = Object.entries(benchmark.withdrawalBatches).map(
+  ([count, calls]) => ({
+    ...total(
+      `Batch of ${count} ETH withdrawal${count === "1" ? "" : "s"}`,
+      Object.values(calls),
+    ),
+    count: Number(count),
+  }),
+);
+const full = batches.find((batch) => batch.count === 16);
+assert.ok(full, "missing full withdrawal batch");
+
 const TABLE: Row[] = [
-  receipts.depositEth,
-  receipts.sponsored,
-  receipts.sweep,
-  receipts.commit,
-  receipts.transfer,
-  receipts.transferTwo,
+  receipts["deposit-eth-idle"],
+  receipts["sponsored-deposit"],
+  receipts["deposit-address-sweep"],
+  receipts["commit-root"],
+  receipts["transfer-self"],
+  receipts["transfer-relayed"],
   receipts.claim,
   receipts.refund,
-  receipts.withdraw,
-  receipts.withdrawTwo,
-  receipts.withdrawAave,
-  receipts.consolidate,
-  receipts.intent,
+  receipts["withdraw-erc20"],
+  receipts["withdraw-eth-two"],
+  receipts["withdraw-aave"],
+  receipts["consolidate-3"],
+  receipts["intent-fill"],
   receipts.rfq,
-  receipts.call,
+  receipts["contract-call"],
   { ...mixed, label: "Mixed batch of 8 · per action", per: 8 },
   {
-    ...receipts.batch16,
+    ...full,
     label: "Batch of 16 ETH withdrawals · per withdrawal",
-    per: 16,
+    per: full.count,
   },
 ];
 
 const APPENDIX: Row[] = [
-  receipts.depositEth,
-  receipts.depositToken,
-  receipts.depositAave,
-  receipts.sponsored,
-  receipts.sweep,
-  receipts.commit,
-  receipts.transfer,
-  receipts.transferTwo,
-  receipts.reclaimable,
+  receipts["deposit-eth-idle"],
+  receipts["deposit-erc20-idle"],
+  receipts["deposit-erc20-aave"],
+  receipts["sponsored-deposit"],
+  receipts["deposit-address-sweep"],
+  receipts["commit-root"],
+  receipts["transfer-self"],
+  receipts["transfer-relayed"],
+  receipts["transfer-reclaimable"],
   receipts.claim,
   receipts.refund,
-  receipts.withdraw,
-  receipts.withdrawEth,
-  receipts.withdrawTwo,
-  receipts.withdrawAave,
-  receipts.consolidate,
-  receipts.mergeEight,
-  receipts.mergeFee,
+  receipts["withdraw-erc20"],
+  receipts["withdraw-eth"],
+  receipts["withdraw-eth-two"],
+  receipts["withdraw-aave"],
+  receipts["consolidate-3"],
+  receipts["consolidate-8"],
+  receipts["consolidate-fee"],
   mergeTotal,
-  receipts.intent,
-  receipts.orders,
+  receipts["intent-fill"],
+  receipts["intent-fill-two"],
   receipts.rfq,
-  receipts.call,
-  receipts.verifyTransfer,
-  receipts.verifyMerge,
+  receipts["contract-call"],
+  receipts["verify-transfer"],
+  receipts["verify-consolidate"],
   receipts.fri,
   receipts.inputs,
   receipts.certify,
   receipts.settle,
   mixed,
-  receipts.batch1,
-  receipts.batch2,
-  receipts.batch4,
-  receipts.batch8,
-  receipts.batch16,
+  ...batches,
 ];
 
 /**
@@ -314,7 +160,7 @@ const median = (values: bigint[]) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
-const DAYS = 30;
+const DAYS = benchmark.prices.days;
 const SAMPLES = 90;
 const SAMPLE_BLOCKS = 128;
 const CANDLES =
@@ -323,8 +169,9 @@ const CANDLES =
 interface Prices {
   /** The window: DAYS whole UTC days ending at `end` (exclusive), and its first and last block. */
   end: string;
-  firstBlock: string;
-  lastBlock: string;
+  // The paper records rounded medians without the underlying block interval.
+  firstBlock?: string;
+  lastBlock?: string;
   /** Median base fee and median 50th-percentile tip over the sampled blocks, in wei. */
   baseFee: string;
   tip: string;
@@ -421,19 +268,54 @@ async function fetchPrices(): Promise<Prices> {
     eth: (closes[DAYS / 2 - 1] + closes[DAYS / 2]) / 2,
   };
 }
-// --snapshot FILE: reuse the prices saved in FILE, or fetch them and save them there, so that
-// several runs (LaTeX, Markdown, appendix) price every table alike.
-const snapshotAt = process.argv.indexOf("--snapshot");
-const snapshot = snapshotAt < 0 ? undefined : process.argv[snapshotAt + 1];
-let prices: Prices;
-try {
-  assert.ok(snapshot);
-  prices = JSON.parse(await readFile(snapshot, "utf8"));
-} catch {
-  prices = await fetchPrices();
-  if (snapshot)
-    await writeFile(snapshot, JSON.stringify(prices, null, 2) + "\n");
+const md = process.argv.includes("--md");
+const group = (n: number) => Math.round(n).toLocaleString("en-US");
+function printRow(cells: string[]) {
+  console.log(md ? `| ${cells.join(" | ")} |` : `${cells.join(" & ")} \\\\`);
 }
+
+if (process.argv.includes("--batches")) {
+  assert.ok(
+    !process.argv.includes("--appendix"),
+    "choose --batches or --appendix",
+  );
+  for (const { count, gas } of batches) {
+    const average = gas / count;
+    const delta = Math.round(
+      100 * (average / receipts["withdraw-eth-two"].gas - 1),
+    );
+    const sign = delta < 0 ? (md ? "−" : "$-$") : md ? "+" : "$+$";
+    printRow([
+      String(count),
+      group(gas),
+      group(average),
+      sign + Math.abs(delta) + (md ? "%" : "\\%"),
+    ]);
+  }
+  process.exit(0);
+}
+
+async function tablePrices(): Promise<Prices> {
+  const index = process.argv.indexOf("--snapshot");
+  if (index < 0)
+    return process.argv.includes("--live") ? fetchPrices() : benchmark.prices;
+  assert.ok(
+    !process.argv.includes("--live"),
+    "choose --live or --snapshot FILE",
+  );
+  const path = process.argv[index + 1];
+  assert.ok(path && !path.startsWith("--"), "expected --snapshot FILE");
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const prices = await fetchPrices();
+  await writeFile(path, JSON.stringify(prices, null, 2) + "\n");
+  return prices;
+}
+
+const prices = await tablePrices();
 const baseFee = BigInt(prices.baseFee);
 const tip = BigInt(prices.tip);
 const typical = baseFee + tip;
@@ -442,7 +324,6 @@ assert.ok(eth > 0, "ETH price");
 
 const gwei = (wei: bigint) => Number(wei) / 1e9;
 const usd = (gas: number, weiPerGas: number) => (gas * weiPerGas * eth) / 1e18;
-const group = (n: number) => Math.round(n).toLocaleString("en-US");
 const fixedWei = FIXED_GWEI * 1e9;
 
 const day = new Date(prices.end).toLocaleDateString("en-GB", {
@@ -451,12 +332,15 @@ const day = new Date(prices.end).toLocaleDateString("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
+const range =
+  prices.firstBlock && prices.lastBlock
+    ? ` (blocks ${prices.firstBlock}-${prices.lastBlock})`
+    : "";
 console.log(
-  `% median base fee ${gwei(baseFee).toFixed(3)} gwei, median tip ${gwei(tip).toFixed(3)} gwei ` +
-    `(blocks ${prices.firstBlock}-${prices.lastBlock}), ETH median close $${eth.toFixed(2)}, ` +
+  `% median base fee ${gwei(baseFee).toFixed(3)} gwei, median tip ${gwei(tip).toFixed(3)} gwei${range}` +
+    `, ETH median close $${eth.toFixed(2)}, ` +
     `${DAYS} days to ${day}`,
 );
-const md = process.argv.includes("--md");
 const dollars = (n: number) => (md ? `$${n.toFixed(2)}` : `\\$${n.toFixed(2)}`);
 for (const row of process.argv.includes("--appendix") ? APPENDIX : TABLE) {
   const per = row.per ?? 1;
@@ -469,5 +353,5 @@ for (const row of process.argv.includes("--appendix") ? APPENDIX : TABLE) {
     dollars(usd(gas, Number(typical))),
     dollars(usd(gas, fixedWei)),
   ];
-  console.log(md ? `| ${cells.join(" | ")} |` : `${cells.join(" & ")} \\\\`);
+  printRow(cells);
 }

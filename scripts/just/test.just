@@ -301,6 +301,11 @@ test-relayer-fork *args: build-sdk build-contracts
 test-mixed-batches *args: build-sdk build-contracts build-stark-cli check-stark-prover
     {{node}} scripts/tests/integration/ethereum-mixed-batches.ts "$@"
 
+# SEAL-funded margin versus a fresh wallet, real proofs on an Ethereum fork.
+[group('fork')]
+test-pool-margin-fork: build-sdk build-contracts
+    {{node}} scripts/tests/integration/pool-margin-fork.ts
+
 # Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
 [group('fork')]
 test-statement-fork *args: build-sdk build-contracts
