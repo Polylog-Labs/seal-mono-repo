@@ -7,8 +7,8 @@ import type { AccountVault, Session } from "./types";
 
 /**
  * Device-local bookkeeping for each backup: when it was last saved and which
- * account history it captured. Timestamps and history hashes only; never sent
- * anywhere and never needed to restore. A downloaded file, the automatic
+ * account history it captured. A flag records a single upload destination.
+ * These reminders stay on this device. A downloaded file, the automatic
  * relayer backup and the folder copy are tracked separately.
  */
 const BACKUP = "seal:backup-record:";
@@ -33,13 +33,14 @@ const DAY = 86_400_000;
 
 interface BackupRecord {
   savedAt: number;
+  /** Only the last completed upload can establish this. No endpoint names. */
+  singleDestination?: true;
   /** Digest of what a restore needs, per network copy, as captured in the file. */
   heads: Record<string, string>;
 }
 export type BackupState =
   | { kind: "none" }
-  | { kind: "current"; savedAt: number }
-  | { kind: "outdated"; savedAt: number };
+  | { kind: "current" | "outdated"; savedAt: number; singleDestination?: true };
 
 function read(
   id: string,
@@ -106,10 +107,17 @@ export function recordBackup(
   savedAt = Date.now(),
   destination: BackupDestination = "file",
   digest = recoveryDigest(session.vault),
+  stored?: number,
 ) {
   write(
     session.address,
-    { savedAt, heads: { [session.storageKey]: digest } },
+    {
+      savedAt,
+      heads: { [session.storageKey]: digest },
+      ...(destination === "relayer" && stored === 1
+        ? { singleDestination: true }
+        : {}),
+    },
     destination,
   );
 }
@@ -133,9 +141,16 @@ export function backupState(
   const current = recoveryDigest(session.vault);
   const captured = record.heads[session.storageKey];
   // A network copy with nothing in it holds nothing the file lacks.
-  if (current === captured || (!captured && current === NOTHING))
-    return { kind: "current", savedAt: record.savedAt };
-  return { kind: "outdated", savedAt: record.savedAt };
+  return {
+    kind:
+      current === captured || (!captured && current === NOTHING)
+        ? "current"
+        : "outdated",
+    savedAt: record.savedAt,
+    ...(destination === "relayer" && record.singleDestination === true
+      ? { singleDestination: true }
+      : {}),
+  };
 }
 
 /** True when any backup (file, relayer or folder) holds the account as it is now. */

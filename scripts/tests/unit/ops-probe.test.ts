@@ -102,6 +102,68 @@ test("a healthy app and relayer pass every check", async () => {
   assert.ok(checks.some((check) => check.name === "metrics executor runway"));
 });
 
+const archive = {
+  format: "seal-backup-v2",
+  bucket: 1_048_576,
+  readable: true,
+  writable: true,
+};
+const archiveOrigin = "https://backup.example";
+
+test("archive monitoring checks only selected origins and never looks up a slot or a peer", async () => {
+  const seen: string[] = [];
+  const addresses = [archiveOrigin, "https://other.example"];
+  const checks = await probe(
+    options({ relayer: null, apps: [], backups: addresses }),
+    async (input, init) => {
+      seen.push(String(input));
+      assert.equal(init?.redirect, "error");
+      return Response.json({
+        ...archive,
+        peers: ["https://unselected.example"],
+        writable: String(input).startsWith(archiveOrigin),
+      });
+    },
+  );
+  assert.deepEqual(
+    seen,
+    addresses.map((origin) => origin + "/archive/backup/info"),
+  );
+  assert.deepEqual(failed(checks), ["backup https://other.example writes"]);
+  assert.equal(JSON.stringify(checks).includes("unselected"), false);
+});
+
+test("archive monitoring distinguishes read outages, low write headroom and invalid replies", async () => {
+  const name = "backup " + archiveOrigin;
+  const check = async (reply: () => Response) => {
+    const checks = await probe(
+      options({ backups: [archiveOrigin] }),
+      healthy({ [archiveOrigin + "/archive/backup/info"]: reply }),
+    );
+    assert.equal(JSON.stringify(checks).includes("untrusted"), false);
+    return failed(checks);
+  };
+  assert.deepEqual(await check(() => Response.json(archive)), []);
+  assert.deepEqual(
+    await check(() => Response.json({ ...archive, readable: false })),
+    [name + " reads"],
+  );
+  assert.deepEqual(
+    await check(() => Response.json({ ...archive, writable: "true" })),
+    [name + " writes"],
+  );
+  for (const response of [
+    () => new Response("untrusted", { status: 503 }),
+    () => new Response("untrusted"),
+    () => Response.json({ ...archive, format: "untrusted" }),
+    () => Response.json({ ...archive, bucket: 42 }),
+    () => {
+      throw new Error("untrusted");
+    },
+  ])
+    assert.deepEqual(await check(response), [name]);
+});
+
 test("a stale head, a paused or underfunded executor and the wrong chain each fail", () => {
   const limits = options();
   for (const [change, name] of [
@@ -193,6 +255,7 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   const scratch = await mkdtemp(join(tmpdir(), "seal-probe-rehearsal-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   let relayerDown = false;
+  let writable = true;
   let servedHtml = INDEX;
   const server = createServer((request, response) => {
     switch (request.url) {
@@ -205,6 +268,11 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
             "content-type": "application/json",
           })
           .end(JSON.stringify(health()));
+        break;
+      case "/archive/backup/info":
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ ...archive, writable }));
         break;
       case "/relay/metrics":
         response.writeHead(200).end(METRICS);
@@ -248,6 +316,8 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
           url,
           "--relayer",
           url,
+          "--backup",
+          url + "/",
           "--chain-id",
           "1",
           "--manifest",
@@ -270,6 +340,10 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
     assert.deepEqual(failed(JSON.parse(output)), failures);
   };
   await run([]);
+  writable = false;
+  await run([`backup ${url} writes`]);
+  writable = true;
+  await run([]);
   relayerDown = true;
   await run(["relayer health"]);
   relayerDown = false;
@@ -278,6 +352,30 @@ test("the probe CLI reports a relayer outage and mismatched release, then clears
   await run([`site ${url} release`]);
   servedHtml = INDEX;
   await run([]);
+});
+
+test("the backup flag rejects wallet paths and credentials without printing them", async () => {
+  const command = fileURLToPath(new URL("../../ops/probe.ts", import.meta.url));
+  for (const invalid of [
+    "https://private@example.org",
+    "https://example.org/private",
+    "https://example.org/?key=private",
+  ]) {
+    await assert.rejects(
+      promisify(execFile)(process.execPath, [
+        "--experimental-strip-types",
+        command,
+        "--backup",
+        invalid,
+      ]),
+      (error: { code: number; stderr: string }) => {
+        assert.equal(error.code, 2);
+        assert.match(error.stderr, /--backup requires/);
+        assert.doesNotMatch(error.stderr, /private/);
+        return true;
+      },
+    );
+  }
 });
 
 test("a different pool on the correct chain fails the relayer check", () => {

@@ -144,6 +144,13 @@ it("keeps the folder current after each change, and the relayer copy on its own 
     expect(backupState(session, "relayer").kind).toBe("current"),
   );
 
+  expect(backupState(session, "relayer")).toMatchObject({
+    singleDestination: true,
+  });
+  expect(backupState(session, "folder")).not.toHaveProperty(
+    "singleDestination",
+  );
+
   // A change writes a folder generation; the relayer copy waits for its time.
   const address = paymentAddress({
     ...(await deriveRootKeys(createRootPhrase())),
@@ -153,9 +160,26 @@ it("keeps the folder current after each change, and the relayer copy on its own 
   await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(2));
   await pause(60);
   expect(uploadBackup).toHaveBeenCalledTimes(1);
-  // "Back up now" goes at once.
+  expect(backupState(session, "relayer")).toMatchObject({
+    kind: "outdated",
+    singleDestination: true,
+  });
+  // A second confirmed destination clears the warning on the next successful save.
+  vi.mocked(uploadBackup).mockResolvedValueOnce({
+    index: 1,
+    stored: ["https://one.example", "https://two.example"],
+    missed: [],
+    stale: false,
+  });
   kickAutoBackup(session, "relayer", true);
   await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(2));
+
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer")).toMatchObject({ kind: "current" }),
+  );
+  expect(backupState(session, "relayer")).not.toHaveProperty(
+    "singleDestination",
+  );
 
   stop();
   session.vault.contacts = [];

@@ -2274,6 +2274,7 @@
   "Only an Aave position’s withdrawal is paid by Aave. The app first moves this idle balance to the token’s Aave position, a private proof and transaction of its own, then withdraws it from there. Both are public SEAL transactions.": "Aaveが支払うのは、Aaveポジションからの出金だけです。アプリはまずこの未運用残高をトークンのAaveポジションに移し（それ自体にプライベートな証明とトランザクションが1つずつ必要です）、次にそこから出金します。どちらも公開のSEALトランザクションです。",
   "Only for this payer. Nothing links it to your other addresses.": "この支払人専用です。ほかのアドレスとは結びつきません。",
   "Only integers are allowed": "整数のみ使用できます",
+  "Only one relayer confirmed the last backup. Keep a separate file or folder copy.": "前回のバックアップを確認したリレイヤーは1つだけです。ファイルやフォルダにも別のコピーを保存してください。",
   "Only that a private payment happened": "プライベートな支払いがあったことだけ",
   "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.": "変わるのは、このブラウザのコピーのロックだけです。忘れた場合は、リカバリーフレーズで復元して新しく設定してください。",
   "Only the recipient can claim during the first 7 days.": "最初の7日間に受け取れるのは受取人だけです。",
