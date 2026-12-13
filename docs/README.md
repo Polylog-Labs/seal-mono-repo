@@ -10,6 +10,7 @@ SEAL is self-custodial and permissionless. Your 24 recovery words hold every key
 no upgrade keys, pause switch or deposit allowlist. Frontends and relayers can independently opt into screening funding addresses. Both default to off. Once funds are in the pool, private spending requires no operator approval.
 
 Read the white paper, [SEAL: A Permissionless Shielded Pool for Confidential Trading and DeFi on Ethereum](public/whitepaper.pdf) (PDF).
+Section 9 describes the hosted frontend at the time of submission. For the current opt-in screening policy, see the [deposit guide](guides/DEPOSIT.md).
 
 > [!NOTE]
 >

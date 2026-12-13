@@ -669,7 +669,7 @@ A public hedge by an RFQ maker can suggest a trade's size or direction. The wall
 \section{Screening and disclosure}\label{sec:9}
 
 
-SEAL accepts deposits without a protocol-level address check. Frontend screening is off by default. An operator can opt in to check funding addresses locally in the browser against a public list, refusing a listed address before review and again before the wallet signs. A relayer operator can separately opt into screening the sponsored deposits and deposit addresses it handles. These checks run in interfaces, so a deposit sent directly to the pool follows the usual path~\cite{crops,deposit-screening}.
+SEAL accepts deposits without a protocol-level address check. The hosted frontend screens deposit funding addresses against a public dataset of labelled addresses, and refuses a listed address before review and again before the wallet signs. A self-hosted build defaults to screening off, and a relayer operator can opt into screening the sponsored deposits and deposit addresses it handles. These checks run in interfaces, so a deposit sent directly to the pool follows the usual path~\cite{crops,deposit-screening}.
 
 Users can export a PDF account statement covering their full history or a chosen period. Its machine-readable attachment contains note openings and transact proofs bound to the statement's hash. Each proof covers one or two ordinary notes at their original leaf indices in a tree containing only those notes. The proofs demonstrate control of the spending key and expire at time zero, so they cannot settle.
 
