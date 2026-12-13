@@ -470,10 +470,11 @@ const lower = (s: string) => s.toLowerCase();
 /** `work`, or the signal's reason as soon as it aborts. */
 function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work;
-  if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
+    // The work can itself trigger cancellation. Still observe its rejection.
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
     work
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", stop));
@@ -1102,27 +1103,47 @@ export class PositionWallet {
     const signal = this.options.signal?.();
     signal?.throwIfAborted();
     await abortable(commit(), signal);
-    const started = Date.now();
-    for (;;) {
-      // An RPC that fails one read mid-wait is read again at the next poll.
-      let failed: unknown;
-      const next = await abortable(
-        this.sync().catch((error) => {
-          failed = error;
-          return undefined;
-        }),
-        signal,
+    signal?.throwIfAborted();
+
+    // The signer controls how long the commit takes. Bound both the reads and
+    // the delays that follow, including a read that never answers.
+    const wait = new AbortController();
+    const cancel = () => wait.abort(signal?.reason);
+    const budget = COMMIT_WAIT_SECONDS * 1000;
+    const deadline = Date.now() + budget;
+    let lastFailure: unknown;
+    const timeout = () =>
+      lastFailure ??
+      new Error(
+        "Your notes weren't ready for the order in time. Nothing was placed: try again.",
       );
-      const found = next?.committedRoot(index + 1);
-      if (next && found)
-        return { view: next, root: { ...found, fresh: false } };
-      if (Date.now() - started >= COMMIT_WAIT_SECONDS * 1000) {
-        if (failed) throw failed;
-        throw new Error(
-          "Your notes weren't ready for the order in time. Nothing was placed: try again.",
+    const checkDeadline = () => {
+      wait.signal.throwIfAborted();
+      // A suspended page can resume a promise before its timer runs.
+      if (Date.now() >= deadline) throw timeout();
+    };
+    const timer = setTimeout(() => wait.abort(timeout()), budget);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      for (;;) {
+        checkDeadline();
+        const next = await abortable(
+          this.sync().catch((error) => {
+            lastFailure = error;
+            return undefined;
+          }),
+          wait.signal,
         );
+        if (next) lastFailure = undefined;
+        checkDeadline();
+        const found = next?.committedRoot(index + 1);
+        if (next && found)
+          return { view: next, root: { ...found, fresh: false } };
+        await pause(this.options.pollMilliseconds ?? 2000, wait.signal);
       }
-      await pause(this.options.pollMilliseconds ?? 2000, signal);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
@@ -3017,6 +3038,8 @@ export interface IntentRequest {
    * How a limit order whose notes no committed root holds gets one, once, before it is proved:
    * `commit` sends `commitRoot()` (the signer's transaction), and `fee`, when a relayer is paid
    * for it, is its fee note, which the order's output 2 pays. Used only when a commit is needed.
+   * After `commit` resolves, the wallet waits up to `COMMIT_WAIT_SECONDS` for the root in the
+   * logs. A timeout stops this order before proving. It cannot undo a transaction already sent.
    */
   rootCommit?: {
     fee?: { precommitment: string; shares: bigint };

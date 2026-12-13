@@ -22,8 +22,9 @@
  *  8. Recovery: a new wallet of Alice's words with no saved state and a new pool history rebuilds
  *     the same balances.
  *  9. Alice pays a payment link; Bob claims it from its file.
- * 10. Alice proves and places an intent, which IntentAdapter.validate accepts, and its note stays
- *     reserved; the sponsored-deposit digest and a deposit address equal the contracts' own.
+ * 10. Alice places an intent and reserves its note. Bob proves one against a new root committed
+ *     for the note he just claimed. IntentAdapter.validate accepts both. The sponsored-deposit
+ *     digest and a deposit address match the contracts.
  * 11. Relayed, by an in-process relayer that follows the wire contract (#558,
  *     scripts/tests/fixtures/relayer-wire/hash-based): it quotes, opens each sealed frame with its
  *     submission key and sends the actions from its own key. Alice pays Bob through it (fee note),
@@ -603,7 +604,8 @@ try {
   );
 
   say("9. payment link: Bob claims it from its file");
-  const link = await alice.transfer(aliceSigner, ETH, 10_000_000n, "link");
+  const linkShares = 10_000_000n;
+  const link = await alice.transfer(aliceSigner, ETH, linkShares, "link");
   assert.equal(link.file.kind, "link");
   assert.ok(link.file.linkSk);
   const bobEth = await shares(bob, ETH);
@@ -613,8 +615,8 @@ try {
   assert.ok(linkSk);
   await assert.rejects(bob.importPayment(incomplete), /link's key is missing/);
   await bob.importPayment(JSON.parse(JSON.stringify(linkFile)));
-  await bob.claim(bobSigner, link.commitment);
-  assert.equal(await shares(bob, ETH), bobEth + 10_000_000n);
+  const fromLink = await bob.claim(bobSigner, link.commitment);
+  assert.equal(await shares(bob, ETH), bobEth + linkShares);
 
   say("10. the adapters agree: intent, sponsored deposit, deposit address");
   const now = BigInt((await rpc.getBlock("latest"))!.timestamp);
@@ -653,6 +655,29 @@ try {
     false,
     "the intent's note is reserved",
   );
+
+  // The previous root includes the link, but not Bob's new note from claiming it.
+  const notesFromLink = [fromLink.commitment];
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), true);
+  let commits = 0;
+  const writer = new Contract(contracts.pool, SEAL_POOL_ABI, bobSigner);
+  const deferred = await bob.prepareIntent({
+    ...request,
+    sellShares: linkShares,
+    notes: notesFromLink,
+    rootCommit: {
+      async commit() {
+        commits++;
+        await (await writer.commitRoot()).wait();
+      },
+    },
+  });
+  assert.equal(commits, 1);
+  assert.deepEqual(deferred.notes, notesFromLink);
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), false);
+  const [deferredId] = await intents.validate(intentTuple(deferred.intent));
+  assert.equal(deferredId, deferred.id);
+
   const deposits = new Contract(
     contracts.depositAdapter,
     DEPOSIT_ADAPTER_ABI,
