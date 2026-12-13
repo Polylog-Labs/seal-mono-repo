@@ -4,6 +4,7 @@ import SealStark.TransactStatement
 import SealStark.TransactRootLane0
 import SealStark.DirectRootGate
 import SealStark.InputCommitment
+import SealStark.InputPath
 import SealStark.TransactSettlement
 import SealStark.TraceMask
 import SealStark.ShareGates

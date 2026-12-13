@@ -365,7 +365,13 @@ fn root_lanes(
                 * (local(COL_OUTPUT + lane) - var(BaseEntry::Public, public + lane)))
     });
     let matches = exported(expressions, expected);
-    let lanes = matches
+    let lanes = render_lanes(&matches);
+    let indices = matches.iter().map(|(index, _)| *index).collect();
+    (indices, matches[0].1.clone(), lanes)
+}
+
+fn render_lanes(matches: &[(usize, String); DIGEST]) -> String {
+    matches
         .iter()
         .enumerate()
         .map(|(lane, (_, expression))| {
@@ -377,9 +383,7 @@ fn root_lanes(
             format!("  | {pattern} => {expression}")
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    let indices = matches.iter().map(|(index, _)| *index).collect();
-    (indices, matches[0].1.clone(), lanes)
+        .join("\n")
 }
 
 fn selector_table(period: &[F]) -> String {

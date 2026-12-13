@@ -663,11 +663,24 @@ a real input with a nonzero commitment. A witness can select a single
 nonzero lane even if the sum of all eight lanes cancels. This equivalence
 does not assert satisfiability of the intermediate hash or path equations.
 
-`InputCommitment.Profile.occupied` uses the commitment and public-root
-checks together. With the remaining forwarding and path equations and the
-public snapshot root, a real input identifies an existing note at its index
-or gives two distinct hash inputs with the same output. The theorem has
-no premise that the commitment is nonzero.
+**From the commitment to the path.** The first eight words at the
+nullifier (NF) row are the leaf at the start of the Merkle path.
+`InputCommitment.transact_link` derives the one-step copy from CM to NF.
+`consolidate_link` checks both copies through the intermediate register on
+the NK row. Each proof also derives that a dummy contributes zero shares.
+
+| Direct input | CM to next row | NK to NF | Zero shares on dummy |
+| --- | ---: | ---: | ---: |
+| Transact | 266–273 | Direct from CM | 275–282 |
+| Consolidate | 206–213 | 240–247 | 215–222 |
+
+`InputCommitment.Link.occupied` combines those results with the public-root
+and nonzero checks. Given the remaining path and counter equations and a
+public root matching the snapshot, a real input identifies a note at its
+index or gives a hash collision. The proof uses no separate assumption that
+the commitment is nonzero. It still needs a trace satisfying the emitted
+gates. Extracting that trace from verifier acceptance and linking the hash
+permutation to all of the path rows remain open.
 
 To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the

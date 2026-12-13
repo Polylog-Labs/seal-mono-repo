@@ -10,6 +10,7 @@ namespace Transact
 abbrev traceRows : Nat := 256
 abbrev dummyColumn : Nat := 167
 abbrev digestColumn : Nat := 148
+abbrev registerColumn : Nat := 169
 abbrev witnessColumn : Nat := 199
 abbrev keySelector : Nat := 0
 abbrev cmSelector : Nat := 7
@@ -17,6 +18,7 @@ abbrev keepSelector : Nat := 12
 
 def keyRows : Vector Nat 2 := #v[0, 48]
 def cmRows : Vector Nat 2 := #v[6, 54]
+def nfRows : Vector Nat 2 := #v[7, 55]
 
 def keyPeriod : Array Nat := #[
   1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -84,6 +86,30 @@ def nonzero (periodic traceRow : Nat → F) : F :=
 def copy (periodic traceRow nextRow : Nat → F) : F :=
   (periodic 12 * (nextRow 167 - traceRow 167))
 
+-- Constraints [275, 276, 277, 278, 279, 280, 281, 282]
+def dummyShare (lane : Fin 8) (periodic traceRow : Nat → F) : F :=
+  match lane.val with
+  | 0 => (periodic 7 * (traceRow 167 * traceRow 169))
+  | 1 => (periodic 7 * (traceRow 167 * traceRow 170))
+  | 2 => (periodic 7 * (traceRow 167 * traceRow 171))
+  | 3 => (periodic 7 * (traceRow 167 * traceRow 172))
+  | 4 => (periodic 7 * (traceRow 167 * traceRow 173))
+  | 5 => (periodic 7 * (traceRow 167 * traceRow 174))
+  | 6 => (periodic 7 * (traceRow 167 * traceRow 175))
+  | _ => (periodic 7 * (traceRow 167 * traceRow 176))
+
+-- Constraints [266, 267, 268, 269, 270, 271, 272, 273]
+def forward (lane : Fin 8) (periodic traceRow nextRow : Nat → F) : F :=
+  match lane.val with
+  | 0 => (periodic 7 * ((1 - traceRow 167) * (nextRow 0 - traceRow 148)))
+  | 1 => (periodic 7 * ((1 - traceRow 167) * (nextRow 1 - traceRow 149)))
+  | 2 => (periodic 7 * ((1 - traceRow 167) * (nextRow 2 - traceRow 150)))
+  | 3 => (periodic 7 * ((1 - traceRow 167) * (nextRow 3 - traceRow 151)))
+  | 4 => (periodic 7 * ((1 - traceRow 167) * (nextRow 4 - traceRow 152)))
+  | 5 => (periodic 7 * ((1 - traceRow 167) * (nextRow 5 - traceRow 153)))
+  | 6 => (periodic 7 * ((1 - traceRow 167) * (nextRow 6 - traceRow 154)))
+  | _ => (periodic 7 * ((1 - traceRow 167) * (nextRow 7 - traceRow 155)))
+
 end Transact
 
 namespace Consolidate
@@ -91,6 +117,7 @@ namespace Consolidate
 abbrev traceRows : Nat := 512
 abbrev dummyColumn : Nat := 167
 abbrev digestColumn : Nat := 148
+abbrev registerColumn : Nat := 168
 abbrev witnessColumn : Nat := 198
 abbrev keySelector : Nat := 6
 abbrev cmSelector : Nat := 5
@@ -98,6 +125,7 @@ abbrev keepSelector : Nat := 12
 
 def keyRows : Vector Nat 8 := #v[12, 76, 140, 204, 268, 332, 396, 460]
 def cmRows : Vector Nat 8 := #v[11, 75, 139, 203, 267, 331, 395, 459]
+def nfRows : Vector Nat 8 := #v[13, 77, 141, 205, 269, 333, 397, 461]
 
 def keyPeriod : Array Nat := #[
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
@@ -129,6 +157,41 @@ def nonzero (periodic traceRow : Nat → F) : F :=
 def copy (periodic traceRow nextRow : Nat → F) : F :=
   (periodic 12 * (nextRow 167 - traceRow 167))
 
+-- Constraints [215, 216, 217, 218, 219, 220, 221, 222]
+def dummyShare (lane : Fin 8) (periodic traceRow : Nat → F) : F :=
+  match lane.val with
+  | 0 => (periodic 5 * (traceRow 167 * traceRow 168))
+  | 1 => (periodic 5 * (traceRow 167 * traceRow 169))
+  | 2 => (periodic 5 * (traceRow 167 * traceRow 170))
+  | 3 => (periodic 5 * (traceRow 167 * traceRow 171))
+  | 4 => (periodic 5 * (traceRow 167 * traceRow 172))
+  | 5 => (periodic 5 * (traceRow 167 * traceRow 173))
+  | 6 => (periodic 5 * (traceRow 167 * traceRow 174))
+  | _ => (periodic 5 * (traceRow 167 * traceRow 175))
+
+-- Constraints [206, 207, 208, 209, 210, 211, 212, 213]
+def forward (lane : Fin 8) (periodic traceRow nextRow : Nat → F) : F :=
+  match lane.val with
+  | 0 => (periodic 5 * ((1 - traceRow 167) * (nextRow 168 - traceRow 148)))
+  | 1 => (periodic 5 * ((1 - traceRow 167) * (nextRow 169 - traceRow 149)))
+  | 2 => (periodic 5 * ((1 - traceRow 167) * (nextRow 170 - traceRow 150)))
+  | 3 => (periodic 5 * ((1 - traceRow 167) * (nextRow 171 - traceRow 151)))
+  | 4 => (periodic 5 * ((1 - traceRow 167) * (nextRow 172 - traceRow 152)))
+  | 5 => (periodic 5 * ((1 - traceRow 167) * (nextRow 173 - traceRow 153)))
+  | 6 => (periodic 5 * ((1 - traceRow 167) * (nextRow 174 - traceRow 154)))
+  | _ => (periodic 5 * ((1 - traceRow 167) * (nextRow 175 - traceRow 155)))
+
+-- Constraints [240, 241, 242, 243, 244, 245, 246, 247]
+def registerToLeaf (lane : Fin 8) (periodic traceRow nextRow : Nat → F) : F :=
+  match lane.val with
+  | 0 => (periodic 6 * (nextRow 0 - traceRow 168))
+  | 1 => (periodic 6 * (nextRow 1 - traceRow 169))
+  | 2 => (periodic 6 * (nextRow 2 - traceRow 170))
+  | 3 => (periodic 6 * (nextRow 3 - traceRow 171))
+  | 4 => (periodic 6 * (nextRow 4 - traceRow 172))
+  | 5 => (periodic 6 * (nextRow 5 - traceRow 173))
+  | 6 => (periodic 6 * (nextRow 6 - traceRow 174))
+  | _ => (periodic 6 * (nextRow 7 - traceRow 175))
 end Consolidate
 
 end SealStark.InputCommitmentData
