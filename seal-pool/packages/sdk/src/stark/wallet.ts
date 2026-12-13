@@ -42,6 +42,7 @@ import {
   ZeroHash,
   getAddress,
   hexlify,
+  isError,
   randomBytes,
   type Provider,
   type Signer,
@@ -1494,19 +1495,7 @@ export class PositionWallet {
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       await this.options.memos?.put(options.memo);
-      try {
-        transactionHash = await this.send(options.signer, options.call, () =>
-          this.markInFlight(id, "submitted"),
-        );
-      } catch (error) {
-        const sent = sentTransactionHash(error);
-        if (sent)
-          await this.markInFlight(id, "broadcast", { transactionHash: sent });
-        else if (staleRoot(error)) await this.dropInFlight(id);
-        else await this.cancelInFlight(id);
-        throw error;
-      }
-      await this.markInFlight(id, "broadcast", { transactionHash });
+      transactionHash = await this.send(options.signer, options.call, id);
       this.progress("syncing");
       await this.sync();
     }
@@ -1531,22 +1520,69 @@ export class PositionWallet {
     }
   }
 
-  /** Sends a call with `signer` and waits for its receipt; reverts throw. */
+  /** Track a wallet spend through signing, broadcast and confirmation. */
   private async send(
     signer: Signer,
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
-    before?: () => Promise<void>,
+    id?: string,
   ): Promise<string> {
-    await before?.();
+    if (id) await this.markInFlight(id, "submitted");
     this.progress("wallet");
-    const tx = await signer.sendTransaction({
-      ...call,
-      value: call.value ?? 0n,
-    });
+    let tx;
+    try {
+      tx = await signer.sendTransaction({ ...call, value: call.value ?? 0n });
+    } catch (error) {
+      if (!id) throw error;
+      const sent = sentTransactionHash(error);
+      if (sent)
+        await this.markInFlight(id, "broadcast", { transactionHash: sent });
+      else if (staleRoot(error)) await this.dropInFlight(id);
+      else if (
+        isError(error, "ACTION_REJECTED") ||
+        isError(error, "INSUFFICIENT_FUNDS") ||
+        (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
+      )
+        await this.cancelInFlight(id);
+      // An interrupted request may still reach the wallet. Keep the
+      // submitted record and its bounded grace period until sync resolves it.
+      throw error;
+    }
+
+    // A reload or RPC failure during wait() must not lose a broadcast.
+    if (id)
+      await this.markInFlight(id, "broadcast", { transactionHash: tx.hash });
     this.progress("confirming");
-    const receipt = await tx.wait();
-    if (!receipt || receipt.status !== 1)
-      throw new Error(`Transaction ${tx.hash} reverted`);
+    let receipt;
+    try {
+      receipt = await tx.wait();
+    } catch (error) {
+      if (isError(error, "TRANSACTION_REPLACED")) {
+        if (error.cancelled || error.reason !== "repriced") {
+          if (id && error.receipt) await this.cancelInFlight(id);
+          throw error;
+        }
+        // A fee bump mined the same call under a different hash.
+        receipt = error.receipt;
+      } else {
+        if (
+          id &&
+          isError(error, "CALL_EXCEPTION") &&
+          error.receipt?.status === 0
+        )
+          await this.cancelInFlight(id);
+        throw error;
+      }
+    }
+    if (id && receipt && receipt.hash !== tx.hash)
+      await this.markInFlight(id, "broadcast", {
+        transactionHash: receipt.hash,
+      });
+    if (receipt?.status === 0) {
+      if (id) await this.cancelInFlight(id);
+      throw new Error(`Transaction ${receipt.hash} reverted`);
+    }
+    if (receipt?.status !== 1)
+      throw new Error(`No confirmed receipt for transaction ${tx.hash}`);
     return receipt.hash;
   }
 
@@ -2849,7 +2885,7 @@ export class PositionWallet {
   /** Sends a recorded action again, the same proof and memo, through `relay`. */
   async retryInFlight(id: string, relay: Pick<PositionActionRelay, "submit">) {
     const record = this.state.inFlight.find((r) => r.id === id);
-    if (!record?.request || isFinalInFlight(record.state))
+    if (!record?.request || record.released || isFinalInFlight(record.state))
       throw new Error("This action has nothing left to send");
     if (this.chainTime > record.deadline)
       throw new Error("This action expired. Nothing moved; start it again.");
@@ -2988,6 +3024,8 @@ export class PositionWallet {
     if (record.state === "proved")
       this.state.inFlight = this.state.inFlight.filter((r) => r !== record);
     else {
+      // Sync still needs the nullifiers to recognize a late receipt.
+      record.released = true;
       record.notes = [];
       record.updatedAt = Date.now();
     }
