@@ -3,7 +3,7 @@
 # to verify the pinned bytes shipped in the wallet. Make
 # fresh notes with the CLI, prove a transfer (2 inputs, a private relayer fee note) and a
 # consolidation (3 notes + 5 dummies) with WASM from JSON witnesses, prove the transfer a second
-# time to check that masks and salts are fresh per call (docs/ZK.md §10), prove it as a batch slot
+# time to check that masks and salts are fresh per call (docs/hash-based/ZK.md §10), prove it as a batch slot
 # and check it with `seal-stark batch-check` (the relayer's admission check), check that
 # `seal-stark transact --witness` and `seal-stark consolidate --witness` accept the same witnesses, and verify
 # both WASM proofs with TransactVerifierP100T and ConsolidateVerifierP100T in forge

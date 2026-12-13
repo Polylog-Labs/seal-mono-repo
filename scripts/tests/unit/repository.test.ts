@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { measuredGasDigest } from "../../lib/measured-gas-sources.ts";
 import type { MixedBatch } from "../integration/ethereum-mixed-batches.ts";
 import { pages, unpublished } from "../../../docs/pages.ts";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -244,6 +245,29 @@ test("the UI's gas budgets cover the hash-based pool's measured receipts", () =>
   );
 });
 
+// The archived forks predate three NatSpec edits. Keep the original receipts
+// intact and reconstruct their exact source digest from the bytecode comparison.
+// Any other change, including a further edit to one of those files, must fail.
+function checkBatchSources(receiptDigest: string) {
+  const { sources } = JSON.parse(
+    readFileSync(resolve(root, "config/measured-gas.json"), "utf8"),
+  );
+  assert.equal(measuredGasDigest(sources.files), sources.digest);
+  if (receiptDigest === sources.digest) return;
+  const { changes } = JSON.parse(
+    readFileSync(
+      resolve(root, "docs/operations/evidence/ethereum-batch-natspec.json"),
+      "utf8",
+    ),
+  );
+  const original = { ...sources.files };
+  for (const { file, beforeSha256, afterSha256 } of changes) {
+    assert.equal(original[file], afterSha256, file);
+    original[file] = beforeSha256;
+  }
+  assert.equal(measuredGasDigest(original), receiptDigest);
+}
+
 test("mixed withdrawal receipts reconcile with the pinned prover and the relayer's gas allowance", () => {
   const json = (file: string) =>
     JSON.parse(readFileSync(resolve(root, file), "utf8"));
@@ -253,10 +277,7 @@ test("mixed withdrawal receipts reconcile with the pinned prover and the relayer
   assert.equal(report.chainId, 31337);
   assert.equal(report.fork.chainId, 1);
   assert.match(report.fork.blockHash, /^0x[0-9a-f]{64}$/);
-  assert.equal(
-    report.sourceDigest,
-    json("config/measured-gas.json").sources.digest,
-  );
+  checkBatchSources(report.sourceDigest);
   const recipients = new Set<string>();
   const nullifiers = new Set<string>();
   const transactions = new Set<string>();
@@ -333,10 +354,7 @@ test("one expired batch slot keeps its funds and pays no executor fee", () => {
   );
   assert.equal(report.chainId, 31337);
   assert.equal(report.fork.chainId, 1);
-  assert.equal(
-    report.sourceDigest,
-    json("config/measured-gas.json").sources.digest,
-  );
+  checkBatchSources(report.sourceDigest);
   const hash = /^0x[0-9a-f]{64}$/;
   assert.match(report.fork.blockHash, hash);
   assert.equal(report.batches.length, 1);

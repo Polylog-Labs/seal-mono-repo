@@ -1,5 +1,5 @@
 /-!
-# The arithmetic of the soundness bound (FV-3, docs/SOUNDNESS.md §5)
+# The arithmetic of the soundness bound (FV-3, docs/hash-based/SOUNDNESS.md §5)
 
 The direct transact proof (`TransactAir⟨2, 3⟩`) at P100T: committed degree bound k = 2^9,
 evaluation domain n = 2^19, FRI arities 8, 8, 8 down to a constant, 17 queries, 22-bit query
@@ -8,12 +8,12 @@ chunks, and a challenge field of p^5 elements.
 
 All terms are taken at m = 9, that is at agreement a = (1 + 1/(2m))·√(k/n) = (19/18)·2^-5.
 Each theorem states that one round's error is at most 2^-105, as `numerator · 2^105 ≤
-denominator`, and `decide` checks it. Together they give the 105 bits of docs/SOUNDNESS.md.
+denominator`, and `decide` checks it. Together they give the 105 bits of docs/hash-based/SOUNDNESS.md.
 (BCHKS25's count in place of DKT26's gives 103 bits at m = 3, computed in
 `seal_core::soundness`; OPEN_QUESTIONS Q14.)
 
 Only the arithmetic is checked here. The theorems that turn these numbers into error
-probabilities are premises (docs/SOUNDNESS.md §3): the Johnson bound, DKT26 Theorem 5.12 (in
+probabilities are premises (docs/hash-based/SOUNDNESS.md §3): the Johnson bound, DKT26 Theorem 5.12 (in
 ArkLib), the round-by-round FRI analysis of GMW25 (in ArkLib) and the DEEP-ALI argument.
 -/
 

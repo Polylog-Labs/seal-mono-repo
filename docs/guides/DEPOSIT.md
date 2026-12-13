@@ -45,7 +45,7 @@ a different, boolean authorization format; the standard permit flow must not
 be used for it. USDT, WETH and WBTC use wallet approvals. The app verifies the
 configured permit domain before requesting a signature.
 
-Sepolia's Earn positions use a mock Aave V3 market that pays fixed test rates on Aave's test tokens: 5% for USDC, USDT and DAI, 2% for ETH and 1% for WBTC. Get the [registered test assets](NETWORKS.md#support-by-network) from [Aave’s testnet faucet](https://aave.com/docs/aave-v3/smart-contracts/testing-and-debugging). The app detects permits before requesting a signature. Sepolia WETH uses a wallet approval.
+On Sepolia, ETH is available for custody only. The mock lending market pays fixed test rates on the four tokens listed in [Assets and positions](../protocol/DEPLOYMENTS.md#assets-and-positions). Get those tokens from [Aave’s testnet faucet](https://aave.com/docs/aave-v3/smart-contracts/testing-and-debugging). The app checks permit support before requesting a signature.
 
 Keep the saved account data while execution is pending. If the page reloads or
 the service response is interrupted, the app reconciles the saved intent with

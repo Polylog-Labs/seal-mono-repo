@@ -384,7 +384,7 @@ const GALLERY: [string, string, ActivityDetail][] = (() => {
       {
         title: "Reclaimable send",
         summary:
-          "You can take it back 7 days after sending if it isn’t claimed.",
+          "If unclaimed, you can take it back 7 days after the pool first includes it in a committed root.",
         status: { label: "Claimed", tone: "done" },
         time,
         rows: [
