@@ -44,6 +44,12 @@ account.
    and what the file reveals.
 5. Send the file to whoever asked, like any other document.
 
+The report needs at least one ordinary note to prove it came from your account. A deposit or
+a claimed payment works, even if you later spent it. A pending payment alone cannot produce a
+key proof. If a date range leaves out every ordinary note and you have no remaining balance,
+widen the range or choose **Whole history**. SEAL stops before downloading a PDF when it cannot
+make a key proof.
+
 ## What the PDF shows
 
 The first page names your **account key**, the network and pool, the **statement block** and its

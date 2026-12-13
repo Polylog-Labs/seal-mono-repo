@@ -72,8 +72,8 @@ export interface InFlightRecord {
    */
   resend?: { witness: Partial<TransactWitness>; refund?: true };
   /**
-   * The relayer dropped this batch slot before it settled (`skipped`, `released`, `expired`): its
-   * notes are free again. It still reconciles from the chain.
+   * A cancelled action or dropped batch slot no longer reserves inputs.
+   * Its nullifiers and commitments still reconcile against the chain.
    */
   released?: true;
   quoteId?: string;
@@ -188,8 +188,7 @@ export function sentTransactionHash(error: unknown) {
 }
 
 /**
- * Whether `record` holds its notes at `chainTime`: while it is open, its batch slot not dropped
- * (`released`) and its hold not run out (`inFlightHoldsUntil`).
+ * An open record holds inputs until released or past its deadline or wallet grace period.
  */
 export const holdsNotes = (record: InFlightRecord, chainTime: bigint) =>
   !isFinalInFlight(record.state) &&
@@ -281,7 +280,7 @@ export function inFlightView(
   }[record.state];
   return {
     waitsFor,
-    choices: isFinalInFlight(record.state) ? [] : choices,
+    choices: isFinalInFlight(record.state) || record.released ? [] : choices,
     remaining,
   };
 }
@@ -293,6 +292,14 @@ export function upsertInFlight(
 ) {
   const at = records.findIndex((r) => r.id === record.id);
   if (at < 0) records.push(record);
+  else if (
+    record.state === "proved" &&
+    records[at].released &&
+    !isFinalInFlight(records[at].state)
+  )
+    // A fresh attempt may prove the same statement. Start a new hold
+    // without carrying over the previous transaction hash or release.
+    records[at] = record;
   else records[at] = mergeInFlight(records[at], record);
 }
 
@@ -312,8 +319,18 @@ export function mergeInFlight(
   if (a.id !== b.id) throw new Error("Different in-flight records");
   const [low, high] =
     ORDER.indexOf(a.state) <= ORDER.indexOf(b.state) ? [a, b] : [b, a];
+  // A wallet broadcast takes precedence over a stopped prompt from
+  // another device. A release of the broadcast itself still applies.
+  const { released, ...prior } = low;
+  const broadcastAfterPrompt =
+    low.via === "wallet" &&
+    low.state === "submitted" &&
+    !low.transactionHash &&
+    high.via === "wallet" &&
+    high.state === "broadcast" &&
+    high.transactionHash;
   return {
-    ...low,
+    ...prior,
     ...high,
     transactionHash: high.transactionHash ?? low.transactionHash,
     replacedBy: high.replacedBy ?? low.replacedBy,
@@ -324,8 +341,8 @@ export function mergeInFlight(
     ...((high.resend ?? low.resend)
       ? { resend: high.resend ?? low.resend }
       : {}),
-    // A slot either copy saw dropped stays released.
-    ...(a.released || b.released ? { released: true as const } : {}),
+    // A release at the same stage survives a restore in either order.
+    ...(released && !broadcastAfterPrompt ? { released } : {}),
     // At the same state, a note either copy released (cancel) stays released, whichever comes first.
     notes:
       a.state === b.state

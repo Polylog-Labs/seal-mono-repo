@@ -1,13 +1,9 @@
-// The shared vectors of docs/protocol/SPEC.md section 24.2, which every implementation reads.
+// Shared with docs/public/spec/seal-xwing-vectors.json. See docs/hash-based/SPEC.md §4.13.
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
+import { describe, expect, it, vi } from "vitest";
 import { shake256 } from "@noble/hashes/sha3.js";
-import { ml_kem768_x25519 } from "@noble/post-quantum/hybrid.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
-import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   XWING_CIPHERTEXT_BYTES,
   XWING_PUBLIC_KEY_BYTES,
@@ -96,6 +92,18 @@ describe("X-Wing", () => {
     );
     expect(() => xwingPublicKey(new Uint8Array(31), "viewing")).toThrow("32 bytes");
     expect(() => xwingPublicKey(new Uint8Array(1216), "viewing")).toThrow("32 bytes");
+  });
+  it.each(["importKey", "deriveBits"] as const)("opens the published vector when WebCrypto %s is unavailable", async (operation) => {
+    const { seed, ct, ss } = v.xwing.vectors[0];
+    const unavailable = vi.spyOn(globalThis.crypto.subtle, operation).mockRejectedValue(new Error("Unavailable"));
+    const key = new XWingSeedKey(hexToBytes(seed));
+    try {
+      expect(bytesToHex((await key.decapsulate(hexToBytes(ct)))!)).toBe(ss);
+      expect(unavailable).toHaveBeenCalled();
+    } finally {
+      key.close();
+      unavailable.mockRestore();
+    }
   });
   it("takes nothing from a WebCrypto that answers an all-zero result", async () => {
     vi.spyOn(globalThis.crypto.subtle, "deriveBits").mockResolvedValue(new ArrayBuffer(32));

@@ -356,6 +356,19 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
 test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
   browser,
 }) => {
+  await withdrawAaveUsdc(browser, "relayer");
+});
+
+test("an Aave USDC withdrawal sent by the wallet pays the full amount to the recipient", async ({
+  browser,
+}) => {
+  await withdrawAaveUsdc(browser, "wallet");
+});
+
+async function withdrawAaveUsdc(
+  browser: Browser,
+  sender: "wallet" | "relayer",
+) {
   const alice = await person(browser, { USDC: "1000" });
   try {
     const position = positionOf("USDC", "aave");
@@ -378,6 +391,14 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
     await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("100");
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
+    if (sender === "wallet") {
+      // Choose the wallet even though the relayer is available.
+      const methods = withdraw.getByRole("group", { name: "Submit with" });
+      await expect(
+        methods.getByRole("radio", { name: /ZK Intent Service/ }),
+      ).toBeEnabled();
+      await methods.getByRole("radio", { name: /Wallet/ }).check();
+    }
     await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
     await confirmAndFinish(
       alice.page,
@@ -395,13 +416,20 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
     );
     expect(payout).toBeDefined();
     const { assets, fee, relayer } = POOL.interface.parseLog(payout!)!.args;
-    expect(fee).toBeGreaterThan(0n);
     expect(assets).toBeGreaterThan(fee);
     expect(BigInt(await usdc.balanceOf(alice.wallet.address)) - before).toBe(
       assets - fee,
     );
     const receipt = await payout!.getTransactionReceipt();
     expect(receipt.status).toBe(1);
+    if (sender === "wallet") {
+      expect(receipt.from.toLowerCase()).toBe(
+        alice.wallet.address.toLowerCase(),
+      );
+      expect(fee).toBe(0n);
+      return;
+    }
+    expect(fee).toBeGreaterThan(0n);
     expect(receipt.from.toLowerCase()).toBe(environment.executor.toLowerCase());
     const payments = await usdc.queryFilter(
       usdc.filters.Transfer(seal.pool, relayer),
@@ -416,7 +444,7 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
   } finally {
     await alice.context.close();
   }
-});
+}
 
 test("a matured reclaim spends wallet gas when a connected relayer cannot quote", async ({
   browser,
@@ -514,6 +542,78 @@ test("a matured reclaim spends wallet gas when a connected relayer cannot quote"
       );
     } finally {
       await restoreForkClock(snapshot);
+    }
+  } finally {
+    await alice.context.close();
+  }
+});
+
+test("a delayed memo reaches the recipient on refresh without a payment link", async ({
+  browser,
+}) => {
+  const alice = await person(browser);
+  try {
+    const bob = await person(browser);
+    try {
+      await walletDeposit(alice.page, "ETH", "1", "idle");
+      await refreshUntil(alice.page, /ETH/);
+      const address = await receiveAddress(bob.page);
+      // Model a recipient reading a mined transfer before publication. Only
+      // the first GET is hidden. The sender and all later reads use the relayer.
+      const missed = new Set<string>();
+      const received = new Set<string>();
+      const prefix = environment.relayerUrl.replace(/\/$/, "") + "/memos/";
+      await bob.page.route(prefix + "0x*", (route) => {
+        const request = route.request();
+        if (request.method() !== "GET" || missed.has(request.url()))
+          return route.continue();
+        missed.add(request.url());
+        return route.fulfill({
+          status: 404,
+          headers: { "access-control-allow-origin": "*" },
+        });
+      });
+      bob.page.on("response", (response) => {
+        if (
+          response.request().method() === "GET" &&
+          response.status() === 200 &&
+          missed.has(response.url())
+        )
+          received.add(response.url());
+      });
+
+      const block = await rpc.getBlockNumber();
+      await send(alice.page, "ETH", "0.25", address);
+      await confirmAndFinish(
+        alice.page,
+        /^Review (direct|reclaimable) payment$/,
+        /^Confirm (transfer|payment)$/,
+        /Payment sent|Transfer sent/,
+      );
+      const transfers = await POOL.queryFilter(
+        POOL.filters.Transact(),
+        block + 1,
+      );
+      expect(transfers).toHaveLength(1);
+      const payment = POOL.interface.parseLog(transfers[0])!;
+      const url = prefix + payment.args.memoHash.toLowerCase();
+
+      await nav(bob.page, "Overview");
+      await expect(async () => {
+        if (!received.has(url))
+          await bob.page
+            .getByRole("button", { name: "Refresh balances", exact: true })
+            .click();
+        expect(received.has(url)).toBe(true);
+      }).toPass({ intervals: [1000, 2000, 5000], timeout: 120_000 });
+      await nav(bob.page, /^(Shielded transfers|Transfers)$/);
+      await expect(
+        bob.page.getByRole("region", { name: "Collect your payments" }),
+      ).toContainText("1 received payment", { timeout: 60_000 });
+      expect(alice.problems).toEqual([]);
+      expect(bob.problems).toEqual([]);
+    } finally {
+      await bob.context.close();
     }
   } finally {
     await alice.context.close();

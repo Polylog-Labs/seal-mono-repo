@@ -11,9 +11,10 @@
  *  1. Alice deposits ETH and USDC into their listed positions.
  *  2. Alice pays Bob ETH as a pending payment; Bob's memo scan recovers its opening, he imports the
  *     payment file, claims it and withdraws part of it to a separate recipient.
- *  3. The same with USDC from Alice's Aave position.
- *  4. Bob asks for a direct payment; Alice pays his precommitment with a memo, and Bob finds the
- *     note through the memo store alone.
+ *  3. The same with USDC from Alice's Aave position. Lose the withdrawal receipt and
+ *     recover the transaction from the saved account and pool history.
+ *  4. Bob finds a direct payment through the memo store. A fresh wallet without that store
+ *     recovers the same note from the file Alice exports after a restart.
  *  5. Alice pays Bob ETH from Aave, which Bob never claims: her reclaim is refused before seven
  *     days, then succeeds after time travel.
  *  6. Alice makes four USDC notes and withdraws more than two hold. The wallet consolidates
@@ -22,13 +23,16 @@
  *  8. Recovery: a new wallet of Alice's words with no saved state and a new pool history rebuilds
  *     the same balances.
  *  9. Alice pays a payment link; Bob claims it from its file.
- * 10. Alice proves and places an intent, which IntentAdapter.validate accepts, and its note stays
- *     reserved; the sponsored-deposit digest and a deposit address equal the contracts' own.
+ * 10. Alice places an intent and reserves its note. Bob proves one against a new root committed
+ *     for the note he just claimed. IntentAdapter.validate accepts both. The sponsored-deposit
+ *     digest and a deposit address match the contracts.
  * 11. Relayed, by an in-process relayer that follows the wire contract (#558,
  *     scripts/tests/fixtures/relayer-wire/hash-based): it quotes, opens each sealed frame with its
  *     submission key and sends the actions from its own key. Alice pays Bob through it (fee note),
  *     Bob withdraws through it (public fee) with no signer of his own, and Alice consolidates
  *     through it (the fee transact and the consolidation in one 192 KiB frame).
+ * 12. Alice cancels her intent. Alice and Bob prove an RFQ leg each, restart from their saved
+ *     states and settle the pair. Check both debits, both credits and the spent inputs.
  * It prints each proof's Node proving time.
  *
  * For the Rust service, run the separate relayer-seal-fork.ts suite.
@@ -46,6 +50,7 @@ import { readFileSync } from "node:fs";
 import {
   Contract,
   JsonRpcProvider,
+  VoidSigner,
   Wallet,
   ZeroAddress,
   ZeroHash,
@@ -90,6 +95,7 @@ import {
   type PositionWalletState,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
+import { marketSettlement } from "../support/market-settlement.ts";
 import { redactUrl, resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
 import { fundLocalToken } from "../../lib/local-funding.ts";
 import { freePort } from "../../lib/local-postgres.ts";
@@ -224,7 +230,12 @@ try {
   const prove = nodeProve(prover);
   const memos = memoryMemoStore();
   const saved = new Map<string, PositionWalletState>();
-  const wallet = (name: string, words: string, state?: PositionWalletState) =>
+  const wallet = (
+    name: string,
+    words: string,
+    state?: PositionWalletState,
+    store = memos,
+  ) =>
     new PositionWallet({
       chainId: BigInt(FORK_CHAIN_ID),
       pool: contracts.pool,
@@ -241,7 +252,7 @@ try {
       words,
       helpers: prover,
       prove,
-      memos,
+      memos: store,
       state,
       save: async (s) => void saved.set(name, s),
       onProof: (kind, proof) => {
@@ -249,8 +260,13 @@ try {
         console.log(`   ${kind} proof: ${(proof.ms / 1000).toFixed(1)} s`);
       },
     });
+  function resume(name: "alice" | "bob") {
+    const state = saved.get(name);
+    assert.ok(state, `Missing saved state for ${name}`);
+    return wallet(name, name === "alice" ? ALICE : BOB, structuredClone(state));
+  }
   const alice = wallet("alice", ALICE);
-  const bob = wallet("bob", BOB);
+  let bob = wallet("bob", BOB);
   const aliceSigner: Signer = await rpc.getSigner(keys[1]);
   const bobSigner: Signer = await rpc.getSigner(keys[2]);
   const shares = async (w: PositionWallet, id: string) =>
@@ -392,7 +408,18 @@ try {
       .some((note) => note.cm === sent.commitment && note.kind === "claimable"),
     "Bob can claim the payment recovered from its memo",
   );
-  const imported = await bob.importPayment(sent.file);
+  const sender = resume("alice");
+  const payment = await sender.exportPayment(sent.commitment);
+  assert.deepEqual(payment, sent.file);
+  await assert.rejects(
+    sender.exportDirect(sent.commitment),
+    /Not a direct payment/,
+  );
+  await assert.rejects(
+    sender.importPayment(payment),
+    /addressed to another account/,
+  );
+  const imported = await bob.importPayment(payment);
   assert.equal(imported.onChain, true);
   const claimed = await bob.claim(bobSigner, sent.commitment);
   assert.equal(await shares(bob, ETH), pay);
@@ -452,15 +479,38 @@ try {
     await bob.importPayment(out.file);
     await bob.claim(bobSigner, out.commitment);
     assert.equal(await shares(bob, USDC_AAVE), usdcPay);
-    const exit = await bob.withdraw(
-      bobSigner,
-      USDC_AAVE,
-      usdcPay,
-      recipient,
-      1n,
+    // Send and mine the real withdrawal. Lose only the reply to wait().
+    const disconnected = new Error("Lost the withdrawal receipt");
+    const interrupted = new VoidSigner(bobAddress, rpc);
+    let hash: string | undefined;
+    interrupted.sendTransaction = async (request) => {
+      const tx = await bobSigner.sendTransaction(request);
+      hash = tx.hash;
+      const wait = tx.wait.bind(tx);
+      tx.wait = async () => {
+        await wait();
+        throw disconnected;
+      };
+      return tx;
+    };
+    await assert.rejects(
+      bob.withdraw(interrupted, USDC_AAVE, usdcPay, recipient, 1n),
+      (error) => error === disconnected,
     );
-    await checkWithdrawal(exit.transactionHash, bobAddress, USDC_AAVE, usdcPay);
+    assert.ok(hash);
+    const pending = saved.get("bob");
+    assert.ok(pending);
+    const record = pending.inFlight.find((r) => r.transactionHash === hash);
+    assert.equal(record?.state, "broadcast");
+    assert.equal(record.notes.length, 1);
+    await checkWithdrawal(hash, bobAddress, USDC_AAVE, usdcPay);
+
+    bob = resume("bob");
     assert.equal(await shares(bob, USDC_AAVE), 0n);
+    assert.equal(
+      bob.inFlight().find((r) => r.id === record.id)?.state,
+      "mined",
+    );
   }
 
   say("4. direct payment to Bob's SEAL address, found through the memo store");
@@ -476,6 +526,25 @@ try {
     "Bob found it by its memo",
   );
   assert.equal(await shares(bob, usdcPosition), 12_345n);
+
+  const exported = await resume("alice").exportDirect(direct.commitment);
+  assert.deepEqual(exported, direct.file);
+  const fromFile = wallet("bob-file", BOB, undefined, memoryMemoStore());
+  assert.equal(await shares(fromFile, usdcPosition), 0n);
+  await assert.rejects(alice.importDirect(exported), /to another account/);
+  await assert.rejects(
+    fromFile.importDirect({ ...exported, shares: "12346" }),
+    /commitment does not match/,
+  );
+  assert.equal(await shares(fromFile, usdcPosition), 0n);
+  const restored = await fromFile.importDirect(
+    JSON.parse(JSON.stringify(exported)),
+  );
+  assert.equal(restored.onChain, true);
+  assert.equal(restored.commitment, direct.commitment);
+  assert.equal(await shares(fromFile, usdcPosition), 12_345n);
+  await fromFile.importDirect(exported);
+  assert.equal(await shares(fromFile, usdcPosition), 12_345n);
 
   if (aave) {
     say("5. reclaim after seven days");
@@ -560,13 +629,19 @@ try {
   );
 
   say("9. payment link: Bob claims it from its file");
-  const link = await alice.transfer(aliceSigner, ETH, 10_000_000n, "link");
+  const linkShares = 10_000_000n;
+  const link = await alice.transfer(aliceSigner, ETH, linkShares, "link");
   assert.equal(link.file.kind, "link");
   assert.ok(link.file.linkSk);
   const bobEth = await shares(bob, ETH);
-  await bob.importPayment(JSON.parse(JSON.stringify(link.file)));
-  await bob.claim(bobSigner, link.commitment);
-  assert.equal(await shares(bob, ETH), bobEth + 10_000_000n);
+  const linkFile = await resume("alice").exportPayment(link.commitment);
+  assert.deepEqual(linkFile, link.file);
+  const { linkSk, ...incomplete } = linkFile;
+  assert.ok(linkSk);
+  await assert.rejects(bob.importPayment(incomplete), /link's key is missing/);
+  await bob.importPayment(JSON.parse(JSON.stringify(linkFile)));
+  const fromLink = await bob.claim(bobSigner, link.commitment);
+  assert.equal(await shares(bob, ETH), bobEth + linkShares);
 
   say("10. the adapters agree: intent, sponsored deposit, deposit address");
   const now = BigInt((await rpc.getBlock("latest"))!.timestamp);
@@ -605,6 +680,29 @@ try {
     false,
     "the intent's note is reserved",
   );
+
+  // The previous root includes the link, but not Bob's new note from claiming it.
+  const notesFromLink = [fromLink.commitment];
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), true);
+  let commits = 0;
+  const writer = new Contract(contracts.pool, SEAL_POOL_ABI, bobSigner);
+  const deferred = await bob.prepareIntent({
+    ...request,
+    sellShares: linkShares,
+    notes: notesFromLink,
+    rootCommit: {
+      async commit() {
+        commits++;
+        await (await writer.commitRoot()).wait();
+      },
+    },
+  });
+  assert.equal(commits, 1);
+  assert.deepEqual(deferred.notes, notesFromLink);
+  assert.equal(bob.commitsRoot(ETH, linkShares, notesFromLink), false);
+  const [deferredId] = await intents.validate(intentTuple(deferred.intent));
+  assert.equal(deferredId, deferred.id);
+
   const deposits = new Contract(
     contracts.depositAdapter,
     DEPOSIT_ADAPTER_ABI,
@@ -833,6 +931,17 @@ try {
     ],
   );
   submissionKey.close();
+
+  say("12. cancel the intent and settle two RFQ legs across wallet restarts");
+  await marketSettlement({
+    rpc,
+    signer: aliceSigner,
+    adapter: contracts.rfqAdapter,
+    eth: ETH,
+    usdc: usdcPosition,
+    order: prepared,
+    resume,
+  });
 
   console.log("\nNode proving times (single thread):");
   for (const t of times)

@@ -20,10 +20,43 @@ Put each new local script test in a `*.test.ts` file directly under `unit/` or `
 Both commands discover files automatically. Use [fixtures](fixtures/) for shared data,
 [support](support/) for helpers and [checks](checks/) for standalone tool checks.
 
+Run `just test-sdk test/withdrawal.test.ts test/batch.test.ts` for the
+[wallet-paid](../../seal-pool/packages/sdk/test/withdrawal.test.ts) and
+[batched](../../seal-pool/packages/sdk/test/batch.test.ts) withdrawal flows.
+These tests simulate prover and chain responses to exercise signing, retries and
+recovery. The SDK fork suite below uses the pinned prover and mined receipts.
+`just typecheck` checks both the tests beside the SDK sources and the separate
+[`test/` directory](../../seal-pool/packages/sdk/test/).
+
 Run `just test-script-coverage` to measure line, branch and function coverage with Node's
 test runner. It runs both suites one file at a time and reports only the `scripts/lib/*.ts`
 modules they load. Compare the file lists as well as the totals between runs. A library
 that was never imported is absent from the report.
+
+## Measure TypeScript coverage
+
+Run one command at a time. Each Vitest run writes `index.html` for browsing uncovered
+branches and `coverage-summary.json` for comparing counts under `.local/coverage/`.
+The commands include source files with zero hits and exclude tests and declarations.
+
+| Command                                | Report directory | What it measures                                                            |
+| -------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `just test-sdk-coverage`               | `sdk`            | SDK TypeScript sources                                                      |
+| `just test-web-coverage`               | `web`            | Wallet TypeScript and TSX sources and server handlers, excluding test setup |
+| `just test-landing-coverage`           | `landing`        | Landing page TypeScript modules at the package root and under `src/`        |
+| `just test-sdk-fork-coverage 26614174` | `sdk-fork`       | SDK unit tests plus the wallet and statement scenarios on local Anvil forks |
+
+For the last command use Foundry 1.5.1 and an Ethereum archive RPC as described
+[below](#integration-and-release-runs). Set `ETHEREUM_MAINNET_RPC` to override the
+profile's public RPC. Both scenarios use the supplied Ethereum block, the pinned prover
+and local contracts. Vitest resolves the SDK imports to TypeScript so the two scenarios
+and the unit tests contribute to the same counters. Run `just test-stark-sdk` and `just test-statement-fork`
+separately to exercise the built package.
+
+Compare the SDK reports by looking at the same files on the same revision. Adding their
+percentages would double count the unit tests. Browser tests, Rust, WASM and Solidity
+execution are outside these reports. A filter passed to a unit command replaces that
+package's report with the result for the selected tests.
 
 ## Replay a randomized case
 

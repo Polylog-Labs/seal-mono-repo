@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { admissionDigest, admittedFetch, satisfiesWork } from "./admission.js";
 
 /** A relayer that admits a POST only with valid work on its current token. */
@@ -46,6 +46,46 @@ describe("admission", () => {
     const other = relayer();
     await admittedFetch(other.fetch, "http://one.test/relay/quote", post("a"));
     expect(other.seen.map(Boolean)).toEqual([false, true]);
+  });
+
+  it.each([
+    { token: "invalid" }, { difficulty: 0 }, { difficulty: 26 }, { difficulty: 1.5 },
+    { expiresAt: 0 }, { expiresAt: Number.MAX_SAFE_INTEGER + 1 },
+  ])("stops before retrying a malformed or expired challenge %j", async (change) => {
+    const admission = { token: `1.${"ab".repeat(32)}`, difficulty: 1, expiresAt: Math.floor(Date.now() / 1000) + 600, ...change };
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ admission }, { status: 428 }));
+    await expect(admittedFetch(request, "http://relay.test/relay/submit", post("a"))).rejects.toThrow("Invalid or excessive");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("preserves cancellation when a cached challenge cannot be used", async () => {
+    const relay = relayer(26);
+    const url = "http://relay.test/relay/quote";
+    await expect(admittedFetch(relay.fetch, url, post("a"))).rejects.toThrow("Invalid or excessive");
+    const signal = AbortSignal.abort(new Error("Quote cancelled"));
+    await expect(admittedFetch(relay.fetch, url, { ...post("b"), signal })).rejects.toBe(signal.reason);
+    expect(relay.seen).toEqual([null]);
+  });
+
+  it("drops an unusable cached challenge and asks for a new one on the next write", async () => {
+    const invalid = relayer(26);
+    const valid = relayer();
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(invalid.fetch).mockImplementation(valid.fetch);
+    const url = "http://relay.test/relay/quote";
+    await expect(admittedFetch(request, url, post("a"))).rejects.toThrow("Invalid or excessive");
+    expect((await admittedFetch(request, url, post("b"))).status).toBe(200);
+    expect(invalid.seen).toEqual([null]);
+    expect(valid.seen.map(Boolean)).toEqual([false, true]);
+  });
+
+  it("never resubmits a write after the admitted request loses its response", async () => {
+    const relay = relayer();
+    const lost = new Error("Connection closed");
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(relay.fetch).mockRejectedValueOnce(lost);
+    const url = "http://relay.test/relay/submit";
+    await expect(admittedFetch(request, url, post("a"))).rejects.toBe(lost);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(new Headers(request.mock.calls[1][1]?.headers).has("x-seal-work")).toBe(true);
   });
 
   it("sends reads as they are", async () => {

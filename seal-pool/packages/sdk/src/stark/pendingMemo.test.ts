@@ -2,13 +2,15 @@
 // memo carries the note's refund key and rho, so the receiver rebuilds `pendPre` with its own key
 // and holds the payment to claim, with no payment file. A direct payment (role 6) carries the
 // blind its sender drew, so it lands in the balance with nothing to claim.
-import { describe, expect, it } from "vitest";
-import { JsonRpcProvider } from "ethers";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { JsonRpcProvider, ZeroHash, toBeHex } from "ethers";
 import { loadNodeProver } from "./testProver.js";
 import { memoHash, randomBlind, sealNoteMemo, wordKeys } from "./memo.js";
 import { decodeSealAddress } from "./address.js";
 import { PositionWallet, emptyPositionWalletState } from "./wallet.js";
-import type { PoolView } from "./history.js";
+import { KEPT_DEPTH, PoolView, type PoolEvent } from "./history.js";
+import { memoryMemoStore, httpMemoStore, type MemoStore } from "./relay.js";
+import { nodeProve } from "./types.js";
 
 const h = await loadNodeProver();
 const BOB =
@@ -20,30 +22,91 @@ const POOL = "0x00000000000000000000000000000000000000a1";
 const USDC = {
   id: "0x0000000000000000000000000000000000000000000000000000000000000011",
   token: "0x0000000000000000000000000000000000000011",
-  mode: 0,
+  mode: "idle",
   symbol: "USDC",
   decimals: 6,
 } as const;
 const RHO = [11, 12, 13, 14, 15, 16, 17];
-const FILLER = `0x${"00".repeat(31)}01`;
+const hex = (n: number) => toBeHex(n, 32);
 
-function bob() {
+interface Delivery {
+  memo: string;
+  cm: string;
+}
+
+// Only the chain read is supplied by the test. The SDK reads and opens real
+// envelopes, replays the three leaves per transfer and saves a wallet snapshot.
+function bob(memos: MemoStore = memoryMemoStore()) {
   const state = emptyPositionWalletState(CHAIN, POOL);
+  let height = 2;
+  const rpc = new JsonRpcProvider("http://127.0.0.1:1");
+  onTestFinished(() => rpc.destroy());
+  const save = vi.fn(async (_snapshot: typeof state) => {});
   const w = new PositionWallet({
     chainId: CHAIN,
     pool: POOL,
     deploymentBlock: 0,
-    positions: [USDC as never],
-    rpc: new JsonRpcProvider("http://127.0.0.1:1"),
+    positions: [USDC],
+    rpc,
     words: BOB,
-    helpers: h as never,
-    prove: (() => {
-      throw new Error("no proofs here");
-    }) as never,
+    helpers: h,
+    prove: nodeProve(h),
     state,
-    save: async () => {},
+    memos,
+    save,
   });
-  return { w, state };
+  const logs: PoolEvent[] = [
+    {
+      event: "PositionRegistered",
+      positionId: USDC.id,
+      token: USDC.token,
+      mode: 0,
+      index: 0,
+      block: 1,
+      tx: hex(1),
+    },
+  ];
+  const history = vi
+    .spyOn(w.history, "sync")
+    .mockImplementation(
+      async () =>
+        new PoolView(
+          { number: height, hash: hex(height), timestamp: height * 12 },
+          [...logs],
+        ),
+    );
+  onTestFinished(() => {
+    history.mockRestore();
+  });
+  async function deliver(...payments: Delivery[]) {
+    for (const { memo, cm } of payments) {
+      await memos.put(memo);
+      const i = logs.length - 1;
+      logs.push({
+        event: "Transact",
+        index: i,
+        block: 2,
+        tx: hex(100 + i),
+        firstIndex: i * 3,
+        cm: [cm, hex(10 + 2 * i), hex(11 + 2 * i)],
+        nf: [hex(50 + 2 * i), hex(51 + 2 * i)],
+        memoHash: memoHash(memo),
+        hint: ZeroHash,
+      });
+    }
+    return w.sync();
+  }
+  return {
+    w,
+    state,
+    deliver,
+    save,
+    logs,
+    memos,
+    mine: (count = 1) => {
+      height += count;
+    },
+  };
 }
 
 /** Alice's transfer of 5 USDC to Bob's key: its memo, and the log that inserts its note. */
@@ -60,36 +123,16 @@ function transfer(
     precommitment: pre,
     ...memoOf(pre),
   });
-  const log = {
-    event: "Transact",
-    cm: [cm, FILLER, FILLER],
-    memoHash: memoHash(memo),
-  };
-  return { alicePk, pre, cm, memo, log };
+  return { alicePk, pre, cm, memo };
 }
 
-const view = (cm: string) =>
-  ({
-    time: 1,
-    positions: [USDC.id],
-    rebuildLogs: () => ({ positions: [USDC.id], logs: [] }),
-    indicesOf: (c: string) => (c.toLowerCase() === cm.toLowerCase() ? [4] : []),
-    isSpent: () => false,
-  }) as unknown as PoolView;
-
-const open = (w: PositionWallet, log: unknown, memo: string) =>
-  (w as unknown as { openMemo(log: unknown, memo: string): boolean }).openMemo(
-    log,
-    memo,
-  );
-
 describe("a pending payment's memo", () => {
-  it("makes the payment claimable with no payment file", () => {
-    const { w, state } = bob();
+  it("makes the payment claimable with no payment file", async () => {
+    const { w, state, deliver } = bob();
     const t = transfer(w.pk, () => ({
       pending: { refundPk: h.accountPk(ALICE), rho: RHO },
     }));
-    expect(open(w, t.log, t.memo)).toBe(true);
+    const view = await deliver(t);
     expect(state.announced).toEqual([]);
     expect(state.notes).toEqual([
       {
@@ -100,52 +143,172 @@ describe("a pending payment's memo", () => {
         source: "received",
       },
     ]);
-    const [held] = w.notes(view(t.cm));
-    expect(held).toMatchObject({ kind: "claimable", shares: 5n, index: 4 });
+    expect(await w.payments()).toMatchObject([
+      {
+        direction: "incoming",
+        commitment: t.cm,
+        shares: 5n,
+        status: "claimable",
+      },
+    ]);
+    const [held] = w.notes(view);
+    expect(held).toMatchObject({ kind: "claimable", shares: 5n, index: 0 });
     // Until it is claimed it is no input to anything: its sender, who holds its opening, would
     // see the action that spent it. Withdrawals, swaps, quotes and payments pick from `spendable`.
-    expect(w.spendable(view(t.cm), USDC.id)).toEqual([]);
+    expect(w.spendable(view, USDC.id)).toEqual([]);
     // The same memo read again adds nothing.
-    expect(open(w, t.log, t.memo)).toBe(false);
+    await w.rebuild();
     expect(state.notes).toHaveLength(1);
   });
 
-  it("takes over a payment an older memo only announced", () => {
-    const { w, state } = bob();
+  it("tracks a sent payment from confirmation to refund eligibility and spending", async () => {
+    const { w, state, logs, deliver, mine } = bob();
+    const recipientPk = h.accountPk(ALICE);
+    const pending = { recipientPk, refundPk: w.pk, rho: RHO };
+    const pre = h.pendPre(recipientPk, w.pk, RHO);
+    const cm = h.noteCommitment(USDC.id, "5", pre);
+    const memo = sealNoteMemo(wordKeys(ALICE).viewing.publicKey, CHAIN, POOL, {
+      position: USDC.id,
+      shares: 5n,
+      precommitment: pre,
+      pending: { refundPk: w.pk, rho: RHO },
+    });
+    state.sent.push({
+      kind: "pending",
+      position: USDC.id,
+      shares: "5",
+      cm,
+      pending,
+      memo,
+    });
+    await expect(w.exportPayment(cm)).rejects.toThrow(/not been confirmed/);
+    expect(await w.payments()).toEqual([]);
+
+    const view = await deliver({ cm, memo });
+    await expect(w.exportPayment(cm)).resolves.toMatchObject({
+      commitment: cm,
+      kind: "pending",
+    });
+    const [note] = w.notes(view);
+    const rootTime = vi
+      .spyOn(w.options.rpc, "call")
+      .mockImplementation(async (request) => {
+        expect(request.data).toBe(
+          w.pool.interface.encodeFunctionData("rootTime", [hex(301)]),
+        );
+        return w.pool.interface.encodeFunctionResult("rootTime", [36n]);
+      });
+    const payment = {
+      direction: "outgoing",
+      status: "pending",
+      commitment: cm,
+    };
+    expect(await w.payments()).toMatchObject([
+      { ...payment, refundableAt: undefined },
+    ]);
+    expect(rootTime).not.toHaveBeenCalled();
+    mine();
+    logs.push({
+      event: "RootCommitted",
+      index: 0,
+      block: 3,
+      tx: hex(201),
+      root: hex(301),
+      leaves: 3,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        refundableAt: 36n + 7n * 24n * 3600n,
+      },
+    ]);
+    expect(rootTime).toHaveBeenCalledTimes(1);
+
+    mine();
+    logs.push({
+      event: "Transact",
+      index: 0,
+      block: 4,
+      tx: hex(202),
+      firstIndex: 3,
+      cm: [hex(401), hex(402), hex(403)],
+      nf: [note.nf, hex(404)],
+      memoHash: ZeroHash,
+      hint: ZeroHash,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        status: "spent",
+        refundableAt: undefined,
+      },
+    ]);
+    await expect(w.reclaim(undefined, cm)).rejects.toThrow(
+      /already claimed or reclaimed/,
+    );
+    expect(rootTime).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not import a pending payment with a memo for another opening", async () => {
+    const { w, state, save } = bob();
+    const { cm, alicePk } = transfer(w.pk, () => ({}));
+    const other = directPayment(w.paymentAddress(), 5n);
+    await expect(
+      w.importPayment({
+        format: "seal-payment",
+        stack: "hash-based",
+        chainId: Number(CHAIN),
+        pool: POOL,
+        kind: "pending",
+        position: USDC.id,
+        shares: "5",
+        commitment: cm,
+        pending: { recipientPk: w.pk, refundPk: alicePk, rho: RHO },
+        memo: other.memo,
+      }),
+    ).rejects.toThrow("memo does not open to this note");
+    expect(save).not.toHaveBeenCalled();
+    expect(state.notes).toEqual([]);
+  });
+
+  it("takes over a payment an older memo only announced", async () => {
+    const { w, state, deliver, logs, memos } = bob();
     const old = transfer(w.pk, () => ({}));
-    expect(open(w, old.log, old.memo)).toBe(true);
+    await deliver(old);
     expect(state.announced.map((a) => a.cm)).toEqual([old.cm]);
     const now = transfer(w.pk, () => ({
       pending: { refundPk: h.accountPk(ALICE), rho: RHO },
     }));
-    expect(open(w, now.log, now.memo)).toBe(true);
+    // Replay the same commitment with the newer memo format.
+    await memos.put(now.memo);
+    const last = logs.at(-1);
+    if (last?.event !== "Transact") throw new Error("Missing payment log");
+    last.memoHash = memoHash(now.memo);
+    await w.rebuild();
     expect(state.announced).toEqual([]);
     expect(state.notes.map((n) => n.cm)).toEqual([now.cm.toLowerCase()]);
   });
 
-  it("only announces a payment whose opening does not rebuild its precommitment", () => {
-    const { w, state } = bob();
+  it("only announces a payment whose opening does not rebuild its precommitment", async () => {
+    const { w, state, deliver } = bob();
     const t = transfer(w.pk, () => ({
       pending: { refundPk: h.accountPk(ALICE), rho: [1, 2, 3, 4, 5, 6, 7] },
     }));
-    expect(open(w, t.log, t.memo)).toBe(true);
+    await deliver(t);
     expect(state.notes).toEqual([]);
     expect(state.announced.map((a) => a.cm)).toEqual([t.cm]);
   });
 
-  it("is ignored when the log did not insert its note", () => {
-    const { w, state } = bob();
+  it("is ignored when the log did not insert its note", async () => {
+    const { w, state, deliver } = bob();
     const t = transfer(w.pk, () => ({
       pending: { refundPk: h.accountPk(ALICE), rho: RHO },
     }));
-    expect(open(w, { ...t.log, cm: [FILLER, FILLER, FILLER] }, t.memo)).toBe(
-      false,
-    );
+    await deliver({ ...t, cm: hex(88) });
     expect(state.notes).toEqual([]);
     expect(state.announced).toEqual([]);
   });
 });
-
 
 /** A direct payment of `shares` USDC to `address` (role 6): a fresh blind, its note and memo. */
 function directPayment(address: string, shares: bigint) {
@@ -159,35 +322,36 @@ function directPayment(address: string, shares: bigint) {
     precommitment: pre,
     blind,
   });
-  const log = {
-    event: "Transact",
-    cm: [cm, FILLER, FILLER],
-    memoHash: memoHash(memo),
-  };
-  return { blind, pre, cm, memo, log };
+  const file = {
+    format: "seal-payment",
+    stack: "hash-based",
+    chainId: Number(CHAIN),
+    pool: POOL,
+    kind: "direct",
+    position: USDC.id,
+    shares: shares.toString(),
+    commitment: cm,
+    precommitment: pre,
+    blind,
+  } as const;
+  return { blind, pre, cm, memo, file };
 }
 
-/** A view whose leaves are `cms`, at indices 4, 5, … */
-const leaves = (...cms: string[]) =>
-  ({
-    time: 1,
-    positions: [USDC.id],
-    rebuildLogs: () => ({ positions: [USDC.id], logs: [] }),
-    indicesOf: (c: string) => {
-      const i = cms.findIndex((cm) => cm.toLowerCase() === c.toLowerCase());
-      return i < 0 ? [] : [4 + i];
-    },
-    isSpent: () => false,
-  }) as unknown as PoolView;
-
 describe("a direct payment's memo", () => {
-  it("adds an ordinary note with the sender's blind, with nothing to claim", () => {
-    const { w, state } = bob();
+  it("adds an ordinary note with the sender's blind, with nothing to claim", async () => {
+    const { w, state, deliver, save } = bob();
     const address = w.paymentAddress();
     expect(decodeSealAddress(address).pk).toBe(w.pk);
     const d = directPayment(address, 7n);
-    expect(open(w, d.log, d.memo)).toBe(true);
+    const view = await deliver(d);
     expect(state.announced).toEqual([]);
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 7n, notes: 1 },
+    ]);
+    expect(await w.payments()).toEqual([]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0]).toEqual(state);
+    expect(save.mock.calls[0][0].notes).not.toBe(state.notes);
     expect(state.notes).toEqual([
       {
         position: USDC.id,
@@ -197,51 +361,51 @@ describe("a direct payment's memo", () => {
         source: "direct",
       },
     ]);
-    const [held] = w.notes(leaves(d.cm));
+    const [held] = w.notes(view);
     expect(held).toMatchObject({
       kind: "note",
       shares: 7n,
-      index: 4,
+      index: 0,
       source: "direct",
     });
-    expect(open(w, d.log, d.memo)).toBe(false);
+    await w.rebuild();
+    expect(state.notes).toHaveLength(1);
   });
 
-  it("gives two equal payments to one address unrelated commitments, and both arrive", () => {
-    const { w, state } = bob();
+  it("gives two equal payments to one address unrelated commitments, and both arrive", async () => {
+    const { w, state, deliver } = bob();
     const first = directPayment(w.paymentAddress(), 50n);
     const second = directPayment(w.paymentAddress(), 50n);
     expect(first.blind).not.toEqual(second.blind);
     expect(first.pre).not.toBe(second.pre);
     expect(first.cm).not.toBe(second.cm);
-    expect(open(w, first.log, first.memo)).toBe(true);
-    expect(open(w, second.log, second.memo)).toBe(true);
+    const view = await deliver(first, second);
     expect(state.notes.map((n) => n.cm)).toEqual([
       first.cm.toLowerCase(),
       second.cm.toLowerCase(),
     ]);
-    const held = w.notes(leaves(first.cm, second.cm));
+    const held = w.notes(view);
     expect(held.map((n) => [n.kind, n.shares, n.index])).toEqual([
-      ["note", 50n, 4],
-      ["note", 50n, 5],
+      ["note", 50n, 0],
+      ["note", 50n, 3],
     ]);
     // Their nullifiers need Bob's key: they differ, and only Bob can compute them.
     expect(held[0].nf).not.toBe(held[1].nf);
   });
 
-  it("is kept when the account is restored from its saved file", () => {
-    const { w, state } = bob();
+  it("is kept when the account is restored from its saved file", async () => {
+    const { w, state, deliver } = bob();
     const d = directPayment(w.paymentAddress(), 9n);
-    expect(open(w, d.log, d.memo)).toBe(true);
+    const view = await deliver(d);
     const saved = JSON.parse(JSON.stringify(state));
     const restored = new PositionWallet({ ...w.options, state: saved });
-    expect(restored.notes(leaves(d.cm))).toMatchObject([
+    expect(restored.notes(view)).toMatchObject([
       { kind: "note", shares: 9n, source: "direct", cm: d.cm.toLowerCase() },
     ]);
   });
 
-  it("ignores a memo whose blind does not rebuild its precommitment with this key", () => {
-    const { w, state } = bob();
+  it("ignores a memo whose blind does not rebuild its precommitment with this key", async () => {
+    const { w, state, deliver } = bob();
     const to = decodeSealAddress(w.paymentAddress());
     const blind = randomBlind();
     // Paid to Alice's key, but sealed to Bob's viewing key.
@@ -253,10 +417,273 @@ describe("a direct payment's memo", () => {
       precommitment: pre,
       blind,
     });
-    const log = { event: "Transact", cm: [cm, FILLER, FILLER], memoHash: memoHash(memo) };
-    expect(open(w, log, memo)).toBe(false);
+    await deliver({ cm, memo });
     expect(state.notes).toEqual([]);
     expect(state.announced).toEqual([]);
+  });
+
+  it.each(["late", "interrupted"])(
+    "recovers a payment on the next sync when the first memo read was %s",
+    async (kind) => {
+      const { w, state, deliver, memos } = bob();
+      const d = directPayment(w.paymentAddress(), 17n);
+      const after = directPayment(w.paymentAddress(), 5n);
+      const get = vi.spyOn(memos, "get");
+      if (kind === "late") get.mockResolvedValueOnce(undefined);
+      else get.mockRejectedValueOnce(new Error("Memo store: 503"));
+      await deliver(d, after);
+      expect(state.notes.map((n) => n.cm)).toEqual([after.cm]);
+      expect(await w.balances()).toEqual([
+        { position: USDC, shares: 22n, notes: 2 },
+      ]);
+      expect(get.mock.calls.map(([hash]) => hash)).toEqual([
+        memoHash(d.memo),
+        memoHash(after.memo),
+        memoHash(d.memo),
+      ]);
+      await w.sync();
+      expect(get).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("does not consume a memo retry when displaying orders for a synced view", async () => {
+    const { w, memos, deliver } = bob();
+    const get = vi.spyOn(memos, "get").mockResolvedValueOnce(undefined);
+    const view = await deliver(directPayment(w.paymentAddress(), 17n));
+    expect(w.intentsAt(view)).toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(w.notes(view)).toEqual([]);
+
+    await w.intents();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(w.notes(view)).toMatchObject([{ shares: 17n }]);
+  });
+
+  it.each([404, 503])(
+    "persists a checkpoint before a %i response across a wallet restart",
+    async (status) => {
+      let response = new Response(null, { status });
+      const http = httpMemoStore("https://relayer.test/", async () => response);
+      const { w, state, save, deliver } = bob({
+        get: http.get,
+        put: async () => {},
+      });
+      const d = directPayment(w.paymentAddress(), 17n);
+      await deliver(d);
+      expect(state.notes).toEqual([]);
+      const saved = save.mock.calls[0][0];
+      expect(saved.memosScanned).toBe(1);
+      response = new Response(Buffer.from(d.memo.slice(2), "hex"));
+      const restored = new PositionWallet({
+        ...w.options,
+        state: saved,
+        history: w.history,
+      });
+      expect(await restored.balances()).toEqual([
+        { position: USDC, shares: 17n, notes: 1 },
+      ]);
+      expect(saved.memosScanned).toBe(2);
+    },
+  );
+
+  it("retries a failed historical read but accepts a definitive absence after the live tail", async () => {
+    const { w, state, deliver, memos, mine } = bob();
+    const missing = directPayment(w.paymentAddress(), 1n);
+    const interrupted = directPayment(w.paymentAddress(), 2n);
+    const get = vi.spyOn(memos, "get");
+    get
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Connection lost"));
+    mine(KEPT_DEPTH);
+    await deliver(missing, interrupted);
+    expect(state.memosScanned).toBe(2);
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 2n, notes: 1 },
+    ]);
+    expect(get.mock.calls.map(([hash]) => hash)).toEqual([
+      memoHash(missing.memo),
+      memoHash(interrupted.memo),
+      memoHash(interrupted.memo),
+    ]);
+    expect(state.memosScanned).toBe(3);
+    await w.rebuild();
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 3n, notes: 2 },
+    ]);
+  });
+
+  it("limits retries during an outage without blocking new transfers", async () => {
+    const { w, deliver, memos, mine } = bob();
+    const get = vi.spyOn(memos, "get");
+    const unavailable = Array.from({ length: 65 }, (_, i) => ({
+      cm: hex(500 + i),
+      memo: hex(1000 + i),
+    }));
+    get.mockResolvedValue(undefined);
+    await deliver(...unavailable);
+    expect(get).toHaveBeenCalledTimes(65);
+    await w.sync();
+    expect(get).toHaveBeenCalledTimes(65 + 64);
+    await w.sync();
+    expect(get).toHaveBeenCalledTimes(65 + 64);
+    mine();
+    const d = directPayment(w.paymentAddress(), 3n);
+    get.mockImplementation(async (hash) =>
+      hash === memoHash(d.memo) ? d.memo : undefined,
+    );
+    await deliver(d);
+    expect(get).toHaveBeenCalledTimes(65 + 64 + 64 + 1);
+    expect(get.mock.calls.slice(129).map(([hash]) => hash)).toContain(
+      memoHash(unavailable[64].memo),
+    );
+    expect(w.state.notes.map((n) => n.cm)).toEqual([d.cm]);
+    mine(KEPT_DEPTH);
+    await w.sync();
+    mine();
+    await w.sync();
+    expect(w.state.memosScanned).toBe(67);
+  });
+
+  it("shares the retry budget across simultaneous refreshes", async () => {
+    const { w, deliver, memos, mine } = bob();
+    const d = directPayment(w.paymentAddress(), 7n);
+    const get = vi.spyOn(memos, "get").mockResolvedValue(undefined);
+    await deliver(d);
+    await Promise.all([w.sync(), w.sync(), w.sync()]);
+    expect(get).toHaveBeenCalledTimes(2);
+    mine();
+    get.mockResolvedValue(d.memo);
+    await Promise.all([w.sync(), w.sync()]);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(w.state.notes.map((n) => n.cm)).toEqual([d.cm]);
+  });
+
+  it("retries a failed save even when no more payments arrive", async () => {
+    const { w, save, deliver } = bob();
+    save.mockRejectedValueOnce(new Error("Store unavailable"));
+    await expect(
+      deliver(directPayment(w.paymentAddress(), 1n)),
+    ).rejects.toThrow("Store unavailable");
+    await w.sync();
+    await w.sync();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][0]).toEqual(save.mock.calls[0][0]);
+  });
+
+  it("reads a replacement payment at the same log index after a reorganisation", async () => {
+    const { w, deliver, memos, logs, mine } = bob();
+    const first = directPayment(w.paymentAddress(), 3n);
+    const replacement = directPayment(w.paymentAddress(), 7n);
+    const get = vi.spyOn(memos, "get");
+    await deliver(first);
+    logs.pop();
+    mine();
+    await deliver(replacement);
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 7n, notes: 1 },
+    ]);
+    expect(get.mock.calls.map(([hash]) => hash)).toEqual([
+      memoHash(first.memo),
+      memoHash(replacement.memo),
+    ]);
+  });
+
+  it("keeps an imported payment out of the balance until the transfer appears", async () => {
+    const { w, state, deliver } = bob();
+    const d = directPayment(w.paymentAddress(), 17n);
+    const { file } = d;
+    await expect(w.importDirect(file)).resolves.toMatchObject({
+      onChain: false,
+    });
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 0n, notes: 0 },
+    ]);
+    await deliver(d);
+    await expect(w.importDirect(file)).resolves.toMatchObject({
+      onChain: true,
+    });
+    expect(await w.balances()).toEqual([
+      { position: USDC, shares: 17n, notes: 1 },
+    ]);
+    expect(state.notes).toHaveLength(1);
+  });
+
+  function requestedPayment(precommitment: string) {
+    return {
+      format: "seal-payment",
+      stack: "hash-based",
+      kind: "direct",
+      chainId: Number(CHAIN),
+      pool: POOL,
+      position: USDC.id,
+      shares: "17",
+      commitment: h.noteCommitment(USDC.id, "17", precommitment),
+      precommitment,
+    } as const;
+  }
+
+  it("uses the saved RFQ request to open a payment file without a blind", async () => {
+    const { w, state } = bob();
+    const { precommitment } = await w.rfqReceive();
+    const file = requestedPayment(precommitment);
+    // The same account, restored without the request, cannot derive the opening.
+    const restored = bob();
+    await expect(restored.w.importDirect(file)).rejects.toThrow(
+      /another account/,
+    );
+    expect(restored.save).not.toHaveBeenCalled();
+
+    restored.state.requests.push(structuredClone(state.requests[0]));
+    await expect(restored.w.importDirect(file)).resolves.toMatchObject({
+      commitment: file.commitment,
+      shares: 17n,
+      onChain: false,
+    });
+    const [note] = restored.state.notes;
+    expect(h.precommitment(restored.w.pk, note.blind!)).toBe(precommitment);
+    // Re-importing the file cannot make an unconfirmed payment spendable.
+    await restored.w.importDirect(file);
+    expect(restored.state.notes).toHaveLength(1);
+    expect(await restored.w.balances()).toEqual([
+      { position: USDC, shares: 0n, notes: 0 },
+    ]);
+  });
+
+  it("does not save a payment when the request nonce belongs to another quote", async () => {
+    const { w, state, save } = bob();
+    const { precommitment } = await w.rfqReceive();
+    await w.rfqReceive();
+    const [first, second] = state.requests;
+    first.nonce = second.nonce;
+    save.mockClear();
+    await expect(
+      w.importDirect(requestedPayment(precommitment)),
+    ).rejects.toThrow("The precommitment is not this account's");
+    expect(state.notes).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("leaves the wallet unchanged when a payment file belongs elsewhere", async () => {
+    const { w, state, save } = bob();
+    const d = directPayment(w.paymentAddress(), 17n);
+    const { file } = d;
+    await expect(w.importDirect({ ...file, chainId: 1 })).rejects.toThrow(
+      /another pool/,
+    );
+    await expect(
+      w.importDirect({
+        ...file,
+        precommitment: h.precommitment(h.accountPk(ALICE), d.blind),
+      }),
+    ).rejects.toThrow(/another account/);
+    await expect(w.importDirect({ ...file, shares: "18" })).rejects.toThrow(
+      /commitment does not match/,
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(state.notes).toEqual([]);
+    expect(() => new PositionWallet({ ...w.options, chainId: 1n })).toThrow(
+      /another pool/,
+    );
   });
 
   it("pays the same address on every pool", () => {

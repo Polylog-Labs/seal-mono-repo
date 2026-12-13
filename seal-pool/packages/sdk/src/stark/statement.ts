@@ -38,6 +38,7 @@ import {
 import { SEAL_POOL_ABI } from "./abi.js";
 import { decodeSealAddress } from "./address.js";
 import { PoolHistory, PoolView, type PoolEvent } from "./history.js";
+import { logPages } from "./logPages.js";
 import { positionHex, positionOf, type PoolPosition } from "./position.js";
 import { pvDigest } from "./rfq.js";
 import type {
@@ -465,27 +466,12 @@ export function chainReads(provider: Provider, deploymentBlock: number): Stateme
     },
     async transfersInto(token, to, block) {
       const out: string[] = [];
-      let from = deploymentBlock;
-      let span = 50_000;
-      while (from <= block) {
-        const end = Math.min(block, from + span - 1);
-        let logs: Log[];
-        try {
-          logs = await provider.getLogs({
-            address: token,
-            topics: [ERC20_TRANSFER, null, zeroPadValue(to, 32)],
-            fromBlock: from,
-            toBlock: end,
-          });
-        } catch (error) {
-          if (span > 1) {
-            span = Math.max(1, Math.floor(span / 2));
-            continue;
-          }
-          throw error;
-        }
+      const filter = {
+        address: token,
+        topics: [ERC20_TRANSFER, null, zeroPadValue(to, 32)],
+      };
+      for await (const logs of logPages(provider, filter, deploymentBlock, block)) {
         for (const log of logs) out.push(getAddress(`0x${log.topics[1].slice(26)}`));
-        from = end + 1;
       }
       return out;
     },
@@ -854,6 +840,10 @@ export async function buildStatement(
     for (const b of full.balances) b.notes.forEach((i) => keep.add(i));
     chosen = held.filter((_, i) => keep.has(i));
   }
+  // Computing a pending payment's nullifier needs no key. Only an ordinary note can bind
+  // the report to this account's key, even when that note has been spent.
+  if (!chosen.some(({ note }) => note.kind === "note"))
+    throw new Error("A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.");
   const placed = chosen.map((h, i) => ({ ...place(h.note, i, h.held.nf), nf: h.held.nf }) as Placed);
   const activity = await statementActivity(placed, view, chain, contracts);
   options.onProgress?.("screening");

@@ -249,7 +249,7 @@ theorem replay {k : AlphaKey} {c : Cache}
 
 theorem saved_restore (k : AlphaKey) (c : Cache) (v : RefillTrace.View) :
     saved (LazyDraw.restore c (prefixInput seeds k) v) (prefixInput seeds k) = v.first := by
-  have len : (prefixInput seeds k).length ≠ 32 := LazyDraw.long _ _
+  have len : (prefixInput seeds k).length ≠ 32 := AlphaPrefix.not_refill _ _
   have hit : (LazyDraw.restore c (prefixInput seeds k) v) (prefixInput seeds k) =
       some (AlphaPrefix.digestEquiv.symm v.first) := by
     exact (ite_eq_right len).trans (ite_eq_left rfl)
@@ -287,14 +287,14 @@ theorem fresh_joint {s : Tables} {d : PublicCache} {n : ℕ} (k : AlphaKey) (c :
         next (mirror seeds k c out)) ≤
     1/(2:ℝ)^126 + (2*n+1)/(2:ℝ)^256 := by
   obtain ⟨seen,le,unseen⟩ := good.bounded
-  have hd := LazyDraw.direct (seeds false) (alphaKeyEquiv.symm k) extra c new seen
+  have hd := LazyDraw.direct (AlphaPrefix.initial (seeds false) (alphaKeyEquiv.symm k)) extra c new seen
     (by rw [same];exact unseen) (fun p => next (expose (prefixInput seeds k) p))
   rw [same] at hd
   rw [joint,bind_map_left,Online.fresh hc _ _ _ miss]
   simp only [bind_assoc,bind_map_left]
   change discreteTVDist _
     (($ᵗ Quintic) >>= fun z =>
-      RefillTrace.program (seeds false) (alphaKeyEquiv.symm k) extra s.refills z >>= fun v =>
+      RefillTrace.program (AlphaPrefix.initial (seeds false) (alphaKeyEquiv.symm k)) extra s.refills z >>= fun v =>
         next (mirror seeds k c
           (((z,(record k z s v).1),(record k z s v).2),d.cacheQuery (.inr k) z))) ≤ _
   simp only [← mirror_record]
@@ -303,7 +303,7 @@ theorem fresh_joint {s : Tables} {d : PublicCache} {n : ℕ} (k : AlphaKey) (c :
 
 theorem installed_first (k : AlphaKey) (c : Cache) (a : Entry) (t : Tables) :
     install seeds k c a t (prefixInput seeds k) = some (AlphaPrefix.digestEquiv.symm a.first) := by
-  have len : (prefixInput seeds k).length ≠ 32 := LazyDraw.long _ _
+  have len : (prefixInput seeds k).length ≠ 32 := AlphaPrefix.not_refill _ _
   exact (ite_eq_right len).trans (ite_eq_left rfl)
 
 theorem installed_other (k : AlphaKey) (c : Cache) (a : Entry) (t : Tables) (q : Wire)
@@ -314,14 +314,11 @@ theorem installed_other (k : AlphaKey) (c : Cache) (a : Entry) (t : Tables) (q :
 theorem installed_short (k : AlphaKey) (c : Cache) (a : Entry) (t : Tables) (q : Wire)
     (len : q.length = 32) :
     install seeds k c a t q = (t.refills (RefillTrace.index q)).map AlphaPrefix.digestEquiv.symm :=
-  ite_eq_left len
+  LazyDraw.restore_short c (prefixInput seeds k) ⟨a.first,some a.tail,t.refills⟩ q len
 
 theorem installed_project (k : AlphaKey) (c : Cache) (a : Entry) (t : Tables) :
-    LazyDraw.project (install seeds k c a t) = t.refills := by
-  funext x
-  have len : (LazyDraw.refill x).length = 32 := by simp [LazyDraw.refill,wire]
-  rw [LazyDraw.project,installed_short _ _ _ _ _ _ len,LazyDraw.index_refill]
-  simp [Function.comp_def]
+    LazyDraw.project (install seeds k c a t) = t.refills :=
+  LazyDraw.project_restore c (prefixInput seeds k) ⟨a.first,some a.tail,t.refills⟩
 
 theorem unchanged {s : Tables} (k : AlphaKey) (c : Cache) (a : Entry)
     (old : c (prefixInput seeds k) = some (AlphaPrefix.digestEquiv.symm a.first))

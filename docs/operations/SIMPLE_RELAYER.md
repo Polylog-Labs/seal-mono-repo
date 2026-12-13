@@ -92,6 +92,20 @@ provisionally for a short while before that. Anyone reads them: `GET /memos/{mem
 `GET /memos/feed?after=N&limit=M` (`entries`, `next`, `hasMore`, `head`). A store can withhold a
 memo but never alter one.
 
+A wallet can see a mined payment before the relayer publishes its memo. The SDK
+retries a missing memo while the log is in the most recent 64 blocks. A failed
+request, including an HTTP 503, stays eligible at any age. Each open wallet retries
+at most 64 earlier gaps per block hash and scans new logs as usual. Overlapping
+refreshes share that budget. If saving fails, the wallet reports the error and
+retries the save on the next refresh even when no new logs arrive. The saved
+scan position stops at the first gap. Reopening the wallet can read later logs
+again. Retries depend only on public events and store replies.
+
+After restoring a store from a prolonged outage, run `PositionWallet.rebuild()`
+to rescan older absences and any payments a previous wallet version passed over.
+A missing memo can also be recovered from the sender's payment file. Keep the
+file private. Rescanning cannot reconstruct a memo the store never received.
+
 **Pool changes.** The relayer reads `SealPool.nextIndex()` once per observed block. It includes
 the block number, Unix timestamp and number of leaves in `GET /relay/info` as
 `history.tip` with fields `block`, `timestamp` and `leaves`. This field is null before the
@@ -1660,14 +1674,8 @@ the Chainlink value and the gas used), `treasury_unwrapped` (the WETH a batch
 pulled), `treasury_swap_skipped` with a reason (said once until it changes),
 `fee_notes_claimed`, `fee_notes_claim_failed` and `fee_notes_claim_skipped`.
 
-`just test-relayer-treasury-fork` runs all of this on a mainnet fork: the real
-service and `seal`, the real Uniswap pools and Chainlink feeds, a pool pushed off
-its price first, and relayed transfers whose fee notes are claimed. It checks that
-nothing happens while the executor holds enough ETH, then one batch for every
-token, a second batch without approvals followed by the reserve top-up, and an
-idle pass after. It also prints the gas of the batch beside that of one swap and
-one exact approval per token on the same holdings. It reads the fork from
-`ETHEREUM_MAINNET_RPC`, or the profile's public RPC, and needs Foundry's anvil
-1.5.1 or later (`SEAL_ANVIL`). The RPC must serve block 0, which `seal` reads to
-identify the chain; some public endpoints prune it, and some limit the burst of
-reads a fork makes.
+**Treasury rehearsal.** The general relayer fork test covers the relay path.
+Before enabling automatic treasury operations, rehearse them separately on a fork.
+Check that the service leaves a funded executor alone. With a low executor balance,
+verify fee-note claims, the swap receipts, the reserve top-up and the idle pass
+that follows. Compare the resulting executor and reserve balances with the journal.

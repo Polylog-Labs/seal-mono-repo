@@ -3,7 +3,7 @@
 This document argues that the proofs a wallet makes are zero-knowledge. It is written for an
 outside reviewer. It states what is randomised, which published result the argument rests
 on, where the implementation differs from that result's protocol, and how each condition
-holds at our parameters. `docs/SPEC.md` §0.6, §0.7, §2.2, §6.2, §7.4, §A.1 and §A.8 are the
+holds at our parameters. `docs/hash-based/SPEC.md` §0.6, §0.7, §2.2, §6.2, §7.4, §A.1 and §A.8 are the
 normative context; this file is linked from §0.7.
 
 **Scope.** The client proofs are the only proofs that see a witness (SPEC §0.7):
@@ -150,7 +150,7 @@ order 2N. The LDE domain is the coset 𝔻 = γ·⟨ω_{2N·2^b}⟩ with γ the 
      through an `Arc`. The release CLI and browser feature graphs both omit
      `rand/thread_rng`, so each root seed comes directly from `SysRng`.
    * Seeded generators exist only in tests, in the fixture commands, and on verification-only
-     lines that never draw (`scripts/audit.sh` §2 and §2b).
+     lines that never draw (`scripts/hash-based/audit.sh` §2 and §2b).
 
 **From generator words to the ideal field samples.** For one fresh client
 configuration, `ProverCoins.prover_advantage` bounds a joint observer's
@@ -599,7 +599,7 @@ The tests in `seal_core::tests_zk` check this:
   the live `Profile::config()`. The public values are equal; the trace, quotient and
   randomizer commitments all differ.
 * `seal-agg`'s `tests/zk.rs` does the same for batch client proofs.
-* `scripts/test-wasm.sh` proves the transfer twice with the WASM build under Node. The
+* `scripts/hash-based/test-wasm.sh` proves the transfer twice with the WASM build under Node. The
   nullifiers and the fixed outputs are equal; the three commitments differ.
-* `scripts/audit.sh` (§2, §2b) allows seeded generators and the constructors that take
+* `scripts/hash-based/audit.sh` (§2, §2b) allows seeded generators and the constructors that take
   generators only in tests, the fixture commands and verification-only lines.

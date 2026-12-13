@@ -604,7 +604,7 @@ to 600 at startup. A quote's deadline is the intent's execution deadline, which
 clients choose with `timeoutSeconds`. There is no separate price lifetime: the
 service signs only while the fee still covers the simulated cost at the current
 price, and the proof's deadline bounds how long an intent can wait. Signed quotes
-retain their authorized deadlines. See [Pricing](README.md#pricing).
+retain their authorized deadlines. See [Pricing and limits](../docs/operations/SIMPLE_RELAYER.md#pricing-and-limits-defaults-and-overrides).
 Frontend deployments do not restart the service.
 
 The service caps gas headroom at the operation's `actionGas` budget when the raw

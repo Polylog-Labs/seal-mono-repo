@@ -1,32 +1,45 @@
-/**
- * Notes work like cash bills: an order hands over whole notes and gets the
- * change back only when it fills, expires or is cancelled. These helpers say
- * which notes an order would hold, so the app can offer to split first.
- */
-export interface FreeNote {
-  /** The note's commitment (its leaf in the pool's tree). */
-  leaf: bigint;
-  /** Its value, in position shares. */
-  value: bigint;
-}
+import {
+  bySize,
+  InsufficientSharesError,
+  pickInputs,
+  type PositionActionRelay,
+} from "@seal-pool/sdk/stark";
+import type { SealAccountWallet } from "./seal-account";
+
+type FreeNote = ReturnType<SealAccountWallet["freeNotes"]>[number];
 
 /** Holding more than 1% beyond the order is worth a split. */
 export const worthSplitting = (held: bigint, order: bigint) =>
   (held - order) * 100n > held;
 
+/** What the SDK would spend without naming inputs. A fragmented or
+ * insufficient balance cannot fund this action in one proof. */
+export function spendNotes(notes: readonly FreeNote[], shares: bigint) {
+  if (shares <= 0n) return undefined;
+  try {
+    const inputs = pickInputs(notes, shares, (n) => n.committed);
+    return inputs && named(inputs);
+  } catch (error) {
+    if (error instanceof InsufficientSharesError) return undefined;
+    throw error;
+  }
+}
+
+function named(inputs: readonly FreeNote[]) {
+  return {
+    held: inputs.reduce((sum, n) => sum + n.shares, 0n),
+    leaves: inputs.map((n) => BigInt(n.cm)),
+  };
+}
+
 /**
- * The notes an order of `shares` would hold. A free note that already fits
- * the order (within 1%), such as one an earlier split made, is used on its
- * own: `leaves` names it for the wallet. Otherwise the wallet picks as usual,
- * largest first and at most two, and `leaves` is undefined. Undefined when
- * two notes can't cover the order.
+ * An order holds whole notes. Choose a close fit (within 1%) when one
+ * exists, then prefer committed inputs as in the SDK. Name the selection
+ * so the proof uses the inputs the user reviewed.
  *
- * `exposed` names notes an RFQ maker saw in a leg that did not settle
- * (`rfqExposedNotes`). An order never sells one: it would publish the very
- * nullifier the maker saw, linking its request to the order. The plan then
- * picks among the other notes and names them in `leaves`; when those can't
- * cover the order, `resplit` says to split first. The split spends notes into
- * fresh ones no maker has seen, and the order sells the new exact note.
+ * A recorded RFQ leg can reveal the inputs' nullifiers to the counterparty.
+ * Keep them out of published orders. When only those notes cover the sale,
+ * the review must include a split and the order uses its exact new note.
  */
 export function orderNotes(
   notes: readonly FreeNote[],
@@ -34,41 +47,33 @@ export function orderNotes(
   exposed?: ReadonlySet<bigint>,
 ): { held: bigint; leaves?: bigint[]; resplit?: true } | undefined {
   if (shares <= 0n) return undefined;
-  if (!exposed?.size) return pick(notes, shares, false);
-  const fresh = pick(
-    notes.filter((note) => !exposed.has(note.leaf)),
-    shares,
-    true,
-  );
-  if (fresh) return fresh;
-  const any = pick(notes, shares, false);
+  const fresh = exposed?.size
+    ? notes.filter((n) => !exposed.has(BigInt(n.cm)))
+    : notes;
+  const fitting = fresh
+    .filter((n) => n.shares >= shares && !worthSplitting(n.shares, shares))
+    .sort((a, b) =>
+      a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : a.index - b.index,
+    );
+  if (fitting.length) return named([fitting[0]]);
+  const plan = spendNotes(fresh, shares);
+  if (plan || fresh.length === notes.length) return plan;
+  const any = spendNotes(notes, shares);
   return any && { held: any.held, resplit: true };
 }
 
-/** `orderNotes` without exposure. `name` names the largest-first pick too. */
-function pick(
-  notes: readonly FreeNote[],
+/** The split spends the sale plus its fee. The fee can be the difference
+ * between committed inputs and needing an inline root commit. */
+export async function quoteSplit(
   shares: bigint,
-  name: boolean,
-): { held: bigint; leaves?: bigint[] } | undefined {
-  const fitting = notes
-    .filter(
-      (note) => note.value >= shares && !worthSplitting(note.value, shares),
-    )
-    .sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
-  if (fitting.length)
-    return { held: fitting[0].value, leaves: [fitting[0].leaf] };
-  const largest = [...notes].sort((a, b) =>
-    a.value > b.value ? -1 : a.value < b.value ? 1 : 0,
-  );
-  let held = 0n;
-  const leaves: bigint[] = [];
-  for (const note of largest.slice(0, 2)) {
-    held += note.value;
-    leaves.push(note.leaf);
-    if (held >= shares) return name ? { held, leaves } : { held };
-  }
-  return undefined;
+  commitsRoot: (amount: bigint) => boolean,
+  quote: (newRoot: boolean) => Promise<PositionActionRelay | undefined>,
+) {
+  const newRoot = commitsRoot(shares);
+  const relay = await quote(newRoot);
+  if (!newRoot && relay?.fee && commitsRoot(shares + relay.fee.shares))
+    return quote(true);
+  return relay;
 }
 
 /** Why a quoted split cannot help this order. A required refresh still needs a fresh note. */
@@ -79,7 +84,7 @@ export function splitFeeHold(
   fee: bigint,
 ): "split-cost" | "fee" | undefined {
   if (!plan.resplit && fee >= plan.held - order) return "split-cost";
-  if (!orderNotes(free, order + fee)) return "fee";
+  if (!spendNotes(free, order + fee)) return "fee";
 }
 
 /**
@@ -101,31 +106,35 @@ export function splitsFirst(
 }
 
 /**
- * The share amounts that need no split, as closed ranges, by `pick`'s rules over the notes no
- * maker saw: within 1% under one note's value, or under the two largest together (above the
- * largest alone). A swap may hold more than it sells: anything those notes cover.
+ * Share amounts a public order can hold in one proof, excluding notes a maker saw.
+ * A limit order must fit within 1% of a single note or a pair the planner picks.
+ * A swap may hold more than it sells.
  */
 function oneProofRanges(
   notes: readonly FreeNote[],
   exposed: ReadonlySet<bigint> | undefined,
   market: boolean,
 ): [bigint, bigint][] {
-  const fresh = notes
-    .filter((note) => !exposed?.has(note.leaf) && note.value > 0n)
-    .map((note) => note.value)
-    .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
+  const fresh = bySize(
+    notes.filter((note) => !exposed?.has(BigInt(note.cm)) && note.shares > 0n),
+  );
   if (!fresh.length) return [];
-  const pair = fresh.length > 1 ? fresh[0] + fresh[1] : undefined;
-  if (market) return [[1n, pair ?? fresh[0]]];
+  if (market) return [[1n, fresh[0].shares + (fresh[1]?.shares ?? 0n)]];
   const within = (value: bigint): [bigint, bigint] => [
     value - value / 100n,
     value,
   ];
-  const ranges = fresh.map(within);
-  if (pair !== undefined) {
-    const [low, high] = within(pair);
-    ranges.push([low > fresh[0] ? low : fresh[0] + 1n, high]);
-  }
+  const ranges = fresh.map((note) => within(note.shares));
+  // The planner tries committed notes first. In either set it takes the
+  // two largest only above the amount the largest alone can cover.
+  const addPair = ([first, second]: FreeNote[]) => {
+    if (!second) return;
+    const [low, high] = within(first.shares + second.shares);
+    ranges.push([low > first.shares ? low : first.shares + 1n, high]);
+  };
+  addPair(fresh);
+  if (!fresh[0].committed || !fresh[1]?.committed)
+    addPair(fresh.filter((note) => note.committed));
   return ranges;
 }
 

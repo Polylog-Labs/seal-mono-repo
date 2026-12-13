@@ -5,6 +5,10 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
+    "paths": {
+      "/src/*": ["./src/*"],
+      "/e2e/*": ["./e2e/*"]
+    },
     "jsx": "react-jsx",
     "strict": true,
     "noUnusedLocals": true,
@@ -16,5 +20,12 @@
     "noEmit": true,
     "types": ["vite/client", "node", "@webgpu/types"]
   },
-  "include": ["src", "server", "api"]
+  "include": [
+    "src",
+    "server",
+    "api",
+    "e2e",
+    "e2e-integration",
+    "playwright*.ts"
+  ]
 }

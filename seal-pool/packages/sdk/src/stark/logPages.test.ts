@@ -1,0 +1,96 @@
+import { type Provider, ZeroHash, toBeHex } from "ethers";
+import { describe, expect, it, vi } from "vitest";
+import { PoolHistory, memoryHistoryStore } from "./history.js";
+import { chainReads } from "./statement.js";
+
+const start = 100;
+const pool = toBeHex(1, 20);
+const token = toBeHex(2, 20);
+
+function fixture(blocks: number) {
+  const end = start + blocks - 1;
+  const getLogs = vi.fn(
+    async (_filter: { fromBlock: number; toBlock: number }) => [],
+  );
+  const provider = {
+    getBlock: async () => ({ number: end, hash: ZeroHash, timestamp: 1000 }),
+    getLogs,
+  } as unknown as Provider;
+  const store = memoryHistoryStore();
+  const history = new PoolHistory({
+    chainId: 1,
+    pool,
+    deploymentBlock: start,
+    provider,
+    store,
+  });
+  return {
+    getLogs,
+    store,
+    ranges: () =>
+      getLogs.mock.calls.map(([filter]) => [filter.fromBlock, filter.toBlock]),
+    wallet: () => history.sync(),
+    statement: () =>
+      chainReads(provider, start).transfersInto(token, pool, end),
+  };
+}
+
+describe.each(["wallet", "statement"] as const)("%s log queries", (reader) => {
+  it("halves the actual page and resumes at the first unread block", async () => {
+    const rpc = fixture(5);
+    rpc.getLogs.mockRejectedValueOnce(
+      new Error("query returned more than 10000 results"),
+    );
+    await rpc[reader]();
+    expect(rpc.ranges()).toEqual([
+      [100, 104],
+      [100, 101],
+      [102, 103],
+      [104, 104],
+    ]);
+  });
+
+  it("retries the short final page once and preserves the successful pages", async () => {
+    const rpc = fixture(50_002);
+    rpc.getLogs.mockResolvedValueOnce([]).mockRejectedValueOnce(
+      Object.assign(new Error("could not coalesce error"), {
+        error: { message: "block range limit" },
+      }),
+    );
+    await rpc[reader]();
+    expect(rpc.ranges()).toEqual([
+      [100, 50_099],
+      [50_100, 50_101],
+      [50_100, 50_100],
+      [50_101, 50_101],
+    ]);
+  });
+
+  it("stops at a single block even when the provider reports a range limit", async () => {
+    const rpc = fixture(1);
+    const failure = new Error("response size exceeded");
+    rpc.getLogs.mockRejectedValue(failure);
+    await expect(rpc[reader]()).rejects.toBe(failure);
+    expect(rpc.ranges()).toEqual([[100, 100]]);
+  });
+
+  it.each([
+    new Error("HTTP 429 Too Many Requests"),
+    Object.assign(new Error("response size limit"), {
+      response: { statusCode: 429 },
+    }),
+    Object.assign(new Error("block range limit"), { status: 429 }),
+    new Error("rate limit exceeded"),
+    new Error("connection closed"),
+    new Error("block range extends beyond current head block"),
+  ])(
+    "propagates $message without requesting smaller pages",
+    async (failure) => {
+      const rpc = fixture(100);
+      rpc.getLogs.mockRejectedValue(failure);
+      await expect(rpc[reader]()).rejects.toBe(failure);
+      expect(rpc.getLogs).toHaveBeenCalledTimes(1);
+      expect(await rpc.store.load()).toBeUndefined();
+    },
+  );
+});

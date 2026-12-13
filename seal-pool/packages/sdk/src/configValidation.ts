@@ -29,7 +29,10 @@ export type NetworkFeeProfile = {
 };
 
 /** Prevent a misconfigured enabled network from silently omitting its data fee. */
-export function validateNetworkFeeProfile(profile: NetworkFeeProfile): void {
+export function validateNetworkFeeProfile(
+  profile: NetworkFeeProfile,
+): asserts profile is NetworkFeeProfile &
+  ({ model: "op-stack"; gasPriceOracle: string } | { model: "ethereum" | "arbitrum" }) {
   const required = [8453n, BigInt(LOCAL_FORK_CHAIN_IDS[8453])].includes(
     profile.chainId,
   )

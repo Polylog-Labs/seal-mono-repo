@@ -96,7 +96,7 @@ contract SealPool {
     uint256 public constant BATCH_PAY_GAS = 50_000;
     /// Gas forwarded to each ERC-20 `transfer` of a batch.
     uint256 public constant BATCH_TOKEN_GAS = 100_000;
-    /// Aave payouts per batch (each is a withdraw from the Aave pool; SPEC §B.8).
+    /// Aave payouts per batch (each is a withdraw from the Aave pool; SPEC §B.4).
     uint256 public constant BATCH_MAX_AAVE_PAYOUTS = 2;
     /// `BatchSlotSkipped` reasons.
     uint256 public constant SKIP_EXPIRED = 1;
@@ -560,7 +560,7 @@ contract SealPool {
     /// owner, as proved by `proof` over the 93 public values `pv` (SPEC §6.2, §6.10). Every
     /// one of the 8 nullifiers, dummy or real, is checked unspent and stored, so the chain cannot
     /// tell how many inputs were real. Nothing leaves the pool. The ctx binds this chain, this
-    /// pool, `relayer`, `memoHash` and `expiry`, with recipient, fee and actionHash 0.
+    /// pool, `relayer`, `memoHash`, `hint` and `expiry`, with recipient, fee and actionHash 0.
     /// Anyone may submit the proof.
     function consolidate(
         bytes calldata proof,

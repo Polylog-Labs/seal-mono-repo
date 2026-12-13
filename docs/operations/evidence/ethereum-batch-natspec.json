@@ -1,0 +1,28 @@
+{
+  "baselineCommit": "d7aaac3c4cf76665108ca8f8754a9b60d4006eaa",
+  "forge": "1.5.1",
+  "solc": "0.8.36",
+  "changes": [
+    {
+      "file": "seal-pool/packages/contracts/src/contracts/seal/adapters/ConvertAdapter.sol",
+      "beforeSha256": "c657b9e21a35e0f9ae2222c96680548e9424c4d522301cfb96dfd73acf859ef0",
+      "afterSha256": "484921f456a0c80b6cf4daa5b5688a99ab4e3c4b88809f0763c4e1a9a26b3b1a",
+      "bytecodeSha256": "62ea5eba43f63edd9d80892c782e2bae0996f12f18c52229c69477b8eba639c5",
+      "deployedBytecodeSha256": "c9c80832aff1cd96a9b2fc63ac54469bd112eaaf329ef9b5efd8dbcc1850196c"
+    },
+    {
+      "file": "seal-pool/packages/contracts/src/contracts/seal/adapters/IntentAdapter.sol",
+      "beforeSha256": "5acf134659cad81834aca1b7e176edd0004e8a92bf57e9a877104fa44f94a590",
+      "afterSha256": "ab121f26aa5d15e0b44b68256684b904146b617c7bb1c337b6cee380e41e36e5",
+      "bytecodeSha256": "f9d69277a87691aac32c04bc9055eac629f8a3c4d963a51ebfd5b7f2276d08e1",
+      "deployedBytecodeSha256": "b4b6e09fe90962cb83448f653b55a444dc3c99cd3a8afd3450008f79a78b43a1"
+    },
+    {
+      "file": "seal-pool/packages/contracts/src/contracts/seal/pool/SealPool.sol",
+      "beforeSha256": "e1c6fe605fe861b658f0440b9b6c12199e21dde4cc487a8676ea75b0b394f0d9",
+      "afterSha256": "ef318bc7383be1bf4e53c5d6fac2fc635866aac1f49a6883fd1e9154a21592ec",
+      "bytecodeSha256": "76487314a911dd93a4506a962d3d7cc2bfde1c7fed0b5d62d6124eb0f72d94d2",
+      "deployedBytecodeSha256": "cf9de3200426baf942564920ece74f67d015eae925875c6adf139b6edad2a844"
+    }
+  ]
+}

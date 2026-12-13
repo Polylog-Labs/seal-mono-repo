@@ -44,7 +44,7 @@ per-transaction, balance and daily caps. It raises gas envelopes to Sepolia
 floors: 9 million for transfer and withdraw and 18.5 million for consolidate (a
 transact and a consolidation). These bound
 admission and signing; Sepolia
-quotes price them too (see [Pricing](#pricing)), and execution uses the simulated
+quotes price them too (see [Pricing and limits](../docs/operations/SIMPLE_RELAYER.md#pricing-and-limits-defaults-and-overrides)), and execution uses the simulated
 gas plus headroom within the envelope.
 Larger configured envelopes are retained. Mainnet policy is unchanged.
 Startup verifies the selected deployment and safely updates its bindings while

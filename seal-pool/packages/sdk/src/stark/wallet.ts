@@ -42,6 +42,7 @@ import {
   ZeroHash,
   getAddress,
   hexlify,
+  isError,
   randomBytes,
   type Provider,
   type Signer,
@@ -55,6 +56,7 @@ import {
 } from "./abi.js";
 import { convertHash } from "./convert.js";
 import {
+  KEPT_DEPTH,
   PoolHistory,
   type PoolEvent,
   type PoolHistoryStore,
@@ -108,6 +110,7 @@ import {
 } from "./position.js";
 import {
   isFinalBatchSlot,
+  MEMO_READS_AT_ONCE,
   readMemos,
   type MemoStore,
   type PositionActionRelay,
@@ -132,6 +135,7 @@ import type {
   TransactResult,
   TransactWitness,
 } from "./types.js";
+import { abortable, pause } from "./wait.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -228,7 +232,7 @@ export interface PositionWalletState {
   inFlight: InFlightRecord[];
   /** Incoming pending payments announced by memos, waiting for their payment file. */
   announced: AnnouncedPayment[];
-  /** Pool logs whose memos were read. */
+  /** Length of the contiguous prefix whose memo reads are complete. */
   memosScanned: number;
 }
 
@@ -467,28 +471,6 @@ export function staleRoot(error: unknown): boolean {
 }
 
 const lower = (s: string) => s.toLowerCase();
-/** `work`, or the signal's reason as soon as it aborts. */
-function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-    work
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", stop));
-  });
-}
-/** Waits `ms`, or rejects with the signal's reason as soon as it aborts. */
-function pause(ms: number, signal?: AbortSignal) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return abortable(
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-    signal,
-  ).finally(() => clearTimeout(timer));
-}
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
@@ -557,6 +539,16 @@ export class PositionWallet {
   private readonly sk: number[];
   private busy = false;
   private last?: PoolView;
+  private applying = Promise.resolve();
+  private syncNeedsSave = false;
+  // The saved cursor stops at the first unresolved log. While the wallet is
+  // open, remember the gaps so a retry need not read the whole suffix again.
+  private memoGaps?: {
+    cursor: number;
+    through: number;
+    pending: number[];
+    retriedAt?: string;
+  };
   /** Chain time of the last sync. */
   chainTime = 0n;
 
@@ -642,26 +634,45 @@ export class PositionWallet {
    * actions in flight. Returns the pool's view.
    */
   async sync(): Promise<PoolView> {
-    const view = await this.history.sync();
-    this.last = view;
-    this.chainTime = BigInt(view.time);
-    let changed = await this.scanMemos(view);
-    changed =
-      reconcileInFlightRecords(this.state.inFlight, {
-        chainTime: this.chainTime,
-        spent: (nf) => view.isSpent(nf),
-        inserted: (cm) => view.indexOf(cm) !== undefined,
-        spentBy: (nf) => view.spentBy(nf),
-      }) || changed;
-    if (changed) await this.save();
-    return view;
+    return this.applyHistory(await this.history.sync());
   }
 
   /** Reads every pool log from the deployment again and every memo: recovery from the words. */
   async rebuild(): Promise<PoolView> {
     await this.history.reset();
-    this.state.memosScanned = 0;
-    return this.sync();
+    return this.applyHistory(await this.history.sync(), true);
+  }
+
+  // Overlapping refreshes can share the history read. Apply their results in
+  // order so they also share one retry budget and save the newest cursor last.
+  private async applyHistory(view: PoolView, rebuild = false) {
+    const update = this.applying.then(async () => {
+      if (rebuild) {
+        this.state.memosScanned = 0;
+        this.memoGaps = undefined;
+      }
+      const previous = this.last;
+      this.last = view;
+      this.chainTime = BigInt(view.time);
+      let changed = await this.scanMemos(view, previous);
+      changed =
+        reconcileInFlightRecords(this.state.inFlight, {
+          chainTime: this.chainTime,
+          spent: (nf) => view.isSpent(nf),
+          inserted: (cm) => view.indexOf(cm) !== undefined,
+          spentBy: (nf) => view.spentBy(nf),
+        }) || changed;
+      if (changed || this.syncNeedsSave) {
+        // A failed save leaves the in-memory cursor ahead of the saved one.
+        this.syncNeedsSave = true;
+        await this.save();
+        this.syncNeedsSave = false;
+      }
+    });
+    // Propagate a failure to its caller, but let later refreshes run.
+    this.applying = update.catch(() => {});
+    await update;
+    return view;
   }
 
   private async view() {
@@ -669,31 +680,85 @@ export class PositionWallet {
   }
 
   /** Incoming payments: the memo of each action, fetched by its `memoHash`, opened if it is ours. */
-  private async scanMemos(view: PoolView) {
+  private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
     if (!store) return false;
     let changed = false;
     const logs = view.logs;
-    const carrying = logs
-      .slice(this.state.memosScanned)
-      .filter(
-        (log) =>
-          (log.event === "Transact" || log.event === "Consolidate") &&
-          BigInt(log.memoHash) !== 0n,
-      ) as MemoLog[];
-    // Read side by side, a window at a time, and open them in log order.
+    let cursor = Math.min(this.state.memosScanned, logs.length);
+    let gaps =
+      this.memoGaps?.cursor === cursor && this.memoGaps.through <= logs.length
+        ? this.memoGaps
+        : undefined;
+    // A reorganisation may replace a payment without changing the log count.
+    // Compare the public prefix before reusing its read positions.
+    if (previous && previous !== view) {
+      const through = gaps?.through ?? cursor;
+      for (let i = 0; i < through; i++) {
+        const a = previous.logs[i];
+        const b = logs[i];
+        if (
+          a &&
+          a.tx === b.tx &&
+          a.index === b.index &&
+          ("memoHash" in a ? a.memoHash : undefined) ===
+            ("memoHash" in b ? b.memoHash : undefined)
+        )
+          continue;
+        cursor = Math.min(cursor, i);
+        gaps = undefined;
+        break;
+      }
+    }
+    // Rotate at most one window of retries per head, even when the UI polls
+    // repeatedly. Fetch new messages without waiting for a gap to close.
+    const limit = gaps?.retriedAt === view.head.hash ? 0 : MEMO_WINDOW;
+    const retry = gaps?.pending.slice(0, limit) ?? [];
+    const pending = gaps?.pending.slice(limit) ?? [];
+    const carrying: { index: number; log: MemoLog }[] = [];
+    const include = (index: number) => {
+      const log = logs[index];
+      if (
+        (log.event === "Transact" || log.event === "Consolidate") &&
+        BigInt(log.memoHash) !== 0n
+      )
+        carrying.push({ index, log });
+    };
+    for (const index of retry.sort((a, b) => a - b)) include(index);
+    for (let i = gaps?.through ?? cursor; i < logs.length; i++) include(i);
+
     for (let start = 0; start < carrying.length; start += MEMO_WINDOW) {
       const window = carrying.slice(start, start + MEMO_WINDOW);
+      const failed = new Set<number>();
       const memos = await readMemos(
         store,
-        window.map((log) => log.memoHash),
+        window.map(({ log }) => log.memoHash),
+        MEMO_READS_AT_ONCE,
+        (i) => failed.add(i),
       );
-      for (const [at, log] of window.entries()) {
+      for (const [at, { index, log }] of window.entries()) {
+        // A sender can publish after mining. Revisit missing memos while the
+        // log is in the live tail. A failed read at any age still needs a reply.
+        // The decision never depends on whether this account can open a memo.
+        if (
+          memos[at] === undefined &&
+          (failed.has(at) || log.block > view.head.number - KEPT_DEPTH)
+        )
+          pending.push(index);
         if (this.openMemo(log, memos[at])) changed = true;
       }
     }
-    if (this.state.memosScanned !== logs.length) {
-      this.state.memosScanned = logs.length;
+    const next = pending.reduce((n, index) => Math.min(n, index), logs.length);
+    this.memoGaps = pending.length
+      ? {
+          cursor: next,
+          through: logs.length,
+          pending,
+          retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
+        }
+      : undefined;
+    if (this.state.memosScanned !== next) {
+      this.state.memosScanned = next;
       changed = true;
     }
     return changed;
@@ -942,13 +1007,8 @@ export class PositionWallet {
     shares: bigint,
   ) {
     const leaves = view.roots.at(-1)?.leaves ?? 0;
-    const held = notes.filter((n) => n.index < leaves);
-    if (held.length < notes.length && sumShares(held) >= shares) {
-      const picked = pickInputs(held, shares);
-      if (picked) return picked;
-    }
     try {
-      return pickInputs(notes, shares);
+      return pickInputs(notes, shares, (n) => n.index < leaves);
     } catch (error) {
       if (error instanceof InsufficientSharesError)
         throw new InsufficientSharesError(
@@ -1102,27 +1162,47 @@ export class PositionWallet {
     const signal = this.options.signal?.();
     signal?.throwIfAborted();
     await abortable(commit(), signal);
-    const started = Date.now();
-    for (;;) {
-      // An RPC that fails one read mid-wait is read again at the next poll.
-      let failed: unknown;
-      const next = await abortable(
-        this.sync().catch((error) => {
-          failed = error;
-          return undefined;
-        }),
-        signal,
+    signal?.throwIfAborted();
+
+    // The signer controls how long the commit takes. Bound both the reads and
+    // the delays that follow, including a read that never answers.
+    const wait = new AbortController();
+    const cancel = () => wait.abort(signal?.reason);
+    const budget = COMMIT_WAIT_SECONDS * 1000;
+    const deadline = Date.now() + budget;
+    let lastFailure: unknown;
+    const timeout = () =>
+      lastFailure ??
+      new Error(
+        "Your notes weren't ready for the order in time. Nothing was placed: try again.",
       );
-      const found = next?.committedRoot(index + 1);
-      if (next && found)
-        return { view: next, root: { ...found, fresh: false } };
-      if (Date.now() - started >= COMMIT_WAIT_SECONDS * 1000) {
-        if (failed) throw failed;
-        throw new Error(
-          "Your notes weren't ready for the order in time. Nothing was placed: try again.",
+    const checkDeadline = () => {
+      wait.signal.throwIfAborted();
+      // A suspended page can resume a promise before its timer runs.
+      if (Date.now() >= deadline) throw timeout();
+    };
+    const timer = setTimeout(() => wait.abort(timeout()), budget);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      for (;;) {
+        checkDeadline();
+        const next = await abortable(
+          this.sync().catch((error) => {
+            lastFailure = error;
+            return undefined;
+          }),
+          wait.signal,
         );
+        if (next) lastFailure = undefined;
+        checkDeadline();
+        const found = next?.committedRoot(index + 1);
+        if (next && found)
+          return { view: next, root: { ...found, fresh: false } };
+        await pause(this.options.pollMilliseconds ?? 2000, wait.signal);
       }
-      await pause(this.options.pollMilliseconds ?? 2000, signal);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
@@ -1494,19 +1574,7 @@ export class PositionWallet {
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       await this.options.memos?.put(options.memo);
-      try {
-        transactionHash = await this.send(options.signer, options.call, () =>
-          this.markInFlight(id, "submitted"),
-        );
-      } catch (error) {
-        const sent = sentTransactionHash(error);
-        if (sent)
-          await this.markInFlight(id, "broadcast", { transactionHash: sent });
-        else if (staleRoot(error)) await this.dropInFlight(id);
-        else await this.cancelInFlight(id);
-        throw error;
-      }
-      await this.markInFlight(id, "broadcast", { transactionHash });
+      transactionHash = await this.send(options.signer, options.call, id);
       this.progress("syncing");
       await this.sync();
     }
@@ -1514,9 +1582,16 @@ export class PositionWallet {
   }
 
   /** Follows the chain until every commitment of a relayed action is in the pool. */
-  private async landed(id: string, commitments: string[], deadline: bigint) {
+  private async landed(
+    id: string,
+    commitments: string[],
+    deadline: bigint,
+    signal?: AbortSignal,
+  ) {
     for (;;) {
-      const view = await this.sync();
+      signal?.throwIfAborted();
+      const view = await abortable(this.sync(), signal);
+      signal?.throwIfAborted();
       if (commitments.every((cm) => view.indexOf(cm) !== undefined))
         return view;
       if (BigInt(view.time) > deadline) {
@@ -1525,28 +1600,73 @@ export class PositionWallet {
           "The relayed action expired before it landed. Nothing moved.",
         );
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.options.pollMilliseconds ?? 2000),
-      );
+      await pause(this.options.pollMilliseconds ?? 2000, signal);
     }
   }
 
-  /** Sends a call with `signer` and waits for its receipt; reverts throw. */
+  /** Track a wallet spend through signing, broadcast and confirmation. */
   private async send(
     signer: Signer,
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
-    before?: () => Promise<void>,
+    id?: string,
   ): Promise<string> {
-    await before?.();
+    if (id) await this.markInFlight(id, "submitted");
     this.progress("wallet");
-    const tx = await signer.sendTransaction({
-      ...call,
-      value: call.value ?? 0n,
-    });
+    let tx;
+    try {
+      tx = await signer.sendTransaction({ ...call, value: call.value ?? 0n });
+    } catch (error) {
+      if (!id) throw error;
+      const sent = sentTransactionHash(error);
+      if (sent)
+        await this.markInFlight(id, "broadcast", { transactionHash: sent });
+      else if (staleRoot(error)) await this.dropInFlight(id);
+      else if (
+        isError(error, "ACTION_REJECTED") ||
+        isError(error, "INSUFFICIENT_FUNDS") ||
+        (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
+      )
+        await this.cancelInFlight(id);
+      // An interrupted request may still reach the wallet. Keep the
+      // submitted record and its bounded grace period until sync resolves it.
+      throw error;
+    }
+
+    // A reload or RPC failure during wait() must not lose a broadcast.
+    if (id)
+      await this.markInFlight(id, "broadcast", { transactionHash: tx.hash });
     this.progress("confirming");
-    const receipt = await tx.wait();
-    if (!receipt || receipt.status !== 1)
-      throw new Error(`Transaction ${tx.hash} reverted`);
+    let receipt;
+    try {
+      receipt = await tx.wait();
+    } catch (error) {
+      if (isError(error, "TRANSACTION_REPLACED")) {
+        if (error.cancelled || error.reason !== "repriced") {
+          if (id && error.receipt) await this.cancelInFlight(id);
+          throw error;
+        }
+        // A fee bump mined the same call under a different hash.
+        receipt = error.receipt;
+      } else {
+        if (
+          id &&
+          isError(error, "CALL_EXCEPTION") &&
+          error.receipt?.status === 0
+        )
+          await this.cancelInFlight(id);
+        throw error;
+      }
+    }
+    if (id && receipt && receipt.hash !== tx.hash)
+      await this.markInFlight(id, "broadcast", {
+        transactionHash: receipt.hash,
+      });
+    if (receipt?.status === 0) {
+      if (id) await this.cancelInFlight(id);
+      throw new Error(`Transaction ${receipt.hash} reverted`);
+    }
+    if (receipt?.status !== 1)
+      throw new Error(`No confirmed receipt for transaction ${tx.hash}`);
     return receipt.hash;
   }
 
@@ -2430,7 +2550,11 @@ export class PositionWallet {
 
   /** The account's intents and their status, from the chain. */
   async intents() {
-    const view = await this.sync();
+    return this.intentsAt(await this.sync());
+  }
+
+  /** Order status at the same pool view as notes and balances. No chain or memo reads. */
+  intentsAt(view: PoolView) {
     return this.state.intents.map((i) => {
       const filled = i.nullifiers.some((n) => view.isSpent(n)) && !i.cancelled;
       const status: "open" | "cancelled" | "filled" | "expired" = i.cancelled
@@ -2849,7 +2973,7 @@ export class PositionWallet {
   /** Sends a recorded action again, the same proof and memo, through `relay`. */
   async retryInFlight(id: string, relay: Pick<PositionActionRelay, "submit">) {
     const record = this.state.inFlight.find((r) => r.id === id);
-    if (!record?.request || isFinalInFlight(record.state))
+    if (!record?.request || record.released || isFinalInFlight(record.state))
       throw new Error("This action has nothing left to send");
     if (this.chainTime > record.deadline)
       throw new Error("This action expired. Nothing moved; start it again.");
@@ -2873,7 +2997,8 @@ export class PositionWallet {
    * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
    * will not settle, so its notes are free again (the record still follows the chain, so a slot
    * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
-   * skipped and never charged. `signal` stops the wait with its reason and changes nothing.
+   * skipped and never charged. `signal` stops watching with its reason. It cannot cancel a
+   * submitted action, release its notes or undo a broadcast already recorded.
    * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
    * (`sendNow` included) while it does.
    */
@@ -2898,7 +3023,13 @@ export class PositionWallet {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || record.route !== "batch" || !record.quoteId)
       throw new Error("This action is not waiting in a batch");
-    const status = await relay.followBatch(record.quoteId, options);
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const status = await abortable(
+      relay.followBatch(record.quoteId, options),
+      signal,
+    );
+    signal?.throwIfAborted();
     if (!isFinalBatchSlot(status.state))
       throw new Error(`The relayer reports ${status.state} as final`);
     // No position-operation lock: following picks no notes and sends nothing, so several slots
@@ -2910,10 +3041,11 @@ export class PositionWallet {
         await this.markInFlight(id, "broadcast", {
           transactionHash: status.transactionHash,
         });
-      await this.landed(id, record.commitments, record.deadline);
+      await this.landed(id, record.commitments, record.deadline, signal);
       return status;
     }
-    await this.sync();
+    await abortable(this.sync(), signal);
+    signal?.throwIfAborted();
     // The state may have been read again meanwhile: release the record it holds now.
     const open = this.state.inFlight.find((r) => r.id === id);
     if (open && !isFinalInFlight(open.state) && !open.released) {
@@ -2988,6 +3120,8 @@ export class PositionWallet {
     if (record.state === "proved")
       this.state.inFlight = this.state.inFlight.filter((r) => r !== record);
     else {
+      // Sync still needs the nullifiers to recognize a late receipt.
+      record.released = true;
       record.notes = [];
       record.updatedAt = Date.now();
     }
@@ -3017,6 +3151,8 @@ export interface IntentRequest {
    * How a limit order whose notes no committed root holds gets one, once, before it is proved:
    * `commit` sends `commitRoot()` (the signer's transaction), and `fee`, when a relayer is paid
    * for it, is its fee note, which the order's output 2 pays. Used only when a commit is needed.
+   * After `commit` resolves, the wallet waits up to `COMMIT_WAIT_SECONDS` for the root in the
+   * logs. A timeout stops this order before proving. It cannot undo a transaction already sent.
    */
   rootCommit?: {
     fee?: { precommitment: string; shares: bigint };

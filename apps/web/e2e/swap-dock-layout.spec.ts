@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
-import mock from "../test-support/fork-deployment.ts";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { openPage } from "./fixtures/account-setup";
 
@@ -20,7 +19,6 @@ const HEIGHT = 1000;
 /** With SEAL_DOCK_SHOTS=<dir>: each width as shown; with SEAL_DOCK_DARK=1, in the dark theme. */
 const shots = process.env.SEAL_DOCK_SHOTS;
 if (process.env.SEAL_DOCK_DARK) test.use({ colorScheme: "dark" });
-
 
 /** The funded account's Swap page on Limit, 10 of its 25 USDC for at least 9.9 USDT. */
 async function limitTicket(page: Page, book: boolean) {
