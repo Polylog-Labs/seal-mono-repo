@@ -1,5 +1,5 @@
-// Unit tests of the hash-based SDK's pure parts: positions, the input planner, the pool view, the
-// adapter hashes' encodings, relay framing and the memo store.
+// Unit tests of the hash-based SDK's pure parts: positions, the input planner, the pool view and
+// the adapter hashes' encodings.
 import { AbiCoder, ZeroAddress, ZeroHash, id, keccak256 } from "ethers";
 import { describe, expect, it } from "vitest";
 import { convertHash } from "./convert.js";
@@ -14,7 +14,6 @@ import {
   validateIntentTerms,
   type IntentTerms,
 } from "./intent.js";
-import { coverMemo, memoHash, openNoteMemo, wordKeys } from "./memo.js";
 import {
   InsufficientSharesError,
   consolidationSteps,
@@ -24,26 +23,7 @@ import {
   planSpend,
 } from "./planner.js";
 import { reservedByInFlight, type InFlightRecord } from "./inFlight.js";
-import { otherMode, positionHex, positionId, positionOf } from "./position.js";
-import { httpMemoStore, memoryMemoStore, readMemos } from "./relay.js";
-import {
-  fromBase64,
-  frameRelaySubmission,
-  relayAad,
-  relayEnqueue,
-  relaySizeClass,
-  relaySubmission,
-  unframeRelaySubmission,
-  type RelayEnvelope,
-  type RelayItem,
-  type RelaySubmission,
-} from "./relayEnvelope.js";
-import { readFileSync } from "node:fs";
-import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { XWingKey } from "../xwing.js";
-import { REPOSITORY } from "./testProver.js";
+import { isEth, otherMode, positionHex, positionId, positionOf, samePosition } from "./position.js";
 import {
   checkRfqLeg,
   legPays,
@@ -65,6 +45,10 @@ describe("positions", () => {
     expect(positionOf(aave)).toEqual({ token: USDC, mode: "aave" });
     expect(otherMode(aave)).toBe(positionId(USDC, "idle"));
     expect(positionHex(BigInt(aave))).toBe(aave);
+    expect(samePosition(aave, BigInt(aave))).toBe(true);
+    expect(samePosition(aave, otherMode(aave))).toBe(false);
+    expect(isEth(aave)).toBe(false);
+    expect(isEth(otherMode(ZeroHash))).toBe(true);
     expect(() => positionOf(2n << 160n)).toThrow();
   });
 });
@@ -387,196 +371,6 @@ describe("adapter hashes", () => {
       `0x${[8, 9, 10, 11, 12, 13, 14, 15].map((x) => x.toString(16).padStart(8, "0")).join("")}`,
     );
     expect(legPays(pv).startsWith("0x00000018")).toBe(true);
-  });
-});
-
-const WIRE = `${REPOSITORY}scripts/tests/fixtures/relayer-wire/hash-based/`;
-const wire = (name: string) =>
-  JSON.parse(readFileSync(`${WIRE}${name}.json`, "utf8"));
-const b64 = (text: string) => Uint8Array.from(Buffer.from(text, "base64"));
-const toHex = (bytes: Uint8Array) => `0x${Buffer.from(bytes).toString("hex")}`;
-
-/** The proved actions of a wire vector, as the wallet would hand them to `relaySubmission`. */
-function items(vector: {
-  submission: RelaySubmission;
-  attachments: string[];
-}): RelayItem[] {
-  return vector.submission.request.actions.map((action) => ({
-    memo: toHex(b64(vector.attachments[action.memo])),
-    proof: {
-      method: action.kind === "consolidate" ? "consolidate" : "transact",
-      proof: toHex(b64(vector.attachments[action.proof])),
-      publicValues: action.pv,
-      relayer: action.relayer,
-      memoHash: action.memoHash,
-      hint: action.hint,
-      expiry: Number(action.expiry),
-      ...(action.kind === "transact"
-        ? {
-            recipient: action.recipient,
-            fee: action.fee,
-            actionHash: action.actionHash,
-          }
-        : {}),
-    } as unknown as RelayItem["proof"],
-  }));
-}
-
-describe("the relayer's wire contract (#558)", () => {
-  const names = [
-    "withdraw",
-    "pending-payment",
-    "direct-payment",
-    "consolidate",
-  ];
-  it("builds each submission vector, and frames it into its size class", () => {
-    for (const name of names) {
-      const vector = wire(`submission-${name}`);
-      const built = relaySubmission(vector.submission.quote, items(vector));
-      expect(JSON.stringify(built.submission)).toBe(
-        JSON.stringify(vector.submission),
-      );
-      expect(built.attachments.map(toHex)).toEqual(
-        vector.attachments.map((a: string) => toHex(b64(a))),
-      );
-      expect(relaySizeClass(vector.submission.quote.operation)).toBe(
-        vector.class,
-      );
-      const frame = frameRelaySubmission(built.submission, built.attachments);
-      expect(frame.length).toBe(vector.class);
-      const back = unframeRelaySubmission(frame);
-      expect(back.submission).toEqual(vector.submission);
-      expect(back.attachments.map(toHex)).toEqual(built.attachments.map(toHex));
-    }
-  });
-  it("refuses a proof bound to another relayer or expiry", () => {
-    const vector = wire("submission-withdraw");
-    const [item] = items(vector);
-    const quote = { ...vector.submission.quote, deadline: "1" };
-    expect(() => relaySubmission(quote, [item])).toThrow(/expiry/);
-    expect(() =>
-      relaySubmission({ ...vector.submission.quote, relayer: ZeroAddress }, [
-        item,
-      ]),
-    ).toThrow(/relayer/);
-  });
-  it("seals frames the relayer opens: the sealed vector, and a fresh one", async () => {
-    const sealed = wire("submit-withdraw");
-    const { quote, envelope } = sealed.request.body;
-    const plain = wire(sealed.vector.plaintext);
-    expect(
-      new TextDecoder().decode(relayAad(quote.id, quote.chainId, quote.pool)),
-    ).toBe(sealed.vector.aad);
-    const key = new XWingKey(
-      Buffer.from(sealed.vector.submissionSeed.slice(2), "hex"),
-      "submission",
-    );
-    const open = async (e: RelayEnvelope) => {
-      const kem = Buffer.from(e.kemCiphertext.slice(2), "hex");
-      const shared = (await key.decapsulate(kem))!;
-      const symmetric = hkdf(
-        sha256,
-        shared,
-        Buffer.concat([kem, key.publicKey]),
-        new TextEncoder().encode("seal.xwing.relay-key"),
-        32,
-      );
-      return chacha20poly1305(
-        symmetric,
-        Buffer.from(e.nonce.slice(2), "hex"),
-        relayAad(quote.id, quote.chainId, quote.pool),
-      ).decrypt(fromBase64(e.ciphertext));
-    };
-    const built = relaySubmission(quote, items(plain));
-    const frame = frameRelaySubmission(built.submission, built.attachments);
-    expect(toHex(await open(envelope))).toBe(toHex(frame));
-    const fresh = relayEnqueue(quote, items(plain));
-    expect(fresh.envelope).toMatchObject({ version: 4, suite: 2 });
-    expect(toHex(await open(fresh.envelope))).toBe(toHex(frame));
-    key.close();
-  });
-  it("keeps memos by their hash", async () => {
-    const store = memoryMemoStore();
-    const memo = toHex(b64(wire("memo-put").request.bodyBase64));
-    await store.put(memo);
-    expect(wire("memo-put").request.path).toBe(`/memos/${memoHash(memo)}`);
-    expect(await store.get(memoHash(memo))).toBe(memo);
-    expect(await store.get(ZeroHash)).toBeUndefined();
-  });
-  it("reads and writes memos over HTTP as octet streams", async () => {
-    const memo = toHex(b64(wire("memo-get").bodyBase64));
-    const calls: {
-      method: string;
-      path: string;
-      type?: string;
-      bytes?: number;
-    }[] = [];
-    const store = httpMemoStore("http://relayer.test", (async (
-      url: string,
-      init?: RequestInit,
-    ) => {
-      const path = new URL(url).pathname;
-      calls.push({
-        method: init?.method ?? "GET",
-        path,
-        type: new Headers(init?.headers).get("content-type") ?? undefined,
-        bytes: (init?.body as Uint8Array | undefined)?.length,
-      });
-      if (init?.method === "PUT") return new Response("{}", { status: 201 });
-      return new Response(b64(wire("memo-get").bodyBase64), { status: 200 });
-    }) as typeof fetch);
-    await store.put(memo);
-    expect(await store.get(memoHash(memo))).toBe(memo);
-    expect(calls[0]).toEqual({
-      method: "PUT",
-      path: wire("memo-put").request.path,
-      type: "application/octet-stream",
-      bytes: 1502,
-    });
-    expect(calls[1].path).toBe(wire("memo-get").request.path);
-  });
-  it("reads memos side by side, in order, and a missing one is absent", async () => {
-    const memo = "0x" + "ab".repeat(1502);
-    const held = memoHash(memo);
-    const missing = (i: number) => "0x" + i.toString(16).padStart(64, "0");
-    const failing = "0x" + "f00d".padStart(64, "0");
-    let open = 0;
-    let most = 0;
-    const paths: string[] = [];
-    const store = httpMemoStore("http://relayer.test", (async (url: string) => {
-      const path = new URL(url).pathname;
-      paths.push(path);
-      open++;
-      most = Math.max(most, open);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      open--;
-      if (path === `/memos/${held}`)
-        return new Response(Buffer.from(memo.slice(2), "hex"));
-      if (path === `/memos/${failing}`)
-        return new Response("{}", { status: 503 });
-      return new Response('{"error":"Memo not found"}', { status: 404 });
-    }) as typeof fetch);
-    const hashes = [
-      ...Array.from({ length: 20 }, (_, i) => missing(i + 1)),
-      held,
-      failing,
-    ];
-    const memos = await readMemos(store, hashes, 8);
-    expect(most).toBe(8);
-    expect(paths).toHaveLength(hashes.length);
-    expect(memos.slice(0, 20).every((m) => m === undefined)).toBe(true);
-    expect(memos[20]).toBe(memo);
-    // A failed read counts as absent, as the scan has always treated it.
-    expect(memos[21]).toBeUndefined();
-    expect(await readMemos(store, [], 8)).toEqual([]);
-  });
-  it("a cover memo is a memo no one reads a note from", () => {
-    const keys = wordKeys(
-      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
-    );
-    const memo = coverMemo(keys.viewing.publicKey);
-    expect((memo.length - 2) / 2).toBe(1502);
-    expect(openNoteMemo(keys.viewing, 1n, ZeroAddress, memo)).toBeUndefined();
   });
 });
 

@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { deflateSync, inflateSync } from "node:zlib";
-import { Layout, pdfStreams, writePdf, type PdfImage } from "../src/pdf.js";
+import { Layout, inflate, pdfStreams, writePdf, type PdfImage } from "../src/pdf.js";
 import { STATEMENT_STAMP } from "../src/stark/statementStamp.js";
 
 const latin1 = (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1");
 const attachment = { name: "a.json", type: "application/json", data: new TextEncoder().encode("{}"), description: "A", modified: 0 };
+
+describe("compressed PDF streams", () => {
+  it("counts decoded bytes and never returns a partial stream", async () => {
+    const bytes = new TextEncoder().encode("private account statement");
+    const data = deflateSync(bytes);
+    expect(await inflate(data, bytes.length)).toEqual(bytes);
+    expect(await inflate(data, bytes.length - 1)).toBeUndefined();
+    expect(await inflate(data.subarray(0, data.length - 2), bytes.length)).toBeUndefined();
+  });
+});
 
 describe("PDF images", () => {
   // Two pixels: navy, half transparent, then red, opaque.
