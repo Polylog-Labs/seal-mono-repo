@@ -2,7 +2,11 @@
 
 Open the account panel, then choose **Create a new account** or **Restore with recovery words**. A SEAL account is 24 recovery words; every key derives from them ([Keys and Recovery Hints](KEYS.md)). No wallet signature, email or sign-in is involved. A device password locks this browser's copy (a passkey can also unlock it: [Passkey unlock](#passkey-unlock)), and the words and the device password never leave the device. See [Backup & Recovery](../guides/RECOVERY.md) for the user-facing flow.
 
-Setup has three steps: choose a device password (typed twice, and hard to guess: at least 50 bits by the app's estimate, which counts common passwords, words, keyboard runs, sequences, repeats and years as the few guesses they are; the app offers five random BIP39 words), save the recovery file (a static printable PDF with the account name and date in its filename, the words printed on the page and a copy attached as text), then drop it back in so the app can check it locally. The account is created and saved at the first step; the recovery file can wait, but the account's first deposit waits until the check passes. Restore takes the dropped recovery file or the typed words, merges every encrypted backup copy the words open and any account file you add, asks for a device password for this browser, and then rebuilds the account from the chain.
+The device password creates and saves the account in this browser. The app estimates password strength and offers a five-word passphrase. Recovery setup can wait. SEAL reminds the holder before receiving payments and while the unchecked account has funds. The first deposit through the app requires the check.
+
+The browser generates a static printable PDF with the account name and date in its filename, the words printed on the page and a copy attached as text. It checks the attachment locally. A download attempt records a timestamp. The holder can confirm the six-digit setup code printed on the latest sheet, select the original file or enter all 24 words. The code comes from the public account ID and download timestamp. It gives no access to the account and cannot prove that a durable backup exists.
+
+Restore takes the original recovery file or typed words, merges every encrypted backup copy the words open and any account file you add, asks for a device password for this browser, and then rebuilds the account from the chain.
 
 The funding wallet authorizes deposits and wallet-paid transactions. Connecting, switching or disconnecting it preserves the private account.
 

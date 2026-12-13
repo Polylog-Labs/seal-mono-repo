@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { ChevronRight, Ellipsis, History, Send } from "lucide-react";
+import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
 import { dismissModals } from "../modal-state";
@@ -11,7 +11,7 @@ import "./mobile-navigation.css";
 const primaryPages: readonly Page[] = ["overview", "notes", "activity"];
 /** Icons that read better at the bar's size than the pages' own. */
 const tabIcons: Partial<Record<Page, typeof History>> = {
-  notes: Send,
+  notes: ArrowDownUp,
   activity: History,
 };
 export function MobileNavigation({

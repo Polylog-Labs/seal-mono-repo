@@ -43,15 +43,19 @@ export async function openAccountDock(page: Page, opener?: Locator) {
 /** The device password every test account uses. */
 export const DEVICE_PASSWORD = "harbor velvet quantum meadow";
 
+/** Read just the code printed on the sheet. Never put the sheet in assertion output. */
+export async function setupCode(file: string) {
+  const pdf = (await readFile(file)).toString("latin1");
+  const code = /\(Setup code\) Tj ET\s+BT [^\n]*?\((\d{6})\) Tj/.exec(pdf)?.[1];
+  if (!code) throw new Error("Missing PDF setup code");
+  return code;
+}
+
 /** Read the same recovery sheet as the wallet. */
 export async function recoveryWords(file: string) {
   return readRecoverySheet(await readFile(file));
 }
 
-/**
- * The whole setup as a person does it: a device password, the recovery file saved, then
- * dropped back in to check it. Returns the device password and the recovery file's path.
- */
 /**
  * The password step: a new device password for a device's first account, the device password
  * while every account is locked, nothing while one is unlocked (they share it).
@@ -65,6 +69,7 @@ async function fillDevicePassword(scope: Locator, password: string) {
   } else if (await field.isVisible()) await field.fill(password);
 }
 
+/** Create an account and confirm its printed code, unless the caller wants to skip the check. */
 export async function createAccount(
   page: Page,
   options: {
@@ -96,10 +101,9 @@ export async function createAccount(
   await expect(
     create.getByRole("heading", { name: "Save your recovery file" }),
   ).toBeVisible({ timeout: 30_000 });
-  // No way forward before the file is saved, except leaving it for later.
   await expect(
-    create.getByRole("button", { name: "Continue", exact: true }),
-  ).toHaveCount(0);
+    create.getByRole("button", { name: "Do this later", exact: true }),
+  ).toBeVisible();
   if (options.shots) await shot(page, "2-create-recovery-file");
   const downloaded = page.waitForEvent("download");
   await create
@@ -122,15 +126,15 @@ export async function createAccount(
     create.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();
   await create
-    .getByLabel("Your recovery file", { exact: true })
-    .setInputFiles(file);
+    .getByLabel("Setup code", { exact: true })
+    .fill(await setupCode(file));
   if (options.shots) await shot(page, "3-create-check");
   await create
     .getByRole("button", { name: "Check recovery file", exact: true })
     .click();
   // After the check: print it, then delete the download.
   await expect(
-    create.getByRole("heading", { name: "Print it, then delete the download" }),
+    create.getByRole("heading", { name: "Keep an offline copy" }),
   ).toBeVisible({ timeout: 30_000 });
   await create.getByRole("button", { name: "Done", exact: true }).click();
   await closePasskeyOffer(page, options.passkeyOffer);

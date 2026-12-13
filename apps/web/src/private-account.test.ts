@@ -27,6 +27,7 @@ import {
   unlockPrivateAccount,
   unlockWithWords,
   verifyRecoveryFile,
+  verifyRecoveryCode,
   checkedDeviceKey,
   disablePasskeyUnlock,
   openPrivateAccount,
@@ -53,6 +54,7 @@ import {
   readRecoveryFile,
   recoveryFileName,
   recoveryFilePdf,
+  recoverySetupCode,
   rootKeysOf,
   vaultKeysFromPhrase,
 } from "./account-root";
@@ -341,6 +343,27 @@ it("the recovery file is a static PDF that holds the words, and checks locally",
   await expect(
     readRecoveryFile(phrase.split(" ").slice(1).join(" ")),
   ).rejects.toThrow("24 words");
+});
+
+it("only the latest download for this account can confirm its setup code", async () => {
+  const phrase = createRootPhrase((size) => new Uint8Array(size));
+  const { session } = await create(phrase);
+  const code = recoverySetupCode(session.address, 123456);
+  expect(code).toMatch(/^\d{6}$/);
+  await expect(verifyRecoveryCode(session, code)).rejects.toThrow(
+    /doesn’t match/,
+  );
+  session.vault.recoverySavedAt = 123456;
+  await expect(
+    verifyRecoveryCode(session, recoverySetupCode("other", 123456)),
+  ).rejects.toThrow(/doesn’t match/);
+  session.vault.recoverySavedAt = 123457;
+  await expect(verifyRecoveryCode(session, code)).rejects.toThrow(
+    /doesn’t match/,
+  );
+  expect(depositGate(session.vault)).toMatch(/recovery file/);
+  await verifyRecoveryCode(session, recoverySetupCode(session.address, 123457));
+  expect(depositGate(session.vault)).toBeUndefined();
 });
 
 it("unlocks by device password, and refuses a wrong one", async () => {

@@ -7,6 +7,7 @@ import {
   openAccountDock,
   privateAddress,
   recoveryWords,
+  setupCode,
 } from "./fixtures/account-setup";
 import { createAndCheckAfterLeaving } from "./fixtures/phone-lifecycle";
 
@@ -59,11 +60,27 @@ async function finishCheck(page: Page) {
     .getByRole("button", { name: "Check recovery file", exact: true })
     .tap();
   await expect(
-    create.getByRole("heading", { name: "Print it, then delete the download" }),
+    create.getByRole("heading", { name: "Keep an offline copy" }),
   ).toBeVisible({ timeout: 30_000 });
   await create.getByRole("button", { name: "Done", exact: true }).tap();
   await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
 }
+
+test("phone: missing the first download leaves a retry and a local code check", async ({
+  page,
+}) => {
+  const { create } = await toCheckStep(page);
+  await expect(create.getByText(/Saved as/)).toHaveCount(0);
+  await expect(create.getByText("Saved files are in Downloads.")).toBeVisible();
+  const [retry] = await Promise.all([
+    page.waitForEvent("download"),
+    create.getByRole("button", { name: /Download again/ }).tap(),
+  ]);
+  await create
+    .getByLabel("Setup code", { exact: true })
+    .fill(await setupCode((await retry.path())!));
+  await finishCheck(page);
+});
 
 test("phone: the recovery check still saves after the download sheet and the file chooser leave the page", async ({
   page,
@@ -90,6 +107,9 @@ test("phone: a chosen file waits for this account to reopen before the check", a
     name: "Check recovery file",
     exact: true,
   });
+  await create
+    .getByRole("button", { name: "No code? Choose a recovery file" })
+    .tap();
   const chooser = page.waitForEvent("filechooser");
   await create.locator(".file-picker").tap();
   await page.evaluate(() => {
@@ -120,6 +140,9 @@ test("phone: a tap on the recovery file opens the file chooser, and the words wo
   page,
 }) => {
   const { create, file } = await toCheckStep(page);
+  await create
+    .getByRole("button", { name: "No code? Choose a recovery file" })
+    .tap();
   // Nothing on a phone says to drop a file.
   await expect(create).not.toContainText("Drop");
   await expect(create.locator(".file-picker")).toContainText(

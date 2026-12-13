@@ -20,6 +20,7 @@ import {
   createRootPhrase,
   normalizeRootPhrase,
   readRecoveryFile,
+  recoverySetupCode,
   vaultKeysFromPhrase,
 } from "./account-root";
 import { backupLogKey, newBackupLog } from "./account-backup-relayer";
@@ -600,11 +601,31 @@ async function rootVault(phrase: string, name: string, createdAt: number) {
   return { root, vault, id };
 }
 
-/**
- * The setup check: the dropped file is this account's recovery file (the PDF it saved), or the
- * words typed from it where a phone can't pick the file. Read locally; nothing is sent. Marks the
- * account ready for its first deposit.
- */
+async function recordRecoveryCheck(session: Session) {
+  assertUnlocked(session);
+  const vault = session.vault;
+  const previous = vault.recoveryVerifiedAt;
+  vault.recoveryVerifiedAt = Date.now();
+  try {
+    await saveVault(session);
+  } catch (error) {
+    vault.recoveryVerifiedAt = previous;
+    throw error;
+  }
+}
+
+/** Only confirms that the latest sheet was opened. Never accepts a code for sign-in or restore. */
+export async function verifyRecoveryCode(session: Session, code: string) {
+  assertUnlocked(session);
+  const at = session.vault.recoverySavedAt;
+  if (!at || recoverySetupCode(session.address, at) !== code)
+    throw new Error(
+      "That code doesn’t match. Open the latest PDF for this account or choose the file instead.",
+    );
+  await recordRecoveryCheck(session);
+}
+
+/** Read an existing file or all 24 words locally and match the account before recording the check. */
 export async function verifyRecoveryFile(
   session: Session,
   file: Uint8Array | string,
@@ -618,8 +639,7 @@ export async function verifyRecoveryFile(
         ? "Those words belong to a different account. Type the words from the file you just saved."
         : "That recovery file belongs to a different account. Choose the file you just saved.",
     );
-  session.vault.recoveryVerifiedAt = Date.now();
-  await saveVault(session);
+  await recordRecoveryCheck(session);
 }
 
 /** The recovery words of an unlocked account, for saving its recovery file again. */
