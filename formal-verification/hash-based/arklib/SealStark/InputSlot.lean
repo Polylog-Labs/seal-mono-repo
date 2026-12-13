@@ -1,4 +1,4 @@
-import SealStark.SlotProfile
+import SealStark.AmountProfile
 import SealStark.TransactRoute
 import SealStark.ConsolidateRoute
 
@@ -8,8 +8,8 @@ import SealStark.ConsolidateRoute
 Use the key input itself as the secret and derive its tag from the
 same enabled flag that protects the nonzero commitment. This theorem
 uses the emitted gates for the opening and reads the scope from the
-same public words as the root. The snapshot, owner gates, amount
-gates and creation remain explicit premises.
+same public words as the root. The range gates operate on that same trace.
+The snapshot, owner gates and creation remain explicit premises.
 -/
 
 namespace SealStark.PathSchedule.Schedule
@@ -69,7 +69,7 @@ theorem Checks.context (g : p.Checks s t v) (proof : p.Correct) (ok : d.Correct)
 end Slot
 
 /-- The statement uses no independent CM1 input, secret, digest function,
-permutation outputs, published nullifier or path direction witness.
+permutation outputs, amount bits, published nullifier or path direction witness.
 It keeps the explicit collision alternatives from the ordinary-nullifier
 certificate. -/
 theorem ordinary_from_sparse {p : Slot d} (proof : p.Correct)
@@ -82,8 +82,7 @@ theorem ordinary_from_sparse {p : Slot d} (proof : p.Correct)
     (snapshot : d.input.root.root v = rootOf H (notes.map (commit directHash)))
     (real : d.input.root.flag s t ≠ 1)
     (gates : p.Checks s t v)
-    {lanes : Trace} {start : Nat}
-    (amount : ShareGates.AmountGates (p.registers t) lanes (d.input.cm s) start)
+    {a : Amount p} (layout : a.Correct) (amount : a.Checks s t)
     (publication : q.checks s t v) {refund : Bool}
     (owner : OwnerRows.Rows directHash (d.ordinarySecret s t) refund
       (inputs (t (d.input.cm s - 1))) (q.pending s t))
@@ -95,7 +94,7 @@ theorem ordinary_from_sparse {p : Slot d} (proof : p.Correct)
       NoteAuthentication.SnapshotCollision H directHash (notes.map (commit directHash))
         (directHash (inputs (t (d.input.cm s)))) (d.position s t)
         ((List.ofFn (lower ok h) ++ List.ofFn (upper ok h)).map NotePath.sibling) :=
-  ordinary ok h input H notes node zero roots snapshot real (rows.path ok) amount
+  ordinary ok h input H notes node zero roots snapshot real (rows.path ok) (amount.gates layout)
     (rows.note separate (gates.opening proof)) (rows.commitment ok)
     (proof.link input gates.forward) owner
     (gates.enabled proof ok input real) rfl (gates.context proof ok)

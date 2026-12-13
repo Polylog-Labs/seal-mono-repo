@@ -17,4 +17,7 @@ import SealStark.InputSlot
 #print axioms SealStark.PathSchedule.Schedule.transactPublication_correct
 #print axioms SealStark.PathSchedule.Schedule.ConsolidateRoute.active
 #print axioms SealStark.PathSchedule.Schedule.ConsolidateRoute.correct
+#print axioms SealStark.PathSchedule.Schedule.transactAmount_correct
+#print axioms SealStark.PathSchedule.Schedule.consolidateAmount_correct
+#print axioms SealStark.PathSchedule.Schedule.Amount.Checks.gates
 #print axioms SealStark.PathSchedule.Schedule.ordinary_from_sparse

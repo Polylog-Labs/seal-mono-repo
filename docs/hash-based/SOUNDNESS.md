@@ -731,13 +731,14 @@ the leaf. `selected_injective` and `selected_lt` check that these rows
 are disjoint across inputs and inside the trace, including the layout
 where NK precedes CM1.
 
-Two Rust tests locate another 124 expressions in the direct AIRs and
+Three Rust tests locate another 190 expressions in the direct AIRs and
 export the original expressions with their constraint numbers.
 
 | Export | Transact | Consolidation | What Lean checks |
 | --- | ---: | ---: | --- |
 | `SlotData` | 30 | 30 | Note tag, asset, padding, CM1 digest copy, share registers, key tag and public scope |
 | `RouteData` | 48 | 16 | Key selection, propagation, absorption and public nullifier lanes |
+| `AmountData` | 33 | 33 | Range bits, little-endian reconstruction, limb rotation and register holds |
 
 `transactSlot_correct` checks the signed share selector at the two input
 rows. `consolidateSlot_correct` checks the other layout's selector at all
@@ -751,8 +752,18 @@ public digest. `ConsolidateRoute.correct` reads the key from the previous
 row. It checks all eight publication coefficients at each of the eight
 NF rows. The same coefficients also take negative values elsewhere.
 
+`Amount.Checks.gates` derives the input amount conditions from those
+equations on the same trace. On each of eight range rows, the first
+sixteen cells are bits whose little-endian value is the low limb of the
+register. The register rotates by one limb per row. Transact preserves
+it from the CM row to the first range row. Consolidation checks the
+eight limbs first, then preserves them from the end of the rotations
+to CM. Lean checks the selectors and row bounds for all ten input
+slots. This step concerns input amounts only. Output ranges, the
+running sum and final carries are separate obligations.
+
 The theorem assumes vanishing of the indicated gates on a trace, the
-amount and owner checks, a snapshot matching the root, and the ordinary
+owner checks, a snapshot matching the root, and the ordinary
 owner data of the referenced output at creation. It retains the explicit
 collision alternatives in `OrdinaryNullifier.Certified` and
 `NoteAuthentication.SnapshotCollision`. It does not prove that acceptance

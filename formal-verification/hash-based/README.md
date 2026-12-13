@@ -443,8 +443,10 @@ It pins ArkLib and its dependencies in its Lake manifest.
   one trace and one public word vector. It uses the two commitment rows,
   the key, the nullifier and the 32 path steps. The proof checks that
   these 36 permutation rows per input are distinct and within the trace.
-  The owner and amount checks, creation of the referenced output, the
-  snapshot and the collision alternatives are explicit in the statement.
+  `Amount.Checks.gates` derives the eight range-checked limbs at CM from
+  the bit, rotation and hold equations exported in `AmountData.lean`.
+  The owner checks, creation of the referenced output, the snapshot
+  and the collision alternatives remain explicit in the statement.
   See the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing)
   and run `lake env lean ../evidence/InputSlotAxioms.lean` from `arklib/`.
 * `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.

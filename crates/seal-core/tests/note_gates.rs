@@ -482,6 +482,8 @@ end SealStark.ConsolidateRootData
     check_note_export("ConsolidateRootData.lean", &generated);
 }
 
+#[path = "note_gates/amount.rs"]
+mod amount;
 #[path = "note_gates/input.rs"]
 mod input;
 #[path = "note_gates/path.rs"]
