@@ -5,7 +5,7 @@
  *   - each site (the app by default): answers 200 with HTML and the hosted security headers, and,
  *     with --manifest, serves every file named in the release manifest;
  *   - the relayer's /relay/health: live, on the expected chain, signing, a fresh head and a funded
- *     executor;
+ *     executor. On chain 1, the pool and full revision must match the verified local manifest;
  *   - the relayer's /relay/metrics: the head age, signed transactions stuck unmined, and the
  *     executor's runway.
  *
@@ -38,6 +38,7 @@ export type ProbeOptions = {
   backups?: string[];
   chainId?: number;
   pool?: string;
+  commit?: string;
   maxHeadAge: number;
   minExecutorEth: number;
   minRunwayDays: number;
@@ -205,18 +206,28 @@ export function evaluateHealth(
   health: any,
   options: Pick<
     ProbeOptions,
-    "chainId" | "pool" | "maxHeadAge" | "minExecutorEth"
+    "chainId" | "pool" | "commit" | "maxHeadAge" | "minExecutorEth"
   >,
 ): Check[] {
   const checks: Check[] = [];
+  const revision =
+    typeof health?.commit === "string" && /^[a-f0-9]{7,40}$/.test(health.commit)
+      ? health.commit
+      : undefined;
   checks.push({
     name: "relayer live",
     ok: health?.ok === true,
     detail:
       health?.ok === true
-        ? `version ${health.version ?? "?"} ${health.commit ?? ""}`.trim()
+        ? `version ${health.version ?? "?"} ${revision ?? ""}`.trim()
         : "health reports ok: false",
   });
+  if (options.commit)
+    checks.push({
+      name: "relayer revision",
+      ok: revision === options.commit,
+      detail: `reports ${revision ?? "no revision"}, expected ${options.commit}`,
+    });
   if (options.chainId !== undefined)
     checks.push({
       name: "relayer chain",
@@ -440,7 +451,7 @@ function releaseFiles(document: any): Record<string, string> {
 }
 
 // Use the operator's local copy of the verified release.
-function mainnetPool(document: any) {
+function mainnetRelease(document: any) {
   const pools = new Set<string>();
   for (const file of document?.manifest?.deployments ?? [])
     for (const { chainId, contracts, pool } of file.deployments)
@@ -452,7 +463,10 @@ function mainnetPool(document: any) {
     /^0x0{40}$/.test(pool)
   )
     throw new Error("Supply --manifest with one Ethereum pool");
-  return pool;
+  const commit = document.manifest.commit;
+  if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit))
+    throw new Error("Supply --manifest with the full Ethereum release commit");
+  return { pool, commit };
 }
 
 function number(value: string | undefined, fallback: number, flag: string) {
@@ -509,7 +523,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       relayer: relayer === "none" ? null : relayer,
       backups: [...new Set((values.backup ?? []).map(archiveOrigin))],
       chainId,
-      pool: chainId === 1 ? mainnetPool(document) : undefined,
+      ...(chainId === 1 ? mainnetRelease(document) : {}),
       maxHeadAge: number(
         values["max-head-age"],
         DEFAULTS.maxHeadAge,

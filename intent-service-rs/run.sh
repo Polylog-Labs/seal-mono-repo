@@ -19,8 +19,8 @@ if [ -z "$run_dir" ]; then
     run_dir="$root/config/sepolia"
     if [ -f "$env_file" ] && grep -q '^SEAL_DEPLOYMENT_RUN=' "$env_file"; then saved_run=1; fi
 fi
-# Reported by /relay/health, so a status page shows which release is running.
-SEAL_COMMIT=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
+# The monitor compares this checkout label with the full commit in the release manifest.
+SEAL_COMMIT=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || true)
 export SEAL_COMMIT
 # Prefer a selected site, published release or manual package. If none is
 # available, build the committed wallet once for the selected deployment.
