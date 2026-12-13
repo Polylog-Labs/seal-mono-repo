@@ -1,11 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { depositAddressCheck } from "./deposit-screening";
+import { screeningList } from "./statements";
 const listed = "0x" + "ab".repeat(20);
 const clear = "0x" + "01".repeat(20);
 const day = 86_400_000;
 const payload = (addresses: string[], checkedAt = Date.now()) =>
   Response.json({ revision: "a".repeat(40), checkedAt, addresses });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("keeps screening from the previous set during refresh failures and applies additions and removals on recovery", async () => {
   vi.useFakeTimers();
@@ -66,4 +70,76 @@ it("works offline when the deployment disables screening", async () => {
   const request = vi.fn();
   await depositAddressCheck(false, request)(listed);
   expect(request).not.toHaveBeenCalled();
+});
+
+it("uses the same complete public list for deposits and statements without sending the funding address", async () => {
+  const checkedAt = Date.now() - 2 * day;
+  const request = vi.fn<typeof fetch>(async () => payload([listed], checkedAt));
+  const list = await screeningList(request);
+  expect(list?.revision).toBe("a".repeat(40));
+  expect(list?.checkedAt).toBe(checkedAt);
+  expect(list?.isListed("0x" + "AB".repeat(20))).toBe(true);
+  expect(list?.isListed(clear)).toBe(false);
+  const check = depositAddressCheck(true, request);
+  await expect(check(listed)).rejects.toThrow("on the deposit screening list");
+  await check(clear);
+  expect(request).toHaveBeenCalledTimes(2);
+  for (const call of request.mock.calls)
+    expect(call).toEqual([
+      "/api/deposit-screening",
+      { signal: expect.any(AbortSignal) },
+    ]);
+});
+
+it.each([
+  ["missing addresses", { addresses: null }],
+  ["empty list", { addresses: [] }],
+  ["malformed address", { addresses: [listed, "invalid"] }],
+  ["malformed revision", { revision: "abc" }],
+  ["non-string revision", { revision: ["a".repeat(40)] }],
+  ["zero timestamp", { checkedAt: 0 }],
+  ["fractional timestamp", { checkedAt: 0.5 }],
+  ["future timestamp", { checkedAt: 1_800_000_060_001 }],
+] as const)(
+  "treats the list as unavailable for deposits and statements (%s)",
+  async (_, fields) => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const request = async () =>
+      Response.json({
+        revision: "a".repeat(40),
+        checkedAt: Date.now(),
+        addresses: [listed],
+        ...fields,
+      });
+    await expect(screeningList(request)).resolves.toBeUndefined();
+    await expect(depositAddressCheck(true, request)(clear)).rejects.toThrow(
+      "temporarily unavailable",
+    );
+  },
+);
+
+it("returns no list for a statement when screening is unavailable", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new Error("offline"));
+  for (let i = 0; i < 3; i++)
+    await expect(screeningList(request)).resolves.toBeUndefined();
+});
+
+it("keeps a newer cached list when a refresh returns an older snapshot", async () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(payload([listed], now))
+    .mockResolvedValueOnce(payload([clear], now - 1));
+  vi.stubGlobal("fetch", request);
+  const check = depositAddressCheck(true);
+  await check(clear);
+  vi.setSystemTime(now + day);
+  await expect(check(listed)).rejects.toThrow("on the deposit screening list");
+  await check(clear);
+  expect(request).toHaveBeenCalledTimes(2);
 });

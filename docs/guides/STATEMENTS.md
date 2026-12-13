@@ -84,8 +84,9 @@ already uses for deposits ([Deposit address screening](DEPOSIT.md#deposit-addres
 [eth-labels](https://github.com/dawsbot/eth-labels) addresses labelled as sanctioned (OFAC), exploit,
 heist or phishing, served by the app at `/api/deposit-screening`. The statement records the list's
 revision (a git commit of eth-labels), when it was read, and per address **Not on the screening
-list** or **On the screening list**. On a deployment that doesn't serve the list (a self-hosted or
-local build), the statement says **No screening in this statement**.
+list** or **On the screening list**. The statement says **No screening in this statement** if the
+app cannot get a valid list. This includes a deployment that does not serve one, an unavailable
+service, or an empty or malformed response. In that case, the funding addresses remain unchecked.
 
 The list is public, downloaded whole, so no one learns which addresses you asked about. The
 verifier downloads it again and shows both answers side by side: as stated in the file, and now.
