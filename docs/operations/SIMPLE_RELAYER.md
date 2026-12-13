@@ -1361,15 +1361,15 @@ Nothing is set up by hand:
    relayer's RFQ routes and quotes USDC for USDT both ways from its idle
    positions, and takes either token's Aave position for the other's idle one.
    It quotes Binance's USDC/USDT price less 2 basis points, for 1 to 2,000
-   tokens a request, with quotes valid for 90 seconds. The kill switch is off,
+   tokens a request, with quotes valid for 90 seconds. The last look and minimum retained edge are each one basis point. The kill switch is off,
    so testers are not refused. Everything else is the maker's default in
    [Run a Maker](../guides/MAKER.md).
 
 `/relay/health` reports it under `maker`: `state` is `starting`,
 `waiting_for_inventory`, `quoting`, `unavailable` (with the `stage` and
 `reason`) or `off`, with the maker's `address` and the `inventory` its account
-holds; while quoting it adds the maker's own status (quotes, fills, refusals,
-the kill switch). Aggregate counts cover `maker account created`,
+holds. While quoting it adds operational counts. The maker counts fills and
+refusals without keeping an event history. Aggregate counts cover `maker account created`,
 `maker waiting for inventory`, `maker_inventory_moved`,
 `maker_inventory_deposited`, `maker starting` and `maker unavailable`.
 
@@ -1385,9 +1385,20 @@ maker as [Run a Maker](../guides/MAKER.md) describes.
 The service can also fill the intents its hub lists. With a `solver` section in
 the service configuration, `make run` starts a reference solver that fills through a
 [`SealRouteSolver`](../../seal-pool/packages/contracts/src/contracts/seal/routing/SealRouteSolver.sol)
-contract. Without the section nothing is filled, and nothing changes. On Sepolia,
+contract. On Sepolia,
 every start takes the section and the runtime pins from the selected run, so a
 redeployed solver arrives with `git pull`.
+
+For the default Ethereum filler, use a reviewed chain-1 run that pins both
+`intentAdapter` and `routeSolver`. Set `SEAL_SOLVER_PRIVATE_KEY` for a separately
+funded filler and `SEAL_SOLVER_PRIVATE_RPC_URL` for private transaction submission in
+the relayer's private environment. Run `make run` and check for `solver_ready`.
+The profile is applied in memory. Remove the endpoint and restart to turn it off.
+Use either this profile or an explicit `solver` section. The profile inherits the
+relayer's gas price cap, polls every four seconds and requires a $250 purchase
+and a 5% margin over estimated gas. After five blocks a still-valid unmined
+transaction can be broadcast publicly. The maker has its own [inventory and
+spread settings](../guides/MAKER.md#ethereum-usdc-and-usdt).
 
 `SealRouteSolver` is permissionless. It has no operator: anyone may call `fill`
 with any key. What is left of each fill's sold and bought tokens is paid to the
@@ -1453,15 +1464,27 @@ out of the `run` process.
 
 On each pass the solver plans each open intent's fill, oldest first. What the
 fill must pay comes from the adapter's `owed`, so it includes whatever protocol
-fee the chain charges at the time; the solver never assumes one. An intent
-selling one token for another is routed whole through Uniswap V3: with a
-`quoter`, the route that returns the most, either the direct pool on its best tier
-or two pools through a `via` token, each on its best tier; without one, the direct
-`poolFee` pool. Where the bought token has a price, each route's swap gas, as the
-quoter estimates it, is taken off what it returns first, so a second pool is used
-only when it pays for itself. A two-hop swap is two `exactInputSingle` steps: the
-first must return at least what the second sells, its quoted amount, so a price
-moved against it reverts the fill. Quotes are asked once per block. An intent
+fee the chain charges at the time; the solver never assumes one.
+
+For Ethereum ERC-20 pairs, the wallet and filler share
+[`config/intent-routing.ethereum.json`](../../config/intent-routing.ethereum.json).
+They read Uniswap V3 QuoterV2 and eligible Curve pools at one block through
+Multicall3. A Curve runtime hash mismatch excludes that pool. The default V3
+search compares four fee tiers and paths through WETH, USDC or USDT. It tries
+even splits over routes without shared pools, then requotes the best pair at
+10% intervals. These are bounded candidates. Other paths or allocations may
+pay more. Quotes can change between the wallet preview and inclusion.
+
+The filler simulates up to one leading V3 route, Curve route and split per
+intent, then compares the amounts left after simulated gas costs. It builds
+the swap calls locally. V3 uses a packed `exactInput` path. Curve uses the
+configured coin indices and `exchange`. Each leg receives an allowance for
+its exact input and a proportional share of the combined output floor.
+A failed batch leaves other complete quotes usable. With no usable batch,
+the solver can still query individual V3 pools. Native ETH, custom routers
+and Sepolia keep the existing single-route flow.
+
+An intent
 between two positions on the same token needs no swap. A fill may take up to 9
 million gas: the transact proof's verification, the pool's withdrawal and deposit,
 and a two-pool swap with an unwrap. An intent fill with real proofs measures about
@@ -1469,12 +1492,9 @@ and a two-pool swap with an unwrap. An intent fill with real proofs measures abo
 its own and kept only when **what it leaves the solver pays for its gas**: the
 fill's estimated gas at the next base fee plus the tip (and, on Base, its L1 data
 fee), converted to the bought token through the ETH/USD feed in `nativeUsd` and
-the bought token's `usd` feeds (ETH's for a `nativeWrapped` asset). Each swap
-carries that floor, what the auction pulls plus the gas and any configured `minGasMarginBps` allowance in the bought token, as
-its `amountOutMinimum`. A price moved against the fill between simulation and
-inclusion, by the market or by a sandwich, reverts the swap instead of costing
-the solver: anyone in between can take at most the solver's margin above the
-floor, and never its gas or the owner's floor. A fill short of its floor is tried
+the bought token's `usd` feeds (ETH's for a `nativeWrapped` asset). The combined swap floor covers the auction payment, estimated gas
+and any configured `minGasMarginBps` allowance. A swap below the floor reverts.
+A reverted transaction still costs gas. A fill short of its floor is tried
 again on the next pass, which is how a Dutch auction is picked up once it has
 decayed far enough to pay for its gas. An intent buying less than
 `minNotionalUsd` is left alone.

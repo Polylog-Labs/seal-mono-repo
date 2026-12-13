@@ -206,6 +206,8 @@ fn maker_config(plan: &Plan, directory: &Path, program: &Path, rpc: &str) -> Res
         "db": directory.join("wallet.json"),
         "keyFile": directory.join("account.key"),
         "spreadBps": SPREAD_BPS,
+        "minEdgeBps": 1,
+        "lastLookBps": 1,
         "minShares": shares_per_token.to_string(),
         "maxShares": (shares_per_token * U256::from(MAX_REQUEST_TOKENS)).to_string(),
         "quoteValiditySecs": 90,

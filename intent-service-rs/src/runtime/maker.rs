@@ -22,7 +22,7 @@
 //! rails stop only this maker's quoting: a maximum position per asset, a daily volume cap, a cap
 //! on what one position pays out within a rolling window (the kill switch, which pauses quoting
 //! when reached), concurrent legs and open quotes. Paper mode quotes and checks acceptances
-//! against a stated inventory and records hypothetical fills; it never proves and never submits.
+//! against a stated inventory and counts hypothetical fills; it never proves and never submits.
 //! Proving runs `seal`, the command line wallet, as a separate program; this service never
 //! links the prover.
 
@@ -154,7 +154,7 @@ fn default_gas_share() -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MakerConfig {
-    /// Quote and record hypothetical fills only: never prove, never submit.
+    /// Quote and count hypothetical fills only: never prove, never submit.
     #[serde(default = "yes")]
     pub paper: bool,
     /// The name `/relay/rfq/makers` and each quote give this maker.
@@ -183,6 +183,10 @@ pub struct MakerConfig {
     /// The maker's margin under the reference price.
     #[serde(default = "default_spread")]
     pub spread_bps: u32,
+    /// Minimum retained value in buy shares after repricing the sale and gas.
+    /// Includes the operator's reserve for replenishing the inventory.
+    #[serde(default)]
+    pub min_edge_bps: u32,
     /// Bounds of a request's sell shares.
     pub min_shares: String,
     pub max_shares: String,
@@ -250,6 +254,9 @@ pub struct Prices {
     /// Refuse to quote when the references disagree by more than this.
     #[serde(default = "default_tolerance")]
     pub tolerance_bps: u32,
+    /// For dollar stablecoin pairs, independently stop on either depeg.
+    #[serde(default)]
+    pub max_peg_deviation_bps: Option<u32>,
     /// Refuse to quote on a Chainlink answer older than this.
     #[serde(default = "default_price_age")]
     pub max_age_secs: u64,
@@ -297,6 +304,9 @@ pub struct FixedRate {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rails {
+    /// Reserve volume before submitting and retain the counters across restarts.
+    #[serde(default)]
+    pub persist_limits: bool,
     /// Most shares of a position the maker will hold after a fill.
     #[serde(default)]
     pub max_position: Vec<Holding>,
@@ -323,6 +333,7 @@ pub struct Rails {
 impl Default for Rails {
     fn default() -> Self {
         Self {
+            persist_limits: false,
             max_position: Vec::new(),
             daily_volume: Vec::new(),
             kill_switch_window_secs: default_kill_window(),
@@ -432,6 +443,16 @@ impl MakerConfig {
         );
         ensure!(!min.is_zero() && min <= max, "Invalid share bounds");
         ensure!(self.spread_bps < 10_000, "spreadBps must be below 10000");
+        ensure!(
+            self.min_edge_bps <= self.spread_bps,
+            "minEdgeBps must not exceed spreadBps"
+        );
+        if let Some(peg) = self.prices.max_peg_deviation_bps {
+            ensure!(
+                self.prices.source == "uniswap" && (1..=1000).contains(&peg),
+                "maxPegDeviationBps requires Uniswap with USD feeds and 1 to 1000 bps"
+            );
+        }
         ensure!(
             (1..=300).contains(&self.quote_validity_secs)
                 && (10..=600).contains(&self.settle_margin_secs)
@@ -788,8 +809,6 @@ impl Refusal {
     }
 }
 
-/// Recent fills and refusals `/maker/status` keeps.
-const KEEP: usize = 200;
 /// Precommitments made ahead per position the maker is paid in.
 const PRECOMMITMENTS: usize = 4;
 /// Seconds between inventory reads while nothing changed.
@@ -807,8 +826,6 @@ struct Open {
     buy_shares: U256,
     /// What the maker's leg pays: `takerNote`'s precommitment.
     taker_precommitment: B256,
-    /// The network cost charged, in buy shares: charged again at the last look.
-    network_shares: U256,
     /// The maker's notes that pay it.
     notes: Vec<U256>,
     valid_until: u64,
@@ -850,21 +867,8 @@ struct DeskState {
     /// Notes settled legs spent, until the wallet stops listing them.
     spent: HashSet<U256>,
     receipts: Vec<(Receipt, u32)>,
-    day: u64,
-    paid_today: BTreeMap<U256, U256>,
-    /// Payouts within the kill switch's window: time, position, shares.
-    window: VecDeque<(u64, U256, U256)>,
-    halted: Option<(String, u64)>,
-    fills: VecDeque<Value>,
-    refusals: VecDeque<Value>,
+    payouts: limits::Payouts,
     counters: BTreeMap<&'static str, u64>,
-}
-
-fn push(queue: &mut VecDeque<Value>, item: Value) {
-    if queue.len() >= KEEP {
-        queue.pop_front();
-    }
-    queue.push_back(item);
 }
 
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -884,6 +888,7 @@ pub(crate) struct Desk<W, C, S> {
     chain: C,
     settler: S,
     state: Mutex<DeskState>,
+    ledger: Option<limits::Ledger>,
     /// Signalled when the wallet has work: a quote took a precommitment, a trade ended.
     wake: Notify,
     clock: Clock,
@@ -906,7 +911,11 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         settler: S,
     ) -> Result<Self> {
         config.validate()?;
-        let mut state = DeskState::default();
+        let (ledger, payouts) = limits::Ledger::open(&config, venue)?;
+        let mut state = DeskState {
+            payouts,
+            ..Default::default()
+        };
         if config.paper {
             state.inventory = Some(Inventory {
                 balances: holdings(&config.paper_inventory, "paperInventory")?,
@@ -921,6 +930,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             wallet,
             chain,
             settler,
+            ledger,
             state: Mutex::new(state),
             wake: Notify::new(),
             clock: Arc::new(now),
@@ -1059,7 +1069,12 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             .ok_or_else(|| Refusal::new(422, "size_too_small", "The price rounds to nothing."))?;
         let mut state = self.lock();
         let time = self.time();
+        self.prune(&mut state, time);
         self.available(&state, time)?;
+        // Concurrent requests can all pass the early check while pricing.
+        if state.quotes.values().filter(|o| !o.accepted).count() >= config.rails.max_open_quotes {
+            return Err(self.refused(&mut state, busy("Too many open quotes. Retry shortly.")));
+        }
         if let Err(refusal) = self.room(&state, &pair, sell_shares, buy_shares, time) {
             return Err(self.refused(&mut state, refusal));
         }
@@ -1139,7 +1154,6 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 sell_shares,
                 buy_shares,
                 taker_precommitment,
-                network_shares,
                 notes,
                 valid_until,
                 accepted: false,
@@ -1298,16 +1312,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         state.trades.get(&trade_hash).map(|r| r.view.clone())
     }
 
-    /// The acceptance's checks against the chain: the last look, the leg's nullifiers and root,
-    /// and its proof.
-    async fn check_acceptance(
-        &self,
-        live: &Live,
-        values: &stark::TransactValues,
-    ) -> Result<(), Refusal> {
+    /// Check the original payout against a fresh executable price and a fresh
+    /// network charge. The tolerance can never spend the reserved edge.
+    async fn check_price(&self, open: &Open) -> Result<(), Refusal> {
         let config = &self.config;
-        let open = &live.open;
-        // Last look (#359): the trade priced now, after the spread and the same network cost.
         let fresh = self
             .chain
             .reference(
@@ -1318,15 +1326,34 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             )
             .await
             .map_err(|error| self.unpriced(&error))?;
-        let offer = rfq::offer(fresh.buy_shares, config.spread_bps, open.network_shares)
-            .unwrap_or_default();
-        if !rfq::last_look(open.buy_shares, offer, config.last_look_bps) {
+        let network = self
+            .network_shares(open.pair.buy_position, &fresh)
+            .await
+            .map_err(|error| self.unpriced(&error))?;
+        let offer = rfq::offer(fresh.buy_shares, config.spread_bps, network).unwrap_or_default();
+        let ceiling =
+            rfq::offer(fresh.buy_shares, config.min_edge_bps, network).unwrap_or_default();
+        if !rfq::last_look(open.buy_shares, offer, config.last_look_bps)
+            || (config.min_edge_bps > 0 && open.buy_shares > ceiling)
+        {
             return Err(Refusal::new(
                 409,
                 "price_moved",
                 "The price moved against this quote. Ask for a new one.",
             ));
         }
+        Ok(())
+    }
+
+    /// The acceptance's checks against the chain: the last look, the leg's nullifiers and root,
+    /// and its proof.
+    async fn check_acceptance(
+        &self,
+        live: &Live,
+        values: &stark::TransactValues,
+    ) -> Result<(), Refusal> {
+        let config = &self.config;
+        self.check_price(&live.open).await?;
         let unavailable = |_| Refusal::new(503, "chain_unavailable", "The chain did not answer.");
         if self
             .chain
@@ -1363,7 +1390,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 "The leg's proof does not verify.",
             ));
         }
-        if self.time() + config.settle_margin_secs > open.terms.deadline {
+        if self.time() + config.settle_margin_secs > live.open.terms.deadline {
             return Err(Refusal::new(
                 410,
                 "deadline_too_close",
@@ -1409,11 +1436,26 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 }
                 rfq::check_maker_leg(&self.venue, &terms, &proved.leg)
                     .map_err(|e| ("proving_failed", e))?;
+                // A proof can take several blocks. Do not start paying for
+                // settlement if the edge vanished while proving.
+                if self.config.min_edge_bps > 0 {
+                    self.check_price(open)
+                        .await
+                        .map_err(|e| (e.code, anyhow!("maker price changed while proving")))?;
+                }
                 if self.time() >= terms.deadline {
                     return Err(("expired", anyhow!("The deadline passed while proving")));
                 }
                 let input = rfq::settle_call(&proved.leg, &live.leg, &terms)
                     .map_err(|e| ("settlement_failed", e))?;
+                if self.ledger.is_some() {
+                    let desk = self.clone();
+                    let (position, shares) = (open.pair.buy_position, open.buy_shares);
+                    tokio::task::spawn_blocking(move || desk.reserve(position, shares))
+                        .await
+                        .map_err(|e| ("limits_unavailable", anyhow!(e)))?
+                        .map_err(|e| ("limits_unavailable", e))?;
+                }
                 {
                     let mut state = self.lock();
                     if let Some(record) = state.trades.get_mut(&trade_hash) {
@@ -1456,14 +1498,9 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                     0,
                 ));
                 self.fill(&mut state, open, false);
-                log(
-                    "rfq trade settled",
-                    json!({"tradeHash":trade_hash,"transactionHash":hash,
-                        "sellPosition":open.quote.sell_position,"sellShares":open.quote.sell_shares,
-                        "buyPosition":open.quote.buy_position,"buyShares":open.quote.buy_shares}),
-                );
+                log("rfq trade settled", json!({}));
             }
-            Err((reason, error)) => {
+            Err((reason, _)) => {
                 record.view.state = if reason == "expired" {
                     rfq::State::Expired
                 } else {
@@ -1471,11 +1508,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 };
                 record.view.reason = Some(reason.into());
                 *state.counters.entry(reason).or_default() += 1;
-                log(
-                    "rfq trade failed",
-                    json!({"tradeHash":trade_hash,"reason":reason,
-                        "detail":format!("{error:#}").chars().take(300).collect::<String>()}),
-                );
+                log("rfq trade failed", json!({"reason":reason}));
             }
         }
         drop(state);
@@ -1522,13 +1555,9 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         record.view.reason = (!reason.is_empty()).then(|| reason.to_owned());
     }
 
-    /// Counts and keeps a refusal for `/maker/status`.
+    /// Count refusals by reason without keeping a per-request history.
     fn refused(&self, state: &mut DeskState, refusal: Refusal) -> Refusal {
         *state.counters.entry(refusal.code).or_default() += 1;
-        push(
-            &mut state.refusals,
-            json!({"time":self.time(),"code":refusal.code}),
-        );
         refusal
     }
 
@@ -1562,7 +1591,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
 
     /// Whether the maker quotes now: not halted, and its inventory known.
     fn available(&self, state: &DeskState, time: u64) -> Result<(), Refusal> {
-        if let Some((reason, until)) = &state.halted
+        if let Some((reason, until)) = &state.payouts.halted
             && (*until == 0 || time < *until)
         {
             return Err(Refusal::new(503, "maker_paused", reason.clone()));
@@ -1580,14 +1609,15 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
     /// The kill switch, cleared once its pause is over.
     fn halt(&self, state: &mut DeskState, time: u64) -> Option<(String, u64)> {
         if state
+            .payouts
             .halted
             .as_ref()
             .is_some_and(|(_, until)| *until != 0 && time >= *until)
         {
-            state.halted = None;
+            state.payouts.halted = None;
             log("maker resumed", json!({}));
         }
-        state.halted.clone()
+        state.payouts.halted.clone()
     }
 
     /// Quotes and trades that hold inventory: open quotes and trades in flight.
@@ -1621,6 +1651,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
     fn window_paid(&self, state: &DeskState, position: U256, time: u64) -> U256 {
         let start = time.saturating_sub(self.config.rails.kill_switch_window_secs);
         state
+            .payouts
             .window
             .iter()
             .filter(|(at, p, _)| *at >= start && *p == position)
@@ -1666,8 +1697,9 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 "The maker holds as much of this position as it may.",
             ));
         }
-        let today = if state.day == time / 86400 {
+        let today = if state.payouts.day == time / 86400 {
             state
+                .payouts
                 .paid_today
                 .get(&pair.buy_position)
                 .copied()
@@ -1761,21 +1793,53 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         Ok(chosen)
     }
 
-    /// Counts a fill against the daily volume and the kill switch's window, and trips the switch
-    /// when the window is spent.
+    fn charge(&self, state: &mut DeskState, position: U256, shares: U256, time: u64) {
+        if state.payouts.day != time / 86400 {
+            state.payouts.day = time / 86400;
+            state.payouts.paid_today.clear();
+        }
+        let paid = state.payouts.paid_today.entry(position).or_default();
+        *paid = paid.saturating_add(shares);
+        let start = time.saturating_sub(self.config.rails.kill_switch_window_secs);
+        state.payouts.charge_window(start, time, position, shares);
+        let tripped = self
+            .config
+            .rails
+            .max_window_notional
+            .iter()
+            .find(|h| h.position == position)
+            .and_then(|h| uint(&h.shares).ok())
+            .is_some_and(|max| self.window_paid(state, position, time) >= max);
+        if tripped {
+            let until = time + self.config.rails.kill_switch_pause_secs;
+            state.payouts.halted = Some(("kill_switch".into(), until));
+            log(
+                "maker paused",
+                json!({"reason":"kill_switch","until":until}),
+            );
+        }
+    }
+
+    /// A failed or unconfirmed submission consumes the same capacity. A failed
+    /// write pauses this desk before it can reach the executor.
+    fn reserve(&self, position: U256, shares: U256) -> Result<()> {
+        let ledger = self.ledger.as_ref().context("Missing maker limits")?;
+        let mut state = self.lock();
+        let time = self.time();
+        ensure!(self.halt(&mut state, time).is_none(), "Maker paused");
+        self.charge(&mut state, position, shares, time);
+        if let Err(error) = ledger.save(&state.payouts) {
+            state.payouts.halted = Some(("limits_unavailable".into(), 0));
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn fill(&self, state: &mut DeskState, open: &Open, paper: bool) {
         let time = self.time();
         let position = open.pair.buy_position;
-        if state.day != time / 86400 {
-            state.day = time / 86400;
-            state.paid_today.clear();
-        }
-        let paid = state.paid_today.entry(position).or_default();
-        *paid = paid.saturating_add(open.buy_shares);
-        state.window.push_back((time, position, open.buy_shares));
-        let start = time.saturating_sub(self.config.rails.kill_switch_window_secs);
-        while state.window.front().is_some_and(|(at, _, _)| *at < start) {
-            state.window.pop_front();
+        if self.ledger.is_none() {
+            self.charge(state, position, open.buy_shares, time);
         }
         if paper && let Some(inventory) = state.inventory.as_mut() {
             let pay = inventory.balances.entry(position).or_default();
@@ -1790,28 +1854,6 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             .counters
             .entry(if paper { "paper_fills" } else { "fills" })
             .or_default() += 1;
-        push(
-            &mut state.fills,
-            json!({"time":time,"paper":paper,"tradeHash":open.quote.trade_hash,
-                "sellPosition":open.quote.sell_position,"sellShares":open.quote.sell_shares,
-                "buyPosition":open.quote.buy_position,"buyShares":open.quote.buy_shares}),
-        );
-        let tripped = self
-            .config
-            .rails
-            .max_window_notional
-            .iter()
-            .find(|h| h.position == position)
-            .and_then(|h| uint(&h.shares).ok())
-            .is_some_and(|max| self.window_paid(state, position, time) >= max);
-        if tripped {
-            let until = time + self.config.rails.kill_switch_pause_secs;
-            state.halted = Some(("kill_switch".into(), until));
-            log(
-                "maker paused",
-                json!({"reason":"kill_switch","position":rfq::position_word(position),"until":until}),
-            );
-        }
     }
 
     /// Drops quotes past their validity, which frees their notes, and the oldest finished trades
@@ -1866,8 +1908,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 }
                 Err(_) => log(
                     "rfq receipt abandoned",
-                    json!({"position":rfq::position_word(receipt.position),"shares":receipt.shares.to_string(),
-                        "precommitment":receipt.precommitment}),
+                    json!({"attempts":RECEIPT_ATTEMPTS}),
                 ),
             }
         }
@@ -1921,7 +1962,22 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         }
     }
 
-    /// What `/maker/status` and `/relay/health` show.
+    /// Only operational fields leave the operator's loopback status server.
+    fn public_status(&self) -> Value {
+        let state = self.lock();
+        json!({
+            "id": self.config.id,
+            "paper": self.config.paper,
+            "state": if state.payouts.halted.is_some() { "paused" } else if state.inventory.is_some() { "quoting" } else { "starting" },
+            "adapter": self.venue.adapter,
+            "inventoryAt": state.inventory_at,
+            "inventoryFailures": state.inventory_failures,
+            "openQuotes": state.quotes.len(),
+            "liveTrades": self.live_legs(&state),
+            "pendingReceipts": state.receipts.len(),
+        })
+    }
+
     pub(crate) fn status(&self) -> Value {
         let state = self.lock();
         let inventory: BTreeMap<String, String> = state
@@ -1933,8 +1989,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         json!({
             "id": self.config.id,
             "paper": self.config.paper,
-            "state": if state.halted.is_some() { "paused" } else if state.inventory.is_some() { "quoting" } else { "starting" },
-            "halted": state.halted,
+            "spreadBps":self.config.spread_bps,
+            "minEdgeBps":self.config.min_edge_bps,
+            "state": if state.payouts.halted.is_some() { "paused" } else if state.inventory.is_some() { "quoting" } else { "starting" },
+            "halted": state.payouts.halted,
             "adapter": self.venue.adapter,
             "inventory": inventory,
             "inventoryAt": state.inventory_at,
@@ -1943,8 +2001,6 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             "liveTrades": self.live_legs(&state),
             "precommitments": state.precommitments.values().map(Vec::len).sum::<usize>(),
             "pendingReceipts": state.receipts.len(),
-            "fills": state.fills,
-            "refusals": state.refusals,
             "counters": state.counters,
         })
     }
@@ -2329,10 +2385,19 @@ impl RpcChain {
             .rpc
             .request("eth_getBlockByNumber", json!(["latest", false]))
             .await?;
+        let timestamp = crate::transport::rpc::number(&block["timestamp"])?;
+        ensure!(
+            timestamp <= now() + 30
+                && now().saturating_sub(timestamp) <= self.config.max_block_age_seconds,
+            "Stale maker RPC head"
+        );
         Ok(Head {
             number: crate::transport::rpc::number(&block["number"])?,
-            timestamp: crate::transport::rpc::number(&block["timestamp"])?,
-            hash: block["hash"].as_str().unwrap_or_default().to_owned(),
+            timestamp,
+            hash: block["hash"]
+                .as_str()
+                .context("Missing maker block hash")?
+                .to_owned(),
             max_fee: U256::ZERO,
             priority: U256::ZERO,
             base_fee: crate::transport::rpc::quantity(&block["baseFeePerGas"]).unwrap_or_default(),
@@ -2642,7 +2707,7 @@ fn decimal_18(text: &str) -> Result<U256> {
 /// Whether two amounts agree within `bps` of the second.
 pub fn agree(a: U256, b: U256, bps: u32) -> bool {
     let difference = if a > b { a - b } else { b - a };
-    difference * U256::from(10_000) <= b * U256::from(bps)
+    U512::from(difference) * U512::from(10_000) <= U512::from(b) * U512::from(bps)
 }
 
 /// `amount` of a Uniswap V3 pool's input token at the pool's mid price, in its output token:
@@ -2686,6 +2751,17 @@ pub fn oracle_mid(
     let denominator = U512::from(usd_out).checked_mul(ten.pow(U512::from(dec_in)))?;
     let out = numerator / denominator;
     (out <= U512::from(U256::MAX)).then(|| out.to::<U256>())
+}
+
+fn check_peg(sell: U256, buy: U256, limit: u32) -> Result<()> {
+    let dollar = U256::from(1_000_000_000_000_000_000u64);
+    ensure!(
+        [sell, buy]
+            .into_iter()
+            .all(|price| agree(price, dollar, limit)),
+        PriceStop("stablecoin_off_peg")
+    );
+    Ok(())
 }
 
 /// The check of a reference price: the venue's mid (its pool price) must agree with each oracle's
@@ -2769,6 +2845,9 @@ impl Chain for RpcChain {
                     self.oracle_usd(feed_out, prices.max_age_secs, &head),
                 )
                 .map_err(|_| PriceStop("stale_price"))?;
+                if let Some(limit) = prices.max_peg_deviation_bps {
+                    check_peg(usd_in, usd_out, limit)?;
+                }
                 let dec_in = self.decimals(token_in, &head).await?;
                 let dec_out = self.decimals(token_out, &head).await?;
                 // The mids are compared at a fixed, large amount, not at the request's size: the
@@ -3048,6 +3127,27 @@ pub(crate) fn host_config(
         maker.paper || direct.is_some(),
         "A live maker settles through the executor: run the relayer with signing"
     );
+    if config.chain_id == 1 && maker.min_edge_bps > 0 {
+        ensure!(
+            rfq.calldata.is_none()
+                && maker
+                    .gas
+                    .as_ref()
+                    .is_some_and(|gas| gas.enabled && gas.eth_usd_feed.is_some())
+                && maker.prices.source == "uniswap"
+                && maker.prices.reference_block.is_none(),
+            "Ethereum margin checks require single-transaction settlement, live Uniswap pricing and ETH/USD gas pricing"
+        );
+        for pair in &maker.pairs {
+            for position in [pair.sell_position, pair.buy_position] {
+                ensure!(
+                    config.positions.iter().any(|p| p.id() == position
+                        && maker.prices.feeds.iter().any(|feed| feed.token == p.token)),
+                    "Every Ethereum maker position must be registered with a price feed"
+                );
+            }
+        }
+    }
     let url = maker
         .rpc_url
         .clone()
@@ -3123,7 +3223,7 @@ pub(crate) async fn run<W: Wallet, C: Chain, S: Settler>(
     tokio::pin!(stop);
     loop {
         desk.tick().await;
-        report(desk.status());
+        report(desk.public_status());
         tokio::select! {
             () = &mut stop => break,
             () = desk.wake.notified() => {}
@@ -3137,6 +3237,8 @@ pub(crate) async fn run<W: Wallet, C: Chain, S: Settler>(
 }
 
 pub(crate) mod testnet;
+
+mod limits;
 
 #[cfg(test)]
 mod tests;

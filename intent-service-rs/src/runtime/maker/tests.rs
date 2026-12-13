@@ -104,6 +104,7 @@ impl Wallet for FakeWallet {
 
 /// Buy shares per sell share, in basis points.
 struct FakeChain {
+    gas_wei: AtomicU64,
     rate_bps: AtomicU64,
     spent: AtomicBool,
 }
@@ -111,6 +112,7 @@ struct FakeChain {
 impl Default for FakeChain {
     fn default() -> Self {
         Self {
+            gas_wei: AtomicU64::new(1),
             rate_bps: AtomicU64::new(10_000),
             spent: AtomicBool::new(false),
         }
@@ -137,7 +139,12 @@ impl Chain for FakeChain {
         _gas: &GasPricing,
         _position: U256,
     ) -> Result<GasMarket> {
-        Ok(GasMarket::default())
+        Ok(GasMarket {
+            price_wei: Some(U256::from(self.gas_wei.load(Ordering::SeqCst))),
+            token_decimals: 18,
+            eth_usd: U256::from(1),
+            token_usd: U256::from(1),
+        })
     }
     async fn spent(&self, _nullifiers: [B256; 2]) -> Result<bool> {
         Ok(self.spent.load(Ordering::SeqCst))
@@ -478,6 +485,29 @@ async fn a_failed_proof_fails_the_trade() {
     assert!(setup.idle());
 }
 
+#[test]
+fn rolling_limits_keep_only_position_totals_and_never_release_capacity_early() {
+    let mut used = limits::Payouts::default();
+    let (buy, sell) = (U256::from(BUY), U256::from(SELL));
+    let pay = U256::from(7);
+    for second in 0..60 {
+        used.charge_window(START - 3600, START + second, buy, pay);
+    }
+    used.charge_window(START - 3600, START + 35, sell, pay);
+    used.charge_window(START - 3600, START + 60, buy, pay);
+    let bytes = serde_json::to_vec(&used).unwrap();
+    let mut restored: limits::Payouts = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored.window.len(), 3);
+    assert_eq!(restored.window[0], (START + 59, buy, U256::from(420)));
+    assert_eq!(restored.window[1], (START + 59, sell, pay));
+    assert_eq!(restored.window[2], (START + 119, buy, pay));
+    restored.charge_window(START + 59, START + 3659, sell, pay);
+    assert_eq!(restored.window.len(), 4);
+    restored.charge_window(START + 60, START + 3660, buy, pay);
+    assert_eq!(restored.window.len(), 3);
+    assert_eq!(restored.window[0], (START + 119, buy, pay));
+}
+
 #[tokio::test]
 async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
     let setup = setup(false, |config| {
@@ -496,7 +526,14 @@ async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
     setup.desk.tick().await;
     let limited = setup.request_quote(request(1_000)).await.unwrap_err();
     assert_eq!(limited.code, "window_limit");
-    setup.clock.store(START + 3_601, Ordering::SeqCst);
+    // The aggregate stays charged through the last second of its minute.
+    setup.clock.store(START + 3_659, Ordering::SeqCst);
+    setup.desk.tick().await;
+    assert_eq!(
+        setup.request_quote(request(1_000)).await.unwrap_err().code,
+        "window_limit"
+    );
+    setup.clock.store(START + 3_660, Ordering::SeqCst);
     setup.desk.tick().await;
     setup.request_quote(request(1_000)).await.unwrap();
 }
@@ -542,6 +579,19 @@ async fn a_paper_maker_records_the_fill_and_settles_nothing() {
     assert!(setup.desk.wallet.legs.lock().unwrap().is_empty());
     let status = setup.desk.status();
     assert_eq!(status["counters"]["paper_fills"], 1, "{status}");
+    for key in ["fills", "refusals"] {
+        assert!(status.get(key).is_none(), "{status}");
+    }
+    assert!(
+        !status
+            .to_string()
+            .contains(&format!("{:#x}", quote.trade_hash))
+    );
+    let public = setup.desk.public_status();
+    assert_eq!(public["state"], "quoting");
+    for key in ["inventory", "fills", "refusals", "halted", "counters"] {
+        assert!(public.get(key).is_none());
+    }
     assert!(setup.idle());
 }
 
@@ -555,4 +605,160 @@ async fn the_listing_names_the_pairs_from_the_takers_side() {
             "buyPosition":rfq::position_word(U256::from(BUY))}],"minShares":"100",
             "maxShares":"5000","quoteSeconds":20,"deadlineSeconds":90})
     );
+}
+
+#[test]
+fn stable_profile_is_bidirectional_bounded_and_paper_first() {
+    let profile = MakerConfig::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/maker.usdc-usdt.ethereum.json"),
+    )
+    .unwrap();
+    assert!(profile.paper);
+    assert_eq!(profile.pairs.len(), 2);
+    assert_eq!(
+        profile.pairs[0].sell_position,
+        profile.pairs[1].buy_position
+    );
+    assert_eq!(
+        profile.pairs[1].sell_position,
+        profile.pairs[0].buy_position
+    );
+    assert_eq!(profile.prices.feeds.len(), 2);
+    for feed in &profile.prices.feeds {
+        let position = U256::from_be_slice(feed.token.as_slice()) | (U256::from(1) << 160);
+        assert!(profile.pairs.iter().any(|p| p.sell_position == position));
+        for caps in [
+            &profile.rails.max_position,
+            &profile.rails.max_window_notional,
+            &profile.rails.daily_volume,
+            &profile.paper_inventory,
+        ] {
+            assert!(caps.iter().any(|h| h.position == position));
+        }
+    }
+    assert!(profile.gas.as_ref().unwrap().enabled);
+    assert_eq!(profile.spread_bps, 5);
+    assert_eq!(profile.min_edge_bps, 2);
+    let mut bad = profile.clone();
+    bad.min_edge_bps = 6;
+    assert!(bad.validate().is_err());
+    let dollar = U256::from(10).pow(U256::from(18));
+    let cheap = dollar * U256::from(99) / U256::from(100);
+    assert!(check_peg(dollar, dollar, 50).is_ok());
+    assert!(check_peg(dollar, cheap, 50).is_err());
+    assert!(check_peg(cheap, cheap, 50).is_err());
+}
+
+#[tokio::test]
+async fn last_look_cannot_consume_the_minimum_edge() {
+    let setup = setup(false, |c| {
+        c["minEdgeBps"] = json!(20);
+        c["lastLookBps"] = json!(100);
+    })
+    .await;
+    let (q, _, leg) = setup.quote("edge").await;
+    setup.desk.chain.rate_bps.store(9980, Ordering::SeqCst);
+    let failure = setup.accept("client", &q, &leg).await.unwrap_err();
+    assert_eq!(failure.code, "price_moved");
+    assert!(setup.idle());
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn margin_checked_again_after_proof_before_paying_the_executor() {
+    let setup = setup(false, |c| c["minEdgeBps"] = json!(20)).await;
+    let (q, _, leg) = setup.quote("proving").await;
+    let gate = setup.desk.wallet.proving.acquire_many(64).await.unwrap();
+    setup.accept("client", &q, &leg).await.unwrap();
+    setup.desk.chain.rate_bps.store(9700, Ordering::SeqCst);
+    drop(gate);
+    assert_eq!(
+        setup.ended(q.trade_hash).await.reason.as_deref(),
+        Some("price_moved")
+    );
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn increased_gas_cannot_consume_the_edge_on_a_flat_market() {
+    let setup = setup(false, |c| {
+        c["minEdgeBps"] = json!(20);
+        c["lastLookBps"] = json!(100);
+        c["gas"] = json!({"enabled":true, "ethUsdFeed":Address::repeat_byte(7),
+            "settleGas":1, "multiplierBps":10000});
+    })
+    .await;
+    let (quote, _, leg) = setup.quote("gas").await;
+    setup.desk.chain.gas_wei.store(5, Ordering::SeqCst);
+    let refusal = setup.accept("client", &quote, &leg).await.unwrap_err();
+    assert_eq!(refusal.code, "price_moved");
+    assert!(setup.idle());
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn submission_capacity_survives_a_restart_even_if_the_result_is_unknown() {
+    let dir = env::temp_dir().join(format!("maker-limits-{}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let wallet = dir.join("wallet.json");
+    let configure = |c: &mut Value| {
+        c["db"] = json!(wallet);
+        c["rails"]["persistLimits"] = json!(true);
+        c["rails"]["dailyVolume"] = json!([{"position":format!("{BUY:#x}"),"shares":"1000"}]);
+    };
+    let first = setup(false, configure).await;
+    let settings = config(false, configure);
+    assert!(limits::Ledger::open(&settings, venue()).is_err());
+    first.desk.settler.fail.store(true, Ordering::SeqCst);
+    let (quote, _, leg) = first.quote("restart").await;
+    first.accept("one", &quote, &leg).await.unwrap();
+    assert_eq!(
+        first.ended(quote.trade_hash).await.state,
+        rfq::State::Failed
+    );
+    drop(first);
+    let restarted = setup(false, configure).await;
+    assert_eq!(
+        restarted
+            .request_quote(request(1000))
+            .await
+            .unwrap_err()
+            .code,
+        "daily_volume"
+    );
+    restarted.clock.store(START + 86400, Ordering::SeqCst);
+    restarted.desk.tick().await;
+    restarted.request_quote(request(1000)).await.unwrap();
+    drop(restarted);
+    let file = wallet.with_added_extension("rfq-limits");
+    fs::write(&file, b"corrupt").unwrap();
+    assert!(limits::Ledger::open(&settings, venue()).is_err());
+    fs::remove_file(file).unwrap();
+    assert!(limits::Ledger::open(&settings, venue()).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_limits_write_failure_pauses_before_submission() {
+    let dir = env::temp_dir().join(format!("maker-limits-{}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let wallet = dir.join("wallet.json");
+    let desk = setup(false, |c| {
+        c["db"] = json!(wallet);
+        c["rails"]["persistLimits"] = json!(true);
+    })
+    .await;
+    let (quote, _, leg) = desk.quote("write").await;
+    let file = wallet.with_added_extension("rfq-limits");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(file).unwrap();
+    desk.accept("one", &quote, &leg).await.unwrap();
+    assert_eq!(
+        desk.ended(quote.trade_hash).await.reason.as_deref(),
+        Some("limits_unavailable")
+    );
+    assert!(desk.desk.settler.sent.lock().unwrap().is_empty());
+    assert_eq!(desk.desk.public_status()["state"], "paused");
+    drop(desk);
+    fs::remove_dir_all(dir).unwrap();
 }

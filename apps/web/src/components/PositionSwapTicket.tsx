@@ -22,10 +22,10 @@ import {
   minimumOrderText,
   minimumOrderUsd,
   orderUsd,
-  quoteBestOutput,
   solverGasInBuyToken,
   swapQuoter,
 } from "../position-swap-quote";
+import { quoteIntent } from "../ethereum-intent-routing";
 import { networkName } from "../network";
 import { money, normalizeAmountInput } from "../math";
 import { useUsdPrices } from "../prices";
@@ -277,6 +277,7 @@ export function PositionSwapTicket({
     amount?: bigint;
     /** The gas price read with the quote, for the solver's gas. */
     gasPriceWei?: bigint;
+    fillGas?: bigint;
     /** The quoter answered and no route, direct or through WETH or USDC, quotes the pair. */
     noRoute?: boolean;
   }>();
@@ -295,6 +296,7 @@ export function PositionSwapTicket({
   };
   const sellUsd = prices[sell.symbol as TokenSymbol]?.usd,
     buyUsd = prices[buy.symbol as TokenSymbol]?.usd;
+  const ethUsd = prices.ETH?.usd ?? prices.WETH?.usd;
   const marketPrice = sellUsd && buyUsd ? sellUsd / buyUsd : undefined;
   const applyLimit = (nextAmount: string, nextPrice: string) => {
     const product = Number(nextAmount) * Number(nextPrice);
@@ -337,25 +339,32 @@ export function PositionSwapTicket({
     const timer = setTimeout(async () => {
       try {
         const rpc = accountRpc(config);
-        const [best, gasPrice] = await Promise.all([
-          quoteBestOutput(
-            rpc,
-            quoter,
-            sell.underlying,
-            buy.underlying,
-            sellAmount,
-          ),
-          // Without a gas price the auction starts at the quote less the fee alone.
-          rpc
-            .send("eth_gasPrice", [])
-            .then((price: string) => BigInt(price))
-            .catch(() => undefined),
-        ]);
+        const gasPrice = await rpc
+          .send("eth_gasPrice", [])
+          .then((price: string) => BigInt(price))
+          .catch(() => undefined);
+        const best = await quoteIntent(
+          rpc,
+          quoter,
+          sell.underlying,
+          buy.underlying,
+          sellAmount,
+          (gas) =>
+            solverGasInBuyToken({
+              gas,
+              gasPriceWei: gasPrice,
+              buyDecimals: buy.decimals,
+              buyIsEth: buy.symbol === "WETH" || buy.symbol === "ETH",
+              ethUsd,
+              buyUsd,
+            }),
+        );
         if (active)
           setQuote({
             key,
             amount: best?.amountOut,
             gasPriceWei: gasPrice,
+            fillGas: best?.gas,
             noRoute: !best,
           });
       } catch {
@@ -374,6 +383,10 @@ export function PositionSwapTicket({
     config,
     sell.underlying,
     buy.underlying,
+    buy.symbol,
+    buy.decimals,
+    buyUsd,
+    ethUsd,
   ]);
   const current = quote?.key === key ? quote : undefined;
   const loading = quoting && sellAmount > 0n && !current;
@@ -509,6 +522,7 @@ export function PositionSwapTicket({
   const solverGas = quoting
     ? solverGasInBuyToken({
         gasPriceWei: current?.gasPriceWei,
+        gas: current?.fillGas,
         buyDecimals: buy.decimals,
         buyIsEth: buy.symbol === "WETH" || buy.symbol === "ETH",
         ethUsd: prices.ETH?.usd ?? prices.WETH?.usd,

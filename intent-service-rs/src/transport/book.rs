@@ -678,16 +678,24 @@ async fn swap_quote(
     }
     let cost = pricing.map(|pricing| (price, pricing));
     let Some(route) = routes
-        .best_route(sell_token, buy_token, sell_amount, cost, head)
+        .market_quotes(sell_token, buy_token, sell_amount, cost, head)
         .await
         .map_err(rpc_failed)?
+        .into_iter()
+        .next()
     else {
         return Err(unavailable("no_route"));
     };
     let network_cost = match pricing {
         Some(pricing) => {
             let (execution, l1, operator) = rpc
-                .costs_at(config, head, price, FILL_GAS, FILL_BYTES)
+                .costs_at(
+                    config,
+                    head,
+                    price,
+                    route.gas.unwrap_or(FILL_GAS),
+                    FILL_BYTES,
+                )
                 .await
                 .map_err(rpc_failed)?;
             let wei = execution.saturating_add(l1).saturating_add(operator);
@@ -696,7 +704,13 @@ async fn swap_quote(
                 .as_ref()
                 .map_or(0, |solver| solver.min_gas_margin_bps);
             let bps = U256::from(10_000u64);
-            let wei = muldiv(wei, U256::from(SWAP_GAS_HEADROOM_BPS), bps, true)
+            // The route budget already includes headroom for proof verification.
+            let headroom = if route.gas.is_some() {
+                10_000
+            } else {
+                SWAP_GAS_HEADROOM_BPS
+            };
+            let wei = muldiv(wei, U256::from(headroom), bps, true)
                 .and_then(|wei| muldiv(wei, bps + U256::from(margin), bps, true))
                 .and_then(|wei| gas_in_token(wei, pricing.native, pricing.token, pricing.decimals));
             wei.map_err(|_| unavailable("network_cost_unavailable"))?
