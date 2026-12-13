@@ -18,7 +18,9 @@ renewal settings.
    8789, 8790 and 8791 on loopback. Preserve SSH, nginx and TLS settings.
 3. From the repository root, run **`make run`** as the service user. Keep
    any custom `INTENT_ENV_FILE` and deployment selection. Install missing
-   host packages with sudo if needed. The launcher fetches the selected
+   host packages with sudo if needed. Allow time for compilation. With one
+   build job and cached dependencies, our two-core, 8 GB test host spent
+   about 47 minutes building the Rust binaries. The launcher fetches the
    release or prepares the matching wallet. Running the binary directly
    skips preparation. Set `SEAL_ONION=1` and `SEAL_IPFS=1` in the private
    environment to require both mirrors. Otherwise relaying can start without them.
