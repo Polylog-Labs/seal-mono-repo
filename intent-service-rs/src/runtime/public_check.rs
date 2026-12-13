@@ -77,10 +77,7 @@ pub async fn check(origin: &str, executor: Address) {
                 let body = response.json::<Value>().await.ok();
                 problem(route, status, body.as_ref(), executor)
             }
-            Err(error) => Some(format!(
-                "{route} could not be reached through the proxy: {}",
-                error.without_url()
-            )),
+            Err(_) => Some(format!("{route} could not be reached through the proxy")),
         };
         problems.extend(answer);
     }

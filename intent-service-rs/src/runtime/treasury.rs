@@ -112,7 +112,7 @@ struct Treasury {
     router_pinned: bool,
 }
 
-fn log(event: &str, details: Value) {
+fn log(event: &'static str, details: Value) {
     super::direct::log(event, details);
 }
 
@@ -196,7 +196,13 @@ impl Treasury {
     }
 
     /// Logs `event` for `subject` unless the same reason was the last one said for it.
-    fn say(&mut self, subject: &str, event: &str, reason: &'static str, mut details: Value) {
+    fn say(
+        &mut self,
+        subject: &str,
+        event: &'static str,
+        reason: &'static str,
+        mut details: Value,
+    ) {
         if self.said.get(subject) == Some(&reason) {
             return;
         }
@@ -205,7 +211,7 @@ impl Treasury {
         log(event, details);
     }
 
-    fn acted(&mut self, event: &str, details: Value) {
+    fn acted(&mut self, event: &'static str, details: Value) {
         log(event, details.clone());
         self.last_action = json!({"event":event,"at":now(),"details":details});
     }

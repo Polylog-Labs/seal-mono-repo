@@ -331,7 +331,22 @@ async fn run() -> anyhow::Result<()> {
                     "No solver is configured, SEAL_SOLVER_PRIVATE_KEY is missing, or signing is paused."
                 ));
             };
-            tokio::select! { result = solver => result?, _ = shutdown() => {} }
+            // A standalone solver has no executor to report its operational counters.
+            let mut solver = solver;
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(
+                runtime::direct::SUMMARY_SECONDS,
+            ));
+            interval.tick().await;
+            let stopped = shutdown();
+            tokio::pin!(stopped);
+            loop {
+                tokio::select! {
+                    result = &mut solver => { result?; break; },
+                    _ = &mut stopped => break,
+                    _ = interval.tick() => runtime::diagnostics::flush(),
+                }
+            }
+            runtime::diagnostics::flush();
         }
         "pin-code" => {
             let config = config::Config::load()?;

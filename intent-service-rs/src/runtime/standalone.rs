@@ -90,7 +90,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     // operator's settings.
     config.load_measured_gas()?;
     // Each pricing and limit setting, and whether it is this release's default or the operator's.
-    direct::log("operator settings", config.policy_report()?);
+    super::diagnostics::settings(&config)?;
     let backup_max_bytes = super::backup::max_bytes()?;
     let lock = executor_lock(&config)?;
     if lock.try_lock().is_err() {
@@ -133,6 +133,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     // One client for the whole service: the engine, admission, solver and treasury share its
     // rate limit, with signing and submission ahead of background reads.
     let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
+    super::diagnostics::configure(&config, rpc.url());
     if config.chain_id == 1 {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
@@ -498,6 +499,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
         Ok(finished) => finished?,
         Err(_) => abandoned.push("relayer_command"),
     }
+    super::diagnostics::flush();
     direct::log(
         "shutdown",
         json!({"stage":"complete","abandoned":abandoned}),

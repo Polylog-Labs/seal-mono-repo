@@ -1166,11 +1166,11 @@ impl Config {
         // cannot use leave it quoting Ethereum mainnet's budgets (`ETHEREUM_ACTION_GAS`).
         if self.quotes_mainnet_gas() {
             let loaded = self.load_measured_gas_from_env();
-            if let Err(error) = &loaded {
+            if loaded.is_err() {
                 self.measured_gas = None;
                 notice(
                     "measured gas unusable, quoting Ethereum budgets",
-                    serde_json::json!({"error": format!("{error:#}")}),
+                    serde_json::json!({}),
                 );
             }
             return Ok(());

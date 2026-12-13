@@ -97,7 +97,7 @@ pub struct Engine<H> {
     commit_waits: Mutex<Option<String>>,
 }
 
-fn log(message: &str, fields: serde_json::Value) {
+fn log(message: &'static str, fields: serde_json::Value) {
     crate::runtime::direct::log(message, fields);
 }
 
