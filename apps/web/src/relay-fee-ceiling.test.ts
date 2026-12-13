@@ -9,16 +9,16 @@ import {
   feeCeilingWei,
   feeTokenCeiling,
 } from "./relay-fee-ceiling";
-import { accountRpc } from "./rpc";
+import { accountRpc, latestBlock } from "./rpc";
 import type { Config } from "./types";
 
 vi.mock("./rpc", () => ({
   accountRpc: vi.fn(),
-  latestBlock: async () => ({
+  latestBlock: vi.fn(async () => ({
     number: 33,
     timestamp: 100_000,
     baseFeePerGas: 8n,
-  }),
+  })),
 }));
 const id = "0x" + "0".repeat(64);
 const pool = "0x" + "1".repeat(40);
@@ -364,6 +364,7 @@ it.each(["direct", "batch"] as const)(
     const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
     vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
     let refreshed = cap;
+    let replacementDeadline: number | undefined;
     // Only the HTTP responses are fixtures. Use the SDK's actual quote and
     // requote paths, including the reduced wait for a new batch root.
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -380,7 +381,11 @@ it.each(["direct", "batch"] as const)(
         fee: String(newRoot ? refreshed : 1n),
         ...(batch ? { tier } : { feeNote: { pre: id } }),
         newRoot,
-        deadline: String(100_000 + (batch ? window : 300)),
+        deadline: String(
+          newRoot && replacementDeadline !== undefined
+            ? replacementDeadline
+            : 100_000 + (batch ? window : 300),
+        ),
         route,
         transport: "private-queue",
         sizeClass: batch ? 196608 : 98304,
@@ -395,12 +400,45 @@ it.each(["direct", "batch"] as const)(
             route: { tiers: [tier], windows: [3600, 14400], defaultTier: tier },
           }))!.relay
         : await fundsRelay(setup, "transfer", id, 100_000n);
+      vi.mocked(latestBlock).mockClear();
       const accepted = await initial.requote!(true);
+      expect(latestBlock).toHaveBeenCalledTimes(1);
       expect(accepted.publicFee ?? accepted.fee?.shares).toBe(cap);
       if (batch) expect(accepted.timeoutSeconds).toBe(3600);
       refreshed++;
       await expect(initial.requote!(true)).rejects.toThrow(/exceeds/);
       expect(gas).toHaveBeenCalledTimes(3);
+      refreshed = -1n;
+      await expect(initial.requote!(true)).rejects.toThrow(/invalid/);
+      refreshed = 0n;
+      replacementDeadline = 100_000;
+      await expect(initial.requote!(true)).rejects.toThrow(/expired/);
+      replacementDeadline = 100_000 + (batch ? 3600 : 600) + 360;
+      expect((await initial.requote!(true)).deadline).toBe(
+        BigInt(replacementDeadline),
+      );
+      replacementDeadline++;
+      await expect(initial.requote!(true)).rejects.toThrow(/invalid/);
+      if (batch) {
+        // A cached route must still match the current submission key.
+        await expect(
+          batchRelay(
+            { ...setup, relayerSubmissionKey: "6".repeat(64) },
+            "withdraw",
+            id,
+            100_000n,
+            {
+              tier,
+              window: 14400,
+              route: {
+                tiers: [tier],
+                windows: [3600, 14400],
+                defaultTier: tier,
+              },
+            },
+          ),
+        ).rejects.toThrow(/configuration changed/);
+      }
     } finally {
       vi.unstubAllGlobals();
     }

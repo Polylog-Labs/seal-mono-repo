@@ -28,7 +28,7 @@ import {
   type TransactionProgress,
 } from "@seal-pool/sdk/stark";
 import { checkMainnetFee } from "./relay-fee-ceiling";
-import { accountRpc } from "./rpc";
+import { accountRpc, latestBlock } from "./rpc";
 import { assertUnlocked } from "./storage";
 import { sealWalletStorage } from "./wallet-storage";
 import {
@@ -150,8 +150,7 @@ export async function fundsRelay(
     quote.submissionKey !== info.submissionKey ||
     quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
     BigInt(quote.fee) < 0n ||
-    BigInt(quote.deadline) <= chainTime ||
-    BigInt(quote.deadline) > chainTime + 960n
+    !validDeadline(BigInt(quote.deadline), chainTime)
   )
     throw new Error("The relayer returned an invalid or expired fee quote.");
   await checkMainnetFee(
@@ -219,6 +218,12 @@ export function followedRelay(
   };
 }
 
+// The direct request asks for ten minutes. Each batch slot sets its own
+// wait. In both cases allow the same clock margin on the original and replacement.
+function validDeadline(deadline: bigint, now: bigint, wait = 600) {
+  return deadline > now && deadline <= now + BigInt(wait) + 360n;
+}
+
 /**
  * A reviewed relay, each submission followed on the action's steps (`followedRelay`). Quoted
  * again (`requote`) when the wallet finds its notes need the inline commit priced in: a batch slot
@@ -237,9 +242,24 @@ function reviewedRelay(
       // The SDK keeps the operation, position and tier, but the replacement
       // quote has its own fee. Reprice it before returning it to the prover.
       const next = await relay.requote!(newRoot);
+      // The review may have been open for some time. Use the current chain
+      // clock, including for free quotes and when a fresh root shortens the wait.
+      const block = await latestBlock(accountRpc(config));
+      if (
+        !validDeadline(
+          next.deadline,
+          BigInt(block.timestamp),
+          next.timeoutSeconds,
+        )
+      )
+        throw new Error(
+          "The relayer returned an invalid or expired fee quote.",
+        );
       const amount = next.publicFee ?? next.fee?.shares;
-      if (amount === undefined)
-        throw new Error("The replacement quote has no fee.");
+      if (amount === undefined || amount < 0n)
+        throw new Error(
+          "The relayer returned an invalid or expired fee quote.",
+        );
       await checkMainnetFee(
         config,
         quote.operation,
@@ -248,6 +268,7 @@ function reviewedRelay(
           ? [{ tier: quote.tier, fee: String(amount) }]
           : amount,
         newRoot,
+        block,
       );
       return reviewed(next);
     },
@@ -341,6 +362,14 @@ export async function batchRelays(
     client.info(),
     client.batchQuotes(operation, position, { newRoot }),
   ]);
+  // A cached route may predate a change of submission key.
+  if (
+    !config.relayerSubmissionKey ||
+    info.submissionKey !== config.relayerSubmissionKey
+  )
+    throw new Error(
+      "The relayer configuration changed. Refresh before trying again.",
+    );
   for (const { window, quote } of quotes)
     if (
       quote.route !== "batch" ||
@@ -348,8 +377,7 @@ export async function batchRelays(
       quote.submissionKey !== info.submissionKey ||
       quote.relayer.toLowerCase() !== info.relayer.toLowerCase() ||
       BigInt(quote.fee) < 0n ||
-      BigInt(quote.deadline) <= chainTime ||
-      BigInt(quote.deadline) > chainTime + BigInt(window) + 360n
+      !validDeadline(BigInt(quote.deadline), chainTime, window)
     )
       throw new Error("The relayer returned an invalid or expired fee quote.");
   await checkMainnetFee(

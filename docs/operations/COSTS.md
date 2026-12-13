@@ -140,4 +140,8 @@ The direct deposit and withdrawal budgets include an allowance for Aave. A spons
 
 The relayer prices its quotes from the measurements themselves (see [Intent Service](RELAYER.md#what-the-service-relays)).
 
+The [Ethereum wallet](../../apps/web/src/relay-fee-ceiling.ts) uses its own gas and token prices to cap the service charge. It allows at most 30% markup on the applicable gas budget, with separate budgets for batch tiers, token payouts, reserve withdrawals and an inline root commitment. Private fee notes allow one extra unit for rounding. The wallet checks the expected sponsored deposit fee and the signed maximum separately. The RFQ limit applies only to the disclosed network charge. Review the exchange rate separately.
+
+If a fresh root requires another quote, the wallet checks its price and deadline again. A change of executor or submission key requires a fresh review. These checks do not depend on competing offers. Record the available operators and compare displayed fees with final receipts on each enabled route. Ordinary Sepolia does not exercise the Ethereum price ceilings.
+
 `node --experimental-strip-types scripts/lib/action-gas.ts` generates `config/action-gas.json` from these budgets; `--check` verifies it and fails once a measurement outgrows its budget with headroom (`just test-repository` runs it). The UI combines these gas budgets with network pricing and ETH/USD data. Base estimates additionally account for L1 data and operator charges. Protocol fees, DEX fees, slippage and intent service reimbursement remain separate. Missing or stale pricing is shown as unavailable.
