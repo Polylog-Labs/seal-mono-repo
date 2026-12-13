@@ -27,11 +27,11 @@ Without an open account, the button reads **Open account to send**.
 | --------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | For the recipient     | Arrives by itself; they claim it into their balance with a private proof, made on their device in a few seconds | Arrives by itself, already in their balance; no proof, nothing to do |
 | Fees you pay          | The relay fee, and their claim fee                                                                              | The relay fee                                                        |
-| If they never take it | You can take it back 7 days after it confirms                                                                   | It stays theirs                                                      |
-| Can you take it back? | Yes, if unclaimed after 7 days                                                                                  | No. It is final                                                      |
+| If they never take it | The payment stays pending until you reclaim it                                                                  | It stays theirs                                                      |
+| Can you take it back? | Yes, after the [waiting period](#pending-payments-and-reclaiming)                                               | No. It is final                                                      |
 | What you can see      | The moment they first spend it, and the transaction that spends it                                              | Nothing after it confirms                                            |
 
-**Reclaimable** is the default and works with every SEAL address: if the payment never reaches its recipient, or goes to a mistyped address, it comes back to you after 7 days. **Direct** works with every SEAL address too and is more private: there is nothing to claim. It is final, so use it for someone you have paid before.
+**Reclaimable** is the default. If a payment remains unclaimed, you can take it back once the waiting period ends. **Direct** is final on arrival, so check the address carefully. Both options work with every SEAL address.
 
 A reclaimable payment's sender keeps its opening, so they can compute its nullifier and find the transaction that spends it. Had the recipient spent it straight in a withdrawal, a swap or a private quote, the sender would see that action: its destination, amounts or terms. SEAL never does: it first claims a reclaimable payment into an ordinary note, on its own after a random wait of 2 to 20 minutes or when the recipient collects it, and only that claim is what the sender sees.
 
@@ -39,7 +39,7 @@ A reclaimable payment's sender keeps its opening, so they can compute its nullif
 
 Both kinds are delivered automatically through the relayer. Once the payment is mined, the relayer keeps its encrypted envelope, and the recipient's app picks it up within about a minute while SEAL is open, or the next time they open it. The review and the completion panel say so.
 
-The payment file is the fallback, for when the relayer network isn't working. The app downloads it when you send, and **File** on the payment's row in **Your transfers** shares it again. Send it to the recipient by any channel; they open it in **Transfers → Receive → Open a transfer**. A reclaimable payment that never reaches them comes back to you after 7 days either way.
+The payment file is the fallback, for when the relayer network isn't working. The app downloads it when you send, and **File** on the payment's row in **Your transfers** shares it again. Send it to the recipient by any channel; they open it in **Transfers → Receive → Open a transfer**. If the payment remains unclaimed, you can request a reclaim once the waiting period ends.
 
 ### What they receive
 
@@ -76,7 +76,7 @@ Received reclaimable payments are claimed into your balance on their own while S
 
 A claim is a private proof made on your device, and the relayer's fee for it comes out of the payment, which carries it. A payment worth less than 25 times that fee (the claim quote when the payment is found, checked again before the claim) is not claimed on its own: **Your transfers** shows **Collect manually — small payment**. So is one whose proof doesn't fit your device's memory.
 
-Collect one at once with **Collect now** on its row, whatever its wait, or all of them with **Collect your payments** in **Transfers**. The review shows the claim fee first. A claim of a payment from the last few minutes commits the pool's newest root in its own transaction, so it goes through at once; its fee covers that. **Cancel proof generation** stops a claim, or any action, while its proof runs: nothing is sent. To claim only by hand, turn off **Settings → Your experience → Collect received payments automatically**. Either way, until it is claimed a received reclaimable payment never funds a withdrawal, a swap, a private quote or a payment: the sender, who can see when the payment is spent, would see that action too. If the sender takes it back first (after 7 days), it leaves your transfers.
+Collect one at once with **Collect now** on its row, whatever its wait, or all of them with **Collect your payments** in **Transfers**. The review shows the claim fee first. A claim of a payment from the last few minutes commits the pool's newest root in its own transaction, so it goes through at once; its fee covers that. **Cancel proof generation** stops a claim, or any action, while its proof runs: nothing is sent. To claim only by hand, turn off **Settings → Your experience → Collect received payments automatically**. Either way, until it is claimed a received reclaimable payment never funds a withdrawal, a swap, a private quote or a payment: the sender, who can see when the payment is spent, would see that action too. If the sender takes it back first, it leaves your transfers.
 
 ## Your notes
 
@@ -105,13 +105,15 @@ A transfer file is a payment receipt, not an account backup. Its filename can ex
 
 ## Pending payments and reclaiming
 
-For 7 days after a reclaimable payment confirms, only the recipient can claim it, and it keeps earning. After that its row shows **Ready to reclaim** and a **Reclaim** button: one private proof spends it back into your main balance, the claim fee it carries included. The intent service pays the gas and takes its fee from the amount; without it, your wallet pays.
+A **root** identifies a snapshot of the notes in the pool. The seven-day wait starts when the pool first records a root containing your payment. That can happen after the payment confirms. Until the wait ends, only the recipient can claim a payment sent to their SEAL address.
 
-After the 7 days both claim and reclaim are valid; the first confirmed action wins. Contact the recipient before reclaiming. A recipient cannot claim a reclaimed payment. A direct payment can never be reclaimed.
+If the payment is still unclaimed, its row then shows **Ready to reclaim**. Choose **Reclaim** to return it to your balance, including the claim fee it carries. The intent service takes its fee from the amount. If you submit the reclaim yourself, your wallet pays gas.
+
+After the wait, the recipient can still claim the payment. Whichever action confirms first wins. Contact the recipient before reclaiming. Direct payments are final.
 
 ### Making sure a payment arrives
 
-Nothing reclaims a payment on its own. After the 7 days the recipient can still claim it at any time, until you choose **Reclaim**. To be sure a payment reaches someone, send it **Reclaimable** and leave it for as long as they need, for example 30 days, and reclaim only once you know they can't claim it. The 7 days are the earliest you can reclaim, fixed by the pool contract, not a deadline for the recipient.
+The waiting period sets the earliest time you can reclaim. The pool never returns the money automatically. You can leave a payment open as long as the recipient needs.
 
 A **Direct** payment can't come back. Its recipient gets it from its encrypted message, which relayers keep once the payment is on chain, or from the payment file you send them. Once their app has picked it up, it is in their account file and encrypted backup. The recovery words alone can't rebuild it, because each direct payment is hidden with fresh randomness so that equal payments to one address can't be linked. If no relayer still holds the message and the recipient has no backup, account file or payment file, the payment is lost. Keep the payment file until the recipient confirms they have the money.
 

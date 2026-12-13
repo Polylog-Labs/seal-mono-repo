@@ -16,11 +16,11 @@
 | `IAaveV3.sol` | The slice of Aave V3's Pool and aToken ABIs the pool uses |
 | `IntentAdapter.sol` | zkSwaps: limit and Dutch-auction intents filled by any solver (docs/SPEC.md §4.3), and the pool manager's fill fee (§4.9) |
 | `IIntentSolver.sol` | The optional solver callback and the `IntentFill` it receives |
-| `RfqAdapter.sol` | Private RFQ: two `publicOut = 0` legs settled atomically (docs/SPEC.md §4.4) |
-| `DepositAdapter.sol` | Sponsored deposits: the owner signs (EIP-712, ECDSA: the one audit exception, docs/SPEC.md §4.8), a relayer submits and is paid a capped fee |
-| `SealRouteSolver.sol` | A reference `IIntentSolver`: fills intents without capital through a route of calls. The solver address must hold no standing allowances, balances or privileged roles. It resets the exact allowances it grants for steps and adapter settlement. A non-exhaustive filter rejects common approval, transfer and multicall selectors at the route boundary (docs/SPEC.md §4.10) |
+| `RfqAdapter.sol` | Atomic RFQ settlement. The maker has `publicOut = 0`. The taker may pay a public relayer fee from an idle position (docs/SPEC.md §4.4). |
+| `DepositAdapter.sol` | Sponsored deposits: the owner signs (EIP-712, an ECDSA exception, docs/SPEC.md §4.8), a relayer submits and is paid a capped fee |
+| `SealRouteSolver.sol` | A reference `IIntentSolver`: can fill without prefunding when the route covers the credit and fee. The solver address must hold no standing allowances, balances or privileged roles. It resets the exact allowances it grants for steps and adapter settlement. A non-exhaustive filter rejects common approval, transfer and multicall selectors at the route boundary (docs/SPEC.md §4.10) |
 | `ConvertAdapter.sol` | Private idle ↔ Aave conversion of one token's value for an owner's precommitment (docs/SPEC.md §4.11) |
-| `SealDepositAddressFactory.sol`, `SealDepositAddress.sol` | Deposit addresses: CREATE2 clones swept into the pool's `deposit` for a capped fee; the rescuer's EIP-712 rescue (an ECDSA exception, allowlisted in `scripts/audit.sh`; docs/SPEC.md §4.12) |
+| `SealDepositAddressFactory.sol`, `SealDepositAddress.sol` | Deposit addresses: CREATE2 clones swept into the pool's `deposit` for a capped fee; the rescuer's EIP-712 rescue (an ECDSA exception, allowlisted in `scripts/hash-based/audit.sh`; docs/SPEC.md §4.12) |
 
-The pool uses `src/Poseidon1KB16.sol` (hasher) and `src/generated/Poseidon1Zeros.sol`.
+The pool uses `verifiers/Poseidon1KB16.sol` (hasher) and `verifiers/generated/Poseidon1Zeros.sol`.
 Tests and mocks: `test` (the adapters run against the mock verifier).

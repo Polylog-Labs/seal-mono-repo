@@ -1674,14 +1674,8 @@ the Chainlink value and the gas used), `treasury_unwrapped` (the WETH a batch
 pulled), `treasury_swap_skipped` with a reason (said once until it changes),
 `fee_notes_claimed`, `fee_notes_claim_failed` and `fee_notes_claim_skipped`.
 
-`just test-relayer-treasury-fork` runs all of this on a mainnet fork: the real
-service and `seal`, the real Uniswap pools and Chainlink feeds, a pool pushed off
-its price first, and relayed transfers whose fee notes are claimed. It checks that
-nothing happens while the executor holds enough ETH, then one batch for every
-token, a second batch without approvals followed by the reserve top-up, and an
-idle pass after. It also prints the gas of the batch beside that of one swap and
-one exact approval per token on the same holdings. It reads the fork from
-`ETHEREUM_MAINNET_RPC`, or the profile's public RPC, and needs Foundry's anvil
-1.5.1 or later (`SEAL_ANVIL`). The RPC must serve block 0, which `seal` reads to
-identify the chain; some public endpoints prune it, and some limit the burst of
-reads a fork makes.
+**Treasury rehearsal.** The general relayer fork test covers the relay path.
+Before enabling automatic treasury operations, rehearse them separately on a fork.
+Check that the service leaves a funded executor alone. With a low executor balance,
+verify fee-note claims, the swap receipts, the reserve top-up and the idle pass
+that follows. Compare the resulting executor and reserve balances with the journal.

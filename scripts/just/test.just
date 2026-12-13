@@ -283,7 +283,7 @@ test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
 # The Sepolia release on an Anvil fork of Sepolia, deployed by scripts/deploy/sepolia.ts --rehearse:
-# USDC and ETH deposited into the mock Aave market, 30 days of interest, withdrawn with it.
+# USDC and DAI deposited into the mock Aave market, 30 days of interest, withdrawn with it.
 [group('fork')]
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"

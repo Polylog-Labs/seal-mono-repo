@@ -116,7 +116,7 @@ contract ConvertAdapter {
 
     /// @notice Runs the owner's proof, which pays `publicOut` shares of `(token, mode)` here
     /// (less `fee` to `relayer`), and deposits all of it into `toPosition = (token, 1 - mode)`
-    /// for `ownerPrecommitment`. `relayer`, `fee`, `memoHash` and `expiry` are the proof's ctx.
+    /// for `ownerPrecommitment`. The proof context also binds `relayer`, `fee`, `memoHash`, `hint` and `expiry`.
     /// @return cm The owner's new note.
     /// @return shares Its shares of `toPosition`.
     function convert(
