@@ -185,6 +185,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "より速いトランザクションにすると、ソルバーのガス手数料の上限を超えます。",
   "A happy seal": "うれしそうなアザラシ",
   "A key proof does not verify": "鍵の証明を検証できません",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "鍵の証明には、レポートに通常のノートが必要です。入金または受け取り済みの支払いを含めてください。",
   "A key proof names another nullifier than the note’s": "鍵の証明が、ノートのものとは別のナリファイアを示しています",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "1つのリンクに入れられるのは最大{0} {1}です。リンクを見た人は誰でも受け取れるため、それより多い額はアドレスに送ってください。",
   "A link holds at most {cap} {symbol}.": "1つのリンクに入れられるのは最大{cap} {symbol}です。",

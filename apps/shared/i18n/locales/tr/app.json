@@ -222,6 +222,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "Daha hızlı bir işlem, solver’ın gas ücreti sınırını aşardı.",
   "A happy seal": "Mutlu bir fok",
   "A key proof does not verify": "Bir anahtar kanıtı doğrulanmıyor",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "Anahtar kanıtı için bu raporda sıradan bir not olmalı. Bir yatırma işlemi veya teslim aldığınız bir ödemeyi ekleyin.",
   "A key proof names another nullifier than the note’s": "Bir anahtar kanıtı, notunkinden farklı bir nullifier belirtiyor",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "Bir bağlantı en fazla {0} {1} tutabilir. Bağlantıyı gören herkes talep edebilir; bu yüzden daha fazlasını bir adrese gönderin.",
   "A link holds at most {cap} {symbol}.": "Bir bağlantı en fazla {cap} {symbol} tutar.",

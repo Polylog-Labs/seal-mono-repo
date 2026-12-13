@@ -185,6 +185,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "更快的交易会超过求解器的 gas 费上限。",
   "A happy seal": "一只开心的海豹",
   "A key proof does not verify": "有一个密钥证明未通过验证",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "生成密钥证明需要报告中至少有一张普通票据。请包含一笔存款或已领取的付款。",
   "A key proof names another nullifier than the note’s": "有一个密钥证明指定的作废符与票据的不同",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "一个链接最多容纳 {0} {1}。任何看到它的人都能领取，因此更大的金额请发送到地址。",
   "A link holds at most {cap} {symbol}.": "一个链接最多容纳 {cap} {symbol}。",

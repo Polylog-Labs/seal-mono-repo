@@ -185,6 +185,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "더 빠른 트랜잭션은 솔버의 가스 수수료 한도를 초과해요.",
   "A happy seal": "행복한 물범",
   "A key proof does not verify": "키 증명이 검증되지 않아요",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "키 증명을 만들려면 이 보고서에 일반 노트가 있어야 해요. 입금이나 수령한 결제를 포함해 주세요.",
   "A key proof names another nullifier than the note’s": "키 증명이 노트의 것과 다른 널리파이어를 지정해요",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "링크에는 최대 {0} {1}까지 담을 수 있어요. 링크를 본 사람은 누구나 수령할 수 있으므로 더 많은 금액은 주소로 보내세요.",
   "A link holds at most {cap} {symbol}.": "링크에는 최대 {cap} {symbol}까지 담을 수 있어요.",

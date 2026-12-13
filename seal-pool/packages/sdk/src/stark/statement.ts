@@ -840,6 +840,10 @@ export async function buildStatement(
     for (const b of full.balances) b.notes.forEach((i) => keep.add(i));
     chosen = held.filter((_, i) => keep.has(i));
   }
+  // Computing a pending payment's nullifier needs no key. Only an ordinary note can bind
+  // the report to this account's key, even when that note has been spent.
+  if (!chosen.some(({ note }) => note.kind === "note"))
+    throw new Error("A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.");
   const placed = chosen.map((h, i) => ({ ...place(h.note, i, h.held.nf), nf: h.held.nf }) as Placed);
   const activity = await statementActivity(placed, view, chain, contracts);
   options.onProgress?.("screening");

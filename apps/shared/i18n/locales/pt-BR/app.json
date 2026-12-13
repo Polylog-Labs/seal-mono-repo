@@ -259,6 +259,7 @@
   "A faster transaction would exceed the solver's gas fee limit.": "Uma transação mais rápida ultrapassaria o limite de taxa de gás do solver.",
   "A happy seal": "Uma foca feliz",
   "A key proof does not verify": "Uma prova de chave não confere",
+  "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.": "A prova de chave precisa de uma nota comum neste relatório. Inclua um depósito ou um pagamento que você resgatou.",
   "A key proof names another nullifier than the note’s": "Uma prova de chave indica um nullifier diferente do da nota",
   "A link can hold at most {0} {1}. Anyone who sees it can claim it, so send more to an address instead.": "Um link pode guardar no máximo {0} {1}. Qualquer pessoa que o veja pode resgatá-lo, então envie valores maiores para um endereço.",
   "A link holds at most {cap} {symbol}.": "Um link guarda no máximo {cap} {symbol}.",
