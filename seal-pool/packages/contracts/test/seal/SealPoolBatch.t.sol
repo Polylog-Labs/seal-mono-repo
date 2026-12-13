@@ -139,12 +139,16 @@ contract SealPoolBatchTest is Test {
         else assertEq(pool.currentRoot(), rootB, "root B");
     }
 
-    function nf(uint256 s, uint256 i) internal view returns (bytes32 d) {
+    function digestAt(uint256 s, uint256 offset) internal view returns (bytes32 d) {
         uint256 x;
         for (uint256 k = 0; k < 8; k++) {
-            x = (x << 32) | values[s][8 + 8 * i + k];
+            x = (x << 32) | values[s][offset + k];
         }
         d = bytes32(x);
+    }
+
+    function nf(uint256 s, uint256 i) internal view returns (bytes32) {
+        return digestAt(s, 8 + 8 * i);
     }
 
     /// One transaction from `submitter` to `to`, cold as in its own transaction; reverts bubble
@@ -351,20 +355,29 @@ contract SealPoolBatchTest is Test {
         send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (true, friPacket)));
     }
 
-    /// Force ETH credits so every nonzero payment is visible as a pool or token event.
-    /// `just test-batch-payouts` compares this trace to the Lean scheduler.
-    function test_grouped_batch_payouts() public {
-        fund(true);
+    /// Make every nonzero ETH payment observable as a deferred credit.
+    function rejectEth() internal {
         bytes memory reject = address(new RejectingPayee()).code;
         for (uint256 i; i < REAL; ++i) {
             if (slots[i].recipient != address(0)) vm.etch(slots[i].recipient, reject);
             if (slots[i].relayer != address(0)) vm.etch(slots[i].relayer, reject);
         }
-        certify();
+    }
+
+    /// Capture the actual input state before the call, then only observable events.
+    /// This fixture has distinct nullifiers throughout, so a later row never needs
+    /// to read a nullifier written by an earlier one.
+    function traceBatch(string memory scenario) internal returns (uint256 payments) {
+        console.log("batch-case", scenario, block.timestamp);
+        for (uint256 i; i < REAL; ++i) {
+            bool spent = pool.nullifierSpent(nf(i, 0)) || pool.nullifierSpent(nf(i, 1));
+            console.log("batch-input", i, pool.rootTime(digestAt(i, 0)), spent ? 1 : 0);
+        }
+        uint256 beforeIndex = pool.nextIndex();
+        uint256 summaries;
         vm.recordLogs();
         settle();
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        uint256 payments;
         for (uint256 i; i < logs.length; ++i) {
             Vm.Log memory entry = logs[i];
             if (entry.emitter == address(pool) && entry.topics[0] == SealPool.PayoutDeferred.selector) {
@@ -374,12 +387,52 @@ contract SealPoolBatchTest is Test {
                 console.log(
                     "batch-payment", uint256(uint160(address(token))), uint256(entry.topics[2]), abi.decode(entry.data, (uint256))
                 );
+            } else if (entry.emitter == address(pool) && entry.topics[0] == SealPool.BatchSlotSkipped.selector) {
+                console.log("batch-skip", uint256(entry.topics[1]), abi.decode(entry.data, (uint256)));
+                continue;
+            } else if (entry.emitter == address(pool) && entry.topics[0] == SealPool.BatchSubmitted.selector) {
+                assertEq(entry.topics[1], digest);
+                (uint256 done, uint256 skipped) = abi.decode(entry.data, (uint256, uint256));
+                assertEq(done + skipped, REAL);
+                assertEq(pool.nextIndex() - beforeIndex, 3 * done);
+                console.log("batch-total", done, skipped, pool.nextIndex() - beforeIndex);
+                ++summaries;
+                continue;
             } else {
                 continue;
             }
             ++payments;
         }
-        assertEq(payments, 12, "six recipient payments and six fee runs");
+        assertEq(summaries, 1);
+    }
+
+    /// `just test-batch-payouts` compares these traces to the Lean scheduler.
+    function test_skipped_batch_payouts() public {
+        fund(false);
+        rejectEth();
+        certify();
+        uint256 snap = vm.snapshotState();
+        assertEq(traceBatch("unknown"), 2, "only the first slot pays");
+        assertTrue(vm.revertToStateAndDelete(snap));
+
+        assertEq(pool.commitRoot(), vm.parseJsonBytes32(json, ".rootB"));
+        stdstore.target(address(pool)).sig("nullifierSpent(bytes32)").with_key(nf(2, 0)).checked_write(true);
+        vm.warp(slots[0].expiry);
+        traceBatch("spent");
+        assertEq(pool.pending(slots[2].relayer), 0.001 ether, "only slot 7 pays this relayer");
+
+        // All rows have a spent nullifier. Expiry takes precedence on the replay.
+        vm.warp(slots[0].expiry + 1);
+        uint256 beforeIndex = pool.nextIndex();
+        assertEq(traceBatch("expired"), 0);
+        assertEq(pool.nextIndex(), beforeIndex);
+    }
+
+    function test_grouped_batch_payouts() public {
+        fund(true);
+        rejectEth();
+        certify();
+        assertEq(traceBatch("all"), 12, "six recipient payments and six fee runs");
         address x = slots[0].relayer;
         assertEq(pool.pending(x), 0.003 ether, "the first two and the fee-only ETH rows");
         assertEq(token.balanceOf(x), 1e6, "independent token fee");

@@ -165,10 +165,21 @@ still need independent checks.
 
 ### Batch payments
 
-[`BatchPayout.settlement`](SealPool/BatchPayout.lean) starts from a successful
-`settleVerified` step. It reconstructs the rows in order, skipping against the
-state left by earlier rows and quoting Aave redemptions before each burn. Every
-fee fits the assets redeemed. Every positive fee names a nonzero relayer.
+[`BatchPayout.replay_iff`](SealPool/BatchPayout.lean) relates an executable
+replay to both directions of the `settleVerified` transition. For the given
+state, environment and decoded slots, a successful replay gives exactly one
+final state. A failed replay means there is no successful step. A single
+invalid static check rules out the entire batch, even on a skipped row.
+The Aave cap includes skipped rows.
+
+[`BatchStatus.classify`](SealPool/BatchStatus.lean) applies skip reasons in
+pool order. A missing root takes precedence over expiry, followed by spent
+nullifiers, an early refund and finally a failed Aave redemption. The replay
+uses the state left by earlier rows, including the current shares and assets.
+`BatchPayout.settlement` proves that each settled row appends three leaves
+and one accepted proof. If all rows skip, the whole state stays unchanged.
+Only settled rows with public output pay anything. Every fee fits the assets
+redeemed and every positive fee names a nonzero relayer.
 
 The grouped schedule pays the recipient first. It accumulates positive fees
 until the token or relayer changes, then flushes the previous fee. It pays the
@@ -178,13 +189,27 @@ natural numbers. It does not establish equivalence of callback behavior, gas,
 integer overflow, availability or compiled code.
 
 Run `just test-batch-payouts` from the repository root after `just install`.
-The [Forge test](../../seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol)
-verifies the real 16-slot fixture with eight occupied slots. It makes ETH
-recipients reject transfers so every payment produces a deferred credit or a
-token transfer event. The [Lean replay](evidence/CheckBatchPayout.lean) reads
-the public values and side data from that fixture and compares all twelve
-events in order by token, payee and amount. This example uses an idle mock
-ERC-20 and ETH. All eight occupied slots settle, one without public output.
+The [Forge tests](../../seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol)
+verify a 16-slot proof with eight occupied slots. ETH payees reject transfers
+so that every payment produces a deferred credit or a token transfer event.
+The [Lean check](evidence/CheckBatchPayout.lean) reads the public values and
+side data from the fixture and the pre-call root timestamps, spent flags and
+block time from Forge. It compares the skip events in order, the settlement
+counts, the increase in leaf count and each payment in order by token, payee
+and amount.
+
+| Starting state | Settled | Skipped | Leaves added |
+| --- | ---: | ---: | ---: |
+| Both roots known, all inputs available | 8 | 0 | 24 |
+| Only the first root committed | 1 | 7 | 3 |
+| One input spent, exactly at expiry | 7 | 1 | 21 |
+| Replay one second later, all inputs spent and expired | 0 | 8 | 0 |
+
+This fixture uses idle ETH and a mock ERC-20. One row has no public payout.
+The fixture has distinct nullifiers across rows. The check refuses a fixture
+that would require updating another row's pre-call spent flag. It exercises
+the classifier and grouped payment schedule. Witness extraction and a
+comparison of the full state remain separate obligations. The Aave and early refund branches need separate comparisons.
 
 ## Goals (over reachable states)
 

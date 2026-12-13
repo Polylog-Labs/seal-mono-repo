@@ -1,4 +1,6 @@
 import SealPool.Proved
+import SealPool.History
+import SealPool.BatchStatus
 
 /-!
 # Batch payout amounts (§B.4)
@@ -110,22 +112,42 @@ def row (s : State D) (sl : Slot D) : Row :=
   let assets := if modeOf id = 0 then sl.st.publicOut else aaveAssets s id sl.st.publicOut
   ⟨tokenOf id, sl.side.recipient, sl.side.relayer, assets, sl.side.fee⟩
 
-open Classical in
-/-- Read the ordered payout rows of a successful settlement using its original
-skipping, insertion and payout rules. An earlier row can change which rows are
-skipped and the quote for a later Aave redemption. -/
-noncomputable def ledger (dep : Deployment D) (env : Env) (s : State D) :
-    List (Slot D) → Option (List Row)
-  | [] => some []
-  | sl :: rest =>
-    if SlotSkips dep env s sl then ledger dep env s rest
-    else do
+open BatchStatus
+
+private instance validSlot (dep : Deployment D) (sl : Slot D) :
+    Decidable (SlotChecks dep sl) := by
+  unfold SlotChecks
+  infer_instance
+
+/-- Execute in order. Even a skipped row has to pass its static checks.
+Every row has a status, but only settled rows with public outputs have a payout.
+A failure at any point discards the entire result, including earlier rows. -/
+def ledger (dep : Deployment D) (env : Env) (s : State D) :
+    List (Slot D) → Option (State D × List Status × List Row)
+  | [] => some (s, [], [])
+  | sl :: rest => do
+    if ¬SlotChecks dep sl then none
+    else if status dep env s sl ≠ .settled then
+      let (last, trace, rows) ← ledger dep env s rest
+      return (last, status dep env s sl :: trace, rows)
+    else
       let mid ← settleTx s sl.st sl.w env.now
-      if sl.st.publicOut = 0 then ledger dep env mid rest
+      if sl.st.publicOut = 0 then
+        let (last, trace, rows) ← ledger dep env mid rest
+        return (last, .settled :: trace, rows)
       else
         let paid ← payout dep env mid sl.st.pubAsset sl.st.publicOut sl.side.recipient
           (relayerOr sl.side.relayer env.sender) sl.side.fee
-        return row mid sl :: (← ledger dep env paid rest)
+        let (last, trace, rows) ← ledger dep env paid rest
+        return (last, .settled :: trace, row mid sl :: rows)
+
+/-- The pool's per-call checks include the Aave cap on *all* submitted rows. -/
+def replay (dep : Deployment D) (env : Env) (s : State D) (slots : List (Slot D)) :
+    Option (State D × List Status × List Row) :=
+  if dep.batchEnabled = true ∧ slots ≠ [] ∧ slots.length ≤ BATCH_SLOTS ∧
+      (slots.map aaveCount).sum ≤ BATCH_MAX_AAVE_PAYOUTS then
+    ledger dep env s slots
+  else none
 
 /-- The fee is covered by the redeemed assets and a positive fee goes to the named relayer. -/
 def Row.funded (r : Row) : Prop :=
@@ -160,49 +182,184 @@ private theorem one_row {sl : Slot D} (checks : SlotChecks dep sl)
         · simp [credit, Row.charge, row, free, ite_self]
         · simp [relayerOr, named free, Row.charge, row]
 
+private theorem inserted {st : TxStmt D} {w : TxWitness D} {now : Nat}
+    (tx : settleTx s st w now = some s') (width : st.cmOut.length = 3) :
+    s'.leaves.length = s.leaves.length + 3 := by
+  unfold settleTx insertLeaves at tx
+  split at tx
+  · simp only [Option.map_some, Option.some.injEq] at tx
+    subst s'
+    simp [width]
+  · simp at tx
+
+/-- Facts about the result of the loop, relative to the state before the loop. -/
+structure Accounts (s s' : State D) (n : Nat) (trace : List Status) (rows : List Row) : Prop where
+  count : trace.length = n
+  bound : rows.length ≤ trace.count .settled
+  leaves : s'.leaves.length = s.leaves.length + 3 * trace.count .settled
+  proofs : s'.accepted.length = s.accepted.length + trace.count .settled
+  unchanged : trace.count .settled = 0 → s' = s
+  funded : ∀ r ∈ rows, r.funded
+  amounts : ∀ t a, recorded t a s' = recorded t a s + total t a (individual rows)
+
 private theorem accounts {slots : List (Slot D)} (settled : Settle dep env s slots s') :
-    ∃ rows, ledger dep env s slots = some rows ∧ rows.length ≤ slots.length ∧
-      (∀ r ∈ rows, r.funded) ∧
-      ∀ t a, recorded t a s' = recorded t a s + total t a (individual rows) := by
+    ∃ trace rows, ledger dep env s slots = some (s', trace, rows) ∧
+      Accounts s s' slots.length trace rows := by
   induction settled with
-  | nil => exact ⟨[], rfl, Nat.le_refl _, by simp, by simp [individual, total]⟩
-  | skip _ skipped _ ih =>
-    obtain ⟨rows, plan, bound, valid, sum⟩ := ih
-    exact ⟨rows, by rw [ledger, ite_eq_left skipped, plan], Nat.le.step bound, valid, sum⟩
+  | nil => exact ⟨[], [], rfl, by constructor <;> simp [individual, total]⟩
+  | @skip s sl rest last checked skipped _ ih =>
+    obtain ⟨trace, rows, plan, h⟩ := ih
+    have skip := skip_iff.mpr skipped
+    refine ⟨status dep env s sl :: trace, rows, ?_, ?_⟩
+    · simp [ledger, checked, skip, plan]
+    · have count : (status dep env s sl :: trace).count .settled = trace.count .settled := by
+        simp [skip]
+      exact ⟨by simp [h.count], count.symm ▸ h.bound, by rw [count, h.leaves],
+        by rw [count, h.proofs], by rw [count]; exact h.unchanged, h.funded, h.amounts⟩
   | @settle s sl rest mid paid last checked active tx pay _ ih =>
-    obtain ⟨rows, plan, bound, valid, sum⟩ := ih
-    obtain ⟨_, _, _, log, _⟩ := settleTx_spec tx
+    obtain ⟨trace, rows, plan, h⟩ := ih
+    have good := settled_iff.mpr active
+    obtain ⟨_, _, proof, log, _⟩ := settleTx_spec tx
+    obtain ⟨leaves, _, _, proofs, _⟩ := History.payout_fields (st := sl.st) pay
+    have added := inserted tx checked.2.2.2.1
+    have leafCount : last.leaves.length =
+        s.leaves.length + 3 * (Status.settled :: trace).count .settled := by
+      rw [h.leaves, leaves, added, List.count_cons_self]
+      omega
+    have proofCount : last.accepted.length =
+        s.accepted.length + (Status.settled :: trace).count .settled := by
+      rw [h.proofs, proofs, proof, List.length_append, List.count_cons_self]
+      rw [List.length_singleton]
+      omega
     split at pay
     · rename_i privateRow
       subst paid
-      refine ⟨rows, ?_, Nat.le.step bound, valid, ?_⟩
-      · simp [ledger, active, tx, privateRow, plan]
+      refine ⟨.settled :: trace, rows, ?_,
+        ⟨by simp [h.count], ?_, leafCount, proofCount, by simp, h.funded, ?_⟩⟩
+      · simp [ledger, checked, good, tx, privateRow, plan]
+      · rw [List.count_cons_self]
+        exact Nat.le.step h.bound
       · intro t a
-        rw [sum, recorded_eq log]
+        rw [h.amounts, recorded_eq log]
     · rename_i publicRow
       obtain ⟨funded, fees⟩ := one_row checked pay
-      refine ⟨row mid sl :: rows, ?_, Nat.succ_le_succ bound, ?_, ?_⟩
-      · simp [ledger, active, tx, publicRow, pay, plan]
+      refine ⟨.settled :: trace, row mid sl :: rows, ?_,
+        ⟨by simp [h.count], ?_, leafCount, proofCount, by simp, ?_, ?_⟩⟩
+      · simp [ledger, checked, good, tx, publicRow, pay, plan]
+      · rw [List.count_cons_self]
+        exact Nat.succ_le_succ h.bound
       · intro r member
-        rcases List.mem_cons.1 member with rfl | h
+        rcases List.mem_cons.1 member with rfl | member
         · exact funded
-        · exact valid r h
+        · exact h.funded r member
       · intro t a
         have entries : individual (row mid sl :: rows) =
             (row mid sl).net :: (row mid sl).charge :: individual rows := by simp [individual]
-        rw [sum, fees, recorded_eq log, entries, cons, cons]
+        rw [h.amounts, fees, recorded_eq log, entries, cons, cons]
         omega
 
-/-- For every successful batch step, the ledger has at most one payout row per
-slot. Every row covers its fee. Summing the grouped transfers gives exactly the
-increase in model payments for each token and payee, including ETH credits. -/
+/-- Reconstruct the exact final state and one outcome per slot. Every settled
+slot inserts three leaves and records one proof, including private transfers.
+Grouping the fees preserves each token and payee's total, including credits. -/
 theorem settlement {slots : List (Slot D)} (step : Step dep env s (.settleVerified slots) s') :
-    ∃ rows, ledger dep env s slots = some rows ∧ rows.length ≤ slots.length ∧
-      (∀ r ∈ rows, r.funded) ∧
+    ∃ trace rows, replay dep env s slots = some (s', trace, rows) ∧
+      Accounts s s' slots.length trace rows ∧
       ∀ t a, recorded t a s' = recorded t a s + total t a (grouped empty rows) := by
   cases step with
-  | settleVerified _ _ _ _ done =>
-    obtain ⟨rows, plan, bound, valid, sum⟩ := accounts done
-    exact ⟨rows, plan, bound, valid, fun t a => by rw [grouped_total, sum]⟩
+  | settleVerified enabled nonempty count cap done =>
+    obtain ⟨trace, rows, plan, h⟩ := accounts done
+    exact ⟨trace, rows, by simp [replay, enabled, nonempty, count, cap, plan],
+      h, fun t a => by rw [grouped_total, h.amounts]⟩
+
+private theorem ledger_settles {slots : List (Slot D)} {trace : List Status} {rows : List Row}
+    (ok : ledger dep env s slots = some (s', trace, rows)) : Settle dep env s slots s' := by
+  induction slots generalizing s trace rows with
+  | nil =>
+    simp [ledger] at ok
+    rw [ok.1]
+    exact .nil
+  | cons sl rest ih =>
+    rw [ledger] at ok
+    split at ok
+    · cases ok
+    rename_i valid
+    have checks := Classical.not_not.mp valid
+    split at ok
+    · rename_i skip
+      obtain ⟨⟨last, _, _⟩, next, endState⟩ := Option.bind_eq_some_iff.mp ok
+      cases endState
+      exact .skip checks (skip_iff.mp skip) (ih next)
+    rename_i active
+    have keep := settled_iff.mp (Classical.not_not.mp active)
+    obtain ⟨mid, tx, afterTx⟩ := Option.bind_eq_some_iff.mp ok
+    split at afterTx
+    · rename_i noPay
+      obtain ⟨⟨last, _, _⟩, next, endState⟩ := Option.bind_eq_some_iff.mp afterTx
+      cases endState
+      exact .settle checks keep tx (by simp [noPay]) (ih next)
+    · rename_i publicRow
+      obtain ⟨paid, payment, afterPay⟩ := Option.bind_eq_some_iff.mp afterTx
+      obtain ⟨⟨last, _, _⟩, next, endState⟩ := Option.bind_eq_some_iff.mp afterPay
+      cases endState
+      exact .settle checks keep tx (by simpa only [ite_eq_right publicRow] using payment) (ih next)
+
+/-- Both directions matter: replay cannot fabricate a successful step or
+discard one. The inputs here are already decoded, verified batch rows. -/
+theorem replay_iff {slots : List (Slot D)} :
+    Step dep env s (.settleVerified slots) s' ↔
+      ∃ trace rows, replay dep env s slots = some (s', trace, rows) := by
+  constructor
+  · intro step
+    obtain ⟨trace, rows, run, _⟩ := settlement step
+    exact ⟨trace, rows, run⟩
+  · rintro ⟨trace, rows, run⟩
+    unfold replay at run
+    split at run
+    · rename_i checks
+      obtain ⟨enabled, nonempty, count, cap⟩ := checks
+      exact .settleVerified enabled nonempty count cap (ledger_settles run)
+    · cases run
+
+/-- There is exactly one post-state when the batch succeeds. This includes
+the ghost fields, for a fixed initial state, environment and witness list. -/
+theorem unique_result {slots : List (Slot D)} {other : State D}
+    (first : Step dep env s (.settleVerified slots) s')
+    (second : Step dep env s (.settleVerified slots) other) : s' = other := by
+  obtain ⟨_, _, a⟩ := replay_iff.mp first
+  obtain ⟨_, _, b⟩ := replay_iff.mp second
+  exact (Prod.mk.inj (Option.some.inj (a.symm.trans b))).1
+
+/-- The model has no step for a reverted call. No successful prefix is
+returned if, for instance, a later static check fails. -/
+theorem rejected_iff {slots : List (Slot D)} :
+    replay dep env s slots = none ↔ ¬∃ last, Step dep env s (.settleVerified slots) last := by
+  constructor
+  · rintro failed ⟨last, step⟩
+    obtain ⟨_, _, run⟩ := replay_iff.mp step
+    rw [failed] at run
+    cases run
+  · intro noStep
+    cases run : replay dep env s slots with
+    | none => rfl
+    | some result =>
+      obtain ⟨last, trace, rows⟩ := result
+      exact (noStep ⟨last, replay_iff.mpr ⟨trace, rows, run⟩⟩).elim
+
+/-- A failed static check anywhere rules out the entire call, even if
+the row would otherwise be skipped. -/
+theorem invalid_slot {slots : List (Slot D)} {sl : Slot D}
+    (member : sl ∈ slots) (invalid : ¬SlotChecks dep sl) :
+    replay dep env s slots = none := by
+  rw [rejected_iff]
+  rintro ⟨last, step⟩
+  apply invalid
+  have allValid {start stop : State D} {xs : List (Slot D)} (done : Settle dep env start xs stop) :
+      ∀ x ∈ xs, SlotChecks dep x := by
+    induction done with
+    | nil => simp
+    | skip checked _ _ ih | settle checked _ _ _ _ ih =>
+      exact List.forall_mem_cons.mpr ⟨checked, ih⟩
+  cases step with
+  | settleVerified _ _ _ _ done => exact allValid done sl member
 
 end SealPool.BatchPayout
