@@ -18,7 +18,8 @@ def rpc(calls):
                 for i, (method, params) in enumerate(calls)]
     reply = subprocess.run(
         ["curl", "--fail", "--silent", "--max-time", "40",
-         "--write-out", "%{stderr}%{http_code}",
+         # This audit only reads chain data. Allow bounded retries on HTTP 429.
+         "--retry", "3", "--retry-max-time", "20", "--write-out", "%{stderr}%{http_code}",
          "-H", "Content-Type: application/json", "--data-binary", "@-",
          os.environ["ETHEREUM_SEPOLIA_RPC"]],
         input=json.dumps(requests), text=True, capture_output=True,
