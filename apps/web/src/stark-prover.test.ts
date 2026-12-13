@@ -182,8 +182,7 @@ it("a warm worker loads ahead and the next proof runs on it", async () => {
     "proving",
   ]);
   // Still held: the next worker warms once the page is idle.
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  expect(FakeWorker.created).toHaveLength(2);
+  await vi.waitFor(() => expect(FakeWorker.created).toHaveLength(2));
   release();
   again();
 });
@@ -368,14 +367,15 @@ it("paces proving from this device's last proof of the circuit on as many thread
 });
 
 it("a cancelled proof terminates its worker", async () => {
-  FakeWorker.behave = (worker, message) =>
-    message.type === "load" ? proves(worker, message) : undefined;
-  const { proveTransact } = await prover();
   const controller = new AbortController();
+  FakeWorker.behave = (worker, message) => {
+    if (message.type === "load") proves(worker, message);
+    if (message.type === "prove") controller.abort();
+  };
+  const { proveTransact } = await prover();
   const proof = proveTransact("{}", undefined, controller.signal);
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  controller.abort();
   await expect(proof).rejects.toMatchObject({ name: "AbortError" });
+  expect(FakeWorker.created).toHaveLength(1);
   expect(FakeWorker.created[0].terminated).toBe(true);
 });
 
@@ -621,7 +621,8 @@ it("never keeps a second prover beside a running proof", async () => {
   // A merge, then the transact it makes room for, as a swap of many notes runs them.
   await proveConsolidate("{}");
   await proveTransact("{}");
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  // Include the replacement warm worker in the count.
+  await vi.waitFor(() => expect(FakeWorker.created).toHaveLength(3));
   release();
   expect(most).toBe(1);
 });
