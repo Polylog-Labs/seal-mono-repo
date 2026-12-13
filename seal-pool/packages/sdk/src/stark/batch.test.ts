@@ -244,6 +244,82 @@ describe("a withdrawal on the batch route", () => {
     ).rejects.toThrow("Send now goes on the direct route");
   });
 
+  describe("stopping a batch wait", () => {
+    async function queuedWithdrawal() {
+      const { w: sender } = wallet();
+      const { batch } = await sender.withdraw(
+        undefined,
+        USDC.id,
+        40n,
+        RECIPIENT,
+        0n,
+        relayOf("batch", 5n),
+      );
+      // Reopen the queued record in a wallet with the real settlement loop.
+      const w = new PositionWallet({
+        ...sender.options,
+        state: structuredClone(sender.options.state),
+      });
+      w.sync = sender.sync;
+      const stop = new AbortController();
+      return { w, id: batch!.inFlightId, stop, signal: stop.signal };
+    }
+
+    it("does not start an already cancelled wait", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const followBatch = vi.fn(async () => ({ state: "released" }));
+      stop.abort(new Error("already closed"));
+      await expect(w.followBatch(id, { followBatch }, { signal })).rejects.toBe(
+        signal.reason,
+      );
+      expect(followBatch).not.toHaveBeenCalled();
+      expect(w.inFlight()[0].released).toBeFalsy();
+    });
+
+    it("keeps the note reserved if the wallet closes while syncing a release", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const reason = new Error("switched account");
+      const sync = vi.spyOn(w, "sync").mockImplementationOnce(async () => {
+        stop.abort(reason);
+        return pool(64);
+      });
+      const relay = { followBatch: async () => ({ state: "released" }) };
+      await expect(w.followBatch(id, relay, { signal })).rejects.toBe(reason);
+      expect(signal.aborted).toBe(true);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(w.inFlight()[0].released).toBeFalsy();
+    });
+
+    it("stops looking for settled outputs without forgetting the broadcast", async () => {
+      const { w, id, stop, signal } = await queuedWithdrawal();
+      const sync = vi.spyOn(w, "sync");
+      const relay = {
+        followBatch: async () => ({
+          state: "settled",
+          transactionHash: hex(7),
+        }),
+      };
+      vi.useFakeTimers();
+      try {
+        const failed = vi.fn();
+        void w.followBatch(id, relay, { signal }).catch(failed);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sync).toHaveBeenCalledTimes(1);
+        stop.abort(new Error("stopped watching"));
+        await vi.advanceTimersByTimeAsync(5);
+        expect(failed).toHaveBeenCalledExactlyOnceWith(signal.reason);
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(w.inFlight()[0]).toMatchObject({
+          state: "broadcast",
+          transactionHash: hex(7),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("frees its notes when the relayer drops the slot", async () => {
     const { w, internals } = wallet();
     const queued = await w.withdraw(

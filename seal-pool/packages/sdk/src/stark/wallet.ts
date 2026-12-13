@@ -132,6 +132,7 @@ import type {
   TransactResult,
   TransactWitness,
 } from "./types.js";
+import { abortable, pause } from "./wait.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -467,28 +468,6 @@ export function staleRoot(error: unknown): boolean {
 }
 
 const lower = (s: string) => s.toLowerCase();
-/** `work`, or the signal's reason as soon as it aborts. */
-function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-    work
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", stop));
-  });
-}
-/** Waits `ms`, or rejects with the signal's reason as soon as it aborts. */
-function pause(ms: number, signal?: AbortSignal) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return abortable(
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-    signal,
-  ).finally(() => clearTimeout(timer));
-}
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
@@ -1102,27 +1081,47 @@ export class PositionWallet {
     const signal = this.options.signal?.();
     signal?.throwIfAborted();
     await abortable(commit(), signal);
-    const started = Date.now();
-    for (;;) {
-      // An RPC that fails one read mid-wait is read again at the next poll.
-      let failed: unknown;
-      const next = await abortable(
-        this.sync().catch((error) => {
-          failed = error;
-          return undefined;
-        }),
-        signal,
+    signal?.throwIfAborted();
+
+    // The signer controls how long the commit takes. Bound both the reads and
+    // the delays that follow, including a read that never answers.
+    const wait = new AbortController();
+    const cancel = () => wait.abort(signal?.reason);
+    const budget = COMMIT_WAIT_SECONDS * 1000;
+    const deadline = Date.now() + budget;
+    let lastFailure: unknown;
+    const timeout = () =>
+      lastFailure ??
+      new Error(
+        "Your notes weren't ready for the order in time. Nothing was placed: try again.",
       );
-      const found = next?.committedRoot(index + 1);
-      if (next && found)
-        return { view: next, root: { ...found, fresh: false } };
-      if (Date.now() - started >= COMMIT_WAIT_SECONDS * 1000) {
-        if (failed) throw failed;
-        throw new Error(
-          "Your notes weren't ready for the order in time. Nothing was placed: try again.",
+    const checkDeadline = () => {
+      wait.signal.throwIfAborted();
+      // A suspended page can resume a promise before its timer runs.
+      if (Date.now() >= deadline) throw timeout();
+    };
+    const timer = setTimeout(() => wait.abort(timeout()), budget);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      for (;;) {
+        checkDeadline();
+        const next = await abortable(
+          this.sync().catch((error) => {
+            lastFailure = error;
+            return undefined;
+          }),
+          wait.signal,
         );
+        if (next) lastFailure = undefined;
+        checkDeadline();
+        const found = next?.committedRoot(index + 1);
+        if (next && found)
+          return { view: next, root: { ...found, fresh: false } };
+        await pause(this.options.pollMilliseconds ?? 2000, wait.signal);
       }
-      await pause(this.options.pollMilliseconds ?? 2000, signal);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
@@ -1514,9 +1513,16 @@ export class PositionWallet {
   }
 
   /** Follows the chain until every commitment of a relayed action is in the pool. */
-  private async landed(id: string, commitments: string[], deadline: bigint) {
+  private async landed(
+    id: string,
+    commitments: string[],
+    deadline: bigint,
+    signal?: AbortSignal,
+  ) {
     for (;;) {
-      const view = await this.sync();
+      signal?.throwIfAborted();
+      const view = await abortable(this.sync(), signal);
+      signal?.throwIfAborted();
       if (commitments.every((cm) => view.indexOf(cm) !== undefined))
         return view;
       if (BigInt(view.time) > deadline) {
@@ -1525,9 +1531,7 @@ export class PositionWallet {
           "The relayed action expired before it landed. Nothing moved.",
         );
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.options.pollMilliseconds ?? 2000),
-      );
+      await pause(this.options.pollMilliseconds ?? 2000, signal);
     }
   }
 
@@ -2873,7 +2877,8 @@ export class PositionWallet {
    * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
    * will not settle, so its notes are free again (the record still follows the chain, so a slot
    * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
-   * skipped and never charged. `signal` stops the wait with its reason and changes nothing.
+   * skipped and never charged. `signal` stops watching with its reason. It cannot cancel a
+   * submitted action, release its notes or undo a broadcast already recorded.
    * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
    * (`sendNow` included) while it does.
    */
@@ -2898,7 +2903,13 @@ export class PositionWallet {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || record.route !== "batch" || !record.quoteId)
       throw new Error("This action is not waiting in a batch");
-    const status = await relay.followBatch(record.quoteId, options);
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const status = await abortable(
+      relay.followBatch(record.quoteId, options),
+      signal,
+    );
+    signal?.throwIfAborted();
     if (!isFinalBatchSlot(status.state))
       throw new Error(`The relayer reports ${status.state} as final`);
     // No position-operation lock: following picks no notes and sends nothing, so several slots
@@ -2910,10 +2921,11 @@ export class PositionWallet {
         await this.markInFlight(id, "broadcast", {
           transactionHash: status.transactionHash,
         });
-      await this.landed(id, record.commitments, record.deadline);
+      await this.landed(id, record.commitments, record.deadline, signal);
       return status;
     }
-    await this.sync();
+    await abortable(this.sync(), signal);
+    signal?.throwIfAborted();
     // The state may have been read again meanwhile: release the record it holds now.
     const open = this.state.inFlight.find((r) => r.id === id);
     if (open && !isFinalInFlight(open.state) && !open.released) {
@@ -3017,6 +3029,8 @@ export interface IntentRequest {
    * How a limit order whose notes no committed root holds gets one, once, before it is proved:
    * `commit` sends `commitRoot()` (the signer's transaction), and `fee`, when a relayer is paid
    * for it, is its fee note, which the order's output 2 pays. Used only when a commit is needed.
+   * After `commit` resolves, the wallet waits up to `COMMIT_WAIT_SECONDS` for the root in the
+   * logs. A timeout stops this order before proving. It cannot undo a transaction already sent.
    */
   rootCommit?: {
     fee?: { precommitment: string; shares: bigint };

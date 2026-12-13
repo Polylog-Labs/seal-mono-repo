@@ -585,6 +585,91 @@ describe("a relay client on the batch route", () => {
     expect(relayBatches({} as never, "transfer")).toBe(false);
   });
 
+  it("stops after a missing slot without polling again", async () => {
+    const { request, calls } = scripted([
+      () => new Response('{"message":"missing slot"}', { status: 404 }),
+      () => ok({ state: "settled" }),
+    ]);
+    await expect(
+      client(request).followBatch("missing", { pollMilliseconds: 1 }),
+    ).rejects.toMatchObject({ httpStatus: 404, message: "missing slot" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not report a final reply received after the caller stopped following", async () => {
+    const stop = new AbortController();
+    const { request, calls } = scripted([() => ok({ state: "released" })]);
+    const onStatus = vi.fn();
+    const read = client(request).followBatch("slot", {
+      signal: stop.signal,
+      onStatus,
+    });
+    stop.abort(new Error("account closed"));
+    await expect(read).rejects.toBe(stop.signal.reason);
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(calls[0].init?.signal?.aborted).toBe(true);
+  });
+
+  it("can stop one stalled status read without cancelling another slot", async () => {
+    const session = new AbortController();
+    const first = new AbortController();
+    const second = new AbortController();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const relayer = relayClient({
+      url: "http://relayer.test",
+      chainId: CHAIN,
+      pool: POOL,
+      signal: session.signal,
+      fetch: async (_url, init) => {
+        signals.push(init?.signal);
+        return new Promise<Response>(() => {});
+      },
+    });
+    const a = relayer.followBatch("a", { signal: first.signal });
+    const b = relayer.followBatch("b", { signal: second.signal });
+    first.abort(new Error("left one slot"));
+    await expect(a).rejects.toBe(first.signal.reason);
+    expect(signals.map((s) => s?.aborted)).toEqual([true, false]);
+    session.abort(new Error("closed the wallet"));
+    await expect(b).rejects.toBe(session.signal.reason);
+    expect(signals[1]?.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+  });
+
+  it("stops a batch Retry-After before the next status request", async () => {
+    vi.useFakeTimers();
+    try {
+      const { request, calls } = scripted([
+        () => tooMany("15"),
+        () => ok({ state: "settled" }),
+      ]);
+      const stop = new AbortController();
+      const failed = vi.fn();
+      void client(request)
+        .followBatch("slot", { signal: stop.signal })
+        .catch(failed);
+      await vi.advanceTimersByTimeAsync(1000);
+      stop.abort(new Error("left batch"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failed).toHaveBeenCalledExactlyOnceWith(stop.signal.reason);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("respects cancellation from the last progress callback", async () => {
+    const stop = new AbortController();
+    const { request } = scripted([() => ok({ state: "settled" })]);
+    const followed = client(request).followBatch("slot", {
+      signal: stop.signal,
+      onStatus: () => stop.abort(new Error("wallet closed")),
+    });
+    await expect(followed).rejects.toThrow("wallet closed");
+  });
+
   it("follows a slot to a final state, reporting each new state once", async () => {
     vi.useFakeTimers();
     try {

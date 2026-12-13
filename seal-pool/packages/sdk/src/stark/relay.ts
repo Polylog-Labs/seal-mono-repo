@@ -56,6 +56,7 @@ import type {
   ConsolidateResult,
   TransactResult,
 } from "./types.js";
+import { abortable, pause } from "./wait.js";
 
 export type {
   RelayOperation,
@@ -580,28 +581,6 @@ export function retryAfterSeconds(
   return Math.max(0, Math.ceil((at - now) / 1000));
 }
 
-/** Resolves after `ms`, or rejects with the signal's reason once one of `signals` aborts. */
-function pause(ms: number, signals: (AbortSignal | undefined)[]) {
-  const live = signals.filter((s): s is AbortSignal => !!s);
-  return new Promise<void>((resolve, reject) => {
-    const aborted = live.find((s) => s.aborted);
-    if (aborted) return reject(aborted.reason);
-    const stop = (signal: AbortSignal) => () => {
-      clearTimeout(timer);
-      done();
-      reject(signal.reason);
-    };
-    const stops = live.map((s) => [s, stop(s)] as const);
-    const done = () =>
-      stops.forEach(([s, f]) => s.removeEventListener("abort", f));
-    const timer = setTimeout(() => {
-      done();
-      resolve();
-    }, ms);
-    stops.forEach(([s, f]) => s.addEventListener("abort", f, { once: true }));
-  });
-}
-
 /**
  * `request`, made to wait out a 429's `Retry-After` and then send the same request again. The
  * relayer refuses a write it has not admitted (one per client every 15 s) before it spends the
@@ -626,10 +605,11 @@ export function retryingFetch(
         return response;
       await response.body?.cancel().catch(() => undefined);
       // A quarter second past the relayer's whole second, so the retry lands after its window.
-      await pause(seconds * 1000 + 250, [
+      await pause(
+        seconds * 1000 + 250,
         options.signal,
         init?.signal ?? undefined,
-      ]);
+      );
       waited += Math.max(1, seconds);
     }
   };
@@ -710,6 +690,13 @@ export function relayClient(options: {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
+    );
+  const readStatus = async (id: string, signal?: AbortSignal) =>
+    json<RelayStatus>(
+      await request(
+        at(`relay/status/${encodeURIComponent(id)}`),
+        signal ? { signal } : undefined,
+      ),
     );
   const client = {
     async info(): Promise<RelayInfo> {
@@ -865,20 +852,17 @@ export function relayClient(options: {
           client.relay(await client.quote(next, position, { newRoot })),
       };
     },
-    status: async (id: string) =>
-      json<RelayStatus>(
-        await request(at(`relay/status/${encodeURIComponent(id)}`)),
-      ),
+    status: (id: string) => readStatus(id),
     /**
      * Follows a batch slot (`quote.id`) until it is final (`isFinalBatchSlot`), reporting each
      * state it sees to `onStatus`. Polls every `pollMilliseconds` (5,000); `signal` stops it with
-     * its reason. A failed poll is tried again at the next interval.
+     * its reason. A 404 ends the wait. Other failed polls are tried again at the next interval.
      */
     async followBatch(
       id: string,
       {
         pollMilliseconds = 5000,
-        signal,
+        signal: caller,
         onStatus,
       }: {
         pollMilliseconds?: number;
@@ -886,21 +870,31 @@ export function relayClient(options: {
         onStatus?: (status: RelayStatus) => void;
       } = {},
     ): Promise<RelayStatus> {
+      const signal =
+        caller && options.signal
+          ? AbortSignal.any([caller, options.signal])
+          : (caller ?? options.signal);
       let last: string | undefined;
       for (;;) {
         signal?.throwIfAborted();
-        const status = await client.status(id).catch((error: unknown) => {
-          // A slot the relayer no longer knows is final for it; other errors are retried.
-          if (error instanceof RelayerError && error.httpStatus === 404)
-            throw error;
-          return undefined;
-        });
+        // Forward cancellation to fetch and Retry-After. Stop waiting even if
+        // the supplied transport ignores the signal.
+        const status = await abortable(
+          readStatus(id, signal).catch((error: unknown) => {
+            if (error instanceof RelayerError && error.httpStatus === 404)
+              throw error;
+            return undefined;
+          }),
+          signal,
+        );
+        signal?.throwIfAborted();
         if (status && status.state !== last) {
           last = status.state;
           onStatus?.(status);
+          signal?.throwIfAborted();
         }
         if (status && isFinalBatchSlot(status.state)) return status;
-        await pause(pollMilliseconds, [signal]);
+        await pause(pollMilliseconds, signal);
       }
     },
     memos: httpMemoStore(options.url, request),
