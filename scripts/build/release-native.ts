@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -111,12 +112,31 @@ export function withNativeSources(
   }
 }
 
-function build() {
-  const commit = source();
+function pinnedRust() {
   const rust = read("Makefile").match(
     /^RELAYER_RUST_VERSION\s*:=\s*(\S+)$/m,
   )?.[1];
   assert.ok(rust, "Missing Makefile Rust pin");
+  return rust;
+}
+
+const nativeCpu = Object.fromEntries(
+  builds.map(([, name, target]) => [name, target]),
+);
+const nativePackages = [
+  "gcc-13",
+  "binutils",
+  "libc6",
+  "libc6-dev",
+  "libgcc-s1",
+  "libssl-dev",
+  "libssl3t64",
+  "pkg-config",
+];
+
+function build() {
+  const commit = source();
+  const rust = pinnedRust();
   assert.equal(
     process.versions.node,
     read("config/node-version"),
@@ -128,18 +148,7 @@ function build() {
   assert.equal(compiler.match(/^release: (.*)$/m)?.[1], rust);
   assert.equal(compiler.match(/^host: (.*)$/m)?.[1], nativeTarget);
   const epoch = run("git", "show", "-s", "--format=%ct", commit);
-  const packages = run(
-    "dpkg-query",
-    "-W",
-    "gcc-13",
-    "binutils",
-    "libc6",
-    "libc6-dev",
-    "libgcc-s1",
-    "libssl-dev",
-    "libssl3t64",
-    "pkg-config",
-  ).split("\n");
+  const packages = run("dpkg-query", "-W", ...nativePackages).split("\n");
   process.umask(0o022);
   mkdirSync(output, { recursive: true });
   const receipt = join(output, "native.json");
@@ -204,30 +213,78 @@ function build() {
     assert.equal(source(), commit, "Source changed during native build");
     for (const name of nativeNames)
       copyFileSync(join(dir, name), join(output, name));
-    const cpu = Object.fromEntries(
-      builds.map(([, name, target]) => [name, target]),
-    );
-    const record = { commit, epoch, compiler, packages, cpu, binaries };
+    const record = {
+      commit,
+      epoch,
+      compiler,
+      packages,
+      cpu: nativeCpu,
+      binaries,
+    };
     assert.deepEqual(nativeInventory(output, paths), binaries);
     writeFileSync(receipt, JSON.stringify(record, null, 2) + "\n");
     console.log(readFileSync(receipt, "utf8").trim());
   });
 }
 
-export function verifyNative(dir: string, commit: string, comparison?: string) {
-  const record = JSON.parse(readFileSync(join(dir, "native.json"), "utf8"));
+export function verifyNative(
+  dir: string,
+  commit: string,
+  comparison?: { path: string; epoch: string },
+) {
+  const receipt = join(dir, "native.json");
+  const record = JSON.parse(readFileSync(receipt, "utf8"));
   assert.equal(record.commit, commit, "Wrong native source commit");
+  assert.deepEqual(record.cpu, nativeCpu, "Native build CPU profiles differ");
+  assert.ok(
+    typeof record.epoch === "string" && /^\d+$/.test(record.epoch),
+    "Native build timestamp missing or invalid",
+  );
+  const rust = pinnedRust();
+  const compiler = record.compiler;
+  assert.ok(
+    typeof compiler === "string" &&
+      compiler.startsWith(`rustc ${rust} `) &&
+      compiler.match(/^release: (.*)$/m)?.[1] === rust &&
+      compiler.match(/^host: (.*)$/m)?.[1] === nativeTarget,
+    "Native build compiler or host differs",
+  );
+  // dpkg-query may qualify a package with its architecture. Check the full
+  // inventory here. The two builders must additionally agree on every version.
+  assert.ok(Array.isArray(record.packages), "Native build packages missing");
+  const packages = record.packages.map((line: unknown) =>
+    typeof line === "string"
+      ? /^([a-z0-9.-]+)(?::amd64)?\t\S+$/.exec(line)?.[1]
+      : undefined,
+  );
+  assert.deepEqual(
+    packages.sort(),
+    [...nativePackages].sort(),
+    "Native build package inventory differs",
+  );
   assert.deepEqual(
     record.binaries,
     nativeInventory(dir, pathMappings(root, cargo, rustup)),
     "Native release bytes differ",
   );
-  if (comparison)
+  if (comparison) {
+    assert.equal(
+      record.epoch,
+      comparison.epoch,
+      "Native build timestamp differs from source",
+    );
+    const here = statSync(receipt, { bigint: true });
+    const other = statSync(comparison.path, { bigint: true });
+    assert.ok(
+      here.dev !== other.dev || here.ino !== other.ino,
+      "Both native build records refer to the same file",
+    );
     assert.deepEqual(
       record,
-      JSON.parse(readFileSync(comparison, "utf8")),
+      JSON.parse(readFileSync(comparison.path, "utf8")),
       "Native release builds differ",
     );
+  }
   return nativeNames.map((name) => ({
     name,
     target: nativeTarget,
@@ -243,7 +300,11 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       args.length === 2 && args[0] === "--compare",
       "Use --compare OTHER_NATIVE_JSON",
     );
-    verifyNative(output, source(), args[1]);
+    const commit = source();
+    verifyNative(output, commit, {
+      path: args[1],
+      epoch: run("git", "show", "-s", "--format=%ct", commit),
+    });
     console.log("All three native binaries and the build records match.");
   }
 }

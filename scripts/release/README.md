@@ -79,7 +79,8 @@ node --experimental-strip-types scripts/release/manifest.ts verify --manifest .l
 ```
 
 For Ethereum, both creation and verification require `--native DIR`. The build record must
-name the same commit as the manifest. Every listed binary must be supplied and match in
+name the same commit as the manifest and list the pinned compiler release, target,
+CPU profiles, build timestamp and native package versions. Every listed binary must match in
 size and SHA-256. For staging releases assembled with `--binary NAME:TARGET=PATH`,
 repeat that flag for every listed artifact during verification.
 
@@ -195,7 +196,10 @@ the prior executable set and associated configuration for a coordinated rollback
 
 Exchange the two `native.json` files. On each clean checkout, run
 `just compare-release-native /path/to/other/native.json`. This rehashes the three
-local executables and compares both build records, including CPU settings and source.
+local executables, checks the source timestamp against Git and compares both build
+records, including every package version. The command rejects two paths to the same file.
+A copy still has identical contents. Authenticate the second builder and obtain their
+record independently. These checks cannot establish how or where a binary was built.
 Compare the complete manifest digest too. Resolve every difference before signing.
 
 #### Browser prover

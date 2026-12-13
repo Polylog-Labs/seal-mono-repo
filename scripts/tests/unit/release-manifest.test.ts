@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Wallet } from "ethers";
@@ -399,17 +407,74 @@ test("the native release inventory compares every file, builder input and source
   assert.equal(paths[0][0], root);
   for (const name of nativeNames) await writeFile(join(dir, name), name);
   const binaries = nativeInventory(dir, paths);
-  const receipt = { commit, binaries, epoch: "1234" };
+  const receipt = {
+    commit,
+    binaries,
+    epoch: "1234",
+    compiler: `rustc ${TOOLCHAIN.rust} (fixture)
+binary: rustc
+host: x86_64-unknown-linux-gnu
+release: ${TOOLCHAIN.rust}`,
+    packages: [
+      "binutils",
+      "gcc-13",
+      "libc6:amd64",
+      "libc6-dev:amd64",
+      "libgcc-s1:amd64",
+      "libssl-dev:amd64",
+      "libssl3t64:amd64",
+      "pkg-config:amd64",
+    ].map((pkg) => pkg + "\t1.0"),
+    cpu: {
+      seal: "x86-64",
+      "seal-intent-service": "x86-64",
+      "seal-stark": "x86-64-v3",
+    },
+  };
   const second = join(root, "second.json");
   await writeFile(join(dir, "native.json"), JSON.stringify(receipt));
   await writeFile(second, JSON.stringify(receipt));
+  const comparison = { path: second, epoch: receipt.epoch };
   assert.deepEqual(
-    verifyNative(dir, commit, second).map((b) => b.name),
+    verifyNative(dir, commit, comparison).map((b) => b.name),
     ["seal", "seal-intent-service", "seal-stark"],
   );
   assert.throws(() => verifyNative(dir, "b".repeat(40)), /source commit/);
+  assert.throws(
+    () => verifyNative(dir, commit, { ...comparison, epoch: "2345" }),
+    /timestamp differs from source/,
+  );
+  const same = join(root, "same.json");
+  const local = join(dir, "native.json");
+  await link(local, same);
+  for (const other of [local, same])
+    assert.throws(
+      () => verifyNative(dir, commit, { ...comparison, path: other }),
+      /same file/,
+    );
+  // The binary hashes alone also match a partial or inconsistent build record.
+  for (const invalid of [
+    { epoch: "yesterday" },
+    { epoch: 1234 },
+    { compiler: undefined },
+    { compiler: receipt.compiler.replace("x86_64", "aarch64") },
+    {
+      compiler: receipt.compiler.replace(
+        "release: " + TOOLCHAIN.rust,
+        "release: 1.0.0",
+      ),
+    },
+    { cpu: { ...receipt.cpu, "seal-stark": "native" } },
+    { packages: receipt.packages.slice(1) },
+    { packages: receipt.packages.map(() => "libc6:amd64\t1") },
+    { packages: [...receipt.packages.slice(0, -1), "pkg-config:amd64\t"] },
+  ]) {
+    await writeFile(local, JSON.stringify({ ...receipt, ...invalid }));
+    assert.throws(() => verifyNative(dir, commit), /Native build/);
+  }
+  await writeFile(local, JSON.stringify(receipt));
   await writeFile(second, JSON.stringify({ ...receipt, epoch: "2345" }));
-  assert.throws(() => verifyNative(dir, commit, second), /builds differ/);
+  assert.throws(() => verifyNative(dir, commit, comparison), /builds differ/);
   const { manifest } = await createManifest({
     site,
     native: dir,
