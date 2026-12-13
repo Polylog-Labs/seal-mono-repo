@@ -41,6 +41,9 @@ export async function readNetworkGas(
     timestamp: Number(BigInt(raw.timestamp)),
   };
   if (
+    !Number.isSafeInteger(block.number) ||
+    block.number <= 0 ||
+    typeof block.hash !== "string" ||
     !/^0x[0-9a-f]{64}$/i.test(block.hash) ||
     Date.now() / 1000 - block.timestamp > 300 ||
     block.timestamp > Date.now() / 1000 + 30
@@ -88,8 +91,12 @@ export async function readNetworkGas(
         };
       }),
   );
+  const confirmed = await rpc("eth_getBlockByNumber", [raw.number, false]);
   if (
-    (await rpc("eth_getBlockByNumber", [raw.number, false])).hash !== block.hash
+    typeof confirmed.number !== "string" ||
+    BigInt(confirmed.number) !== BigInt(block.number) ||
+    typeof confirmed.hash !== "string" ||
+    confirmed.hash.toLowerCase() !== block.hash.toLowerCase()
   )
     throw new Error("Fee block changed");
   return {

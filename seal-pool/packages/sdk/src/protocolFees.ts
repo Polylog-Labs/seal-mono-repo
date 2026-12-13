@@ -8,7 +8,7 @@ export const PROTOCOL_FEE_DELAY = 14 * 86400;
 /** One fee's rate now and a noticed change of it. `availableAt` is 0 when none is scheduled. */
 export interface FeeRate {
   bps: number;
-  /** The contract's own hard cap, never above `MAX_PROTOCOL_FEE_BPS`. */
+  /** The contract's reported cap. Current and scheduled rates must also fit `MAX_PROTOCOL_FEE_BPS`. */
   cap: number;
   pending: { bps: number; availableAt: number };
 }
@@ -74,7 +74,7 @@ function rate(
  */
 export async function readProtocolFees(
   provider: providers.Provider,
-  contracts: ProtocolFeeContracts,
+  { intentAdapter }: ProtocolFeeContracts,
   blockNumber?: number,
 ): Promise<ProtocolFeeSnapshot> {
   // Sandbox fee arithmetic should not load the wallet contract client.
@@ -85,8 +85,8 @@ export async function readProtocolFees(
   const at = { blockTag: block };
   const snapshot: ProtocolFeeSnapshot = { block };
   const reads: Promise<void>[] = [];
-  if (contracts.intentAdapter) {
-    const intent = new Contract(contracts.intentAdapter, INTENT_ABI, provider);
+  if (intentAdapter) {
+    const intent = new Contract(intentAdapter, INTENT_ABI, provider);
     reads.push(
       Promise.all([
         intent.feeBps(at),

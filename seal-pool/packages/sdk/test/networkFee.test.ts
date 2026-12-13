@@ -3,6 +3,7 @@ import * as utils from "ethers";
 import { quoteNetworkFee } from "../src/networkFee.js";
 import type { NetworkFeeRpc } from "../src/networkFee.js";
 
+const blockHash = "0x" + "ab".repeat(32);
 function fixture(chainId: number) {
   const abi = new utils.Interface([
     "function getL1Fee(bytes) view returns(uint256)",
@@ -12,7 +13,7 @@ function fixture(chainId: number) {
   const calls: { name: string; args: utils.Result }[] = [];
   const rpc: NetworkFeeRpc = {
     send: async () => chainId.toString(),
-    getBlock: async () => ({ number: 1, hash: "same", timestamp: 1 }),
+    getBlock: async () => ({ number: 1, hash: blockHash, timestamp: 1 }),
     call: async (tx) => {
       expect(tx.blockTag).toBe(1);
       const parsed = abi.parseTransaction(tx)!;
@@ -116,7 +117,7 @@ it("fails on wrong chain, missing OP oracle, unavailable fee reads and changed b
   );
   vi.spyOn(f.rpc, "getBlock").mockImplementation(async (tag) => ({
     number: 1,
-    hash: tag === "latest" ? "before" : "after",
+    hash: tag === "latest" ? blockHash : utils.ZeroHash,
     timestamp: 1,
   }));
   await expect(quoteNetworkFee(f.rpc, profile, request)).rejects.toThrow(
@@ -187,4 +188,91 @@ it("uses exactly one data estimate for an OP transaction and sends its original 
   expect(calls.find((call) => call.name === "getOperatorFee")?.args[0]).toBe(
     gasLimit,
   );
+});
+
+it("keeps the chain and budget from the start of an Ethereum fee request", async () => {
+  const { rpc } = fixture(1);
+  const profile = { chainId: 1n, model: "ethereum" as const };
+  const budget = { ...request };
+  const pending = quoteNetworkFee(rpc, profile, budget);
+  budget.gasLimit = 0n;
+  budget.maxFeePerGas = 0n;
+  profile.chainId = 8453n;
+  expect(await pending).toMatchObject({
+    executionWei: 10000n,
+    totalWei: 10000n,
+  });
+});
+
+it("pins the oracle, transaction size and operator gas to one estimate", async () => {
+  const { rpc, calls } = fixture(8453);
+  const sent = vi.spyOn(rpc, "call");
+  const oracle = utils.toBeHex(1, 20);
+  const profile = {
+    chainId: 8453n,
+    model: "op-stack" as const,
+    gasPriceOracle: oracle,
+  };
+  const budget = { ...request };
+  const pending = quoteNetworkFee(rpc, profile, budget);
+  profile.gasPriceOracle = utils.toBeHex(2, 20);
+  budget.gasLimit++;
+  budget.unsignedTransactionSize++;
+  expect((await pending).totalWei).toBe(10150n);
+  expect(sent.mock.calls.map(([tx]) => tx.to)).toEqual([oracle, oracle]);
+  expect(calls.map(({ name, args }) => [name, args[0]])).toEqual([
+    ["getL1FeeUpperBound", 2000n],
+    ["getOperatorFee", 1000n],
+  ]);
+});
+
+it("rejects a fee model for the wrong fork or an oracle on an Ethereum profile before any RPC", async () => {
+  const { rpc } = fixture(1);
+  const send = vi.spyOn(rpc, "send");
+  await expect(
+    quoteNetworkFee(
+      rpc,
+      { chainId: 1n, model: "ethereum", gasPriceOracle: utils.toBeHex(1, 20) },
+      request,
+    ),
+  ).rejects.toThrow("Unexpected gas price oracle");
+  for (const chainId of [31338n, 999n])
+    await expect(
+      quoteNetworkFee(rpc, { chainId, model: "ethereum" }, request),
+    ).rejects.toThrow("Unqualified network fee model");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("requires the same numbered Ethereum block when confirming a fee estimate", async () => {
+  const { rpc } = fixture(1);
+  const profile = { chainId: 1n, model: "ethereum" as const };
+  const block = { number: 1, hash: blockHash, timestamp: 1 };
+  const read = vi.spyOn(rpc, "getBlock");
+  for (const invalid of [
+    null,
+    { ...block, number: -1 },
+    { ...block, number: 2 ** 53 },
+    { ...block, hash: "0xab" },
+    { ...block, timestamp: NaN },
+    { ...block, timestamp: -1 },
+  ]) {
+    read.mockResolvedValueOnce(invalid);
+    await expect(quoteNetworkFee(rpc, profile, request)).rejects.toThrow(
+      "Fee block unavailable",
+    );
+  }
+  for (const changed of [
+    null,
+    { ...block, number: 2 },
+    { ...block, hash: null },
+  ]) {
+    read.mockResolvedValueOnce(block).mockResolvedValueOnce(changed);
+    await expect(quoteNetworkFee(rpc, profile, request)).rejects.toThrow(
+      "Fee block changed",
+    );
+  }
+  read
+    .mockResolvedValueOnce(block)
+    .mockResolvedValueOnce({ ...block, hash: "0x" + "AB".repeat(32) });
+  expect((await quoteNetworkFee(rpc, profile, request)).block).toEqual(block);
 });

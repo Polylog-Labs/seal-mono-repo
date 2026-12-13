@@ -52,35 +52,46 @@ export async function quoteNetworkFee(
   profile: NetworkFeeProfile,
   request: NetworkFeeRequest,
 ): Promise<NetworkFeeQuote> {
+  // A caller can update its network or budget while the first RPC is in flight.
   validateNetworkFeeProfile(profile);
-  const model = profile.model;
+  const { chainId, model, gasPriceOracle: oracle } = profile;
+  const {
+    gasLimit,
+    maxFeePerGas,
+    gasIncludesL1,
+    unsignedTransaction: serialized,
+    unsignedTransactionSize: size,
+  } = request;
   if (
-    !uint(request.gasLimit) ||
-    request.gasLimit === 0n ||
-    !uint(request.maxFeePerGas) ||
-    request.maxFeePerGas === 0n ||
-    !["ethereum", "op-stack", "arbitrum"].includes(model)
+    !uint(gasLimit) ||
+    gasLimit === 0n ||
+    !uint(maxFeePerGas) ||
+    maxFeePerGas === 0n
   )
     throw new Error("Invalid network fee request");
-  if (BigInt((await rpc.send("eth_chainId", [])) as string) !== profile.chainId)
+  if (BigInt((await rpc.send("eth_chainId", [])) as string) !== chainId)
     throw new Error("Wrong fee network");
-  if (model === "arbitrum" && request.gasIncludesL1 !== true)
+  if (model === "arbitrum" && gasIncludesL1 !== true)
     throw new Error("Arbitrum fee estimate must include L1 gas");
-  if (model !== "arbitrum" && request.gasIncludesL1)
+  if (model !== "arbitrum" && gasIncludesL1)
     throw new Error("Unexpected bundled L1 gas estimate");
-  const block = await rpc.getBlock("latest");
-  if (!block?.hash) throw new Error("Fee block unavailable");
-  const executionWei = request.gasLimit * request.maxFeePerGas;
+  const head = await rpc.getBlock("latest");
+  if (
+    typeof head?.hash !== "string" ||
+    !/^0x[0-9a-f]{64}$/i.test(head.hash) ||
+    !Number.isSafeInteger(head.number) ||
+    head.number < 0 ||
+    !Number.isSafeInteger(head.timestamp) ||
+    head.timestamp < 0
+  )
+    throw new Error("Fee block unavailable");
+  const { number, hash, timestamp } = head;
+  const executionWei = gasLimit * maxFeePerGas;
   let l1DataWei = 0n,
     operatorWei = 0n;
   let dataEstimate: NetworkFeeQuote["dataEstimate"] =
     model === "arbitrum" ? "included-in-gas" : "none";
   if (model === "op-stack") {
-    const oracle = profile.gasPriceOracle;
-    if (!oracle || !utils.isAddress(oracle) || BigInt(oracle) === 0n)
-      throw new Error("A qualified gas price oracle is required");
-    const serialized = request.unsignedTransaction;
-    const size = request.unsignedTransactionSize;
     if ((serialized === undefined) === (size === undefined))
       throw new Error(
         "Provide serialized transaction bytes or their size, exclusively",
@@ -98,8 +109,9 @@ export async function quoteNetworkFee(
         ORACLE.decodeFunctionResult(
           method,
           await rpc.call({
-            ...{ to: oracle, data: ORACLE.encodeFunctionData(method, [value]) },
-            blockTag: block.number,
+            to: oracle,
+            data: ORACLE.encodeFunctionData(method, [value]),
+            blockTag: number,
           }),
         )[0].toString(),
       );
@@ -108,14 +120,18 @@ export async function quoteNetworkFee(
         serialized === undefined ? "getL1FeeUpperBound" : "getL1Fee",
         serialized ?? size,
       ),
-      read("getOperatorFee", request.gasLimit),
+      read("getOperatorFee", gasLimit),
     ]);
     dataEstimate = serialized === undefined ? "size-bound" : "serialized";
   }
-  if ((await rpc.getBlock(block.number))?.hash !== block.hash)
+  const confirmed = await rpc.getBlock(number);
+  if (
+    confirmed?.number !== number ||
+    confirmed.hash?.toLowerCase() !== hash.toLowerCase()
+  )
     throw new Error("Fee block changed");
   return {
-    block,
+    block: { number, hash, timestamp },
     executionWei,
     l1DataWei,
     operatorWei,
