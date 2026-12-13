@@ -8,7 +8,7 @@ Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-d
 
 ## Launch decision
 
-**Keep deposits closed.** The recorded fork rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
+The release owner decides when to open deposits and which relay services to offer. Continue to support holder exits independently of those decisions.
 
 Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
 
