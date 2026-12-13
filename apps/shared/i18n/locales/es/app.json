@@ -2380,6 +2380,7 @@
   "Only an Aave position’s withdrawal is paid by Aave. The app first moves this idle balance to the token’s Aave position, a private proof and transaction of its own, then withdraws it from there. Both are public SEAL transactions.": "Aave solo paga el retiro de una posición en Aave. La app primero mueve este saldo sin invertir a la posición del token en Aave, con una prueba privada y una transacción propias, y luego lo retira desde allí. Ambas son transacciones públicas de SEAL.",
   "Only for this payer. Nothing links it to your other addresses.": "Solo para este pagador. Nada la vincula con tus otras direcciones.",
   "Only integers are allowed": "Solo se permiten números enteros",
+  "Only one relayer confirmed the last backup. Keep a separate file or folder copy.": "Solo un relayer confirmó el último respaldo. Guarda también una copia en un archivo o una carpeta aparte.",
   "Only that a private payment happened": "Solo que hubo un pago privado",
   "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.": "Solo cambia el bloqueo de la copia de este navegador. ¿La olvidaste? Restaura con tus palabras de recuperación para fijar una nueva.",
   "Only the recipient can claim during the first 7 days.": "Solo el destinatario puede reclamar durante los primeros 7 días.",

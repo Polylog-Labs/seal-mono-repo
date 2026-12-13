@@ -49,6 +49,12 @@ on every new address (URL, CID, onion address) users are sent to.
   `--max-head-age` and an executor holding at least `--min-executor-eth`;
 - the relayer's `/relay/metrics`: the head age, signed transactions stuck unmined, and the
   executor's runway at its daily budget.
+- For each optional `--backup https://archive.example`, the probe reads only
+  `/archive/backup/info`. It checks the format, bucket size and separate read
+  and write signals. It never requests an account slot or follows advertised peers.
+  Omit the flag for services without backups. Repeat it for each approved archive.
+  An archive may be readable even when it needs [more capacity](SIMPLE_RELAYER.md#set-a-backup-budget).
+  Monitor physical free space on the database and WAL volumes separately.
 
 It exits 1 when a check fails and 2 on a usage error, so any cron job or uptime monitor that
 alerts on a non-zero exit can run it:

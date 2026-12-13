@@ -2274,6 +2274,7 @@
   "Only an Aave position’s withdrawal is paid by Aave. The app first moves this idle balance to the token’s Aave position, a private proof and transaction of its own, then withdraws it from there. Both are public SEAL transactions.": "只有 Aave 仓位的提取由 Aave 支付。应用会先把这笔闲置余额移到该代币的 Aave 仓位（单独一个隐私证明和一笔交易），再从那里提取。两笔都是公开的 SEAL 交易。",
   "Only for this payer. Nothing links it to your other addresses.": "仅供此付款人使用。没有任何内容将它与你的其他地址关联。",
   "Only integers are allowed": "只允许整数",
+  "Only one relayer confirmed the last backup. Keep a separate file or folder copy.": "上次备份只有一个中继器确认。请另存一份副本到文件或文件夹中。",
   "Only that a private payment happened": "只显示发生了一笔隐私付款",
   "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.": "只更改此浏览器副本的锁。忘记了？用助记词恢复即可设置新密码。",
   "Only the recipient can claim during the first 7 days.": "前 7 天内只有收款人能领取。",

@@ -2327,6 +2327,7 @@
   "Only an Aave position’s withdrawal is paid by Aave. The app first moves this idle balance to the token’s Aave position, a private proof and transaction of its own, then withdraws it from there. Both are public SEAL transactions.": "Yalnızca bir Aave pozisyonundan yapılan çekimi Aave öder. Uygulama önce bu boşta bakiyeyi token’ın Aave pozisyonuna taşır (kendi gizli kanıtı ve işlemiyle), ardından oradan çeker. İkisi de herkese açık SEAL işlemleridir.",
   "Only for this payer. Nothing links it to your other addresses.": "Yalnızca bu ödeyen için. Hiçbir şey onu diğer adreslerinize bağlamaz.",
   "Only integers are allowed": "Yalnızca tam sayılara izin verilir",
+  "Only one relayer confirmed the last backup. Keep a separate file or folder copy.": "Son yedeklemeyi yalnızca bir aktarıcı onayladı. Ayrıca bir dosyada veya klasörde ayrı bir kopya saklayın.",
   "Only that a private payment happened": "Yalnızca gizli bir ödeme yapıldığı",
   "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.": "Yalnızca bu tarayıcıdaki kopyanın kilidi değişir. Unuttunuz mu? Yenisini belirlemek için kurtarma kelimelerinizle geri yükleyin.",
   "Only the recipient can claim during the first 7 days.": "İlk 7 gün boyunca yalnızca alıcı talep edebilir.",

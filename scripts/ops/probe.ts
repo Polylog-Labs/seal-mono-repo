@@ -13,6 +13,7 @@
  *
  *   --app URL                 a site to check; repeat for several (default https://app.sealpool.app)
  *   --relayer URL             the relayer (default https://intent.sealpool.app); "none" skips it
+ *   --backup ORIGIN           check an archive for reads and write capacity (repeatable, opt in)
  *   --chain-id N              the chain the relayer must serve
  *   --max-head-age S          oldest acceptable chain head, seconds (default 120)
  *   --min-executor-eth E      smallest acceptable executor balance (default 0.05)
@@ -34,6 +35,7 @@ export type Check = { name: string; ok: boolean; detail: string };
 export type ProbeOptions = {
   apps: string[];
   relayer: string | null;
+  backups?: string[];
   chainId?: number;
   pool?: string;
   maxHeadAge: number;
@@ -301,11 +303,75 @@ export function evaluateMetrics(
   return checks;
 }
 
+function archiveOrigin(raw: string) {
+  const url = URL.parse(raw);
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error(
+      "--backup requires an HTTP(S) origin without credentials, path, query or fragment",
+    );
+  return url.origin;
+}
+
+/** Read only the public status. Ignore peer suggestions and keep response data out of alerts. */
+async function checkArchive(
+  origin: string,
+  fetchImpl: Fetch,
+  timeoutMs: number,
+): Promise<Check[]> {
+  const name = `backup ${origin}`;
+  try {
+    const response = await fetchImpl(origin + "/archive/backup/info", {
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { "user-agent": "seal-probe" },
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return [{ name, ok: false, detail: `HTTP ${response.status}` }];
+    }
+    const status = await response.json();
+    if (status?.format !== "seal-backup-v2" || status.bucket !== 1_048_576)
+      return [
+        { name, ok: false, detail: "unexpected backup format or bucket size" },
+      ];
+    return [
+      {
+        name: name + " reads",
+        ok: status.readable === true,
+        detail: status.readable === true ? "readable" : "reads unavailable",
+      },
+      {
+        name: name + " writes",
+        ok: status.writable === true,
+        detail:
+          status.writable === true
+            ? "capacity available"
+            : "check write access and remaining capacity",
+      },
+    ];
+  } catch {
+    return [
+      { name, ok: false, detail: "unreachable or invalid backup status" },
+    ];
+  }
+}
+
 export async function probe(
   options: ProbeOptions,
   fetchImpl: Fetch = fetch,
 ): Promise<Check[]> {
   const checks: Check[] = [];
+  const archives = (options.backups ?? []).map((origin) =>
+    checkArchive(origin, fetchImpl, options.timeoutMs),
+  );
   const sites = options.apps.map((url) => checkSite(fetchImpl, url, options));
   const relayer = options.relayer?.replace(/\/+$/, "");
   const health = relayer
@@ -335,6 +401,7 @@ export async function probe(
   // Handle an immediate outage even when site files take longer to download.
   const results = Promise.allSettled([health, metrics]);
   for (const site of sites) checks.push(...(await site));
+  for (const archive of archives) checks.push(...(await archive));
   for (const [i, result] of (await results).entries()) {
     if (result.status === "fulfilled") checks.push(...(result.value ?? []));
     else
@@ -405,6 +472,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       options: {
         app: { type: "string", multiple: true },
         relayer: { type: "string" },
+        backup: { type: "string", multiple: true },
         "chain-id": { type: "string" },
         "max-head-age": { type: "string" },
         "min-executor-eth": { type: "string" },
@@ -439,6 +507,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     options = {
       apps,
       relayer: relayer === "none" ? null : relayer,
+      backups: [...new Set((values.backup ?? []).map(archiveOrigin))],
       chainId,
       pool: chainId === 1 ? mainnetPool(document) : undefined,
       maxHeadAge: number(

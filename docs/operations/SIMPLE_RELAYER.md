@@ -729,7 +729,8 @@ can give the backup tables a dedicated volume and monitor its free space separat
    If the reserve or growth measurement is unknown, set the override to zero until
    the operator approves a budget.
 3. Confirm `/archive/backup/info` reports `readable`. It reports `writable` only below
-   90% usage with room for a whole copy. Alert on either flag clearing and on physical
+   90% usage with room for a whole copy. Pass each archive origin as `--backup`
+   to the [external probe](INCIDENTS.md#external-probe). Alert on either flag clearing and on physical
    free space approaching the reserve. At capacity, redirect new backups to an
    independently operated archive or save a folder copy. Check recovery there first.
 

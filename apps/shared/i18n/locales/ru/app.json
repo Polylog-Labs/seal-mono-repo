@@ -2434,6 +2434,7 @@
   "Only an Aave position’s withdrawal is paid by Aave. The app first moves this idle balance to the token’s Aave position, a private proof and transaction of its own, then withdraws it from there. Both are public SEAL transactions.": "Aave выплачивает только вывод из позиции в Aave. Приложение сначала переводит этот свободный баланс в позицию этого токена в Aave отдельным приватным пруфом и отдельной транзакцией, а затем выводит оттуда. Обе транзакции публичны как транзакции Сил пула.",
   "Only for this payer. Nothing links it to your other addresses.": "Только для этого плательщика. Ничто не связывает его с другими вашими адресами.",
   "Only integers are allowed": "Допускаются только целые числа",
+  "Only one relayer confirmed the last backup. Keep a separate file or folder copy.": "Только один релейер подтвердил последнее резервное копирование. Сохраните отдельную копию в файле или папке.",
   "Only that a private payment happened": "Только то, что был приватный платёж",
   "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.": "Меняется только блокировка копии в этом браузере. Забыли пароль? Восстановите аккаунт словами восстановления, чтобы задать новый.",
   "Only the recipient can claim during the first 7 days.": "Первые 7 дней забрать может только получатель.",
