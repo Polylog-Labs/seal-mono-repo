@@ -59,7 +59,11 @@ Use a clean checkout with `just install`, the pinned Forge toolchain and a read-
 just check-sepolia-release > ../sepolia-check.json
 ```
 
-The command builds the SDK and contracts, checks the current finalized block and rechecks its hash after reading the chain. It also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
+The command builds the SDK and contracts, selects a finalized block and rechecks its number and hash after reading the chain. For each deployment transaction, the RPC must return a receipt and the canonical block at the recorded height. The block hash must match the receipt and journal, and the block must contain the transaction. The audit uses [curl’s retry policy](https://curl.se/docs/manpage.html#--retry) for transient HTTP failures, with up to three retries per batch. If a provider lacks historical receipts or continues to rate-limit reads, repeat the complete check with another provider. The comparison relies on the chosen RPC for canonical history.
+
+The report uses decimal strings for position IDs in `registered(uint256)` calls so the full value survives JSON parsing in JavaScript.
+
+The command also compares the hosted inputs and relayer to the checkout. The batch response must pass the wallet SDK’s checks, offer transfers and withdrawals, and list all three fee tiers on the 16-slot deployment. A host can omit shorter waits if the remaining waits are supported by the wallet. A missing or mismatched result gives a nonzero exit. Inspect `failed` in the report. The service revision is self-reported and may be abbreviated. Compare the installed binary with the approved SHA-256 separately.
 
 To repeat only the chain comparison at the recorded block after building, use an RPC with historical state.
 
