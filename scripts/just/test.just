@@ -49,6 +49,29 @@ test-web *args:
 test-landing *args:
     npm --prefix config/npm exec -- vitest run --root apps/landing --exclude 'e2e/**' "$@"
 
+# Include unimported sources. Vitest writes each report outside the package it measures.
+coverage_flags := "--maxWorkers=1 --testTimeout=30000 --coverage.enabled --coverage.provider=istanbul --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.reporter=html '--coverage.exclude=**/*.test.{ts,tsx}' '--coverage.exclude=**/*.d.ts'"
+
+# Measure SDK unit coverage in .local/coverage/sdk.
+[group('test')]
+test-sdk-coverage *args:
+    just test-sdk {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/sdk" '--coverage.include=src/**/*.ts' "$@"
+
+# Combine SDK unit coverage with the wallet and statement checks on a local Ethereum fork.
+[group('test')]
+test-sdk-fork-coverage block: build-sdk build-contracts check-stark-prover
+    STARK_SDK_FORK_BLOCK="$1" vitest run --config scripts/tests/integration/sdk-coverage.config.ts
+
+# Measure wallet and server unit coverage in .local/coverage/web.
+[group('test')]
+test-web-coverage *args: build-sdk
+    just test-web {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/web" '--coverage.include=src/**/*.{ts,tsx}' '--coverage.include=server/**/*.ts' '--coverage.exclude=src/test-storage-setup.ts' "$@"
+
+# Measure landing page unit coverage in .local/coverage/landing.
+[group('test')]
+test-landing-coverage *args:
+    just test-landing {{coverage_flags}} --coverage.reportsDirectory="$PWD/.local/coverage/landing" '--coverage.include=*.ts' '--coverage.include=src/**/*.ts' "$@"
+
 # Test the documentation site: navigation, prerendered pages, search, links and routes.
 [group('test')]
 test-docs *args:
@@ -117,6 +140,19 @@ test-contracts-unit *args: setup-contracts
 test-contracts-invariants *args: setup-contracts
     FOUNDRY_PROFILE=security forge test --root seal-pool/packages/contracts --match-path 'test/seal/*Invariant.t.sol' "$@"
 
+# Compare the batch fixture's slot decisions, leaf growth, credits and transfers with Lean.
+[group('contracts')]
+test-batch-payouts: setup-contracts formally-verify
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trace=$(mktemp)
+    trap 'rm -f "$trace"' EXIT
+    contracts="$PWD/seal-pool/packages/contracts"
+    forge test --threads 1 --root "$contracts" --match-contract '^SealPoolBatchTest$' \
+        --match-test '^test_(grouped|skipped)_batch_payouts' --color never -vv | tee "$trace"
+    cd formal-verification/hash-based
+    lake env lean --run evidence/CheckBatchPayout.lean "$contracts/test/fixtures/seal/batch/batch.json" "$trace"
+
 # Show unfiltered compiler diagnostics against config/solc-warning-exceptions.json.
 [group('contracts')]
 test-contracts-warnings *args: setup-contracts
@@ -165,6 +201,11 @@ check-generated: generate-verifiers build-contracts
 formally-verify-stark-arklib:
     cd formal-verification/hash-based/arklib && lake build
     cd formal-verification/hash-based/arklib && lake env lean --run ./CheckCompressedProofs.lean ../../../seal-pool/packages/contracts/test/fixtures/seal
+
+# Compare Lean's FRI index blocks with the compiled verifier runtimes.
+[group('prover')]
+check-compiled-index: build-contracts
+    python3 -B scripts/hash-based/compiled_reversal.py
 
 # Check the pinned hash-based browser prover (releases/prover/seal-wasm) against its manifest and sources.
 [group('prover')]

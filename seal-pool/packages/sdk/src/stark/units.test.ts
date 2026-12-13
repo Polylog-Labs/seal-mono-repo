@@ -6,6 +6,8 @@ import { convertHash } from "./convert.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import {
   intentAmountAt,
+  intentFee,
+  intentTuple,
   intentFromWire,
   intentHash,
   intentToWire,
@@ -42,7 +44,14 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { XWingKey } from "../xwing.js";
 import { REPOSITORY } from "./testProver.js";
-import { legPays, pvNullifier, rfqTradeHash } from "./rfq.js";
+import {
+  checkRfqLeg,
+  legPays,
+  pvNullifier,
+  rfqLegData,
+  rfqTermsTuple,
+  rfqTradeHash,
+} from "./rfq.js";
 
 const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const notes = (...shares: number[]) =>
@@ -259,16 +268,89 @@ describe("adapter hashes", () => {
       intentFromWire(JSON.parse(JSON.stringify(intentToWire(intent)))),
     ).toEqual(intent);
   });
+  it("rounds an auction in the seller's favour and the fee down in base units", () => {
+    const short = { ...terms, auctionEnd: 13n };
+    expect(
+      [10n, 11n, 12n, 13n].map((time) => intentAmountAt(short, time)),
+    ).toEqual([200n, 167n, 134n, 100n]);
+    expect(intentFee(399n, 25n)).toBe(0n);
+    expect(intentFee(400n, 25n)).toBe(1n);
+    expect(() => intentFee(400n, -1n)).toThrow("Fee too high");
+    expect(() => intentFee(400n, 26n)).toThrow("Fee too high");
+    expect(() => validateIntentTerms({ ...terms, auctionEnd: 31n })).toThrow(
+      /past the expiry/,
+    );
+    expect(() =>
+      validateIntentTerms({ ...terms, buyPosition: terms.sellPosition }),
+    ).toThrow(/one position/);
+  });
+
+  it("keeps intent public values in order and rejects a different width on both interfaces", () => {
+    const intent = {
+      terms,
+      proof: "0x0102",
+      pv: Array.from({ length: 76 }, (_, i) => BigInt(i)),
+      memoHash: cm(7),
+      hint: cm(6),
+    };
+    expect(intentTuple(intent)).toEqual([
+      [BigInt(USDC), 1000n, 0n, 200n, 100n, 10n, 20n, 30n, cm(9), cm(8)],
+      intent.proof,
+      intent.pv,
+      intent.memoHash,
+      intent.hint,
+    ]);
+    for (const pv of [intent.pv.slice(1), [...intent.pv, 76n]]) {
+      const shortOrLong = { ...intent, pv };
+      expect(() => intentTuple(shortOrLong)).toThrow(/76 public values/);
+      expect(() => intentFromWire(intentToWire(shortOrLong))).toThrow(
+        /76 public values/,
+      );
+    }
+  });
+
+  it("checks the RFQ payee and relayer before encoding a leg for settlement", () => {
+    const relayer = "0x00000000000000000000000000000000000000a1";
+    const pv: bigint[] = Array(76).fill(0n);
+    pv[31] = 42n;
+    const leg = {
+      proof: "0xabcd",
+      pv,
+      relayer,
+      fee: 9n,
+      memoHash: cm(2),
+      hint: cm(3),
+    };
+    const pays = cm(42);
+    checkRfqLeg(leg, { pays, relayer });
+    checkRfqLeg({ ...leg, relayer: ZeroAddress }, { pays });
+    expect(() => checkRfqLeg(leg, { pays })).toThrow(/another relayer/);
+    expect(() => checkRfqLeg(leg, { pays: cm(43), relayer })).toThrow(
+      /another note/,
+    );
+    expect(rfqLegData(leg)).toBe(
+      coder.encode(
+        ["tuple(bytes,uint256[76],address,uint256,bytes32,bytes32)"],
+        [["0xabcd", pv, relayer, 9n, cm(2), cm(3)]],
+      ),
+    );
+    const short = { ...leg, pv: pv.slice(1) };
+    expect(() => checkRfqLeg(short, { pays, relayer })).toThrow(
+      /76 public values/,
+    );
+    expect(() => rfqLegData(short)).toThrow(/76 public values/);
+  });
+
   it("trade and convert hashes", () => {
     const adapter = "0x00000000000000000000000000000000000000b2";
-    expect(
-      rfqTradeHash(1n, adapter, {
-        makerNote: cm(1),
-        takerNote: cm(2),
-        deadline: 9n,
-        nonce: cm(3),
-      }),
-    ).toBe(
+    const trade = {
+      makerNote: cm(1),
+      takerNote: cm(2),
+      deadline: 9n,
+      nonce: cm(3),
+    };
+    expect(rfqTermsTuple(trade)).toEqual([cm(1), cm(2), 9n, cm(3)]);
+    expect(rfqTradeHash(1n, adapter, trade)).toBe(
       keccak256(
         coder.encode(
           [

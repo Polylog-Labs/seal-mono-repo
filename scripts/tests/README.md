@@ -25,6 +25,31 @@ test runner. It runs both suites one file at a time and reports only the `script
 modules they load. Compare the file lists as well as the totals between runs. A library
 that was never imported is absent from the report.
 
+## Measure TypeScript coverage
+
+Run one command at a time. Each Vitest run writes `index.html` for browsing uncovered
+branches and `coverage-summary.json` for comparing counts under `.local/coverage/`.
+The commands include source files with zero hits and exclude tests and declarations.
+
+| Command                                | Report directory | What it measures                                                            |
+| -------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `just test-sdk-coverage`               | `sdk`            | SDK TypeScript sources                                                      |
+| `just test-web-coverage`               | `web`            | Wallet TypeScript and TSX sources and server handlers, excluding test setup |
+| `just test-landing-coverage`           | `landing`        | Landing page TypeScript modules at the package root and under `src/`        |
+| `just test-sdk-fork-coverage 26614174` | `sdk-fork`       | SDK unit tests plus the wallet and statement scenarios on local Anvil forks |
+
+For the last command use Foundry 1.5.1 and an Ethereum archive RPC as described
+[below](#integration-and-release-runs). Set `ETHEREUM_MAINNET_RPC` to override the
+profile's public RPC. Both scenarios use the supplied Ethereum block, the pinned prover
+and local contracts. Vitest resolves the SDK imports to TypeScript so the two scenarios
+and the unit tests contribute to the same counters. Run `just test-stark-sdk` and `just test-statement-fork`
+separately to exercise the built package.
+
+Compare the SDK reports by looking at the same files on the same revision. Adding their
+percentages would double count the unit tests. Browser tests, Rust, WASM and Solidity
+execution are outside these reports. A filter passed to a unit command replaces that
+package's report with the result for the selected tests.
+
 ## Replay a randomized case
 
 The position test derives 256 examples from a seed. A failure prints the seed and case

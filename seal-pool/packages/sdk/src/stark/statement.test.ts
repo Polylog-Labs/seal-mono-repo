@@ -1,8 +1,8 @@
 // Account statements: the format, the key proof's nullifiers, the derived activity and the PDF.
 // The chain-backed checks (the hasher's root, the pool's ctx) run in scripts/tests/integration/
 // statement-fork.ts.
-import { describe, expect, it } from "vitest";
-import { ZeroHash } from "ethers";
+import { describe, expect, it, vi } from "vitest";
+import { Interface, ZeroHash, getAddress, id, toBeHex, zeroPadValue, type Provider, type TransactionReceipt } from "ethers";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { pvDigest } from "./rfq.js";
@@ -10,8 +10,10 @@ import {
   STATEMENT_VERSION,
   StatementFormatError,
   canonicalJson,
+  chainReads,
   keyProofWitness,
   parseStatement,
+  rowsInScope,
   sparseLeaves,
   statementActivity,
   statementDigest,
@@ -76,6 +78,36 @@ describe("format", () => {
   });
 });
 
+describe("reading a statement file", () => {
+  const encode = (data: string) => new TextEncoder().encode(data);
+
+  it("accepts a plain JSON file as an ArrayBuffer and reports misplaced files", async () => {
+    const s = base();
+    const bytes = encode(`  ${JSON.stringify(s)}\n`);
+    expect(await readStatementFile(bytes.buffer)).toEqual(s);
+    await expect(readStatementFile(encode("plain text"))).rejects.toThrow(/isn’t a PDF/);
+    await expect(readStatementFile(encode("%PDF-1.7\n%%EOF"))).rejects.toThrow(/no SEAL statement/);
+  });
+
+  it("distinguishes a repeated attachment from two different statements", async () => {
+    const s = base();
+    const make = (statement: Statement) =>
+      statementPdf(statement, { rows: [], balances: [], fundingAddresses: [] }, { positions: [USDC] });
+    // Concatenate writer outputs to exercise the reader’s search for embedded streams.
+    const pdf = make(s);
+    const append = (extra: Uint8Array) => {
+      const file = new Uint8Array(pdf.length + extra.length);
+      file.set(pdf);
+      file.set(extra, pdf.length);
+      return file;
+    };
+    expect(await readStatementFile(append(pdf))).toEqual(s);
+    await expect(readStatementFile(append(make({ ...s, audience: "another reader" })))).rejects.toThrow(
+      /more than one statement/,
+    );
+  });
+});
+
 describe("key proofs", () => {
   it("a tree that holds only the note gives the note's own nullifier, and the pool can't settle it", () => {
     const shares = "1000000";
@@ -93,6 +125,36 @@ describe("key proofs", () => {
     expect(r.publicValues.slice(54, 62).every((v) => v === 0)).toBe(true);
     expect(r.publicValues[75]).toBe(0);
   }, 120_000);
+});
+
+describe("funding history", () => {
+  it("retries smaller block ranges with the same token and recipient, without gaps", async () => {
+    const ranges: [number, number][] = [];
+    const topic = id("Transfer(address,address,uint256)");
+    const to = zeroPadValue(POOL, 32);
+    const getLogs = vi.fn(async ({ address, topics, fromBlock, toBlock }) => {
+      expect(address).toBe(USDC.token);
+      expect(topics).toEqual([topic, null, to]);
+      if (toBlock - fromBlock + 1 > 25_000) throw new Error("RPC range limit");
+      ranges.push([fromBlock, toBlock]);
+      return [{ topics: [topic, zeroPadValue(toBeHex(fromBlock), 32), to] }];
+    });
+    const reads = chainReads({ getLogs } as unknown as Provider, 101);
+    expect(await reads.transfersInto(USDC.token, POOL, 100)).toEqual([]);
+    expect(getLogs).not.toHaveBeenCalled();
+    expect(await reads.transfersInto(USDC.token, POOL, 50_101)).toEqual(
+      [101, 25_101, 50_101].map((n) => getAddress(toBeHex(n, 20))),
+    );
+    expect(ranges).toEqual([[101, 25_100], [25_101, 50_100], [50_101, 50_101]]);
+  });
+
+  it("propagates a failure at a single block instead of reporting no senders", async () => {
+    const error = new Error("unavailable block");
+    const getLogs = vi.fn().mockRejectedValue(error);
+    const reads = chainReads({ getLogs } as unknown as Provider, 17);
+    await expect(reads.transfersInto(USDC.token, POOL, 17)).rejects.toBe(error);
+    expect(getLogs).toHaveBeenLastCalledWith(expect.objectContaining({ fromBlock: 17, toBlock: 17 }));
+  });
 });
 
 describe("activity", () => {
@@ -130,6 +192,61 @@ describe("activity", () => {
     expect(activity.balances).toEqual([{ position: USDC.id, shares: "400000", notes: [1] }]);
     expect(activity.fundingAddresses).toEqual(["0x00000000000000000000000000000000000000C0"]);
   });
+  const adapter = "0x0000000000000000000000000000000000000012";
+  const owner = "0x0000000000000000000000000000000000000013";
+  const executor = "0x0000000000000000000000000000000000000014";
+  const account = "0x0000000000000000000000000000000000000015";
+  const events = new Interface([
+    "event SponsoredDeposit(address indexed, uint256 indexed, address indexed, uint256, uint256, uint256, bytes32, bytes32)",
+    "event Swept(address indexed, address indexed, uint256, uint256, bytes32)",
+  ]);
+  function receiptWith(...logs: { address: string; topics: string[]; data: string }[]) {
+    return async () => ({ logs }) as unknown as TransactionReceipt;
+  }
+
+  it("attributes a sponsored deposit to the owner of the matching commitment", async () => {
+    const sponsored = (who: string, cm: string) => events.encodeEventLog(
+      "SponsoredDeposit", [who, USDC.id, executor, 1_000_100, 100, 1_000_000, cm, ZeroHash],
+    );
+    const receipt = receiptWith(
+      { address: POOL, ...sponsored(executor, deposited) },
+      { address: adapter, ...sponsored(executor, change) },
+      { address: adapter, ...sponsored(owner, deposited) },
+    );
+    const activity = await statementActivity(notes, view, { ...chain, receipt }, { depositAdapter: adapter });
+    expect(activity.rows[0].funding).toEqual([{ address: owner, via: "sponsored" }]);
+    expect(activity.fundingAddresses).toEqual([owner]);
+  });
+
+  it.each([
+    { senders: [owner, owner, executor], expected: [owner, executor] },
+    { senders: [], expected: [account] },
+  ])("uses distinct senders through the sweep block, falling back to the deposit address for $senders", async ({ senders, expected }) => {
+    const swept = events.encodeEventLog("Swept", [account, executor, 1_000_100, 100, deposited]);
+    const receipt = receiptWith({ address: adapter, ...swept });
+    const transfersInto = vi.fn().mockResolvedValue(senders);
+    const activity = await statementActivity(notes, view, { ...chain, receipt, transfersInto }, { depositAddressFactory: adapter });
+    expect(transfersInto).toHaveBeenCalledExactlyOnceWith(USDC.token, account, 2);
+    expect(activity.rows[0].funding).toEqual(expected.map((address) => ({
+      address, via: "deposit-address", depositAddress: account,
+    })));
+    expect(activity.fundingAddresses).toEqual(expected);
+  });
+
+  it("includes both boundary seconds in a date range without changing the complete activity", async () => {
+    const activity = await statementActivity(notes, view, chain, {});
+    const within = (from: number, to: number) =>
+      rowsInScope(activity, { kind: "range", from, to }).map((row) => row.kind);
+    expect(within(200, 300)).toEqual(["deposit", "withdrawal"]);
+    expect(within(201, 299)).toEqual([]);
+    expect(within(300, 300)).toEqual(["withdrawal"]);
+    expect(rowsInScope(activity, { kind: "all" })).toHaveLength(2);
+    const statement: Statement = { ...base(), scope: { kind: "range", from: 201, to: 300 } };
+    const report = statementReport(statement, activity, { positions: [USDC] });
+    expect(report.rows.map((row) => row.type)).toEqual(["Withdrawal"]);
+    expect(await readStatementFile(statementPdf(statement, activity, { positions: [USDC] }))).toEqual(statement);
+  });
+
   it("prints it to a PDF that carries the statement", async () => {
     const activity = await statementActivity(notes, view, chain, {});
     const statement = base();

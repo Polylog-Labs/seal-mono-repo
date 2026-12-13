@@ -16,6 +16,13 @@ interface Header {
 type Request = (url: string, method: string, params: unknown[]) => Promise<any>;
 const hash = /^0x[\da-f]{64}$/i;
 
+function sameBlock(a: Checkpoint, b: Checkpoint) {
+  return (
+    Number(a.number) === Number(b.number) &&
+    a.hash.toLowerCase() === b.hash.toLowerCase()
+  );
+}
+
 function temporaryRpcError(error: RpcResponseError, method: string) {
   if (
     error.code === 3 ||
@@ -46,7 +53,7 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
     number,
     { checkedAt: number; expiresAt: number; head: number }
   >();
-  private finalized?: Header;
+  private finalized?: Checkpoint;
   private observedHead = 0;
   private request: Request;
   private pendingReads = new Map<string, Promise<any>>();
@@ -188,12 +195,11 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
   }
 
   private matchesHistory(expected: Checkpoint, actual: Header | null) {
-    if (this.header(actual).hash.toLowerCase() !== expected.hash.toLowerCase())
+    if (!sameBlock(expected, this.header(actual)))
       throw new Error("RPC disagrees with the accepted chain checkpoint");
   }
 
-  private async checkHistory(url: string) {
-    const expected = this.historyCheckpoint();
+  private async checkHistory(url: string, expected = this.historyCheckpoint()) {
     this.matchesHistory(
       expected,
       await this.request(url, "eth_getBlockByNumber", [expected.number, false]),
@@ -285,34 +291,32 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
       );
     if (Number(head.number) > this.observedHead)
       throw new Error("Finalized head exceeds chain head");
-    const accepted = this.finalized;
-    if (
-      Number(head.number) <
-      Number(accepted?.number ?? this.policy.checkpoint.number)
-    )
-      return;
-    // Recheck history unless the caller just matched the checkpoint still accepted.
-    const current = this.historyCheckpoint();
-    if (
-      !checked ||
-      Number(checked.number) !== Number(current.number) ||
-      checked.hash.toLowerCase() !== current.hash.toLowerCase()
-    )
-      await this.checkHistory(url);
+    const height = Number(head.number);
+    if (height < Number(this.historyCheckpoint().number)) return;
     const canonical = await this.request(url, "eth_getBlockByNumber", [
       head.number,
       false,
     ]);
-    if (this.header(canonical).hash !== head.hash)
+    if (!sameBlock(head, this.header(canonical)))
       throw new Error("Noncanonical finalized head");
-    // Recheck after awaits so a slow endpoint cannot overwrite a newer checkpoint.
-    if (!this.finalized || Number(head.number) > Number(this.finalized.number))
-      this.finalized = head;
-    else if (
-      Number(head.number) === Number(this.finalized.number) &&
-      head.hash !== this.finalized.hash
-    )
-      throw new Error("Conflicting finalized history");
+
+    // Another read can advance finality during either numbered lookup.
+    // Match the current checkpoint before advancing it, with no await in between.
+    for (;;) {
+      const current = this.historyCheckpoint();
+      if (height < Number(current.number)) return;
+      if (height === Number(current.number)) {
+        if (!sameBlock(head, current))
+          throw new Error("Conflicting finalized history");
+        return;
+      }
+      if (checked && sameBlock(checked, current)) {
+        this.finalized = { number: head.number, hash: head.hash };
+        return;
+      }
+      await this.checkHistory(url, current);
+      checked = current;
+    }
   }
 
   override async send(method: string, params: Array<any>): Promise<any> {

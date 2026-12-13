@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { sponsoredDepositAdapter } from "./sponsored-deposit";
+import {
+  sponsoredDepositAdapter,
+  sponsoredDepositAmounts,
+  depositMinimumShares,
+} from "./sponsored-deposit";
 import type { Config } from "./types";
 const adapter = "0x" + "22".repeat(20);
 const config = {
@@ -33,4 +37,13 @@ it("accept a deposit fee cap between the expected fee and twice it", async () =>
   expect(depositFeeCapAccepted(100n, 201n)).toBe(false);
   expect(depositFeeCapAccepted(100n, 99n)).toBe(false);
   expect(depositFeeCapAccepted(0n, 0n)).toBe(false);
+});
+
+it("leaves a positive credit and a positive minimum after rounding", () => {
+  expect(sponsoredDepositAmounts(3n, 1n)).toEqual({ credited: 2n });
+  expect(depositMinimumShares(2n)).toBe(1n);
+  expect(() => depositMinimumShares(1n)).toThrow(/larger deposit/);
+  for (const fee of [-1n, 0n, 3n, 4n]) {
+    expect(() => sponsoredDepositAmounts(3n, fee)).toThrow(/larger than/);
+  }
 });

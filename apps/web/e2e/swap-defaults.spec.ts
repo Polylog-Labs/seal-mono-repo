@@ -2,8 +2,7 @@ import { ZeroAddress, ZeroHash } from "ethers";
 import { expect, test } from "./fixtures/test";
 import { openPage } from "./fixtures/account-setup";
 import { installPool } from "./fixtures/seal-pool";
-import { sealAppConfig } from "../src/seal-config";
-import mock from "../test-support/fork-deployment.ts";
+import mock, { forkDeployment } from "../test-support/fork-deployment.ts";
 
 const native = {
   id: ZeroHash,
@@ -19,14 +18,14 @@ for (const buy of ["ETH", "USDT"]) {
   }) => {
     // Sepolia lists native ETH first. A pool with only wrapped ETH should
     // offer the stablecoin pair even when the positions are in another order.
-    const pool = mock.sealPool!;
+    const pool = mock.sealPool;
     const positions =
       buy === "ETH"
         ? [native, ...pool.positions]
         : [...pool.positions].reverse();
     await installPool(
       page,
-      sealAppConfig({ ...mock, sealPool: { ...pool, positions } }),
+      forkDeployment({ ...mock, sealPool: { ...pool, positions } }),
     );
     await openPage(page, "Swap");
     const ticket = page.getByRole("region", { name: "Swap assets" });

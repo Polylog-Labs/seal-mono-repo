@@ -105,8 +105,12 @@ test("flow texture stays continuous across noise grid boundaries", async ({
   });
 
   const result = await page.evaluate(async () => {
-    const shader = (window as Window & { flowNoiseShader: string })
-      .flowNoiseShader;
+    if (
+      !("flowNoiseShader" in window) ||
+      typeof window.flowNoiseShader !== "string"
+    )
+      throw new Error("Missing captured noise shader");
+    const shader = window.flowNoiseShader;
     const adapter = (await navigator.gpu.requestAdapter())!;
     const device = await adapter.requestDevice();
     const count = 4096;

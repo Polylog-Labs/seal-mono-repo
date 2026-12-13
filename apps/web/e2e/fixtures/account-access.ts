@@ -41,16 +41,14 @@ export async function accountAccessFixture(
   return {
     enroll: async (remember = false) => {
       session = await finishNewAccount(pending);
-      session.vault.paymentPayloads = { test: "saved recovery record" };
-      await saveVault(session);
       if (remember) await rememberUnlock(address, rawKey);
       return session.vault.keys.spendKeyHash.toString();
     },
     /**
-     * Saves a deposit's note, the opening that recovers it, with a long note history behind it:
-     * the most notes an account file holds, about 3 MB saved.
+     * Save a deposit and its opening. By default fill the account file to the 10,000-note
+     * limit, about 3 MB encrypted.
      */
-    saveDepositDraft: async () => {
+    saveDepositDraft: async (count = 10_000) => {
       const position = config.sealPool!.positions.find(
         (p) => p.symbol === "USDC" && p.mode === "idle",
       )!.id;
@@ -58,7 +56,7 @@ export async function accountAccessFixture(
         { position: toBeHex(position, 32), shares: "25000000" },
       ]);
       const [deposit] = state.notes;
-      for (let i = 1; i < 10_000; i++)
+      for (let i = 1; i < count; i++)
         state.notes.push({ ...deposit, cm: toBeHex(i, 32) });
       await saveVault(session!);
       return (await readAccountStorage(session!.storageKey))!.length;
@@ -75,7 +73,6 @@ export async function accountAccessFixture(
       );
       return {
         identity: session.vault.keys.spendKeyHash.toString(),
-        payloads: session.vault.paymentPayloads,
         signer: Boolean(session.signer),
       };
     },
@@ -85,14 +82,15 @@ export async function accountAccessFixture(
         (await readAccessRecord(address))!,
         vaultKey,
       );
-      const result = {
-        identity: other.vault.keys.spendKeyHash.toString(),
-        notes: other.vault.notes.length,
-        payloads: other.vault.paymentPayloads,
-        context: other.vault.graph!.context,
-      };
-      other.releaseLock?.();
-      return result;
+      try {
+        return {
+          identity: other.vault.keys.spendKeyHash.toString(),
+          notes: other.vault.sealWallet?.notes.length ?? 0,
+          storageKey: other.storageKey,
+        };
+      } finally {
+        other.releaseLock?.();
+      }
     },
     session: () => session,
     /** The 24 recovery words: a text file of them restores the account. */

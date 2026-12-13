@@ -38,7 +38,7 @@ test("blocked animation workers retain the static gradient without main-thread a
   expect(errors).toEqual([]);
 });
 
-test("wave rendering continues while the main thread is busy, then pauses behind a dialog", async ({
+test("wave rendering continues while busy or docked and pauses offscreen or with reduced motion", async ({
   page,
 }) => {
   const workers: Worker[] = [];
@@ -92,21 +92,46 @@ test("wave rendering continues while the main thread is busy, then pauses behind
   expect(await frames()).toBeGreaterThan(first + 3);
   await busy;
 
+  // A docked panel leaves the card visible. Motion must continue beside it.
   const dialog = await openSandboxDeposit(page);
-  await expect(dialog).toBeVisible();
-  await page.waitForTimeout(100);
-  const paused = await frames();
-  await page.waitForTimeout(200);
-  expect(await frames()).toBe(paused);
+  const card = page.locator(".balance-card");
+  await expect(card).toBeInViewport();
+  await expect.poll(async () => {
+    const [balance, panel] = await Promise.all([
+      card.boundingBox(),
+      dialog.boundingBox(),
+    ]);
+    return balance && panel && balance.x + balance.width <= panel.x;
+  }).toBe(true);
+  const docked = await frames();
+  await expect.poll(frames).toBeGreaterThan(docked + 2);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
-  await expect.poll(frames).toBeGreaterThan(paused + 2);
+
+  const expectPaused = async () => {
+    await page.waitForTimeout(100);
+    const paused = await frames();
+    await page.waitForTimeout(200);
+    expect(await frames()).toBe(paused);
+    return paused;
+  };
+  // Move only the canvas so the viewport change reaches the real observer
+  // without relying on the account having enough history to scroll.
+  const previous = await canvas.evaluate((element) => {
+    const saved = element.style.translate;
+    element.style.translate = "-200vw";
+    return saved;
+  });
+  await expect(canvas).not.toBeInViewport();
+  const offscreen = await expectPaused();
+  await canvas.evaluate((element, value) => {
+    element.style.translate = value;
+  }, previous);
+  await expect(canvas).toBeInViewport();
+  await expect.poll(frames).toBeGreaterThan(offscreen + 2);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(canvas).toBeHidden();
-  await page.waitForTimeout(100);
-  const reduced = await frames();
-  await page.waitForTimeout(200);
-  expect(await frames()).toBe(reduced);
+  const reduced = await expectPaused();
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect.poll(frames).toBeGreaterThan(reduced + 2);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -227,7 +252,7 @@ test("balance digits follow frames without React commits or offscreen work", asy
   expect(result.commits).toBe(commits);
   for (let i = 1; i < result.samples.length; i++)
     expect(result.samples[i]).toBeGreaterThanOrEqual(result.samples[i - 1]);
-  const sorted = result.costs.toSorted((a, b) => a - b);
+  const sorted = result.costs.slice().sort((a, b) => a - b);
   await test.info().attach("balance-animation-profile", {
     body: JSON.stringify(
       {

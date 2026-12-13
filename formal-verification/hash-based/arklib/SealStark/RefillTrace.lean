@@ -59,7 +59,7 @@ theorem replay {f g : Wire → Digest} (fuel : ℕ) (q : Wire) (tape : Tape)
 def index (q : Wire) : D := digestEquiv (unpack q)
 
 /-- Only 32-byte requests share the refill cache. The first digest
-is kept separately under its 604-byte or 672-byte prefix. -/
+is kept separately under the initial flush key. -/
 def refills (keys : Finset Wire) : Finset D :=
   (keys.filter fun q => q.length = 32).image index
 
@@ -129,15 +129,12 @@ theorem stable (cache : Cache) (w : World) (fuel : ℕ) (q : Wire)
 
 /-- This bound counts the existing cache and all new 32-byte keys. One
 unit of fuel is used up by the initial prefix, which is stored separately. -/
-theorem footprint {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem footprint (q : FlushKey) (extra : ℕ)
     (cache : Cache) (seen : Finset D) (fresh : ∀ x ∉ seen, cache x = none) (w : World) :
     ∃ next : Finset D, next.card ≤ seen.card + (2 + extra) ∧
-      ∀ x ∉ next, (publish cache w (3 + extra) (encode seed key)).cache x = none := by
-  let used := consumed cache w (3 + extra) (encode seed key)
-  have len : (encode seed key).length ≠ 32 := by
-    unfold encode
-    rw [key_length]
-    split <;> decide
+      ∀ x ∉ next, (publish cache w (3 + extra) q.val).cache x = none := by
+  let used := consumed cache w (3 + extra) q.val
+  have len := q.property
   have size : used.card ≤ 2 + extra := by
     have h := refills_le (fixed cache w) (2 + extra) _ len
     rw [show 2 + extra + 1 = 3 + extra by omega] at h
@@ -226,46 +223,46 @@ noncomputable section
 def compact (cache : Cache) (fuel : ℕ) (q : Wire) (out : Option World) : View :=
   publish cache (out.getD (0,fun _ => 0)) fuel q
 
-def program {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ) (cache : Cache) (z : Ext5) :
+def program (q : FlushKey) (extra : ℕ) (cache : Cache) (z : Ext5) :
     ProbComp View :=
-  compact cache (3 + extra) (encode seed key) <$> ChallengeView.program seed key extra cache z
+  compact cache (3 + extra) q.val <$> ChallengeView.program q extra cache z
 
 /-- For every programmed view, replay with any subsequent extension
 and arbitrary answers for as-yet unassigned 32-byte inputs yields the
 prescribed challenge, last digest and exact unused word count. -/
-theorem consistent {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem consistent (q : FlushKey) (extra : ℕ)
     (cache : Cache) (seen : Finset D) (fresh : ∀ x ∉ seen, cache x = none)
-    (z : Ext5) (v : View) (h : v ∈ support (program seed key extra cache z)) :
+    (z : Ext5) (v : View) (h : v ∈ support (program q extra cache z)) :
     Extends cache v.cache ∧
     (∃ next : Finset D, next.card ≤ seen.card + (2 + extra) ∧
       ∀ x ∉ next, v.cache x = none) ∧
     ∃ d left, v.tail = some (d,left) ∧
       ∀ later : Cache, Extends v.cache later → ∀ free : D → D,
-        report (run (fixed later (v.first,free)) (3 + extra) (encode seed key) []) =
+        report (run (fixed later (v.first,free)) (3 + extra) q.val []) =
           some (z,d,left) := by
   rw [program, support_map] at h
   obtain ⟨out,hout,rfl⟩ := h
-  obtain ⟨w,d,left,rfl,hit⟩ := ChallengeView.consistent seed key extra cache z hout
-  refine ⟨preserves _ _ _, footprint seed key extra cache seen fresh w, d, left, ?_, ?_⟩
+  obtain ⟨w,d,left,rfl,hit⟩ := ChallengeView.consistent q extra cache z hout
+  refine ⟨preserves _ _ _, footprint q extra cache seen fresh w, d, left, ?_, ?_⟩
   · simp only [compact, Option.getD_some, publish, hit, Option.map_some]
   · intro later grows free
-    exact (congrArg report (stable cache w (3 + extra) (encode seed key) later grows free).1).trans hit
+    exact (congrArg report (stable cache w (3 + extra) q.val later grows free).1).trans hit
 
 local instance : SampleableType Ext5 := SampleableType.ofFintype _
 local instance : SampleableType World := SampleableType.ofFintype _
 
 /-- Retaining just the consumed entries, with the first answer and
 reply tail, preserves the one-fresh-prefix bound for arbitrary observers. -/
-theorem direct {c : Bool} (seed : Seed) (key : Key c) (extra : ℕ)
+theorem direct (q : FlushKey) (extra : ℕ)
     (cache : Cache) (seen : Finset D) (fresh : ∀ x ∉ seen, cache x = none)
     {X : Type} (observe : Option Ext5 → View → ProbComp X) :
     discreteTVDist
-      (($ᵗ World) >>= fun w => observe (ChallengeView.sample seed key extra cache w)
-        (publish cache w (3 + extra) (encode seed key)))
-      (($ᵗ Ext5) >>= fun z => program seed key extra cache z >>= observe (some z)) ≤
+      (($ᵗ World) >>= fun w => observe (ChallengeView.sample q extra cache w)
+        (publish cache w (3 + extra) q.val))
+      (($ᵗ Ext5) >>= fun z => program q extra cache z >>= observe (some z)) ≤
     1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 := by
-  have h := ChallengeView.direct seed key extra cache seen fresh
-    (fun z out => observe z (compact cache (3 + extra) (encode seed key) out))
+  have h := ChallengeView.direct q extra cache seen fresh
+    (fun z out => observe z (compact cache (3 + extra) q.val out))
   simpa only [program, bind_map_left, Function.comp_def, compact, Option.getD_some] using h
 
 end

@@ -69,8 +69,8 @@ const receive = limit
       buy: units,
       relayFee: splitFee ? { ...sell, amount: 278_000n } : sell,
     });
-const shownSold = reviewAmount(sold, sell.decimals, sell.symbol);
-const floor = reviewAmount(minimum, buy.decimals, buy.symbol);
+const shownSold = reviewAmount(sold, sell.decimals, sell.symbol, "nearest");
+const floor = reviewAmount(minimum, buy.decimals, buy.symbol, "down");
 const title = limit ? "Review limit order" : "Review swap";
 const review = {
   title,
