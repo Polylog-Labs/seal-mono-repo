@@ -140,6 +140,8 @@ for (const [sell, buy] of [
       const status = await (await fetch(environment.maker!.status)).json();
       expect(status.spreadBps).toBe(5);
       expect(status.minEdgeBps).toBe(2);
-      expect(status.fills.length).toBeGreaterThan(0);
+      expect(status.counters.fills).toBeGreaterThan(0);
+      expect(status).not.toHaveProperty("fills");
+      expect(status).not.toHaveProperty("refusals");
     }
   });

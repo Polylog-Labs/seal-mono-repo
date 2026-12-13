@@ -186,15 +186,16 @@ answers `503 rfq_unavailable`. Requests to publish listings, send mailbox messag
 `SEAL_MAKER_CONFIG` names the maker's configuration (JSON when it ends in `.json`, else TOML), and
 the relayer starts it with its executor; a Sepolia relayer without one runs its own for test USDC
 and USDT (`src/runtime/maker/testnet.rs`). There is no separate maker process. The configuration
-holds `id`, `paper` (true by default: quote and record hypothetical fills, prove and send
+holds `id`, `paper` (true by default: quote and count hypothetical fills, prove and send
 nothing), `rpcUrl` (else `SEAL_RPC_URL`), the `seal` wallet (`cli`, `deployment`, `db`, `keyFile`),
 `spreadBps`, `minShares`/`maxShares`, `quoteValiditySecs`, `deadlineSecs`, `settleMarginSecs`,
 `lastLookBps`, `maxConcurrentLegs`, `pairs`, `prices` (`source` `uniswap`, a QuoterV2 quote checked
 against Chainlink feeds; `binance`; or `fixed`), `rails` (`maxPosition`, `dailyVolume`, a
 `maxWindowNotional` kill switch, `maxOpenQuotes`, `maxQuotedShareBps`), `paperInventory` and
 `gas` (charges each quote the settlement's gas). `GET /maker/status` on its loopback `status`
-address reports quotes, fills, inventory and refusals; `/relay/health` reports the same under
-`maker`.
+address reports inventory, open quotes and counts of fills and refusals. It keeps no fill
+or refusal history. Public `/relay/health` includes readiness and operational counts.
+The built-in Sepolia maker also reports test inventory.
 
 ## Source layout and validation
 

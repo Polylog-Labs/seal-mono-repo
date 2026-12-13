@@ -22,7 +22,7 @@
 //! rails stop only this maker's quoting: a maximum position per asset, a daily volume cap, a cap
 //! on what one position pays out within a rolling window (the kill switch, which pauses quoting
 //! when reached), concurrent legs and open quotes. Paper mode quotes and checks acceptances
-//! against a stated inventory and records hypothetical fills; it never proves and never submits.
+//! against a stated inventory and counts hypothetical fills; it never proves and never submits.
 //! Proving runs `seal`, the command line wallet, as a separate program; this service never
 //! links the prover.
 
@@ -154,7 +154,7 @@ fn default_gas_share() -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MakerConfig {
-    /// Quote and record hypothetical fills only: never prove, never submit.
+    /// Quote and count hypothetical fills only: never prove, never submit.
     #[serde(default = "yes")]
     pub paper: bool,
     /// The name `/relay/rfq/makers` and each quote give this maker.
@@ -809,8 +809,6 @@ impl Refusal {
     }
 }
 
-/// Recent fills and refusals `/maker/status` keeps.
-const KEEP: usize = 200;
 /// Precommitments made ahead per position the maker is paid in.
 const PRECOMMITMENTS: usize = 4;
 /// Seconds between inventory reads while nothing changed.
@@ -870,16 +868,7 @@ struct DeskState {
     spent: HashSet<U256>,
     receipts: Vec<(Receipt, u32)>,
     payouts: limits::Payouts,
-    fills: VecDeque<Value>,
-    refusals: VecDeque<Value>,
     counters: BTreeMap<&'static str, u64>,
-}
-
-fn push(queue: &mut VecDeque<Value>, item: Value) {
-    if queue.len() >= KEEP {
-        queue.pop_front();
-    }
-    queue.push_back(item);
 }
 
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -1509,9 +1498,9 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                     0,
                 ));
                 self.fill(&mut state, open, false);
-                log("rfq trade settled", json!({"transactionHash":hash}));
+                log("rfq trade settled", json!({}));
             }
-            Err((reason, error)) => {
+            Err((reason, _)) => {
                 record.view.state = if reason == "expired" {
                     rfq::State::Expired
                 } else {
@@ -1519,11 +1508,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 };
                 record.view.reason = Some(reason.into());
                 *state.counters.entry(reason).or_default() += 1;
-                log(
-                    "rfq trade failed",
-                    json!({"tradeHash":trade_hash,"reason":reason,
-                        "detail":format!("{error:#}").chars().take(300).collect::<String>()}),
-                );
+                log("rfq trade failed", json!({"reason":reason}));
             }
         }
         drop(state);
@@ -1570,13 +1555,9 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         record.view.reason = (!reason.is_empty()).then(|| reason.to_owned());
     }
 
-    /// Counts and keeps a refusal for `/maker/status`.
+    /// Count refusals by reason without keeping a per-request history.
     fn refused(&self, state: &mut DeskState, refusal: Refusal) -> Refusal {
         *state.counters.entry(refusal.code).or_default() += 1;
-        push(
-            &mut state.refusals,
-            json!({"time":self.time(),"code":refusal.code}),
-        );
         refusal
     }
 
@@ -1819,16 +1800,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         }
         let paid = state.payouts.paid_today.entry(position).or_default();
         *paid = paid.saturating_add(shares);
-        state.payouts.window.push_back((time, position, shares));
         let start = time.saturating_sub(self.config.rails.kill_switch_window_secs);
-        while state
-            .payouts
-            .window
-            .front()
-            .is_some_and(|(at, _, _)| *at < start)
-        {
-            state.payouts.window.pop_front();
-        }
+        state.payouts.charge_window(start, time, position, shares);
         let tripped = self
             .config
             .rails
@@ -1881,13 +1854,6 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             .counters
             .entry(if paper { "paper_fills" } else { "fills" })
             .or_default() += 1;
-        push(
-            &mut state.fills,
-            json!({"time":time,"paper":paper,"tradeHash":open.quote.trade_hash,
-                "sellPosition":open.quote.sell_position,"sellShares":open.quote.sell_shares,
-                "buyPosition":open.quote.buy_position,"buyShares":open.quote.buy_shares,
-                "quotedCosts":open.quote.costs}),
-        );
     }
 
     /// Drops quotes past their validity, which frees their notes, and the oldest finished trades
@@ -2035,8 +2001,6 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             "liveTrades": self.live_legs(&state),
             "precommitments": state.precommitments.values().map(Vec::len).sum::<usize>(),
             "pendingReceipts": state.receipts.len(),
-            "fills": state.fills,
-            "refusals": state.refusals,
             "counters": state.counters,
         })
     }

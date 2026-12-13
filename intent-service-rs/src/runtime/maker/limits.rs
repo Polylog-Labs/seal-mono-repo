@@ -22,6 +22,26 @@ pub(super) struct Payouts {
     pub halted: Option<(String, u64)>,
 }
 
+impl Payouts {
+    /// Keep one total per position and UTC minute. Using the last second of
+    /// the minute can hold capacity for up to 59 extra seconds, never less.
+    /// Retain the tuple format so any existing exact entries still count.
+    pub(super) fn charge_window(&mut self, start: u64, now: u64, position: U256, shares: U256) {
+        self.window.retain(|(at, _, _)| *at >= start);
+        let end = now.saturating_add(59 - now % 60);
+        if let Some((_, _, total)) = self
+            .window
+            .iter_mut()
+            .rev()
+            .find(|(at, p, _)| *at == end && *p == position)
+        {
+            *total = total.saturating_add(shares);
+        } else {
+            self.window.push_back((end, position, shares));
+        }
+    }
+}
+
 pub(super) struct Ledger {
     path: PathBuf,
     identity: (u64, Address, Address),

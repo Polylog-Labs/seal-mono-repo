@@ -34,15 +34,15 @@ seal-cli/target/release/seal --config deployment.json --db wallet.json --key-fil
 Use [the stablecoin maker profile](../../config/maker.usdc-usdt.ethereum.json) for both directions between the Ethereum launch pool's USDC and USDT Aave positions. It pays from private inventory. It needs no DEX account or API key. The [public filler](../operations/SIMPLE_RELAYER.md#solver) is a separate role and can run on the same relayer.
 
 1. Rehearse with a recent Ethereum archive endpoint in `SEAL_FORK_RPC_URL`. From the repository root run `just full-e2e-test --stable-maker`. This creates disposable wallets on a local fork, deposits both Aave positions and exercises both private directions and public fills. Use a recent block so the price feeds pass the same freshness checks as on Ethereum.
-2. For Ethereum, use the reviewed chain-1 deployment and matching runtime pins. Copy `config/maker.usdc-usdt.ethereum.json` outside the checkout. Set its absolute paths for the CLI, deployment, wallet and key. Restrict access to the operator. Set `SEAL_MAKER_CONFIG` to the copy in the relayer's private environment. Leave `paper` true and run `make run`. Check `/relay/rfq/makers` for both pairs and `http://127.0.0.1:9137/maker/status` for inventory and refusals. A paper quote cannot settle.
+2. For Ethereum, use the reviewed chain-1 deployment and matching runtime pins. Copy `config/maker.usdc-usdt.ethereum.json` outside the checkout. Set its absolute paths for the CLI, deployment, wallet and key. Restrict access to the operator. Set `SEAL_MAKER_CONFIG` to the copy in the relayer's private environment. Leave `paper` true and run `make run`. Check `/relay/rfq/makers` for both pairs and `http://127.0.0.1:9137/maker/status` for inventory and refusal counts. A paper quote cannot settle.
 3. Set the exposure limits to your own capital. Amounts are **shares**. Initially one whole six-decimal stablecoin corresponds to about 10¹² Aave shares. Check current conversions with `previewDeposit` and `previewRedeem`. The example quotes about 1,000 to 25,000 tokens against a paper balance of 100,000 per asset. It limits each position to about 150,000, payouts to 100,000 per UTC day and 50,000 per hour. The live profile saves daily and rolling counters before submission. Run one maker per wallet.
 4. For live trading, verify the executor can submit a two-proof settlement in one transaction and has sufficient ETH and budget. Fund both positions in multiple notes using the CLI above. A quote can use at most two notes and all open quotes together can hold half the inventory. Set `paper` to false only in your private copy, restart and verify the actual balances. Start with small exposure. For a planned stop, let outstanding trades finish, remove the profile from the environment and restart the Ethereum relayer.
 
-With `rails.persistLimits` enabled, keep `wallet.json.rfq-limits` and its `.lock` file beside the private wallet and include both in protected backups. The ledger records payout amounts, positions and times for limit enforcement. Submitted trades consume capacity even if settlement fails or the result is unknown. A second writer, invalid ledger, missing ledger with an existing lock file or deployment mismatch prevents startup. A failed write pauses the maker before submission. Reconcile any pending trades against receipts before restarting. Restore matching state if needed. Paper mode keeps counters in memory.
+With `rails.persistLimits` enabled, keep `wallet.json.rfq-limits` and its `.lock` file beside the private wallet and include both in protected backups. The ledger keeps daily totals and per-minute payout totals by position for limit enforcement. Each minute stays charged through its last second, so capacity can return up to 59 seconds later. The ledger contains no client or trade identifiers. Submitted trades consume capacity even if settlement fails or the result is unknown. A second writer, invalid ledger, missing ledger with an existing lock file or deployment mismatch prevents startup. A failed write pauses the maker before submission. Reconcile any pending trades against receipts before restarting. Restore matching state if needed. Paper mode keeps counters in memory.
 
 The profile subtracts five basis points from a live Uniswap V3 quote and charges settlement gas separately. For a reference payout of 10,000 USDT the spread is 5 USDT. At acceptance and again after proving, the latest reference less the payout and freshly estimated network cost must leave at least two basis points. The two-basis-point last look also applies. The profile refuses an oracle deviation from one USD above 50 basis points for either asset, a pool mid outside 35 basis points of the oracle ratio, stale feeds, gas above 30 gwei or a quoted network charge above 30 basis points.
 
-This is a target margin. Gas can change before inclusion. Failed transactions, rebalancing, Aave share movements and inventory losses can consume the spread. Record the actual receipt cost and the cost to replace paid inventory alongside the quoted costs in local fill history. Replenishment is manual.
+This is a target margin. Gas can change before inclusion. Failed transactions, rebalancing, Aave share movements and inventory losses can consume the spread. Use aggregate receipt costs and inventory changes to track margins. Replenishment is manual.
 
 ## Set it up
 
@@ -63,7 +63,7 @@ Write the maker's configuration, JSON (a `.json` file) or TOML, and name it with
 }
 ```
 
-The maker starts **on paper** (`paper`, true by default): it quotes and records hypothetical fills from `paperInventory`, and never proves or settles; an acceptance answers `refused` with reason `paper_mode`. Set `"paper": false` to trade.
+The maker starts **on paper** (`paper`, true by default): it quotes and counts hypothetical fills from `paperInventory`, and never proves or settles; an acceptance answers `refused` with reason `paper_mode`. Set `"paper": false` to trade.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ The maker starts **on paper** (`paper`, true by default): it quotes and records 
 
 A Sepolia relayer needs none of this for test USDC and test USDT: `make run` creates and runs [its own maker](../operations/SIMPLE_RELAYER.md#a-maker-on-sepolia) from the test tokens its executor holds.
 
-The loopback `/maker/status` reports quotes, fills and their quoted costs, inventory, precommitments, refusals and any halt. Public `/relay/health` includes maker readiness and counts. The built-in Sepolia maker also reports its test inventory. A quote never waits for `seal`: the maker reads its wallet (`seal balance`) every 30 seconds and after each trade, and makes precommitments ahead, four for each position it receives.
+The loopback `/maker/status` reports open quotes, fill and refusal counts, inventory, precommitments and any halt. It keeps no per-trade diagnostic history. Public `/relay/health` includes maker readiness and counts. The built-in Sepolia maker also reports its test inventory. A quote never waits for `seal`: the maker reads its wallet (`seal balance`) every 30 seconds and after each trade, and makes precommitments ahead, four for each position it receives.
 
 ## Pricing and limits
 
@@ -119,7 +119,7 @@ The relayer's executor pays the gas for both proofs through `RfqAdapter.settle`.
 | The taker | The maker's quote and, once settled, its leg |
 | Everyone | That a trade settled, when, its nullifiers and new commitments, and the adapter it used |
 
-The chain does not show the assets, the amounts, the side or either party.
+A private settlement omits trade terms from the public event. Timing, network traffic and other public operations can still link activity. The maker needs temporary quote and trade state to settle the order and respond to status requests. Keep the service and its private state isolated.
 
 ## Risks
 

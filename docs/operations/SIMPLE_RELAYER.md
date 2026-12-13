@@ -1368,8 +1368,8 @@ Nothing is set up by hand:
 `/relay/health` reports it under `maker`: `state` is `starting`,
 `waiting_for_inventory`, `quoting`, `unavailable` (with the `stage` and
 `reason`) or `off`, with the maker's `address` and the `inventory` its account
-holds. While quoting it adds operational counts. Detailed trades and
-refusals stay local. Aggregate counts cover `maker account created`,
+holds. While quoting it adds operational counts. The maker counts fills and
+refusals without keeping an event history. Aggregate counts cover `maker account created`,
 `maker waiting for inventory`, `maker_inventory_moved`,
 `maker_inventory_deposited`, `maker starting` and `maker unavailable`.
 

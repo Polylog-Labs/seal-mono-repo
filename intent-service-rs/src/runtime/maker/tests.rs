@@ -485,6 +485,29 @@ async fn a_failed_proof_fails_the_trade() {
     assert!(setup.idle());
 }
 
+#[test]
+fn rolling_limits_keep_only_position_totals_and_never_release_capacity_early() {
+    let mut used = limits::Payouts::default();
+    let (buy, sell) = (U256::from(BUY), U256::from(SELL));
+    let pay = U256::from(7);
+    for second in 0..60 {
+        used.charge_window(START - 3600, START + second, buy, pay);
+    }
+    used.charge_window(START - 3600, START + 35, sell, pay);
+    used.charge_window(START - 3600, START + 60, buy, pay);
+    let bytes = serde_json::to_vec(&used).unwrap();
+    let mut restored: limits::Payouts = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored.window.len(), 3);
+    assert_eq!(restored.window[0], (START + 59, buy, U256::from(420)));
+    assert_eq!(restored.window[1], (START + 59, sell, pay));
+    assert_eq!(restored.window[2], (START + 119, buy, pay));
+    restored.charge_window(START + 59, START + 3659, sell, pay);
+    assert_eq!(restored.window.len(), 4);
+    restored.charge_window(START + 60, START + 3660, buy, pay);
+    assert_eq!(restored.window.len(), 3);
+    assert_eq!(restored.window[0], (START + 119, buy, pay));
+}
+
 #[tokio::test]
 async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
     let setup = setup(false, |config| {
@@ -503,7 +526,14 @@ async fn the_kill_switch_pauses_quoting_after_the_window_is_spent() {
     setup.desk.tick().await;
     let limited = setup.request_quote(request(1_000)).await.unwrap_err();
     assert_eq!(limited.code, "window_limit");
-    setup.clock.store(START + 3_601, Ordering::SeqCst);
+    // The aggregate stays charged through the last second of its minute.
+    setup.clock.store(START + 3_659, Ordering::SeqCst);
+    setup.desk.tick().await;
+    assert_eq!(
+        setup.request_quote(request(1_000)).await.unwrap_err().code,
+        "window_limit"
+    );
+    setup.clock.store(START + 3_660, Ordering::SeqCst);
     setup.desk.tick().await;
     setup.request_quote(request(1_000)).await.unwrap();
 }
@@ -549,6 +579,14 @@ async fn a_paper_maker_records_the_fill_and_settles_nothing() {
     assert!(setup.desk.wallet.legs.lock().unwrap().is_empty());
     let status = setup.desk.status();
     assert_eq!(status["counters"]["paper_fills"], 1, "{status}");
+    for key in ["fills", "refusals"] {
+        assert!(status.get(key).is_none(), "{status}");
+    }
+    assert!(
+        !status
+            .to_string()
+            .contains(&format!("{:#x}", quote.trade_hash))
+    );
     let public = setup.desk.public_status();
     assert_eq!(public["state"], "quoting");
     for key in ["inventory", "fills", "refusals", "halted", "counters"] {
