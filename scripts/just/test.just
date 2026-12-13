@@ -10,9 +10,10 @@ lint-typescript *args:
 format *args:
     prettier --write apps/web/src apps/web/e2e scripts docs README.md config/npm/package.json "$@"
 
-# Typecheck the SDK build and the wallet.
+# Typecheck the SDK build, its separate test directory and the wallet.
 [group('test')]
 typecheck: build-sdk typecheck-web
+    tsc -p seal-pool/packages/sdk/tsconfig.test.json
 
 # Typecheck the wallet (apps/web).
 [group('test')]
