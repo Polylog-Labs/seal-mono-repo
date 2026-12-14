@@ -60,7 +60,7 @@ sol! {
         function noteCommitment(uint256 id, uint256 shares, bytes32 pre) external view returns (bytes32);
         function transact(
             bytes proof,
-            uint256[76] pv,
+            uint256[124] pv,
             address recipient,
             address relayer,
             uint256 fee,
@@ -71,7 +71,7 @@ sol! {
         ) external;
         function consolidate(
             bytes proof,
-            uint256[93] pv,
+            uint256[173] pv,
             address relayer,
             bytes32 memoHash,
             bytes32 hint,
@@ -97,7 +97,7 @@ sol! {
     struct Intent {
         IntentTerms terms;
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         bytes32 memoHash;
         bytes32 hint;
     }
@@ -133,7 +133,7 @@ sol! {
     #[derive(Debug)]
     struct RfqLeg {
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         address relayer;
         uint256 fee;
         bytes32 memoHash;
@@ -161,7 +161,7 @@ sol! {
         function convertHash(uint256 toPosition, bytes32 ownerPrecommitment) external view returns (bytes32);
         function convert(
             bytes proof,
-            uint256[76] pv,
+            uint256[124] pv,
             address relayer,
             uint256 fee,
             uint256 toPosition,

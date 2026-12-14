@@ -32,12 +32,12 @@ use seal_core::tree::Tree;
 pub const N_IN: usize = 8;
 /// Public-value offsets (SPEC §6.2): root, nf[8], cmOut, ctx.
 pub const PV_ROOT: usize = 0;
-const PV_NF: usize = 8;
-pub const PV_CM_OUT: usize = 72;
-pub const PV_LEN: usize = 93;
+const PV_NF: usize = 16;
+pub const PV_CM_OUT: usize = 144;
+pub const PV_LEN: usize = 173;
 /// ABI head of `consolidate`: the bytes offset word, pv, relayer, memoHash, expiry.
 const CONSOLIDATE_HEAD_WORDS: usize = 1 + PV_LEN + 4;
-const CONSOLIDATE_SIG: &str = "consolidate(bytes,uint256[93],address,bytes32,bytes32,uint256)";
+const CONSOLIDATE_SIG: &str = "consolidate(bytes,uint256[173],address,bytes32,bytes32,uint256)";
 
 /// A proved consolidation: public values and ConsolidateVerifierP100T calldata, the merged
 /// note (a note file of the inputs' key), and the ctx and memo it binds.
@@ -243,7 +243,7 @@ pub fn prove_consolidation(
     prove_plan(p, config, tree, inputs, plan)
 }
 
-/// ABI calldata of `SealPool.consolidate(bytes, uint256[93], address, bytes32, uint256)`.
+/// ABI calldata of `SealPool.consolidate(bytes, uint256[173], address, bytes32, uint256)`.
 pub fn consolidate_calldata(proved: &Proved, c: &TransactCtx) -> Vec<u8> {
     let mut cd = keccak(CONSOLIDATE_SIG.as_bytes())[..4].to_vec();
     cd.extend_from_slice(&u_word(32 * CONSOLIDATE_HEAD_WORDS as u128));

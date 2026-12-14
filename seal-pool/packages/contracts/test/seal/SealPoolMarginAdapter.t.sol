@@ -154,7 +154,7 @@ contract PoolMarginForkTest is PoolMarginBase {
         if (height == 0) vm.createSelectFork(rpc);
         else vm.createSelectFork(rpc, height);
         vm.deal(alice, 10 ether);
-        pool = new SealPool(new MockTransactVerifier(), deployCode("Poseidon1KB16.sol:Poseidon1KB16"),
+        pool = new SealPool(new MockTransactVerifier(), deployCode("Blake3Path.sol:Blake3Path"),
             IAaveV3(AAVE), IWETH(WETH), NO_BATCH, NO_CONSOLIDATE, manager);
         list(pool, address(0), 0);
         list(pool, address(0), 1);

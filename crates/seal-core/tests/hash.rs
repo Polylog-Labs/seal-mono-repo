@@ -5,7 +5,7 @@
 //! --test hash`.
 
 use seal_core::F;
-use seal_core::hash::{Digest, digest_word, word_digest};
+use seal_core::hash::{Digest, digest_word, from_bytes};
 use seal_core::note::{Owner, commitment, nullifier, position_id};
 use seal_core::pending::{PendingNote, pending_nullifier};
 use seal_core::statement::scope;
@@ -25,7 +25,7 @@ fn bytes<const N: usize>(v: &Value) -> [u8; N] {
 }
 
 fn digest(v: &Value) -> Digest {
-    word_digest(&bytes(v)).expect("canonical digest")
+    from_bytes(&bytes(v))
 }
 
 fn hex(d: &Digest) -> String {

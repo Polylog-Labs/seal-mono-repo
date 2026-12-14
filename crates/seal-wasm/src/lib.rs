@@ -383,7 +383,7 @@ pub fn verifies(
 }
 
 /// `verifyTransact(proof, publicValues)`: whether `TransactVerifierP100T` accepts the proof
-/// (0x-hex) with its 76 public values; the relayer's native verifier (SPEC §5.7).
+/// (0x-hex) with its 124 public values; the relayer's native verifier (SPEC §5.7).
 #[wasm_bindgen(js_name = verifyTransact)]
 pub fn verify_transact_js(
     proof: &str,
@@ -395,7 +395,7 @@ pub fn verify_transact_js(
 }
 
 /// `verifyConsolidate(proof, publicValues)`: whether `ConsolidateVerifierP100T` accepts the
-/// proof (0x-hex) with its 93 public values (SPEC §5.7).
+/// proof (0x-hex) with its 173 public values (SPEC §5.7).
 #[wasm_bindgen(js_name = verifyConsolidate)]
 pub fn verify_consolidate_js(
     proof: &str,
@@ -407,7 +407,7 @@ pub fn verify_consolidate_js(
 }
 
 /// `verifyBatch(proof, publicValues)`: whether the batch client proof (0x-hex `ClientProof`
-/// bytes) proves exactly these 76 public values under `P100_BATCH`: the relayer's admission
+/// bytes) proves exactly these 124 public values under `P100_BATCH`: the relayer's admission
 /// check of the proof (`seal-stark batch-check`).
 #[wasm_bindgen(js_name = verifyBatch)]
 pub fn verify_batch_js(
@@ -493,7 +493,7 @@ mod tests {
             .iter()
             .map(|x| x.as_u64().unwrap() as u32)
             .collect();
-        assert_eq!(pv.len(), 76);
+        assert_eq!(pv.len(), 124);
         let slot = ClientProof::<BatchSlot>::from_bytes(&bytes).unwrap();
         assert!(BatchSlot::verify_client(&P100_BATCH, &slot));
         assert_eq!(

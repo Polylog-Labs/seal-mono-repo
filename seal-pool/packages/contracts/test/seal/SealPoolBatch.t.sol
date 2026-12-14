@@ -44,7 +44,7 @@ contract SealPoolBatchTest is Test {
     bytes inputsPacket;
     /// The real rows and one padding row, as `settle` takes them.
     bytes packed;
-    uint256[76][REAL] values;
+    uint256[124][REAL] values;
     SealPool.BatchSlot[] slots;
     address submitter = makeAddr("submitter");
 
@@ -64,7 +64,7 @@ contract SealPoolBatchTest is Test {
             )
         );
         settlement = new BatchSettlement(IRootVerifier(root));
-        address h = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
+        address h = deployCode("Blake3Path.sol:Blake3Path");
         address at = vm.parseJsonAddress(json, ".pool");
         deployCodeTo(
             "SealPool.sol:SealPool",
@@ -89,15 +89,15 @@ contract SealPoolBatchTest is Test {
         token.approve(address(pool), type(uint256).max);
         vm.deal(address(this), 100 ether);
         assertEq(vm.parseJsonUint(json, ".real"), REAL);
-        bytes memory wire = new bytes((REAL + 1) * 304);
+        bytes memory wire = new bytes((REAL + 1) * 496);
         for (uint256 s = 0; s <= REAL; s++) {
             uint256[] memory row = vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(s), "]"));
-            require(row.length == 76, "slot width");
-            for (uint256 k = 0; k < 76; k++) {
+            require(row.length == 124, "slot width");
+            for (uint256 k = 0; k < 124; k++) {
                 // Montgomery form, little-endian.
                 uint256 monty = mulmod(row[k], 33_554_430, P);
                 for (uint256 b; b < 4; ++b) {
-                    wire[304 * s + 4 * k + b] = bytes32(monty)[31 - b];
+                    wire[496 * s + 4 * k + b] = bytes32(monty)[31 - b];
                 }
                 if (s < REAL) values[s][k] = row[k];
             }
@@ -141,14 +141,15 @@ contract SealPoolBatchTest is Test {
 
     function digestAt(uint256 s, uint256 offset) internal view returns (bytes32 d) {
         uint256 x;
-        for (uint256 k = 0; k < 8; k++) {
-            x = (x << 32) | values[s][offset + k];
+        for (uint256 k = 0; k < 16; k++) {
+            uint256 limb = values[s][offset + k];
+            x = (x << 16) | ((limb & 255) << 8) | (limb >> 8);
         }
         d = bytes32(x);
     }
 
     function nf(uint256 s, uint256 i) internal view returns (bytes32) {
-        return digestAt(s, 8 + 8 * i);
+        return digestAt(s, 16 + 16 * i);
     }
 
     /// One transaction from `submitter` to `to`, cold as in its own transaction; reverts bubble
@@ -201,15 +202,15 @@ contract SealPoolBatchTest is Test {
         assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid);
         assertEq(vm.parseJsonUint(json, ".slots"), 16);
         bytes memory full = packed;
-        bytes memory pad = new bytes(304);
-        for (uint256 i; i < 304; ++i) {
-            pad[i] = packed[REAL * 304 + i];
+        bytes memory pad = new bytes(496);
+        for (uint256 i; i < 496; ++i) {
+            pad[i] = packed[REAL * 496 + i];
         }
         for (uint256 s = REAL + 1; s < 16; ++s) {
             full = bytes.concat(full, pad);
         }
         assertEq(keccak256(full), digest, "statement digest over the 16 rows");
-        for (uint256 i = 48 * 4; i < 304; ++i) {
+        for (uint256 i = 96 * 4; i < 496; ++i) {
             assertEq(uint8(pad[i]), 0, "padding row: no asset, output, ctx, scope or refund");
         }
         for (uint256 s = 0; s < REAL; s++) {
@@ -218,7 +219,7 @@ contract SealPoolBatchTest is Test {
                 m.recipient, m.relayer, m.fee, pool.BATCH_TAG(), m.memoHash, m.hint, m.expiry
             );
             for (uint256 k = 0; k < 8; k++) {
-                assertEq(c[k], values[s][62 + k], "ctx bound to the batch tag");
+                assertEq(c[k], values[s][110 + k], "ctx bound to the batch tag");
             }
         }
     }
@@ -530,7 +531,7 @@ contract SealPoolBatchTest is Test {
         MockTransactVerifier mv = new MockTransactVerifier();
         SealPool p = new SealPool(mv, h, IAaveV3(address(0)), IWETH(address(0)), address(0), IConsolidateVerifier(address(0)), address(this));
         vm.expectRevert(SealPool.InvalidProof.selector);
-        p.settleVerified(digest, new uint256[76][](1), slots);
+        p.settleVerified(digest, new uint256[124][](1), slots);
         vm.expectRevert(SealPool.NoCode.selector);
         new SealPool(mv, h, IAaveV3(address(0)), IWETH(address(0)), address(0xbeef), IConsolidateVerifier(address(0)), address(this));
     }

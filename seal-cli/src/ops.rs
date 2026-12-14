@@ -1618,7 +1618,7 @@ fn intent_from_json(v: &Value) -> Result<Intent> {
         .into(),
         pv: pv
             .try_into()
-            .map_err(|_| anyhow!("an intent has 76 public values"))?,
+            .map_err(|_| anyhow!("an intent has 124 public values"))?,
         memoHash: field(v, "memoHash")?,
         hint: field(v, "hint")?,
     })

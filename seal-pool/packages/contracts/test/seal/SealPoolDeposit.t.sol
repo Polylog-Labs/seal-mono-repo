@@ -82,14 +82,20 @@ contract SealPoolDepositTest is SealPoolBase {
         assertEq(aToken.balanceOf(address(pool)), 2e18);
     }
 
+    function test_precommitments_use_all_256_bits() public {
+        uint256 id = idOf(address(token), 0);
+        bytes32 pre = bytes32(type(uint256).max);
+        bytes32 cm = pool.noteCommitment(id, 1, pre);
+        assertNotEq(cm, pool.noteCommitment(id, 1, bytes32(uint256(pre) >> 1)));
+        vm.prank(alice);
+        (bytes32 leaf,) = pool.deposit(address(token), 1, pre, 0, bytes32(0));
+        assertEq(leaf, cm);
+    }
+
     function test_deposit_rejects_bad_inputs() public {
         vm.startPrank(alice);
         vm.expectRevert(SealPool.ZeroPrecommitment.selector);
         pool.deposit(address(token), 1, bytes32(0), 0, bytes32(0));
-        vm.expectRevert(SealPool.NonCanonicalPrecommitment.selector);
-        pool.deposit(address(token), 1, bytes32(uint256(0x7f000001)), 0, bytes32(0));
-        vm.expectRevert(SealPool.NonCanonicalPrecommitment.selector);
-        pool.deposit(address(token), 1, bytes32(uint256(0x7f000001) << 224), 0, bytes32(0));
         vm.expectRevert(SealPool.BadMode.selector);
         pool.deposit(address(token), 1, digest(1), 2, bytes32(0));
         vm.expectRevert(SealPool.WrongValue.selector);
@@ -260,28 +266,23 @@ contract SealPoolDepositTest is SealPoolBase {
     /// Vectors from seal_core::note::commitment (docs/SPEC.md §1.4) with
     /// pre[i] = 10^6·(i+1) + 7.
     function test_commitment_matches_rust() public view {
-        bytes32 pre = 0x000f4247001e8487002dc6c7003d0907004c4b47005b8d87006acfc7007a1207;
-        assertEq(pool.noteCommitment(0, 1e18, pre), RUST_CM_ETH);
+        string memory vectors = vm.readFile("test/fixtures/seal/blake3.json");
+        bytes32[] memory cms = vm.parseJsonBytes32Array(vectors, ".commitments");
+        bytes32 pre = vm.parseJsonBytes32(vectors, ".pre");
+        assertEq(pool.noteCommitment(0, 1e18, pre), cms[0]);
         assertEq(
             pool.noteCommitment(
                 idOf(address(0x1111111111111111111111111111111111111111), 1),
                 123_456_789_012_345_678_901_234_567_890,
                 pre
             ),
-            RUST_CM_AAVE
+            cms[1]
         );
         assertEq(
             pool.noteCommitment(idOf(address(type(uint160).max), 1), type(uint128).max, pre),
-            RUST_CM_MAX
+            cms[2]
         );
     }
-
-    bytes32 internal constant RUST_CM_ETH =
-        0x6c14fa81763534402e0004856ae3c30110a866d8060c46353a283c21115805c4;
-    bytes32 internal constant RUST_CM_AAVE =
-        0x1834e3e5630b56c069ffd9dd7005a7c2180cf9df08f3436c70966d5205b413cc;
-    bytes32 internal constant RUST_CM_MAX =
-        0x1ae497087bce530633b51cc3535153b264a1d7895886d1fd3e01e6294fe5473e;
 
     function test_deposits_reach_a_committed_root() public {
         depositEth(alice, 1 ether);

@@ -13,7 +13,7 @@ contract MockConsolidateVerifier is IConsolidateVerifier {
         accept = a;
     }
 
-    function verify(bytes calldata, uint256[93] calldata) external view returns (bool) {
+    function verify(bytes calldata, uint256[173] calldata) external view returns (bool) {
         if (!accept) revert VerifyFailed(0);
         return true;
     }
@@ -21,7 +21,7 @@ contract MockConsolidateVerifier is IConsolidateVerifier {
 
 /// Returns false instead of reverting: the pool must not take that as a pass.
 contract FalseConsolidateVerifier is IConsolidateVerifier {
-    function verify(bytes calldata, uint256[93] calldata) external pure returns (bool) {
+    function verify(bytes calldata, uint256[173] calldata) external pure returns (bool) {
         return false;
     }
 }

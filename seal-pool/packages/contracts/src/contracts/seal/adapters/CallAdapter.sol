@@ -113,15 +113,15 @@ contract CallAdapter {
         bytes calldata authorization
     ) external returns (bytes32 commitment, uint256 shares) {
         if (
-            address(this) != factory || authorization.length < 4 + 83 * 32
+            address(this) != factory || authorization.length < 4 + (TransactPV.N + 7) * 32
                 || bytes4(authorization[:4]) != SealPool.transactForAction.selector
-                || bytes32(authorization[4 + 79 * 32:4 + 80 * 32]) != actionHash(action)
+                || bytes32(authorization[4 + (TransactPV.N + 3) * 32:4 + (TransactPV.N + 4) * 32]) != actionHash(action)
                 || action.target.code.length == 0 || action.minAssets == 0 || action.minShares == 0
                 || action.outputPosition >> 160 > 1 || action.gasLimit == 0
         ) revert InvalidAction();
-        // transactForAction(bytes,uint256[76],address,uint256,bytes32,bytes32,bytes32,uint256)
+        // transactForAction(bytes,uint256[124],address,uint256,bytes32,bytes32,bytes32,uint256)
         // The inline PV array starts after the selector and the offset to the proof.
-        uint256[76] calldata pv;
+        uint256[124] calldata pv;
         assembly ("memory-safe") { pv := add(authorization.offset, 36) }
         bytes32 salt = TransactPV.nullifier(pv, 0);
         if (pool.nullifierSpent(salt)) revert InvalidAction();

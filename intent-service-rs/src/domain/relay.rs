@@ -24,16 +24,16 @@ use alloy::sol_types::SolValue;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-/// Plaintext size classes: one proof and its memo (96 KiB), two of each (192 KiB). A transact
-/// proof is about 76 KB and a consolidation proof about 85 KB.
-pub const CLASS_BYTES: [usize; 2] = [98_304, 196_608];
+/// Plaintext size classes: one proof and its memo (192 KiB), two of each (384 KiB). A transact
+/// proof and a consolidation proof both need roughly 160 KB.
+pub const CLASS_BYTES: [usize; 2] = [196_608, 393_216];
 /// The sealed-submission format of this pool: X-Wing, ChaCha20-Poly1305, base64 ciphertext.
 /// Other versions are refused as [`WireError::UnsupportedFormat`].
-pub const ENVELOPE_FORMAT: u8 = 4;
+pub const ENVELOPE_FORMAT: u8 = 5;
 /// The largest submission JSON in a frame.
 pub const MAX_JSON_BYTES: usize = 16_384;
 /// A proof attachment's bound: above the largest proof of either relation.
-pub const MAX_PROOF_BYTES: usize = 90_000;
+pub const MAX_PROOF_BYTES: usize = 170_000;
 /// A memo: the X-Wing envelope of `clients/memo`, exactly this long, format byte `0x02`
 /// (SPEC §4.13).
 pub const MEMO_BYTES: usize = 1_502;

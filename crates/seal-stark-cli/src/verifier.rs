@@ -14,17 +14,16 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 use seal_agg::evm::RootKey;
 use seal_agg::evm::sol as root_sol;
-use seal_client::codec::{digest_hex, fe_list, hex};
+use seal_client::codec::{fe_list, hex};
 use seal_core::F;
 use seal_core::config::Profile;
 use seal_core::demo::{consolidate_demo, transact_demo};
 use seal_core::evm::verifier_sol::{self, Target};
 use seal_core::evm::{Trace, Verifier, blake3_sol, encode_proof};
-use seal_core::hash::{DEPTH, Digest, ZEROS, compress, from_bytes};
 use seal_core::prove::{
     prove_consolidate_with_config, prove_transact_with_config, verify_consolidate, verify_transact,
 };
@@ -41,9 +40,8 @@ const OUT_VECTORS: &str = "../seal-pool/packages/contracts/test/fixtures/seal/bl
 const ROOT_KEY: &str = "../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key";
 const ROOT_NAME: &str = "RootTransact16P100";
 const ROOT_PATHS: &str = "1";
-/// Seeds: the vectors', and the verifier fixtures' default. Proof k of the transact fixture
+/// The verifier fixtures' default seed. Proof k of the transact fixture
 /// seeded `s` uses `s·TRANSACT_PROOF_SEEDS + k`; the consolidation fixture's, `fixture::proof_seed`.
-const VECTORS_SEED: u64 = 0x9051;
 const FIXTURE_SEED: &str = "1";
 const TRANSACT_PROOF_SEEDS: u64 = 31;
 
@@ -105,50 +103,7 @@ pub fn gen_sol_root(a: &Args) -> Result<()> {
 /// subtrees, a path (docs/SPEC.md §0.2, §0.3).
 pub fn vectors(a: &Args) -> Result<()> {
     let out = a.get("--out").unwrap_or(OUT_VECTORS);
-    let mut rng = StdRng::seed_from_u64(VECTORS_SEED);
-    let rand_digest = |rng: &mut StdRng| -> Digest { from_bytes(&rng.random()) };
-    let mut j = String::from("{\n");
-    let mut comps = Vec::new();
-    for _ in 0..4 {
-        let (l, r) = (rand_digest(&mut rng), rand_digest(&mut rng));
-        comps.push(format!(
-            "{{\"l\": \"{}\", \"r\": \"{}\", \"h\": \"{}\"}}",
-            digest_hex(&l),
-            digest_hex(&r),
-            digest_hex(&compress(&l, &r))
-        ));
-    }
-    let _ = writeln!(j, "  \"compress\": [{}],", comps.join(", "));
-    let zs: Vec<String> = ZEROS
-        .iter()
-        .map(|z| format!("\"{}\"", digest_hex(z)))
-        .collect();
-    let _ = writeln!(j, "  \"zeros\": [{}],", zs.join(", "));
-    // A path: random leaf, index and siblings.
-    let leaf = rand_digest(&mut rng);
-    let index: u32 = rng.random();
-    let sibs: Vec<Digest> = (0..DEPTH).map(|_| rand_digest(&mut rng)).collect();
-    let mut h = leaf;
-    let mut nodes = Vec::new();
-    for (i, sib) in sibs.iter().enumerate() {
-        h = if (index >> i) & 1 == 0 {
-            compress(&h, sib)
-        } else {
-            compress(sib, &h)
-        };
-        nodes.push(format!("\"{}\"", digest_hex(&h)));
-    }
-    let sh: Vec<String> = sibs
-        .iter()
-        .map(|d| format!("\"{}\"", digest_hex(d)))
-        .collect();
-    let _ = writeln!(
-        j,
-        "  \"path\": {{\"leaf\": \"{}\", \"index\": {index}, \"siblings\": [{}], \"nodes\": [{}]}}\n}}",
-        digest_hex(&leaf),
-        sh.join(", "),
-        nodes.join(", ")
-    );
+    let j = blake3_sol::vectors();
     write(out, j)?;
     println!("wrote {out}");
     Ok(())

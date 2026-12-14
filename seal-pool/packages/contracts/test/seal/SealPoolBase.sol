@@ -11,7 +11,7 @@ import { MockConsolidateVerifier } from "./mocks/MockConsolidateVerifier.sol";
 import { MockAavePool, MockAToken } from "./mocks/MockAave.sol";
 import { MockERC20, MockWETH } from "./mocks/MockERC20.sol";
 
-/// A SealPool over the mock verifier, the real Poseidon1KB16 hasher and a mock Aave pool with
+/// A SealPool over the mock verifier, the real Blake3Path hasher and a mock Aave pool with
 /// two listed reserves (a token and WETH), plus helpers that build public values the way a
 /// prover would.
 abstract contract SealPoolBase is Test {
@@ -41,7 +41,7 @@ abstract contract SealPoolBase is Test {
     uint256 internal nonce = 1;
 
     function setUp() public virtual {
-        hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
+        hasher = deployCode("Blake3Path.sol:Blake3Path");
         verifier = new MockTransactVerifier();
         cverifier = new MockConsolidateVerifier();
         aave = new MockAavePool();
@@ -129,12 +129,12 @@ abstract contract SealPoolBase is Test {
     function pvOf(TransactPV.Statement memory s, TransactPV.Ctx memory c)
         internal
         view
-        returns (uint256[76] memory)
+        returns (uint256[124] memory)
     {
         return TransactPV.encode(s, address(pool), c);
     }
 
-    function send(uint256[76] memory pv, TransactPV.Ctx memory c) internal {
+    function send(uint256[124] memory pv, TransactPV.Ctx memory c) internal {
         pool.transact(
             hex"", pv, c.recipient, c.relayer, c.fee, c.actionHash, c.memoHash, c.hint, c.expiry
         );

@@ -159,7 +159,7 @@ contract AaveCustodyInvariantTest is SealPoolBase {
         if (shares == 0 || shares * (assets() + 1) / (shares + 1e6) == 0) return;
         TransactPV.Statement memory spend = stmt(position, shares);
         TransactPV.Ctx memory context = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(spend, context);
+        uint256[124] memory pv = pvOf(spend, context);
         uint256 leaves = pool.nextIndex();
         aave.setPaused(true);
         vm.expectRevert();

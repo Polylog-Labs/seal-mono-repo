@@ -84,13 +84,13 @@ struct IntentTerms {
 /// `memoHash, hint, expiry = terms.expiresAt)`.
 /// @param terms The positions, shares to sell, price schedule, expiry, receive precommitment and nonce.
 /// @param proof The owner's zero-knowledge proof authorizing the withdrawal of `sellShares` to this adapter.
-/// @param pv The proof's 76 public values, including the sell position, shares and context hash (SPEC §2.2).
+/// @param pv The proof's 124 public values, including the sell position, shares and context hash (SPEC §2.2).
 /// @param memoHash Keccak-256 hash of the off-chain memo, or zero if no memo is bound.
 /// @param hint Encrypted hint for recovering the owner's change and identifying the bought note, or zero if omitted.
 struct Intent {
     IntentTerms terms;
     bytes proof;
-    uint256[76] pv;
+    uint256[124] pv;
     bytes32 memoHash;
     bytes32 hint;
 }

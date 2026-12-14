@@ -17,7 +17,7 @@ use std::{
 pub const MAX_BODY: usize = 294_912;
 /// The largest string is the largest submission envelope's ciphertext, in base64.
 const MAX_STRING: usize = (crate::domain::relay::CLASS_BYTES[1] + 16).div_ceil(3) * 4;
-/// The longest array: a consolidation proof's 93 public values.
+/// The longest array: a consolidation proof's 173 public values.
 const MAX_ARRAY: usize = crate::domain::stark::CONSOLIDATE_VALUES;
 struct Bounded(u8);
 impl<'de> DeserializeSeed<'de> for Bounded {

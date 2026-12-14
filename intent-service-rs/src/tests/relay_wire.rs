@@ -83,11 +83,11 @@ fn placeholder(name: &str, len: usize) -> Vec<u8> {
         .take(len)
         .collect()
 }
-/// A placeholder batch client proof: postcard's `ClientProof` ends with its public values, 76 of
+/// A placeholder batch client proof: postcard's `ClientProof` ends with its public values, 124 of
 /// them, each four little-endian bytes in Montgomery form (`x·2³² mod p`).
 pub(crate) fn batch_proof(name: &str, pv: &[u32]) -> Vec<u8> {
     let mut proof = placeholder(&format!("{name}:batch-proof"), 4096);
-    proof.push(76);
+    proof.push(124);
     for value in pv {
         let monty = ((u64::from(*value) << 32) % 0x7f00_0001) as u32;
         proof.extend(monty.to_le_bytes());

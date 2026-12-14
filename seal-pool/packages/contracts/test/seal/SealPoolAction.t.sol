@@ -15,7 +15,7 @@ contract SealPoolActionTest is SealPoolBase {
         c.actionHash = keccak256("action");
     }
 
-    function _run(address caller, uint256[76] memory pv, TransactPV.Ctx memory c) internal {
+    function _run(address caller, uint256[124] memory pv, TransactPV.Ctx memory c) internal {
         vm.prank(caller);
         pool.transactForAction(
             hex"", pv, c.relayer, c.fee, c.actionHash, c.memoHash, c.hint, c.expiry
@@ -44,7 +44,7 @@ contract SealPoolActionTest is SealPoolBase {
     function test_wrong_recipient() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = _actionCtx(adapter, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         // Anyone else running the adapter's proof is the recipient in its own ctx: mismatch.
         vm.expectRevert(SealPool.ContextMismatch.selector);
         _run(thief, pv, c);
@@ -58,7 +58,7 @@ contract SealPoolActionTest is SealPoolBase {
     function test_requires_action_hash() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(adapter, address(0), 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.expectRevert(SealPool.ActionRequired.selector);
         _run(adapter, pv, c);
     }
@@ -67,7 +67,7 @@ contract SealPoolActionTest is SealPoolBase {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = _actionCtx(adapter, 0);
         TransactPV.Statement memory s = stmt(0, 0.5 ether);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         _run(adapter, pv, c);
         vm.expectRevert(SealPool.AlreadySpent.selector);
         _run(adapter, pv, c);

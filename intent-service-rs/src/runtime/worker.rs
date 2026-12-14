@@ -190,7 +190,7 @@ fn calldata(action: &relay::Checked) -> Bytes {
             ..
         } => ConvertAdapter::convertCall {
             proof: Bytes::copy_from_slice(proof),
-            pv: words(values.values()).try_into().expect("76 values"),
+            pv: words(values.values()).try_into().expect("124 values"),
             relayer: context.relayer,
             fee: context.fee,
             toPosition: conversion.to_position,
@@ -208,7 +208,7 @@ fn calldata(action: &relay::Checked) -> Bytes {
             ..
         } => SealPool::transactCall {
             proof: Bytes::copy_from_slice(proof),
-            pv: words(values.values()).try_into().expect("76 values"),
+            pv: words(values.values()).try_into().expect("124 values"),
             recipient: context.recipient,
             relayer: context.relayer,
             fee: context.fee,
@@ -226,7 +226,7 @@ fn calldata(action: &relay::Checked) -> Bytes {
             ..
         } => SealPool::consolidateCall {
             proof: Bytes::copy_from_slice(proof),
-            pv: words(values.values()).try_into().expect("93 values"),
+            pv: words(values.values()).try_into().expect("173 values"),
             relayer: context.relayer,
             memoHash: context.memo_hash,
             hint: context.hint,

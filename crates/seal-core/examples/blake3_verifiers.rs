@@ -11,6 +11,14 @@ fn main() {
         seal_core::evm::blake3_sol::zeros(),
     )
     .unwrap();
+    if let Some(fixture) = env::args().nth(2) {
+        fs::write(
+            PathBuf::from(&fixture).with_file_name("domains.json"),
+            seal_core::domains::vectors_json(),
+        )
+        .unwrap();
+        fs::write(fixture, seal_core::evm::blake3_sol::vectors()).unwrap();
+    }
     for target in [Target::Transact, Target::Consolidate] {
         let verifier = generate(target, &P100T);
         println!("{} {} data bytes", target.stem(), verifier.data.len());

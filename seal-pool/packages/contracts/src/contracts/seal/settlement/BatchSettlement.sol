@@ -129,7 +129,7 @@ contract BatchSettlement {
         certified[digest] = true;
     }
 
-    /// Settle 1..16 rows: `packed` holds the real rows (Montgomery little-endian u32, 304 bytes
+    /// Settle 1..16 rows: `packed` holds the real rows (Montgomery little-endian u32, 496 bytes
     /// each) followed by exactly one padding row when there are fewer than 16, which stands for
     /// every remaining slot of the statement. An empty proof redeems a previous certification
     /// (it may be redeemed again: rows already settled are skipped as spent). The pool checks
@@ -141,26 +141,26 @@ contract BatchSettlement {
         SealPool.BatchSlot[] calldata slots
     ) external {
         uint256 n = slots.length;
-        if (n == 0 || n > 16 || packed.length != 304 * (n < 16 ? n + 1 : n)) revert InvalidBatch();
+        if (n == 0 || n > 16 || packed.length != 496 * (n < 16 ? n + 1 : n)) revert InvalidBatch();
         bytes32 digest;
         if (n == 16) {
             digest = keccak256(packed);
         } else {
-            bytes calldata padding = packed[n * 304:];
+            bytes calldata padding = packed[n * 496:];
             // pubAsset, publicOut, ctx, scope and refund are all zero in the padding witness.
             // A settlement row carries this pool's scope and a ctx bound to the batch tag, so no
             // real row can stand in the padding suffix.
-            for (uint256 i = 48 * 4; i < 304; i += 4) {
+            for (uint256 i = 96 * 4; i < 496; i += 4) {
                 if (bytes4(padding[i:i + 4]) != 0) revert InvalidBatch();
             }
-            bytes memory full = new bytes(16 * 304);
+            bytes memory full = new bytes(16 * 496);
             assembly ("memory-safe") {
                 let dest := add(full, 32)
                 calldatacopy(dest, packed.offset, packed.length)
                 for { let i := add(n, 1) } lt(i, 16) { i := add(i, 1) } {
-                    calldatacopy(add(dest, mul(i, 304)), padding.offset, 304)
+                    calldatacopy(add(dest, mul(i, 496)), padding.offset, 496)
                 }
-                digest := keccak256(dest, 4864)
+                digest := keccak256(dest, 7936)
             }
         }
         if (proof.length == 0) {
@@ -168,7 +168,7 @@ contract BatchSettlement {
         } else if (!aggregateVerifier.verify(proof, _limbs(digest))) {
             revert InvalidProof();
         }
-        uint256[76][] memory rows = new uint256[76][](n);
+        uint256[124][] memory rows = new uint256[124][](n);
         for (uint256 i; i < n; ++i) {
             rows[i] = _decode(packed, i);
         }
@@ -181,13 +181,13 @@ contract BatchSettlement {
         }
     }
 
-    function _decode(bytes calldata v, uint256 s) private pure returns (uint256[76] memory pv) {
+    function _decode(bytes calldata v, uint256 s) private pure returns (uint256[124] memory pv) {
         uint256 bad;
         assembly ("memory-safe") {
-            let src := add(v.offset, mul(s, 304))
+            let src := add(v.offset, mul(s, 496))
             // Nineteen groups of four field elements per slot. Reverse bytes within
             // each u32 in parallel, then convert each Montgomery value to canonical.
-            for { let i := 0 } lt(i, 76) { i := add(i, 4) } {
+            for { let i := 0 } lt(i, 124) { i := add(i, 4) } {
                 let w := shr(128, calldataload(add(src, shl(2, i))))
                 let m := 0x00ff00ff00ff00ff00ff00ff00ff00ff
                 w := or(shl(8, and(w, m)), and(shr(8, w), m))

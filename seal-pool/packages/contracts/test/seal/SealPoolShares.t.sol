@@ -222,7 +222,7 @@ contract SealPoolSharesTest is SealPoolBase {
         assertEq(pool.previewRedeem(id, 1), 0);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
         TransactPV.Statement memory st = stmt(id, 1);
-        uint256[76] memory pv = pvOf(st, c);
+        uint256[124] memory pv = pvOf(st, c);
         vm.expectRevert(SealPool.AaveRedeemsZero.selector);
         send(pv, c);
         assertFalse(pool.nullifierSpent(st.nf[0]));

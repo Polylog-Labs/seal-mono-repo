@@ -36,7 +36,7 @@ contract SealPoolGasTest is SealPoolBase {
             s.root = pool.currentRoot();
         }
         TransactPV.Ctx memory c = ctxOf(to, relayer, fee);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         uint256 g = gasleft();
         send(pv, c);
         g -= gasleft();

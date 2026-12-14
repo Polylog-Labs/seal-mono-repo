@@ -44,14 +44,14 @@ fn field_values(pv: &[u32]) -> Result<Vec<F>, VerifyError> {
         .collect()
 }
 
-/// Verifies a transact proof (`TransactAir<2, 3>`, P100T) against its 76 public values, as
+/// Verifies a transact proof (`TransactAir<2, 3>`, P100T) against its 124 public values, as
 /// `TransactVerifierP100T.verify(proof, pv)` does.
 pub fn verify_transact(proof: &[u8], pv: &[u32]) -> Result<(), VerifyError> {
     transact_verifier().verify(proof, &field_values(pv)?)?;
     Ok(())
 }
 
-/// Verifies a consolidation proof (`ConsolidateAir<8, 1>`, P100T) against its 93 public values,
+/// Verifies a consolidation proof (`ConsolidateAir<8, 1>`, P100T) against its 173 public values,
 /// as `ConsolidateVerifierP100T.verify(proof, pv)` does.
 pub fn verify_consolidate(proof: &[u8], pv: &[u32]) -> Result<(), VerifyError> {
     consolidate_verifier().verify(proof, &field_values(pv)?)?;

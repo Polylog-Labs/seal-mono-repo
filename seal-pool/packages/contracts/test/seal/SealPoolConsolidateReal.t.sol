@@ -45,7 +45,7 @@ contract SealPoolConsolidateRealTest is Test {
 
         verifier = new TransactVerifierP100T(address(new TransactP100TData()));
         cverifier = new ConsolidateVerifierP100T(address(new ConsolidateP100TData()));
-        hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
+        hasher = deployCode("Blake3Path.sol:Blake3Path");
         address t = vm.parseJsonAddress(json, ".token");
         deployCodeTo("test/seal/mocks/MockERC20.sol:MockERC20", t);
         token = MockERC20(t);
@@ -85,9 +85,9 @@ contract SealPoolConsolidateRealTest is Test {
 
     function consolidateCall() internal view returns (bytes memory) {
         uint256[] memory a = vm.parseJsonUintArray(json, ".consolidate.pv");
-        require(a.length == 93, "pv length");
-        uint256[93] memory pv;
-        for (uint256 i = 0; i < 93; ++i) {
+        require(a.length == 173, "pv length");
+        uint256[173] memory pv;
+        for (uint256 i = 0; i < 173; ++i) {
             pv[i] = a[i];
         }
         return abi.encodeCall(
@@ -105,9 +105,9 @@ contract SealPoolConsolidateRealTest is Test {
 
     function withdrawCall() internal view returns (bytes memory) {
         uint256[] memory a = vm.parseJsonUintArray(json, ".withdraw.pv");
-        require(a.length == 76, "pv length");
-        uint256[76] memory pv;
-        for (uint256 i = 0; i < 76; ++i) {
+        require(a.length == 124, "pv length");
+        uint256[124] memory pv;
+        for (uint256 i = 0; i < 124; ++i) {
             pv[i] = a[i];
         }
         return abi.encodeCall(
@@ -232,8 +232,8 @@ contract SealPoolConsolidateRealTest is Test {
     function test_tampered_output_reverts() public {
         pool.commitRoot();
         bytes memory c = consolidateCall();
-        // pv[72] (first limb of cmOut) sits at 4 + 32 (proof offset) + 72·32 of the call.
-        uint256 at = 4 + 32 + 72 * 32 + 31;
+        // pv[144] (first limb of cmOut) sits at 4 + 32 (proof offset) + 144·32 of the call.
+        uint256 at = 4 + 32 + 144 * 32 + 31;
         c[at] = bytes1(uint8(c[at]) ^ 1);
         vm.prank(relayer);
         (bool ok,) = address(pool).call(c);

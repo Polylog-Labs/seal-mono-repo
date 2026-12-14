@@ -149,7 +149,7 @@ contract IntentAdapterOrdersTest is AdapterBase {
     function sameInput(Intent memory b, Intent memory a)
         internal
         view
-        returns (uint256[76] memory)
+        returns (uint256[124] memory)
     {
         TransactPV.Statement memory s;
         s.root = pool.currentRoot();

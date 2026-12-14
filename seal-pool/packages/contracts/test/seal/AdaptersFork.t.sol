@@ -69,7 +69,7 @@ contract AdaptersForkTest is Test {
         else vm.createSelectFork(rpc, blk);
         pool = new SealPool(
             new MockTransactVerifier(),
-            deployCode("Poseidon1KB16.sol:Poseidon1KB16"),
+            deployCode("Blake3Path.sol:Blake3Path"),
             IAaveV3(AAVE_POOL),
             IWETH(WETH),
             address(0),
@@ -103,7 +103,7 @@ contract AdaptersForkTest is Test {
 
     function pvOf(uint256 id, uint256 shares, TransactPV.Ctx memory c)
         internal
-        returns (uint256[76] memory)
+        returns (uint256[124] memory)
     {
         TransactPV.Statement memory s;
         s.root = pool.commitRoot();
@@ -223,7 +223,7 @@ contract AdaptersForkTest is Test {
         bytes32 pre = digest(nonce++);
         uint256 expiry = block.timestamp + 600;
         bytes32 memo = keccak256("convert");
-        uint256[76] memory pv = pvOf(
+        uint256[124] memory pv = pvOf(
             from,
             shares,
             TransactPV.Ctx(
@@ -273,7 +273,7 @@ contract AdaptersForkTest is Test {
             bytes32(0),
             block.timestamp + 600
         );
-        uint256[76] memory pv = pvOf(ethAave, burn, context);
+        uint256[124] memory pv = pvOf(ethAave, burn, context);
         uint256 idleBefore = address(pool).balance;
 
         vm.prank(submitter);

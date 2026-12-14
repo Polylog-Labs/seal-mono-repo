@@ -30,16 +30,16 @@ use seal_core::tree::Tree;
 
 /// Public-value offsets of `TransactAir<2, 3>` (SPEC §2.2): root, nf[2], cmOut[3].
 pub const PV_ROOT: usize = 0;
-pub const PV_NF: usize = 8;
-pub const PV_CM_OUT: usize = 24;
+pub const PV_NF: usize = 16;
+pub const PV_CM_OUT: usize = 48;
 pub const N_OUT: usize = 3;
 /// Public values of a transact proof.
-pub const PV_LEN: usize = 76;
-pub const DIGEST_LEN: usize = 8;
+pub const PV_LEN: usize = 124;
+pub const DIGEST_LEN: usize = seal_core::hash::DIGEST;
 const TRANSACT_SIG: &str =
-    "transact(bytes,uint256[76],address,address,uint256,bytes32,bytes32,bytes32,uint256)";
+    "transact(bytes,uint256[124],address,address,uint256,bytes32,bytes32,bytes32,uint256)";
 const TRANSACT_FOR_ACTION_SIG: &str =
-    "transactForAction(bytes,uint256[76],address,uint256,bytes32,bytes32,bytes32,uint256)";
+    "transactForAction(bytes,uint256[124],address,uint256,bytes32,bytes32,bytes32,uint256)";
 
 /// A proof checked by Plonky3 and the flat EVM verifier: its public values and verifier
 /// calldata.

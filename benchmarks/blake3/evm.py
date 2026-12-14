@@ -18,9 +18,13 @@ poseidon = Path(
 )
 baseline = "64827ac5d7a8d528ac2e086a8aa31c9701b52cda"
 source = subprocess.check_output(["git", "show", f"{baseline}:{poseidon}"], text=True)
+path = poseidon.with_name("Blake3Path.sol")
 spec = {
     "language": "Solidity",
-    "sources": {"Hashes.sol": {"content": Path("Hashes.sol").read_text()}},
+    "sources": {
+        "benchmarks/blake3/Hashes.sol": {"content": Path("Hashes.sol").read_text()},
+        str(path): {"content": (Path("../..") / path).read_text()},
+    },
     "settings": {
         "optimizer": {"enabled": True, "runs": 833},
         "viaIR": True,
@@ -37,7 +41,8 @@ for e in out.get("errors", []):
         raise ValueError(e["formattedMessage"])
 codes = {
     k: v["evm"]["deployedBytecode"]["object"]
-    for k, v in out["contracts"]["Hashes.sol"].items()
+    for contracts in out["contracts"].values()
+    for k, v in contracts.items()
 }
 spec["sources"] = {poseidon.name: {"content": source}}
 spec["settings"]["viaIR"] = False

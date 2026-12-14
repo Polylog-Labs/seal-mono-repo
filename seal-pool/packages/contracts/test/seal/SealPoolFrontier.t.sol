@@ -119,7 +119,7 @@ contract SealPoolFrontierTest is SealPoolBase {
         seedRepeated(start);
         TransactPV.Statement memory s = stmt(0, 1);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         bytes32 first = pool.branch(0);
         bytes32 second = pool.branch(1);
         vm.expectRevert(SealPool.TreeFull.selector);

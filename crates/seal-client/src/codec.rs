@@ -1,5 +1,5 @@
-//! Encodings of the client side: hex, 32-byte ABI words, digests (docs/SPEC.md §0.3: limb 0 in
-//! the top 32 bits) and the pool's leaves. Shared by the CLI and the browser prover.
+//! Encodings of the client side: hex, 32-byte ABI words, 32-byte BLAKE3
+//! digests and the pool's leaves. Shared by the CLI and the browser prover.
 
 use std::array;
 
@@ -10,7 +10,7 @@ use sha3::{Digest as _, Keccak256};
 use seal_core::F;
 use seal_core::evm::sol;
 use seal_core::hash::Digest;
-pub use seal_core::hash::{digest_word, word_digest};
+pub use seal_core::hash::{digest_word, from_bytes};
 use seal_core::tree::Tree;
 
 pub fn hex(b: &[u8]) -> String {
@@ -43,9 +43,9 @@ pub fn addr(s: &str) -> Result<[u8; 20]> {
         .map_err(|_| anyhow!("address must be 20 bytes: {s}"))
 }
 
-/// A digest from its bytes32 form, every limb canonical.
+/// All byte strings of length 32 are valid BLAKE3 digests.
 pub fn digest_of(w: &[u8; 32]) -> Result<Digest> {
-    word_digest(w).ok_or_else(|| anyhow!("non-canonical digest limb"))
+    Ok(from_bytes(w))
 }
 
 /// A digest from hex.
@@ -147,63 +147,38 @@ mod tests {
     use p3_field::PrimeCharacteristicRing;
     use rand::{Rng, RngExt};
 
-    /// `bytes32 ↔ 8 limbs` (docs/SPEC.md §0.3): a canonical digest survives the word and back;
-    /// a word decodes exactly when its eight big-endian limbs are < p, and then re-encodes to
-    /// itself. So each digest has one word and each accepted word one digest.
+    /// Each digest has exactly one byte encoding, including the high bits.
     #[test]
     fn digest_word_round_trips() {
         let mut rng = crate::tests_rng::seeded(0x5eed_0044);
         for _ in 0..2000 {
-            let d: Digest = array::from_fn(|_| F::new(rng.random_range(0..F::ORDER_U32)));
+            let d: Digest = array::from_fn(|_| F::from_u16(rng.random()));
             assert_eq!(digest_of(&digest_word(&d)).unwrap(), d);
             let mut w = [0u8; 32];
             rng.fill_bytes(&mut w);
-            // Push about half the limbs to the top of the range, some past p.
-            for i in 0..8 {
-                if rng.random::<bool>() {
-                    w[4 * i] |= 0x7f;
-                }
-            }
-            let canonical = (0..8).all(|i| {
-                u32::from_be_bytes(w[4 * i..4 * i + 4].try_into().unwrap()) < F::ORDER_U32
-            });
-            match digest_of(&w) {
-                Ok(d) => {
-                    assert!(canonical);
-                    assert_eq!(digest_word(&d), w);
-                }
-                Err(_) => assert!(!canonical),
-            }
+            assert_eq!(digest_word(&digest_of(&w).unwrap()), w);
         }
-        let top = digest_word(&[F::NEG_ONE; 8]);
-        assert_eq!(digest_of(&top).unwrap(), [F::NEG_ONE; 8]);
+        let top = [F::from_u16(u16::MAX); 16];
+        assert_eq!(digest_word(&top), [255; 32]);
+        assert_eq!(digest_of(&[255; 32]).unwrap(), top);
     }
 
     #[test]
     fn leaves_parse_by_index() {
-        let a = digest_hex(&[F::ONE; 8]);
-        let b = digest_hex(&[F::TWO; 8]);
+        let a = digest_hex(&[F::ONE; 16]);
+        let b = digest_hex(&[F::TWO; 16]);
         let text = format!("0x1 {b} {a}\n\n0 {a}\n");
         let l = parse_leaves(text.lines()).unwrap();
-        assert_eq!(l, vec![[F::ONE; 8], [F::TWO; 8], [F::ONE; 8]]);
+        assert_eq!(l, vec![[F::ONE; 16], [F::TWO; 16], [F::ONE; 16]]);
         assert!(parse_leaves([format!("1 {b}").as_str()]).is_err());
         assert!(parse_leaves([format!("0 {a}").as_str(), format!("0 {b}").as_str()]).is_err());
     }
 
     #[test]
     fn words_and_digests_round_trip() {
-        let d = [
-            F::new(7),
-            F::ONE,
-            F::TWO,
-            F::ZERO,
-            F::ONE,
-            F::TWO,
-            F::new(3),
-            F::new(9),
-        ];
+        let d = array::from_fn(|i| F::from_u16((i as u16) * 257));
         assert_eq!(digest(&digest_hex(&d)).unwrap(), d);
-        assert!(digest(&hex(&[0xff; 32])).is_err());
+        assert_eq!(digest_word(&digest(&hex(&[0xff; 32])).unwrap()), [0xff; 32]);
         assert_eq!(word("0x1").unwrap(), u_word(1));
         assert!(addr("0x01").is_err());
     }

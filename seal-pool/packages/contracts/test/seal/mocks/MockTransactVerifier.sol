@@ -13,7 +13,7 @@ contract MockTransactVerifier is ITransactVerifier {
         accept = a;
     }
 
-    function verify(bytes calldata, uint256[76] calldata) external view returns (bool) {
+    function verify(bytes calldata, uint256[124] calldata) external view returns (bool) {
         if (!accept) revert VerifyFailed(0);
         return true;
     }
@@ -21,7 +21,7 @@ contract MockTransactVerifier is ITransactVerifier {
 
 /// Returns false instead of reverting: the pool must not take that as a pass.
 contract FalseTransactVerifier is ITransactVerifier {
-    function verify(bytes calldata, uint256[76] calldata) external pure returns (bool) {
+    function verify(bytes calldata, uint256[124] calldata) external pure returns (bool) {
         return false;
     }
 }

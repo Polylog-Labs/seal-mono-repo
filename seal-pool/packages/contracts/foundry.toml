@@ -4,7 +4,6 @@ tab_width = 4
 ignore = [
   # Preserve generated sources exactly. Use Foundry 1.5.1 for first-party formatting.
   # The verifiers are reproduced by the Solidity generator.
-  'src/contracts/seal/verifiers/Poseidon1KB16.sol',
   'src/contracts/seal/verifiers/*Verifier*.sol',
   'src/contracts/seal/verifiers/*Constraints*.sol',
   'src/contracts/seal/verifiers/generated/*.sol',
@@ -54,17 +53,16 @@ ignored_error_codes = ["license", "code-size", "init-code-size", "transient-stor
 # They take the settings above (solc, EVM version, no metadata) and the restrictions below.
 # They need via-IR at 500 runs or more: the batch root verifier fits EIP-170 at 2,700 runs, the two
 # constraint stages (generated straight-line Yul) only at 500, and the verifiers that deploy the stages
-# compile at 500 too. The hasher is straight-line assembly, built without via-IR. A restriction also
+# compile at 500 too. A restriction also
 # applies to every file that imports the restricted one, so the pool and the adapters take a minimum,
 # not an exact run count, and a suite that imports a verifier and the pool compiles at 500.
 additional_compiler_profiles = [
   { name = "hbs", via_ir = true, optimizer_runs = 833 },
-  { name = "hbs-no-ir", via_ir = false, optimizer_runs = 833 },
   { name = "hbs-root16", via_ir = true, optimizer_runs = 2700 },
   { name = "hbs-stage", via_ir = true, optimizer_runs = 500 },
 ]
 compilation_restrictions = [
-  { paths = "src/contracts/seal/verifiers/Poseidon1KB16.sol", via_ir = false, optimizer_runs = 833 },
+  { paths = "src/contracts/seal/verifiers/Blake3Path.sol", via_ir = true, optimizer_runs = 833 },
   { paths = "src/contracts/seal/verifiers/RootVerifierTransact16P100.sol", via_ir = true, optimizer_runs = 2700 },
   { paths = "src/contracts/seal/verifiers/TransactConstraintsP100T.sol", via_ir = true, optimizer_runs = 500 },
   { paths = "src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol", via_ir = true, optimizer_runs = 500 },

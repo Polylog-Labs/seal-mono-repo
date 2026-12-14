@@ -9,7 +9,7 @@ contract TransactVerifierP100THarness is TransactVerifierP100T {
     constructor(address d) TransactVerifierP100T(d) { }
 
     /// Runs the verifier up to `stage` and returns that stage's raw memory dump.
-    function run(bytes calldata proof, uint256[76] calldata pv, uint256 stage) external view {
+    function run(bytes calldata proof, uint256[124] calldata pv, uint256 stage) external view {
         _verify(proof, pv, stage);
     }
 }
@@ -23,10 +23,10 @@ contract TransactVerifierP100Test is Test {
     TransactVerifierP100THarness v;
     address data;
     bytes proof;
-    uint256[76] pv;
+    uint256[124] pv;
     string json;
     bytes proof2;
-    uint256[76] pv2;
+    uint256[124] pv2;
 
     function setUp() public {
         data = address(new TransactP100TData());
@@ -36,11 +36,11 @@ contract TransactVerifierP100Test is Test {
         (proof2, pv2) = load(vm.readFile(WITHDRAW_FIXTURE));
     }
 
-    function load(string memory j) internal pure returns (bytes memory p, uint256[76] memory q) {
+    function load(string memory j) internal pure returns (bytes memory p, uint256[124] memory q) {
         p = vm.parseJsonBytes(j, ".calldata");
         uint256[] memory a = vm.parseJsonUintArray(j, ".pv");
-        require(a.length == 76, "pv length");
-        for (uint256 i = 0; i < 76; i++) {
+        require(a.length == 124, "pv length");
+        for (uint256 i = 0; i < 124; i++) {
             q[i] = a[i];
         }
     }
@@ -52,7 +52,7 @@ contract TransactVerifierP100Test is Test {
         }
     }
 
-    function stage(bytes memory p, uint256[76] memory q, uint256 s) internal view returns (bytes memory out) {
+    function stage(bytes memory p, uint256[124] memory q, uint256 s) internal view returns (bytes memory out) {
         bool ok;
         (ok, out) = address(v).staticcall(abi.encodeCall(v.run, (p, q, s)));
         require(ok, "stage reverted");
@@ -64,7 +64,7 @@ contract TransactVerifierP100Test is Test {
         }
     }
 
-    function accepts(bytes memory p, uint256[76] memory q) internal view returns (bool) {
+    function accepts(bytes memory p, uint256[124] memory q) internal view returns (bool) {
         (bool ok, bytes memory ret) = address(v).staticcall(abi.encodeCall(v.verify, (p, q)));
         return ok && ret.length == 32 && abi.decode(ret, (bool));
     }
@@ -90,7 +90,7 @@ contract TransactVerifierP100Test is Test {
         assertEq(word(out, 2), pack(json, ".quotient"), "quotient");
     }
 
-    function report(string memory name, bytes memory p, uint256[76] memory q) internal view {
+    function report(string memory name, bytes memory p, uint256[124] memory q) internal view {
         bytes memory cdata = abi.encodeCall(v.verify, (p, q));
         uint256 g = gasleft();
         (bool ok,) = address(v).staticcall(cdata);
@@ -125,7 +125,7 @@ contract TransactVerifierP100Test is Test {
             vm.skip(true);
             return;
         }
-        (bytes memory p, uint256[76] memory q) = load(vm.readFile(path));
+        (bytes memory p, uint256[124] memory q) = load(vm.readFile(path));
         uint256 g = gasleft();
         bool ok = accepts(p, q);
         uint256 used = g - gasleft();
@@ -140,8 +140,8 @@ contract TransactVerifierP100Test is Test {
     /// Every public value is bound: root, nullifiers, output commitments, pubAsset, publicOut and
     /// ctx (the last bound by the transcript only).
     function test_rejects_every_public_value_change() public view {
-        for (uint256 i = 0; i < 76; i++) {
-            uint256[76] memory q = pv2;
+        for (uint256 i = 0; i < 124; i++) {
+            uint256[124] memory q = pv2;
             q[i] = (q[i] + 1) % P;
             assertFalse(accepts(proof2, q), "changed public value accepted");
         }
@@ -153,7 +153,7 @@ contract TransactVerifierP100Test is Test {
     }
 
     function test_rejects_public_value_out_of_range() public {
-        uint256[76] memory q = pv;
+        uint256[124] memory q = pv;
         q[40] = P;
         vm.expectRevert(abi.encodeWithSelector(TransactVerifierP100T.VerifyFailed.selector, 3));
         v.verify(proof, q);
@@ -220,7 +220,7 @@ contract TransactVerifierP100TProfile is TransactVerifierP100Test {
     /// 4 verify (queries, FRI, Merkle).
     function test_profile_stages() public view {
         bytes memory p = proof;
-        uint256[76] memory q = pv;
+        uint256[124] memory q = pv;
         uint256 prev;
         for (uint256 s = 1; s <= 4; s++) {
             bytes memory cdata = s < 4 ? abi.encodeCall(v.run, (p, q, s)) : abi.encodeCall(v.verify, (p, q));

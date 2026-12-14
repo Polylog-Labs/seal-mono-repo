@@ -20,8 +20,8 @@ sol! {
 
 /// Queries of the 16-slot root key (`NUM_QUERIES` in RootTransact16P100Constants.sol).
 const ROOT16_QUERIES: usize = 20;
-/// Bytes of one slot's public values in `slots.packed`: 76 little-endian Montgomery words.
-pub const SLOT_BYTES: usize = 304;
+/// Bytes of one slot's public values in `slots.packed`: 124 little-endian Montgomery words.
+pub const SLOT_BYTES: usize = 4 * crate::domain::stark::TRANSACT_VALUES;
 
 /// A slot's side data, as `settle` takes it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

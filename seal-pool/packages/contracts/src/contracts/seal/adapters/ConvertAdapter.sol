@@ -121,7 +121,7 @@ contract ConvertAdapter {
     /// @return shares Its shares of `toPosition`.
     function convert(
         bytes calldata proof,
-        uint256[76] calldata pv,
+        uint256[124] calldata pv,
         address relayer,
         uint256 fee,
         uint256 toPosition,

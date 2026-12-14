@@ -14,7 +14,7 @@ contract SealPoolTransactTest is SealPoolBase {
         depositEth(alice, 1 ether);
         TransactPV.Statement memory s = stmt(0, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0.01 ether);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         vm.expectCall(address(verifier), abi.encodeCall(ITransactVerifier.verify, (hex"", pv)));
         vm.expectEmit(address(pool));
         emit SealPool.Transact(
@@ -34,7 +34,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_relayer_zero_pays_sender() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, address(0), 0.1 ether);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.prank(bob);
         send(pv, c);
         assertEq(recipient.balance, 0.9 ether);
@@ -73,7 +73,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_transfer_rejects_fee_or_asset_without_output() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(address(0), relayer, 1);
-        uint256[76] memory pv = pvOf(stmt(0, 0), c);
+        uint256[124] memory pv = pvOf(stmt(0, 0), c);
         vm.expectRevert(SealPool.FeeTooHigh.selector);
         send(pv, c);
         c = ctxOf(address(0), relayer, 0);
@@ -95,7 +95,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_zero_recipient_with_net_rejected() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(address(0), relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.expectRevert(SealPool.ZeroRecipient.selector);
         send(pv, c);
     }
@@ -103,7 +103,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_fee_above_assets_rejected() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 1 ether + 1);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.expectRevert(SealPool.FeeTooHigh.selector);
         send(pv, c);
     }
@@ -111,7 +111,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_shares_above_supply_rejected() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether + 1), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether + 1), c);
         vm.expectRevert(SealPool.SharesExceedSupply.selector);
         send(pv, c);
     }
@@ -122,7 +122,7 @@ contract SealPoolTransactTest is SealPoolBase {
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
         send(pvOf(s, c), c);
         // Same pair again.
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         vm.expectRevert(SealPool.AlreadySpent.selector);
         send(pv, c);
         // One spent nullifier in either slot of a fresh proof.
@@ -143,7 +143,7 @@ contract SealPoolTransactTest is SealPoolBase {
         TransactPV.Statement memory s = stmt(0, 1 ether);
         s.nf[1] = s.nf[0];
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         vm.expectRevert(SealPool.DuplicateNullifier.selector);
         send(pv, c);
     }
@@ -154,9 +154,9 @@ contract SealPoolTransactTest is SealPoolBase {
         uint256 eligible = pool.rootTime(spend.root) + pool.REFUND_DELAY();
         TransactPV.Ctx memory context = ctxOf(address(0), address(0), 0);
         context.expiry = eligible + 1;
-        uint256[76] memory claim = pvOf(spend, context);
+        uint256[124] memory claim = pvOf(spend, context);
         spend.refund = true;
-        uint256[76] memory refund = pvOf(spend, context);
+        uint256[124] memory refund = pvOf(spend, context);
 
         vm.warp(eligible - 1);
         vm.expectRevert(SealPool.RefundTooEarly.selector);
@@ -175,7 +175,7 @@ contract SealPoolTransactTest is SealPoolBase {
         TransactPV.Statement memory s = stmt(0, 1 ether);
         s.root = digest(999);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         vm.expectRevert(SealPool.UnknownRoot.selector);
         send(pv, c);
     }
@@ -205,7 +205,7 @@ contract SealPoolTransactTest is SealPoolBase {
         depositEth(alice, 1 ether);
         TransactPV.Statement memory s = stmt(0, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0.1 ether);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         for (uint256 f = 0; f < 6; ++f) {
             TransactPV.Ctx memory d = ctxOf(recipient, relayer, 0.1 ether);
             if (f == 0) d.recipient = bob;
@@ -223,7 +223,7 @@ contract SealPoolTransactTest is SealPoolBase {
         send(pv, c);
         vm.chainId(block.chainid - 1);
         // Another pool: ctx built for a different pool address.
-        uint256[76] memory other = TransactPV.encode(s, address(0xbeef), c);
+        uint256[124] memory other = TransactPV.encode(s, address(0xbeef), c);
         vm.expectRevert(SealPool.ContextMismatch.selector);
         send(other, c);
         // The right one passes.
@@ -234,7 +234,7 @@ contract SealPoolTransactTest is SealPoolBase {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
         c.actionHash = keccak256("swap");
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.expectRevert(SealPool.ActionUnsupported.selector);
         send(pv, c);
     }
@@ -242,7 +242,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_expiry() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         vm.warp(c.expiry + 1);
         vm.expectRevert(SealPool.Expired.selector);
         send(pv, c);
@@ -253,7 +253,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_bad_proof() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         verifier.setAccept(false);
         vm.expectRevert(abi.encodeWithSelector(MockTransactVerifier.VerifyFailed.selector, 0));
         send(pv, c);
@@ -281,7 +281,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_non_canonical_values() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        uint256[124] memory pv = pvOf(stmt(0, 1 ether), c);
         pv[TransactPV.CM_OUT] = TransactPV.P;
         vm.expectRevert(
             abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, TransactPV.CM_OUT)
@@ -363,7 +363,7 @@ contract SealPoolTransactTest is SealPoolBase {
         aave.setPaused(true);
         TransactPV.Statement memory s = stmt(id, shares);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         vm.expectRevert("paused");
         send(pv, c);
         assertFalse(pool.nullifierSpent(s.nf[0]));
@@ -377,7 +377,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_unknown_mode_in_pub_asset() public {
         depositEth(alice, 1 ether);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(uint256(2) << 160, 1), c);
+        uint256[124] memory pv = pvOf(stmt(uint256(2) << 160, 1), c);
         vm.expectRevert(SealPool.SharesExceedSupply.selector);
         send(pv, c);
     }
