@@ -36,6 +36,7 @@ import {
   measuredGasDigest,
   measuredGasSourceFiles,
 } from "../../lib/measured-gas-sources.ts";
+import { batchLimits } from "../../lib/batch-cgroup.ts";
 import { devKey, startForkEnvironment } from "../../lib/position-fork.ts";
 import { checkBatchExpiry } from "./batch-expiry.ts";
 import {
@@ -406,6 +407,11 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
         await batchArtifacts(qualification),
         artifacts,
         "Qualification inputs changed during the run",
+      );
+      assert.deepEqual(
+        await batchLimits(),
+        host?.cgroupV2,
+        "Cgroup limits changed during qualification",
       );
       timing = batchTiming(
         await readFile(

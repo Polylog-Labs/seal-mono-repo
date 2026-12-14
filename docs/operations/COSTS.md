@@ -94,6 +94,8 @@ Keep the dated JSON files in `.local/batch-reports/` with the release evidence. 
 
 Run under the same resource limits as the service. Host memory can exceed the resources available inside a container. At startup, `processAvailableBytes` estimates what the test process can still use. `processConstraintBytes` records [Node’s estimate](https://nodejs.org/docs/latest-v22.x/api/process.html#processconstrainedmemory) of the OS constraint, or `null` if no finite constraint is reported. This can reflect a cgroup throttling threshold.
 
+The `cgroupV2` field records the lowest visible [Linux cgroup v2 limits](https://docs.kernel.org/admin-guide/cgroup-v2.html) on the rehearsal process and its ancestors at startup. Compare `memoryHighBytes` (throttling) with `memoryMaxBytes` (hard limit). `cpuQuotaCores` divides each CPU quota by its period before comparing, so fractional budgets survive. Siblings can share these budgets. A null field means no finite limit was visible for that setting. A null `cgroupV2` means the hierarchy could not be checked. The suite compares these values again after each settlement. Run the prover in the same group and keep its settings unchanged throughout the measurement.
+
 For each of the four signed hashes, the report pairs the signing time with the time the service first observed a confirmed receipt. This includes polling delay. Public builder acceptance and inclusion on Ethereum require separate measurements. Record the workload and worst remaining timeout and deadline margins alongside payouts and nullifier outcomes. Leave batching disabled on an unqualified host. A run that needed a retry, missed a deadline or exceeded available resources needs investigation before approval.
 
 ### Settlement at a withdrawal deadline

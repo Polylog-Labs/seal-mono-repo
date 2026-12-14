@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, statfs } from "node:fs/promises";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { resolve } from "node:path";
+import { batchLimits } from "./batch-cgroup.ts";
 import type { RehearsalFork } from "./rehearsal-fork.ts";
 
 /** Select the service and prover without changing the prover's resource defaults. */
@@ -158,6 +159,7 @@ export async function batchHost({ batch }: BatchRehearsal) {
     totalRamBytes: totalmem(),
     availableRamBytes: available * 1024,
     // A service or container can have less memory than /proc/meminfo reports.
+    cgroupV2: await batchLimits(),
     processAvailableBytes: process.availableMemory(),
     processConstraintBytes:
       Number.isSafeInteger(constraint) && constraint > 0 ? constraint : null,
