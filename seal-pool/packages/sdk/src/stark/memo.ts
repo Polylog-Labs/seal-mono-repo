@@ -399,6 +399,21 @@ export interface MemoNote {
   blind?: number[];
 }
 
+// The shared envelope codec also reads historical, full-width words. Only
+// this pool passes these values to seal-client's note_commitment helper.
+function validPoolNote({ position, value, precommitment, salt }: SealedNote) {
+  return (
+    position >= 0n &&
+    position < 1n << 161n &&
+    value >= 0n &&
+    value < 1n << 128n &&
+    salt === 0n &&
+    precommitment >= 0n &&
+    precommitment < 1n << 256n &&
+    readLimbs(word(precommitment)) !== undefined
+  );
+}
+
 /**
  * The memo of a note paid to `receiver` (its 1,216-byte viewing key): its position, shares and
  * precommitment, and for a pending note its `refundPk` and `rho` (role 5) or for a direct payment
@@ -412,16 +427,19 @@ export function sealNoteMemo(
   note: MemoNote,
   random: (length: number) => Uint8Array = randomBytes,
 ): string {
+  const fields: SealedNote = {
+    scope: scopeOf(chainId, pool),
+    position: BigInt(note.position),
+    value: note.shares,
+    precommitment: BigInt(note.precommitment),
+    salt: 0n,
+    ...(note.pending ? { pending: note.pending } : {}),
+    ...(note.blind ? { blind: note.blind } : {}),
+  };
+  if (!validPoolNote(fields) || (fields.pending && fields.blind))
+    throw new RangeError("Invalid pool note");
   const plaintext = notePlaintext(
-    {
-      scope: scopeOf(chainId, pool),
-      position: BigInt(note.position),
-      value: note.shares,
-      precommitment: BigInt(note.precommitment),
-      salt: 0n,
-      ...(note.pending ? { pending: note.pending } : {}),
-      ...(note.blind ? { blind: note.blind } : {}),
-    },
+    fields,
     random(
       PLAINTEXT_BYTES -
         (note.pending
@@ -443,10 +461,15 @@ export function openNoteMemo(
   pool: string,
   memo: string | Uint8Array,
 ): MemoNote | undefined {
+  if (typeof memo === "string") {
+    const digits = memo.startsWith("0x") ? memo.slice(2) : memo;
+    if (digits.length !== 2 * MEMO_BYTES || !/^[0-9a-fA-F]+$/.test(digits))
+      return undefined;
+  } else if (!(memo instanceof Uint8Array)) return undefined;
   const bytes = typeof memo === "string" ? unhex(memo) : memo;
   const plaintext = openEnvelope(viewing.publicKey, viewing.secretKey, bytes);
   const note = plaintext && readNote(plaintext);
-  if (!note || note.scope !== scopeOf(chainId, pool) || note.salt !== 0n)
+  if (!note || note.scope !== scopeOf(chainId, pool) || !validPoolNote(note))
     return undefined;
   return {
     position: `0x${note.position.toString(16).padStart(64, "0")}`,
