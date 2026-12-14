@@ -3171,11 +3171,13 @@ Instructions are 8 bytes, `op | dst | a | b`:
 | Op | Meaning |
 |---|---|
 | `MUL`, `ADD`, `SUB`, `NEG` | One arithmetic node. |
-| `LIN dst, n` | V[dst] = Σ V[slot_i]·c_i over the n terms that follow, two per word (`slot:16 \| coefficient index:16`), for base constants c_i. Accumulates lazily in 85-bit lanes and reduces once. |
+| `LIN dst, n` | V[dst] = Σ V[slot_i]·c_i over the n terms that follow, two per word (`slot:16 \| coefficient index:16`), for base constants c_i. Accumulates lanes (0, 2), (1, 3) and 4 in three words and reduces once. |
 | `FOLD a, k` | acc += V[a]·α^k, k from the constraint's global index. |
 
 * A linear subtree (sums, differences, negations and products by constants, whose inner nodes
-  have no other use) becomes one `LIN`.
+  have no other use) becomes one instruction. After merging repeated operands, two
+  terms with weights (1, 1) use `ADD` and weights (1, p − 1) use `SUB` in operand order.
+  Each saves the 8-byte term word. Other linear forms use `LIN`.
 * Each table checks `folded == quotient · Z_H(ζ)`, without inverting Z_H.
 * The quotient is recombined from its chunks with the constants
   `K_c = Π_{j≠c} 1/(s_c^N·s_j^{−N} − 1)` of the key.

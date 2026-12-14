@@ -211,6 +211,11 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
   unless (normalized.splitOn linearTerm).length == 3 do
     throw (IO.userError s!"{stem}: expected both OP_LIN term accumulations")
   let sites := [
+    "uint256 internal constant EF_L1 = 0x1000000000000200000000000040000000000008000000000001;",
+    "uint256 internal constant EF_K32 = 0x80ffffff0000101fffffe0000203fffffc0000407fffff8000080ffffff;",
+    "uint256 internal constant EF_PL = 0x7f00000100000fe00000200001fc00000400003f800000800007f000001;",
+    "case 1 { mstore(vp(and(shr(40, w), 0xffff)), ef_add(mload(vp(and(shr(24, w), 0xffff))), mload(vp(and(shr(8, w), 0xffff))))) }",
+    "case 2 { mstore(vp(and(shr(40, w), 0xffff)), ef_sub(mload(vp(and(shr(24, w), 0xffff))), mload(vp(and(shr(8, w), 0xffff))))) }",
     "uint256 internal constant LIN_EVEN = 0x0001ffffffffffffc0000000000007ffffffffffff;",
     "uint256 internal constant LIN_ODD = 0xffffffffffffe0000000000003ffffffffffff8000000000000;",
     "uint256 internal constant LIN_MASK = 0x3fffffffffffffffffffffffff;",

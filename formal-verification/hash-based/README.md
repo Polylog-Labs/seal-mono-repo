@@ -714,6 +714,14 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `linear_result` proves that reducing the three accumulator words and
   packing the results yields the five sums modulo the field prime.
   The source check compares the masks, both term updates and the reduction.
+  [RootLinear](arklib/SealStark/RootLinear.lean) extracts `ef_red`, `ef_add`
+  and `ef_sub` from the generated root verifier. For canonical packed inputs,
+  `add_correct` and `sub_correct` prove that the resulting word equals the
+  linear form with weights (1, 1) or (1, p − 1), respectively. `same_word`
+  compares both results to the three OP_LIN accumulators. The source
+  check pins the three lane constants and the two instruction handlers.
+  These results assume the compiler selects the right operands and the
+  interpreter loads canonical values from those slots.
   For the direct verifiers,
   `PackedProduct.periodic_block` combines two 16-term blocks. The
   `full_round_lane`, `periodic_lane` and `fused_lane` lemmas check the

@@ -1,5 +1,6 @@
 import SealStark.DirectRootGate
 import SealStark.PackedProduct
+import SealStark.RootLinear
 
 /- From arklib, run lake env lean ../evidence/DirectRootAxioms.lean after lake build. -/
 
@@ -22,3 +23,6 @@ import SealStark.PackedProduct
 #print axioms SealStark.PackedProduct.linear_sum_bound
 #print axioms SealStark.PackedProduct.linear_lanes
 #print axioms SealStark.PackedProduct.linear_result
+#print axioms SealStark.RootLinear.add_correct
+#print axioms SealStark.RootLinear.sub_correct
+#print axioms SealStark.RootLinear.same_word

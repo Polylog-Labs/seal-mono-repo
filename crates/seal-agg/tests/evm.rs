@@ -5,12 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use seal_agg::batch::{Aggregator, Batch, P100_BATCH, TEST_BATCH};
 use seal_agg::child::{Child, Transact};
-use seal_agg::evm::compile::{compile, fill_v, run};
+use seal_agg::evm::compile::{OP_LIN, compile, fill_v, run};
 use seal_agg::evm::key::Node;
 use seal_agg::evm::verify::ef_any;
 use seal_agg::evm::{Layout, RootKey, Verifier, VerifyError, encode_root};
@@ -301,15 +301,25 @@ fn p100_compiled_programs_match() {
             let op = (p[pc] >> 56) as usize;
             ops[op] += 1;
             pc += 1;
-            if op == 9 {
+            if op == OP_LIN as usize {
                 let n = ((p[pc - 1] >> 24) & 0xffff) as usize;
+                if n == 2 {
+                    // Read both weights from the encoded program, independently of the compiler.
+                    let a = c.v.coef[((p[pc] >> 32) & 0xffff) as usize];
+                    let b = c.v.coef[(p[pc] & 0xffff) as usize];
+                    assert!(
+                        a != 1 || (b != 1 && b != F::ORDER_U32 - 1),
+                        "table {i}: ordinary add/sub encoded as LIN at word {}",
+                        pc - 1
+                    );
+                }
                 terms += n;
                 pc += n.div_ceil(2);
             }
         }
         eprintln!(
-            "table {} {}: mul {} neg {} fold {} lin {} ({} terms)",
-            i, v.key.tables[i].name, ops[3], ops[4], ops[6], ops[9], terms
+            "table {} {}: add {} sub {} mul {} neg {} fold {} lin {} ({} terms)",
+            i, v.key.tables[i].name, ops[1], ops[2], ops[3], ops[4], ops[6], ops[9], terms
         );
     }
 }
