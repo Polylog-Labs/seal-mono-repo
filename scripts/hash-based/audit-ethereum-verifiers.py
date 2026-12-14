@@ -43,7 +43,7 @@ def regenerated_sources(generator, key):
             if data != (expected / name).read_bytes():
                 raise ValueError(f"Regenerated verifier source mismatch at {name}")
             files[str(name)] = hashlib.sha256(data).hexdigest()
-        required = {"Poseidon1KB16.sol", "generated/Poseidon1Zeros.sol",
+        required = {"Blake3Path.sol", "generated/Blake3Zeros.sol",
                     "RootVerifierTransact16P100.sol", "generated/RootTransact16P100Constants.sol",
                     "generated/RootTransact16P100Data.sol"}
         for profile in ("Transact", "Consolidate"):
@@ -89,10 +89,10 @@ def audit(run, local_evm, block, generator):
     if not (cfg["pool"].lower() == wallet["pool"].lower() == receipts["pool"].lower() == address("SealPool").lower()):
         raise ValueError("Wrong pool in wallet or deployment receipts")
     immutables = {
-        "SealPool": dict(verifier=address("TransactVerifierP100T"), hasher=address("Poseidon1KB16"),
+        "SealPool": dict(verifier=address("TransactVerifierP100T"), hasher=address("Blake3Path"),
                          aavePool=cfg["aavePool"], weth=cfg["weth"], rootVerifier=address("BatchSettlement"),
                          consolidateVerifier=address("ConsolidateVerifierP100T"), POOL_MANAGER=cfg["poolManager"]),
-        "Poseidon1KB16": {},
+        "Blake3Path": {},
         "BatchSettlement": {"aggregateVerifier": address("RootVerifierTransact16P100")},
         "RootVerifierTransact16P100": {f"DATA{i}": address(f"RootTransact16P100Data{i}") for i in range(3)},
     }

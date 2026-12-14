@@ -48,9 +48,12 @@ pub fn digest_of(w: &[u8; 32]) -> Result<Digest> {
     Ok(from_bytes(w))
 }
 
-/// A digest from hex.
+/// A raw, fixed-width BLAKE3 digest in hex.
 pub fn digest(s: &str) -> Result<Digest> {
-    digest_of(&word(s)?).with_context(|| format!("digest {s}"))
+    let bytes: [u8; 32] = unhex(s)?
+        .try_into()
+        .map_err(|_| anyhow!("digest must be 32 bytes"))?;
+    digest_of(&bytes)
 }
 
 pub fn digest_hex(d: &Digest) -> String {

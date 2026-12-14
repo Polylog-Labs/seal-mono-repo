@@ -232,7 +232,7 @@ impl Fixture {
         let verifier = d("TransactVerifierP100T", data.abi_encode()).await?;
         let cdata = d("ConsolidateP100TData", vec![]).await?;
         let cverifier = d("ConsolidateVerifierP100T", cdata.abi_encode()).await?;
-        let hasher = d("Poseidon1KB16", vec![]).await?;
+        let hasher = d("Blake3Path", vec![]).await?;
         let aave = d("MockAave:MockAavePool", vec![]).await?;
         let weth = d("MockERC20:MockWETH", vec![]).await?;
         let token = d("MockERC20:MockERC20", vec![]).await?;

@@ -24,7 +24,7 @@ const events = new Interface(poolAbi);
 export const calls = new Interface(settlementAbi);
 const submitted = events.getEvent("BatchSubmitted")!.topicHash;
 export const chainId = 11155111;
-const rowBytes = 304;
+const rowBytes = 496;
 type Event = Pick<Log, "address" | "data" | "topics">;
 
 export class EvidenceError extends Error {}
@@ -46,7 +46,7 @@ function unpack(packed: string, count: number) {
   if (count < 16) {
     const padding = bytes.subarray(count * rowBytes);
     check(
-      padding.subarray(48 * 4).every((byte) => byte === 0),
+      padding.subarray(96 * 4).every((byte) => byte === 0),
       "Invalid padding",
     );
     full.fill(padding, count * rowBytes);
@@ -55,25 +55,28 @@ function unpack(packed: string, count: number) {
 }
 
 // BatchSettlement._decode reads little-endian Montgomery words. TransactPV
-// concatenates digest limbs high first, but assets and shares low first.
+// stores each digest as sixteen little-endian pairs of bytes.
 function row(bytes: Buffer, slot: number) {
   const prime = 2_130_706_433n;
-  const values = Array.from({ length: 76 }, (_, index) => {
+  const values = Array.from({ length: 124 }, (_, index) => {
     const word = BigInt(bytes.readUInt32LE(slot * rowBytes + index * 4));
     check(word < prime, "Noncanonical public value");
     return (word * 1_057_030_144n) % prime;
   });
   const digest = (at: number) =>
-    values.slice(at, at + 8).reduce((d, x) => (d << 32n) | x, 0n);
+    values.slice(at, at + 16).reduce((d, x) => {
+      check(x < 65536n, "Noncanonical digest limb");
+      return (d << 16n) | ((x & 255n) << 8n) | (x >> 8n);
+    }, 0n);
   const limbs = (start: number, count: number, bits: bigint) =>
     values.slice(start, start + count).reduceRight((n, x) => {
       check(x < 1n << bits, "Noncanonical payout limb");
       return (n << bits) | x;
     }, 0n);
   return {
-    digests: [8, 16, 24, 32, 40].map(digest),
-    positionId: limbs(48, 6, 27n),
-    shares: limbs(54, 8, 16n),
+    digests: [16, 32, 48, 64, 80].map(digest),
+    positionId: limbs(96, 6, 27n),
+    shares: limbs(102, 8, 16n),
   };
 }
 

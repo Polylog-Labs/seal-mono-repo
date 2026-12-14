@@ -185,9 +185,9 @@ audit-pool: setup-contracts
 check-generated: generate-verifiers build-contracts
     {{node}} scripts/build/export-abis.ts --check
     git diff --exit-code -- \
-      seal-pool/packages/contracts/src/contracts/seal/verifiers/Poseidon1KB16.sol \
+      seal-pool/packages/contracts/src/contracts/seal/verifiers/Blake3Path.sol \
       seal-pool/packages/contracts/src/contracts/seal/verifiers/generated \
-      seal-pool/packages/contracts/test/fixtures/seal/poseidon1.json \
+      seal-pool/packages/contracts/test/fixtures/seal/blake3.json \
       seal-pool/packages/contracts/test/fixtures/seal/domains.json \
       docs/hash-based/SPEC.md \
       crates/seal-core/testdata/sdk-vectors.json \

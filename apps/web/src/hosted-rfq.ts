@@ -119,12 +119,12 @@ export function readMakerLeg(value: unknown): RfqLeg {
     typeof proof !== "string" ||
     !isHexString(proof) ||
     !Array.isArray(pv) ||
-    pv.length !== 76 ||
+    pv.length !== 124 ||
     !pv.every(
-      (x) =>
+      (x, index) =>
         typeof x === "string" &&
         /^\d{1,10}$/.test(x) &&
-        BigInt(x) < 2130706433n,
+        BigInt(x) < (index < 96 ? 65536n : 2130706433n),
     ) ||
     typeof relayer !== "string" ||
     fee !== "0" ||

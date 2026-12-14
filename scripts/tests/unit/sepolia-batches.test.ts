@@ -43,28 +43,28 @@ const submit = (rows: Buffer, slots: (typeof slot)[], target = pool) =>
 
 function fixture() {
   // Three real rows and one nonzero padding witness. The digest covers 16 rows.
-  const all = Buffer.alloc(16 * 304);
+  const all = Buffer.alloc(16 * 496);
   function put(index: number, value: bigint) {
     all.writeUInt32LE(Number((value << 32n) % 2_130_706_433n), index * 4);
   }
   function transfer(index: number) {
     const fields = [1, 2, 3, 4, 5].map((value, j) => {
-      const start = index * 76 + 8 + j * 8;
+      const start = index * 124 + 16 + j * 16;
       put(start, BigInt(index + 1));
-      put(start + 7, BigInt(value));
-      return toBeHex((BigInt(index + 1) << 224n) + BigInt(value), 32);
+      put(start + 15, BigInt(value << 8));
+      return toBeHex((BigInt(index + 1) << 248n) + BigInt(value), 32);
     });
     return encode("Transact", ...fields, index * 3, slot.memoHash, slot.hint);
   }
   const first = transfer(0);
   const second = transfer(2);
-  put(2 * 76 + 48, 9n);
-  put(2 * 76 + 49, 2n);
-  put(2 * 76 + 54, 10n);
-  put(2 * 76 + 55, 1n);
+  put(2 * 124 + 96, 9n);
+  put(2 * 124 + 97, 2n);
+  put(2 * 124 + 102, 10n);
+  put(2 * 124 + 103, 1n);
   const payout = [9n + (2n << 27n), 65546n, 65546n, address, feeTo, 6n];
-  for (let i = 3; i < 16; i++) put(i * 76, 31n);
-  const packed = all.subarray(0, 4 * 304);
+  for (let i = 3; i < 16; i++) put(i * 124, 31n);
+  const packed = all.subarray(0, 4 * 496);
   const slots = [slot, slot, withdrawal];
   const digest = keccak256(all);
   const logs = [
@@ -88,7 +88,7 @@ test("match real rows in order with one skipped slot, one fee and a deferred pay
 });
 
 test("16 rows have no extra padding witness and all five skip reasons are valid", () => {
-  const rows = Buffer.alloc(16 * 304);
+  const rows = Buffer.alloc(16 * 496);
   const data = submit(rows, Array(16).fill(slot));
   const logs = Array.from({ length: 16 }, (_, i) =>
     encode("BatchSlotSkipped", i, 1 + (i % 5)),
@@ -144,12 +144,12 @@ test("reject a different pool, shape, padding, field encoding, fee or memo", () 
       ),
     /transfer/,
   );
-  packed[3 * 304 + 192] = 1;
+  packed[3 * 496 + 384] = 1;
   assert.throws(() => checkSettlement(submit(packed, slots), logs), /padding/);
-  packed[3 * 304 + 192] = 0;
+  packed[3 * 496 + 384] = 0;
   packed.writeUInt32LE(2_130_706_433, 0);
   const digest = keccak256(
-    Buffer.concat([packed, ...Array(12).fill(packed.subarray(3 * 304))]),
+    Buffer.concat([packed, ...Array(12).fill(packed.subarray(3 * 496))]),
   );
   assert.throws(
     () =>

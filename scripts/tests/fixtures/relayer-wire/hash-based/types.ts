@@ -47,8 +47,8 @@
  * ```
  * `json` is the UTF-8 {@link Submission}, at most 16 KiB; `request.attachments` lists the
  * attachments' byte lengths and each action names its proof and memo by index. A frame is
- * exactly `quote.sizeClass` bytes: 98,304 (96 KiB) for `withdraw` and `transfer`, 196,608
- * (192 KiB) for `consolidate`. A proof is at most 90,000 bytes; a memo is exactly 1,502 bytes
+ * exactly `quote.sizeClass` bytes: 196,608 (192 KiB) for `withdraw` and `transfer`, 393,216
+ * (384 KiB) for `consolidate`. A proof is at most 170,000 bytes; a memo is exactly 1,502 bytes
  * with format byte `0x02` and hashes (keccak256) to its action's `memoHash`.
  *
  * ## Envelope
@@ -58,13 +58,13 @@
  * submissionKey, info = "seal.xwing.relay-key")` (32 bytes), and the frame sealed with
  * ChaCha20-Poly1305 under `nonce` with additional data
  * `"seal.relay-intent:" + hex(sha256("seal.relay-intent-id:" + quote.id)) + ":" + chainId + ":"
- * + lowercase(pool)`. Format 4 carries the ciphertext (frame and tag) in standard base64;
- * format 3 is refused with `unsupported_format`.
+ * + lowercase(pool)`. Format 5 carries the ciphertext (frame and tag) in standard base64;
+ * format 4 is refused with `unsupported_format`.
  *
  * ## Refused
  *
  * The relay rejects incompatible wire formats with `unsupported_format` (status 400, or 410 for the `/archive/*`
- * routes): envelope format 3, the operations `settle`, `collection`, `unwrap`, `direct`,
+ * routes): envelope formats 3 and 4, the operations `settle`, `collection`, `unwrap`, `direct`,
  * `convert` and `rfq`, and `feeAsset` quotes. Unknown operations get `unsupported_operation`.
  */
 
@@ -76,15 +76,15 @@ export type Decimal = string;
 /** Standard base64 with padding. */
 export type Base64 = string;
 
-export const SIZE_CLASSES = [98_304, 196_608] as const;
+export const SIZE_CLASSES = [196_608, 393_216] as const;
 export type SizeClass = (typeof SIZE_CLASSES)[number];
-export const ENVELOPE_FORMAT = 4;
+export const ENVELOPE_FORMAT = 5;
 export const MEMO_BYTES = 1_502;
 export const MEMO_FORMAT = 0x02;
-export const MAX_PROOF_BYTES = 90_000;
+export const MAX_PROOF_BYTES = 170_000;
 export const MAX_JSON_BYTES = 16_384;
-export const TRANSACT_VALUES = 76;
-export const CONSOLIDATE_VALUES = 93;
+export const TRANSACT_VALUES = 124;
+export const CONSOLIDATE_VALUES = 173;
 
 export type Operation = "withdraw" | "transfer" | "consolidate" | "convert";
 export const OPERATIONS: readonly Operation[] = [
@@ -219,7 +219,7 @@ export interface TransactAction {
   proof: number;
   /** Attachment index of the memo. */
   memo: number;
-  /** The 76 public values. */
+  /** The 124 public values. */
   pv: number[];
   recipient: Address;
   relayer: Address;
@@ -236,7 +236,7 @@ export interface ConsolidateAction {
   kind: "consolidate";
   proof: number;
   memo: number;
-  /** The 93 public values. */
+  /** The 173 public values. */
   pv: number[];
   relayer: Address;
   memoHash: Bytes32;
@@ -552,7 +552,7 @@ export interface RfqQuote {
 /** One side of a trade, as `RfqAdapter.settle` takes it. */
 export interface RfqLeg {
   proof: Hex;
-  /** The 76 public values of the transact, as decimal strings. */
+  /** The 124 public values of the transact, as decimal strings. */
   pv: Decimal[];
   relayer: Address;
   fee: Decimal;

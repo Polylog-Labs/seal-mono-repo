@@ -64,8 +64,8 @@ pub const BATCH_TAG: B256 = {
     }
     B256::new(word)
 };
-/// A batch client proof's bound (postcard `ClientProof`, about 95 KB), in the larger size class.
-pub const MAX_BATCH_PROOF_BYTES: usize = 120_000;
+/// A batch client proof's bound (postcard `ClientProof`), in the larger size class.
+pub const MAX_BATCH_PROOF_BYTES: usize = 360_000;
 
 /// How a quoted action reaches the chain: alone in its own transaction (`direct`), or as a slot
 /// of a 16-slot batch the relayer aggregates and settles once the fees cover it (`batch`).

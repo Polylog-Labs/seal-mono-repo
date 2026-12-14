@@ -740,7 +740,7 @@ fn the_signing_cap_keeps_the_worst_case_within_the_fees() {
 
 #[test]
 fn a_proofs_public_values_are_read_from_its_postcard_tail() {
-    let pv: Vec<u32> = (0..76).map(|i| i * 1_000_003 % 0x7f00_0001).collect();
+    let pv: Vec<u32> = (0..124).map(|i| i * 1_000_003 % 0x7f00_0001).collect();
     let proof = relay_wire::batch_proof("tail", &pv);
     assert_eq!(admission::proof_values(&proof), Some(pv));
     assert_eq!(admission::proof_values(&proof[..100]), None);

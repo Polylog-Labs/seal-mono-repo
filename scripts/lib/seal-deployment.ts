@@ -272,7 +272,7 @@ export async function deploySealPool(
   const at = (contract: Contract) => contract.getAddress();
 
   // The hasher, then the verifiers with their data contracts.
-  const hasher = await deploy("Poseidon1KB16");
+  const hasher = await deploy("Blake3Path");
   const transactData = await deploy("TransactP100TData");
   const transactVerifier = await deploy("TransactVerifierP100T", [
     await at(transactData),

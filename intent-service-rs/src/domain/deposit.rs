@@ -45,14 +45,6 @@ const HALF_ORDER: U256 = U256::from_be_slice(&[
     0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
 ]);
 
-/// A digest in the canonical form (SPEC §1.4): every 32-bit limb below the KoalaBear modulus, as
-/// `SealPool._isCanonical` checks a precommitment.
-pub fn canonical(word: B256) -> bool {
-    word.0
-        .chunks_exact(4)
-        .all(|limb| u32::from_be_bytes(limb.try_into().expect("four bytes")) < stark::P)
-}
-
 /// The adapter's EIP-712 domain.
 pub fn domain(chain_id: u64, adapter: Address) -> Eip712Domain {
     Eip712Domain::new(
@@ -256,7 +248,7 @@ impl QuoteRequest {
 
 impl Request {
     /// The request as the adapter takes it, after every check that needs no chain read: canonical
-    /// decimals, a nonzero canonical precommitment, a nonzero minimum of shares, a fee cap below
+    /// decimals, a nonzero precommitment, a nonzero minimum of shares, a fee cap below
     /// the amount, this relayer as executor, a position it sponsors and a deadline between
     /// `MIN_DEADLINE_SECONDS` and `MAX_DEADLINE_SECONDS` from `now`.
     pub fn checked(&self, config: &Config, now: u64) -> Result<DepositRequest, Refusal> {
@@ -278,7 +270,6 @@ impl Request {
         let deadline = uint(&self.deadline).map_err(|_| Refusal::Invalid)?;
         if self.owner.is_zero()
             || self.precommitment.is_zero()
-            || !canonical(self.precommitment)
             || min_shares.is_zero()
             || max_fee >= amount
             || deadline >= U256::from(u64::MAX)

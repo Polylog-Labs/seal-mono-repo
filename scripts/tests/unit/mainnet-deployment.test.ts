@@ -105,7 +105,7 @@ const byName = Object.fromEntries(
 );
 const dependencies: Record<string, Record<string, string>> = {
   [byName.SealPool]: {
-    hasher: byName.Poseidon1KB16,
+    hasher: byName.Blake3Path,
     verifier: byName.TransactVerifierP100T,
     consolidateVerifier: byName.ConsolidateVerifierP100T,
     rootVerifier: byName.BatchSettlement,
@@ -971,21 +971,18 @@ test("the Ethereum profile pins every named creation from the deployment rehears
 test("a valid Forge artifact for the first creation with different bytes fails preflight", async () => {
   const root = await mkdtemp(join(tmpdir(), "seal-partial-build-"));
   try {
-    const dir = join(
-      root,
-      "seal-pool/packages/contracts/out/Poseidon1KB16.sol",
-    );
+    const dir = join(root, "seal-pool/packages/contracts/out/Blake3Path.sol");
     await mkdir(dir, { recursive: true });
     await writeFile(
-      join(dir, "Poseidon1KB16.json"),
+      join(dir, "Blake3Path.json"),
       JSON.stringify({
-        ast: { absolutePath: "src/contracts/seal/Poseidon1KB16.sol" },
+        ast: { absolutePath: "src/contracts/seal/Blake3Path.sol" },
         bytecode: { object: "0x6000" },
       }),
     );
     await assert.rejects(
       readEthereumCreations(root),
-      /creation bytecode mismatch for Poseidon1KB16/,
+      /creation bytecode mismatch for Blake3Path/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

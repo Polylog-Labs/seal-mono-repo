@@ -13,7 +13,7 @@
  * - each ordinary note's nullifier comes from a key proof: a transact proof (the pool's own
  *   circuit) over the note at its leaf, in a tree that holds only the proof's notes, with the
  *   statement's digest as `memoHash` and `expiry = 0`. The verifier recomputes that tree's root with
- *   the pool's Poseidon1 hasher, so the proof's nullifiers are those notes' nullifiers. Only the
+ *   the pool's BLAKE3 hasher, so the proof's nullifiers are those notes' nullifiers. Only the
  *   holder of the account's `sk` can make it, so the proofs also sign the statement. The pool can
  *   never settle one: its expiry has passed and its root is not a pool root;
  * - a pending note's nullifier needs no key: `pendingNullifier(pendPre, cm, leaf, scope)`.
@@ -53,8 +53,8 @@ import type { HeldNote, PositionWallet } from "./wallet.js";
 // Format
 
 export const STATEMENT_FORMAT = "seal.statement";
-/** Version 2: the hash-based pool. Every other version is refused. */
-export const STATEMENT_VERSION = 2;
+/** Version 3 uses the BLAKE3 note and statement encoding. Every other version is refused. */
+export const STATEMENT_VERSION = 3;
 /** Limits that keep a hostile file from exhausting the verifier. */
 export const STATEMENT_LIMITS = Object.freeze({
   bytes: 8 * 1024 * 1024,
@@ -318,7 +318,7 @@ export function parseStatement(input: unknown): Statement {
     const covered = e.notes.map((k, j) => int(k, `proofs[${i}].notes[${j}]`, notes.length - 1));
     if (typeof e.proof !== "string" || !/^0x([0-9a-f]{2})+$/.test(e.proof) || e.proof.length > STATEMENT_LIMITS.bytes)
       fail(`proofs[${i}].proof`, "expected hex");
-    return { notes: covered, proof: e.proof, publicValues: elements(e.publicValues, `proofs[${i}].publicValues`, 76) };
+    return { notes: covered, proof: e.proof, publicValues: elements(e.publicValues, `proofs[${i}].publicValues`, 124) };
   });
   return {
     format: STATEMENT_FORMAT,
@@ -718,7 +718,7 @@ export function keyProofWitness(
 
 const ABI = AbiCoder.defaultAbiCoder();
 
-/** The pool's Poseidon1 hasher, through eth_call: the root of a tree of one or two leaves. */
+/** The pool's BLAKE3 hasher, through eth_call: the root of a tree of one or two leaves. */
 export function hasherReads(provider: Provider, hasher: string, blockTag?: number) {
   const call = async (data: string) => provider.call({ to: hasher, data, ...(blockTag !== undefined ? { blockTag } : {}) });
   let zeros: Promise<string[]> | undefined;
@@ -897,7 +897,7 @@ export async function buildStatement(
     if (!wallet.options.proofsVerifiedByProver && !helpers.verifyTransact(r.proof, r.publicValues))
       throw new Error("A key proof does not verify");
     batch.forEach((i, j) => {
-      if (pvDigest(r.publicValues, 8 + 8 * j) !== chosen[i].held.nf)
+      if (pvDigest(r.publicValues, 16 + 16 * j) !== chosen[i].held.nf)
         throw new Error("A key proof names another nullifier than the note’s");
     });
     proofs.push({ notes: batch, proof: r.proof, publicValues: r.publicValues });
@@ -1028,10 +1028,10 @@ export async function verifyStatement(
       if (notes.some((p) => p.note.kind !== "note")) return "covers a note that isn’t an ordinary note";
       if (new Set(notes.map((p) => p.note.position)).size !== 1) return "covers two positions";
       if (proof.notes.some((i) => covered.has(i))) return "covers a note another proof covers";
-      if (!pv.slice(62, 70).every((v, i) => v === ctx[i])) return "doesn’t sign this statement (its context isn’t the statement’s digest with an expired deadline)";
-      if (!pv.slice(70, 75).every((v, i) => v === scope[i])) return "is for another pool";
-      if (pv[75] !== 0) return "is a refund";
-      if (!pv.slice(54, 62).every((v) => v === 0)) return "takes value out of the pool";
+      if (!pv.slice(110, 118).every((v, i) => v === ctx[i])) return "doesn’t sign this statement (its context isn’t the statement’s digest with an expired deadline)";
+      if (!pv.slice(118, 123).every((v, i) => v === scope[i])) return "is for another pool";
+      if (pv[123] !== 0) return "is a refund";
+      if (!pv.slice(102, 110).every((v) => v === 0)) return "takes value out of the pool";
       if (!helpers.verifyTransact(proof.proof, pv)) return "doesn’t verify";
       return undefined;
     })();
@@ -1047,7 +1047,7 @@ export async function verifyStatement(
       continue;
     }
     notes.forEach((p, j) => {
-      p.nf = pvDigest(pv, 8 + 8 * j);
+      p.nf = pvDigest(pv, 16 + 16 * j);
       covered.set(p.index, k);
     });
   }

@@ -8,7 +8,7 @@
  * ```text
  * frame = be32(len(json)) ‖ json ‖ attachment_0 ‖ … ‖ attachment_{n-1} ‖ zero bytes
  * ```
- * A frame is exactly 98,304 bytes (96 KiB) for `withdraw` and `transfer`, 196,608 (192 KiB) for
+ * A frame is exactly 196,608 bytes (192 KiB) for `withdraw` and `transfer`, 393,216 (384 KiB) for
  * `consolidate` and for a batch slot (`route: "batch"`); the class follows the operation and the
  * route, never the amounts.
  */
@@ -87,13 +87,13 @@ export const BATCH_TAG = `0x${Array.from("seal/batch", (c) =>
 export const relayPaysPublicFee = (operation: RelayOperation) =>
   operation === "withdraw" || operation === "convert";
 /** The frame sizes: one transact, or a fee-paying transact and a consolidation. */
-export const RELAY_SIZE_CLASSES = [98_304, 196_608] as const;
+export const RELAY_SIZE_CLASSES = [196_608, 393_216] as const;
 export type RelaySizeClass = (typeof RELAY_SIZE_CLASSES)[number];
-export const RELAY_ENVELOPE_FORMAT = 4;
+export const RELAY_ENVELOPE_FORMAT = 5;
 export const RELAY_ENVELOPE_SUITE = 2;
-export const MAX_RELAY_PROOF_BYTES = 90_000;
-/** A batch slot's `ClientProof` (about 95.3 KB) is larger than a direct proof (about 78 KB). */
-export const MAX_RELAY_BATCH_PROOF_BYTES = 120_000;
+export const MAX_RELAY_PROOF_BYTES = 170_000;
+/** The batch proof uses the larger envelope, with room for metadata and a memo. */
+export const MAX_RELAY_BATCH_PROOF_BYTES = 360_000;
 export const MAX_RELAY_JSON_BYTES = 16_384;
 
 /**
@@ -104,7 +104,7 @@ export const relaySizeClass = (
   operation: RelayOperation,
   route: RelayRoute = "direct",
 ): RelaySizeClass =>
-  operation === "consolidate" || route === "batch" ? 196_608 : 98_304;
+  operation === "consolidate" || route === "batch" ? 393_216 : 196_608;
 
 /** The relayer's quote (`POST /relay/quote`). Send it back unchanged. */
 export interface RelayQuote {

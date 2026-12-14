@@ -58,7 +58,7 @@ const base = (): Statement => ({
   scope: { kind: "all" },
   account: { pk },
   notes: [{ kind: "note", leaf: 0, position: USDC.id, shares: "1000000", blind: BLIND }],
-  proofs: [{ notes: [0], proof: "0x00", publicValues: new Array(76).fill(0) }],
+  proofs: [{ notes: [0], proof: "0x00", publicValues: new Array(124).fill(0) }],
 });
 
 describe("format", () => {
@@ -75,6 +75,7 @@ describe("format", () => {
   it("parses its own output and refuses other versions, unknown fields and foreign notes", () => {
     const s = base();
     expect(parseStatement(JSON.stringify(s))).toEqual(s);
+    expect(() => parseStatement({ ...s, version: 2 })).toThrow(/version 2 isn’t supported/);
     expect(() => parseStatement({ ...s, version: 1 })).toThrow(/version 1 isn’t supported/);
     expect(() => parseStatement({ ...s, signature: "0x" })).toThrow(/unknown field signature/);
     expect(() =>
@@ -108,8 +109,8 @@ describe("format", () => {
 
   it("rejects a word at the field modulus even when the proof length is correct", () => {
     const s = base();
-    s.proofs[0].publicValues[75] = 2_130_706_433;
-    expect(() => parseStatement(s)).toThrow("proofs[0].publicValues[75]");
+    s.proofs[0].publicValues[123] = 2_130_706_433;
+    expect(() => parseStatement(s)).toThrow("proofs[0].publicValues[123]");
   });
 
   it("identifies malformed JSON, noncanonical scope and malformed account or proof fields", () => {
@@ -277,10 +278,10 @@ describe("key proofs", () => {
     expect(sparseLeaves([{ leaf, cm }])[0].split(" ")).toHaveLength(leaf + 2);
     const r = h.proveTransact(JSON.stringify(witness)) as { proof: string; publicValues: number[] };
     expect(h.verifyTransact(r.proof, r.publicValues)).toBe(true);
-    expect(pvDigest(r.publicValues, 8)).toBe(h.nullifier(sk, cm, leaf, scope).toLowerCase());
+    expect(pvDigest(r.publicValues, 16)).toBe(h.nullifier(sk, cm, leaf, scope).toLowerCase());
     // No value leaves the pool, and it is no refund.
-    expect(r.publicValues.slice(54, 62).every((v) => v === 0)).toBe(true);
-    expect(r.publicValues[75]).toBe(0);
+    expect(r.publicValues.slice(102, 110).every((v) => v === 0)).toBe(true);
+    expect(r.publicValues[123]).toBe(0);
   }, 120_000);
 });
 

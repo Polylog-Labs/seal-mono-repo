@@ -37,8 +37,8 @@ def transact(p, recipient=None):
         sys.exit("not a plain transact proof (action hash set)")
     data = bytes.fromhex(p["calldata"][2:])
     if recipient:
-        # selector, offset, pv[76], then recipient (word 77 of the head).
-        at = 4 + 32 * 77
+        # selector, offset, pv[124], then recipient (word 125 of the head).
+        at = 4 + 32 * (1 + len(p["pv"]))
         data = data[:at] + word(recipient) + data[at + 32:]
     return data
 
@@ -46,7 +46,7 @@ def transact(p, recipient=None):
 def intent(p, terms):
     words = terms.split(",")
     assert len(words) == 10
-    return b"".join(map(word, words)) + word(89 * 32) + b"".join(map(word, p["pv"])) \
+    return b"".join(map(word, words)) + word((13 + len(p["pv"])) * 32) + b"".join(map(word, p["pv"])) \
         + word(p["memoHash"]) + word(p["hint"]) + dyn_bytes(proof_bytes(p))
 
 
@@ -62,7 +62,7 @@ def fill(sel, pairs):
 
 
 def leg(p):
-    return word(81 * 32) + b"".join(map(word, p["pv"])) + word(p["relayer"]) + word(p["fee"]) \
+    return word((5 + len(p["pv"])) * 32) + b"".join(map(word, p["pv"])) + word(p["relayer"]) + word(p["fee"]) \
         + word(p["memoHash"]) + word(p["hint"]) + dyn_bytes(proof_bytes(p))
 
 

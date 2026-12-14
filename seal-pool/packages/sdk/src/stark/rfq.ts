@@ -23,7 +23,7 @@ export interface RfqTerms {
 /** `RfqAdapter.Leg`. */
 export interface RfqLeg {
   proof: string;
-  /** The proof's 76 public values. */
+  /** The proof's 124 public values. */
   pv: bigint[];
   relayer: string;
   fee: bigint;
@@ -33,7 +33,7 @@ export interface RfqLeg {
 
 const coder = AbiCoder.defaultAbiCoder();
 export const RFQ_LEG_TYPE =
-  "tuple(bytes proof,uint256[76] pv,address relayer,uint256 fee,bytes32 memoHash,bytes32 hint)";
+  "tuple(bytes proof,uint256[124] pv,address relayer,uint256 fee,bytes32 memoHash,bytes32 hint)";
 export const RFQ_TERMS_TYPE =
   "tuple(bytes32 makerNote,bytes32 takerNote,uint256 deadline,bytes32 nonce)";
 
@@ -67,7 +67,7 @@ export function rfqTradeHash(
 }
 
 export function rfqLegTuple(leg: RfqLeg) {
-  if (leg.pv.length !== 76) throw new Error("A leg has 76 public values");
+  if (leg.pv.length !== 124) throw new Error("A leg has 124 public values");
   return [leg.proof, leg.pv, leg.relayer, leg.fee, leg.memoHash, leg.hint];
 }
 export function rfqTermsTuple(terms: RfqTerms) {
@@ -81,19 +81,22 @@ export function rfqLegData(leg: RfqLeg) {
 
 /** Output 0 of a leg's public values: the note it pays the counterparty. */
 export function legPays(pv: readonly (bigint | number)[]) {
-  return pvDigest(pv, 24);
+  return pvDigest(pv, 48);
 }
 /** Input `k`'s nullifier in a transact proof's public values. */
 export function pvNullifier(pv: readonly (bigint | number)[], k: 0 | 1) {
-  return pvDigest(pv, 8 + 8 * k);
+  return pvDigest(pv, 16 + 16 * k);
 }
-/** A digest of eight 32-bit limbs at `at`, limb 0 in the top bits (SPEC §0.3). */
+/** Reassemble a raw BLAKE3 digest from sixteen little-endian 16-bit limbs. */
 export function pvDigest(pv: readonly (bigint | number)[], at: number) {
   let out = "0x";
-  for (let i = 0; i < 8; i++)
-    out += BigInt(pv[at + i])
-      .toString(16)
-      .padStart(8, "0");
+  for (let i = 0; i < 16; i++) {
+    const limb = BigInt(pv[at + i]);
+    if (limb < 0n || limb > 0xffffn)
+      throw new RangeError("Invalid digest limb");
+    out += (limb & 255n).toString(16).padStart(2, "0");
+    out += (limb >> 8n).toString(16).padStart(2, "0");
+  }
   return out;
 }
 
@@ -102,7 +105,7 @@ export function checkRfqLeg(
   leg: RfqLeg,
   expected: { pays: string; relayer?: string },
 ) {
-  if (leg.pv.length !== 76) throw new Error("A leg has 76 public values");
+  if (leg.pv.length !== 124) throw new Error("A leg has 124 public values");
   if (legPays(leg.pv) !== expected.pays.toLowerCase())
     throw new Error("The leg pays another note");
   if (getAddress(leg.relayer) !== getAddress(expected.relayer ?? ZeroAddress))

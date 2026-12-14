@@ -142,11 +142,6 @@ fn requests_the_adapter_would_refuse_or_this_relayer_does_not_serve_are_refused(
         ),
         (Box::new(|r| r.min_shares = "0".into()), Refusal::Invalid),
         (Box::new(|r| r.precommitment = B256::ZERO), Refusal::Invalid),
-        // A limb at the KoalaBear modulus: not canonical.
-        (
-            Box::new(|r| r.precommitment = B256::left_padding_from(&0x7f00_0001u32.to_be_bytes())),
-            Refusal::Invalid,
-        ),
         (Box::new(|r| r.max_fee = r.amount.clone()), Refusal::Invalid),
         (Box::new(|r| r.nonce = "0x0".into()), Refusal::Invalid),
         (Box::new(|r| r.owner = Address::ZERO), Refusal::Invalid),
@@ -303,12 +298,16 @@ fn the_fee_is_the_cap_or_less_and_never_below_cost() {
 }
 
 #[test]
-fn canonical_digests_have_every_limb_below_the_modulus() {
-    assert!(canonical(B256::ZERO));
-    assert!(canonical(B256::from_slice(
-        &0x7f00_0000u32.to_be_bytes().repeat(8)
-    )));
-    assert!(!canonical(B256::repeat_byte(0xff)));
+fn precommitments_use_all_digest_bits() {
+    let mut request = sdk_request();
+    let config = sdk_config(request.executor);
+    for pre in [
+        B256::repeat_byte(0xff),
+        B256::left_padding_from(&0x7f00_0001u32.to_be_bytes()),
+    ] {
+        request.precommitment = pre;
+        assert_eq!(request.parsed(&config).unwrap().precommitment, pre);
+    }
 }
 
 async fn send(app: &Router, request: HttpRequest<Body>) -> (StatusCode, Value) {

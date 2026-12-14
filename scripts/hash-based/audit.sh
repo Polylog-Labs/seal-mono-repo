@@ -240,7 +240,7 @@ SIZES="$ROOT/.local/hash-based/sizes.txt"
 mkdir -p "$(dirname "$SIZES")"
 if (cd seal-pool/packages/contracts && forge build --sizes src/contracts/seal >"$SIZES" 2>&1); then
   ok "all contracts under 24,576 bytes"
-  grep -E '^\| (Poseidon1KB16|TransactVerifierP100T|TransactConstraintsP100T|TransactP100TData|SealPool|BatchSettlement|RootVerifierTransact16P100|ConsolidateVerifierP100T|ConsolidateConstraintsP100T|ConsolidateP100TData|DepositAdapter) ' "$SIZES" | cut -d'|' -f2,3 || true
+  grep -E '^\| (Blake3Path|TransactVerifierP100T|TransactConstraintsP100T|TransactP100TData|SealPool|BatchSettlement|RootVerifierTransact16P100|ConsolidateVerifierP100T|ConsolidateConstraintsP100T|ConsolidateP100TData|DepositAdapter) ' "$SIZES" | cut -d'|' -f2,3 || true
 else
   grep -E 'exceed|Error' "$SIZES"; fail "contract size"
 fi

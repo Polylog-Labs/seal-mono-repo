@@ -760,7 +760,7 @@ describe("a batch submission", () => {
   const slot = (actionHash = BATCH_TAG) => ({
     method: "batch" as const,
     proof: `0x${"07".repeat(95_276)}`,
-    publicValues: Array.from({ length: 76 }, (_, i) => i),
+    publicValues: Array.from({ length: 124 }, (_, i) => i),
     relayer: quoteOf(false).relayer,
     recipient: "0x0000000000000000000000000000000000000000",
     fee: "0",
@@ -781,8 +781,8 @@ describe("a batch submission", () => {
     expect(BATCH_TAG).toBe(
       `0x${Buffer.from("seal/batch").toString("hex").padEnd(64, "0")}`,
     );
-    expect(relaySizeClass("transfer", "batch")).toBe(196_608);
-    expect(relaySizeClass("transfer")).toBe(98_304);
+    expect(relaySizeClass("transfer", "batch")).toBe(393_216);
+    expect(relaySizeClass("transfer")).toBe(196_608);
     const { submission, attachments } = relaySubmission(quote as never, [
       { proof: slot() as never, memo },
     ]);
@@ -793,7 +793,7 @@ describe("a batch submission", () => {
       memo: 1,
     });
     expect(attachments[0]).toHaveLength(95_276);
-    expect(frameRelaySubmission(submission, attachments)).toHaveLength(196_608);
+    expect(frameRelaySubmission(submission, attachments)).toHaveLength(393_216);
   });
 
   it("refuses a slot on a direct quote, a direct proof on a batch quote and another tag", () => {

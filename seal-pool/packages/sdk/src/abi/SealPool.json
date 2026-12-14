@@ -347,8 +347,8 @@
       },
       {
         "name": "pv",
-        "type": "uint256[93]",
-        "internalType": "uint256[93]"
+        "type": "uint256[173]",
+        "internalType": "uint256[173]"
       },
       {
         "name": "relayer",
@@ -753,8 +753,8 @@
       },
       {
         "name": "rows",
-        "type": "uint256[76][]",
-        "internalType": "uint256[76][]"
+        "type": "uint256[124][]",
+        "internalType": "uint256[124][]"
       },
       {
         "name": "slots",
@@ -827,8 +827,8 @@
       },
       {
         "name": "pv",
-        "type": "uint256[76]",
-        "internalType": "uint256[76]"
+        "type": "uint256[124]",
+        "internalType": "uint256[124]"
       },
       {
         "name": "recipient",
@@ -929,8 +929,8 @@
       },
       {
         "name": "pv",
-        "type": "uint256[76]",
-        "internalType": "uint256[76]"
+        "type": "uint256[124]",
+        "internalType": "uint256[124]"
       },
       {
         "name": "relayer",
@@ -1428,11 +1428,6 @@
         "internalType": "uint256"
       }
     ]
-  },
-  {
-    "type": "error",
-    "name": "NonCanonicalPrecommitment",
-    "inputs": []
   },
   {
     "type": "error",

@@ -52,8 +52,8 @@
           },
           {
             "name": "pv",
-            "type": "uint256[76]",
-            "internalType": "uint256[76]"
+            "type": "uint256[124]",
+            "internalType": "uint256[124]"
           },
           {
             "name": "relayer",
@@ -89,8 +89,8 @@
           },
           {
             "name": "pv",
-            "type": "uint256[76]",
-            "internalType": "uint256[76]"
+            "type": "uint256[124]",
+            "internalType": "uint256[124]"
           },
           {
             "name": "relayer",

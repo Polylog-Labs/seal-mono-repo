@@ -420,19 +420,19 @@ test("a pending note's memo carries its refund key and rho (role 5)", () => {
   for (const length of [131, 133]) {
     assert.throws(() => notePlaintext(note, new Uint8Array(length)), /padding size/);
   }
-  for (const refundPk of [pending.refundPk.slice(0, -2), "0x7f000001" + "00".repeat(28)]) {
+  for (const refundPk of [pending.refundPk.slice(0, -2), pending.refundPk + "00"]) {
     assert.throws(
       () => notePlaintext({ ...note, pending: { ...pending, refundPk } }, new Uint8Array(132)),
-      /refundPk: 8 canonical field elements/,
+      /refundPk must be 32 bytes/,
     );
   }
   // A limb at or above the modulus is no field element: the memo carries no note.
   const big = Uint8Array.from(plaintext);
   big.set([0x7f, 0, 0, 1], 161);
   assert.equal(readNote(big), undefined);
-  const badPk = Uint8Array.from(plaintext);
-  badPk.set([0xff, 0xff, 0xff, 0xff], 129);
-  assert.equal(readNote(badPk), undefined);
+  const rawPk = Uint8Array.from(plaintext);
+  rawPk.set([0xff, 0xff, 0xff, 0xff], 129);
+  assert.equal(readNote(rawPk)?.pending?.refundPk, "0xffffffff" + pending.refundPk.slice(10));
   assert.throws(() =>
     notePlaintext(
       { ...note, pending: { ...pending, rho: [1, 2, 3] } },

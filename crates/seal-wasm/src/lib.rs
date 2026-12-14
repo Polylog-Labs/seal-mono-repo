@@ -4,7 +4,7 @@
 //! public values and the output note. Profile P100T, the profile of the deployed verifiers.
 //!
 //! `proveBatch` proves the same transact witness as a batch slot (docs/SPEC.md §A.1): a client
-//! proof of `seal_agg` under `P100_BATCH.inner` (Poseidon1, blowup 2^9, 22 queries, 16-bit proof
+//! proof of `seal_agg` under `P100_BATCH.inner` (BLAKE3, blowup 2^9, 22 queries, 16-bit proof
 //! of work) whose context binds `actionHash = BATCH_TAG`. Its `proof` is the postcard
 //! `ClientProof` bytes `seal-stark batch-prove` writes, which `seal-stark batch-check` and
 //! `seal-stark aggregate` read; `verifyBatch` is their native check.

@@ -4,7 +4,7 @@
 # (seal/crates/wasm/js; cross-origin isolated, so with WASM threads), and the proofs are submitted to SealPool with the real
 # TransactVerifierP100T and ConsolidateVerifierP100T on a local Anvil chain.
 #   deploy as scripts/e2e.sh (TransactP100TData, TransactVerifierP100T, ConsolidateP100TData,
-#     ConsolidateVerifierP100T, Poseidon1KB16, a mock Aave pool, WETH, a mock ERC-20, SealPool with
+#     ConsolidateVerifierP100T, Blake3Path, a mock Aave pool, WETH, a mock ERC-20, SealPool with
 #     the pool manager), and the manager lists the ERC-20's idle position;
 #   per browser: Alice deposits a tokenA note to pay Bob and two to merge (one key); the
 #     browser proves the transfer (300 to Bob, a private fee note of 1 to the relayer, 699
@@ -80,7 +80,7 @@ DATA=$(create src/contracts/seal/verifiers/generated/TransactP100TData.sol:Trans
 VERIFIER=$(create src/contracts/seal/verifiers/TransactVerifierP100T.sol:TransactVerifierP100T "$DATA")
 CDATA=$(create src/contracts/seal/verifiers/generated/ConsolidateP100TData.sol:ConsolidateP100TData)
 CVERIFIER=$(create src/contracts/seal/verifiers/ConsolidateVerifierP100T.sol:ConsolidateVerifierP100T "$CDATA")
-HASHER=$(create src/contracts/seal/verifiers/Poseidon1KB16.sol:Poseidon1KB16)
+HASHER=$(create src/contracts/seal/verifiers/Blake3Path.sol:Blake3Path)
 AAVE=$(create test/seal/mocks/MockAave.sol:MockAavePool)
 WETH=$(create test/seal/mocks/MockERC20.sol:MockWETH)
 TOKA=$(create test/seal/mocks/MockERC20.sol:MockERC20)

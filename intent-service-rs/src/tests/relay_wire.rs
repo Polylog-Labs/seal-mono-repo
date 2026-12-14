@@ -9,7 +9,7 @@
 //! test passing. The comparison is of JSON values, so formatting does not matter.
 //!
 //! The proofs in the vectors are placeholders (one word repeated) of the post-regeneration sizes
-//! (about 76 KB for a transact proof, 85 KB for a consolidation): the wire carries them as opaque
+//! (about 154 KB for a transact proof, 164 KB for a consolidation): the wire carries them as opaque
 //! bytes, and the
 //! relayer's native verifier is tested on real proofs in `domain::stark` and on the Anvil fork.
 //! Everything else is consistent: each action's public values bind its context and the pool's
@@ -52,8 +52,8 @@ const SOLVER: &str = "0x5eA1000000000000000000000000000000000505";
 /// The pool's first block in the history vector.
 const FROM_BLOCK: u64 = 21_000_000;
 /// Placeholder proof sizes.
-const TRANSACT_PROOF_BYTES: usize = 76_000;
-const CONSOLIDATE_PROOF_BYTES: usize = 85_000;
+const TRANSACT_PROOF_BYTES: usize = 154_000;
+const CONSOLIDATE_PROOF_BYTES: usize = 164_000;
 const INTENT_PROOF_BYTES: usize = 256;
 /// `commitRoot`'s measured 1,028,501 gas with the 15% allowance.
 const ROOT_COMMIT_GAS: u64 = 1_182_777;
@@ -100,17 +100,14 @@ fn word(name: &str) -> B256 {
 fn fixed_hex(name: &str) -> String {
     hex::encode(stream(name, 32))
 }
-/// Eight canonical limbs: a digest as the public values carry it.
+/// The public values carry BLAKE3 as sixteen little-endian 16-bit limbs.
 fn digest(name: &str) -> Vec<u32> {
-    stream(name, 32)
-        .chunks_exact(4)
-        .map(|c| u32::from_be_bytes(c.try_into().unwrap()) % stark::P)
-        .collect()
+    limbs_of_word(word(name))
 }
 fn limbs_of_word(word: B256) -> Vec<u32> {
     word.0
-        .chunks_exact(4)
-        .map(|c| u32::from_be_bytes(c.try_into().unwrap()))
+        .chunks_exact(2)
+        .map(|c| u32::from(u16::from_le_bytes(c.try_into().unwrap())))
         .collect()
 }
 fn b64(bytes: &[u8]) -> String {
@@ -1651,9 +1648,11 @@ fn the_relayer_refuses_what_the_contract_excludes() {
     // A memo that is not the bound one.
     assert!(with(&|p| p.attachments[1][5] ^= 1).is_err());
     // Another pool's scope.
-    assert!(with(&|p| transact(p).pv[70] ^= 1).is_err());
-    // A noncanonical value.
-    assert!(with(&|p| transact(p).pv[3] = stark::P).is_err());
+    assert!(with(&|p| transact(p).pv[118] ^= 1).is_err());
+    // A digest limb outside u16.
+    assert!(with(&|p| transact(p).pv[3] = 1 << 16).is_err());
+    // A noncanonical field value.
+    assert!(with(&|p| transact(p).pv[110] = stark::P).is_err());
     // An attachment used twice.
     assert!(with(&|p| transact(p).memo = 0).is_err());
     // A quote for another relayer.
@@ -1672,7 +1671,7 @@ fn the_relayer_refuses_what_the_contract_excludes() {
     let mut paid = submission("pending-payment", &transfer, v.relayer(), Address::ZERO);
     checks(&paid).unwrap();
     if let Action::Transact(t) = &mut paid.submission.request.actions[0] {
-        t.pv[40] ^= 1;
+        t.pv[80] ^= 1;
     }
     assert!(checks(&paid).is_err());
     // A frame of the wrong class, or with nonzero padding.
@@ -1715,6 +1714,36 @@ fn the_relayer_refuses_what_the_contract_excludes() {
     withdraw.verify_signature(&QUOTE_KEY).unwrap();
 }
 
+/// At most q paths are open in each binary Merkle tree. If a_i nodes
+/// contain queries at distance i from the leaves, a level needs
+/// 2*a_(i+1) - a_i siblings. Sum this over the tree, use a_root = 1,
+/// a_1 <= a_0, and bound the remaining levels by their widths and q.
+/// This also covers repeated queries and every possible pruning pattern.
+#[test]
+fn direct_proof_limit_covers_both_public_relations() {
+    use seal_core::{config::P100T, evm::Shape};
+
+    for shape in [Shape::transact(&P100T), Shape::consolidate(&P100T)] {
+        let siblings = |height: usize| {
+            assert!(height >= 2);
+            2 + (2..height)
+                .map(|i| P100T.num_queries.min(1 << (height - i)))
+                .sum::<usize>()
+        };
+        let mut height = shape.log_lde;
+        let mut count = shape.batch_widths.len() * siblings(height);
+        for log_arity in &shape.log_arities {
+            height -= log_arity;
+            count += siblings(height);
+        }
+        let bytes = shape.head().siblings + 32 * count;
+        assert!(
+            bytes <= relay::MAX_PROOF_BYTES,
+            "direct proof can reach {bytes} bytes"
+        );
+    }
+}
+
 /// The two size classes hold the largest proofs with their memos and JSON, and their sealed
 /// bodies fit the body limit and the Nginx limit.
 #[test]
@@ -1724,6 +1753,8 @@ fn the_size_classes_hold_their_largest_submissions() {
     assert!(one <= relay::CLASS_BYTES[0], "one proof");
     let pair = 4 + 8_192 + 2 * relay::MAX_PROOF_BYTES + 2 * relay::MEMO_BYTES;
     assert!(pair <= relay::CLASS_BYTES[1], "two proofs");
+    let batch = 4 + relay::MAX_JSON_BYTES + relay::MAX_BATCH_PROOF_BYTES + relay::MEMO_BYTES;
+    assert!(batch <= relay::CLASS_BYTES[1], "batch client");
     let largest_body = (relay::CLASS_BYTES[1] + 16).div_ceil(3) * 4 + 12_288;
     assert!(largest_body <= crate::transport::wire::MAX_BODY);
 }

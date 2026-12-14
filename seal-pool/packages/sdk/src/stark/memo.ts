@@ -7,7 +7,7 @@
  * The formats are `clients/memo`'s byte for byte, and the same vectors check them
  * (`test/stark/memo.test.ts`: `clients/memo/vectors/xwing-vectors.json` and seal-core's
  * `sdk-vectors.json`). Only key derivations and symmetric or X-Wing cryptography live here: every
- * Poseidon1 value comes from the prover's helpers (`types.ts`).
+ * BLAKE3 value comes from the prover's helpers (`types.ts`).
  */
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -319,7 +319,7 @@ function readLimbs(bytes: Uint8Array): number[] | undefined {
  * The 321-byte plaintext of `note` with `padding`:
  * * role 3: `0x03 ‖ scope ‖ position ‖ value ‖ precommitment ‖ salt ‖ padding` (160 bytes);
  * * role 5, when `note.pending` is set: `0x05 ‖ scope ‖ position ‖ value ‖ precommitment ‖
- *   refundPk ‖ rho ‖ padding` (132 bytes), `refundPk` as eight and `rho` as seven big-endian
+ *   refundPk ‖ rho ‖ padding` (132 bytes), `refundPk` as 32 raw bytes and `rho` as seven big-endian
  *   32-bit field elements;
  * * role 6, when `note.blind` is set: `0x06 ‖ scope ‖ position ‖ value ‖ precommitment ‖ blind ‖
  *   padding` (164 bytes), `blind` as seven big-endian 32-bit field elements.
@@ -329,8 +329,8 @@ export function notePlaintext(note: SealedNote, padding: Uint8Array) {
   let body: Uint8Array;
   if (note.pending) {
     const refundPk = unhex(note.pending.refundPk);
-    if (refundPk.length !== 32 || !readLimbs(refundPk))
-      throw new RangeError("refundPk: 8 canonical field elements");
+    if (refundPk.length !== 32)
+      throw new RangeError("refundPk must be 32 bytes");
     body = concatBytes(
       Uint8Array.of(ROLE_PENDING),
       ...words.map(word),
@@ -377,7 +377,7 @@ export function readNote(plaintext: Uint8Array): SealedNote | undefined {
   }
   const refundPk = plaintext.subarray(129, 161);
   const rho = readLimbs(plaintext.subarray(161, PENDING_BODY_BYTES));
-  if (!readLimbs(refundPk) || !rho) return undefined;
+  if (!rho) return undefined;
   return { ...note, salt: 0n, pending: { refundPk: hex(refundPk), rho } };
 }
 

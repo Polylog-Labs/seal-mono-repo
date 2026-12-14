@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of the batch route on a local Anvil chain (docs/SPEC.md §B.4):
 #   deploy TransactP100TData, TransactVerifierP100T, RootTransact16P100Data0..2,
-#   RootVerifierTransact16P100, BatchSettlement, Poseidon1KB16, SealPool (no Aave; EIP-170
+#   RootVerifierTransact16P100, BatchSettlement, Blake3Path, SealPool (no Aave; EIP-170
 #   enforced); N+1 ETH deposits of fresh notes (`seal-stark batch-note`, OS randomness), leaves
 #   from Deposit events, commitRoot;
 #   N batch client proofs (N = E2E_SLOTS, 1..16, default 8; `seal-stark batch-prove`, bound to the batch tag, masks and salts from
@@ -68,7 +68,7 @@ RD1=$(create src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol:R
 RD2=$(create src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol:RootTransact16P100Data2)
 ROOTV=$(create src/contracts/seal/verifiers/RootVerifierTransact16P100.sol:RootVerifierTransact16P100 "$RD0" "$RD1" "$RD2")
 SETTLEMENT=$(create src/contracts/seal/settlement/BatchSettlement.sol:BatchSettlement "$ROOTV")
-HASHER=$(create src/contracts/seal/verifiers/Poseidon1KB16.sol:Poseidon1KB16)
+HASHER=$(create src/contracts/seal/verifiers/Blake3Path.sol:Blake3Path)
 # The deployer is the pool manager (seventh argument) and lists ETH idle, the only position used.
 DEPLOYER=$(cast wallet address "$DEPLOYER_KEY")
 POOL=$(create src/contracts/seal/pool/SealPool.sol:SealPool "$VERIFIER" "$HASHER" "$ZERO" "$ZERO" "$SETTLEMENT" "$ZERO" "$DEPLOYER")

@@ -17,7 +17,7 @@
 
 use crate::{
     config::{Config, uint},
-    domain::{deposit::canonical, quote, stark},
+    domain::{quote, stark},
 };
 use alloy::{
     primitives::{Address, B256, U256, address, hex, keccak256},
@@ -99,14 +99,13 @@ impl Refusal {
 
 impl Terms {
     /// The terms as the factory takes them, after the checks of its `argsOf` that need no chain
-    /// read: a nonzero canonical precommitment (SPEC §1.4), a fee rate within `MAX_FEE_BPS`, a
+    /// read: a nonzero precommitment (SPEC §1.4), a fee rate within `MAX_FEE_BPS`, a
     /// rescuer and a position id (mode idle or Aave). `maxFee` must be a canonical decimal, so one
     /// address has one stored form.
     pub fn checked(&self) -> Result<DepositTerms, Refusal> {
         let max_fee = uint(&self.max_fee).map_err(|_| Refusal::Invalid)?;
         let position = U256::from_be_bytes(self.position.0);
         if self.precommitment.is_zero()
-            || !canonical(self.precommitment)
             || self.max_fee_bps > MAX_FEE_BPS
             || self.rescuer.is_zero()
             || stark::position_parts(position).is_err()

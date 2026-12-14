@@ -31,7 +31,7 @@ export interface IntentTerms {
 export interface Intent {
   terms: IntentTerms;
   proof: string;
-  /** The proof's 76 public values. */
+  /** The proof's 124 public values. */
   pv: bigint[];
   memoHash: string;
   hint: string;
@@ -94,8 +94,8 @@ function termsTuple(t: IntentTerms) {
 
 /** The ABI value of an intent for `IntentAdapter.fill` / `validate`. */
 export function intentTuple(intent: Intent) {
-  if (intent.pv.length !== 76)
-    throw new Error("An intent has 76 public values");
+  if (intent.pv.length !== 124)
+    throw new Error("An intent has 124 public values");
   return [
     termsTuple(intent.terms),
     intent.proof,
@@ -172,7 +172,7 @@ export function intentFromWire(wire: WireIntent): Intent {
     hint: wire.hint,
   };
   validateIntentTerms(intent.terms);
-  if (intent.pv.length !== 76)
-    throw new Error("An intent has 76 public values");
+  if (intent.pv.length !== 124)
+    throw new Error("An intent has 124 public values");
   return intent;
 }

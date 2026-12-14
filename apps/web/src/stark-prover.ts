@@ -282,7 +282,7 @@ export function estimatedProvingMs(
   } catch {
     // No storage, or something else in it: the default.
   }
-  // A batch slot takes about 3.5 times a direct transact (Poseidon1 Merkle trees, blowup 2^9).
+  // The batch slot has a different PCS. Its proving time must be calibrated independently.
   const single =
     kind === "consolidate" ? 24_000 : kind === "batch" ? 42_000 : 12_000;
   return threads > 1 ? single / (0.75 * threads) : single;
@@ -842,11 +842,11 @@ export interface StarkHelpers {
     pool: string,
     logsJson: string,
   ): Rebuilt;
-  /** Whether `TransactVerifierP100T` accepts the proof with its 76 public values (§5.7). */
+  /** Whether `TransactVerifierP100T` accepts the proof with its 124 public values (§5.7). */
   verifyTransact(proof: string, publicValues: number[]): boolean;
-  /** Whether `ConsolidateVerifierP100T` accepts the proof with its 93 public values (§5.7). */
+  /** Whether `ConsolidateVerifierP100T` accepts the proof with its 173 public values (§5.7). */
   verifyConsolidate(proof: string, publicValues: number[]): boolean;
-  /** Whether a batch slot's `ClientProof` bytes prove exactly its 76 public values (§A.1). */
+  /** Whether a batch slot's `ClientProof` bytes prove exactly its 124 public values (§A.1). */
   verifyBatch(proof: string, publicValues: number[]): boolean;
 }
 
