@@ -2052,19 +2052,19 @@ them and `just check-generated` diffs them.
 | Contract | Runtime bytes | Role |
 |---|---|---|
 | `TransactVerifierP100T` | 18,115 | `verify(bytes, uint256[76])`: Fiat-Shamir transcript, DEEP, FRI, Merkle. The direct verifier of §0.9 for this shape (8 quotient chunks, FRI arities 8/8/8) |
-| `TransactConstraintsP100T` | 22,364 | The constraint check at ζ, a fixed function `opened ‖ α ‖ ζ ‖ pv → (folded, 1/Z_H(ζ), quotient(ζ))`. The verifier's constructor deploys it (`new`), so its code is fixed; called by STATICCALL right after α_pcs |
+| `TransactConstraintsP100T` | 22,896 | The constraint check at ζ, a fixed function `opened ‖ α ‖ ζ ‖ pv → (folded, 1/Z_H(ζ), quotient(ζ))`. The verifier's constructor deploys it (`new`), so its code is fixed; called by STATICCALL right after α_pcs |
 | `TransactP100TData` | 22,257 (blob) | `0x00 ‖ main section` (seeds, 2^19 root-of-unity tables) `‖ constraint section` (Poseidon round constants and affine maps, periodic coefficients and sparse-row tables, quotient constants). Both contracts check its codehash |
 | `TransactP100TConstants` | — | Abstract contract of constants, inherited by both, so the names never clash with other generated file-level constants |
 
 The verifier's initcode includes its embedded constraint stage and one
-address argument. It occupies 40,925 bytes. The data contract uses 26,635
+address argument. It occupies 41,457 bytes. The data contract uses 26,635
 bytes of initcode. The verifier and stage compile together at 500 optimizer
 runs (`seal-pool/packages/contracts/foundry.toml`).
 
 The sizes here and in §6.9 and §A.9 refer to the release artifacts selected by
 `scripts/lib/seal-artifacts.ts`. Initcode counts constructor arguments. The
 [Sepolia deployment record](../../config/sepolia/deployment-receipts.json)
-lists the corresponding sizes. Remeasure after changing the compiler,
+describes the earlier contracts. Remeasure after changing the compiler,
 generator or verifier key.
 
 The 486 constraints at ζ are evaluated as follows:
@@ -2507,8 +2507,8 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
 
 | Contract | Runtime bytes | Initcode bytes |
 |---|---|---|
-| `ConsolidateVerifierP100T` (embeds the stage) | 18,427 | 40,238 |
-| `ConsolidateConstraintsP100T` (500 optimizer runs) | 21,365 | deployed by the verifier |
+| `ConsolidateVerifierP100T` (embeds the stage) | 18,427 | 40,945 |
+| `ConsolidateConstraintsP100T` (500 optimizer runs) | 22,072 | deployed by the verifier |
 | `ConsolidateP100TData` | 20,653 (blob) | 24,543 |
 
 **Verifier comparisons.**
@@ -3184,9 +3184,8 @@ The generator writes three files.
 With `--paths 1` the verifier also authenticates the input and FRI path sets in separate
 calls (`authenticate`, through `BatchSettlement.authenticateCompact`) and verifies the proof
 prefix against both (§B.4). At 2,700 optimizer runs the root verifier has
-19,705 bytes of runtime and 20,014 bytes of initcode. Its three data contracts
-have 24,576, 24,576 and 8,307 bytes of runtime (§5.1). The first two reach the
-EIP-170 limit exactly.
+21,523 bytes of runtime and 21,832 bytes of initcode. Its three data contracts
+have 16,385, 16,385 and 15,553 bytes of runtime (§5.1).
 
 `just check-generated` regenerates all three and fails on a difference. The verifier is immutable
 and has no owner. Its constructor takes the three data contracts; every call checks their
@@ -3225,8 +3224,8 @@ Instructions are 8 bytes, `op | dst | a | b`:
 * Allocate constant slots only for operands read by the emitted program or by a
   constraint fold. A constant used only as a linear weight stays in the coefficient
   table. For the 16-slot key, the 165 constant slots and 30 temporaries bring V to
-  1,760 words. The 48,320 data bytes occupy three contracts with 16,384, 16,384 and
-  15,552 payload bytes respectively. Each runtime also has a leading STOP byte.
+  1,760 words. Each data contract stores up to 16 KiB of the 48,320-byte payload
+  after a leading STOP byte.
 * Each table checks `folded == quotient · Z_H(ζ)`, without inverting Z_H.
 * The quotient is recombined from its chunks with the constants
   `K_c = Π_{j≠c} 1/(s_c^N·s_j^{−N} − 1)` of the key.
