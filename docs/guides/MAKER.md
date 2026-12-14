@@ -9,12 +9,14 @@ A maker runs inside a relayer: the relayer answers takers on its `/relay/rfq/*` 
 1. It lists its pairs and sizes on `GET /relay/rfq/makers`.
 2. A taker asks for a quote: the position she sells, the position she buys, how many shares she sells, and the precommitment of the note she receives. The maker prices it and answers with a firm quote, which names both notes and the trade hash and holds the maker's notes that would pay it.
 3. The taker proves her leg, paying the maker's note and bound to the trade hash, and accepts the quote before it expires.
-4. The maker checks her leg (its public values, its nullifiers, its root and its proof) and its own price again (the last look), proves its leg with `seal rfq leg`, and settles both legs with `RfqAdapter.settle` from the relayer's executor. Both settle in one transaction, or neither does.
-5. Once `RfqSettled` is mined, it records the note it received with `seal rfq receive`. The taker reads the maker's leg, and so her note, from `GET /relay/rfq/trades/{tradeHash}`.
+4. The maker checks the taker’s leg and takes a last look at the price. `seal rfq leg --receive` proves the maker’s leg and saves both the expected incoming note and the input reservation in the encrypted wallet. The maker checks both commitments against the quote before its executor submits `RfqAdapter.settle`.
+5. Both legs settle in one transaction or neither settles. Each wallet can find its incoming payment on the next sync, even if the relayer restarts and loses the trade status. An unmined note adds nothing to inventory.
 
 The maker sends its leg to no one before the pair settles, so a taker never holds both legs as a free option on the quote.
 
 ## What you need
+
+Run the relayer and `seal` from the same revision. Let existing trades and receipt imports finish before upgrading. A CLI without `rfq leg --receive` blocks new live fills. A previous fill with a missing receipt still needs `seal rfq receive` using the original position, shares and precommitment.
 
 - **A relayer** you run, with its executor and the deployment's `RfqAdapter` (`make run` binds the run's `sealPool.rfqAdapter`).
 - **Inventory in SEAL.** The maker pays from the private account of its `seal` wallet. Fund it with the positions you will pay out.
@@ -126,6 +128,6 @@ A private settlement omits trade terms from the public event. Timing, network tr
 - **Inventory and price risk.** You hold what you quote, and prices move. Keep quotes short; the last look and the kill switch limit a stale price, but do not remove it.
 - **A hedge can reveal a trade.** Hedging a large trade on a public market can reveal its size and side.
 - **Deposits and withdrawals are public**, like any other.
-- **Keys.** The wallet file and the account key control your inventory; keep both private, with the recovery words somewhere safe.
+- **Recovery.** Back up the encrypted maker wallet after trading. Keep the account key and recovery words safe separately. The words alone cannot reconstruct the random precommitments used by this maker. If a submission result is unknown, sync the same wallet and check the pool before quoting again. An empty trade history after a restart tells you nothing about inclusion.
 
 See also [Risks & Security](RISKS_SECURITY.md).
