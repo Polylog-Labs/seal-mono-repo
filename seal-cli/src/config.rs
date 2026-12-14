@@ -3,9 +3,10 @@
 
 use std::{fs, path::Path};
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, B256};
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,29 @@ pub struct SealPoolConfig {
     pub intent_adapter: Option<Address>,
     pub rfq_adapter: Option<Address>,
     pub convert_adapter: Option<Address>,
+    #[serde(default, deserialize_with = "position_labels")]
+    positions: Vec<PositionLabel>,
+}
+
+/// Optional display metadata from the web deployment. An unrecognized entry
+/// must not prevent the CLI from reading the pool for recovery or withdrawal.
+#[derive(Debug, Clone, Deserialize)]
+struct PositionLabel {
+    id: B256,
+    token: Address,
+    mode: String,
+    symbol: String,
+    decimals: u8,
+}
+
+fn position_labels<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PositionLabel>, D::Error> {
+    let Value::Array(rows) = Value::deserialize(d)? else {
+        return Ok(Vec::new());
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect())
 }
 
 /// A token the deployment names, with what the chain may not say (ETH has no contract).
@@ -54,9 +78,22 @@ impl Config {
         &self.seal_pool
     }
 
-    pub fn token(&self, address: Address) -> Option<&ConfiguredToken> {
-        self.tokens
+    pub fn label(&self, id: B256, token: Address, mode: &str) -> (Option<&str>, Option<u8>) {
+        if let Some(t) = self
+            .tokens
             .iter()
-            .find(|t| t.address.unwrap_or(Address::ZERO) == address)
+            .find(|t| t.address.unwrap_or(Address::ZERO) == token)
+        {
+            return (t.symbol.as_deref(), t.decimals);
+        }
+        let mut rows = self.seal_pool.positions.iter().filter(|p| p.id == id);
+        if let Some(p) = rows.next()
+            && rows.next().is_none()
+            && p.token == token
+            && p.mode == mode
+        {
+            return (Some(&p.symbol), Some(p.decimals));
+        }
+        (None, None)
     }
 }

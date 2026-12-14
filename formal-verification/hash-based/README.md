@@ -618,6 +618,30 @@ It pins ArkLib and its dependencies in its Lake manifest.
   opening keys for new precommitments or guarantee future spendability.
   The extraction, decoding and collision qualifications above still apply.
   From `arklib/`, run `lake env lean ../evidence/EffectAxioms.lean`.
+* [DirectSettlement](arklib/SealStark/DirectSettlement.lean) uses all
+  76 calldata words for the direct path. Two checked arrays read by
+  the same trace are equal. Six little-endian 27-bit limbs determine
+  the position. The eight 16-bit payout limbs give the same integer
+  as the share balance. Each of the eight context limbs matches the
+  corresponding 30 bits of the modeled context hash.
+
+  `settle` selects a prefix from the reachable pool state and certifies
+  the spent notes against that snapshot. It appends the three output
+  notes from the same trace to the **full** log, even for an older root.
+  [DirectEffects](SealPool/DirectEffects.lean) accounts for the fresh
+  nullifiers, the shares burned at each position and each payee's
+  receipts, including ETH still owed after a failed push. This covers
+  the pool step shared by `transact` and `transactForAction`. It leaves
+  subsequent adapter actions outside the theorem.
+
+  The theorem assumes a successful modeled step, the input log and
+  creator openings, the public checks and hash functions, and satisfying
+  trace equations. It retains the collision alternatives. Computing the
+  Keccak preimage, extracting the trace from a proof and connecting the
+  deployed runtime to the model remain open. From `arklib/`, run
+  `lake env lean ../evidence/DirectSettlementAxioms.lean`. The example
+  there witnesses the state effects for a failed ETH push with a free
+  term hash. It does not supply an AIR trace.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers

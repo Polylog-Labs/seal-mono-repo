@@ -44,13 +44,18 @@ pub struct Listed {
 impl Listed {
     pub fn json(&self, config: &Config) -> Value {
         let token = Address::from(self.position.token);
-        let configured = config.token(token);
+        let mode = if self.position.mode == 0 {
+            "idle"
+        } else {
+            "aave"
+        };
+        let (symbol, decimals) = config.label(B256::from(self.id), token, mode);
         json!({
             "id": position_hex(self.id),
             "token": token,
-            "mode": if self.position.mode == 0 { "idle" } else { "aave" },
-            "symbol": configured.and_then(|t| t.symbol.clone()),
-            "decimals": configured.and_then(|t| t.decimals),
+            "mode": mode,
+            "symbol": symbol,
+            "decimals": decimals,
         })
     }
 }
@@ -425,6 +430,52 @@ pub async fn registered(chain: &Chain) -> Result<Vec<Listed>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn position_labels_require_a_unique_matching_deployment_entry() {
+        let listed = Listed {
+            id: U256::ZERO,
+            position: position_of(U256::ZERO).unwrap(),
+        };
+        let native = json!({
+            "id": B256::ZERO, "token": Address::ZERO, "mode": "idle", "symbol": "ETH", "decimals": 18
+        });
+        let display = |positions: Value, tokens: Value| {
+            let config = serde_json::from_value(json!({
+                "chainId": 1, "sealPool": {"pool": Address::ZERO, "positions": positions},
+                "tokens": tokens,
+            }))
+            .unwrap();
+            let row = listed.json(&config);
+            assert_eq!(row["id"], json!(B256::ZERO));
+            assert_eq!(row["mode"], "idle");
+            assert_eq!(row["token"], json!(Address::ZERO));
+            json!([row["symbol"], row["decimals"]])
+        };
+        for (key, bad) in [
+            ("id", json!(B256::with_last_byte(1))),
+            ("token", json!(Address::with_last_byte(1))),
+            ("mode", json!("aave")),
+            ("decimals", json!("18")),
+        ] {
+            let mut other = native.clone();
+            other[key] = bad;
+            assert_eq!(display(json!([other]), json!([])), json!([null, null]));
+        }
+        assert_eq!(
+            display(json!([native, native]), json!([])),
+            json!([null, null])
+        );
+        assert_eq!(display(json!({}), json!([])), json!([null, null]));
+        assert_eq!(display(json!([{}, native]), json!([])), json!(["ETH", 18]));
+        assert_eq!(
+            display(
+                json!([native]),
+                json!([{"symbol": "native", "decimals": 18}])
+            ),
+            json!(["native", 18])
+        );
+    }
 
     #[test]
     fn one_commitment_at_several_leaves_is_several_notes() {

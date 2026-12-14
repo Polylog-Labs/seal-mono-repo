@@ -16,6 +16,7 @@ export const environment = JSON.parse(
   executor: string;
   routeSolver: string;
   forkBlock: number;
+  builder?: "fallback" | "restart" | "expiry";
   maker?: { mode: string; stable?: boolean; status: string };
   rpcUrl: string;
   config: {

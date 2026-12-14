@@ -76,7 +76,7 @@ private theorem payout_amount {id shares to relay fee : Nat}
         rw [pay_amount ok, pay_amount paid, unchanged log credits]
         rcases price with ⟨mode, rfl, _⟩ | ⟨mode, rfl, _⟩ <;> simp [mode]
 
-private theorem transaction {st : TxStmt D} {ctx : CtxArgs} {w : TxWitness D}
+theorem transaction {st : TxStmt D} {ctx : CtxArgs} {w : TxWitness D}
     (ok : TxStep dep env s st ctx w s') (a : Addr) :
     accounted s' a = accounted s a + total 0 a (direct env s st ctx) := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, written, hs, hp⟩ := ok

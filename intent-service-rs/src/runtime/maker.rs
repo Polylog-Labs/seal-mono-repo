@@ -13,10 +13,11 @@
 //!    verify natively. Then the last look (#359): the trade is priced again, and refused when the
 //!    fresh price is worse for the maker than the quote by more than `lastLookBps`. One client and
 //!    one input note have a bounded number of trades in flight.
-//! 4. The maker proves its leg (`seal rfq leg` on the held notes) and submits
+//! 4. The maker proves its leg and saves the expected payment in the same wallet command
+//!    (`seal rfq leg --receive`). After checking both commitments, it submits
 //!    `RfqAdapter.settle(makerLeg, takerLeg, terms)` through the executor (`Direct::sponsor`; the
 //!    submitter sends a pair, about 160 KB, as a builder bundle where builders are configured).
-//! 5. After `RfqSettled`, `seal rfq receive` records the note the taker paid it.
+//! 5. Wallet sync finds the payment even if the maker restarted during settlement.
 //!
 //! Held notes are released as soon as a quote expires or a trade is refused or fails. Safety
 //! rails stop only this maker's quoting: a maximum position per asset, a daily volume cap, a cap
@@ -622,6 +623,8 @@ pub struct LegRequest {
     /// move the pool's tree: a taker's leg proved against the current, uncommitted root is only
     /// accepted after that when the maker's leg names the same root and commits it inline.
     pub taker_root: B256,
+    /// The wallet must save this opening before returning the leg.
+    pub receive: ExpectedPayment,
 }
 
 /// A proved leg.
@@ -630,13 +633,15 @@ pub struct ProvedLeg {
     pub leg: Leg,
     /// Output 0: the note it pays the taker.
     pub note: B256,
+    /// The incoming note recorded in the maker's wallet.
+    pub receives: B256,
     /// Commitments of the notes it spends.
     pub spent: Vec<U256>,
 }
 
-/// A received note to record: what the taker's leg paid the maker.
+/// The note the taker's leg pays the maker if the pair settles.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Receipt {
+pub struct ExpectedPayment {
     pub position: U256,
     pub shares: U256,
     pub precommitment: B256,
@@ -647,7 +652,6 @@ pub(crate) trait Wallet: Send + Sync + 'static {
     fn balances(&self) -> impl Future<Output = Result<Inventory>> + Send;
     fn precommitment(&self, position: U256) -> impl Future<Output = Result<B256>> + Send;
     fn leg(&self, request: &LegRequest) -> impl Future<Output = Result<ProvedLeg>> + Send;
-    fn receive(&self, receipt: &Receipt) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// A reference price: the buy shares a request's sell shares are worth.
@@ -813,8 +817,6 @@ impl Refusal {
 const PRECOMMITMENTS: usize = 4;
 /// Seconds between inventory reads while nothing changed.
 const INVENTORY_SECONDS: u64 = 30;
-/// Attempts to record a received note.
-const RECEIPT_ATTEMPTS: u32 = 10;
 
 /// A quote, from issue until its trade ends.
 #[derive(Clone, Debug)]
@@ -866,7 +868,6 @@ struct DeskState {
     busy: HashSet<B256>,
     /// Notes settled legs spent, until the wallet stops listing them.
     spent: HashSet<U256>,
-    receipts: Vec<(Receipt, u32)>,
     payouts: limits::Payouts,
     counters: BTreeMap<&'static str, u64>,
 }
@@ -1400,7 +1401,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         Ok(())
     }
 
-    /// Proves the maker's leg and settles the pair, then records the note the taker paid.
+    /// Saves the expected payment with the maker's proof before submitting the pair.
     async fn trade(self: Arc<Self>, trade_hash: B256) {
         let Some(live) = self
             .lock()
@@ -1425,13 +1426,18 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                         deadline: terms.deadline,
                         notes: open.notes.clone(),
                         taker_root: live.root,
+                        receive: ExpectedPayment {
+                            position: open.pair.sell_position,
+                            shares: open.sell_shares,
+                            precommitment: open.quote.maker_precommitment,
+                        },
                     })
                     .await
                     .map_err(|e| ("proving_failed", e))?;
-                if proved.note != terms.taker_note {
+                if proved.note != terms.taker_note || proved.receives != terms.maker_note {
                     return Err((
                         "proving_failed",
-                        anyhow!("seal paid a note other than the quoted one"),
+                        anyhow!("seal returned commitments different from the quote"),
                     ));
                 }
                 rfq::check_maker_leg(&self.venue, &terms, &proved.leg)
@@ -1489,14 +1495,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 record.view.transaction_hash = Some(hash);
                 record.view.maker_leg = Some(proved.leg);
                 state.spent.extend(proved.spent);
-                state.receipts.push((
-                    Receipt {
-                        position: open.pair.sell_position,
-                        shares: open.sell_shares,
-                        precommitment: open.quote.maker_precommitment,
-                    },
-                    0,
-                ));
+                *state.counters.entry("received").or_default() += 1;
                 self.fill(&mut state, open, false);
                 log("rfq trade settled", json!({}));
             }
@@ -1874,11 +1873,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         }
     }
 
-    /// One pass of the wallet's upkeep: the inventory, the precommitments made ahead, and the
-    /// notes to record. Each `seal` call runs with no lock held.
+    /// Refreshes inventory and makes precommitments ahead. No state lock spans a `seal` call.
     pub(crate) async fn tick(&self) {
         let time = self.time();
-        let (read, missing, receipts) = {
+        let (read, missing) = {
             let mut state = self.lock();
             self.prune(&mut state, time);
             self.halt(&mut state, time);
@@ -1893,26 +1891,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                     .filter(|p| state.precommitments.get(p).map_or(0, Vec::len) < PRECOMMITMENTS)
                     .collect()
             };
-            (read, missing, std::mem::take(&mut state.receipts))
+            (read, missing)
         };
-        let mut kept = Vec::new();
-        for (receipt, attempts) in receipts {
-            match self.wallet.receive(&receipt).await {
-                Ok(()) => *self.lock().counters.entry("received").or_default() += 1,
-                Err(error) if attempts + 1 < RECEIPT_ATTEMPTS => {
-                    log(
-                        "rfq receipt delayed",
-                        json!({"reason":format!("{error:#}").chars().take(200).collect::<String>()}),
-                    );
-                    kept.push((receipt, attempts + 1));
-                }
-                Err(_) => log(
-                    "rfq receipt abandoned",
-                    json!({"attempts":RECEIPT_ATTEMPTS}),
-                ),
-            }
-        }
-        self.lock().receipts.extend(kept);
         if read {
             let result = self.wallet.balances().await;
             let mut state = self.lock();
@@ -1974,7 +1954,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             "inventoryFailures": state.inventory_failures,
             "openQuotes": state.quotes.len(),
             "liveTrades": self.live_legs(&state),
-            "pendingReceipts": state.receipts.len(),
+            "pendingReceipts": 0,
         })
     }
 
@@ -2000,7 +1980,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             "openQuotes": state.quotes.len(),
             "liveTrades": self.live_legs(&state),
             "precommitments": state.precommitments.values().map(Vec::len).sum::<usize>(),
-            "pendingReceipts": state.receipts.len(),
+            "pendingReceipts": 0,
             "counters": state.counters,
         })
     }
@@ -2299,6 +2279,10 @@ impl Wallet for SealCli {
             request.deadline.to_string(),
             "--counterparty-root".into(),
             request.taker_root.to_string(),
+            "--receive".into(),
+            position_arg(request.receive.position),
+            request.receive.shares.to_string(),
+            request.receive.precommitment.to_string(),
         ];
         if !request.notes.is_empty() {
             args.push("--notes".into());
@@ -2327,26 +2311,9 @@ impl Wallet for SealCli {
         Ok(ProvedLeg {
             leg,
             note: B256::from(field_number(&data, "note")?.to_be_bytes::<32>()),
+            receives: B256::from(field_number(&data, "receives")?.to_be_bytes::<32>()),
             spent,
         })
-    }
-    async fn receive(&self, receipt: &Receipt) -> Result<()> {
-        self.run(
-            &[
-                "rfq".into(),
-                "receive".into(),
-                "--position".into(),
-                position_arg(receipt.position),
-                "--shares".into(),
-                receipt.shares.to_string(),
-                "--precommitment".into(),
-                receipt.precommitment.to_string(),
-            ],
-            300,
-            Turn::Whole,
-        )
-        .await
-        .map(|_| ())
     }
 }
 
@@ -3197,7 +3164,7 @@ pub(crate) fn host_config(
     )?))
 }
 
-/// Keeps the desk's wallet in shape until `stop`: its inventory, precommitments and receipts,
+/// Keeps the desk's wallet in shape until `stop`: its inventory and precommitments,
 /// with `report` told how it stands. Serves `/maker/status` when configured.
 pub(crate) async fn run<W: Wallet, C: Chain, S: Settler>(
     desk: Arc<Desk<W, C, S>>,

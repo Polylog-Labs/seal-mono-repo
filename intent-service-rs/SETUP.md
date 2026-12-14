@@ -500,6 +500,10 @@ off-host backup of `.env`, complete local state/configuration, and any separatel
 configured delivery fallback files. Back up database state through the database
 provider/operator as well. Keep backups outside the repository and record their
 location without exposing credentials. Keys and journal must be restored together.
+Back up the maker wallet and signing key as well. Keep the 24 words
+separately. They cannot restore incoming RFQ payments on their own.
+[Rehearse restoration](../seal-cli/README.md#recover-a-maker-payment)
+on the original pool before discarding any private files.
 Never remove the journal to clear pending transactions: recovery replays exact
 signed bytes. Confirmed status records expire, while earned fee notes remain local.
 
@@ -599,7 +603,7 @@ note, up to the reset; the previous keys beside them open both, so unclaimed fee
 recovered by hand, with the version that sealed them. Delete the directory once nothing there is needed: `rm -r` on it removes
 all of these copies. Fee notes already imported
 into the previous fee account, and the hosted maker's inventory, stay recoverable from it by
-hand with `seal`, the previous keys and the maker's 24 words. The hosted maker starts again
+hand with `seal`, the previous keys and the backed-up wallets. The hosted maker starts again
 with new keys; send the executor test USDC and test USDT for it. Temporary files that an
 interrupted write of these files left beside them are deleted, since they hold the same secrets.
 
