@@ -17,7 +17,8 @@ import {
   ethereumLaunchPositions,
   ethereumWeth,
 } from "../lib/ethereum-listings.ts";
-import type { SealPosition } from "../lib/seal-deployment.ts";
+import type { SealJournalEntry, SealPosition } from "../lib/seal-deployment.ts";
+import { ethereumPlanSha256 } from "../lib/ethereum-creations.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { sha256Hex } from "../lib/deploy-plan.ts";
@@ -26,10 +27,13 @@ import { connect, isLoopback } from "../lib/deploy-chain.ts";
 type DeploymentRpc = ContractRunner & {
   send(method: string, args: unknown[]): Promise<unknown>;
   getCode(address: string, at: number): Promise<string>;
-  getBlock(
-    at: number | "latest",
-  ): Promise<{ number: number; hash: string | null } | null>;
+  getBlock(at: number | "latest" | "finalized"): Promise<{
+    number: number;
+    hash: string | null;
+    transactions: readonly string[];
+  } | null>;
   getTransactionReceipt(hash: string): Promise<{
+    hash: string;
     status: number | null;
     blockHash: string;
     blockNumber: number;
@@ -37,6 +41,109 @@ type DeploymentRpc = ContractRunner & {
   } | null>;
   destroy(): void;
 };
+
+async function anchor(rpc: DeploymentRpc, tag: "latest" | "finalized") {
+  const block = await rpc.getBlock(tag);
+  assert.ok(
+    block?.hash &&
+      /^0x[0-9a-f]{64}$/i.test(block.hash) &&
+      Number.isSafeInteger(block.number) &&
+      block.number > 0,
+    `Missing or invalid ${tag} launch verification block`,
+  );
+  return { number: block.number, hash: block.hash };
+}
+
+type Creation = {
+  step: string;
+  address: string;
+  hash: string;
+  block: number;
+  blockHash: string;
+};
+
+async function checkReceipts(
+  rpc: DeploymentRpc,
+  transactions: Creation[],
+  contracts: SealJournalEntry[],
+  cutoff: { number: number; hash: string },
+  rehearsal: boolean,
+) {
+  assert.deepEqual(
+    transactions.map((tx) => tx.step).sort(),
+    Object.keys(ethereum.deployment.creationCodeHashes).sort(),
+    "Deployment transactions differ from the Ethereum profile",
+  );
+  const creations = new Map<string, Creation>();
+  const included = new Map<
+    number,
+    { hash: string; transactions: Set<string> }
+  >();
+  for (const tx of transactions) {
+    assert.match(tx.hash, /^0x[0-9a-f]{64}$/);
+    assert.match(tx.blockHash, /^0x[0-9a-f]{64}$/);
+    if (tx.block === cutoff.number)
+      assert.equal(tx.blockHash, cutoff.hash, "Deployment block mismatch");
+    assert.ok(
+      Number.isSafeInteger(tx.block) &&
+        tx.block > 0 &&
+        tx.block <= cutoff.number,
+      rehearsal
+        ? "Deployment outside rehearsal"
+        : "Deployment transaction not finalized",
+    );
+    assert.ok(!creations.has(tx.hash), "Duplicate deployment transaction");
+    const receipt = await rpc.getTransactionReceipt(tx.hash);
+    assert.ok(
+      receipt?.status === 1 &&
+        receipt.hash === tx.hash &&
+        receipt.blockNumber === tx.block &&
+        receipt.blockHash.toLowerCase() === tx.blockHash &&
+        receipt.contractAddress &&
+        getAddress(receipt.contractAddress) === getAddress(tx.address),
+      "Deployment transaction receipt mismatch",
+    );
+    let canonical = included.get(tx.block);
+    if (!canonical) {
+      const block = await rpc.getBlock(tx.block);
+      assert.ok(
+        block?.hash && block.number === tx.block,
+        tx.step === "SealPool"
+          ? "Deployment checkpoint mismatch"
+          : "Deployment block mismatch",
+      );
+      canonical = {
+        hash: block.hash,
+        transactions: new Set(block.transactions),
+      };
+      included.set(tx.block, canonical);
+    }
+    assert.ok(
+      canonical.hash.toLowerCase() === tx.blockHash &&
+        canonical.transactions.has(tx.hash),
+      "Deployment block mismatch",
+    );
+    creations.set(tx.hash, tx);
+  }
+  for (const contract of contracts) {
+    const parent = creations.get(contract.hash);
+    assert.ok(
+      parent &&
+        parent.block === contract.block &&
+        (contract.createdBy ?? contract.name) === parent.step,
+      "Missing verified contract creation receipt",
+    );
+    // The direct verifiers and deposit-address factory create one child at nonce 1.
+    const expected = contract.createdBy
+      ? getCreateAddress({ from: parent.address, nonce: 1 })
+      : getAddress(parent.address);
+    assert.equal(
+      getAddress(contract.address),
+      expected,
+      "Created contract address mismatch",
+    );
+  }
+}
 
 function checkLaunchPositions(rows: SealPosition[], expected: SealPosition[]) {
   assert.ok(
@@ -168,6 +275,35 @@ export async function verifyMainnetDeployment(
   checkLaunchPositions(wallet.sealPool.positions, positions);
   checkLaunchPositions(release.launchPositions, positions);
   assert.equal(release.intentFillFeeBps, 0, "Unreviewed launch intent fee");
+  assert.match(release.commit, /^[0-9a-f]{40}$/, "Invalid deployment commit");
+  assert.equal(
+    release.planSha256,
+    ethereumPlanSha256(release.commit),
+    "Wrong Ethereum deployment profile",
+  );
+  assert.equal(
+    release.target,
+    rehearsal ? "fork-" + wallet.fork.blockHash : "ethereum",
+    "Wrong Ethereum deployment target",
+  );
+
+  const checkpoint = wallet.rpcPolicy.checkpoint;
+  const poolTx = (receipts.transactions as Creation[]).find(
+    (tx) => tx.hash === contracts.get(pool)?.creationTx,
+  );
+  assert.ok(
+    poolTx &&
+      getAddress(poolTx.address) === pool &&
+      checkpoint.number === poolTx.block &&
+      checkpoint.hash === poolTx.blockHash,
+    "Deployment checkpoint must match the pool creation",
+  );
+  assert.ok(
+    wallet.sealPool.deploymentBlock === poolTx.block &&
+      wallet.sealPool.fromBlock === poolTx.block,
+    "Wallet scan start must match the pool creation",
+  );
+
   const endpoint = new URL(wallet.rpcUrl);
   assert.ok(
     (rehearsal
@@ -206,91 +342,90 @@ export async function verifyMainnetDeployment(
       assert.equal(forkBlock.number, wallet.fork.blockNumber);
       fork = { number: forkBlock.number, hash: forkBlock.hash };
     }
-    const creations = new Map<string, string>();
-    for (const tx of receipts.transactions) {
-      assert.match(tx.hash, /^0x[0-9a-f]{64}$/i);
-      const receipt = await rpc.getTransactionReceipt(tx.hash);
-      assert.ok(
-        receipt?.status === 1 &&
-          receipt.blockNumber === tx.block &&
-          receipt.blockHash.toLowerCase() === tx.blockHash.toLowerCase(),
-        "Deployment transaction receipt mismatch",
-      );
-      if (receipt.contractAddress)
-        creations.set(tx.hash, getAddress(receipt.contractAddress));
-    }
-    for (const contract of receipts.contracts) {
-      const parent = creations.get(contract.hash);
-      const address = getAddress(contract.address);
-      // Each direct verifier and the deposit-address factory deploy their implementation as their first CREATE.
-      assert.ok(
-        parent &&
-          (parent === address ||
-            getCreateAddress({ from: parent, nonce: 1 }) === address),
-        "Missing verified contract creation receipt",
-      );
-    }
-    // Check the state the wallet will use. All reads share a recent block and require no archive history.
-    const head = await rpc.getBlock("latest");
-    assert.ok(head?.hash, "Missing launch verification block");
-    for (const [address, expected] of runtime) {
-      const code = await rpc.getCode(address, head.number);
-      assert.ok(
-        code !== "0x" && keccak256(code) === expected,
-        "Ethereum runtime mismatch at " + address,
-      );
-    }
-    const at = { blockTag: head.number };
-    await verifyEthereumVerifierWiring(
+    // Anvil's synthetic finality lags the locally activated pool. A live
+    // deployment must be visible at finality and still match the head.
+    const finalized = rehearsal ? null : await anchor(rpc, "finalized");
+    const latest = await anchor(rpc, "latest");
+    const cutoff = finalized ?? latest;
+    assert.ok(cutoff.number <= latest.number, "Finalized block exceeds latest");
+    await checkReceipts(
       rpc,
-      head.number,
-      pool,
+      receipts.transactions,
       receipts.contracts,
+      cutoff,
+      rehearsal,
     );
-    const deployedPool = new Contract(pool, poolAbi, rpc);
-    assert.equal(
-      await deployedPool.POOL_MANAGER(at),
-      manager,
-      "Deployed pool manager mismatch",
-    );
-    assert.equal(
-      await deployedPool.aavePool(at),
-      aave,
-      "Deployed Aave pool mismatch",
-    );
-    assert.equal(await deployedPool.weth(at), weth, "Deployed WETH mismatch");
-    for (const position of positions)
-      assert.ok(
-        await deployedPool.registered(position.id, at),
-        `Unregistered Ethereum position: ${position.symbol} ${position.mode}`,
+
+    if (finalized?.number === latest.number) {
+      assert.equal(
+        finalized.hash,
+        latest.hash,
+        "Inconsistent finalized and latest block",
       );
-    const adapter = new Contract(wallet.sealPool.intentAdapter, intentAbi, rpc);
-    assert.equal(
-      await adapter.feeBps(at),
-      BigInt(release.intentFillFeeBps),
-      "Deployed intent fill fee mismatch",
-    );
-    assert.equal(
-      (await rpc.getBlock(head.number))?.hash,
-      head.hash,
-      "Launch verification block changed",
-    );
-    const checkpoint = wallet.rpcPolicy.checkpoint;
-    const block = await rpc.getBlock(checkpoint.number);
-    assert.equal(
-      block?.hash?.toLowerCase(),
-      checkpoint.hash.toLowerCase(),
-      "Deployment checkpoint mismatch",
-    );
-    assert.ok(block?.hash);
+    }
+    const anchors =
+      finalized && finalized.number !== latest.number
+        ? [finalized, latest]
+        : [latest];
+    for (const head of anchors) {
+      for (const [address, expected] of runtime) {
+        const code = await rpc.getCode(address, head.number);
+        assert.ok(
+          code !== "0x" && keccak256(code) === expected,
+          "Ethereum runtime mismatch at " + address,
+        );
+      }
+      const at = { blockTag: head.number };
+      await verifyEthereumVerifierWiring(
+        rpc,
+        head.number,
+        pool,
+        receipts.contracts,
+      );
+      const deployedPool = new Contract(pool, poolAbi, rpc);
+      assert.equal(
+        await deployedPool.POOL_MANAGER(at),
+        manager,
+        "Deployed pool manager mismatch",
+      );
+      assert.equal(
+        await deployedPool.aavePool(at),
+        aave,
+        "Deployed Aave pool mismatch",
+      );
+      assert.equal(await deployedPool.weth(at), weth, "Deployed WETH mismatch");
+      for (const position of positions)
+        assert.ok(
+          await deployedPool.registered(position.id, at),
+          `Unregistered Ethereum position: ${position.symbol} ${position.mode}`,
+        );
+      const adapter = new Contract(
+        wallet.sealPool.intentAdapter,
+        intentAbi,
+        rpc,
+      );
+      assert.equal(
+        await adapter.feeBps(at),
+        BigInt(release.intentFillFeeBps),
+        "Deployed intent fill fee mismatch",
+      );
+    }
+    for (const head of anchors) {
+      const block = await rpc.getBlock(head.number);
+      assert.ok(
+        block?.number === head.number && block.hash === head.hash,
+        "Launch verification block changed",
+      );
+    }
     // Select only public fields from the records and RPC. Never carry forward
     // the wallet's endpoints, the private journal or the provider's fork URL.
     return {
       chainId: 1,
       pool,
       fork,
-      verifiedAt: { number: head.number, hash: head.hash },
-      checkpoint: { number: block.number, hash: block.hash },
+      verifiedAt: latest,
+      ...(finalized && { finalizedAt: finalized }),
+      checkpoint: { number: poolTx.block, hash: poolTx.blockHash },
       poolManager: manager,
       positions,
       intentFillFeeBps: 0,
