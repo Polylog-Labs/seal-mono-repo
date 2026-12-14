@@ -31,15 +31,21 @@ Market and limit orders are **zkIntents**: orders authorized by a zero-knowledge
 ## How it works
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
-    W["Your wallet"] -->|deposit| N
-    subgraph pool["SEAL pool"]
-        N(["Your notes"])
-        N <-->|private payment| R(["Another user"])
-        N <-->|RFQ| M(["Market maker"])
+    subgraph from["PUBLIC"]
+        W["Wallet"]
     end
-    N <-->|"market and limit orders"| S["Any solver"]
-    N -->|withdraw| A["Any address"]
+    subgraph pool["PRIVATE · SEAL pool"]
+        P["<b>Your private balance</b><br/><br/>Pay another user<br/>RFQ with a market maker<br/>Earn Aave yield<br/><br/>Market and limit orders"]
+    end
+    subgraph to["PUBLIC"]
+        A["Any address"]
+        D["<b>Uniswap, Curve</b><br/>trade is public,<br/>trader is hidden"]
+    end
+    W -->|deposit| P
+    P -->|withdraw| A
+    P <-->|filled by solvers| D
 ```
 
 1. **Deposit** a supported token. The pool records a hash commitment to your new note.
