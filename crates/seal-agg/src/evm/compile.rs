@@ -9,7 +9,8 @@
 //! Instruction (big-endian u64): `op:8 | dst:16 | a:16 | b:16 | 0:8`.
 //!
 //! Linear subtrees (sums, differences, negations and products by constants whose inner nodes
-//! have no other use) become one lazily reduced sum `Σ c_k·V[a_k]` (`OP_LIN`).
+//! have no other use) become a single instruction. Emit `OP_ADD` or `OP_SUB` for a
+//! plain sum or difference. Other combinations use a lazily reduced `OP_LIN`.
 
 use std::collections::HashMap;
 
@@ -355,7 +356,15 @@ pub fn compile(key: &RootKey) -> Compiled {
                 used += 1;
                 tmp + used - 1
             });
-            if let Some(ts) = &lin.terms[k] {
+            let terms = lin.terms[k].as_deref();
+            // After merging repeated operands, a two-term sum with weights (1, ±1)
+            // fits in the instruction itself. Keep the same source slots and destination.
+            if let Some([(a, 1), (b, c)]) = terms
+                && (*c == 1 || *c == p - 1)
+            {
+                let op = if *c == 1 { OP_ADD } else { OP_SUB };
+                prog.push(ins(op, d, slot[*a as usize], slot[*b as usize]));
+            } else if let Some(ts) = terms {
                 prog.push(ins(OP_LIN, d, ts.len(), 0));
                 for pair in ts.chunks(2) {
                     let t0 = (

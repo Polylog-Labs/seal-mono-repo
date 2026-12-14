@@ -62,6 +62,9 @@ def evaluate(program, values, coefficients, zero_slot):
                 sum(v[s][i] * coefficients[c] for s, c in terms) % P
                 for i in range(5)
             )
+        elif op in (1, 2):  # ADD, SUB
+            sign = 1 if op == 1 else -1
+            v[dst] = tuple((x + sign * y) % P for x, y in zip(v[a], v[b]))
         elif op == 3:  # MUL
             v[dst] = product(v[a], v[b])
         elif op == 6:  # FOLD
