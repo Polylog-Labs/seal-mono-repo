@@ -21,6 +21,7 @@ import SealPool.BatchPayout
 import SealPool.BatchEffects
 import SealPool.BatchStates
 import SealPool.Credits
+import SealPool.DirectEffects
 import SealPool.BatchExpiry
 import SealPool.LiveNullifiers
 import SealPool.Example
