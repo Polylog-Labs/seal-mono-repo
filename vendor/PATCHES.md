@@ -152,6 +152,12 @@ browser proofs opt in. With every option off, the code paths compute what upstre
   it returns (a live matrix, so the record is stale). Neither call reads the records unless
   the PCS has both options set. R's dense quotient LDEs are 0.86 GB; recomputing them costs
   about 0.8 s at four workers, so `seal_agg::cfg` sets it only in the low-memory modes.
+* **Direct hiding quotient chunks (`p3-fri`, compact prover).** The larger BLAKE3
+  trace would allocate eight full quotient extensions at once. Both dense and compact
+  proving now use the same coefficient preparation, including the last dependent mask,
+  domain scaling and coset shift. With lazy quotients enabled, the direct PCS constructs
+  each extension on demand from those coefficients with unit shift. This keeps the same
+  RNG draw order, hiding budget checks, opening format and Keccak transcript.
 * **Chunked opening reduction (`p3-fri`, with a lazy LDE).** `open` reduces the matrices of
   each height in runs of `2^12` rows, computing `1/(z - x)` and each matrix's compressed rows
   for the run only, instead of holding `1/(z - x)` for every point over the tallest domain and

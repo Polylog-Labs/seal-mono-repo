@@ -33,7 +33,7 @@ pub const DB: usize = 32;
 #[derive(Clone, Debug)]
 pub struct Shape {
     pub profile: Profile,
-    /// log2 of the AIR's rows (128 for transact, 512 for consolidation).
+    /// log2 of the AIR's rows (4096 for transact, 8192 for consolidation).
     pub log_n: usize,
     /// log2 of the committed (ZK-doubled) trace height: log_n + 1.
     pub degree_bits: usize,

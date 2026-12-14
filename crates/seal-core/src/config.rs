@@ -70,7 +70,7 @@ impl ProofMemory {
         match self {
             Self::Standard => pcs,
             #[cfg(feature = "compact-prover")]
-            Self::Compact => pcs.with_lazy_lde(8 << 20),
+            Self::Compact => pcs.with_lazy_lde(8 << 20).with_lazy_quotients(true),
         }
     }
 }

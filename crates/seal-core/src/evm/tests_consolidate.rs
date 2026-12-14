@@ -59,13 +59,13 @@ fn consolidate_shape() {
     let s = Shape::consolidate(&P100);
     assert_eq!(
         (s.log_n, s.log_lde, s.width, s.chunks, s.num_public()),
-        (9, 19, 206, 8, 93)
+        (13, 23, 690, 8, 173)
     );
-    assert_eq!(s.log_arities, vec![3, 3, 3, 1]);
-    assert_eq!(s.num_opened(), 10 + 2 * 211 + 80);
+    assert_eq!(s.log_arities, vec![3, 3, 3, 3, 2]);
+    assert_eq!(s.num_opened(), 10 + 2 * 695 + 80);
     let v = Verifier::consolidate(&P100);
-    assert_eq!(v.constraints.len(), 394);
-    assert_eq!(v.periodic.len(), 25);
+    assert_eq!(v.constraints.len(), 2886);
+    assert_eq!(v.periodic.len(), 30);
 }
 
 #[test]
@@ -178,14 +178,14 @@ fn consolidate_swapped_statements_are_rejected_by_both() {
 
 /// The generated verifier's periodic evaluation (block columns at ζ^8 from 64 coefficients,
 /// full-length columns as sparse Lagrange sums) equals the flat verifier's (every column
-/// repeated to 512 rows, interpolated at ζ).
+/// repeated to 8192 rows, interpolated at ζ).
 #[test]
 fn split_periodic_evaluation_equals_full_length() {
     use p3_field::BasedVectorSpace;
     use rand::RngExt;
     let air = ConsolidateAir::<8, 1>::new();
-    let periodic = air.periodic_columns().into_owned();
-    let plan = PeriodicPlan::new(&periodic, 512);
+    let mut periodic = air.periodic_columns().into_owned();
+    let plan = PeriodicPlan::for_air(&mut periodic, air.layout.rows);
     assert_eq!(
         (
             plan.log_block,
@@ -193,38 +193,37 @@ fn split_periodic_evaluation_equals_full_length() {
             plan.sparse.len(),
             plan.rows.len()
         ),
-        (6, 15, 10, 42)
+        (4, 5, 25, 497)
     );
     let full = Verifier::consolidate(&P100).periodic;
     let mut rng = StdRng::seed_from_u64(5);
     for _ in 0..3 {
         let z = EF::from_basis_coefficients_fn(|_| F::from_u32(rng.random::<u32>() % P));
         assert_eq!(
-            plan.eval(&periodic, 9, z),
-            constraints::periodic_at(&full, 9, z)
+            plan.eval(&periodic, 13, z),
+            constraints::periodic_at(&full, 13, z)
         );
     }
 }
 
-/// The fold the Solidity verifier runs (structured Poseidon fold, then the compiled program,
-/// group by group) equals the Horner fold of the 394 symbolic constraints.
+/// The fold the Solidity verifier runs (BLAKE3 prefix, then the compiled program,
+/// group by group) equals the Horner fold of the 2886 symbolic constraints.
 #[test]
 fn compiled_consolidate_fold_equals_symbolic_fold() {
     use p3_field::BasedVectorSpace;
     use rand::RngExt;
     let air = ConsolidateAir::<8, 1>::new();
     let cs = constraints::consolidate_constraints(&air);
-    assert_eq!(cs.len(), 394);
-    let prog = program::Program::compile(&cs[148..]);
-    let t = structured::Tables::new();
-    let aff = structured::partial_affine(&t);
+    assert_eq!(cs.len(), 2886);
+    let prefix = seal_air::constraints::blake3::num_constraints(690);
+    let prog = program::Program::compile(&cs[prefix..]);
     let mut rng = StdRng::seed_from_u64(99);
     let mut ef = || EF::from_basis_coefficients_fn(|_| F::from_u32(rng.random::<u32>() % P));
     for _ in 0..3 {
-        let local: Vec<EF> = (0..206).map(|_| ef()).collect();
-        let next: Vec<EF> = (0..206).map(|_| ef()).collect();
-        let per: Vec<EF> = (0..25).map(|_| ef()).collect();
-        let pv: Vec<F> = (0..93).map(|i| F::from_u32(i * 77 + 5)).collect();
+        let local: Vec<EF> = (0..690).map(|_| ef()).collect();
+        let next: Vec<EF> = (0..690).map(|_| ef()).collect();
+        let per: Vec<EF> = (0..30).map(|_| ef()).collect();
+        let pv: Vec<F> = (0..173).map(|i| F::from_u32(i * 77 + 5)).collect();
         let (a, b, c, alpha) = (ef(), ef(), ef(), ef());
         let env = constraints::Env {
             local: &local,
@@ -248,7 +247,7 @@ fn compiled_consolidate_fold_equals_symbolic_fold() {
         let fast = prog.fold(
             &inputs,
             alpha,
-            structured::fold_poseidon_fast(&t, &aff, &local, alpha),
+            constraints::fold(&cs[..prefix], &env, alpha),
         );
         assert_eq!(sym, fast);
     }

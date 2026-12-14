@@ -149,11 +149,20 @@ impl<Val, Dft, InputMmcs, FriMmcs, R> HidingFriPcs<Val, Dft, InputMmcs, FriMmcs,
     }
 
     /// Keep large trace extensions as coefficients after masking (vendor/PATCHES.md §5).
-    /// This does not change mask generation or defer the hiding PCS's quotient chunks.
+    /// This does not change mask generation.
     #[cfg(feature = "lazy-lde")]
     #[must_use]
     pub fn with_lazy_lde(mut self, min_bytes: usize) -> Self {
         self.inner = self.inner.with_lazy_lde(min_bytes);
+        self
+    }
+
+    /// Also keep the masked quotient chunks in coefficient form in single-table proofs.
+    /// The batch API still returns dense matrices from `get_quotient_ldes`.
+    #[cfg(feature = "lazy-lde")]
+    #[must_use]
+    pub fn with_lazy_quotients(mut self, enabled: bool) -> Self {
+        self.inner = self.inner.with_lazy_quotients(enabled);
         self
     }
 
@@ -206,6 +215,114 @@ impl<Val, Dft, InputMmcs, FriMmcs, R> HidingFriPcs<Val, Dft, InputMmcs, FriMmcs,
             prover_data.log_blowup, self.inner.fri.log_blowup,
             "hiding prover data blowup does not match PCS configuration"
         );
+    }
+}
+
+impl<Val, Dft, InputMmcs, FriMmcs, R> HidingFriPcs<Val, Dft, InputMmcs, FriMmcs, R>
+where
+    Val: TwoAdicField + PrimeField64,
+    StandardUniform: Distribution<Val>,
+    Dft: TwoAdicSubgroupDft<Val>,
+    R: CryptoRng,
+{
+    /// Common dense and compact path. All masks, including the dependent last mask,
+    /// are applied before storage is chosen. The coefficients already include the shift.
+    fn masked_quotient_coefficients(
+        &self,
+        evaluations: impl IntoIterator<Item = (TwoAdicMultiplicativeCoset<Val>, RowMajorMatrix<Val>)>,
+        num_chunks: usize,
+        extension_degree: usize,
+    ) -> Result<Vec<RowMajorMatrix<Val>>, HidingFriProverError> {
+        assert!(
+            num_chunks > 1,
+            "num_chunks must be > 1 to preserve hiding (got {num_chunks})"
+        );
+        let (domains, evaluations): (Vec<_>, Vec<_>) = evaluations.into_iter().unzip();
+        for mat in &evaluations {
+            self.check_hiding_budget(mat.height(), extension_degree, 1)?;
+        }
+        let cis = get_zp_cis(&domains);
+        let last_chunk = num_chunks - 1;
+        let last_chunk_ci_inv = cis[last_chunk].inverse();
+        let mul_coeffs = (0..last_chunk)
+            .map(|i| cis[i] * last_chunk_ci_inv)
+            .collect_vec();
+
+        // Fork a private RNG so the shared lock is released before the parallel DFTs.
+        //
+        // Why: this runs inside the batch prover's parallel loop over AIR instances.
+        // A waiting rayon worker may run another instance's call on this same PCS.
+        // That call would spin forever on a lock its own thread still holds.
+        let mut rng = StdRng::from_rng(&mut *self.rng.lock());
+        let randomized_evaluations: Vec<RowMajorMatrix<Val>> = evaluations
+            .into_iter()
+            .map(|mat| mat.with_random_cols(self.num_random_codewords, &mut rng))
+            .collect();
+        // Add random values to the LDE evaluations as described in https://eprint.iacr.org/2024/1037.pdf.
+        // If we have `d` chunks, let q'_i(X) = q_i(X) + v_H_i(X) * t_i(X) where t(X) is random, for 1 <= i < d.
+        // q'_d(X) = q_d(X) - v_H_d(X) c_i \sum t_i(X) where c_i is a Lagrange normalization constant.
+        let h = randomized_evaluations[0].height();
+        let w = randomized_evaluations[0].width();
+        let mut all_random_values = (0..(randomized_evaluations.len() - 1) * h * w)
+            .map(|_| rng.random())
+            .chain(core::iter::repeat_n(Val::ZERO, h * w))
+            .collect::<Vec<_>>();
+
+        // Set the random values for the final chunk accordingly
+        for j in 0..last_chunk {
+            let mul_coeff = mul_coeffs[j];
+            for k in 0..h * w {
+                let t = all_random_values[j * h * w + k] * mul_coeff;
+                all_random_values[last_chunk * h * w + k] -= t;
+            }
+        }
+
+        Ok(domains
+            .into_iter()
+            .zip(randomized_evaluations)
+            .enumerate()
+            .map(|(i, (domain, evals))| {
+                assert_eq!(domain.size(), evals.height());
+                let shift = Val::GENERATOR / domain.shift();
+                let random_values = &all_random_values[i * h * w..(i + 1) * h * w];
+
+                // The quotient chunk and its mask are both extended onto the same coset, and the
+                // DFT is linear, so they share a single forward transform. Recovering the chunk's
+                // coefficients with `shift.inverse()` scales coefficient `j` by `shift^j`, placing
+                // them on the coset exactly as `coset_lde_batch(evals, log_blowup + 1, shift)` would.
+                //
+                // Why the coset LDE's own coefficient hook cannot host this:
+                //
+                // - That hook runs before the buffer is zero-extended, so the mask's upper half
+                //   has no room.
+                // - The coset scaling applied afterwards would scale the mask by `shift^j` too.
+                let mut lde_coeffs = self
+                    .inner
+                    .dft
+                    .coset_idft_batch(evals, shift.inverse())
+                    .values;
+                lde_coeffs.resize(h * w * 2, Val::ZERO);
+
+                // Add in the coefficients of `v_H(X) * r(X)`, where:
+                // - `v_H` is the coset vanishing polynomial, here equal to (GENERATOR * X / domain.shift)^n - 1,
+                // - and `r` is a random polynomial.
+                // These are already coset-adjusted, so they are not scaled by `shift^j`.
+                let p = shift.exp_u64(h as u64);
+                Val::GENERATOR
+                    .powers()
+                    .take(h)
+                    .enumerate()
+                    .for_each(|(i, p_i)| {
+                        for j in 0..w {
+                            let mul_coeff = p_i * random_values[i * w + j];
+                            lde_coeffs[i * w + j] -= mul_coeff;
+                            lde_coeffs[(h + i) * w + j] += p * mul_coeff;
+                        }
+                    });
+
+                DenseMatrix::new(lde_coeffs, w)
+            })
+            .collect())
     }
 }
 
@@ -477,6 +594,43 @@ where
         ))
     }
 
+    /// Commit all quotient chunks directly, avoiding eight full-height dense matrices.
+    #[cfg(feature = "lazy-lde")]
+    fn commit_quotient(
+        &self,
+        quotient_domain: Self::Domain,
+        quotient_evaluations: RowMajorMatrix<Val>,
+        num_chunks: usize,
+    ) -> Result<(Self::Commitment, Self::ProverData), Self::ProverError> {
+        let domains = quotient_domain.split_domains(num_chunks);
+        let chunks = quotient_domain.split_evals(num_chunks, quotient_evaluations);
+        let evaluations = domains.into_iter().zip(chunks);
+        if !self.inner.lazy_quotients || self.inner.lazy_min_bytes.is_none() {
+            let ldes = <Self as UnivariateStarkPcs<Challenge, Challenger>>::get_quotient_ldes(
+                self,
+                evaluations,
+                num_chunks,
+            )?;
+            return <Self as UnivariateStarkPcs<Challenge, Challenger>>::commit_ldes(self, ldes);
+        }
+        let coeffs =
+            self.masked_quotient_coefficients(evaluations, num_chunks, Challenge::DIMENSION)?;
+        let ldes = coeffs
+            .into_iter()
+            .map(|m| self.inner.lazy_from_coeffs(m, Val::ONE))
+            .collect();
+        let (commitment, data) = self.inner.mmcs.commit(ldes);
+        Ok((
+            commitment,
+            HidingFriPcsProverData::new(
+                data,
+                false,
+                self.num_random_codewords,
+                self.inner.fri.log_blowup,
+            ),
+        ))
+    }
+
     /// Get the quotient polynomial LDEs. We first decompose the quotient polynomial into
     /// `num_chunks` many smaller polynomials each of degree `degree / num_chunks`.
     /// These quotient polynomials are then randomized as explained in Section 4.2 of
@@ -496,97 +650,17 @@ where
         evaluations: impl IntoIterator<Item = (Self::Domain, RowMajorMatrix<Val>)>,
         num_chunks: usize,
     ) -> Result<Vec<RowMajorMatrix<Val>>, Self::ProverError> {
-        assert!(
-            num_chunks > 1,
-            "num_chunks must be > 1 to preserve hiding (got {num_chunks})"
-        );
-        let (domains, evaluations): (Vec<_>, Vec<_>) = evaluations.into_iter().unzip();
-        for mat in &evaluations {
-            self.check_hiding_budget(mat.height(), Challenge::DIMENSION, 1)?;
-        }
-        let cis = get_zp_cis(&domains);
-        let last_chunk = num_chunks - 1;
-        let last_chunk_ci_inv = cis[last_chunk].inverse();
-        let mul_coeffs = (0..last_chunk)
-            .map(|i| cis[i] * last_chunk_ci_inv)
-            .collect_vec();
-
-        // Fork a private RNG so the shared lock is released before the parallel DFTs.
-        //
-        // Why: this runs inside the batch prover's parallel loop over AIR instances.
-        // A waiting rayon worker may run another instance's call on this same PCS.
-        // That call would spin forever on a lock its own thread still holds.
-        let mut rng = StdRng::from_rng(&mut *self.rng.lock());
-        let randomized_evaluations: Vec<RowMajorMatrix<Val>> = evaluations
+        let chunks =
+            self.masked_quotient_coefficients(evaluations, num_chunks, Challenge::DIMENSION)?;
+        Ok(chunks
             .into_iter()
-            .map(|mat| mat.with_random_cols(self.num_random_codewords, &mut rng))
-            .collect();
-        // Add random values to the LDE evaluations as described in https://eprint.iacr.org/2024/1037.pdf.
-        // If we have `d` chunks, let q'_i(X) = q_i(X) + v_H_i(X) * t_i(X) where t(X) is random, for 1 <= i < d.
-        // q'_d(X) = q_d(X) - v_H_d(X) c_i \sum t_i(X) where c_i is a Lagrange normalization constant.
-        let h = randomized_evaluations[0].height();
-        let w = randomized_evaluations[0].width();
-        let mut all_random_values = (0..(randomized_evaluations.len() - 1) * h * w)
-            .map(|_| rng.random())
-            .chain(core::iter::repeat_n(Val::ZERO, h * w))
-            .collect::<Vec<_>>();
-
-        // Set the random values for the final chunk accordingly
-        for j in 0..last_chunk {
-            let mul_coeff = mul_coeffs[j];
-            for k in 0..h * w {
-                let t = all_random_values[j * h * w + k] * mul_coeff;
-                all_random_values[last_chunk * h * w + k] -= t;
-            }
-        }
-
-        Ok(domains
-            .into_iter()
-            .zip(randomized_evaluations)
-            .enumerate()
-            .map(|(i, (domain, evals))| {
-                assert_eq!(domain.size(), evals.height());
-                let shift = Val::GENERATOR / domain.shift();
-                let random_values = &all_random_values[i * h * w..(i + 1) * h * w];
-
-                // The quotient chunk and its mask are both extended onto the same coset, and the
-                // DFT is linear, so they share a single forward transform. Recovering the chunk's
-                // coefficients with `shift.inverse()` scales coefficient `j` by `shift^j`, placing
-                // them on the coset exactly as `coset_lde_batch(evals, log_blowup + 1, shift)` would.
-                //
-                // Why the coset LDE's own coefficient hook cannot host this:
-                //
-                // - That hook runs before the buffer is zero-extended, so the mask's upper half
-                //   has no room.
-                // - The coset scaling applied afterwards would scale the mask by `shift^j` too.
-                let mut lde_coeffs = self
-                    .inner
-                    .dft
-                    .coset_idft_batch(evals, shift.inverse())
-                    .values;
-                lde_coeffs.resize((h * w) << (self.inner.fri.log_blowup + 1), Val::ZERO);
-
-                // Add in the coefficients of `v_H(X) * r(X)`, where:
-                // - `v_H` is the coset vanishing polynomial, here equal to (GENERATOR * X / domain.shift)^n - 1,
-                // - and `r` is a random polynomial.
-                // These are already coset-adjusted, so they are not scaled by `shift^j`.
-                let p = shift.exp_u64(h as u64);
-                Val::GENERATOR
-                    .powers()
-                    .take(h)
-                    .enumerate()
-                    .for_each(|(i, p_i)| {
-                        for j in 0..w {
-                            let mul_coeff = p_i * random_values[i * w + j];
-                            lde_coeffs[i * w + j] -= mul_coeff;
-                            lde_coeffs[(h + i) * w + j] += p * mul_coeff;
-                        }
-                    });
-
-                // Commit to the bit-reversed LDE.
+            .map(|mut coeffs| {
+                coeffs
+                    .values
+                    .resize(coeffs.values.len() << self.inner.fri.log_blowup, Val::ZERO);
                 self.inner
                     .dft
-                    .dft_batch(DenseMatrix::new(lde_coeffs, w))
+                    .dft_batch(coeffs)
                     .bit_reverse_rows()
                     .to_row_major_matrix()
             })

@@ -7,12 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
 use p3_field::PrimeCharacteristicRing;
-use seal_air::params::{BLIND_LEN, SCOPE_LEN, TAG_NF_PEND, TAG_PEND};
+use seal_air::params::{BLIND_LEN, SCOPE_WORDS, TAG_LIMBS, TAG_NF_PEND, TAG_PEND};
 
 use crate::F;
-use crate::hash::{DIGEST, Digest, compress};
-use crate::note::{Asset, Scope, commitment, out};
+use crate::hash::{Block, DIGEST, Digest, compress, write_words};
+use crate::note::{Asset, Scope, commitment, index_words, out, owner_input, tagged};
 
 /// Seconds a refund waits after the first registration of the root it proves against.
 pub const REFUND_DELAY: u64 = 7 * 24 * 60 * 60;
@@ -23,14 +24,12 @@ pub const RHO_LEN: usize = BLIND_LEN;
 /// `TAG_NF_PEND ‖ pre ‖ scope ‖ idx_lo ‖ idx_hi`: the `NKP` row's input (docs/SPEC.md §1.7,
 /// §2.5), with `idx_lo = index mod 2^16` and `idx_hi = index >> 16` as in an ordinary note's key
 /// (§1.5). The AIR hashes it for every input; only a pending input's key uses its output.
-pub fn nk_pend_input(pre: &Digest, scope: &Scope, index: u32) -> [F; 16] {
-    let mut s = [F::ZERO; 16];
-    s[0] = F::from_u32(TAG_NF_PEND);
-    s[1..1 + DIGEST].copy_from_slice(pre);
-    s[1 + DIGEST..1 + DIGEST + SCOPE_LEN].copy_from_slice(scope);
-    s[1 + DIGEST + SCOPE_LEN] = F::from_u32(index & 0xffff);
-    s[2 + DIGEST + SCOPE_LEN] = F::from_u32(index >> 16);
-    s
+pub fn nk_pend_input(pre: &Digest, scope: &Scope, index: u32) -> Block {
+    let mut block = tagged(TAG_NF_PEND);
+    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pre);
+    write_words(&mut block[TAG_LIMBS + DIGEST..][..SCOPE_WORDS], scope);
+    block[TAG_LIMBS + DIGEST + SCOPE_WORDS..].copy_from_slice(&index_words(index));
+    block
 }
 
 /// The nullifier of the pending note with `pendPre` and `cm` at leaf `index`:
@@ -57,12 +56,8 @@ impl PendingNote {
     }
 
     /// `TAG_PEND ‖ pair ‖ rho`.
-    pub fn pre_input(&self) -> [F; 16] {
-        let mut s = [F::ZERO; 16];
-        s[0] = F::from_u32(TAG_PEND);
-        s[1..1 + DIGEST].copy_from_slice(&self.pair());
-        s[1 + DIGEST..].copy_from_slice(&self.rho);
-        s
+    pub fn pre_input(&self) -> Block {
+        owner_input(TAG_PEND, &self.pair(), &self.rho)
     }
 
     /// `pendPre = out(TAG_PEND ‖ pair ‖ rho)`: the precommitment a sender pays to.
@@ -76,7 +71,7 @@ impl PendingNote {
     }
 
     /// `TAG_NF_PEND ‖ pendPre ‖ scope ‖ idx_lo ‖ idx_hi` for the note at leaf `index`.
-    pub fn nk_input(&self, scope: &Scope, index: u32) -> [F; 16] {
+    pub fn nk_input(&self, scope: &Scope, index: u32) -> Block {
         nk_pend_input(&self.pre(), scope, index)
     }
 
@@ -146,7 +141,7 @@ impl PoolModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note::{asset_id, pk, random_digest, random_sk};
+    use crate::note::{asset_id, index_words, owner_input, pk, random_digest, random_sk, tagged};
     use crate::statement::scope;
 
     struct World {

@@ -9,17 +9,17 @@ use p3_field::PrimeCharacteristicRing;
 use crate::F;
 use crate::constraints::merkle::level_weights;
 use crate::params::{ASSET_LIMBS, DEPTH, DIGEST, SCOPE_LEN, SHARE_LIMBS};
-use crate::trace::poseidon::P1W;
+use crate::trace::blake3::{STEPS, WIDTH as HASH_WIDTH};
 
-pub const BIT: usize = P1W;
-pub const ALO: usize = P1W + 1;
-pub const AHI: usize = P1W + 2;
+pub const BIT: usize = HASH_WIDTH;
+pub const ALO: usize = HASH_WIDTH + 1;
+pub const AHI: usize = HASH_WIDTH + 2;
 /// Dummy bit of the current input.
-pub const D: usize = P1W + 3;
+pub const D: usize = HASH_WIDTH + 3;
 /// Kind bit of the current input: 0 ordinary, 1 pending (docs/SPEC.md §1.7).
-pub const K: usize = P1W + 4;
+pub const K: usize = HASH_WIDTH + 4;
 /// The current note's share limbs.
-pub const R: usize = P1W + 5;
+pub const R: usize = HASH_WIDTH + 5;
 /// Running `Σ in − Σ out` per limb.
 pub const S: usize = R + SHARE_LIMBS;
 /// The current input's nullifier key: `nk` (ordinary) or `nkPend` (pending).
@@ -208,7 +208,7 @@ impl Layout {
             .collect();
         let neq: Vec<usize> = (0..pairs.len()).map(|p| row + p).collect();
         row += pairs.len();
-        let rows = row.next_power_of_two();
+        let rows = STEPS * row.next_power_of_two();
 
         let mut idx = 0;
         let mut next = || {
@@ -275,7 +275,7 @@ impl Layout {
 
     /// The periodic columns, each of length `rows`.
     pub fn periodic_columns(&self) -> Vec<Vec<F>> {
-        let n = self.rows;
+        let n = self.rows / STEPS;
         let p = &self.per;
         let mut cols = vec![vec![F::ZERO; n]; p.len];
         let mut set = |c: usize, r: usize, v: F| cols[c][r] = v;
@@ -336,14 +336,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_by_three_fits_256_rows() {
+    fn two_by_three_fits_4096_rows() {
         let l = Layout::new(2, 3);
-        assert_eq!(l.rows, 256);
+        assert_eq!(l.rows, 4096);
         assert_eq!(INPUT_ROWS, 48);
         assert_eq!(l.cons, 2 * INPUT_ROWS + 3 * OUTPUT_ROWS + 1 + SHARE_LIMBS);
         assert_eq!((l.cons, l.cons2), (135, 136));
         assert_eq!(l.neq, vec![137]);
-        assert_eq!(l.pv.len, 76);
+        assert_eq!(l.pv.len, 124);
         assert_eq!(
             (
                 l.pv.pub_asset,
@@ -352,9 +352,9 @@ mod tests {
                 l.pv.scope,
                 l.pv.refund
             ),
-            (48, 54, 62, 70, 75)
+            (96, 102, 110, 118, 123)
         );
-        assert_eq!(WIDTH, 207);
+        assert_eq!(WIDTH, 683);
         assert_eq!(l.per.len, 17 + 2 + 3 + 1);
         // Selectors never fire on the wrap-around transition.
         let per = l.periodic_columns();

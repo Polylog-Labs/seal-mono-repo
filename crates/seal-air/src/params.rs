@@ -1,7 +1,12 @@
 //! Statement parameters shared by the AIRs and the native hash functions (`seal_core::hash`).
 
-/// Number of field elements in a digest (8 × 31 bits, about 124 bits of collision resistance).
-pub const DIGEST: usize = 8;
+/// A BLAKE3 digest, losslessly encoded as consecutive little-endian u16 limbs.
+pub const DIGEST: usize = 16;
+pub const BLOCK_LIMBS: usize = 2 * DIGEST;
+pub const TAG_LIMBS: usize = 2;
+pub const ASSET_WORDS: usize = ASSET_LIMBS * 2;
+pub const SCOPE_WORDS: usize = SCOPE_LEN * 2;
+pub const SK_WORDS: usize = SK_LEN * 2;
 
 /// Tree depth: 2^32 leaves.
 pub const DEPTH: usize = 32;

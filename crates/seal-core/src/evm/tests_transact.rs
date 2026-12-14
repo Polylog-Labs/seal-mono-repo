@@ -60,10 +60,10 @@ fn transact_shape() {
     let s = Shape::transact(&P100);
     assert_eq!(
         (s.log_n, s.log_lde, s.width, s.chunks, s.num_public()),
-        (8, 18, 207, 8, 76)
+        (12, 22, 683, 8, 124)
     );
-    assert_eq!(s.log_arities, vec![3, 3, 3]);
-    assert_eq!(s.num_opened(), 10 + 2 * 212 + 80);
+    assert_eq!(s.log_arities, vec![3, 3, 3, 3, 1]);
+    assert_eq!(s.num_opened(), 10 + 2 * 688 + 80);
 }
 
 #[test]
@@ -169,25 +169,24 @@ fn transact_swapped_statements_are_rejected_by_both() {
     );
 }
 
-/// The fold the Solidity verifier runs (structured Poseidon fold, then the compiled program,
-/// group by group) equals the Horner fold of the 486 symbolic constraints.
+/// The fold the Solidity verifier runs (BLAKE3 prefix, then the compiled program,
+/// group by group) equals the Horner fold of the 3048 symbolic constraints.
 #[test]
 fn compiled_transact_fold_equals_symbolic_fold() {
     use p3_field::BasedVectorSpace;
     use rand::RngExt;
     let air = TransactAir::<2, 3>::new();
     let cs = constraints::transact_constraints(&air);
-    assert_eq!(cs.len(), 486);
-    let prog = program::Program::compile(&cs[148..]);
-    let t = structured::Tables::new();
-    let aff = structured::partial_affine(&t);
+    assert_eq!(cs.len(), 3048);
+    let prefix = seal_air::constraints::blake3::num_constraints(683);
+    let prog = program::Program::compile(&cs[prefix..]);
     let mut rng = StdRng::seed_from_u64(99);
     let mut ef = || EF::from_basis_coefficients_fn(|_| F::from_u32(rng.random::<u32>() % P));
     for _ in 0..3 {
-        let local: Vec<EF> = (0..207).map(|_| ef()).collect();
-        let next: Vec<EF> = (0..207).map(|_| ef()).collect();
-        let per: Vec<EF> = (0..23).map(|_| ef()).collect();
-        let pv: Vec<F> = (0..76).map(|i| F::from_u32(i * 77 + 5)).collect();
+        let local: Vec<EF> = (0..683).map(|_| ef()).collect();
+        let next: Vec<EF> = (0..683).map(|_| ef()).collect();
+        let per: Vec<EF> = (0..28).map(|_| ef()).collect();
+        let pv: Vec<F> = (0..124).map(|i| F::from_u32(i * 77 + 5)).collect();
         let (a, b, c, alpha) = (ef(), ef(), ef(), ef());
         let env = constraints::Env {
             local: &local,
@@ -211,7 +210,7 @@ fn compiled_transact_fold_equals_symbolic_fold() {
         let fast = prog.fold(
             &inputs,
             alpha,
-            structured::fold_poseidon_fast(&t, &aff, &local, alpha),
+            constraints::fold(&cs[..prefix], &env, alpha),
         );
         assert_eq!(sym, fast);
     }

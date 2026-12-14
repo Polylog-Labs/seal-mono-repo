@@ -3,10 +3,12 @@
 
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
-use p3_poseidon1_air::generate_trace_rows;
+
+use crate::hash::{BLOCK_LIMBS, Block};
+use crate::note::share_block;
 use seal_air::constraints::value::carry_bits;
 use seal_air::params::{DEPTH, DIGEST, LIMB_BITS, SHARE_LIMBS, TAG_NF, TAG_NF_DUMMY};
-use seal_air::trace::poseidon::{HALF_FULL, P1W, PARTIAL};
+use seal_air::trace::blake3::{STEPS, WIDTH as HASH_WIDTH, write_block};
 use seal_air::transact::{
     AHI, ALO, ASSET, BIT, C, CARRY_BITS, CM_NONZERO, D, INV_LANE, K, Layout, R, S, TransactAir,
     WIDTH, Z_LANE,
@@ -69,10 +71,10 @@ struct InputRowsData {
     k: bool,
     sk: Sk,
     /// `recipientPk ‖ refundPk` (pending), `pk ‖ 0` otherwise.
-    pair_input: [F; 16],
-    pre_input: [F; 16],
+    pair_input: Block,
+    pre_input: Block,
     shares: u128,
-    nk_input: [F; 16],
+    nk_input: Block,
     x: Digest,
     index: u32,
     path: [Digest; DEPTH],
@@ -81,7 +83,7 @@ struct InputRowsData {
 impl InputRowsData {
     /// `TAG_NF_PEND ‖ pre ‖ scope ‖ idx_lo ‖ idx_hi`, computed for every input (the AIR fixes
     /// its shape; the index lanes are the accumulators the `NK` row starts from).
-    fn nkp_input(&self, scope: &Scope) -> [F; 16] {
+    fn nkp_input(&self, scope: &Scope) -> Block {
         nk_pend_input(&out(self.pre_input), scope, self.index)
     }
 
@@ -96,8 +98,8 @@ impl InputRowsData {
 }
 
 /// `pk ‖ 0^8`: the `PAIR` row of an ordinary input, which only forwards `pk`.
-fn forward_pk(pk: &Digest) -> [F; 16] {
-    let mut s = [F::ZERO; 16];
+fn forward_pk(pk: &Digest) -> Block {
+    let mut s = [F::ZERO; BLOCK_LIMBS];
     s[..DIGEST].copy_from_slice(pk);
     s
 }
@@ -129,7 +131,7 @@ fn input_data(input: &Input, asset: &Asset, scope: &Scope) -> InputRowsData {
             index,
             path,
         } => {
-            let mut pair_input = [F::ZERO; 16];
+            let mut pair_input = [F::ZERO; BLOCK_LIMBS];
             pair_input[..DIGEST].copy_from_slice(&note.recipient_pk);
             pair_input[DIGEST..].copy_from_slice(&note.refund_pk);
             InputRowsData {
@@ -206,17 +208,18 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
     extra_capacity_bits: usize,
 ) -> RowMajorMatrix<F> {
     let lay: &Layout = &air.layout;
-    let n = lay.rows;
-    const EXT: usize = WIDTH - P1W;
-    let mut inputs = vec![[F::ZERO; 16]; n];
+    let n = lay.rows / STEPS;
+    let mut aux = vec![[F::ZERO; 16]; n];
+    const EXT: usize = WIDTH - HASH_WIDTH;
+    let mut inputs = vec![[F::ZERO; BLOCK_LIMBS]; n];
     let mut ext = vec![[F::ZERO; EXT]; n];
-    let col = |c: usize| c - P1W;
+    let col = |c: usize| c - HASH_WIDTH;
     let asset = w.asset;
     for e in ext.iter_mut() {
         e[col(ASSET)..col(ASSET) + 6].copy_from_slice(&asset);
     }
     // Range rows: bits of limb t in the lanes, `R` rotated t times; `R` held from `from`.
-    let range = |inputs: &mut Vec<[F; 16]>,
+    let range = |inputs: &mut Vec<Block>,
                  ext: &mut Vec<[F; EXT]>,
                  from: usize,
                  first: usize,
@@ -248,7 +251,7 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
             let e = &mut ext[r];
             e[col(D)] = F::from_bool(dat.d);
             e[col(K)] = F::from_bool(dat.k);
-            e[col(C)..col(C) + 8].copy_from_slice(&key);
+            e[col(C)..col(C) + DIGEST].copy_from_slice(&key);
         }
         inputs[ir.nk] = dat.nk_input;
         inputs[ir.pk] = pk_input(&dat.sk);
@@ -259,13 +262,13 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
         inputs[ir.cm1] = cm1_input(&pre, &asset);
         let c1 = out(inputs[ir.cm1]);
         let limbs = share_limbs(dat.shares);
-        inputs[ir.cm][..8].copy_from_slice(&c1);
-        inputs[ir.cm][8..].copy_from_slice(&limbs);
+        inputs[ir.cm][..DIGEST].copy_from_slice(&c1);
+        inputs[ir.cm][DIGEST..].copy_from_slice(&share_block(dat.shares));
         if !dat.d {
             super::write_nonzero_witness(&dat.x, &mut ext[ir.cm][col(CM_NONZERO)..][..DIGEST]);
         }
-        inputs[ir.nf][..8].copy_from_slice(&dat.x);
-        inputs[ir.nf][8..].copy_from_slice(&key);
+        inputs[ir.nf][..DIGEST].copy_from_slice(&dat.x);
+        inputs[ir.nf][DIGEST..].copy_from_slice(&key);
         nfs.push(compress(&dat.x, &key));
         // Path: leaf `x`, levels 0..31.
         let mut cur = dat.x;
@@ -282,8 +285,8 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
             let bit = (dat.index >> level) & 1;
             let sib = &dat.path[level];
             let (a, b) = if bit == 0 { (&cur, sib) } else { (sib, &cur) };
-            inputs[r][..8].copy_from_slice(a);
-            inputs[r][8..].copy_from_slice(b);
+            inputs[r][..DIGEST].copy_from_slice(a);
+            inputs[r][DIGEST..].copy_from_slice(b);
             ext[r][col(BIT)] = F::from_u32(bit);
             if level < 16 {
                 alo -= F::from_u32(bit << level);
@@ -301,8 +304,8 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
         inputs[or.cm1] = cm1_input(&o.pre, &asset);
         let c1 = out(inputs[or.cm1]);
         let limbs = share_limbs(o.shares);
-        inputs[or.cm][..8].copy_from_slice(&c1);
-        inputs[or.cm][8..].copy_from_slice(&limbs);
+        inputs[or.cm][..DIGEST].copy_from_slice(&c1);
+        inputs[or.cm][DIGEST..].copy_from_slice(&share_block(o.shares));
         range(&mut inputs, &mut ext, or.cm, or.range, limbs, o.shares);
     }
     let pub_limbs = share_limbs(w.public_out);
@@ -352,22 +355,21 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
     }
     let sum: F = pub_limbs.iter().copied().sum();
     if sum != F::ZERO {
-        inputs[lay.cons2][Z_LANE] = F::ONE;
-        inputs[lay.cons2][INV_LANE] = sum.inverse();
+        aux[lay.cons2][Z_LANE] = F::ONE;
+        aux[lay.cons2][INV_LANE] = sum.inverse();
     }
     // NEQ rows: 1 / (nf_i − nf_i') at the first differing lane.
     for (q, &(i, i2)) in lay.pairs.iter().enumerate() {
         if let Some(j) = (0..DIGEST).find(|&j| nfs[i][j] != nfs[i2][j]) {
-            inputs[lay.neq[q]][j] = (nfs[i][j] - nfs[i2][j]).inverse();
+            aux[lay.neq[q]][j] = (nfs[i][j] - nfs[i2][j]).inverse();
         }
     }
 
-    let (full, partial) = air.constants();
-    let perms = generate_trace_rows::<F, 16, 3, 0, HALF_FULL, PARTIAL>(inputs, full, partial, 0);
-    let mut values = Vec::with_capacity((n * WIDTH) << extra_capacity_bits);
-    for (row, perm) in perms.values.chunks_exact(P1W).enumerate() {
-        values.extend_from_slice(perm);
-        values.extend_from_slice(&ext[row]);
+    // Compact proving grows only the masked rows. Never reserve a dense LDE here.
+    let _ = extra_capacity_bits;
+    let mut values = vec![F::ZERO; lay.rows * WIDTH];
+    for (r, rows) in values.chunks_exact_mut(STEPS * WIDTH).enumerate() {
+        write_block(rows, WIDTH, &inputs[r], &aux[r], &ext[r]);
     }
     RowMajorMatrix::new(values, WIDTH)
 }

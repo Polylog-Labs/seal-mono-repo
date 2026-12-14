@@ -8,7 +8,7 @@
 //! periodic columns) and the constraint program are generated here.
 //!
 //! Data blob = 0x00 ‖ main section (seeds, root-of-unity tables) ‖ constraint section
-//! (Poseidon tables, periodic coefficients, quotient constants). Each contract copies only
+//! (BLAKE3 constants, periodic coefficients, quotient constants). Each contract copies only
 //! its section; offsets `D_*` are relative to the section.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use p3_air::BaseAir;
 use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField32, TwoAdicField};
 use p3_uni_stark::SymbolicExpression;
-use seal_air::trace::poseidon::W;
+use seal_air::trace::blake3 as b3;
 use sha3::{Digest, Keccak256};
 
 use crate::config::{Profile, SALT};
@@ -28,7 +28,7 @@ use crate::evm::shape::{EB, FB, Shape};
 use crate::evm::sol::{
     EF_MUL_YUL, frobenius_rows, hex, periodic_coefficients, quotient_constants, wide_word,
 };
-use crate::evm::structured::{AFF_VARS, Tables, partial_affine};
+
 use crate::transact::TransactAir;
 use crate::{EF, F};
 
@@ -38,9 +38,7 @@ const MERKLE: &str = include_str!("templates/merkle.yul");
 const VERIFIER: &str = include_str!("templates/Verifier.sol.tmpl");
 const CONSTRAINTS: &str = include_str!("templates/Constraints.sol.tmpl");
 
-/// Constraints of the Poseidon1-16 permutation, first in every AIR's emission order: folded by
-/// the template's structured code (`structured`), not by the compiled program.
-const POSEIDON_CONSTRAINTS: usize = 148;
+const BLAKE3: &str = include_str!("templates/blake3.yul");
 
 /// Periodic columns with at most this many nonzero rows are interpolated at ζ (Lagrange) instead
 /// of evaluated from their n coefficients: ~2 extension multiplications per row instead of ~10k gas
@@ -49,8 +47,8 @@ const SPARSE_ROWS: usize = 4;
 
 /// Largest number of constraints folded lazily against one set of weights: longer gated groups are
 /// split into runs of this size under the same gate (acc·α^(m+m') + gate·(G·α^m' + G') is the
-/// same fold), so the wide forms of -α^k are needed only for k ≤ GROUP_MAX. Equal to the
-/// permutation width, which the full rounds' post weights need anyway.
+/// same fold), so the wide forms of -α^k are needed only for k ≤ GROUP_MAX. The same bound is used
+/// by the lane-wise multiply-accumulate routines.
 const GROUP_MAX: usize = 16;
 
 /// Sparse periodic rows up to this many are unrolled (cheapest); more are evaluated by loops
@@ -162,6 +160,16 @@ pub struct PeriodicPlan {
 }
 
 impl PeriodicPlan {
+    /// Expand the consolidation statement's shorter selectors to their equivalent
+    /// sparse representation on the whole domain. Only the hash selectors are dense.
+    pub fn for_air(periodic: &mut [Vec<F>], n: usize) -> Self {
+        let selector_count = periodic.len() - b3::SELECTORS;
+        for col in &mut periodic[..selector_count] {
+            *col = col.repeat(n / col.len());
+        }
+        Self::new(periodic, n)
+    }
+
     pub fn new(periodic: &[Vec<F>], n: usize) -> Self {
         let block = periodic
             .iter()
@@ -389,6 +397,19 @@ fn dot_fn(
     s
 }
 
+/// Balance long sums so that the EVM stack can hold the intermediate values.
+fn balanced_sum(values: &[String]) -> String {
+    let n = values.len();
+    if n == 1 {
+        return values[0].clone();
+    }
+    format!(
+        "add({}, {})",
+        balanced_sum(&values[..n / 2]),
+        balanced_sum(&values[n / 2..])
+    )
+}
+
 /// Yul code of the constraint program (`air_constraints` body).
 struct ProgramCode<'a> {
     prog: &'a Program,
@@ -421,14 +442,14 @@ impl ProgramCode<'_> {
         if self.shared(id) {
             let e = self.inline(id);
             let slot = self.m["M_TMP"] + 32 * self.slots.len();
-            let _ = writeln!(self.out, "                mstore({slot:#x}, {e})");
+            let _ = writeln!(self.out, "                mstore(@{slot}@, {e})");
             self.slots.insert(id, slot);
         }
     }
 
     fn expr(&self, id: Id) -> String {
         match self.slots.get(&id) {
-            Some(s) => format!("mload({s:#x})"),
+            Some(s) => format!("mload(@{s}@)"),
             None => self.inline(id),
         }
     }
@@ -446,7 +467,7 @@ impl ProgramCode<'_> {
                     Leaf::Last => self.m["M_SEL"] + 32,
                     Leaf::Trans => self.m["M_SEL"] + 64,
                 };
-                format!("mload({a:#x})")
+                format!("mload(@{a}@)")
             }
             Node::Const(c) => format!("{c}"),
             Node::Mul(x, y) => {
@@ -509,28 +530,22 @@ impl ProgramCode<'_> {
                         }
                     };
                     let n_neg: u128 = signed.iter().filter(|t| t.1).map(|t| t.2 as u128).sum();
-                    let mut e = String::new();
-                    for &(x, neg, a) in &signed {
-                        if !neg {
-                            e = if e.is_empty() {
-                                term(x, a)
-                            } else {
-                                format!("add({e}, {})", term(x, a))
-                            };
-                        }
-                    }
+                    let mut pos: Vec<_> = signed
+                        .iter()
+                        .filter(|t| !t.1)
+                        .map(|&(x, _, a)| term(x, a))
+                        .collect();
+                    let neg: Vec<_> = signed
+                        .iter()
+                        .filter(|t| t.1)
+                        .map(|&(x, _, a)| term(x, a))
+                        .collect();
                     if n_neg > 0 || *c != 0 {
-                        let k = lanes_word(n_neg * p as u128, *c as u128);
-                        e = if e.is_empty() {
-                            k
-                        } else {
-                            format!("add({e}, {k})")
-                        };
+                        pos.push(lanes_word(n_neg * p as u128, *c as u128));
                     }
-                    for &(x, neg, a) in &signed {
-                        if neg {
-                            e = format!("sub({e}, {})", term(x, a));
-                        }
+                    let mut e = balanced_sum(&pos);
+                    if !neg.is_empty() {
+                        e = format!("sub({e}, {})", balanced_sum(&neg));
                     }
                     format!("ef_red_wide({e})")
                 } else {
@@ -586,7 +601,7 @@ impl ProgramCode<'_> {
                     let e = self.expr(b);
                     let _ = writeln!(
                         self.out,
-                        "                A, B := macw({e}, {:#x}, A, B)",
+                        "                A, B := macw({e}, @{}@, A, B)",
                         self.m["M_NAW"] + 320 * (m - 1 - j)
                     );
                 }
@@ -602,16 +617,21 @@ impl ProgramCode<'_> {
                 );
             }
         }
-        (self.out, calls)
+        (
+            super::yul_runs::render(&self.out),
+            super::yul_runs::render(&calls),
+        )
     }
 }
 
 pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     let shape = target.shape(profile);
     let head = shape.head();
-    let t = Tables::new();
-    let (cs, periodic) = target.constraints();
-    let prog = Program::compile(&cs[POSEIDON_CONSTRAINTS..]);
+    let (cs, mut periodic) = target.constraints();
+    // BLAKE3 is folded as loops. The generated straight-line part starts after
+    // the last hash constraint and includes the entire statement.
+    let hash_constraints = seal_air::constraints::blake3::num_constraints(shape.width);
+    let prog = Program::compile(&cs[hash_constraints..]);
     let width = shape.width;
     let (w_random, w_trace, w_chunk) = (
         shape.point_widths[0],
@@ -626,10 +646,11 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     let num_public = shape.num_public();
     let ood_in_len = opened_bytes + 64 + 32 * num_public;
     let n = 1usize << shape.log_n;
-    let plan = PeriodicPlan::new(&periodic, n);
+    let selector_count = periodic.len() - b3::SELECTORS;
+    let plan = PeriodicPlan::for_air(&mut periodic, n);
     let block = 1usize << plan.log_block;
-    // Bits of the low table of the root-of-unity powers: g^k = GL[k mod 2^b]·GH[k >> b].
-    let g_lo_bits = shape.log_lde.div_ceil(2);
+    // Three windows keep the tables below EIP-170 even for the 2^24 domain.
+    let g_lo_bits = shape.log_lde.div_ceil(3);
     assert!(shape.log_arities.iter().all(|&la| (1..=3).contains(&la)));
     assert_eq!(shape.chunks, 8);
     assert_eq!(profile.log_final_poly_len, 0);
@@ -642,38 +663,26 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     let g = F::two_adic_generator(shape.log_lde);
     main.u32s("GL", (0..1u64 << g_lo_bits).map(|k| g.exp_u64(k)));
     main.u32s(
+        "GM",
+        (0..1u64 << g_lo_bits).map(|k| g.exp_u64(k << g_lo_bits)),
+    );
+    main.u32s(
         "GH",
-        (0..1u64 << (shape.log_lde - g_lo_bits)).map(|k| g.exp_u64(k << g_lo_bits)),
+        (0..1u64 << (shape.log_lde - 2 * g_lo_bits)).map(|k| g.exp_u64(k << (2 * g_lo_bits))),
     );
     main.u32s(
         "TW8I",
         (0..4).map(|k| F::two_adic_generator(3).inverse().exp_u64(k)),
     );
     let mut ood = Blob::new();
-    ood.u32s("RC_FULL", t.rc_full.iter().flatten().copied());
-    // V_j coefficients: VT[16 j + k] = MDS[15 - k][j] (the vdot order).
-    ood.u32s(
-        "VT",
-        (0..W).flat_map(|j| (0..W).map(move |k| t.mds[W - 1 - k][j])),
-    );
-    let aff = partial_affine(&t);
-    let pad8 = |row: &[F]| -> Vec<F> {
-        let mut v = row.to_vec();
-        v.resize(row.len().div_ceil(8) * 8, F::ZERO);
-        v
-    };
-    ood.u32s(
-        "PIN",
-        aff.inputs
-            .iter()
-            .flat_map(|row| pad8(&row[..row.len() - 1])),
-    );
-    ood.u32s("PINC", aff.inputs.iter().map(|row| row[row.len() - 1]));
-    ood.u32s(
-        "POUT",
-        aff.outputs.iter().flat_map(|row| pad8(&row[..AFF_VARS])),
-    );
-    ood.u32s("POUTC", aff.outputs.iter().map(|row| row[AFF_VARS]));
+    // IV words are unsigned 32-bit integers, not field elements.
+    let iv = b3::IV
+        .into_iter()
+        .chain(b3::INITIAL_D)
+        .flat_map(u32::to_be_bytes)
+        .collect::<Vec<_>>();
+    ood.raw("IV", &iv);
+    ood.u32s("PERMUTE", b3::PERMUTE.map(F::from_usize));
     // Dense periodic columns: their b coefficients (PER), evaluated at ζ^(n/b). Sparse ones:
     // Lagrange interpolation at ζ over their nonzero rows.
     let dense_cols: Vec<Vec<F>> = plan.dense.iter().map(|&c| periodic[c].clone()).collect();
@@ -690,7 +699,7 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     let table_sparse = plan.rows.len() > UNROLL_ROWS;
     // Sparse terms (column, index of its row in `plan.rows`, v_r·g^r), summed by a loop.
     let pr = &periodic;
-    let spt: Vec<[F; 3]> = plan
+    let spt: Vec<[F; 2]> = plan
         .sparse
         .iter()
         .flat_map(|&c| {
@@ -702,8 +711,7 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
         })
         .map(|(c, ri, r)| {
             [
-                F::from_usize(c),
-                F::from_usize(ri),
+                F::from_usize((c << 16) | ri),
                 pr[c][r] * gn.exp_u64(r as u64),
             ]
         })
@@ -757,6 +765,15 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     k("OPENED_BYTES", format!("{opened_bytes}"));
     k("NUM_PUBLIC", format!("{num_public}"));
     k("NUM_PERIODIC", format!("{}", periodic.len()));
+    k("NUM_STATEMENT_PERIODIC", format!("{selector_count}"));
+    for (name, v) in [
+        ("B3_WIDTH", b3::WIDTH),
+        ("B3_STATE", b3::STATE),
+        ("B3_MIDDLE", b3::MIDDLE),
+        ("B3_OUT", b3::OUT),
+    ] {
+        k(name, format!("{v}"));
+    }
     if table_sparse {
         k("NUM_SPARSE", format!("{}", plan.sparse.len()));
         k("NUM_ROWS", format!("{}", plan.rows.len()));
@@ -872,11 +889,9 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
         "M_SEL",
         om.alloc("M_SEL", 96, "is_first, is_last, is_transition"),
     );
-    om.alloc("M_ST", 32 * 16, "Poseidon state");
-    om.alloc("M_CU", 32 * (GROUP_MAX + 1), "α^k, k < KMAX");
+    om.alloc("M_GATE", 32, "selector in the BLAKE3 fold");
     om.alloc("M_U", 32 * 26, "quotient: u (8), prefix (9), suffix (9)");
     om.alloc("M_ALW", 320, "wide forms of α");
-    om.alloc("M_AL16W", 320, "wide forms of α^16");
     om.alloc("M_ZTW", 320, "wide forms of ζ");
     om.alloc("M_ZBW", 320, "wide forms of y^BABY");
     m.insert(
@@ -908,8 +923,6 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
             "wide forms of -α^k, k < KMAX",
         ),
     );
-    om.alloc("M_VW", 320 * 16, "wide forms of V_j·X^i");
-    om.alloc("M_PV", 64 * AFF_VARS, "partial-round variables, wide");
     let n_tmp = prog
         .uses
         .iter()
@@ -934,8 +947,8 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
             "trace row at ζ·g (only the columns read)",
         ),
     );
-    let data_at = om.alloc("M_DATA", ood.bytes.len() + 32, "constraint tables");
-    assert!(data_at + ood.bytes.len() < 1 << 16);
+    om.alloc("M_DATA", ood.bytes.len() + 32, "constraint tables");
+    assert!(om.next < 1usize << 31);
     let (program_fns, program_calls) = ProgramCode {
         prog: &prog,
         m: &m,
@@ -945,7 +958,7 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
     .generate();
     // Decoding of the columns read at ζ·g, as runs of consecutive columns.
     let mut decode_next = String::new();
-    let cols = prog.next_columns();
+    let cols: Vec<_> = (0..shape.width).collect();
     let mut i = 0;
     while i < cols.len() {
         let mut j = i;
@@ -1018,7 +1031,7 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
         if table_sparse {
             let _ = writeln!(
                 per,
-                "                for {{ let t := 0 }} lt(t, NUM_SPT) {{ t := add(t, 1) }} {{\n                    let e := mul(3, t)\n                    let dst := add(M_PER, shl(5, tab(D_SPT, e)))\n                    let src := add(M_LD, shl(5, add(1, tab(D_SPT, add(e, 1)))))\n                    mstore(dst, ef_add(mload(dst), ef_mulb(mload(src), tab(D_SPT, add(e, 2)))))\n                }}"
+                "                for {{ let t := 0 }} lt(t, NUM_SPT) {{ t := add(t, 1) }} {{\n                    let e := mul(2, t)\n                    let pair := tab(D_SPT, e)\n                    let dst := add(M_PER, shl(5, shr(16, pair)))\n                    let src := add(M_LD, shl(5, add(1, and(pair, 0xffff))))\n                    mstore(dst, ef_add(mload(dst), ef_mulb(mload(src), tab(D_SPT, add(e, 1)))))\n                }}"
             );
             let _ = writeln!(per, "                let zhn := ef_mulb(zh, NINV_TRACE)");
             let _ = writeln!(
@@ -1074,6 +1087,7 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
     let per_point =
         (plan.log_block..shape.log_n).fold("zeta".to_string(), |y, _| format!("ef_sqr({y})"));
     let constraints_sol = CONSTRAINTS
+        .replace("{{BLAKE3}}", BLAKE3.trim_end())
         .replace("{{GENERATED_BY}}", &format!("`seal-stark {cmd}`"))
         .replace("{{AIR}}", air)
         .replace("{{NUM_CONSTRAINTS}}", &format!("{}", cs.len()))
@@ -1188,15 +1202,19 @@ contract {data_name} {{\n    constructor() {{\n        bytes memory d = hex\"{}\
         |t| wt(open_trace_next + t),
         true,
     ));
-    dots.push_str(&dot_fn(
-        "dot_trace",
-        "Σ_t v_t·w_(W_RANDOM+t) over the trace values of a query",
-        w_trace,
-        usize::MAX,
-        0,
-        |t| wt(w_random + t),
-        false,
-    ));
+    // A loop avoids unrolling several hundred columns into the verifier.
+    dots.push_str(
+        "            function dot_trace(o) -> A, B {
+                let w := add(M_W, mul(64, W_RANDOM))
+                for { let i := 0 } lt(i, W_TRACE) { i := add(i, 1) } {
+                    let v := rd32(add(o, shl(2, i)))
+                    A := add(A, mul(v, mload(w)))
+                    B := add(B, mul(v, mload(add(w, 32))))
+                    w := add(w, 64)
+                }
+            }
+",
+    );
     let mut merkle_fri = String::new();
     let mut shift = 0;
     let mut lh = shape.log_lde;

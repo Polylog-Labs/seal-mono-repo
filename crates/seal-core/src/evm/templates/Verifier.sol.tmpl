@@ -242,7 +242,8 @@ contract {{NAME}} is I{{STEM}}Verifier, {{CONSTS}} {
             }
             // g^n and g^{-n}, g the 2^LOG_LDE-th root of unity, n < 2^LOG_LDE.
             function gpow(n) -> v {
-                v := mulmod(tab(D_GL, and(n, G_LO_MASK)), tab(D_GH, shr(G_LO_BITS, n)), P)
+                v := mulmod(tab(D_GL, and(n, G_LO_MASK)), tab(D_GM, and(shr(G_LO_BITS, n), G_LO_MASK)), P)
+                v := mulmod(v, tab(D_GH, shr(mul(2, G_LO_BITS), n)), P)
             }
             function gipow(n) -> v {
                 v := gpow(and(sub(shl(LOG_LDE, 1), n), sub(shl(LOG_LDE, 1), 1)))

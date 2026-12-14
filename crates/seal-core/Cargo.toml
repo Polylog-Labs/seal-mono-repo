@@ -9,6 +9,7 @@ description = "Statement, AIR, configurations and proving for the seal withdrawa
 # The native verifier (`seal_core::verify`, feature `verifier`) needs only these; the hashes
 # (feature `hash`) add only `p3-koala-bear`, already in this tree through `seal-air`.
 [dependencies]
+blake3 = { version = "=1.8.9", optional = true }
 seal-air = { path = "../seal-air" }
 p3-air.workspace = true
 p3-challenger.workspace = true
@@ -23,7 +24,7 @@ p3-uni-stark.workspace = true
 p3-util.workspace = true
 rand.workspace = true
 sha3.workspace = true
-# Poseidon1 (feature `hash`).
+# BLAKE3 (feature `hash`).
 p3-koala-bear = { workspace = true, optional = true }
 # Proving, traces, keys and the generators (feature `prover`).
 p3-matrix = { workspace = true, optional = true }
@@ -64,10 +65,10 @@ prover = [
 # The native verifier of the direct proofs for a relayer (`seal_core::verify`, docs/SPEC.md
 # §5.7). Alone (`default-features = false, features = ["verifier"]`) it builds none of `prover`.
 verifier = []
-# Poseidon1-16 over KoalaBear and the note functions a relayer recomputes: precommitments,
+# Full BLAKE3 and the note functions a relayer recomputes: precommitments,
 # commitments, nullifiers and the scope (`seal_core::{hash, note, pending, statement}`, docs/SPEC.md
 # §0.2, §1.4–§1.7). Alone, or beside `verifier`, it builds none of `prover`.
-hash = ["dep:p3-koala-bear"]
+hash = ["dep:p3-koala-bear", "dep:blake3"]
 # Deterministic masks and salts; only for tests and fixtures that must be reproducible.
 test-seeded = []
 
@@ -78,3 +79,15 @@ required-features = ["verifier"]
 [[test]]
 name = "hash"
 required-features = ["hash"]
+
+[[test]]
+name = "blake3"
+required-features = ["prover"]
+
+[[example]]
+name = "proof_measure"
+required-features = ["prover", "compact-prover"]
+
+[[example]]
+name = "blake3_verifiers"
+required-features = ["prover"]

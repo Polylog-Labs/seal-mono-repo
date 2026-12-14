@@ -3,20 +3,22 @@
 use p3_field::PrimeCharacteristicRing;
 use rand::RngExt;
 use seal_air::params::{
-    ASSET_LIMB_BITS, ASSET_LIMBS, BLIND_LEN, LIMB_BITS, SCOPE_LEN, SHARE_LIMBS, SK_LEN, TAG_NF,
-    TAG_NF_DUMMY, TAG_NOTE, TAG_PK, TAG_PRE,
+    ASSET_LIMB_BITS, ASSET_LIMBS, BLIND_LEN, LIMB_BITS, SHARE_LIMBS, SK_LEN, TAG_NF, TAG_NF_DUMMY,
+    TAG_NOTE, TAG_PK, TAG_PRE,
 };
 
 use crate::F;
-use crate::hash::{DIGEST, Digest, compress, permute, truncate};
+use crate::hash::{Block, DIGEST, Digest, compress, from_bytes, hash_block, write_words};
 pub use crate::statement::Scope;
+use seal_air::params::{ASSET_WORDS, BLOCK_LIMBS, SK_WORDS, TAG_LIMBS};
+use seal_air::trace::blake3::pair;
 
 pub type Sk = [F; SK_LEN];
 pub type Asset = [F; ASSET_LIMBS];
 
-/// `out(x) = perm(x)[0..8]`.
-pub fn out(x: [F; 16]) -> Digest {
-    truncate(&permute(x))
+/// Hash the full 64-byte input.
+pub fn out(x: Block) -> Digest {
+    hash_block(&x)
 }
 
 fn random_elems<const N: usize, R: rand::Rng>(rng: &mut R) -> [F; N] {
@@ -29,16 +31,27 @@ pub fn random_sk<R: rand::Rng>(rng: &mut R) -> Sk {
 }
 
 pub fn random_digest<R: rand::Rng>(rng: &mut R) -> Digest {
-    random_elems(rng)
+    from_bytes(&rng.random())
 }
 
-pub fn pk_input(sk: &Sk) -> [F; 16] {
-    let mut s = [F::ZERO; 16];
-    s[0] = F::from_u32(TAG_PK);
-    s[1..1 + SK_LEN].copy_from_slice(sk);
-    s
+/// The first four bytes are the domain tag in ASCII.
+pub fn tagged(tag: u32) -> Block {
+    let mut block = [F::ZERO; BLOCK_LIMBS];
+    block[..TAG_LIMBS].copy_from_slice(&pair(tag.swap_bytes()));
+    block
+}
+pub fn pk_input(sk: &Sk) -> Block {
+    let mut block = tagged(TAG_PK);
+    write_words(&mut block[TAG_LIMBS..][..SK_WORDS], sk);
+    block
 }
 
+pub fn owner_input(tag: u32, pk: &Digest, blind: &[F; BLIND_LEN]) -> Block {
+    let mut block = tagged(tag);
+    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pk);
+    write_words(&mut block[TAG_LIMBS + DIGEST..], blind);
+    block
+}
 /// `pk = out(TAG_PK ‖ sk ‖ 0^7)`.
 pub fn pk(sk: &Sk) -> Digest {
     out(pk_input(sk))
@@ -100,12 +113,8 @@ impl Owner {
     }
 
     /// `TAG_PRE ‖ pk ‖ blind`.
-    pub fn pre_input(&self) -> [F; 16] {
-        let mut s = [F::ZERO; 16];
-        s[0] = F::from_u32(TAG_PRE);
-        s[1..1 + DIGEST].copy_from_slice(&self.pk);
-        s[1 + DIGEST..].copy_from_slice(&self.blind);
-        s
+    pub fn pre_input(&self) -> Block {
+        owner_input(TAG_PRE, &self.pk, &self.blind)
     }
 
     /// `pre = out(TAG_PRE ‖ pk ‖ blind)`.
@@ -114,17 +123,21 @@ impl Owner {
     }
 }
 
-pub fn cm1_input(pre: &Digest, asset: &Asset) -> [F; 16] {
-    let mut s = [F::ZERO; 16];
-    s[0] = F::from_u32(TAG_NOTE);
-    s[1..1 + DIGEST].copy_from_slice(pre);
-    s[1 + DIGEST..1 + DIGEST + ASSET_LIMBS].copy_from_slice(asset);
-    s
+pub fn cm1_input(pre: &Digest, asset: &Asset) -> Block {
+    let mut block = tagged(TAG_NOTE);
+    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pre);
+    write_words(&mut block[TAG_LIMBS + DIGEST..][..ASSET_WORDS], asset);
+    block
 }
 
+pub fn share_block(shares: u128) -> Digest {
+    let mut words = [F::ZERO; DIGEST];
+    write_words(&mut words, &share_limbs(shares));
+    words
+}
 /// `cm = compress(out(TAG_NOTE ‖ pre ‖ asset ‖ 0), shares)`.
 pub fn commitment(pre: &Digest, asset: &Asset, shares: u128) -> Digest {
-    compress(&out(cm1_input(pre, asset)), &share_limbs(shares))
+    compress(&out(cm1_input(pre, asset)), &share_block(shares))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,17 +154,18 @@ impl Note {
 }
 
 /// First lane of the scope in a nullifier key's input (after tag, key and the two index lanes).
-pub const SCOPE_LANE: usize = 3 + DIGEST;
+pub const SCOPE_LANE: usize = TAG_LIMBS + SK_WORDS + 4;
 
-/// `tag ‖ key ‖ index mod 2^16 ‖ index >> 16 ‖ scope` (docs/SPEC.md §1.5, §1.6).
-pub fn nk_input(tag: u32, key: &Digest, index: u32, scope: &Scope) -> [F; 16] {
-    let mut s = [F::ZERO; 16];
-    s[0] = F::from_u32(tag);
-    s[1..1 + DIGEST].copy_from_slice(key);
-    s[1 + DIGEST] = F::from_u32(index & 0xffff);
-    s[2 + DIGEST] = F::from_u32(index >> 16);
-    s[SCOPE_LANE..SCOPE_LANE + SCOPE_LEN].copy_from_slice(scope);
-    s
+pub fn index_words(index: u32) -> [F; 4] {
+    let [lo, hi] = pair(index);
+    [lo, F::ZERO, hi, F::ZERO]
+}
+pub fn nk_input(tag: u32, key: &Sk, index: u32, scope: &Scope) -> Block {
+    let mut block = tagged(tag);
+    write_words(&mut block[TAG_LIMBS..][..SK_WORDS], key);
+    block[TAG_LIMBS + SK_WORDS..SCOPE_LANE].copy_from_slice(&index_words(index));
+    write_words(&mut block[SCOPE_LANE..], scope);
+    block
 }
 
 /// Nullifier of a note: `compress(cm, out(TAG_NF ‖ sk ‖ index ‖ scope))` (docs/SPEC.md §1.6).

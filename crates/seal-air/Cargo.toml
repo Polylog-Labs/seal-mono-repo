@@ -10,9 +10,6 @@ description = "seal AIRs: column layouts, row schedules and constraints, grouped
 p3-air.workspace = true
 p3-field.workspace = true
 p3-koala-bear.workspace = true
-p3-monty-31.workspace = true
-p3-poseidon1.workspace = true
-p3-poseidon1-air.workspace = true
 p3-uni-stark.workspace = true
 
 [dev-dependencies]

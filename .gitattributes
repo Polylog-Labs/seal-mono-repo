@@ -5,3 +5,4 @@ seal-pool/packages/contracts/src/contracts/seal/verifiers/Poseidon1KB16.sol whit
 crates/seal-core/src/evm/templates/fri.yul whitespace=-blank-at-eof
 vendor/p3-recursion-3a69ba6.diff whitespace=-blank-at-eol
 vendor/p3-recursion-3a69ba6/LICENSE-APACHE whitespace=-blank-at-eof
+vendor/p3-fri-0.9.0-rc.2.diff whitespace=-blank-at-eol
