@@ -1,8 +1,43 @@
 # Set up the Rust intent service on a DigitalOcean VPS
 
-Agent runbook for an existing VPS with correct nginx routes and working TLS.
-Preserve nginx, certificates, and renewal settings. This procedure configures the
-Rust service behind `127.0.0.1:8789`; it does not provision a Droplet or deploy contracts.
+This guide assumes an existing VPS with working nginx routes and TLS.
+The Rust service listens on `127.0.0.1:8789`. Preserve nginx, certificates and
+renewal settings.
+
+## DigitalOcean quick start for an existing relayer
+
+1. Confirm the approved commit, network, pool and permission to publish.
+   IPFS peers can see the Droplet IP. Preserve the private environment,
+   executor, journal, database, Tor identity and IPFS repository. Stop the
+   old writer before restarting. Never run `make init` or `make reset` on an
+   existing instance. For a [fresh relayer](../docs/operations/SIMPLE_RELAYER.md),
+   run `make init` once after selecting the deployment.
+2. Check the [DigitalOcean Cloud Firewall](https://docs.digitalocean.com/products/networking/firewalls/how-to/configure-rules/)
+   and the host firewall. Allow TCP and UDP 4001 for public IPFS peers and
+   outbound access for Tor and IPFS. Tor needs no inbound port. Keep 5101,
+   8789, 8790 and 8791 on loopback. Preserve SSH, nginx and TLS settings.
+3. From the repository root, run **`make run`** as the service user. Keep
+   any custom `INTENT_ENV_FILE` and deployment selection. Install missing
+   host packages with sudo if needed. Allow time for compilation. With one
+   build job and cached dependencies, our two-core, 8 GB test host spent
+   about 47 minutes building the Rust binaries. The launcher fetches the
+   release or prepares the matching wallet. Running the binary directly
+   skips preparation. Set `SEAL_ONION=1` and `SEAL_IPFS=1` in the private
+   environment to require both mirrors. Otherwise relaying can start without them.
+4. Check health and history in a second shell. Loopback is a trusted proxy
+   by default, so these local checks supply the loopback address.
+
+   ```sh
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/health
+   curl -fsS -H 'X-Real-IP: 127.0.0.1' 'http://127.0.0.1:8789/history/logs?after=0&limit=1'
+   ```
+
+   If `through` stays null or falls behind finality, check that `SEAL_RPC_URL`
+   can read logs from the deployment block. Look for `mirror site ready`,
+   `ipfs mirror pinned` and `onion mirror ready`.
+   Confirm the CID from another IPFS node and open the onion URL in Tor
+   Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
+   Report only the public CID, onion URL and results. Never share secrets or client data.
 
 ## Quick setup after host installation
 
@@ -36,12 +71,24 @@ executor. Recovered requests must pass authorization, simulation and execution
 policy checks again; the existing nonce journal and spending totals remain
 authoritative. Mainnet policy is unchanged.
 
-The executor lock covers recovery and configuration updates. A pool change
-archives the exact encrypted journal, preserves wallet nonce and daily spending,
-and retires unsigned requests for the replaced deployment. Signed transactions
-must have finalized receipts or a finalized consumed nonce before the switch;
-uncertain signed bytes are preserved and startup explains that it must wait.
-An interrupted configuration save is safe to retry with the same `make run`.
+The executor lock covers recovery and configuration updates. Before switching
+Sepolia pools, finish open batches, RFQ bundles, nonce repairs and payment
+consolidations on the old pool. The switch checks the old executor's PostgreSQL
+queue even if the old journal is missing. Allow released slots from a certified
+batch to finish their watch period. A database read failure stops the switch.
+A transaction receipt alone cannot tell the service whether it has saved the
+batch outcomes and fees. If recovery is
+unfinished, run the previous deployment with its own keys and journal until it
+finishes. Resolve RPC and database failures before trying again.
+
+A switch with a readable journal checks signed direct transactions against final
+receipts or finalized nonces. It archives the exact encrypted journal, preserves
+the executor nonce and daily spending, and retires the old pool's unsigned work.
+If Sepolia cannot read the previous pool's journal, it still starts a new one at
+the pending nonce, setting aside the old file if present. That path cannot
+recover prior spending or requests. Back up the journal and verify the key
+before selecting a new pool. Ethereum mainnet requires a separate instance for
+a new pool. An interrupted configuration save is safe to retry with `make run`.
 
 `make check-config` performs a read-only local configuration/pin check without
 network requests or transactions. Startup errors distinguish configuration,
@@ -185,8 +232,7 @@ sudo -u seal -H /var/lib/seal/.cargo/bin/rustup run 1.94.1 cargo build --release
 ```
 
 Rust 1.94.1 is the package's declared minimum. If the approved revision changes this requirement, use its reviewed
-version. The root Makefile defaults to moving `stable`; this runbook pins the build
-for reproducibility. Record compiler version and commit in the handoff.
+version. The root Makefile pins the same Rust release. Record compiler version and commit in the handoff.
 
 ## 3. Initialize once, or restore
 
@@ -235,9 +281,31 @@ keeps both. For a planned replacement, rehearse with two isolated service instan
 on a private fork before scheduling a cutover.
 
 1. Stop accepting new work on the old instance. Let outstanding quotes expire,
-   resolve queued batches, reconcile every signed transaction and confirm the
-   executor nonce at the chosen head. Keep the old identity, fee wallet and
-   journal together for recovery. Stop and fence the old writer.
+   resolve queued batches and payment consolidations, reconcile every signed
+   transaction and confirm the executor and batch signer nonces at the chosen
+   head. Keep the old identity, fee wallet and journal together for recovery.
+   Stop the old writer and disable its restart policy on every host. Use
+   the original service account, checkout and private environment to check it.
+
+   ```sh
+   SEAL_DEPLOYMENT_RUN="$verified_run" "$service" --env "$old_env" check-handover
+   ```
+
+   Save the public block numbers, executor, batch signer and nonces only on
+   success. The command checks the local lock and port, opens the existing
+   journal and reads this executor's deferred requests, reservations and
+   batches in one PostgreSQL snapshot. It checks the deployment and requires
+   both signers' head, pending and finalized nonces to agree. A healthy HTTP
+   response or a fixed wait can miss work still awaiting finality. If a check
+   fails, keep the replacement stopped and resolve the cause on the original
+   instance. Preserve signed bytes for recovery.
+
+   The check never signs, funds, migrates tables or changes the journal. It
+   can temporarily start the instance's own stopped PostgreSQL. The local
+   lock lasts only for the command. Keep other writers fenced, verify the
+   database and RPC are the original ones, and check any independent solver
+   and maker inventory separately. The check cannot see another host's
+   private queues or unsubmitted client quotes.
 2. Select the same verified deployment and a **new** private environment path.
    With a disposable copy of the database, run the reviewed binary as the service
    account. The command checks the deployment and applies schema migrations.
@@ -259,7 +327,8 @@ on a private fork before scheduling a cutover.
    public addresses, transaction hashes and nonce observations.
 4. Rehearse rollback by draining and fencing the new writer before resuming
    the old instance with its **own** environment and journal. Preserve both
-   histories. Reconcile pending transactions again before enabling signing.
+   histories. Run `check-handover` with `"$new_env"` before rollback.
+   Reconcile pending transactions again before enabling signing.
 
 This is a manual handover. Automatic key derivation, funding and scheduled
 rotation remain outside this procedure. Keep relayed signing disabled if the
@@ -392,8 +461,8 @@ Run these read-only checks as the operator, replacing both example origins:
 ```sh
 RELAYER_ORIGIN=https://YOUR_RELAYER_DOMAIN
 APP_ORIGIN=https://YOUR_APP_DOMAIN
-curl --fail --max-time 10 http://127.0.0.1:8789/healthz
-curl --fail --max-time 10 http://127.0.0.1:8789/relay/info
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/healthz
+curl --fail --max-time 10 -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/info
 curl --fail --max-time 10 "$RELAYER_ORIGIN/healthz"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/relay/info"
 curl --fail --max-time 10 -i -H "Origin: $APP_ORIGIN" "$RELAYER_ORIGIN/archive/health"
@@ -453,6 +522,10 @@ off-host backup of `.env`, complete local state/configuration, and any separatel
 configured delivery fallback files. Back up database state through the database
 provider/operator as well. Keep backups outside the repository and record their
 location without exposing credentials. Keys and journal must be restored together.
+Back up the maker wallet and signing key as well. Keep the 24 words
+separately. They cannot restore incoming RFQ payments on their own.
+[Rehearse restoration](../seal-cli/README.md#recover-a-maker-payment)
+on the original pool before discarding any private files.
 Never remove the journal to clear pending transactions: recovery replays exact
 signed bytes. Confirmed status records expire, while earned fee notes remain local.
 
@@ -510,7 +583,12 @@ with `seal --raw-keys fees claim`; it stops at the first row it cannot check. Cl
 The reset refuses, and that run drops and replaces nothing, while:
 
 - the service, its hosted maker or a `seal` command on its wallets runs;
-- a signed transaction is not final (it names each);
+- a signed transaction still needs finality checks
+- the journal holds a batch transaction or a payment consolidation still waiting
+  to be sent or confirmed. Finish recovery on the same deployment first
+- any executor in a database has an open batch or a slot queued, aggregating,
+  settling or still being watched after certification. Resume its original
+  deployment to finish that work
 - any other session is connected to one of its databases, idle or not (it names the role and
   process), or another executor's live requests are in it. A provider that keeps its own
   sessions in the database makes it impossible to reset;
@@ -547,7 +625,7 @@ note, up to the reset; the previous keys beside them open both, so unclaimed fee
 recovered by hand, with the version that sealed them. Delete the directory once nothing there is needed: `rm -r` on it removes
 all of these copies. Fee notes already imported
 into the previous fee account, and the hosted maker's inventory, stay recoverable from it by
-hand with `seal`, the previous keys and the maker's 24 words. The hosted maker starts again
+hand with `seal`, the previous keys and the backed-up wallets. The hosted maker starts again
 with new keys; send the executor test USDC and test USDT for it. Temporary files that an
 interrupted write of these files left beside them are deleted, since they hold the same secrets.
 

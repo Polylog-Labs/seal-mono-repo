@@ -11,7 +11,7 @@ import {
   id,
   isError,
   keccak256,
-  type TransactionResponse,
+  type Transaction,
 } from "ethers";
 import { SEAL_POOL } from "@seal-pool/sdk/stark";
 import { devKey } from "../../lib/position-fork.ts";
@@ -32,7 +32,7 @@ interface Certified {
   proofs: string[];
   pool: string;
   executor: string;
-  settlement: TransactionResponse;
+  settlement: Pick<Transaction, "to" | "data" | "chainId">;
   digest: string;
   // In the order certified by the contract, which can differ from submission order.
   slots: Withdrawal[];

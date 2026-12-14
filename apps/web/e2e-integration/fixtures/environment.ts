@@ -15,7 +15,9 @@ export const environment = JSON.parse(
   relayerUrl: string;
   executor: string;
   routeSolver: string;
-  maker?: { mode: string };
+  forkBlock: number;
+  builder?: "fallback" | "restart" | "expiry";
+  maker?: { mode: string; stable?: boolean; status: string };
   rpcUrl: string;
   config: {
     accounts: string[];
@@ -53,6 +55,27 @@ export const rpc = new JsonRpcProvider(environment.rpcUrl, config.chainId, {
 });
 rpc.pollingInterval = 250;
 
+/** Rewinding Anvil also rewinds its height. The relayer remembers the highest
+ * announced block, including blocks mined while the fork clock was ahead.
+ * Advance past that height without moving the clock forward again. */
+export async function restoreForkClock(snapshot: string) {
+  let highest: number;
+  let reverted: boolean;
+  try {
+    highest = await rpc.getBlockNumber();
+  } finally {
+    reverted = await rpc.send("evm_revert", [snapshot]);
+  }
+  if (reverted !== true) throw new Error("Could not restore the fork snapshot");
+  const restored = await rpc.getBlockNumber();
+  await rpc.send("anvil_mine", [
+    toQuantity(Math.max(1, highest + 1 - restored)),
+    "0x0",
+  ]);
+  if ((await rpc.getBlockNumber()) <= highest)
+    throw new Error("Fork did not advance past the temporary blocks");
+}
+
 /** Anvil test account 8: funded by the fork launcher, and used by no other part of the stack. */
 const FUNDER = 8;
 
@@ -70,6 +93,8 @@ export async function fundedWallet(
     wallet.address,
     toQuantity(parseUnits(eth, 18)),
   ]);
+  // ETH-only bootstrap and exit rehearsals may have no token funder.
+  if (Object.keys(tokens).length === 0) return wallet;
   const funder = await rpc.getSigner(FUNDER);
   for (const [symbol, amount] of Object.entries(tokens)) {
     const position = config.sealPool.positions.find((p) => p.symbol === symbol);

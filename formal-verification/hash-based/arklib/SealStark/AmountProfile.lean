@@ -2,12 +2,14 @@ import SealStark.AmountData
 import SealStark.SlotProfile
 
 /-!
-# From the emitted range equations to the input amount
+# From the emitted range equations to the share register
 
 Transact holds the commitment's eight share limbs until the first range
 row. Consolidation checks the range first, then holds the result from
 the eighth rotation to the commitment. In both cases the bit lanes are
-the first sixteen columns of the same trace as the commitment.
+the first sixteen columns of the same trace as the commitment. The same
+argument covers output notes and the public payout, with their own rows
+and selector checks.
 -/
 
 namespace SealStark.PathSchedule.Schedule
@@ -39,15 +41,19 @@ def table (i c : Nat) : Nat :=
 def periodic (i : Nat) : Words := fun c => a.table i c
 
 /-- The interval of transitions on which the register does not rotate. -/
-def beginHold := min (d.input.cm s) (a.start s + 8)
-def endHold := max (d.input.cm s) (a.start s)
+def beginHold (row start : Nat) := min row (start + 8)
+def endHold (row start : Nat) := max row start
+
+/-- A range block and any hold rows connecting it to a register read. -/
+structure Active (row start : Nat) : Prop where
+  bounds : max (start + 8) (endHold row start) < d.input.rows
+  order : row ≤ start ∨ start + 8 ≤ row
+  rangeOn : ∀ i : Fin 8, a.table (start + i.val) a.rangeSel.column = 1
+  keepOn : ∀ i : Fin (endHold row start - beginHold row start),
+    a.table (beginHold row start + i.val) a.keepSel.column = 1
 
 structure Correct : Prop where
-  bounds : ∀ b, max (a.start b + 8) (a.endHold b) < d.input.rows
-  order : ∀ b, d.input.cm b ≤ a.start b ∨ a.start b + 8 ≤ d.input.cm b
-  rangeOn : ∀ b, ∀ i : Fin 8, a.table (a.start b + i.val) a.rangeSel.column = 1
-  keepOn : ∀ b, ∀ i : Fin (a.endHold b - a.beginHold b),
-    a.table (a.beginHold b + i.val) a.keepSel.column = 1
+  inputs : ∀ b, a.Active (d.input.cm b) (a.start b)
   bit : ∀ j q r, a.bitGate j q r = q a.rangeSel.column * (r j.val * (r j.val - 1))
   value : ∀ q r, a.limb q r =
     q a.rangeSel.column * (ShareGates.word r 16 - r p.registerColumn)
@@ -57,54 +63,62 @@ structure Correct : Prop where
     (u (p.registerColumn + k.val) - r (p.registerColumn + k.val))
 
 /-- Only vanishing of the Rust expressions on the indicated rows. -/
-structure Checks (t : Trace) : Prop where
-  bit : ∀ i : Fin 8, ∀ j, let row := a.start s + i.val
+structure RowChecks (row start : Nat) (t : Trace) : Prop where
+  bit : ∀ i : Fin 8, ∀ j, let row := start + i.val
     a.bitGate j (a.periodic row) (t row) = 0
-  limb : ∀ i : Fin 8, let row := a.start s + i.val
+  limb : ∀ i : Fin 8, let row := start + i.val
     a.limb (a.periodic row) (t row) = 0
-  rotate : ∀ i : Fin 8, ∀ k, let row := a.start s + i.val
+  rotate : ∀ i : Fin 8, ∀ k, let row := start + i.val
     a.rotate k (a.periodic row) (t row) (t (row+1)) = 0
-  hold : ∀ i, a.beginHold s ≤ i → i < a.endHold s → ∀ k,
+  hold : ∀ i, beginHold row start ≤ i → i < endHold row start → ∀ k,
     a.hold k (a.periodic i) (t i) (t (i+1)) = 0
 
-variable {a s} {t : Trace}
+abbrev Checks (t : Trace) := a.RowChecks (d.input.cm s) (a.start s) t
 
-private theorem range_active (ok : a.Correct) {i : Nat} (hi : i < 8) :
-    a.periodic (a.start s + i) a.rangeSel.column = 1 := by
-  rw [periodic, ok.rangeOn s ⟨i, hi⟩, Nat.cast_one]
+variable {a s} {t : Trace} {row start : Nat}
 
-private theorem held (ok : a.Correct) (h : a.Checks s t)
-    {i : Nat} (lo : a.beginHold s ≤ i) (hi : i < a.endHold s) (k : Nat) (hk : k < 8) :
+private theorem range_active (ok : a.Active row start) {i : Nat} (hi : i < 8) :
+    a.periodic (start + i) a.rangeSel.column = 1 := by
+  rw [periodic, ok.rangeOn ⟨i, hi⟩, Nat.cast_one]
+
+private theorem held (ok : a.Correct) (active : a.Active row start)
+    (h : a.RowChecks row start t)
+    {i : Nat} (lo : beginHold row start ≤ i) (hi : i < endHold row start) (k : Nat) (hk : k < 8) :
     p.registers t (i+1) k = p.registers t i k := by
-  have active := ok.keepOn s ⟨i - a.beginHold s, by omega⟩
-  simp only [Nat.add_sub_of_le lo] at active
+  have on := active.keepOn ⟨i - beginHold row start, by omega⟩
+  simp only [Nat.add_sub_of_le lo] at on
   have eq := h.hold i lo hi ⟨k, hk⟩
-  rw [ok.copy, periodic, active, Nat.cast_one, one_mul] at eq
+  rw [ok.copy, periodic, on, Nat.cast_one, one_mul] at eq
   exact sub_eq_zero.mp eq
 
-theorem Checks.gates (h : a.Checks s t) (ok : a.Correct) :
-    ShareGates.AmountGates (p.registers t) t (d.input.cm s) (a.start s) where
+theorem RowChecks.extract (h : a.RowChecks row start t) (ok : a.Correct)
+    (active : a.Active row start) :
+    ShareGates.AmountGates (p.registers t) t row start where
   boolean i hi j hj := by
     have eq := h.bit ⟨i, hi⟩ ⟨j, hj⟩
     dsimp only at eq
-    rw [ok.bit, range_active ok hi, one_mul] at eq
+    rw [ok.bit, range_active active hi, one_mul] at eq
     exact eq
   first i hi := by
     have eq := h.limb ⟨i, hi⟩
     dsimp only at eq
-    rw [ok.value, range_active ok hi, one_mul] at eq
+    rw [ok.value, range_active active hi, one_mul] at eq
     exact (sub_eq_zero.mp eq).symm
   rotate i hi k hk := by
     have eq := h.rotate ⟨i, hi⟩ ⟨k, hk⟩
     dsimp only at eq
-    rw [ok.rotation, range_active ok hi, one_mul] at eq
+    rw [ok.rotation, range_active active hi, one_mul] at eq
     exact sub_eq_zero.mp eq
   keep := by
-    rcases ok.order s with le | le
-    · exact Or.inl ⟨le, fun i lo hi => held ok h
+    rcases active.order with le | le
+    · exact Or.inl ⟨le, fun i lo hi => held ok active h
         (le_trans (min_le_left _ _) lo) (lt_of_lt_of_le hi (le_max_right _ _))⟩
-    · exact Or.inr ⟨le, fun i lo hi => held ok h
+    · exact Or.inr ⟨le, fun i lo hi => held ok active h
         (le_trans (min_le_right _ _) lo) (lt_of_lt_of_le hi (le_max_left _ _))⟩
+
+theorem Checks.gates (h : a.Checks s t) (ok : a.Correct) :
+    ShareGates.AmountGates (p.registers t) t (d.input.cm s) (a.start s) :=
+  h.extract ok (ok.inputs s)
 
 end Amount
 
@@ -128,10 +142,9 @@ def transactAmount : Amount transactSlot where
 
 set_option maxRecDepth 4096 in
 theorem transactAmount_correct : transactAmount.Correct where
-  bounds := by decide
-  order := by decide
-  rangeOn := by decide
-  keepOn := by decide
+  inputs := by
+    intro b
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> revert b <;> decide
   bit := by intro j q r; fin_cases j <;> rfl
   value := by intro q r; rw [expand_word]; rfl
   rotation := by intro k q r u; fin_cases k <;> rfl
@@ -149,10 +162,9 @@ def consolidateAmount : Amount consolidateSlot where
 
 set_option maxRecDepth 4096 in
 theorem consolidateAmount_correct : consolidateAmount.Correct where
-  bounds := by decide
-  order := by decide
-  rangeOn := by decide
-  keepOn := by decide
+  inputs := by
+    intro b
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> revert b <;> decide
   bit := by intro j q r; fin_cases j <;> rfl
   value := by intro q r; rw [expand_word]; rfl
   rotation := by intro k q r u; fin_cases k <;> rfl

@@ -350,7 +350,7 @@ Adapters extend the pool without changing its code. A direct transact proof name
 
 **What stays public.** The account, collateral, debt, health and liquidations are public. An atomic return to SEAL also reveals the deposit amount and the new note commitment. A relayed proof can keep the owner's wallet address out of the transaction. The commitment alone reveals neither the owner nor which later spend consumes the note. Timing and amounts can still link activity.
 
-**Other extensions.** The repository includes wallet-funded accounts for margin trading and looped yield[^repository]. A margin account swaps borrowed assets to increase exposure. A staking loop borrows WETH, unwraps it, stakes the ETH through Lido and supplies the resulting wstETH as additional collateral. Both examples use a public controller. Connecting them to SEAL would require a new adapter.
+**Experimental adapters.** The repository includes two experimental adapters for margin trading and looped yield[^repository]. One takes funds from a public wallet. The other spends a SEAL note and can return proceeds to a new note. Both use a public signing address to control the external account. A margin trade swaps borrowed assets to increase exposure. A staking loop borrows WETH, unwraps it, stakes the ETH through Lido and supplies wstETH as collateral. The SEAL wallet and hosted relayer do not offer pool-funded margin.
 
 **Building an adapter.** Measure receipts, enforce minimum outputs and revert on failure. Keep ongoing positions in dedicated accounts and limit the adapter's authority. Wallets choose which adapters to support. Batch slots reserve the action hash for the batch tag, so adapters use direct proofs.
 

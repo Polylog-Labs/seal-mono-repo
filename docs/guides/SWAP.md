@@ -17,6 +17,8 @@ Open **Swap**, choose the asset to sell and the asset to receive, and choose a t
 
 Swap is selected when the page opens. Swap and Limit are available when the deployment has an order hub, and Swap needs two different tokens. Private quotes appears when the deployment has an RFQ adapter.
 
+For public Ethereum token swaps the wallet compares Uniswap V3, selected Curve pools and two-route splits after estimating gas. The filler checks current prices and simulates the fill. The route and final proceeds can change before the transaction lands. Private quotes settle from maker inventory. Their price comparison uses gross market output before network charges.
+
 **Minimum order.** A solver pays gas to fill an order, so swaps and limit orders start at a minimum size, valued in USD:
 
 | Network         | Minimum order |

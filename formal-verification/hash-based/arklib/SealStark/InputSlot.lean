@@ -47,14 +47,19 @@ theorem Checks.opening (g : p.Checks s t v) (proof : p.Correct) :
     rw [proof.share, periodic, proof.secondOn, Nat.cast_one, one_mul] at eq
     exact eq
 
+theorem Checks.key_tag (g : p.Checks s t v) (proof : p.Correct)
+    (ok : d.Correct) (input : d.input.Checks s t) :
+    t (d.input.key s) 0 = 0x4e463034 + d.input.root.flag s t * 0x1400 := by
+  have eq := g.key
+  rw [proof.key, InputCommitment.Profile.periodic, ok.profile.keyOn, Nat.cast_one, one_mul,
+    (InputCommitment.Profile.flag_eq ok.profile input).1] at eq
+  exact sub_eq_zero.mp eq
+
 theorem Checks.enabled (g : p.Checks s t v) (proof : p.Correct)
     (ok : d.Correct) (input : d.input.Checks s t) (real : d.input.root.flag s t ≠ 1) :
     t (d.input.key s) 0 = 0x4e463034 := by
   have bit := (InputCommitment.Profile.binary ok.profile input).resolve_right real
-  have eq := g.key
-  rw [proof.key, InputCommitment.Profile.periodic, ok.profile.keyOn, Nat.cast_one, one_mul,
-    (InputCommitment.Profile.flag_eq ok.profile input).1, bit, zero_mul, add_zero] at eq
-  exact sub_eq_zero.mp eq
+  rw [g.key_tag proof ok input, bit, zero_mul, add_zero]
 
 theorem Checks.context (g : p.Checks s t v) (proof : p.Correct) (ok : d.Correct) (i : Fin 5) :
     t (d.input.key s) (11 + i.val) = p.scope v i := by

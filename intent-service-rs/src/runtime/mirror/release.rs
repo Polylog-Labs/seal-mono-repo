@@ -7,8 +7,7 @@
 //! signature is invalid; signatures from anyone outside the policy are ignored.
 //!
 //! The mirror serves a published release only when its CID is the one the signed manifest names.
-//! With no signer set configured it serves the CID alone, as before signed releases existed, and
-//! says so on every check.
+//! With neither signing file it serves the CID alone and logs a warning.
 
 use std::{
     collections::BTreeSet,
@@ -298,34 +297,38 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
 
-/// Where the policy and manifest are read from: their settings, else beside the release record.
-fn locations(setting: &Settings, record: &Path) -> (Option<PathBuf>, PathBuf) {
-    let beside = |name: &str| {
-        record
-            .parent()
-            .map_or_else(|| PathBuf::from(name), |dir| dir.join(name))
-    };
-    let policy = match setting(SIGNERS) {
-        Some(path) => Some(PathBuf::from(path)),
-        None => Some(beside(POLICY_FILE)).filter(|path| path.is_file()),
-    };
-    let manifest = setting(MANIFEST).map_or_else(|| beside(MANIFEST_FILE), PathBuf::from);
-    (policy, manifest)
+/// Resolve both paths once per startup. Either file selects signed releases,
+/// including a broken link or a path whose metadata cannot be read.
+pub(super) struct Signing {
+    policy: PathBuf,
+    manifest: PathBuf,
 }
 
-/// Whether the mirror may serve the published release `cid`. With a signer set configured, it
-/// must be the CID of a manifest that set signed; anything else is refused. With none, the CID is
-/// served on its own, and a warning says the release was not checked, every time.
-pub(super) fn check(setting: &Settings, record: &Path, cid: &str) -> Result<()> {
-    let (policy_path, manifest_path) = locations(setting, record);
-    let Some(policy_path) = policy_path else {
-        let manifest = manifest_path.is_file();
+pub(super) fn signing(setting: &Settings, record: &Path) -> Option<Signing> {
+    let beside = |name: &str| record.with_file_name(name);
+    let policy = setting(SIGNERS);
+    let manifest = setting(MANIFEST);
+    let absent = |path: &Path| matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if policy.is_none()
+        && manifest.is_none()
+        && absent(&beside(POLICY_FILE))
+        && absent(&beside(MANIFEST_FILE))
+    {
+        return None;
+    }
+    Some(Signing {
+        policy: policy.map_or_else(|| beside(POLICY_FILE), PathBuf::from),
+        manifest: manifest.map_or_else(|| beside(MANIFEST_FILE), PathBuf::from),
+    })
+}
+
+pub(super) fn check(signing: Option<&Signing>, cid: &str) -> Result<()> {
+    let Some(signing) = signing else {
         direct::log(
             "mirror release signature check skipped",
             json!({
                 "cid": cid,
-                "reason": "No release signer set is configured (SEAL_RELEASE_SIGNERS, or release-signers.json beside the release record): the release is served on its CID alone, and nobody's approval of it was checked.",
-                "signedManifestPresent": manifest,
+                "reason": "No release signer policy or manifest is configured. Only the CID was checked.",
             }),
         );
         return Ok(());
@@ -340,10 +343,10 @@ pub(super) fn check(setting: &Settings, record: &Path, cid: &str) -> Result<()> 
         ))
         .context(reason)
     };
-    let policy: Policy = read_json(&policy_path)
+    let policy: Policy = read_json(&signing.policy)
         .map_err(|error| refused(format!("Unreadable release signer policy: {error:#}")))?
         .ok_or_else(|| refused("The configured release signer policy does not exist".into()))?;
-    let signed: SignedRelease = read_json(&manifest_path)
+    let signed: SignedRelease = read_json(&signing.manifest)
         .map_err(|error| refused(format!("Unreadable signed release manifest: {error:#}")))?
         .ok_or_else(|| refused("No signed release manifest beside the release".into()))?;
     let verdict = verify(&signed, &policy, cid).map_err(|error| refused(format!("{error:#}")))?;
@@ -568,11 +571,11 @@ mod tests {
     }
     fn checked(record: &Path, settings: &BTreeMap<String, String>) -> Result<()> {
         let settings = settings.clone();
-        check(&move |name: &str| settings.get(name).cloned(), record, CID)
+        let files = signing(&move |name: &str| settings.get(name).cloned(), record);
+        check(files.as_ref(), CID)
     }
 
-    /// With no signer set, a release is served on its CID alone, signed or not. With one, only a
-    /// release it signed is served: a missing or under-signed manifest is refused.
+    /// Both signing files must be absent for a CID alone to select a release.
     #[test]
     fn unsigned_releases_are_served_only_without_a_signer_set() {
         let v = vectors();
@@ -584,7 +587,7 @@ mod tests {
             record
         };
         checked(&record(None, false), &none).unwrap();
-        checked(&record(Some(&signed(&v, &["alice"])), false), &none).unwrap();
+        assert!(checked(&record(Some(&signed(&v, &["alice"])), false), &none).is_err());
 
         let error = checked(&record(None, true), &none).unwrap_err();
         assert!(error.downcast_ref::<StartupFailure>().is_some());
@@ -598,6 +601,12 @@ mod tests {
         let dir = signed_only.parent().unwrap();
         let mut settings = BTreeMap::new();
         let path = |name: &str| dir.join(name).display().to_string();
+        settings.insert(MANIFEST.to_owned(), path(MANIFEST_FILE));
+        assert!(checked(&signed_only, &settings).is_err());
+        settings.clear();
+        std::os::unix::fs::symlink(dir.join("absent.json"), dir.join(POLICY_FILE)).unwrap();
+        assert!(checked(&signed_only, &settings).is_err());
+        std::fs::remove_file(dir.join(POLICY_FILE)).unwrap();
         settings.insert(SIGNERS.to_owned(), path("absent.json"));
         assert!(checked(&signed_only, &settings).is_err());
         std::fs::write(dir.join("policy.json"), v["policy"].to_string()).unwrap();

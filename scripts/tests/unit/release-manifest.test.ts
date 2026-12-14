@@ -3,11 +3,21 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Wallet } from "ethers";
 import { starkProverVersion } from "../../build/stark-prover-version.ts";
+import { singleEthereumDeployment } from "../../release/ethereum-wallet.ts";
 import { checksums } from "../../lib/mirror.ts";
 import {
   catalogDeployments,
@@ -15,6 +25,7 @@ import {
   checkSignatures,
   createManifest,
   envelope,
+  main,
   manifestDigest,
   parseBinary,
   signEd25519,
@@ -76,6 +87,7 @@ test("a manifest names every site file, the catalog, its proof manifests and the
     const { manifest, warnings } = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       binaries: [parseBinary(`seal:x86_64-unknown-linux-gnu=${binary}`)],
       commit: "a".repeat(40),
       uncommittedSources: false,
@@ -112,6 +124,7 @@ test("a manifest names every site file, the catalog, its proof manifests and the
     const again = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       binaries: [parseBinary(`seal:x86_64-unknown-linux-gnu=${binary}`)],
       commit: "a".repeat(40),
       uncommittedSources: false,
@@ -206,9 +219,27 @@ test("a `make site` output is read with its SHA256SUMS and release record", asyn
         uncommittedSources: false,
       }),
     });
+    await assert.rejects(
+      createManifest({
+        site: packaged,
+        toolchain: TOOLCHAIN,
+        computeCid: () => "bafywrong",
+      }),
+      /release CID differs from the site/,
+    );
+    await assert.rejects(
+      createManifest({
+        site: packaged,
+        cid: "bafyother",
+        toolchain: TOOLCHAIN,
+        computeCid: noCid,
+      }),
+      /supplied CID differs from release.json/,
+    );
     const { manifest } = await createManifest({
       site: packaged,
       toolchain: TOOLCHAIN,
+      computeCid: noCid,
     });
     assert.equal(manifest.site.cid, "bafypackaged");
     assert.equal(manifest.commit, "c".repeat(40));
@@ -230,6 +261,7 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
     const { manifest } = await createManifest({
       site,
       cid: "bafytest",
+      computeCid: () => "bafytest",
       toolchain: TOOLCHAIN,
       commit: null,
       uncommittedSources: false,
@@ -319,6 +351,67 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
   }
 });
 
+test("the Ethereum wallet may retain public previews alongside its one live deployment", async (t) => {
+  const { root, site } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const name of ["preview-config.json", "preview-base-config.json"])
+    await cp(
+      new URL("../../../apps/web/public/" + name, import.meta.url),
+      join(site, name),
+    );
+  const { manifest } = await createManifest({ site, computeCid: noCid });
+  const previews = manifest.deployments.filter((d) =>
+    d.path.startsWith("preview"),
+  );
+  const live = structuredClone(
+    manifest.deployments.find((d) => d.path === "production-config.json")!,
+  );
+  assert.equal(previews.length, 2);
+  assert.equal(singleEthereumDeployment(previews), false);
+  live.path = "mainnet-config.json";
+  assert.equal(singleEthereumDeployment([...previews, live]), false);
+  live.deployments[0].chainId = 1;
+  assert.equal(singleEthereumDeployment([...previews, live]), true);
+  assert.equal(
+    singleEthereumDeployment([
+      ...previews,
+      live,
+      manifest.deployments.find((d) => d.path === "production-config.json")!,
+    ]),
+    false,
+  );
+  assert.equal(
+    singleEthereumDeployment([{ ...live, path: "other.json" }]),
+    false,
+  );
+  live.deployments.push(previews[0].deployments[0]);
+  assert.equal(singleEthereumDeployment([live]), false);
+});
+
+test("verify derives the inventories from site bytes even when a changed manifest has a fresh digest", async (t) => {
+  const { root, site } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest } = await createManifest({ site, computeCid: noCid });
+  for (const [changed, message] of [
+    [{ site: { ...manifest.site, count: 1 } }, /file count/],
+    [{ site: { ...manifest.site, bytes: 0 } }, /byte total/],
+    [{ deployments: [] }, /deployment inventory/],
+    [{ prover: null }, /prover inventory/],
+  ] satisfies [Partial<typeof manifest>, RegExp][]) {
+    const signed = envelope({ ...manifest, ...changed });
+    const { problems } = await verifyRelease(signed, {
+      site,
+      computeCid: noCid,
+    });
+    assert.match(problems.join(" "), message);
+  }
+  await writeFile(join(site, "mainnet-config.json"), "{}");
+  await assert.rejects(
+    createManifest({ site, computeCid: noCid }),
+    /Expected one Ethereum deployment/,
+  );
+});
+
 test("native builds stage the same committed files at the same path in both checkouts", async (t) => {
   const { withNativeSources } = await import("../../build/release-native.ts");
   const dir = await mkdtemp(join(tmpdir(), "seal-native-test-"));
@@ -367,9 +460,10 @@ test("native builds stage the same committed files at the same path in both chec
   assert.ok(!existsSync(first));
 });
 
-test("the native release inventory compares every file, builder input and source commit", async (t) => {
-  const { nativeNames, nativeInventory, pathMappings, verifyNative } =
-    await import("../../build/release-native.ts");
+async function nativeFixture(t: import("node:test").TestContext) {
+  const { nativeNames, nativeInventory, pathMappings } = await import(
+    "../../build/release-native.ts"
+  );
   const { root, site } = await fixture();
   t.after(() => rm(root, { recursive: true, force: true }));
   const commit = "a".repeat(40);
@@ -378,22 +472,107 @@ test("the native release inventory compares every file, builder input and source
   assert.equal(paths[0][0], root);
   for (const name of nativeNames) await writeFile(join(dir, name), name);
   const binaries = nativeInventory(dir, paths);
-  const receipt = { commit, binaries, epoch: "1234" };
+  const receipt = {
+    commit,
+    binaries,
+    epoch: "1234",
+    compiler: `rustc ${TOOLCHAIN.rust} (fixture)
+binary: rustc
+host: x86_64-unknown-linux-gnu
+release: ${TOOLCHAIN.rust}`,
+    packages: [
+      "binutils",
+      "gcc-13",
+      "libc6:amd64",
+      "libc6-dev:amd64",
+      "libgcc-s1:amd64",
+      "libssl-dev:amd64",
+      "libssl3t64:amd64",
+      "pkg-config:amd64",
+    ].map((pkg) => pkg + "\t1.0"),
+    cpu: {
+      seal: "x86-64",
+      "seal-intent-service": "x86-64",
+      "seal-stark": "x86-64-v3",
+    },
+  };
+  const local = join(dir, "native.json");
+  await writeFile(local, JSON.stringify(receipt));
+  return {
+    root,
+    site,
+    commit,
+    dir,
+    binaries,
+    paths,
+    receipt,
+    local,
+    nativeNames,
+    nativeInventory,
+  };
+}
+
+test("the native release inventory compares every file, builder input and source commit", async (t) => {
+  const {
+    root,
+    site,
+    commit,
+    dir,
+    binaries,
+    paths,
+    receipt,
+    local,
+    nativeInventory,
+  } = await nativeFixture(t);
+  const { verifyNative } = await import("../../build/release-native.ts");
   const second = join(root, "second.json");
-  await writeFile(join(dir, "native.json"), JSON.stringify(receipt));
   await writeFile(second, JSON.stringify(receipt));
+  const comparison = { path: second, epoch: receipt.epoch };
   assert.deepEqual(
-    verifyNative(dir, commit, second).map((b) => b.name),
+    verifyNative(dir, commit, comparison).map((b) => b.name),
     ["seal", "seal-intent-service", "seal-stark"],
   );
   assert.throws(() => verifyNative(dir, "b".repeat(40)), /source commit/);
+  assert.throws(
+    () => verifyNative(dir, commit, { ...comparison, epoch: "2345" }),
+    /timestamp differs from source/,
+  );
+  const same = join(root, "same.json");
+  await link(local, same);
+  for (const other of [local, same])
+    assert.throws(
+      () => verifyNative(dir, commit, { ...comparison, path: other }),
+      /same file/,
+    );
+  // The binary hashes alone also match a partial or inconsistent build record.
+  for (const invalid of [
+    { epoch: "yesterday" },
+    { epoch: 1234 },
+    { compiler: undefined },
+    { compiler: receipt.compiler.replace("x86_64", "aarch64") },
+    {
+      compiler: receipt.compiler.replace(
+        "release: " + TOOLCHAIN.rust,
+        "release: 1.0.0",
+      ),
+    },
+    { cpu: { ...receipt.cpu, "seal-stark": "native" } },
+    { packages: receipt.packages.slice(1) },
+    { packages: receipt.packages.map(() => "libc6:amd64\t1") },
+    { packages: [...receipt.packages.slice(0, -1), "pkg-config:amd64\t"] },
+  ]) {
+    await writeFile(local, JSON.stringify({ ...receipt, ...invalid }));
+    assert.throws(() => verifyNative(dir, commit), /Native build/);
+  }
+  await writeFile(local, JSON.stringify(receipt));
   await writeFile(second, JSON.stringify({ ...receipt, epoch: "2345" }));
-  assert.throws(() => verifyNative(dir, commit, second), /builds differ/);
+  assert.throws(() => verifyNative(dir, commit, comparison), /builds differ/);
   const { manifest } = await createManifest({
     site,
     native: dir,
     commit,
     cid: "test",
+    computeCid: () => "test",
     uncommittedSources: false,
   });
   assert.deepEqual(manifest.binaries, binaries);
@@ -437,4 +616,124 @@ test("the native release inventory compares every file, builder input and source
   });
   assert.match(result.problems.join(" "), /require --native/);
   assert.match(result.problems.join(" "), /missing seal-stark/);
+});
+
+test("installed services match the approved build, including the running image", async (t) => {
+  const { root, site, commit, dir, nativeNames } = await nativeFixture(t);
+  const { manifest } = await createManifest({
+    site,
+    native: dir,
+    commit,
+    cid: "test",
+    computeCid: () => "test",
+    uncommittedSources: false,
+  });
+  const signer = generateKeyPairSync("ed25519");
+  const policy: SignerPolicy = {
+    threshold: 1,
+    signers: [
+      {
+        id: "reviewer",
+        scheme: "ed25519",
+        key: signer.publicKey
+          .export({ type: "spki", format: "pem" })
+          .toString(),
+      },
+    ],
+  };
+  const privateKey = signer.privateKey
+    .export({ type: "pkcs8", format: "pem" })
+    .toString();
+  function sign(candidate: typeof manifest) {
+    const signed = envelope(candidate);
+    const signature = signEd25519(signed.digest, privateKey);
+    signed.signatures.push({
+      signer: "reviewer",
+      scheme: "ed25519",
+      signature,
+    });
+    return signed;
+  }
+  const signed = sign(manifest);
+  const installed: string[] = [];
+  for (const name of nativeNames) {
+    const path = join(root, "service " + name);
+    await writeFile(path, name, { mode: 0o755 });
+    installed.push(name + "=" + path);
+  }
+  const options = { native: dir, installed, policy };
+  assert.deepEqual((await verifyRelease(signed, options)).problems, []);
+  const check = async (paths: string[]) =>
+    (
+      await verifyRelease(signed, { ...options, installed: paths })
+    ).problems.join(" ");
+  const dirty = sign({ ...manifest, uncommittedSources: true });
+  assert.match(
+    (await verifyRelease(dirty, options)).problems.join(" "),
+    /clean release/,
+  );
+  const unsigned = envelope(manifest);
+  assert.match(
+    (await verifyRelease(unsigned, options)).problems.join(" "),
+    /Signed by 0/,
+  );
+  for (const missing of [{ policy: undefined }, { native: undefined }]) {
+    const result = await verifyRelease(signed, { ...options, ...missing });
+    assert.match(result.problems.join(" "), /requires.*--native.*--policy/);
+  }
+  for (const invalid of [
+    installed.slice(1),
+    [...installed, installed[0]],
+    ["other=other", ...installed.slice(1)],
+  ]) {
+    assert.match(await check(invalid), /installed executable/i);
+  }
+  for (const name of nativeNames) {
+    const path = join(root, "service " + name);
+    await writeFile(path, "X" + name.slice(1));
+    assert.match(
+      await check(installed),
+      new RegExp("Installed executable " + name + " differs"),
+    );
+    await writeFile(path, name);
+    await chmod(path, 0o644);
+    assert.match(await check(installed), /executable file/);
+    await chmod(path, 0o755);
+  }
+  const withCli = (file: string) => [file, ...installed.slice(1)];
+  await assert.rejects(check(withCli("seal:other=path")), /Use --installed/);
+  await assert.rejects(check(withCli("seal=" + join(root, "missing"))), {
+    code: "ENOENT",
+  });
+  assert.match(await check(withCli("seal=" + dir)), /executable file/);
+  const manifestPath = join(root, "signed.json");
+  const policyPath = join(root, "policy.json");
+  await writeFile(manifestPath, JSON.stringify(signed));
+  await writeFile(policyPath, JSON.stringify(policy));
+  const args = [
+    "--manifest",
+    manifestPath,
+    "--policy",
+    policyPath,
+    "--native",
+    dir,
+    ...installed.flatMap((entry) => ["--installed", entry]),
+  ];
+  assert.equal(await main(["verify", ...args]), 0);
+  await assert.rejects(
+    main(["create", ...args, "--site", site]),
+    /only.*verify/,
+  );
+  if (process.platform === "linux") {
+    // The directory still matches. A running copy of Node is a different image.
+    const running = installed.map((entry) =>
+      entry.startsWith("seal-intent-service=")
+        ? "seal-intent-service=/proc/self/exe"
+        : entry,
+    );
+    assert.match(
+      await check(running),
+      /Installed executable seal-intent-service differs/,
+    );
+  }
 });

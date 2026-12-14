@@ -19,7 +19,7 @@ use axum::{
 };
 
 use super::{api::Api, rpc::now};
-use crate::runtime::direct::View;
+use crate::runtime::{diagnostics, direct::View};
 
 /// The process's counters. Gauges are read from their owners when the metrics are served.
 pub static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::default);
@@ -29,9 +29,9 @@ const BUCKETS: [f64; 9] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
 
 #[derive(Default)]
 pub struct Metrics {
-    rpc: Mutex<BTreeMap<String, Method>>,
+    rpc: Mutex<BTreeMap<&'static str, Method>>,
     admission: Mutex<BTreeMap<&'static str, u64>>,
-    deferrals: Mutex<BTreeMap<String, u64>>,
+    deferrals: Mutex<BTreeMap<&'static str, u64>>,
     /// The learned `eth_getLogs` span and the smallest span refused, once a log query ran.
     log_span: Mutex<Option<(u64, Option<u64>)>>,
     /// Batched transactions by kind: how many were sent, the actions in them and their gas.
@@ -68,20 +68,32 @@ pub struct Gauges {
     pub engine_queue: Option<(usize, usize)>,
 }
 
-/// A method or reason as a label value: what the code passes, never user input, but escaped all
-/// the same.
-fn label(value: &str) -> String {
-    value
-        .chars()
-        .take(64)
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "_-.".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+/// A label must come from a fixed vocabulary, even when a provider supplies an error.
+fn rpc_method(value: &str) -> &'static str {
+    const METHODS: &[&str] = &[
+        "eth_blockNumber",
+        "eth_call",
+        "eth_chainId",
+        "eth_createAccessList",
+        "eth_estimateGas",
+        "eth_feeHistory",
+        "eth_getBalance",
+        "eth_getBlockByNumber",
+        "eth_getCode",
+        "eth_getLogs",
+        "eth_getTransactionByHash",
+        "eth_getTransactionCount",
+        "eth_getTransactionReceipt",
+        "eth_maxPriorityFeePerGas",
+        "eth_sendBundle",
+        "eth_sendRawTransaction",
+        "web3_clientVersion",
+    ];
+    METHODS
+        .iter()
+        .copied()
+        .find(|&method| method == value)
+        .unwrap_or("other")
 }
 
 fn wei(value: U256) -> f64 {
@@ -93,7 +105,7 @@ impl Metrics {
     /// the `RpcError` kind or `revert`.
     pub fn rpc(&self, method: &str, took: Duration, error: Option<&'static str>) {
         let mut methods = self.rpc.lock().expect("metrics");
-        let entry = methods.entry(label(method)).or_default();
+        let entry = methods.entry(rpc_method(method)).or_default();
         entry.requests += 1;
         let seconds = took.as_secs_f64();
         entry.seconds += seconds;
@@ -110,7 +122,7 @@ impl Metrics {
         self.rpc
             .lock()
             .expect("metrics")
-            .entry(label(method))
+            .entry(rpc_method(method))
             .or_default()
             .retries += 1;
     }
@@ -160,7 +172,7 @@ impl Metrics {
             .deferrals
             .lock()
             .expect("metrics")
-            .entry(label(reason))
+            .entry(diagnostics::reason(reason))
             .or_default() += 1;
     }
 
@@ -409,7 +421,7 @@ impl Metrics {
                 let _ = writeln!(
                     out,
                     "seal_deferred_records{{reason=\"{}\"}} {count}",
-                    label(reason)
+                    diagnostics::reason(reason)
                 );
             }
             family(
@@ -601,9 +613,10 @@ mod tests {
     }
 
     #[test]
-    fn a_caught_up_executor_has_no_lag_and_labels_are_escaped() {
+    fn a_caught_up_executor_has_no_lag_and_unknown_labels_are_discarded() {
         let metrics = Metrics::default();
         metrics.deferral("bad\"label\n");
+        metrics.rpc("private-client", Duration::ZERO, None);
         let text = metrics.render(&Gauges {
             now: 10,
             executor: Some(View {
@@ -613,7 +626,10 @@ mod tests {
             }),
             ..Gauges::default()
         });
-        assert!(text.contains("seal_deferrals_total{reason=\"bad_label_\"} 1"));
+        assert!(text.contains("seal_deferrals_total{reason=\"other\"} 1"));
+        assert!(text.contains("seal_rpc_requests_total{method=\"other\"} 1"));
+        assert!(!text.contains("private-client"));
+        assert!(!text.contains("bad"));
         assert!(text.contains("seal_executor_nonce_lag 0"));
         assert!(text.contains("seal_executor_nonce_lag_blocks 0"));
         assert!(!text.contains("seal_chain_head_age_seconds"));

@@ -26,6 +26,7 @@ import {
 import {
   addressOf,
   balances,
+  BATCH_TEST_TIMEOUT,
   batchQueue,
   nav,
   person,
@@ -36,11 +37,12 @@ import {
   relayer,
   seal,
   send,
+  SETTLEMENT_TIMEOUT,
   waiting,
 } from "./fixtures/batch";
-import { rpc } from "./fixtures/environment";
+import { restoreForkClock, rpc } from "./fixtures/environment";
 
-// Five to eight browser proofs, a deposit for each, and an aggregated proof.
+// The direct recovery cases only wait for individual browser proofs.
 test.setTimeout(2_700_000);
 
 /** One display step of an ETH amount on the Overview (it is cut down, never rounded up). */
@@ -165,7 +167,7 @@ async function pastDeadlines(observe: () => Promise<void>) {
     await rpc.send("evm_mine", []);
     await observe();
   } finally {
-    expect(await rpc.send("evm_revert", [snapshot])).toBe(true);
+    await restoreForkClock(snapshot);
   }
 }
 
@@ -177,11 +179,6 @@ async function pastDeadlines(observe: () => Promise<void>) {
  */
 async function spendWhatCameBack(page: Page, amount: string, to: string) {
   await page.context().unroute(`${relayer}/relay/status/**`);
-  // The relayer prices on the newest block it has seen, which the clock's jump made one from
-  // the future, and refreshes on a block numbered past it: putting the clock back rewound the
-  // numbers too, so blocks past every one the jump made let it price again, as a real chain's
-  // next block would.
-  for (let i = 0; i < 12; i++) await rpc.send("evm_mine", []);
   await sendDirect(page, amount, to);
   await queueEmpty();
 }
@@ -211,8 +208,6 @@ async function leaveQueueEmpty(page: Page) {
     const report = await batchQueue();
     if (report.queue.queued + (report.inFlight?.slots ?? 0) === 0) return;
     await page.context().unroute(`${relayer}/relay/status/**`);
-    // The relayer prices again once a block is past any the fork's clock jump made.
-    for (let i = 0; i < 12; i++) await rpc.send("evm_mine", []);
     await nav(page, "Activity");
     const sendNow = waiting(page).getByRole("button", { name: /^Send now/ });
     for (let left = await sendNow.count(); left > 0; left--)
@@ -233,6 +228,7 @@ const unexpected = (problems: string[]) =>
 test("of two batched payments, the one that settled shows settled and the other's funds come back, from chain data alone", async ({
   browser,
 }) => {
+  test.setTimeout(BATCH_TEST_TIMEOUT);
   test.skip(!seal.batchSettlement, "this deployment has no batch settlement");
   const alice = await person(browser);
   const bob = await person(browser);
@@ -299,7 +295,7 @@ test("of two batched payments, the one that settled shows settled and the other'
     // The batch settles four slots, Alice's first among them, and nothing else.
     await expect
       .poll(async () => (await poolBatches(from)).map((b) => b.settled), {
-        timeout: 1_500_000,
+        timeout: SETTLEMENT_TIMEOUT,
         intervals: [5_000],
       })
       .toEqual([4]);
@@ -353,6 +349,7 @@ test("of two batched payments, the one that settled shows settled and the other'
 test("of several batched payments, those that settled show settled and the rest come back, while the relayer no longer knows any", async ({
   browser,
 }) => {
+  test.setTimeout(BATCH_TEST_TIMEOUT);
   test.skip(!seal.batchSettlement, "this deployment has no batch settlement");
   const alice = await person(browser);
   const bob = await person(browser);
@@ -413,7 +410,7 @@ test("of several batched payments, those that settled show settled and the rest 
 
     await expect
       .poll(async () => (await poolBatches(from)).map((b) => b.settled), {
-        timeout: 1_500_000,
+        timeout: SETTLEMENT_TIMEOUT,
         intervals: [5_000],
       })
       .toEqual([4]);

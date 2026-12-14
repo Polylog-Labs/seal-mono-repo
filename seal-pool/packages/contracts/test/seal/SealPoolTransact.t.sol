@@ -304,6 +304,51 @@ contract SealPoolTransactTest is SealPoolBase {
         rr.claimFrom(pool);
     }
 
+    /// Compare the two payees' balances and credits to the independent fee split
+    /// after each withdrawal and intervening claim, including coincident payees.
+    function testFuzz_eth_credit_history(uint32 flags, uint64[4] memory fees) public {
+        RevertingReceiver holder = new RevertingReceiver();
+        RevertingReceiver operator = new RevertingReceiver();
+        depositEth(alice, fees.length * 1 ether);
+        uint256 operatorDue;
+        for (uint256 i; i < fees.length; ++i) {
+            uint256 fee = bound(fees[i], 0, 1 ether);
+            bool same = flags & 1 != 0;
+            holder.setOpen(flags & 2 != 0);
+            operator.setOpen(flags & 4 != 0);
+            withdraw(0, 1 ether, address(holder), same ? address(holder) : address(operator), fee);
+            if (!same) operatorDue += fee;
+            if (flags & 8 != 0) tryClaim(holder);
+            if (flags & 16 != 0) tryClaim(operator);
+            uint256 redeemed = (i + 1) * 1 ether;
+            assertEq(address(holder).balance + pool.pending(address(holder)), redeemed - operatorDue);
+            assertEq(address(operator).balance + pool.pending(address(operator)), operatorDue);
+            assertEq(
+                address(pool).balance,
+                fees.length * 1 ether - redeemed + pool.pending(address(holder)) + pool.pending(address(operator))
+            );
+            flags >>= 5;
+        }
+        holder.setOpen(true);
+        operator.setOpen(true);
+        tryClaim(holder);
+        tryClaim(operator);
+        assertEq(address(operator).balance, operatorDue);
+        assertEq(address(holder).balance, fees.length * 1 ether - operatorDue);
+        assertEq(address(pool).balance, 0);
+    }
+
+    function tryClaim(RevertingReceiver receiver) internal {
+        uint256 due = pool.pending(address(receiver));
+        bool accepts = receiver.open();
+        uint256 before = address(receiver).balance;
+        if (due == 0) vm.expectRevert(SealPool.NothingToClaim.selector);
+        else if (!accepts) vm.expectRevert(SealPool.TransferFailed.selector);
+        receiver.claimFrom(pool);
+        assertEq(pool.pending(address(receiver)), accepts ? 0 : due);
+        assertEq(address(receiver).balance, before + (accepts ? due : 0));
+    }
+
     function test_reentrancy_blocked() public {
         ReentrantReceiver rr = new ReentrantReceiver(pool);
         depositEth(alice, 1 ether);

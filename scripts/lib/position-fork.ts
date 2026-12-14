@@ -1,3 +1,4 @@
+import stableProfile from "../../config/maker.usdc-usdt.ethereum.json" with { type: "json" };
 import { rehearsalPool, type RehearsalFork } from "./rehearsal-fork.ts";
 import { ethereumRelayOracles } from "./ethereum-relay-oracles.ts";
 /** Deploy SealPool, fund local accounts and start the Rust relayer on an Anvil mainnet fork. */
@@ -20,6 +21,13 @@ import {
 } from "ethers";
 import { redactUrl, resolveAnvil, startAnvil } from "./deploy-chain.ts";
 import { repositoryRoot } from "./intent-service-binary.ts";
+import {
+  batchArtifacts,
+  batchBinaries,
+  checkSettlementBinaries,
+  type AppBinaries,
+  type BatchRehearsal,
+} from "./batch-qualification.ts";
 import { freePort } from "./local-postgres.ts";
 import { startPositionWeb } from "./position-environment.ts";
 import { deployLocalSealPool, sealListings } from "./seal-deployment.ts";
@@ -104,8 +112,18 @@ export type MakerMode = "live" | "paper" | "off";
 
 export interface ForkOptions {
   maker?: MakerMode;
+  /** Enable timing evidence for synthetic, loopback batch rehearsals only. */
+  traceBatchTiming?: boolean;
+  /** Rehearse the Ethereum stablecoin profile with local wallets and Aave deposits. */
+  stableMaker?: boolean;
   /** Clone this verified deployment on a private child fork for settlement tests. */
   rehearsal?: RehearsalFork;
+  /** Directory of the executables recorded when preparing this deployment. */
+  rehearsalBinaries?: string;
+  /** Exercise specified service and prover binaries in a local timing run. */
+  batchRehearsal?: BatchRehearsal;
+  /** CLI, relayer and batch prover for a separate app fork with a live maker. */
+  appBinaries?: AppBinaries;
   /** Upstream mainnet RPC; defaults to `ETHEREUM_MAINNET_RPC`, else the Ethereum profile's public RPC. */
   upstream?: string;
   /**
@@ -206,15 +224,16 @@ export async function aaveReserve(
   };
 }
 
+const defaultCli = resolve(repositoryRoot, "seal-cli/target/release/seal");
+
 /** Runs `seal --json` for one account and returns its `data`. */
 export async function sealCli(
-  account: { key: string; db: string; deployment: string },
+  account: { key: string; db: string; deployment: string; cli?: string },
   args: string[],
   timeout = 600_000,
 ) {
-  const cli = resolve(repositoryRoot, "seal-cli/target/release/seal");
   const result = await exec(
-    cli,
+    account.cli ?? defaultCli,
     [
       "--json",
       "--config",
@@ -282,7 +301,22 @@ export async function startForkEnvironment(
   directory: string,
   options: ForkOptions = {},
 ) {
-  const { rehearsal } = options;
+  const { rehearsal, appBinaries } = options;
+  if (
+    appBinaries &&
+    (options.web === false ||
+      options.maker === "off" ||
+      rehearsal ||
+      options.batchRehearsal)
+  )
+    throw new Error("Use wallet binaries on the app fork only");
+  if (
+    options.batchRehearsal &&
+    (rehearsal || options.maker !== "off" || options.web !== false)
+  )
+    throw new Error(
+      "Use dedicated batch binaries only on the headless mixed batch fork",
+    );
   const chainId = options.chainId ?? FORK_CHAIN_ID;
   if (
     rehearsal &&
@@ -299,6 +333,11 @@ export async function startForkEnvironment(
     );
   if (![31337, 31339].includes(chainId))
     throw new Error("Use a local Ethereum fork chain ID (31337 or 31339).");
+  const binaries = rehearsal
+    ? batchBinaries(options.rehearsalBinaries)
+    : (options.batchRehearsal ?? appBinaries);
+  if (rehearsal && binaries)
+    checkSettlementBinaries(rehearsal, await batchArtifacts(binaries));
   const log = options.log ?? ((line: string) => console.log(line));
   const started = performance.now();
   const step = (line: string) =>
@@ -320,7 +359,7 @@ export async function startForkEnvironment(
     `Upstream ${redactUrl(upstream)} (${options.upstream ? "--upstream" : process.env.ETHEREUM_MAINNET_RPC ? "ETHEREUM_MAINNET_RPC" : "profile publicRpc"})`,
   );
   const sealBuild =
-    options.maker === "off"
+    appBinaries || options.maker === "off"
       ? Promise.resolve()
       : exec(
           "cargo",
@@ -532,27 +571,31 @@ export async function startForkEnvironment(
     const relayerPort = await freePort();
     const maker = await prepareMaker(directory, {
       mode: options.maker ?? "live",
+      stableMaker: options.stableMaker,
       config,
       step,
+      cli: appBinaries?.cli ?? defaultCli,
       sealBuild,
     });
     const feeds = ethereumRelayOracles(7 * 86_400);
     step("Starting the Rust intent service for the hash-based pool…");
     service = await startLocalIntentService(config, {
-      release: Boolean(rehearsal),
       directory: join(directory, "service"),
       port: relayerPort,
       fork: {
         executorKey: Wallet.createRandom().privateKey,
+        serviceBinary: binaries?.service,
         executorWei: parseEther("100"),
         env: {
           ...(options.measuredGas === false
             ? { SEAL_MEASURED_GAS: "off" }
             : {}),
           SEAL_SOLVER_PRIVATE_KEY: devKey(9),
+          ...(options.traceBatchTiming ? { SEAL_BATCH_REHEARSAL: "1" } : {}),
           ...(maker ? { SEAL_MAKER_CONFIG: maker.file } : {}),
         },
         configure: (runtime) => {
+          if (binaries) runtime.batch = binaries.batch;
           runtime.intentAdapter = config.sealPool.intentAdapter;
           runtime.depositAdapter = config.sealPool.depositAdapter;
           runtime.depositAddressFactory = config.sealPool.depositAddressFactory;
@@ -561,7 +604,7 @@ export async function startForkEnvironment(
             contract: config.sealPool.routeSolver,
             swapRouter: MAINNET.swapRouter02,
             quoter: MAINNET.quoterV2,
-            via: [MAINNET.weth, FORK_ASSETS[0].address],
+            via: [MAINNET.weth, FORK_ASSETS[0].address, FORK_ASSETS[1].address],
             pollSeconds: 5,
             maxFeePerGasWei: "100000000000",
           };
@@ -623,6 +666,7 @@ export async function startForkEnvironment(
       accounts: Object.fromEntries(accounts.map((a, i) => [i, a])),
       maker: maker && {
         mode: maker.mode,
+        stable: Boolean(options.stableMaker),
         address: maker.address,
         status: maker.status,
       },
@@ -721,18 +765,21 @@ async function prepareMaker(
   directory: string,
   context: {
     mode: MakerMode;
+    stableMaker?: boolean;
     config: any;
     step: (line: string) => void;
+    cli: string;
     sealBuild: Promise<unknown>;
   },
 ) {
-  const { mode, config, step } = context;
+  const { mode, config, step, cli } = context;
   if (mode === "off") return undefined;
-  const cli = resolve(repositoryRoot, "seal-cli/target/release/seal");
-  // The maker proves through `seal`, the command line wallet, built in release.
   await context.sealBuild;
   const folder = join(directory, "maker");
-  const account = await sealAccount(folder, ROLES.maker, cliDeployment(config));
+  const account = {
+    ...(await sealAccount(folder, ROLES.maker, cliDeployment(config))),
+    cli,
+  };
   // The wallet holds one account, created from fresh words beside its database; every later
   // `seal` command and the maker runtime open it from that database.
   await sealCli(account, [
@@ -741,7 +788,17 @@ async function prepareMaker(
     "--words-out",
     join(folder, "maker-words.txt"),
   ]);
-  const { inventory, pairs, prices, gas } = forkMakerMarkets(config);
+  const markets = forkMakerMarkets(config);
+  const inventory = context.stableMaker
+    ? stableProfile.paperInventory.map(({ position: id }) => {
+        const position = config.sealPool.positions.find(
+          (p: { id: string }) => BigInt(p.id) === BigInt(id),
+        );
+        if (!position || position.mode !== "aave" || position.decimals !== 6)
+          throw new Error("Missing Ethereum stablecoin position");
+        return { position, amount: parseUnits("100000", position.decimals) };
+      })
+    : markets.inventory;
   if (mode === "live") {
     // In four notes per position: a live quote holds the smallest note that covers it, whole, and
     // live quotes may hold at most half of a position's note shares, so a maker with one note
@@ -771,6 +828,30 @@ async function prepareMaker(
     file,
     JSON.stringify(
       {
+        ...(context.stableMaker
+          ? stableProfile
+          : {
+              spreadBps: 30,
+              minEdgeBps: 2,
+              gas: markets.gas,
+              minShares: "1",
+              maxShares: (10n ** 30n).toString(),
+              // A taker refuses a settlement deadline more than three minutes away
+              // (`RFQ_MAX_SETTLE_SECONDS`), and the maker refuses to start with one.
+              quoteValiditySecs: 120,
+              deadlineSecs: 180,
+              pairs: markets.pairs,
+              prices: markets.prices,
+              ...(mode === "paper"
+                ? {
+                    paperInventory: inventory.map(({ position, amount }) => ({
+                      position: position.id,
+                      shares: amount.toString(),
+                    })),
+                  }
+                : {}),
+            }),
+        // All endpoints, keys, inventory and proving paths are local to this fork.
         paper: mode === "paper",
         rpcUrl: config.rpcUrl,
         status: `127.0.0.1:${statusPort}`,
@@ -778,24 +859,6 @@ async function prepareMaker(
         deployment: account.deployment,
         db: account.db,
         keyFile: account.key,
-        spreadBps: 30,
-        gas,
-        minShares: "1",
-        maxShares: (10n ** 30n).toString(),
-        // A taker refuses a settlement deadline more than three minutes away
-        // (`RFQ_MAX_SETTLE_SECONDS`), and the maker refuses to start with one.
-        quoteValiditySecs: 120,
-        deadlineSecs: 180,
-        pairs,
-        prices,
-        ...(mode === "paper"
-          ? {
-              paperInventory: inventory.map(({ position, amount }) => ({
-                position: position.id,
-                shares: amount.toString(),
-              })),
-            }
-          : {}),
       },
       null,
       2,

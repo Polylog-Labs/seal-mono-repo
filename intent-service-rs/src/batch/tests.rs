@@ -45,6 +45,43 @@ fn config() -> Config {
     c
 }
 
+#[tokio::test]
+async fn batch_route_requires_the_release_key_before_consulting_the_chain() {
+    let mut c = config();
+    c.chain_id = 1;
+    c.mode = "profitable".into();
+    c.pause_signing = false;
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("operator.key");
+    c.batch.seal_stark = Some(std::env::current_exe().unwrap());
+    c.batch.root_key = Some(path.clone());
+    assert_eq!(super::unavailable(&c, &rpc).await, Some("root_key_missing"));
+
+    let key =
+        include_bytes!("../../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key");
+    let mut changed = key.to_vec();
+    changed[0] ^= 1;
+    let extended = [key.as_slice(), &[0]].concat();
+    for bytes in [&changed[..], &key[..key.len() - 1], &extended[..], &[]] {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            super::unavailable(&c, &rpc).await,
+            Some("root_key_mismatch")
+        );
+    }
+    std::fs::write(&path, key).unwrap();
+    assert_eq!(super::unavailable(&c, &rpc).await, None);
+
+    // A file replaced after startup must fail before starting the prover.
+    std::fs::write(&path, changed).unwrap();
+    c.batch.seal_stark = Some(dir.path().join("absent-prover"));
+    let error = super::prover::aggregate(&c, &[], dir.path(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "root_key_mismatch");
+}
+
 #[test]
 fn only_the_configured_sepolia_settlement_gets_a_state_gas_reserve() {
     use super::host::{gas_ceiling, gas_limit};
@@ -342,6 +379,31 @@ async fn tier_sixteen_quotes_the_lowest_fee_and_tier_four_the_highest() {
     );
 }
 
+#[test]
+fn upgraded_and_new_batch_settings_offer_only_feasible_windows() {
+    let mut c = config();
+    for (saved, timeout) in [
+        (json!({}), 1800),
+        (json!({"aggregateTimeoutSeconds":900}), 900),
+    ] {
+        c.batch = serde_json::from_value(saved).unwrap();
+        assert_eq!(c.batch.aggregate_timeout_seconds, timeout);
+        assert_eq!(c.batch.choice_seconds(), timeout + 48);
+        assert_eq!(c.batch.admission_seconds(), timeout + 348);
+        assert_eq!(c.batch.minimum_window_seconds(), timeout + 468);
+        assert_eq!(super::windows(&c), relay::BATCH_WINDOWS);
+    }
+    c.batch.aggregate_timeout_seconds = 3132;
+    assert_eq!(super::windows(&c), relay::BATCH_WINDOWS);
+    c.batch.aggregate_timeout_seconds += 1;
+    assert_eq!(super::windows(&c), [14400, 43200]);
+    c.batch.aggregate_timeout_seconds = 3600;
+    c.batch.quote_seconds = 14400;
+    assert_eq!(super::info(&c, None)["windows"], json!([14400]));
+    c.batch.quote_seconds -= 1;
+    assert!(super::windows(&c).is_empty());
+}
+
 #[tokio::test]
 async fn a_batch_quote_lasts_one_of_its_windows() {
     let c = config();
@@ -385,6 +447,16 @@ async fn a_batch_quote_lasts_one_of_its_windows() {
                 .is_err()
         );
     }
+    let mut slow = c.clone();
+    slow.batch.aggregate_timeout_seconds = 3600;
+    assert!(
+        q.for_window(&slow, &support::fee_key(), 3600, &support::QUOTE_KEY)
+            .is_err()
+    );
+    assert!(
+        q.for_window(&slow, &support::fee_key(), 14400, &support::QUOTE_KEY)
+            .is_ok()
+    );
     let mut direct = q.clone();
     direct.route = Route::Direct;
     assert!(
@@ -963,6 +1035,7 @@ struct Chain {
     /// Slots whose payout the token refuses.
     refused: Vec<String>,
     aggregate_fails: bool,
+    aggregate_error: Option<anyhow::Error>,
     /// The kernel kills the next aggregation for memory.
     aggregate_killed: bool,
     /// Whether each aggregation was asked to keep every large layer lazy.
@@ -1245,6 +1318,9 @@ impl Host for Fake {
                 return Err(super::prover::Killed.into());
             }
             chain.aggregated.push(n);
+            if let Some(error) = chain.aggregate_error.take() {
+                return Err(error);
+            }
             anyhow::ensure!(
                 !chain.aggregate_fails,
                 "seal-stark aggregate failed: killed"
@@ -1630,6 +1706,40 @@ async fn the_report_gives_the_queue_its_cover_and_each_tier_s_outlook() {
     assert_eq!(report["inFlight"]["stage"], "settling");
     assert_eq!(report["inFlight"]["slots"], 16);
     assert_eq!(report["queue"]["queued"], 0);
+}
+
+#[tokio::test]
+async fn an_aggregation_timeout_preserves_unpaid_slots_across_restart() {
+    let mut r = run(16, 2 * GWEI).await;
+    let before = r.store.payloads(&r.slots).await.unwrap();
+    let timeout = tokio::time::timeout(std::time::Duration::ZERO, std::future::pending::<()>())
+        .await
+        .unwrap_err();
+    r.chain().aggregate_error = Some(timeout.into());
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    assert!(r.chain().settled.is_empty());
+
+    let mut restarted = Engine::new(r.fake.clone(), r.store.clone(), Statuses::default());
+    restarted.load().await.unwrap();
+    assert_eq!(r.store.payloads(&r.slots).await.unwrap(), before);
+    for i in 0..16 {
+        let slot = r.slot(i).await;
+        assert_eq!(slot.status, Status::Queued);
+        assert_eq!(slot.failures, 1);
+        assert!(slot.batch.is_none());
+        assert!(r.store.reserved(&slot.nullifiers).await.unwrap());
+        assert_eq!(restarted.statuses.read().await[&slot.id]["state"], "queued");
+    }
+    for _ in 0..5 {
+        restarted.tick().await.unwrap();
+    }
+    assert_eq!(r.sent(), 4);
+    assert_eq!(r.chain().aggregated, vec![16, 16]);
+    assert_eq!(r.chain().settled.len(), 1);
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+    }
 }
 
 #[tokio::test]

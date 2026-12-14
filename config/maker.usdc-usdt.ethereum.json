@@ -1,0 +1,114 @@
+{
+  "id": "stable",
+  "paper": true,
+  "cli": "/srv/seal/seal-cli/target/release/seal",
+  "deployment": "/srv/maker/deployment.json",
+  "db": "/srv/maker/wallet.json",
+  "keyFile": "/srv/maker/account.key",
+  "status": "127.0.0.1:9137",
+  "spreadBps": 5,
+  "minEdgeBps": 2,
+  "lastLookBps": 2,
+  "minShares": "1000000000000000",
+  "maxShares": "25000000000000000",
+  "quoteValiditySecs": 60,
+  "deadlineSecs": 180,
+  "settleMarginSecs": 90,
+  "maxConcurrentLegs": 1,
+  "pairs": [
+    {
+      "sellPosition": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "buyPosition": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    {
+      "sellPosition": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+      "buyPosition": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+    }
+  ],
+  "prices": {
+    "source": "uniswap",
+    "quoter": "0x61fFE014bA17989E743c5F6cB21bF9697530B21e",
+    "poolFee": 100,
+    "feeTiers": [100, 500, 3000, 10000],
+    "toleranceBps": 35,
+    "maxPegDeviationBps": 50,
+    "maxAgeSecs": 3960,
+    "feeds": [
+      {
+        "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "oracle": [
+          {
+            "address": "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6",
+            "decimals": 8,
+            "maxAgeSeconds": 91080
+          }
+        ]
+      },
+      {
+        "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "oracle": [
+          {
+            "address": "0x3E7d1eAB13ad0104d2750B8863b489D65364e32D",
+            "decimals": 8,
+            "maxAgeSeconds": 95040
+          }
+        ]
+      }
+    ]
+  },
+  "gas": {
+    "enabled": true,
+    "ethUsdFeed": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+    "settleGas": 12500000,
+    "multiplierBps": 11000,
+    "maxGasPriceWei": "30000000000",
+    "maxShareBps": 30
+  },
+  "rails": {
+    "persistLimits": true,
+    "maxPosition": [
+      {
+        "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "shares": "150000000000000000"
+      },
+      {
+        "position": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+        "shares": "150000000000000000"
+      }
+    ],
+    "dailyVolume": [
+      {
+        "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "shares": "100000000000000000"
+      },
+      {
+        "position": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+        "shares": "100000000000000000"
+      }
+    ],
+    "maxWindowNotional": [
+      {
+        "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "shares": "50000000000000000"
+      },
+      {
+        "position": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+        "shares": "50000000000000000"
+      }
+    ],
+    "maxOpenQuotes": 4,
+    "maxQuotedShareBps": 5000,
+    "killSwitchWindowSecs": 3600,
+    "killSwitchPauseSecs": 1800
+  },
+  "paperInventory": [
+    {
+      "position": "0x000000000000000000000001a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "shares": "100000000000000000"
+    },
+    {
+      "position": "0x000000000000000000000001dac17f958d2ee523a2206206994597c13d831ec7",
+      "shares": "100000000000000000"
+    }
+  ]
+}

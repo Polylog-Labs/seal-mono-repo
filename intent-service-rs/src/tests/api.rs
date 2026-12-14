@@ -388,6 +388,20 @@ async fn book_admission_preserves_invalid_work_and_spends_a_valid_write_once() {
     server.abort();
 }
 #[tokio::test]
+async fn client_buckets_do_not_survive_restarting_with_the_same_admission_key() {
+    let (rpc, _, server) = mock().await;
+    let api = || api::Api::new(config(), rpc.clone(), offline_pool(), [7; 32], [8; 32]);
+    let first = api();
+    let restarted = api();
+    let key = |api: &api::Api| {
+        api::client_identity(api, "192.0.2.1:1234".parse().unwrap(), &HeaderMap::new()).unwrap()
+    };
+    assert_eq!(key(&first), key(&first));
+    assert_ne!(key(&first), key(&restarted));
+    server.abort();
+}
+
+#[tokio::test]
 async fn client_identity_trusts_forwarded_addresses_only_from_trusted_proxies() {
     let (rpc, _, server) = mock().await;
     let mut c = config();

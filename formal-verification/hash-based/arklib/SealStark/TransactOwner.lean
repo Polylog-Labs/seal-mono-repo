@@ -76,7 +76,7 @@ theorem refund_value (g : Checks s t v) : v refundColumn = OwnerRows.flag (refun
   · simp [refund, OwnerRows.flag, zero]
   · simp [refund, OwnerRows.flag, sub_eq_zero.mp one]
 
-private theorem same (g : Checks s t v) (i : Nat) (le : i ≤ 3) :
+theorem pending_at (g : Checks s t v) (i : Nat) (le : i ≤ 3) :
     t (nk s + i) pendingColumn = transactPublication.pending s t := by
   induction i with
   | zero => rfl
@@ -88,6 +88,18 @@ private theorem same (g : Checks s t v) (i : Nat) (le : i ≤ 3) :
     dsimp only at gate
     rw [copy, keep_active s ⟨i, by omega⟩, one_mul] at gate
     exact (sub_eq_zero.mp gate).trans (ih (by omega))
+
+theorem nkp_active (s : Fin 2) : atNkp s nkpSelector = 1 := (active s).2.2.2
+
+theorem Checks.preimage_at_cm (g : Checks s t v) :
+    preimage (inputs (t (nk s + 5))) = preimage (inputs (t (nk s + 4))) := by
+  funext j
+  have shape : ∀ i q r u, toCm i q r u = q nkpSelector *
+      (preimage (inputs u) i - preimage (inputs r) i) := by
+    intro i q r u; fin_cases i <;> rfl
+  have eq := g.cm j
+  rw [shape, nkp_active, one_mul] at eq
+  exact sub_eq_zero.mp eq
 
 private theorem linked (g : Checks s t v) :
     preimage (inputs (t (nk s + 1))) = transact.ordinarySecret s t := by
@@ -110,7 +122,7 @@ namespace TransactOwner
 theorem correct : transactOwner.Correct := by
   intro s t v g
   change Checks s t v at g
-  obtain ⟨pk_active, pair_active, pre_active, nkp_active⟩ := active s
+  obtain ⟨pk_active, pair_active, pre_active, _⟩ := active s
   have commitment : ∀ i, transact.input.cm i - 1 = nk i + 5 := by decide
   have keyHash : digest (t (nk s + 1)) = directHash (inputs (t (nk s + 1))) :=
     SparseRounds.Direct.digest (g.rows 0)
@@ -132,14 +144,14 @@ theorem correct : transactOwner.Correct := by
         ((1 - r pendingColumn * w refundColumn) * (left (inputs u) i - digest r i)) := by
       intro i q r u w; fin_cases i <;> rfl
     have eq := g.pay j
-    rw [shape, pk_active, one_mul, same g 1 (by decide), refund_value g, keyHash] at eq
+    rw [shape, pk_active, one_mul, pending_at g 1 (by decide), refund_value g, keyHash] at eq
     exact eq
   · intro j
     have shape : ∀ i q r u w, refundKey i q r u w = q pkSelector *
         ((r pendingColumn * w refundColumn) * (right (inputs u) i - digest r i)) := by
       intro i q r u w; fin_cases i <;> rfl
     have eq := g.back j
-    rw [shape, pk_active, one_mul, same g 1 (by decide), refund_value g, keyHash] at eq
+    rw [shape, pk_active, one_mul, pending_at g 1 (by decide), refund_value g, keyHash] at eq
     exact eq
   · intro j
     have shape : ∀ i q r u, selectOwner i q r u = q pairSelector *
@@ -147,13 +159,13 @@ theorem correct : transactOwner.Correct := by
           r pendingColumn * (digest r i - left (inputs r) i))) := by
       intro i q r u; fin_cases i <;> rfl
     have eq := g.choose j
-    rw [shape, pair_active, one_mul, same g 2 (by decide), pairHash] at eq
+    rw [shape, pair_active, one_mul, pending_at g 2 (by decide), pairHash] at eq
     exact sub_eq_zero.mp eq
   · have tag : (2129856770 : F) = 0x50454e35 - 0x50524534 := by decide +kernel
     have shape : ∀ q r, preTag q r = q preSelector *
         (r 0 - (0x50524534 + r pendingColumn * 2129856770)) := by intros; rfl
     have eq := g.pre
-    rw [shape, pre_active, one_mul, same g 3 (by decide), tag] at eq
+    rw [shape, pre_active, one_mul, pending_at g 3 (by decide), tag] at eq
     exact sub_eq_zero.mp eq
   · funext j
     have shape : ∀ i q r u, toNkp i q r u = q preSelector *
@@ -162,13 +174,7 @@ theorem correct : transactOwner.Correct := by
     have eq := g.chain j
     rw [shape, pre_active, one_mul, preHash] at eq
     exact sub_eq_zero.mp eq
-  · funext j
-    have shape : ∀ i q r u, toCm i q r u = q nkpSelector *
-        (preimage (inputs u) i - preimage (inputs r) i) := by
-      intro i q r u; fin_cases i <;> rfl
-    have eq := g.cm j
-    rw [shape, nkp_active, one_mul] at eq
-    exact sub_eq_zero.mp eq
+  · exact g.preimage_at_cm
 
 end TransactOwner
 

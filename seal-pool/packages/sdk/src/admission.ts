@@ -34,12 +34,19 @@ export function satisfiesWork(digest: Uint8Array, bits: number): boolean {
     if (digest[i >> 3] & (128 >> (i & 7))) return false;
   return true;
 }
+function checkActive(signal?: AbortSignal | null, challenge?: AdmissionChallenge) {
+  signal?.throwIfAborted();
+  if (challenge && Date.now() >= challenge.expiresAt * 1000)
+    throw new Error("Admission challenge expired. Retry with a new challenge.");
+}
+
 export async function solveAdmission(
   challenge: AdmissionChallenge,
   path: string,
   body: string | Uint8Array,
   signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted();
   if (
     !/^\d{1,12}\.[a-f0-9]{64}$/.test(challenge.token) ||
     !Number.isInteger(challenge.difficulty) ||
@@ -68,13 +75,14 @@ export async function solveAdmission(
           .digest(),
         challenge.difficulty,
       )
-    )
+    ) {
+      checkActive(signal, challenge);
       return `${challenge.token}:${nonce}`;
+    }
     if (i % 2048 === 0) {
-      signal?.throwIfAborted();
-      if (Date.now() >= challenge.expiresAt * 1000)
-        throw new Error("Admission challenge expired; retry");
       await new Promise((resolve) => setTimeout(resolve, 0));
+      // A background tab may resume well after the challenge expired.
+      checkActive(signal, challenge);
     }
   }
   throw new Error("Admission work limit reached");
@@ -115,9 +123,15 @@ export async function admittedFetch(
   url: string,
   init: RequestInit,
 ): Promise<Response> {
+  // A custom transport can ignore the signal. Check it before every send,
+  // including a retry after awaiting admission work.
+  const send = (options = init, challenge?: AdmissionChallenge) => {
+    checkActive(options.signal, challenge);
+    return request(url, options);
+  };
   const body = init.body;
   if (typeof body !== "string" && !(body instanceof Uint8Array))
-    return request(url, init);
+    return send();
   const { origin, pathname } = new URL(url);
   const cached = challenges.get(request)?.get(origin);
   let response: Response | undefined;
@@ -142,10 +156,10 @@ export async function admittedFetch(
     if (work) {
       const headers = new Headers(init.headers);
       headers.set("x-seal-work", work);
-      response = await request(url, { ...init, headers });
+      response = await send({ ...init, headers }, cached);
     }
   }
-  response ??= await request(url, init);
+  response ??= await send();
   if (response.status !== 428) return response;
   // A 428 that isn't the relayer's challenge (a proxy page, a cut-off body) is returned as it is.
   const payload = await response
@@ -164,5 +178,5 @@ export async function admittedFetch(
       init.signal ?? undefined,
     ),
   );
-  return request(url, { ...init, headers });
+  return send({ ...init, headers }, payload.admission);
 }

@@ -2030,8 +2030,11 @@ adapter a swap, to the convert adapter a conversion) and out = inputs − owned 
 an owned note created by another's action is received. Balances are the owned notes unspent at
 `asOf.block`. What it cannot show: that no notes were left out, and who paid.
 
-**Screening.** `screening {source: "eth-labels", revision, checkedAt, addresses[{address,
-listed}]}` covers every funding address; the verifier rereads the list and shows both answers.
+**Screening.** The optional `screening {source: "eth-labels", revision, checkedAt,
+addresses[{address, listed}]}` field must cover every funding address when present.
+The frontend fetches a list for deposits, report creation and verification only when
+`VITE_DEPOSIT_SCREENING=true`. A verifier can still check an existing report with
+screening disabled. It displays the file’s answers without querying the list.
 
 **Tests.** `seal-pool/packages/sdk/src/stark/statement.test.ts` (format, the key proof's nullifier equals
 `nullifier(sk, cm, leaf, scope)`, activity, PDF), `scripts/tests/integration/statement-fork.ts`

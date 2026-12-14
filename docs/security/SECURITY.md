@@ -8,7 +8,7 @@ Deposits, withdrawal payouts, public swap fills, transaction senders and timing 
 
 ## Keep control of your account
 
-Your account is 24 recovery words, created in your browser. Every account key and note secret derives from them. The app has you save them in a recovery file, a static printable PDF, and drop the file back in to check it before your first deposit. Anyone with the words controls the account, and nobody can recover an account whose words are lost.
+Your account is 24 recovery words, created in your browser. Every account key and note secret derives from them. You can save them as a static printable PDF now or later. Before your first deposit, the app checks the setup code from the PDF, the original file or the words on this device. Only the file or words can restore the account. Anyone with the words controls the account, and nobody can recover an account whose words are lost.
 
 For actions created with the wallet’s standard derivations and recovery hints, the words and the chain alone restore your deposits, the outputs of your own actions and intent fills. Payments others sent you come back from their delivery envelopes or the sender's payment file, or from the encrypted relayer backup or an account file, which the words open; public onchain commitments cannot reconstruct their openings. An unlocked device and the genuine app site remain trusted.
 

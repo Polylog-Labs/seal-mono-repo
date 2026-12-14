@@ -153,7 +153,7 @@ export function AccountSecuritySettings({
                       },
                     )
                   : t(
-                      "Not checked yet. Save it and drop it back in before your first deposit.",
+                      "Save and check your recovery file before your first deposit.",
                     )}
               </p>
             </div>

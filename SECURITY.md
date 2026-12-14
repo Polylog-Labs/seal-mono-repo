@@ -8,6 +8,10 @@ The [recipient privacy review](releases/qualification/pq-encryption/release-revi
 
 A deployment review must establish that the deployed pool, verifiers and configured adapters match the reviewed source. A local fork test exercises the binaries and configuration used for that run.
 
+Use the [source comparison](scripts/release/README.md#compare-the-reviewed-source-with-a-release-candidate)
+to inventory changes between the independently reviewed commit and the release
+candidate. Confirm the scope and exclusions with the reviewer.
+
 ## Reporting a vulnerability
 
 Report issues privately to security@sealpool.app. See the [disclosure policy](https://sealpool.app/security-policy.txt) for scope and what to include.
@@ -209,8 +213,11 @@ The recursive settlement theorems compose the modeled openings and extracted
 client, pair, K, W and R statement rows with the pool's per-slot spend certificate.
 The result covers both capacities and makes the hash collision alternatives
 explicit. It assumes the common transcript queries, extraction of the local
-equations from proof acceptance, and the registered snapshot and its recorded
-creator openings. An end-to-end claim about an accepted false spend also needs
+equations from proof acceptance, and the opening of each registered snapshot
+into notes with a precommitment, asset and share amount. The spend rows
+supply an owner opening for each enabled input. An independently supplied
+opening for the same note must authorize that spend or yield a collision
+between the compared ownership blocks. An end-to-end claim also needs
 the Fiat–Shamir knowledge reduction, refinement from generated Solidity and
 the generated AIRs, and a link from the authenticated lower-height digests to
 the opened field values. [Theorem interfaces](formal-verification/hash-based/arklib/SealStark/BatchSettlementSoundness.lean)

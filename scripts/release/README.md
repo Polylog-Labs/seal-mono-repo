@@ -25,6 +25,30 @@ Package versions identify individual npm, Rust and Lean packages. Manifest versi
 wire formats. A repository candidate can reuse the exact lockfiles, binaries and proof bundles
 from qualification, with their existing package and format versions.
 
+## Compare the reviewed source with a release candidate
+
+Record the commit and scope supplied by the reviewer. From a trusted clone
+containing both commits, pass their full lowercase SHAs in this order.
+
+```sh
+candidate=$(git rev-parse HEAD)
+just compare-release-sources "$reviewed" "$candidate" > ../source-changes.json
+```
+
+The local report identifies both commits and trees, counts their files and
+lists every path with changed Git object ID or mode. A move appears as a
+removal and addition. Area labels help assign review. Check all entries,
+including `other`, against the actual scope and record the disposition of
+each affected component. Inspect the actual patch for each path with
+`git --no-replace-objects diff "$reviewed" "$candidate" -- path/to/file`.
+Keep private review details out of public artifacts.
+
+This compares tracked source trees only. It ignores the working directory,
+treats submodule commits and symbolic links as entries, and does not infer
+review coverage. Independently verify build inputs, prover and verifier
+bytes, deployed configuration and enabled routes. See the
+[release decision](../../docs/operations/MAINNET_RELEASE.md).
+
 ## The manifest
 
 [`manifest.ts`](manifest.ts) writes one JSON document:
@@ -78,8 +102,24 @@ node --experimental-strip-types scripts/release/manifest.ts verify --manifest .l
   --policy signers.json
 ```
 
+For Ethereum, create and verify the site from a clean checkout of the wallet release
+commit. Keep the manifest, signatures and build outputs outside tracked source, for
+example in `.local/`. The wallet release can follow the deployment commit once the
+reviewed deployment records are checked in. The native build and wallet must share
+one release commit.
+
+The site check recomputes the deployment and prover inventories, file count and byte
+total. For Ethereum it compares `.well-known/seal-build-inputs.json` with the Git tree,
+pinned Node version and hashes of the lockfile, host policy, prover manifest and three
+deployment records. It accepts either boolean screening selection. Compare that choice
+with the intended frontend configuration. The hosted wallet must ship the committed
+catalog byte for byte. A mirror must ship the exact [mirror transformation](../lib/mirror.ts)
+that discovers the onion relayer's key. This consistency check still requires an
+independent rebuild and comparison of the entire site before signing.
+
 For Ethereum, both creation and verification require `--native DIR`. The build record must
-name the same commit as the manifest. Every listed binary must be supplied and match in
+name the same commit as the manifest and list the pinned compiler release, target,
+CPU profiles, build timestamp and native package versions. Every listed binary must match in
 size and SHA-256. For staging releases assembled with `--binary NAME:TARGET=PATH`,
 repeat that flag for every listed artifact during verification.
 
@@ -195,7 +235,10 @@ the prior executable set and associated configuration for a coordinated rollback
 
 Exchange the two `native.json` files. On each clean checkout, run
 `just compare-release-native /path/to/other/native.json`. This rehashes the three
-local executables and compares both build records, including CPU settings and source.
+local executables, checks the source timestamp against Git and compares both build
+records, including every package version. The command rejects two paths to the same file.
+A copy still has identical contents. Authenticate the second builder and obtain their
+record independently. These checks cannot establish how or where a binary was built.
 Compare the complete manifest digest too. Resolve every difference before signing.
 
 #### Browser prover
@@ -209,3 +252,30 @@ Run `just compare-stark-prover` from a clean checkout. It builds both editions u
 with the existing pin. Record the compiler host. The current pin was built on
 `aarch64-apple-darwin`. Investigate any host-dependent difference before release.
 Only use `just build-stark-prover` when deliberately replacing the reviewed pins.
+
+### Verify installed executables
+
+Choose the signer policy independently and compare the printed commit and
+release digest with the approved release. Run the following as the service
+account with the three effective paths, after resolving any overrides in
+the private configuration. Keep the build directory and its `native.json`
+separate from the installation.
+
+```sh
+node --experimental-strip-types scripts/release/manifest.ts verify \
+  --manifest "$signed_manifest" --policy "$trusted_policy" --native "$reviewed_build" \
+  --installed "seal=$cli" --installed "seal-intent-service=$service" \
+  --installed "seal-stark=$prover"
+```
+
+After starting the service on Linux, repeat with `service=/proc/$pid/exe`
+using the actual service PID from the supervisor. This checks the running
+image even if the file on disk was replaced. Recheck after a restart, upgrade
+or rollback. If the process exits, obtain the current PID before retrying.
+Record the digest, commit and three SHA-256 values with the release evidence.
+
+The check requires a signed, clean build and compares each executable file
+with the signed bytes for its role. It does not inspect private configuration,
+establish which helper paths will be used later, or verify CPU compatibility.
+Keep the policy, binaries and their parent directories protected from writes
+by the service. Add `--site DIR` to check the wallet files in the same run.

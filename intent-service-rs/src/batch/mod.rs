@@ -236,16 +236,18 @@ pub fn info(config: &crate::config::Config, signer: Option<alloy::primitives::Ad
     })
 }
 
-/// The wait windows this relayer offers (`relay::BATCH_WINDOWS` within `batch.quoteSeconds`).
+/// Offer only windows that leave time for both the client proof and admission. An empty
+/// list disables new quotes. Keep the engine running to resolve previously accepted slots.
 pub fn windows(config: &crate::config::Config) -> Vec<u64> {
+    let allowed = config.batch.minimum_window_seconds()..=config.batch.quote_seconds;
     crate::domain::relay::BATCH_WINDOWS
         .into_iter()
-        .filter(|&seconds| seconds <= config.batch.quote_seconds)
+        .filter(|seconds| allowed.contains(seconds))
         .collect()
 }
 
 /// Why the batch route is off, or `None` when it can run: a `batchSettlement` that the pool names
-/// as its root verifier, `seal-stark` and `root16.key` on disk, and signing on.
+/// as its root verifier, `seal-stark` and the release root key on disk, and signing on.
 pub async fn unavailable(
     config: &crate::config::Config,
     rpc: &crate::transport::rpc::Rpc,
@@ -262,8 +264,8 @@ pub async fn unavailable(
     if !config.batch.seal_stark().is_file() {
         return Some("seal_stark_missing");
     }
-    if !config.batch.root_key().is_file() {
-        return Some("root_key_missing");
+    if let Err(reason) = prover::checked_root_key(config) {
+        return Some(reason);
     }
     let Ok(head) = rpc.head(config).await else {
         return Some("rpc_unavailable");
@@ -359,7 +361,16 @@ pub async fn start(
     });
     crate::runtime::direct::log(
         "batch route ready",
-        json!({"settlement":config.batch_settlement,"marginBps":config.batch.margin_bps,"threads":config.batch.threads}),
+        json!({
+            "settlement": config.batch_settlement,
+            "marginBps": config.batch.margin_bps,
+            "threads": config.batch.threads,
+            "aggregateTimeoutSeconds": config.batch.aggregate_timeout_seconds,
+            "choiceSeconds": config.batch.choice_seconds(),
+            "admissionSeconds": config.batch.admission_seconds(),
+            "minimumWindowSeconds": config.batch.minimum_window_seconds(),
+            "windows": windows(config),
+        }),
     );
     Ok(Some(Arc::new(Route {
         statuses,

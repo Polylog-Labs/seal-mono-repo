@@ -326,7 +326,13 @@ export function startAutoBackup(
         result = await uploadBackup(keys, text, targets, { store });
         if (!live()) return;
         if (!result.stale) {
-          recordBackup(session, Date.now(), "relayer", digest);
+          recordBackup(
+            session,
+            Date.now(),
+            "relayer",
+            digest,
+            result.stored.length,
+          );
           break;
         }
       }

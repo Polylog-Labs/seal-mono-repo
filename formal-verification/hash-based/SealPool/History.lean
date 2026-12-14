@@ -188,7 +188,7 @@ theorem Extension.trans {s₁ s₂ s₃ : State D} (a : Extension s₁ s₂)
   have same := a.times r hr
   exact (b.times r (by rw [same]; exact hr)).trans same
 
-private theorem commit_time (H : Hash D) {r : D} (known : s.rootTime r ≠ 0) :
+theorem commit_time (H : Hash D) {r : D} (known : s.rootTime r ≠ 0) :
     (commit H now s).rootTime r = s.rootTime r := by
   simp only [commit]
   split

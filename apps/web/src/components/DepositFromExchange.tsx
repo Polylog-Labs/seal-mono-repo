@@ -11,6 +11,7 @@ import { ArrowUpRight } from "lucide-react";
 import type { Signer } from "ethers";
 import type { DepositAddress } from "@seal-pool/sdk";
 import type { PoolPosition } from "../types";
+import { depositGate } from "../account-root";
 import { DepositRescue } from "./DepositRescue";
 import { RelayerDownNotice } from "./RelayerDownNotice";
 import { CopyButton } from "./CopyButton";
@@ -551,6 +552,9 @@ export function DepositFromExchange({
   const factory = config.walletDeployment?.depositAddresses;
   const native = takesEth(position);
   const supported = "fees" in gate;
+  // Keep scans and recovery available for money already sent. A new funding
+  // address needs the same recovery check as a wallet deposit.
+  const recoveryRequired = depositGate(vault);
   const fees = supported ? gate.fees : undefined;
   const storageKey = cache?.storageKey;
   const encryptionKey = cache?.encryptionKey;
@@ -619,7 +623,7 @@ export function DepositFromExchange({
   // The address this browser showed last time, at once: the factory confirmed it then, and the
   // search below confirms it again.
   useEffect(() => {
-    if (!account || !factory || !fees) return;
+    if (!account || !factory || !fees || recoveryRequired) return;
     let active = true;
     void shownDepositAddress(
       account,
@@ -634,7 +638,7 @@ export function DepositFromExchange({
     return () => {
       active = false;
     };
-  }, [account, factory, fees, native, position]);
+  }, [account, factory, fees, native, position, recoveryRequired]);
 
   /** Opening reads every address through the gap, a poll the ones with funds and the one shown. */
   const search = useCallback(
@@ -703,6 +707,7 @@ export function DepositFromExchange({
         advance: advanceRequested.current,
         only: only(position),
         onShown: async (state, index) => {
+          if (recoveryRequired) return;
           await checkDepositAddresses(state.address.address);
           // Persist rotating ETH indices before giving out the address.
           if (account && native)
@@ -746,7 +751,17 @@ export function DepositFromExchange({
       );
       return { ...found, waiting: [...found.waiting, ...elsewhere.flat()] };
     },
-    [account, config, factory, fees, native, others, position, vault],
+    [
+      account,
+      config,
+      factory,
+      fees,
+      native,
+      others,
+      position,
+      recoveryRequired,
+      vault,
+    ],
   );
 
   useEffect(() => {
@@ -773,8 +788,8 @@ export function DepositFromExchange({
     })
       .then((found) => {
         if (!active || !found) return;
+        // onShown controls publication, even when this scan found an address.
         setAwaitingFinality(!found.shown);
-        if (found.shown) setShown(found.shown);
         setCached(undefined);
         setWaiting(found.waiting);
         if (found.previous) setPrevious(found.previous);
@@ -856,7 +871,7 @@ export function DepositFromExchange({
   // The address shown is the one the relayer is told of: once per view, as it appears, which also
   // renews its watch. The request runs to its end even if the view closes, so a registration is
   // never left half-made.
-  const told = shown?.address;
+  const told = recoveryRequired ? undefined : shown?.address;
   useEffect(() => {
     if (!sweeper || !told || asked.current.has(told.address)) return;
     watch(told, sweeper.expireDays);
@@ -924,7 +939,9 @@ export function DepositFromExchange({
     };
   }, [sweeper, config]);
 
-  const address = shown?.address.address ?? cached;
+  const address = recoveryRequired
+    ? undefined
+    : (shown?.address.address ?? cached);
   const currentSweep = address ? sweeps[address] : undefined;
   const status = currentSweep?.status;
   const amount = shown?.amount ?? 0n;
@@ -942,7 +959,8 @@ export function DepositFromExchange({
           },
         }
       : currentSweep;
-  const relayerWaiting = !progress?.status || progress.status.state === "watching";
+  const relayerWaiting =
+    !progress?.status || progress.status.state === "watching";
   const observed =
     sweeper &&
     !progress?.problem &&
@@ -1149,6 +1167,13 @@ export function DepositFromExchange({
             </button>
           )}
         </div>
+      ) : recoveryRequired ? (
+        <>
+          <p className="fine-print" role="status">
+            {say(recoveryRequired)}
+          </p>
+          {recovery}
+        </>
       ) : error && !address ? (
         <p className="error" role="alert">
           {say(error)}

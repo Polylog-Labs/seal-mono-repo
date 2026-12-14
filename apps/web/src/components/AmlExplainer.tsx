@@ -1,4 +1,5 @@
 import { en, say, t } from "../../../shared/i18n/core";
+import { statementScreening } from "../deposit-screening";
 import "./statements.css";
 
 /** What an AML report is, in one paragraph on /verify. */
@@ -11,6 +12,14 @@ export function AmlLede() {
     </p>
   );
 }
+
+const screeningDetails = {
+  topic: en("Screening"),
+  lead: en("It screens each funding address."),
+  details: en(
+    "Each deposit’s funding address is checked against the deposit screening list this app uses (eth-labels: sanctioned, exploit and phishing addresses). The report records the answer; the verifier checks again with the list it has now.",
+  ),
+};
 
 const reportDetails: { topic: string; lead: string; details: string }[] = [
   {
@@ -34,13 +43,7 @@ const reportDetails: { topic: string; lead: string; details: string }[] = [
       "The report can show private payments you sent or received. By design, it keeps the other party’s name and address private.",
     ),
   },
-  {
-    topic: en("Screening"),
-    lead: en("It screens each funding address."),
-    details: en(
-      "Each deposit’s funding address is checked against the deposit screening list this app uses (eth-labels: sanctioned, exploit and phishing addresses). The report records the answer; the verifier checks again with the list it has now.",
-    ),
-  },
+  ...(statementScreening ? [screeningDetails] : []),
   {
     topic: en("Your data stays private"),
     lead: en("Your device creates the report."),

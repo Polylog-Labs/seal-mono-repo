@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { formatUnits, id } from "ethers";
 import type { RfqQuote, RfqTrade } from "@seal-pool/sdk/stark";
 import {
   closeReceipt,
@@ -33,6 +34,11 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   await walletDeposit(page, "USDC", "5000");
   const fromBlock = await rpc.getBlockNumber();
 
+  const drill = environment.builder;
+  if (drill === "restart" || drill === "expiry") {
+    await rehearseUnknownTrade(page, problems, drill, fromBlock, rfqAdapter);
+    return;
+  }
   await usdcQuote(page);
   if (config.fork?.chainId === 1) {
     const review = page.getByRole("dialog", { name: "Review trade" });
@@ -63,6 +69,129 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   await expect(await overviewBalance(page, "WETH")).toContainText("WETH");
   expect(problems).toEqual([]);
 });
+
+/** In these drills the browser loses confirmation after a real acceptance.
+ * Reconcile both wallets independently of the relayer's in-memory trade list. */
+async function rehearseUnknownTrade(
+  page: Page,
+  problems: string[],
+  mode: "restart" | "expiry",
+  fromBlock: number,
+  adapter: string,
+) {
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/relay/rfq/quote") && r.status() === 200,
+    { timeout: 120_000 },
+  );
+  await usdcQuote(page);
+  const quote: RfqQuote = await (await response).json();
+  const readInventory = async () => {
+    const status = await fetch(environment.maker!.status, {
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(status.ok).toBe(true);
+    const { inventory } = await status.json();
+    return [
+      BigInt(inventory[quote.sellPosition]),
+      BigInt(inventory[quote.buyPosition]),
+    ];
+  };
+  const [sell, buy] = await readInventory();
+  const [accepted] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().endsWith("/relay/rfq/accept") && r.status() === 202,
+      { timeout: 240_000 },
+    ),
+    confirmReview(page, "Review trade", "Accept quote"),
+  ]);
+  expect((await accepted.json()).tradeHash).toBe(quote.tradeHash);
+  const message = dock(page).getByRole("dialog", { name: "Request status" });
+  await expect(message).toContainText("We couldn’t confirm the swap.", {
+    timeout: 300_000,
+  });
+  await expect(message).not.toContainText("nothing was traded");
+  await expect(message.getByRole("button", { name: "Use Swap" })).toHaveCount(
+    0,
+  );
+  if (mode === "restart") {
+    await expect(message).toContainText("Your notes stay reserved until");
+  }
+  await page.keyboard.press("Escape");
+  await expect(message).toBeHidden();
+
+  const calls = () =>
+    transactionsSince(fromBlock, (tx) => tx.to?.toLowerCase() === adapter);
+  if (mode === "restart") {
+    const mined = await eventually(
+      "the recovered RFQ",
+      calls,
+      (txs) => txs.length > 0,
+    );
+    expect(mined).toHaveLength(1);
+    const receipt = await rpc.getTransactionReceipt(mined[0].hash);
+    expect(receipt?.status).toBe(1);
+    const event = receipt!.logs.find(
+      (log) =>
+        log.address.toLowerCase() === adapter &&
+        log.topics[0] === id("RfqSettled(bytes32,bytes32,bytes32)"),
+    );
+    expect(event?.topics[1]).toBe(quote.tradeHash);
+    expect(event?.data).toBe(quote.makerNote + quote.takerNote.slice(2));
+    const balances = await refreshUntil(page, "WETH");
+    // This pair pays idle WETH one-for-one. The wallet rounds down to
+    // six places and can display the token balance without a USD price.
+    const weth = formatUnits(BigInt(quote.buyShares) / 10n ** 12n, 6).replace(
+      /\.0$/,
+      "",
+    );
+    await expect(
+      balances
+        .getByTestId("asset-WETH")
+        .getByText(`${weth} WETH`, { exact: true }),
+    ).toBeVisible();
+    await expect(balances.getByTestId("asset-USDC")).toHaveCount(0);
+    await expect
+      .poll(readInventory, { timeout: 120_000 })
+      .toEqual([
+        sell + BigInt(quote.sellShares),
+        buy - BigInt(quote.buyShares),
+      ]);
+    // A dropped connection is possible while the process is down. After
+    // restart the trade is unknown even though the payment was received.
+    const path = `/relay/rfq/trades/${quote.tradeHash}`;
+    const missing = await fetch(new URL(path, environment.relayerUrl), {
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(missing.status).toBe(404);
+    expect((await missing.json()).error).toBe("unknown_trade");
+    expect(
+      problems.filter((problem) => problem !== `relayer 404 GET ${path}`),
+    ).toEqual([]);
+  } else {
+    await eventually(
+      "expiry and nonce repair",
+      async () => {
+        const head = await rpc.getBlock("latest");
+        if (!head || head.timestamp <= Number(quote.deadline)) return false;
+        const executor = environment.executor.toLowerCase();
+        const repairs = await transactionsSince(
+          fromBlock,
+          (tx) =>
+            tx.from.toLowerCase() === executor &&
+            tx.to?.toLowerCase() === executor,
+        );
+        return repairs.length === 1;
+      },
+      Boolean,
+    );
+    expect(await calls()).toHaveLength(0);
+    const balances = await refreshUntil(page, "USDC");
+    await expect(balances.getByTestId("asset-USDC")).toContainText(/5,000/);
+    await expect(balances.getByTestId("asset-WETH")).toHaveCount(0);
+    expect(await readInventory()).toEqual([sell, buy]);
+    expect(problems).toEqual([]);
+  }
+}
 
 test("private quote: native ETH in Aave settles into USDC with quoted costs", async ({
   page,
@@ -238,6 +367,10 @@ test("private quote: a refused leg needs a reviewed split before a market order 
     expect(quoteId).toBe(quote.quoteId);
     expect(leg.pv).toHaveLength(76);
     expect(leg.proof).toMatch(/^0x[0-9a-f]+$/i);
+    // Keep the reply pending until the proof can no longer be cancelled.
+    await expect(
+      page.getByRole("button", { name: "Cancel proof generation" }),
+    ).toHaveCount(0);
     await route.fulfill({ json: refused });
   });
   // A refusal is the expected outcome here. The success helper treats
@@ -245,7 +378,13 @@ test("private quote: a refused leg needs a reviewed split before a market order 
   await confirmReview(page, "Review trade", "Accept quote");
   const refusal = dock(page).getByRole("dialog", { name: "Request status" });
   await expect(refusal).toBeVisible({ timeout: 300_000 });
-  await expect(refusal).toContainText(refused.reason);
+  await expect(refusal).toContainText(
+    "We couldn’t confirm the swap. It may still settle.",
+  );
+  await expect(refusal).not.toContainText("nothing was traded");
+  await expect(refusal.getByRole("button", { name: "Use Swap" })).toHaveCount(
+    0,
+  );
   await expect(refusal).toContainText("Your notes stay reserved until");
   await page.keyboard.press("Escape");
   await expect(refusal).toBeHidden();

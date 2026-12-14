@@ -14,10 +14,16 @@
  * Every page must stay free of uncaught exceptions and unexpected relayer responses.
  */
 import { expect, test, type BrowserContext } from "@playwright/test";
-import { closeReceipt, confirmAndFinish, walletDeposit } from "./fixtures/app";
+import {
+  closeReceipt,
+  confirmAndFinish,
+  refreshUntil,
+  walletDeposit,
+} from "./fixtures/app";
 import {
   addressOf,
   balances,
+  BATCH_TEST_TIMEOUT,
   nav,
   person,
   pickGroupBatch,
@@ -26,9 +32,23 @@ import {
   relayer,
   seal,
   send,
+  SETTLEMENT_TIMEOUT,
   waiting,
 } from "./fixtures/batch";
 import { rpc } from "./fixtures/environment";
+
+test.setTimeout(BATCH_TEST_TIMEOUT);
+
+async function expectFourSettled(from: number) {
+  const signer = (await (await fetch(`${relayer}/relay/info`)).json()).batch
+    .signer as string;
+  const batches = await poolBatches(from);
+  expect(batches).toHaveLength(1);
+  expect(batches[0]).toMatchObject({ settled: 4, skipped: 0 });
+  const settle = (await rpc.getTransaction(batches[0].transactionHash))!;
+  expect(settle.from.toLowerCase()).toBe(signer.toLowerCase());
+  expect(settle.to!.toLowerCase()).toBe(seal.batchSettlement!.toLowerCase());
+}
 
 test("four batched payments from one person settle together in one batch", async ({
   browser,
@@ -87,30 +107,19 @@ test("four batched payments from one person settle together in one batch", async
       .toBe(4);
 
     // 4. One batch settles all four.
-    await expect(waiting(alice.page)).toHaveCount(0, { timeout: 1_200_000 });
+    await expect(waiting(alice.page)).toHaveCount(0, {
+      timeout: SETTLEMENT_TIMEOUT,
+    });
     await expect(
       alice.page
         .getByRole("status")
         .filter({ hasText: "settled with its batch" })
         .first(),
     ).toBeVisible();
-    // Settled in one batch: the pool's BatchSubmitted, four slots, from a transaction the
-    // relayer's batch signer sent to BatchSettlement.
-    const signer = (await (await fetch(`${relayer}/relay/info`)).json()).batch
-      .signer as string;
-    const batches = await poolBatches(from);
-    expect(batches).toHaveLength(1);
-    expect(batches[0].settled).toBe(4);
-    const settle = (await rpc.getTransaction(batches[0].transactionHash))!;
-    expect(settle.from.toLowerCase()).toBe(signer.toLowerCase());
-    expect(settle.to!.toLowerCase()).toBe(seal.batchSettlement!.toLowerCase());
+    await expectFourSettled(from);
 
     // 5. Bob has all four.
-    await nav(bob.page, "Overview");
-    await expect(async () => {
-      await bob.page.getByRole("button", { name: "Refresh balances" }).click();
-      await expect(balances(bob.page)).toContainText(/ETH/, { timeout: 8_000 });
-    }).toPass({ timeout: 180_000 });
+    await refreshUntil(bob.page, /ETH/);
 
     expect(alice.problems, "Alice's browser").toEqual([]);
     expect(bob.problems, "Bob's browser").toEqual([]);
@@ -168,6 +177,7 @@ test("a group of four payments sent from the Transfers card settles in one batch
     await expect(
       tiers.locator('[data-tier="4"]').getByRole("radio"),
     ).toBeChecked({ timeout: 60_000 });
+    const from = await rpc.getBlockNumber();
     await review.getByRole("button", { name: "Send 4 in a batch" }).click();
     await expect(review.getByText(/^Waiting in a batch, by/)).toHaveCount(4, {
       timeout: 1_200_000,
@@ -176,13 +186,24 @@ test("a group of four payments sent from the Transfers card settles in one batch
 
     await nav(alice.page, "Activity");
     await expect(waiting(alice.page)).toHaveCount(4);
-    await expect(waiting(alice.page)).toHaveCount(0, { timeout: 1_200_000 });
+    await expect(waiting(alice.page)).toHaveCount(0, {
+      timeout: SETTLEMENT_TIMEOUT,
+    });
     await expect(
       alice.page
         .getByRole("status")
         .filter({ hasText: "settled with its batch" })
         .first(),
     ).toBeVisible();
+    await expectFourSettled(from);
+    // Bob started empty. The four direct payments sum to 0.9 ETH.
+    const received = await refreshUntil(bob.page, /0\.90* ETH/);
+    await expect(
+      received
+        .getByTestId("asset-ETH")
+        .locator("td.asset-table-number")
+        .first(),
+    ).toHaveText(/^0\.90* ETH$/);
     expect(alice.problems, "Alice's browser").toEqual([]);
     expect(bob.problems, "Bob's browser").toEqual([]);
   } finally {

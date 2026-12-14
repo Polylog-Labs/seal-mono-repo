@@ -1,6 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { BatchTier, BatchWindow } from "@seal-pool/sdk/stark";
+import {
+  FRESH_ROOT_BATCH_WINDOW,
+  type BatchTier,
+  type BatchWindow,
+} from "@seal-pool/sdk/stark";
 import { en, plural, say, t } from "../../../../shared/i18n/core";
 import type { TokenSymbol } from "../../types";
 import { TokenBadge } from "../TokenBadge";
@@ -315,7 +319,16 @@ function GroupReview({
   back: () => void;
   done: () => void;
 }) {
-  const { notes, shares, rows } = prepared;
+  const { shares, rows } = prepared;
+  // Without the one-hour window, only notes in a committed root can use this route.
+  const acceptsFresh = host.windows.includes(FRESH_ROOT_BATCH_WINDOW);
+  const notes = useMemo(
+    () =>
+      acceptsFresh
+        ? prepared.notes
+        : prepared.notes.filter((note) => note.committed),
+    [acceptsFresh, prepared.notes],
+  );
   const state = useRelayBatch(host.relayer, REVIEW_QUEUE_MS, !sending);
   const tiers = TIER_ORDER.filter((tier) => host.tiers.includes(tier));
   const touched = useRef(false);
@@ -351,16 +364,12 @@ function GroupReview({
   // The direct fee, then each tier at the wait picked, then the picked tier over the current root.
   useEffect(() => {
     let alive = true;
-    const wanted: [BatchTier, BatchWindow, boolean][] = [
-      ...tiers.map((at): [BatchTier, BatchWindow, boolean] => [
-        at,
-        window,
-        false,
-      ]),
-      ...(anyFresh
-        ? [[tier, 3600, true] as [BatchTier, BatchWindow, boolean]]
-        : []),
-    ];
+    const wanted = tiers.map((at): [BatchTier, BatchWindow, boolean] => [
+      at,
+      window,
+      false,
+    ]);
+    if (anyFresh) wanted.push([tier, FRESH_ROOT_BATCH_WINDOW, true]);
     void (async () => {
       if (!direct) {
         const fee = await host.direct().catch(() => undefined);
@@ -383,10 +392,14 @@ function GroupReview({
     };
     // Quoted again only when the tier or wait picked changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tier, window]);
+  }, [tier, window, anyFresh]);
 
-  const slotFee = quotes[key(tier, window, false)]?.fee;
-  const freshFee = anyFresh ? quotes[key(tier, 3600, true)]?.fee : undefined;
+  const slotQuote = quotes[key(tier, window, false)];
+  const freshQuote = anyFresh
+    ? quotes[key(tier, FRESH_ROOT_BATCH_WINDOW, true)]
+    : undefined;
+  const slotFee = slotQuote?.fee;
+  const freshFee = freshQuote?.fee;
   // Each row's notes hold its amount and the higher of its slot's fees.
   const planningFee =
     slotFee &&
@@ -453,13 +466,12 @@ function GroupReview({
   const finished = sending && progress.every(groupRowDone);
   const busy = sending && !finished;
   const queued = progress.filter((row) => row.state === "queued").length;
-  const pending = !slotFee
-    ? quotes[key(tier, window, false)]?.failed
+  const pending =
+    slotQuote?.failed || freshQuote?.failed
       ? en("No fee for this batch: pick another tier or wait.")
-      : en("Getting fee…")
-    : anyFresh && !freshFee
-      ? en("Getting fee…")
-      : undefined;
+      : !slotFee || (anyFresh && !freshFee)
+        ? en("Getting fee…")
+        : undefined;
 
   return (
     <section
@@ -568,6 +580,13 @@ function GroupReview({
                 </label>
               ))}
             </div>
+            {notes.length < prepared.notes.length && (
+              <small className="review-batch-note">
+                {t(
+                  "This relayer doesn’t offer a one-hour wait. Only notes in a committed root can join this batch.",
+                )}
+              </small>
+            )}
             {windows.length < host.windows.length && (
               <small className="review-batch-note">
                 {t(

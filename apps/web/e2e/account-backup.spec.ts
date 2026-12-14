@@ -168,6 +168,9 @@ test("an account backs up by itself and restores on a wiped browser from its rec
   await expect.poll(() => store.writes.length, { timeout: 30_000 }).toBe(1);
   const [{ slot }] = store.writes;
   await expect(section).toContainText(/Automatic backup\s*On · backed up/);
+  await expect(section).toContainText(
+    "Only one relayer confirmed the last backup. Keep a separate file or folder copy.",
+  );
   // The relayer holds padded ciphertext only, of one size for every account.
   const held = store.slots.get(slot)!;
   const stored = Buffer.from(
@@ -242,6 +245,7 @@ test("turning automatic backup off stops uploads; turning it on resumes them", a
   await expect(
     section.getByRole("button", { name: "Turn on", exact: true }),
   ).toBeVisible();
+  await expect(section).not.toContainText("Only one relayer confirmed");
   await section.getByRole("button", { name: "Turn on", exact: true }).click();
   const dock = accountDock(page);
   await expect(

@@ -91,6 +91,8 @@ make run INTENT_ENV_FILE=/absolute/private/.env
 Stop a systemd-managed instance before running a foreground process. On an
 already-installed VPS, use `systemctl restart seal-intent-service` instead of
 starting a second executor. See [SETUP.md](SETUP.md) for host installation.
+For a planned change or rollback, [check the stopped executor](SETUP.md#rehearse-an-executor-change)
+with `--env PRIVATE_ENV_FILE check-handover` before activating another signer.
 
 The recommended HTTPS origin is `https://intent.sealpool.app`. Configure its DNS, certificate and reverse proxy before setting `SEAL_RELAYER_ORIGIN` and the frontend's `relayerUrl`.
 
@@ -176,7 +178,7 @@ the run's `sealPool.rfqAdapter`.
 | --- | --- |
 | `GET /relay/rfq/makers` | `{makers: [{id, pairs: [{sellPosition, buyPosition}], minShares, maxShares, quoteSeconds, deadlineSeconds}]}`, pairs from the taker's side. |
 | `POST /relay/rfq/quote` `{sellPosition, buyPosition, sellShares, takerPrecommitment}` | A firm quote: `{quoteId, maker, adapter, chainId, sellPosition, buyPosition, sellShares, buyShares, makerPrecommitment, nonce, deadline, validUntil, makerNote, takerNote, tradeHash}`. It holds the maker's notes that would pay it until `validUntil`. |
-| `POST /relay/rfq/accept` `{quoteId, leg: {proof, pv, relayer, fee, memoHash, hint}}` | `202 {tradeHash, state: "proving"}` once the leg checks: its public values pay `makerNote` and bind the adapter, `tradeHash`, `deadline`, `memoHash` and `hint`, its fee follows the adapter's rule, its nullifiers are unspent, its root is known and its proof verifies, and the price has not moved more than `lastLookBps` (the last look). The maker then proves its leg with `seal rfq leg` against the taker leg's root (`--counterparty-root`: `settle` runs the maker's leg first, and the taker's leg may name the current, uncommitted root), settles both with `RfqAdapter.settle` through the executor, and records the taker's note with `seal rfq receive`. |
+| `POST /relay/rfq/accept` `{quoteId, leg: {proof, pv, relayer, fee, memoHash, hint}}` | `202 {tradeHash, state: "proving"}` once the leg checks: its public values pay `makerNote` and bind the adapter, `tradeHash`, `deadline`, `memoHash` and `hint`, its fee follows the adapter's rule, its nullifiers are unspent, its root is known and its proof verifies, and the price has not moved more than `lastLookBps` (the last look). The maker then proves its leg with `seal rfq leg` against the taker leg's root (`--counterparty-root`: `settle` runs the maker's leg first, and the taker's leg may name the current, uncommitted root). The same command saves the expected payment with `--receive`. The executor submits both legs to `RfqAdapter.settle` only after both commitments match the quote. |
 | `GET /relay/rfq/trades/{tradeHash}` | `{tradeHash, state, reason?, transactionHash?, makerLeg?, terms?}`, `state` one of `proving`, `settling`, `settled`, `refused`, `failed`, `expired`. `makerLeg` appears once settled. |
 
 Writes carry admission work. Refusals are `{error, message}`; without a hosted maker each route
@@ -186,15 +188,16 @@ answers `503 rfq_unavailable`. Requests to publish listings, send mailbox messag
 `SEAL_MAKER_CONFIG` names the maker's configuration (JSON when it ends in `.json`, else TOML), and
 the relayer starts it with its executor; a Sepolia relayer without one runs its own for test USDC
 and USDT (`src/runtime/maker/testnet.rs`). There is no separate maker process. The configuration
-holds `id`, `paper` (true by default: quote and record hypothetical fills, prove and send
+holds `id`, `paper` (true by default: quote and count hypothetical fills, prove and send
 nothing), `rpcUrl` (else `SEAL_RPC_URL`), the `seal` wallet (`cli`, `deployment`, `db`, `keyFile`),
 `spreadBps`, `minShares`/`maxShares`, `quoteValiditySecs`, `deadlineSecs`, `settleMarginSecs`,
 `lastLookBps`, `maxConcurrentLegs`, `pairs`, `prices` (`source` `uniswap`, a QuoterV2 quote checked
 against Chainlink feeds; `binance`; or `fixed`), `rails` (`maxPosition`, `dailyVolume`, a
 `maxWindowNotional` kill switch, `maxOpenQuotes`, `maxQuotedShareBps`), `paperInventory` and
 `gas` (charges each quote the settlement's gas). `GET /maker/status` on its loopback `status`
-address reports quotes, fills, inventory and refusals; `/relay/health` reports the same under
-`maker`.
+address reports inventory, open quotes and counts of fills and refusals. It keeps no fill
+or refusal history. Public `/relay/health` includes readiness and operational counts.
+The built-in Sepolia maker also reports test inventory.
 
 ## Source layout and validation
 
@@ -237,9 +240,18 @@ pool must name as its `rootVerifier`), the service also keeps a queue of batch s
 them up to sixteen at a time, only once their fees pay for the batch. `/relay/info` advertises
 the route under `batch`
 (`{"signer":"0x…","slots":16,"quoteSeconds":43200,"margin":1000,"marginBps":1000,"operations":["transfer","withdraw"],"tiers":[4,8,16],"defaultTier":8,"windows":[3600,14400,43200]}`,
-the margin in basis points) only when it runs: `batchSettlement` set, `seal-stark` and
-`root16.key` on disk, and signing on. `signer` is the batch signer, the key batch transactions
-are sent from: `keccak256("seal/batch-signer/v1" ‖ executor key)`, on its own nonce, so a
+the margin in basis points) only when signing is enabled, the pool points to its
+`batchSettlement`, `seal-stark` is installed and the configured public `root16.key` matches
+the key compiled into the relayer. A custom key path is fine if the bytes match.
+
+If the service logs `batch route off` with `root_key_missing`, `root_key_unreadable` or
+`root_key_mismatch`, check `batch.rootKey`, then `SEAL_BATCH_ROOT_KEY` and the checkout
+default. Restore the approved file and restart with the same executor and journal.
+The service checks again before each aggregation. The prover still compares the
+generated key with that file. A local match alone cannot verify the deployed verifier.
+
+`signer` is the batch signer, the key batch transactions are sent from. It uses
+`keccak256("seal/batch-signer/v1" ‖ executor key)` and has its own nonce, so a
 pending batch transaction never holds up a direct send. The executor keeps it funded, sending it
 six times a batch's worst-case cost whenever it holds less than one (at most once a minute).
 
@@ -247,7 +259,7 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   operation is `unsupported_operation`) answers every slot at once:
   `{"quotes":[{"window":3600,"quote":{…}},…]}`, a quote for each tier (4, 8 and 16, the batch
   size the slot pays its share of) at each wait window `/relay/info` lists (3600, 14400 and
-  43200: 1 h, 4 h and 12 h, within `batch.quoteSeconds`), tier by tier, windows ascending. Each
+  43200, or 1 h, 4 h and 12 h, subject to the limits below), tier by tier, windows ascending. Each
   is a quote of its own, with its own id and fee note, so each serves one submission; the
   client submits the one picked. The request names no `tier` or `timeoutSeconds`: one that does
   is 400. The fee is the slot's share of a batch of its tier,
@@ -331,9 +343,11 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   CPU and I/O priority (`nice` 19, `ionice` idle, `oom_score_adj` 1000 on Linux), killed after
   `batch.aggregateTimeoutSeconds`. Meanwhile the engine keeps expiring and resolving queued
   slots and reporting the queue, and direct sends go on as before. A failure returns the slots
-  to the queue, releasing any whose proof `batch-check` now refuses, and any after two failures;
-  an aggregation the kernel killed for memory counts against no slot and is retried with every
-  large layer recomputed (`SEAL_LAZY_LDE_LAYERS=all`). `batch-check` runs at most two at a time;
+  to the queue, releasing any whose proof `batch-check` now refuses and any after two failures.
+  The five-minute `batch aggregation failed` counters distinguish `timeout`, `killed` (SIGKILL)
+  and `other`. A timeout counts as a failure. SIGKILL can indicate memory pressure. The engine
+  retries it without charging a failure, recomputing every large layer
+  (`SEAL_LAZY_LDE_LAYERS=all`). `batch-check` runs at most two at a time;
   a third submission waits up to ten seconds, then gets 503. The engine then sends
   `authenticateCompact` twice, `certify` and `settle` to the `BatchSettlement` from the batch
   signer, through its own nonces and the journal. Before each it checks
@@ -363,11 +377,23 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
 | `quoteSeconds`            | 43200                                                                                          | The longest wait window offered: windows past it are left out. Up to 86,400, and at least `aggregateTimeoutSeconds` + 468 (the admission horizon and two minutes to prove). |
 | `targetWaitSeconds`       | 1200                                                                                           | A covered batch starts once its oldest slot has waited this long, full or not: 60 to 43,200.                                                                                |
 | `urgentMarginBps`         | 200                                                                                            | The thinner margin at which a batch still starts to save a slot about to miss its deadline: at most `marginBps`.                                                            |
-| `threads`                 | the machine's cores                                                                            | `seal-stark aggregate --threads`, 1 to 64. The prover runs at the lowest priority, so all cores cost direct sends nothing.                                                  |
+| `threads`                 | the machine's cores                                                                            | `seal-stark aggregate --threads`, 1 to 64. The prover runs at low priority. Check direct send latency under load.                                                  |
 | `sealStark`               | `SEAL_STARK_BIN`, else `crates/target/release/seal-stark`                                      | The prover binary.                                                                                                                                                          |
 | `rootKey`                 | `SEAL_BATCH_ROOT_KEY`, else `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` | The 16-slot root key the deployed verifier was generated from.                                                                                                              |
 | `scratch`                 | the prover's own                                                                               | `seal-stark aggregate --scratch` (a directory, or `off`).                                                                                                                   |
-| `aggregateTimeoutSeconds` | 1800                                                                                           | When an aggregation is stopped. The log's `batch prover steps` has what it finished.                                                                                        |
+| `aggregateTimeoutSeconds` | 1800                                                                                           | When an aggregation stops. Local fork qualification records the completed steps.                                                                                        |
+
+A quoted window must be at least `aggregateTimeoutSeconds + 468` and at most
+`batch.quoteSeconds`. The default 1,800-second timeout fits every standard window.
+Above 3,132 seconds the one-hour window disappears. A wallet that needs that window
+to commit a fresh root cannot use this batch route. When no window fits, new batch
+quotes stop while existing slots can still resolve.
+
+An upgrade keeps explicit saved batch settings. When a setting is absent, the running
+binary supplies its default. Inspect the `batch route ready` startup log for the effective
+timeout, thread count, selection and admission margins and offered windows. Use the
+[release host procedure](../docs/operations/COSTS.md#historical-proving-times-and-the-release-host)
+to measure queue, proof and receipt times before enabling the route.
 
 ### Ethereum transaction submission
 
@@ -378,6 +404,8 @@ The direct private RPC and bundle clients refuse HTTP redirects. If an endpoint 
 For an oversized two-proof RFQ, the executor saves the signed bytes in its encrypted journal before sending. After a missed block or a restart, it checks the nonce and simulates the original transaction before retrying through the configured builders. All retries use the same nonce, signature and budget reservation. Each request sets `maxTimestamp` to the RFQ deadline. Retries stop when the nonce is consumed or fewer than two slots remain. Normal gap repair can then free an unused nonce. The maker checks the on-chain `RfqSettled` event for the trade.
 
 With `ETHEREUM_MAINNET_RPC` set to an archive RPC, run `just full-e2e-test --builder-fallback` as an unprivileged user. The browser swaps USDC for WETH on a local chain with two loopback builders. One acknowledges without including. The other misses the first target and then submits the identical transaction to Anvil. The test writes the signed size, target blocks, local latency and receipt gas to `.local/app-ui-e2e/rfq-builder.json`. Public builder inclusion still needs separate measurement.
+
+Use `--builder-restart` instead to stop and restart the relayer after the first missed target. The browser must warn that settlement is uncertain. Both wallets must recover the exact trade after the backup includes the saved transaction. Use `--builder-expiry` to miss every target. The original trade must stay unmined, the wallets must keep their inventory, and a single empty self-transfer must consume the unused nonce. Run each drill separately on a disposable fork.
 
 In the [recorded local run](../docs/operations/evidence/ethereum-rfq-builder-fork.json) at Ethereum fork block 26,610,259 the two-proof RFQ used 164,740 bytes of calldata and 164,857 signed bytes. Both builders received the same signed trade for blocks 26,610,374 and 26,610,375. Only the backup included it, at the second target. The transaction used 10,035,827 gas. The 11,156 ms interval covers the first request through the backup's local submission. One controlled retry cannot establish a public inclusion rate.
 

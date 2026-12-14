@@ -63,7 +63,6 @@ const positions = config.walletDeployment.positions;
 const sell = positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!;
 const buy = positions.find((p) => p.symbol === "WETH" && p.mode === "idle")!;
 const params = new URLSearchParams(location.search);
-const now = Math.floor(Date.now() / 1000);
 // The Sepolia test maker's address, and a second, smaller maker.
 const MAKER = "0xc6f4d586cc41bbd3726bf0543ddfbcb76d9a0c51";
 const BOB = "0x0b0B1234567890abcdef1234567890ABCDEF0b0B";
@@ -144,12 +143,8 @@ const initial: QuoteDisplay | undefined =
       : undefined;
 const asks: string[] = [];
 (window as unknown as { rfqAsks: string[] }).rfqAsks = asks;
-// The maker took our leg and sent nothing back in time.
-const FAILED = makerFailureText(
-  new Error("The maker timed out"),
-  true,
-  now + 120,
-);
+// No proof left the wallet, so a different route is safe to offer.
+const FAILED = makerFailureText(new Error("The quote expired."), false);
 
 function Fixture() {
   const [mode, setMode] = useState<TicketMode>(

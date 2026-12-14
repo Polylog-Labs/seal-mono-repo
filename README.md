@@ -1,12 +1,78 @@
-# SEAL Pool
+<div align="center">
 
-SEAL is an Ethereum wallet and protocol for holding, sending and trading tokens privately. Deposit a supported token to receive a private balance. Deposits and withdrawals are visible onchain. Inside the pool, payments move between private notes.
+<img src="apps/web/public/illustrations/seal-privacy.webp" alt="A hooded seal in sunglasses floating in a pool and holding a USDC coin" width="220">
 
-- **Hold or earn.** Each listed token has an idle position, an Aave V3 lending position, or both. Lending yield accrues to depositors. [Vault guide](docs/guides/EARN.md)
-- **Send payments.** Send a final payment to another SEAL account, or send a reclaimable payment you can take back after seven days if it goes unclaimed. [Payment guide](docs/guides/SEND.md)
-- **Trade.** Use a market or limit order that any solver can fill, or request a private quote from a maker. Makers you contact see the pair and size. Both sides of an accepted quote settle together, and the chain hides the traded assets and amounts. [Trading guide](docs/guides/SWAP.md)
+# SEAL
 
-Try the [wallet sandbox](https://app.sealpool.app/sandbox?network=ethereum) with simulated balances, or follow the [getting started guide](docs/guides/GETTING_STARTED.md) for Sepolia.
+**A privacy layer for Ethereum with hash-based proofs and hybrid encryption.**<br>
+Trade, pay and earn from a private balance.
+
+[App](https://app.sealpool.app) · [Sandbox](https://app.sealpool.app/sandbox?network=ethereum) · [Docs](https://docs.sealpool.app) · [Whitepaper](docs/public/whitepaper.pdf) · [Security](SECURITY.md)
+
+</div>
+
+SEAL holds tokens in a shared pool on Ethereum. Your wallet tracks your share of that pool as private notes. You can pay another person, trade with a market maker inside SEAL or use a decentralized exchange on Ethereum.
+
+> [!NOTE]
+> SEAL runs on the Sepolia testnet. Mainnet is not deployed, and formal verification is ongoing. Try the [sandbox](https://app.sealpool.app/sandbox?network=ethereum) with simulated balances, or [get started on Sepolia](docs/guides/GETTING_STARTED.md).
+
+## What you can do
+
+| | How it works | What the chain shows |
+|---|---|---|
+| **[Private payments](docs/guides/SEND.md)** | Send any listed token to another SEAL account or by payment link. A reclaimable payment can be taken back after seven days if it goes unclaimed. | The submitter (often a relayer), timing, commitments and nullifiers. The recipient, asset and amount stay private. |
+| **[Private quotes (RFQ)](docs/guides/SWAP.md#private-quotes)** | Makers you ask see the pair and size. The selected maker also sees which notes you spend. Both sides settle together. | The settlement hides the assets, amounts and parties. |
+| **[Limit orders](docs/guides/SWAP.md)** | Set your price and expiry. Any solver can fill the order at that price or better. | The order terms and fill. The proof hides which notes funded the order. |
+| **[Market orders](docs/guides/SWAP.md)** | The price falls in a Dutch auction until a solver fills it, never below your slippage limit. | The order terms and fill. The proof hides which notes funded the order. |
+| **[Lending yield](docs/guides/EARN.md)** | Keep a token idle in the pool or supply it to Aave V3 and earn while it stays in your private balance. | The pool's total position. Your share stays private. |
+
+The wallet authorizes market and limit orders (**zkIntents**) with a proof. Solvers can fill them using public liquidity such as Uniswap and Curve. Cancelling an order onchain reveals the cancelling wallet.
+
+## How it works
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart LR
+    subgraph from["PUBLIC"]
+        W["Wallet"]
+    end
+    subgraph pool["PRIVATE · SEAL pool"]
+        P["<b>Your private balance</b><br/><br/>Pay another user<br/>RFQ with a market maker<br/>Earn Aave yield<br/><br/>Market and limit orders"]
+    end
+    subgraph to["PUBLIC"]
+        A["Any address"]
+        D["<b>Uniswap, Curve</b><br/>public trade,<br/>private inputs"]
+    end
+    W -->|deposit| P
+    P -->|withdraw| A
+    P <-->|filled by solvers| D
+    %% Empty space on the right for GitHub's zoom buttons
+    D ~~~ X[" "]
+    style X fill:none,stroke:none,opacity:0
+```
+
+1. **Deposit** a supported token. The pool records a hash commitment to your new note.
+2. **Spend** notes with a zero-knowledge proof made on your own device. The proof shows that you own the notes and that value is conserved, without revealing which notes you spent.
+3. **Withdraw** to any address, through a relayer that pays the gas or directly from your own wallet.
+
+Payments, withdrawals and trades use the same spending circuit. Deposits, withdrawals and fills against public liquidity are visible onchain. Amounts, timing and service metadata can still link activity. [What stays private](docs/guides/PRIVACY.md) · [Architecture](docs/protocol/ARCHITECTURE.md)
+
+## Post-quantum design
+
+- **Hash-based proofs.** SEAL uses Plonky3 STARKs with Keccak-256 and Poseidon1. The proofs require no trusted setup. The [direct proof estimate](docs/hash-based/SOUNDNESS.md) of about 105 bits assumes a classical adversary. There is no quantified quantum bound for these parameters.
+- **Hybrid encryption.** X-Wing combines ML-KEM-768 and X25519 to protect payment messages. Message confidentiality alone does not establish recipient anonymity.
+- **Offchain delivery.** The chain records a memo hash and a recovery hint. Encrypted note openings travel offchain.
+
+Ethereum accounts and signed authorizations for sponsored deposits still use ECDSA. Formal work on proof soundness and on what the full transcript reveals is ongoing. [Assumptions and limits](docs/guides/POST_QUANTUM.md)
+
+## Permissionless by design
+
+- **You hold the keys.** Your wallet proves you can spend your notes. Anyone with a payment link can claim that payment.
+- **No gatekeeper.** The pool has fixed verifiers and no pause switch, and screens no one at the protocol level.
+- **No operator needed to exit.** With your recovery words, a current [account backup](docs/guides/RECOVERY.md), a local prover, an Ethereum connection and gas, you can withdraw directly if SEAL's site and services disappear.
+- **No protocol fee** on deposits, withdrawals, transfers, RFQ trades or yield. Market and limit orders can incur a protocol fee. Network gas, relayer fees and maker spreads may also apply. [Fees](docs/guides/FEES.md)
+
+Token issuers and Aave keep their own powers over the assets they control. [Risks](docs/guides/RISKS_SECURITY.md)
 
 ## Run the Sepolia wallet locally
 

@@ -3,8 +3,9 @@ import SealStark.OrdinaryNullifier
 import SealStark.PendingNullifier
 
 /-! Attach extracted TransactAir<2, 3> rows to the public words of exactly
-one settlement slot. The snapshot and its recorded owner openings are ledger
-evidence. The AIR evidence consists of the field equations on extracted rows. -/
+one settlement slot. Recover owner openings for enabled inputs from the
+extracted rows. Other snapshot entries need only a note precommitment,
+asset and share amount. -/
 
 namespace SealStark.TransactSettlement
 
@@ -91,18 +92,6 @@ theorem AmountRows.outputs_settled {hash pv} (a : AmountRows hash pv) (j : Fin 3
   obtain ⟨asset, bound⟩ := a.outputBinding _ (outputRole j)
   exact ⟨asset, bound.trans (a.publicCommitment j)⟩
 
-/-- Ledger evidence about the creator's opening at the authenticated index.
-The supplied owner is independent of the spending key chosen in the trace. -/
-structure RecordedOwner (hash : Input → Digest) (ledger : List Note) (index : ℕ) where
-  owner : OwnerRows.Owner
-  blind : OwnerRows.Blind
-  created : ∀ note, ledger[index]? = some note →
-    note.pre = hash (OwnerRows.block hash owner blind)
-
-/-- The creator's opening is recorded for every populated snapshot position. -/
-abbrev LedgerOwners (hash : Input → Digest) (ledger : List Note) :=
-  ∀ i : Fin ledger.length, RecordedOwner hash ledger i.val
-
 structure KeyRows (hash : Input → Digest) (pv : Slot) (i : Fin 2) (cm1 cm : Input)
     (lo hi dummy : F) where
   sk : Digest
@@ -130,59 +119,85 @@ structure Extracted (H : SealPool.Hash Digest) (hash : Input → Digest)
     (path (inputRow i) (inputRole i)).lo (path (inputRow i) (inputRole i)).hi
     (path (inputRow i) (inputRole i)).dummy
 
-/-- Select the nullifier relation by the recorded owner type. The scope,
-refund bit and published nullifier come from the same settlement words. -/
-def Authorized (hash : Input → Digest) (ledger : List Note) (pv : Slot) (i : Fin 2)
-    (index : ℕ) (sk : Digest) (recorded : RecordedOwner hash ledger index) : Prop :=
-  match recorded.owner with
-  | .ordinary recipient =>
-    OrdinaryNullifier.Certified hash (TransactStatement.scope pv) ledger index
-      (TransactStatement.nullifier pv i) sk recipient recorded.blind
-  | .pending recipient refundKey =>
-    PendingNullifier.Certified hash (TransactStatement.scope pv) ledger index
-      (TransactStatement.nullifier pv i) (OwnerRows.pk hash sk) (TransactStatement.refund pv)
-      (.pending recipient refundKey) recorded.blind
+/-- The permission and public nullifier selected by a particular opening.
+The secret used for an ordinary nullifier is also the key checked for
+ownership. Both pending spends use the same indexed nullifier. -/
+def Authorized (hash : Input → Digest) (pv : Slot) (i : Fin 2) (index : ℕ)
+    (sk : Digest) (n : Note) (owner : OwnerRows.Owner) : Prop :=
+  OwnerRows.permits (OwnerRows.pk hash sk) (TransactStatement.refund pv) owner ∧
+  TransactStatement.nullifier pv i =
+    match owner with
+    | .ordinary _ => OrdinaryNullifier.publicValue hash n sk (TransactStatement.scope pv) index
+    | .pending _ _ => PendingNullifier.publicValue hash n (TransactStatement.scope pv) index
 
-theorem authorized_input {H hash ledger pv} (x : Extracted H hash ledger pv)
-    (node : ∀ a b, H.out (.node a b) = hash (pair a b)) (zero : H.zero = 0)
-    (i : Fin 2) (enabled : (x.path (inputRow i) (inputRole i)).dummy = 0)
-    (recorded : RecordedOwner hash ledger (x.path (inputRow i) (inputRole i)).position) :
-    Authorized hash ledger pv i (x.path (inputRow i) (inputRole i)).position (x.keys i).sk recorded ∨
-      NoteAuthentication.SnapshotCollision H hash (ledger.map (commit hash))
-        (hash (x.amounts.cm (inputRow i))) (x.path (inputRow i) (inputRole i)).position
-        (x.path (inputRow i) (inputRole i)).siblings := by
-  have range := x.amounts.range _ _ (inputRange_checked i)
-  have cm := x.amounts.commitments (inputRow i) (by rw [inputRole]; decide)
-  have nonzero := x.nonzero (inputRow i) (inputRole i)
-  have created := recorded.created
-  unfold Authorized
-  cases owner : recorded.owner with
+private theorem KeyRows.authorized {hash pv i cm1 cm lo hi dummy}
+    (k : KeyRows hash pv i cm1 cm lo hi dummy)
+    {index : ℕ} (low : lo = ((index % 65536 : ℕ) : F))
+    (high : hi = ((index / 65536 : ℕ) : F)) (enabled : dummy = 0)
+    (n : Note) (pre : n.pre = preimage cm1) (leaf : commit hash n = hash cm)
+    (o : OwnerRows.Owner) (kind : OwnerRows.kind o = k.kind)
+    (allowed : OwnerRows.permits (OwnerRows.pk hash k.sk) (TransactStatement.refund pv) o) :
+    Authorized hash pv i index k.sk n o := by
+  subst dummy
+  refine ⟨allowed, ?_⟩
+  cases o with
   | ordinary recipient =>
-    rw [owner] at created
-    exact OrdinaryNullifier.certified H hash node zero ledger range cm _ enabled
-      _ nonzero (x.keys i).owner (x.keys i).ordinary recipient recorded.blind created
+    have rows := k.ordinary
+    change (0 : F) = k.kind at kind
+    rw [← kind] at rows
+    exact rows.output.trans (congrArg hash
+      (congrArg₂ pair leaf.symm (congrArg hash
+        (congrArg₂ (OrdinaryNullifier.keyBlock k.sk (TransactStatement.scope pv)) low high))))
   | pending recipient refundKey =>
-    rw [owner] at created
-    exact PendingNullifier.certified H hash node zero ledger range cm _ enabled
-      _ nonzero (x.keys i).owner (x.keys i).pending recipient refundKey recorded.blind created
+    have rows := k.pending
+    change (1 : F) = k.kind at kind
+    rw [← kind] at rows
+    exact rows.output.trans (congrArg hash
+      (congrArg₂ pair leaf.symm (congrArg hash (by rw [pre, low, high]))))
 
-/-- Recover the creator's opening only after establishing that the enabled
-input authenticates a populated position in the snapshot. -/
-theorem recorded_input {H hash ledger pv} (x : Extracted H hash ledger pv)
+/-- First recover an opening from the spending rows. Any independently
+supplied opening of that same note selects the same authorization rule
+unless the two ownership computations exhibit a collision. A commitment
+collision must use the CM1 and CM blocks of this enabled input. -/
+def InputEvidence {H hash ledger pv} (x : Extracted H hash ledger pv) (i : Fin 2) : Prop :=
+  let r := x.path (inputRow i) (inputRole i)
+  let a := x.amounts
+  let k := x.keys i
+  (∃ m, ledger[r.position]? = some m ∧ commit hash m = hash (a.cm (inputRow i)) ∧
+    ((m.asset = a.asset ∧
+      (m.shares.val : Int) = ShareCarries.netValue
+        (fun j => ShareGates.rep (a.shares (inputRow i) j)) 0 8 ∧
+      ∃ o b, m.pre = hash (OwnerRows.block hash o b) ∧ OwnerRows.kind o = k.kind ∧
+        Authorized hash pv i r.position k.sk m o ∧
+        ∀ creator d, m.pre = hash (OwnerRows.block hash creator d) →
+          Authorized hash pv i r.position k.sk m creator ∨
+            OwnerRows.Conflicting hash o creator b d) ∨
+      ∃ n : Note, first n.pre n.asset = a.cm1 (inputRow i) ∧ second hash n = a.cm (inputRow i) ∧
+        commit hash n = commit hash m ∧ NoteCommitments.Collision hash n m)) ∨
+    NoteAuthentication.SnapshotCollision H hash (ledger.map (commit hash))
+      (hash (a.cm (inputRow i))) r.position r.siblings
+
+theorem input_evidence {H hash ledger pv} (x : Extracted H hash ledger pv)
     (node : ∀ a b, H.out (.node a b) = hash (pair a b)) (zero : H.zero = 0)
-    (owners : LedgerOwners hash ledger) (i : Fin 2)
-    (enabled : (x.path (inputRow i) (inputRole i)).dummy = 0) :
-    (∃ recorded, Authorized hash ledger pv i (x.path (inputRow i) (inputRole i)).position
-      (x.keys i).sk recorded) ∨
-      NoteAuthentication.SnapshotCollision H hash (ledger.map (commit hash))
-        (hash (x.amounts.cm (inputRow i))) (x.path (inputRow i) (inputRole i)).position
-        (x.path (inputRow i) (inputRole i)).siblings := by
+    (i : Fin 2) (enabled : (x.path (inputRow i) (inputRole i)).dummy = 0) :
+    InputEvidence x i := by
   let r := x.path (inputRow i) (inputRole i)
   rcases r.occupied H ledger node zero enabled _ (x.nonzero (inputRow i) (inputRole i)) with
-    ⟨_, found, _⟩ | collision
-  · obtain ⟨bound, _⟩ := List.getElem?_eq_some_iff.mp found
-    let recorded := owners ⟨r.position, bound⟩
-    exact (authorized_input x node zero i enabled recorded).imp (fun auth => ⟨recorded, auth⟩) id
+    ⟨m, found, leaf⟩ | collision
+  · refine Or.inl ⟨m, found, leaf.symm, ?_⟩
+    have cm := x.amounts.commitments (inputRow i) (by rw [inputRole]; decide)
+    obtain ⟨n, asset, pre, shares, outer, digest⟩ :=
+      NoteCommitments.opens (x.amounts.range _ _ (inputRange_checked i)) cm
+    rcases commitment_binding hash n m (digest.trans leaf) with rfl | collision
+    · obtain ⟨o, b, kind, allowed, opened⟩ := OwnerRows.opens (x.keys i).owner
+      have auth := (x.keys i).authorized r.index_words.1 r.index_words.2 enabled
+        n pre digest o kind allowed
+      refine Or.inl ⟨asset, shares, o, b, pre.trans opened, kind, auth, ?_⟩
+      intro creator d created
+      exact (OwnerRows.binding hash o creator b d
+        ((pre.trans opened).symm.trans created)).imp (fun same => by rw [← same]; exact auth) id
+    · refine Or.inr ⟨n, ?_, outer, digest.trans leaf, collision⟩
+      rw [asset, pre, cm.first_input]
   · exact Or.inr collision
 
 def position {H hash ledger pv} (x : Extracted H hash ledger pv) (r : ℕ) : ℕ :=
@@ -237,19 +252,14 @@ structure Certified {H hash ledger pv} (x : Extracted H hash ledger pv) : Prop w
     commit hash (x.amounts.outputs (outputRow j)) = TransactStatement.commitment pv j
   inputs : ∀ i,
     (x.path (inputRow i) (inputRole i)).dummy = 0 →
-    (∃ recorded, Authorized hash ledger pv i (x.path (inputRow i) (inputRole i)).position
-      (x.keys i).sk recorded) ∨
-    NoteAuthentication.SnapshotCollision H hash (ledger.map (commit hash))
-      (hash (x.amounts.cm (inputRow i))) (x.path (inputRow i) (inputRole i)).position
-      (x.path (inputRow i) (inputRole i)).siblings
+    InputEvidence x i
   balance : Conservation x
 
 theorem certify {H hash ledger pv} (x : Extracted H hash ledger pv)
-    (node : ∀ a b, H.out (.node a b) = hash (pair a b)) (zero : H.zero = 0)
-    (owners : LedgerOwners hash ledger) :
+    (node : ∀ a b, H.out (.node a b) = hash (pair a b)) (zero : H.zero = 0) :
     Certified x :=
   ⟨x.publicRoot, TransactStatement.refund_eq pv x.refundGate, x.amounts.settledAsset,
-    x.amounts.outputs_settled, recorded_input x node zero owners,
+    x.amounts.outputs_settled, input_evidence x node zero,
     conserves x node zero⟩
 
 end SealStark.TransactSettlement

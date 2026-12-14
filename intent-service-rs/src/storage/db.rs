@@ -6,6 +6,22 @@ use reqwest::Url;
 use std::{env, path::Path, time::Duration};
 use tokio_postgres::config::SslMode;
 
+/// Check for an earlier installation without applying a migration.
+pub(crate) async fn table_exists(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    table: &str,
+) -> Result<bool> {
+    Ok(client
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname=$1 AND c.relname=$2)",
+            &[&schema, &table],
+        )
+        .await?
+        .get(0))
+}
+
 pub async fn connect(variable: &str) -> Result<Pool> {
     let url = env::var(variable).context("Database configuration missing")?;
     let pool = lazy_pool(&url)?;

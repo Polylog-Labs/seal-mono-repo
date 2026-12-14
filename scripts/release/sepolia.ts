@@ -77,7 +77,8 @@ export async function checkRelay(
           /^[a-f0-9]{7,40}$/.test(data.commit)
             ? data.commit
             : null;
-        const sameRevision = revision !== null && commit.startsWith(revision);
+        // Keep older labels in the report, but require the full checkout ID to pass.
+        const sameRevision = revision?.length === 40 && revision === commit;
         const sameDeployment = target(data.chainId, data.pool);
         const serving = data.ok === true && data.signingPaused === false;
         return {

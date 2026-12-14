@@ -96,6 +96,10 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 initial = depositToken(alice, uint256(first) + 1, 1);
         accrue(bps % 5000);
         // Leave room for rounding in the mock reserve so the redemption is positive.
+        // One scaled unit bounds the mock's rounding loss on each reserve movement.
+        // Compare the first holder's quote at the same index across each call.
+        uint256 loss = (aave.liquidityIndex(address(token)) + 1e27 - 1) / 1e27;
+        uint256 beforeSupply = pool.previewRedeem(id, initial);
         uint256 amount = uint256(second) + 10;
         uint256 held = aToken.balanceOf(address(pool));
         uint256 quoted = pool.previewDeposit(address(token), 1, amount);
@@ -103,6 +107,8 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 minted = depositToken(bob, amount, 1);
         assertEq(minted, quoted);
         assertEq(pool.totalShares(id), initial + minted);
+        uint256 beforeBurn = pool.previewRedeem(id, initial);
+        assertLe(beforeSupply, beforeBurn + loss, "incumbent after supply");
 
         held = aToken.balanceOf(address(pool));
         uint256 assets = pool.previewRedeem(id, minted);
@@ -112,6 +118,48 @@ contract SealPoolSharesTest is SealPoolBase {
         assertEq(token.balanceOf(recipient), assets - fee);
         assertEq(token.balanceOf(relayer), fee);
         assertEq(pool.totalShares(id), initial);
+        assertLe(beforeBurn, pool.previewRedeem(id, initial) + loss, "incumbent after burn");
+    }
+
+    /// ScaledReserve.History.exit. Hold Alice's shares fixed through Bob's supplies
+    /// and burns. Compare the rounded quote and both balances at each prefix.
+    function testFuzz_scaled_history_exit(uint80 principal, uint256 seed) public {
+        uint256 initial = uint256(principal) + 100;
+        uint256 fixedShares = depositToken(alice, initial, 1);
+        uint256 cost;
+        for (uint256 step; step < 6; ++step) {
+            uint256 r = uint256(keccak256(abi.encode(seed, step)));
+            accrue(r % 2000);
+            uint256 idx = aave.liquidityIndex(address(token));
+            uint256 amount = 100 + ((r >> 32) % 1e24);
+            uint256 scaled = aToken.scaledBalanceOf(address(pool));
+            uint256 minted = depositToken(bob, amount, 1);
+            assertEq(aToken.scaledBalanceOf(address(pool)), scaled + amount * 1e27 / idx);
+            cost += (idx + 1e27 - 1) / 1e27;
+            assertLe(initial, pool.previewRedeem(id, fixedShares) + cost);
+
+            // A burn can be at a different index from its corresponding supply.
+            accrue((r >> 16) % 2000);
+            idx = aave.liquidityIndex(address(token));
+            uint256 paid = pool.previewRedeem(id, minted);
+            scaled = aToken.scaledBalanceOf(address(pool));
+            uint256 debit = (paid * 1e27 + idx - 1) / idx;
+            assertLe(debit, scaled);
+            withdraw(id, minted, bob, relayer, 0);
+            assertEq(aToken.scaledBalanceOf(address(pool)), scaled - debit);
+            cost += (idx + 1e27 - 1) / 1e27;
+            assertLe(initial, pool.previewRedeem(id, fixedShares) + cost);
+        }
+
+        assertEq(pool.totalShares(id), fixedShares);
+        assertGt(initial, cost);
+        uint256 quote = pool.previewRedeem(id, fixedShares);
+        assertGe(quote, initial - cost);
+        assertLe(quote, aToken.balanceOf(address(pool)));
+        uint256 before = token.balanceOf(alice);
+        withdraw(id, fixedShares, alice, relayer, 0);
+        assertEq(token.balanceOf(alice) - before, quote);
+        assertEq(pool.totalShares(id), 0);
     }
 
     function assertFloor(uint256 value, uint256 numerator, uint256 denominator) private pure {

@@ -18,6 +18,15 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.AaveRate.deposit
 #print axioms SealPool.AaveRate.redeem
 #print axioms SealPool.AaveRate.roundTrip
+#print axioms SealPool.AaveRate.batch
+#print axioms SealPool.AaveRate.step
+#print axioms SealPool.ScaledReserve.afterSupply
+#print axioms SealPool.ScaledReserve.afterBurn
+#print axioms SealPool.ScaledReserve.debit_le
+#print axioms SealPool.ScaledReserve.History.bound
+#print axioms SealPool.ScaledReserve.History.exit
+#print axioms SealPool.AfterCommit.quote
+#print axioms SealPool.AfterCommit.positive
 #print axioms SealPool.QuoteArithmetic.supply
 #print axioms SealPool.QuoteArithmetic.exact_iff
 #print axioms SealPool.QuoteArithmetic.deposit
@@ -31,12 +40,20 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.BatchPayout.unique_result
 #print axioms SealPool.BatchPayout.rejected_iff
 #print axioms SealPool.BatchPayout.invalid_slot
+#print axioms SealPool.BatchPayout.ledger_inTime
+#print axioms SealPool.BatchPayout.replay_inTime
+#print axioms SealPool.BatchPayout.expired_rows_isolated
+#print axioms SealPool.BatchPayout.all_expired
 #print axioms SealPool.exitUnspent
 #print axioms SealPool.exitLive
 
 #print axioms SealPool.directWithdrawal
 #print axioms SealPool.directAaveWithdrawal
 #print axioms SealPool.claimReady
+#print axioms SealPool.Credits.step
+#print axioms SealPool.Credits.History.exactly
+#print axioms SealPool.Credits.reachable
+#print axioms SealPool.Credits.History.collect
 #print axioms SealPool.Example.nonvacuous
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline

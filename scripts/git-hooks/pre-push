@@ -140,11 +140,21 @@ printf '%s' "$pending" | while read -r name id root; do
   node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));c.installCommand="";fs.writeFileSync(process.argv[2],JSON.stringify(c))' \
     "$root/vercel.json" "$state/$name.vercel.json" || exit 1
   export VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id"
-  {
-    vercel pull --yes --environment=production &&
-      rm -f .vercel/.env.production.local &&
-      clean_env VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id" VERCEL_INSTALL_COMPLETED=1 VERCEL_ENV=production vercel build --prod --yes --local-config "$state/$name.vercel.json"
-  } >"$log" 2>&1 || {
+  # Read only the web project's public opt-in. Do not source the pulled file or
+  # inherit deployment settings from the invoking shell.
+  (
+    vercel pull --yes --environment=production || exit 1
+    set --
+    if [ "$root" = apps/web ] && [ -f .vercel/.env.production.local ]; then
+      screening=$(clean_env node -e '
+        const env = require("node:util").parseEnv(require("node:fs").readFileSync(".vercel/.env.production.local", "utf8"));
+        console.log(env.VITE_DEPOSIT_SCREENING === "true");
+      ') || exit 1
+      if [ "$screening" = true ]; then set -- VITE_DEPOSIT_SCREENING=true; fi
+    fi
+    rm -f .vercel/.env.production.local || exit 1
+    clean_env VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$id" VERCEL_INSTALL_COMPLETED=1 VERCEL_ENV=production "$@" vercel build --prod --yes --local-config "$state/$name.vercel.json"
+  ) >"$log" 2>&1 || {
     tail -40 "$log" >&2
     say "$name: build failed; nothing was deployed or pushed"
     exit 1

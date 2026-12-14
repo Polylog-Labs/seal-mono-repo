@@ -48,11 +48,13 @@ service is unavailable. Wallet-paid transfers use the same optional delivery
 path. See [Private transfers](../guides/SEND.md) and [Transfer delivery](../protocol/TRANSFER_DELIVERY.md).
 
 The frontend has no direct PostgreSQL path and never receives database
-credentials. On Sepolia, `make run` follows the selected run: when the run names a
-new pool, it moves the saved configuration to that pool with the same executor,
-keys, policy and limits, archives the old pool's journal, and rebinds the
-adapters, pins and solver. Elsewhere an installed service stays bound to its pool,
-and a new pool needs a new instance.
+credentials. On Sepolia, `make run` follows the selected deployment. When it
+names a new pool, it moves the saved configuration with the same executor,
+keys, policy and limits, and rebinds the adapters, pins and solver. Follow the
+[recovery instructions](../../intent-service-rs/SETUP.md) before changing
+pools. Unfinished operations in the previous journal can block the switch.
+Elsewhere an installed service stays bound to its pool. A new pool needs a
+new instance.
 
 ## Mock testnet
 
@@ -115,7 +117,7 @@ What the relayer guarantees, and where it does not:
 - **Released slots may still settle.** A slot released after its batch was certified can still be settled by anyone with that batch until its notes are spent or its deadline passes. The relayer watches such slots for an hour past their deadlines and reports one that lands as `settled`, with its fee note; a wallet that proves again on the direct route spends the same notes, so only one of the two lands.
 - **Aggregation failures.** A failed `seal-stark aggregate` returns the slots to the queue; `seal-stark batch-check` is run again on each, a slot whose proof no longer checks out is released (`invalid_proof`), and a slot is released (`aggregation_failed`) after two failures of a batch holding it.
 - **Known limits.** There is no per-requester cap: submissions carry no identity, so a cap would only invite new keys. What bounds griefing is that each slot holds its own notes (no two slots share a nullifier) and spending them out from under a batch costs the owner a direct spend, more gas than the share of the batch it denies. A batch's slots can still be denied their settlement by owners spending their notes; the batch then settles the rest, at the smallest loss if their fees no longer cover it.
-- **Where it runs.** Only on Ethereum mainnet, Sepolia and local forks (chain ids 1, 11155111, 31337, 31338 and 31339), whose 12-second blocks the engine counts on and where no L1 data or operator fee applies, with `batchSettlement` configured and named by the pool as its `rootVerifier`, `seal-stark` and `root16.key` present, and one open batch per executor at a time (a PostgreSQL unique index refuses a second). While the prover runs, at the lowest priority, the engine keeps expiring slots and reporting the queue.
+- **Where it runs.** Only on Ethereum mainnet, Sepolia and local forks (chain ids 1, 11155111, 31337, 31338 and 31339), whose 12-second blocks the engine counts on and where no L1 data or operator fee applies, with `batchSettlement` configured and named by the pool as its `rootVerifier`, `seal-stark` installed and [`root16.key` matching the relayer build](../../intent-service-rs/README.md#batch-route), and one open batch per executor at a time (a PostgreSQL unique index refuses a second). While the prover runs, at the lowest priority, the engine keeps expiring slots and reporting the queue.
 
 ### Submission failures and account recovery
 
@@ -135,6 +137,10 @@ The relayer starts with screening off. From the relayer checkout, set the operat
 ./intent-service-rs/target/release/seal-intent-service --env .env set depositScreening=true
 ```
 
-The Vercel production frontend enables screening. Self-hosted web deployments can opt in by setting `VITE_DEPOSIT_SCREENING=true` in the build and function environments. A Vercel cron calls `/api/deposit-screening` daily at 03:05 UTC. Self-hosters can schedule a GET to that route daily. The first request after expiration also refreshes it. Browsers fetch the compact list from their own origin and check addresses locally. The relayer fetches independently at startup and daily. Disabling either check removes its dependency on the feed.
+The web frontend has an independent opt-in. For any host, including Vercel production, set `VITE_DEPOSIT_SCREENING=true` in both the web build and the API function environment to enable it. Rebuild the frontend and deploy it together with the function after changing the setting. With the variable unset or set to `false`, the browser makes no list requests. A disabled function returns HTTP 204 on GET without contacting the source.
+
+The release hook reads this flag from the web project’s production settings when it builds the frontend. The invoking shell cannot opt the project in. Install the reviewed hook with `just hooks` after fetching the merged commit. The hosted build records its choice in `/.well-known/seal-build-inputs.json`. A static IPFS build has no list endpoint of its own. Leave screening disabled for a static mirror.
+
+Enabled frontends load the list on demand. The first request after expiration refreshes it. The browser downloads the compact list from its own origin and checks addresses locally. A relayer that opts in separately fetches at startup and daily.
 
 Both refreshers resolve the `v1` branch of `dawsbot/eth-labels` and read the account and token exports at that same commit. Each replaces its index only after both files validate. An unchanged revision renews the index. On a failed refresh each component keeps its last verified list, regardless of age. A screened browser waits for a list before deposit review. A relayer with screening enabled and no cached list accepts deposits until its first successful refresh. The running relayer retries after a minute, and the web app retries on subsequent requests after a minute. See [Deposit address screening](../guides/DEPOSIT.md#deposit-address-screening) for exact coverage.

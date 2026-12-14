@@ -89,11 +89,11 @@ import {
 } from "./address.js";
 import {
   coverMemo,
-  memoHash as hashMemo,
   openNoteMemo,
   randomBlind,
   sealNoteMemo,
   wordKeys,
+  type MemoNote,
   type WordKeys,
 } from "./memo.js";
 import {
@@ -475,6 +475,30 @@ const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
 
+/** Role 3 only announced the precommitment. A newer memo must also
+ * reproduce the opening that the payment file supplied. */
+function matchesPaymentMemo(memo: MemoNote, note: StoredNote, pre: string) {
+  if (
+    memo.position !== note.position ||
+    memo.shares.toString() !== note.shares ||
+    memo.precommitment !== lower(pre)
+  )
+    return false;
+  if (memo.pending) {
+    const pending = note.pending;
+    return (
+      !!pending &&
+      memo.pending.refundPk === lower(pending.refundPk) &&
+      memo.pending.rho.every((x, i) => x === pending.rho[i])
+    );
+  }
+  if (memo.blind) {
+    const blind = note.blind;
+    return !!blind && memo.blind.every((x, i) => x === blind[i]);
+  }
+  return true;
+}
+
 /** The relayer's name for an action. */
 export function relayOperation(operation: InFlightOperation): RelayOperation {
   if (
@@ -766,7 +790,8 @@ export class PositionWallet {
 
   /** Takes in the note `memo` announces, if it is ours and its log created it. */
   private openMemo(log: MemoLog, memo: string | undefined): boolean {
-    if (!memo || hashMemo(memo) !== log.memoHash) return false;
+    // readMemos has already checked the hash against this log.
+    if (!memo) return false;
     const note = openNoteMemo(
       this.keys.viewing,
       this.chainId,
@@ -2887,13 +2912,10 @@ export class PositionWallet {
     const shares = BigInt(file.shares);
     const cm = lower(file.commitment);
     let note: StoredNote;
+    let pre: string;
     if (file.kind === "direct") {
-      const direct = this.directNote(
-        file.precommitment ?? "",
-        position,
-        shares,
-        file.blind,
-      );
+      pre = file.precommitment ?? "";
+      const direct = this.directNote(pre, position, shares, file.blind);
       if (!direct) throw new Error("This direct payment is to another account");
       note = direct;
     } else if (file.kind === "pending" || file.kind === "link") {
@@ -2903,21 +2925,7 @@ export class PositionWallet {
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
         throw new Error("The link's key is missing");
-      const pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
-      if (file.memo) {
-        const opened = openNoteMemo(
-          this.keys.viewing,
-          this.chainId,
-          this.poolAddress,
-          file.memo,
-        );
-        if (
-          !opened ||
-          lower(opened.precommitment) !== lower(pre) ||
-          opened.shares !== shares
-        )
-          throw new Error("The payment's memo does not open to this note");
-      }
+      pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
       note = {
         position,
         shares: shares.toString(),
@@ -2929,6 +2937,16 @@ export class PositionWallet {
     } else throw new Error("Unknown payment kind");
     if (note.cm !== cm)
       throw new Error("The payment's commitment does not match");
+    if (file.memo != null) {
+      const memo = openNoteMemo(
+        this.keys.viewing,
+        this.chainId,
+        this.poolAddress,
+        file.memo,
+      );
+      if (!memo || !matchesPaymentMemo(memo, note, pre))
+        throw new Error("The payment's memo does not open to this note");
+    }
     this.addNote(note);
     this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
     await this.save();

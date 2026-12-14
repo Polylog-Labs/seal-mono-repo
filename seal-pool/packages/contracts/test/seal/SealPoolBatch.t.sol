@@ -474,6 +474,48 @@ contract SealPoolBatchTest is Test {
         assertEq(x.balance, 0.003 ether);
     }
 
+    /// A rejected claim must not consume the grouped fee or the recipient's separate credit.
+    function test_batch_credits_survive_failed_claim_and_replay() public {
+        fund(true);
+        address payee = slots[0].recipient;
+        address operator = slots[0].relayer;
+        bytes memory reject = address(new RejectingPayee()).code;
+        vm.etch(payee, reject);
+        vm.etch(operator, reject);
+        certify();
+        settle();
+        uint256 backed = address(pool).balance;
+        assertEq(pool.pending(operator), 0.003 ether);
+        assertEq(pool.pending(payee), 0.599 ether);
+        assertEq(token.balanceOf(operator), 1e6);
+
+        vm.expectRevert(SealPool.TransferFailed.selector);
+        vm.prank(operator);
+        pool.claim();
+        assertEq(address(pool).balance, backed);
+        assertEq(pool.pending(operator), 0.003 ether);
+        assertEq(pool.pending(payee), 0.599 ether);
+
+        vm.etch(operator, "");
+        vm.prank(operator);
+        pool.claim();
+        settle();
+        assertEq(operator.balance, 0.003 ether);
+        assertEq(pool.pending(operator), 0);
+        assertEq(pool.pending(payee), 0.599 ether);
+        assertEq(token.balanceOf(operator), 1e6);
+        vm.expectRevert(SealPool.NothingToClaim.selector);
+        vm.prank(operator);
+        pool.claim();
+
+        vm.etch(payee, "");
+        vm.prank(payee);
+        pool.claim();
+        assertEq(payee.balance, 0.599 ether);
+        assertEq(pool.pending(payee), 0);
+        assertEq(address(pool).balance + payee.balance + operator.balance, backed);
+    }
+
     function test_rejecting_payee_is_deferred() public {
         fund(true);
         vm.etch(slots[0].recipient, address(new RejectingPayee()).code);

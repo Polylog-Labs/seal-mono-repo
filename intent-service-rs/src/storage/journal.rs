@@ -55,12 +55,13 @@ impl Record {
         self.completed_at.is_none() || self.signed.is_some()
     }
 
+    pub fn pending_follow_up(&self) -> bool {
+        self.follow_up
+            .as_ref()
+            .is_some_and(|f| matches!(f["state"].as_str(), Some("waiting" | "broadcast")))
+    }
     fn keep_for_recovery(&self) -> bool {
-        self.needs_recovery()
-            || self
-                .follow_up
-                .as_ref()
-                .is_some_and(|f| matches!(f["state"].as_str(), Some("waiting" | "broadcast")))
+        self.needs_recovery() || self.pending_follow_up()
     }
 }
 /// A sponsored RFQ waiting for inclusion, already charged against the executor budget.
@@ -92,6 +93,15 @@ pub struct Data {
     pub batch: Option<Value>,
 }
 impl Data {
+    /// These operations have their own completion paths on the original deployment.
+    /// A direct transaction receipt cannot establish that they finished.
+    pub fn needs_original_deployment(&self) -> bool {
+        self.batch.is_some()
+            || self.rfq_bundle.is_some()
+            || self.nonce_repair.is_some()
+            || self.records.values().any(Record::pending_follow_up)
+    }
+
     /// Signed bytes remain recoverable until reconciled, even if the status is terminal.
     pub fn has_admission_capacity(&self) -> bool {
         self.records
@@ -313,7 +323,10 @@ impl Journal {
     /// Archive the exact encrypted bytes before atomically changing deployment.
     /// Wallet nonce and spending reservations must never be reset.
     pub fn change_deployment(&mut self, mut next: Data, identity: String) -> Result<()> {
-        ensure!(next.rfq_bundle.is_none(), "Unresolved RFQ bundle");
+        ensure!(
+            !self.data.needs_original_deployment() && !next.needs_original_deployment(),
+            "Unfinished work on the original deployment"
+        );
         ensure!(
             next.records.values().all(|r| !r.needs_recovery()),
             "Unresolved journal records"

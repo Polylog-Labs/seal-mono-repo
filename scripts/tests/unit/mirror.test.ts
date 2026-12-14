@@ -1,6 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import { join } from "node:path";
 import {
   checksums,
   cidBytes,
@@ -10,6 +22,7 @@ import {
   mirrorDeployments,
   readRewrites,
   redirectsFile,
+  siteFiles,
   siteManifest,
   workerPaths,
 } from "../../lib/mirror.ts";
@@ -172,3 +185,225 @@ test("the published site release record names a CID only once one is published",
     assert.match(record.onion, /^http:\/\/[a-z2-7]{56}\.onion$/);
   if (record.ens !== null) assert.match(record.ens, /^([a-z0-9-]+\.)+eth$/);
 });
+
+test("the packaged and signed file set includes only public metadata and regular files", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "seal-mirror-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, ".well-known"));
+  await mkdir(join(dir, ".vite"));
+  await mkdir(join(dir, "assets"));
+  const expected = [
+    ".vite/manifest.json",
+    ".well-known/seal-build-inputs.json",
+    ".well-known/security.txt",
+    "index.html",
+  ];
+  for (const file of expected) await writeFile(join(dir, file), "public");
+  assert.deepEqual(await siteFiles(dir), expected);
+  await mkdir(join(dir, "sub/".repeat(33)), { recursive: true });
+  await assert.rejects(siteFiles(dir), /too deep/);
+  await rm(join(dir, "sub"), { recursive: true });
+  for (const file of [
+    ".env",
+    ".well-known/token",
+    "assets/.env",
+    ".vite/credentials",
+  ]) {
+    await writeFile(join(dir, file), "private");
+    await assert.rejects(siteFiles(dir), /Unexpected hidden site entry/);
+    await rm(join(dir, file));
+  }
+  if (process.platform !== "win32") {
+    await symlink("index.html", join(dir, "alias"));
+    await assert.rejects(siteFiles(dir), /Unexpected site entry/);
+  }
+});
+
+test("the relayer checks its cached site and deployment before reusing a build", async (t) => {
+  if (process.platform === "win32")
+    return t.skip("The relayer uses POSIX tools");
+  const root = await mkdtemp(join(tmpdir(), "seal site "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const deployment = join(root, "config/sepolia");
+  await mkdir(deployment, { recursive: true });
+  await writeFile(join(deployment, "testnet-config.json"), "{}");
+  const pins = join(deployment, "relayer-pins.json");
+  await writeFile(pins, "{}");
+  git("init", "-q");
+  git("add", "config");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgSign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "-qm",
+    "Deployment fixture",
+  );
+  const cache = join(root, "cache");
+  const commit = git("rev-parse", "HEAD");
+  const directory = join(cache, "testnet-" + commit);
+  const site = join(directory, "site");
+  await mkdir(join(site, ".well-known"), { recursive: true });
+  const file = join(site, "index.html");
+  await writeFile(file, "wallet");
+  await writeFile(join(site, "mirror.json"), "{}");
+  await writeFile(join(directory, "mirror.json"), "{}");
+  const inputs = {
+    target: "testnet",
+    commit,
+    sourceModified: false,
+    files: {},
+  };
+  const writePackage = async (record: typeof inputs) => {
+    const path = ".well-known/seal-build-inputs.json";
+    const bytes = Buffer.from(JSON.stringify(record, null, 2) + "\n");
+    await writeFile(join(site, path), bytes);
+    const files = [
+      { path, bytes },
+      { path: "index.html", bytes: Buffer.from("wallet") },
+      { path: "mirror.json", bytes: Buffer.from("{}") },
+    ];
+    await writeFile(join(directory, "SHA256SUMS"), checksums(files).text);
+  };
+  const script = fileURLToPath(
+    new URL("../../mirror/prepare.sh", import.meta.url),
+  );
+  const prepare = () =>
+    execFileSync("sh", [script, "testnet", deployment, cache], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 5000,
+    }).trim();
+  for (const wrong of [
+    { target: "mainnet" },
+    { commit: "0".repeat(40) },
+    { sourceModified: true },
+  ]) {
+    await writePackage({ ...inputs, ...wrong });
+    assert.throws(prepare, /cache failed verification/);
+  }
+  await writePackage(inputs);
+  assert.equal(prepare(), directory);
+  await writeFile(pins, '{"pool":"different"}');
+  assert.throws(prepare, /differs from the committed/);
+  await writeFile(pins, "{}");
+  const extra = join(site, "untracked.txt");
+  await writeFile(extra, "private");
+  assert.throws(prepare, /cache failed verification/);
+  await rm(extra);
+  await writeFile(file, "different");
+  assert.throws(prepare, /cache failed verification/);
+  await rm(file);
+  assert.throws(prepare, /cache failed verification/);
+  await symlink("mirror.json", file);
+  assert.throws(prepare, /cache failed verification/);
+});
+
+test(
+  "the operator check compares both mirrors, including the threaded prover and extra assets",
+  {
+    skip: process.platform !== "linux",
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "seal-mirror-check-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const server = createServer();
+    await new Promise<void>((done, reject) =>
+      server.once("error", reject).listen(join(root, "socks"), done),
+    );
+    t.after(() => server.close());
+    const site = join(root, "site");
+    const threaded = "prover/abcdef/pkg-threads/seal_wasm_bg.wasm";
+    for (const name of [
+      "index.html",
+      "mirror.json",
+      "assets/client.js",
+      ".well-known/seal-build-inputs.json",
+      "prover/abcdef/pkg/seal_wasm_bg.wasm",
+      threaded,
+    ]) {
+      await mkdir(join(site, name, ".."), { recursive: true });
+      await writeFile(join(site, name), name);
+    }
+    const cid = "b" + "a".repeat(58);
+    const onion = "b".repeat(56) + ".onion";
+    await writeFile(join(root, "ipfs"), '#!/bin/bash\necho "$CID"\n', {
+      mode: 0o700,
+    });
+    // Serve the fixture through both curl paths without opening a network connection.
+    await writeFile(
+      join(root, "curl"),
+      `#!/bin/bash
+set -eu
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --output) out=$2; shift ;;
+        --dump-header) headers=$2; shift ;;
+        http://*) url=$1 ;;
+    esac
+    shift
+done
+case $url in
+    http://127.0.0.1:8791/*) mirror=IPFS; file=\${url#http://127.0.0.1:8791/} ;;
+    http://"$ONION"/*) mirror=Tor; file=\${url#http://"$ONION"/} ;;
+    *) exit 2 ;;
+esac
+case $file in ''|app|verify) file=index.html;; esac
+echo "Content-Security-Policy: default-src 'self'" > "$headers"
+if [[ $file = *.wasm && $BAD_TYPE != "$mirror/$file" ]]; then
+    echo 'Content-Type: application/wasm' >> "$headers"
+fi
+cp "$SITE/$file" "$out"
+if [[ $CORRUPT = "$mirror/$file" ]]; then echo changed >> "$out"; fi
+echo 200
+`,
+      { mode: 0o700 },
+    );
+    const script = fileURLToPath(
+      new URL("../../mirror/check.sh", import.meta.url),
+    );
+    function check(all: boolean, corrupt = "", badType = "") {
+      return execFileSync(
+        "bash",
+        [script, ...(all ? ["--all"] : []), site, cid, onion, root],
+        {
+          encoding: "utf8",
+          stdio: "pipe",
+          env: {
+            PATH: root + ":/usr/bin:/bin",
+            SITE: site,
+            CID: cid,
+            ONION: onion,
+            CORRUPT: corrupt,
+            BAD_TYPE: badType,
+          },
+        },
+      );
+    }
+    assert.match(check(false), /pkg-threads/);
+    assert.match(check(true), /assets\/client\.js/);
+    for (const mirror of ["Tor", "IPFS"]) {
+      assert.throws(() => check(false, mirror + "/" + threaded), /mismatch/);
+      assert.throws(
+        () => check(true, mirror + "/assets/client.js"),
+        /mismatch/,
+      );
+      assert.throws(
+        () => check(true, "", mirror + "/" + threaded),
+        /WASM content type/,
+      );
+    }
+    await symlink("index.html", join(site, "link"));
+    assert.throws(() => check(true), /Unexpected path/);
+    await rm(join(site, threaded));
+    assert.throws(() => check(false), /Incomplete reference/);
+  },
+);

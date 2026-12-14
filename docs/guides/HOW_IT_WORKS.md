@@ -105,7 +105,7 @@ The pool is built so that no one else has a say over your funds:
 
 - **No upgrades and no pause.** The contracts cannot be replaced or changed, and nobody can stop
   transfers, fills, cancellations or withdrawals.
-- **Permissionless contracts.** The contracts allow deposits and private spends without an operator’s approval. The Vercel frontend [screens funding addresses](DEPOSIT.md#deposit-address-screening). Screening is off by default for self-hosted builds and relayers.
+- **Permissionless contracts.** The contracts allow deposits and private spends without an operator’s approval. A frontend can opt into [screening funding addresses](DEPOSIT.md#deposit-address-screening). Frontends and relayers each default to screening off.
 - **A narrow pool manager.** It can list new assets and set the fee on swaps, capped at
   0.25%. It starts at 0%, and any increase waits 14 days. The manager cannot touch user funds or add a fee to deposits, withdrawals,
   transfers or conversions.

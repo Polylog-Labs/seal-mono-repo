@@ -4,7 +4,7 @@ import { FetchRequest, JsonRpcProvider, type Signer } from "ethers";
 import type { RfqStage } from "./rfq-route";
 import { rfqTakerLeg, checkRfqLeg, type RfqQuote } from "@seal-pool/sdk/stark";
 import { previewDeposit, previewRedeem } from "./vault-math";
-import { checkHostedQuote, confirmedTrade, readMakerLeg } from "./hosted-rfq";
+import { checkHostedQuote, finishRfqTrade, readMakerLeg } from "./hosted-rfq";
 import {
   chosenMakers,
   makerFit,
@@ -33,6 +33,7 @@ import {
   updateRfqProgress,
   useRfqProgress,
 } from "./rfq-progress";
+import { quoteIntent } from "./ethereum-intent-routing";
 import { quoteBestOutput, swapQuoter } from "./position-swap-quote";
 import { sealMarketClient } from "./seal-market";
 import { accountRpc } from "./rpc";
@@ -70,12 +71,14 @@ function marketQuote(
   const read = async () => {
     const fork = config.local ? config.fork : undefined;
     if (!fork?.marketRpcUrl)
-      return quoteBestOutput(
+      // Compare gross output before the separately disclosed network charge.
+      return quoteIntent(
         accountRpc(config),
         quoter,
         sell,
         buy,
         asked.assets,
+        () => 0n,
       );
     const request = new FetchRequest(fork.marketRpcUrl);
     request.timeout = RFQ_QUOTE_TIMEOUT_MS;
@@ -425,11 +428,12 @@ export function useRfqRoute({
         Number(quote.validUntil) <= Date.now() / 1000
       )
         throw new Error("The quote changed or expired before submission.");
-      advance("proved");
       const remaining = (deadline + 1) * 1000 - Date.now();
       if (remaining <= 0) throw new Error("The trade expired.");
       const market = sealMarketClient(desk.url, AbortSignal.timeout(remaining));
       const start = Date.now();
+      // Enter the non-cancellable phase synchronously before the first network write.
+      advance("proved");
       let state = await market.rfqAccept(quote.quoteId, proven.leg);
       advance("accepted");
       let hash: string | undefined;
@@ -472,13 +476,20 @@ export function useRfqRoute({
         1,
         30_000,
       );
-      if (!confirmedTrade(receipt, adapter, proven.tradeHash))
-        throw new Error("The pool has not confirmed this trade.");
-      advance("confirmed", hash);
-      await wallet.sync();
-      advance("settled", hash);
+      const result = await finishRfqTrade(
+        receipt,
+        adapter,
+        proven.tradeHash,
+        () => {
+          advance("confirmed", hash);
+          return wallet.sync();
+        },
+      );
+      if (result.balancePending)
+        updateRfqProgress(quote.quoteId, () => undefined);
+      else advance("settled", hash);
       setRound(undefined);
-      return { transactionHash: hash, tradeHash: proven.tradeHash };
+      return { transactionHash: hash, ...result };
     } catch (error) {
       updateRfqProgress(quote.quoteId, failRfqProgress);
       throw error;

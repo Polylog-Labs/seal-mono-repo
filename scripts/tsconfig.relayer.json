@@ -17,7 +17,10 @@
   "include": [
     "../node_modules/vite/client.d.ts",
     "dev/local-intent-service.ts",
+    "tests/integration/app-ui-e2e.ts",
     "tests/integration/relayer-seal-fork.ts",
+    "tests/integration/ethereum-mixed-batches.ts",
+    "tests/integration/sepolia-aave-fork.ts",
     "tests/integration/stark-sdk-fork.ts"
   ]
 }
