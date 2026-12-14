@@ -24,8 +24,9 @@ use crate::evm::encode::{Layout, RowOffset, monty};
 use crate::evm::key::RootKey;
 
 const TEMPLATE: &str = include_str!("RootVerifier.sol.tmpl");
-/// Runtime code is `0x00 ‖ chunk`, at most the EIP-170 limit.
-pub const DATA_CHUNK: usize = 24_575;
+/// Keep the three data addresses in the root verifier ABI. Each runtime
+/// contains a STOP byte and up to 16 KiB, well within EIP-170.
+pub const DATA_CHUNK: usize = 16 * 1024;
 
 pub struct RootSol {
     pub name: String,

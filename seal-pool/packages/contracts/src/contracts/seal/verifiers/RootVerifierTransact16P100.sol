@@ -1135,9 +1135,9 @@ contract RootVerifierTransact16P100 {
                 if iszero(eq(extcodehash(data0), DATA0_CODEHASH)) { fail(11) }
                 extcodecopy(data0, add(M_DATA, 0), 1, DATA0_LEN)
                 if iszero(eq(extcodehash(data1), DATA1_CODEHASH)) { fail(11) }
-                extcodecopy(data1, add(M_DATA, 24575), 1, DATA1_LEN)
+                extcodecopy(data1, add(M_DATA, 16384), 1, DATA1_LEN)
                 if iszero(eq(extcodehash(data2), DATA2_CODEHASH)) { fail(11) }
-                extcodecopy(data2, add(M_DATA, 49150), 1, DATA2_LEN)
+                extcodecopy(data2, add(M_DATA, 32768), 1, DATA2_LEN)
                 // Path-only transactions authenticate exactly one claim. Indices are full EVM
                 // words, followed by slot-major leaf hashes. No field checks depend on these
                 // supplied indices until the verified prefix independently reproduces the claim.

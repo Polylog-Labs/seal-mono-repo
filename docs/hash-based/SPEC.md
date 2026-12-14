@@ -3222,6 +3222,11 @@ Instructions are 8 bytes, `op | dst | a | b`:
   have no other use) becomes one instruction. After merging repeated operands, two
   terms with weights (1, 1) use `ADD` and weights (1, p − 1) use `SUB` in operand order.
   Each saves the 8-byte term word. Other linear forms use `LIN`.
+* Allocate constant slots only for operands read by the emitted program or by a
+  constraint fold. A constant used only as a linear weight stays in the coefficient
+  table. For the 16-slot key, the 165 constant slots and 30 temporaries bring V to
+  1,760 words. The 48,320 data bytes occupy three contracts with 16,384, 16,384 and
+  15,552 payload bytes respectively. Each runtime also has a leading STOP byte.
 * Each table checks `folded == quotient · Z_H(ζ)`, without inverting Z_H.
 * The quotient is recombined from its chunks with the constants
   `K_c = Π_{j≠c} 1/(s_c^N·s_j^{−N} − 1)` of the key.

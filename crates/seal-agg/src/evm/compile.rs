@@ -206,6 +206,23 @@ pub fn compile(key: &RootKey) -> Compiled {
         })
         .collect();
 
+    // A constant folded into a linear coefficient needs no slot in V. Use the
+    // same operand list for pool allocation, liveness and emission. A constraint
+    // may itself be a constant, in which case OP_FOLD reads its slot directly.
+    fn operands(nodes: &[Node], lin: &Lin, k: usize) -> Vec<u32> {
+        if lin.absorbed[k] {
+            return Vec::new();
+        }
+        if let Some(ts) = &lin.terms[k] {
+            return ts.iter().map(|x| x.0).collect();
+        }
+        match nodes[k] {
+            Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => vec![a, b],
+            Node::Neg(a) => vec![a],
+            _ => Vec::new(),
+        }
+    }
+
     // Constant pool (constant leaves, slots of V) and the linear coefficients (a table of their own).
     fn interner() -> (Vec<u32>, HashMap<u32, usize>) {
         (Vec::new(), HashMap::new())
@@ -219,9 +236,19 @@ pub fn compile(key: &RootKey) -> Compiled {
     let mut pool_t = interner();
     let mut coef_t = interner();
     for (t, lin) in key.tables.iter().zip(&lins) {
-        for n in &t.program.nodes {
+        let nodes = &t.program.nodes;
+        let mut read = vec![false; nodes.len()];
+        for &r in &t.program.roots {
+            read[r as usize] = true;
+        }
+        for k in 0..nodes.len() {
+            for o in operands(nodes, lin, k) {
+                read[o as usize] = true;
+            }
+        }
+        for (n, used) in nodes.iter().zip(read) {
             match n {
-                Node::Const(c) => {
+                Node::Const(c) if used => {
                     intern(&mut pool_t, *c);
                 }
                 Node::ExtConst(_) => {
@@ -238,7 +265,6 @@ pub fn compile(key: &RootKey) -> Compiled {
     }
     let (pool, pool_map) = pool_t;
     let (coef, coef_map) = coef_t;
-    let pool_at = |c: u32| pool_map[&c];
     let coef_at = |c: u32| coef_map[&c];
     let consts = next;
     next += pool.len();
@@ -292,23 +318,11 @@ pub fn compile(key: &RootKey) -> Compiled {
                 Node::IsFirst => sel + 3 * i,
                 Node::IsLast => sel + 3 * i + 1,
                 Node::IsTransition => sel + 3 * i + 2,
-                Node::Const(c) => consts + pool_at(c),
+                Node::Const(c) => consts + pool_map[&c],
                 Node::ExtConst(_) => unreachable!(),
                 _ => return None,
             })
         };
-        // Operands of every emitted node (linear nodes: their terms).
-        let operands = |k: usize| -> Vec<u32> {
-            if let Some(ts) = &lin.terms[k] {
-                return ts.iter().map(|x| x.0).collect();
-            }
-            match nodes[k] {
-                Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => vec![a, b],
-                Node::Neg(a) => vec![a],
-                _ => vec![],
-            }
-        };
-        let emitted = |k: usize| leaf(&nodes[k]).is_none() && !lin.absorbed[k];
         // Constraint global index per root position; roots may repeat nodes.
         let mut folds_of: HashMap<u32, Vec<usize>> = HashMap::new();
         for (g, &r) in roots.iter().enumerate() {
@@ -317,10 +331,8 @@ pub fn compile(key: &RootKey) -> Compiled {
         // Last use of every node (its own index when it is only folded).
         let mut last = vec![0usize; nodes.len()];
         for k in 0..nodes.len() {
-            if emitted(k) {
-                for o in operands(k) {
-                    last[o as usize] = k;
-                }
+            for o in operands(nodes, lin, k) {
+                last[o as usize] = k;
             }
         }
         for &r in roots {
@@ -334,6 +346,9 @@ pub fn compile(key: &RootKey) -> Compiled {
             prog.push(ins(OP_FOLD, 0, s, apow + (n_roots - 1 - g)))
         };
         for (k, n) in nodes.iter().enumerate() {
+            if matches!(n, Node::Const(c) if !pool_map.contains_key(c)) {
+                continue;
+            }
             if let Some(s) = leaf(n) {
                 slot[k] = s;
                 for &g in folds_of.get(&(k as u32)).map(Vec::as_slice).unwrap_or(&[]) {
@@ -344,7 +359,7 @@ pub fn compile(key: &RootKey) -> Compiled {
             if lin.absorbed[k] {
                 continue;
             }
-            let ops = operands(k);
+            let ops = operands(nodes, lin, k);
             // Release temporaries whose last use is this node, then take a register.
             for &o in &ops {
                 let o = o as usize;

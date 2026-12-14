@@ -138,7 +138,7 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
   let extra := if root then [("P", 2130706433), ("CD_TERMINALS", layout.start), ("NUM_TERMINALS", layout.terminals),
     ("FINAL_LEN", layout.finalCount), ("R_MONTY",33554430), ("LOG_MAX",24), ("NUM_QUERIES",rootQueries), ("POW_BITS",rootPowBits),
     ("GI4",rootGi4), ("GI8",rootGi8), ("SLOT_FRI0",24), ("NUM_FRI_ROUNDS",rootLogArities.length), ("NUM_HEIGHTS",rootHeights.length),
-    ("D_HEIGHT",15608), ("D_ARITY",15920), ("D_FRIRO",15984), ("DATA0_LEN",24575)] else [("OPENED_BYTES", 20 * layout.opened)]
+    ("D_HEIGHT",12632), ("D_ARITY",12944), ("D_FRIRO",13008), ("DATA0_LEN",16384)] else [("OPENED_BYTES", 20 * layout.opened)]
   unless root || (layout.terminals == 0 && layout.finalCount == 1) do
     throw (IO.userError s!"unexpected layout of {name}")
   let lines := (key.splitOn "\n").map (·.trimAscii.toString)
@@ -307,15 +307,15 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
     | throw (IO.userError s!"{stem}: missing first data literal")
   let [hex, tail] := lit.splitOn "\";" | throw (IO.userError s!"{stem}: unterminated data literal")
   unless head.contains ("contract " ++ stem ++ "Data0 {") && hex.startsWith "00" &&
-      hex.length == (24575+1)*2 &&
+      hex.length == (16384+1)*2 &&
       String.intercalate " " ((tail.splitToList Char.isWhitespace).filter (!·.isEmpty)) ==
         "assembly { return(add(d, 32), mload(d)) } } }" do
     throw (IO.userError s!"{stem}: unexpected first root data image")
   -- Each D_SLOT triple ends with a projection shift. Check every tree, including
   -- the four lower-height rows injected from the end of each query's calldata.
   let shifts := (List.range 4).flatMap fun t => rootHeights.zipIdx.map fun (h, i) =>
-    (15632 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
-  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn),
+    (12656 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
+  for (offset, entries) in [(12632,rootHeights),(12944,rootLogArities),(13008,rootRollIn),
       (6524 + 32*4,[rootGi8]),(6524 + 64*4,[rootGi4])] ++ shifts do
     let expected := String.join (entries.map fun n =>
       let digits := Nat.toDigits 16 n
@@ -371,7 +371,7 @@ private meta def checkSplitRoot (dir templates : System.FilePath) : IO Unit := d
   for (name, value) in [("NUM_QUERIES", SealPool.SplitRoot.queries), ("LOG_MAX", 24),
       ("NUM_INPUT_SLOTS", SealPool.SplitRoot.columns false),
       ("SLOT_FRI0", SealPool.SplitRoot.columns false),
-      ("D_SLOT", 15632), ("D_SLOT_LEN", 12 * SealPool.SplitRoot.columns false),
+      ("D_SLOT", 12656), ("D_SLOT_LEN", 12 * SealPool.SplitRoot.columns false),
       ("NUM_FRI_ROUNDS", SealPool.SplitRoot.columns true),
       ("CD_QUERIES", rootQueryOffset), ("PER_QUERY", rootQueryStride),
       ("CD_SIBLINGS", SealPool.SplitRoot.prefixSize)] do

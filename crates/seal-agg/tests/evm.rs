@@ -256,6 +256,37 @@ fn p100_program_stats() {
     }
 }
 
+/// An isolated constant root must survive, even when a different constant
+/// occurs only as a coefficient. Use small synthetic programs in the real layout.
+#[test]
+fn constant_pool_keeps_folded_leaves_and_omits_weights() {
+    use seal_agg::cfg::EF;
+    let (mut key, _, _) = fixture();
+    for table in &mut key.tables {
+        table.program.nodes = vec![
+            Node::Const(17),
+            Node::Const(7),
+            Node::Const(3),
+            Node::Mul(1, 2),
+        ];
+        table.program.roots = vec![0, 3];
+    }
+    let compiled = compile(&key);
+    let v = &compiled.v;
+    assert_eq!(v.pool, [17, 7]);
+    assert_eq!(v.coef, [3]);
+    let mut registers = vec![EF::ZERO; v.len];
+    registers[v.apow] = EF::ONE;
+    registers[v.apow + 1] = EF::from(F::new(2));
+    for (i, &x) in v.pool.iter().enumerate() {
+        registers[v.consts + i] = EF::from(F::new(x));
+    }
+    for program in &compiled.programs {
+        let folded = run(program, &mut registers, &v.coef);
+        assert_eq!(folded, EF::from(F::new(17 * 2 + 7 * 3)));
+    }
+}
+
 /// The interpreter programs (register-allocated, leaves in fixed slots) fold every table's
 /// constraints to the flat verifier's values.
 #[test]
@@ -295,6 +326,9 @@ fn p100_compiled_programs_match() {
         n,
         8 * n
     );
+    // Every allocated constant must be read by an emitted instruction. Check the
+    // encoded slots, including pairs that refer to the separate coefficient table.
+    let mut read = vec![false; c.v.len];
     for (i, p) in c.programs.iter().enumerate() {
         let (mut ops, mut terms, mut pc) = ([0usize; 10], 0usize, 0usize);
         while pc < p.len() {
@@ -313,8 +347,16 @@ fn p100_compiled_programs_match() {
                         pc - 1
                     );
                 }
+                for term in 0..n {
+                    let shift = if term % 2 == 0 { 48 } else { 16 };
+                    read[((p[pc + term / 2] >> shift) & 0xffff) as usize] = true;
+                }
                 terms += n;
                 pc += n.div_ceil(2);
+            } else {
+                for shift in [24, 8] {
+                    read[((p[pc - 1] >> shift) & 0xffff) as usize] = true;
+                }
             }
         }
         eprintln!(
@@ -322,4 +364,5 @@ fn p100_compiled_programs_match() {
             i, v.key.tables[i].name, ops[1], ops[2], ops[3], ops[4], ops[6], ops[9], terms
         );
     }
+    assert!(read[c.v.consts..c.v.tmp].iter().all(|&used| used));
 }
