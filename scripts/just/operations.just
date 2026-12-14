@@ -20,6 +20,11 @@ check-sepolia-release:
 check-sepolia-batches from_block to_block:
     @{{node}} scripts/release/sepolia-batches.ts "$@"
 
+# Check a finalized four-call batch against the Sepolia verifier and both configured providers.
+[group('release')]
+check-sepolia-route inputs fri certification settlement:
+    @{{node}} scripts/release/sepolia-route.ts "$@"
+
 # Package the built wallet as a relayer-served mirror site (run just build-web first).
 [group('release')]
 mirror-package *args:
