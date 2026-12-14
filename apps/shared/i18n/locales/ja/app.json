@@ -4980,5 +4980,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "メールアドレスやウォレットは不要です。復元ファイルは今すぐでも後からでも保存できます。",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "このパスワードはこのブラウザでSEALのロックを解除します。別の端末でのアカウント復元には使えません。",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "コードが一致しません。このアカウントの最新のPDFを開くか、ファイルを選択してください。",
+  "The swap settled. Refresh your account to see your updated balance.": "スワップが決済されました。アカウントを更新して最新の残高を確認してください。",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "スワップの決済を確認できませんでした。まだ決済される可能性があります。ノートは{0}まで確保されます。再度取引する前に、アカウントを更新して残高を確認してください。",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "スワップの決済を確認できませんでした。再度取引する前に、アカウントを更新して残高を確認してください。",
   "Invalid setup code.": "設定コードが無効です。"
 }

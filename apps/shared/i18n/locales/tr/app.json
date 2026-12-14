@@ -5081,5 +5081,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "E-posta veya cüzdan gerekmez. Kurtarma dosyanızı şimdi veya daha sonra kaydedebilirsiniz.",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "Bu parola bu tarayıcıda SEAL’in kilidini açar. Başka bir cihazda hesabınızı geri yükleyemez.",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "Kod eşleşmiyor. Bu hesabın en son PDF’sini açın veya doğrudan dosyayı seçin.",
+  "The swap settled. Refresh your account to see your updated balance.": "Takas tamamlandı. Yeni bakiyenizi görmek için hesabınızı yenileyin.",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Takası onaylayamadık. Takas hâlâ gerçekleşebilir. Notlarınız saat {0} olana kadar ayrılmış kalır. Tekrar işlem yapmadan önce hesabınızı yenileyin ve bakiyenizi kontrol edin.",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Takası onaylayamadık. Tekrar işlem yapmadan önce hesabınızı yenileyin ve bakiyenizi kontrol edin.",
   "Invalid setup code.": "Kurulum kodu geçersiz."
 }

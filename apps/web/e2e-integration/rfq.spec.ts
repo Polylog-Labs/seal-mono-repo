@@ -238,6 +238,10 @@ test("private quote: a refused leg needs a reviewed split before a market order 
     expect(quoteId).toBe(quote.quoteId);
     expect(leg.pv).toHaveLength(76);
     expect(leg.proof).toMatch(/^0x[0-9a-f]+$/i);
+    // Keep the reply pending until the proof can no longer be cancelled.
+    await expect(
+      page.getByRole("button", { name: "Cancel proof generation" }),
+    ).toHaveCount(0);
     await route.fulfill({ json: refused });
   });
   // A refusal is the expected outcome here. The success helper treats
@@ -245,7 +249,13 @@ test("private quote: a refused leg needs a reviewed split before a market order 
   await confirmReview(page, "Review trade", "Accept quote");
   const refusal = dock(page).getByRole("dialog", { name: "Request status" });
   await expect(refusal).toBeVisible({ timeout: 300_000 });
-  await expect(refusal).toContainText(refused.reason);
+  await expect(refusal).toContainText(
+    "We couldn’t confirm the swap. It may still settle.",
+  );
+  await expect(refusal).not.toContainText("nothing was traded");
+  await expect(refusal.getByRole("button", { name: "Use Swap" })).toHaveCount(
+    0,
+  );
   await expect(refusal).toContainText("Your notes stay reserved until");
   await page.keyboard.press("Escape");
   await expect(refusal).toBeHidden();

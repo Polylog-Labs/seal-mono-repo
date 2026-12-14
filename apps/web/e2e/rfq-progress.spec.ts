@@ -54,17 +54,17 @@ test("the settlement transaction is linked once it is found", async ({
   });
 });
 
-test("a trade the maker didn't settle marks the step it stopped at", async ({
+test("a quote that expires during proving marks the step it stopped at", async ({
   page,
 }, testInfo) => {
-  await page.goto(fixture("view=failed&stage=accepted"));
+  await page.goto(fixture("view=failed&stage=proving"));
   const panel = page.getByRole("dialog", { name: "Request status" });
   const steps = panel
     .getByRole("list", { name: "Steps" })
     .getByRole("listitem");
-  await expect(steps.nth(1)).toHaveAttribute("data-state", "done");
-  await expect(steps.nth(2)).toHaveAttribute("data-state", "failed");
-  await expect(steps.nth(2)).toContainText("Maker signed its side, failed");
+  await expect(steps.nth(0)).toHaveAttribute("data-state", "failed");
+  await expect(steps.nth(0)).toContainText("Generating proof, failed");
+  await expect(steps.nth(1)).toHaveAttribute("data-state", "waiting");
   await expect(panel.getByRole("alert")).toContainText(
     "The maker didn’t settle, so nothing was traded.",
   );
