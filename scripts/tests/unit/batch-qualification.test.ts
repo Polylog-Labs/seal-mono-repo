@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { batchLimits } from "../../lib/batch-cgroup.ts";
 import {
   batchBinaries,
   batchHost,
@@ -9,6 +10,60 @@ import {
   checkSettlementBinaries,
   takeAppBinaries,
 } from "../../lib/batch-qualification.ts";
+
+function limits(files: Record<string, string>) {
+  return batchLimits(async (path) => {
+    if (Object.hasOwn(files, path)) return files[path];
+    throw Object.assign(new Error("absent"), { code: "ENOENT" });
+  });
+}
+
+test("qualification separates CPU bandwidth and both memory thresholds across ancestors", async () => {
+  const root = "/sys/fs/cgroup";
+  const team = root + "/group";
+  const service = team + "/operator";
+  assert.deepEqual(
+    await limits({
+      "/proc/self/cgroup": "0::/group/operator\n",
+      [service + "/cgroup.procs"]: `0\n${process.pid}\n`,
+      [service + "/memory.high"]: "2048\n",
+      [service + "/memory.max"]: "max\n",
+      [service + "/cpu.max"]: "154000 100000\n",
+      [team + "/memory.high"]: "4096\n",
+      [team + "/memory.max"]: "8192\n",
+      [team + "/cpu.max"]: "90000 50000\n",
+      [root + "/cpu.max"]: "max 100000\n",
+    }),
+    { memoryHighBytes: 2048, memoryMaxBytes: 8192, cpuQuotaCores: 1.54 },
+  );
+});
+
+test("qualification distinguishes absent limits from unreadable cgroup data", async () => {
+  const root = "/sys/fs/cgroup";
+  const base = {
+    "/proc/self/cgroup": "0::/\n",
+    [root + "/cgroup.procs"]: String(process.pid),
+  };
+  assert.deepEqual(await limits(base), {
+    memoryHighBytes: null,
+    memoryMaxBytes: null,
+    cpuQuotaCores: null,
+  });
+  assert.equal(await limits({ "/proc/self/cgroup": "1:cpu:/service" }), null);
+  assert.equal(await limits({ "/proc/self/cgroup": "0::/../wrong" }), null);
+  assert.equal(await limits({ ...base, [root + "/cgroup.procs"]: "0" }), null);
+  assert.equal(await limits({ ...base, [root + "/cpu.max"]: "1 0" }), null);
+  assert.equal(
+    await limits({ ...base, [root + "/memory.max"]: "unknown" }),
+    null,
+  );
+  assert.equal(
+    await batchLimits(async () => {
+      throw new Error("denied");
+    }),
+    null,
+  );
+});
 
 test(
   "Linux qualification distinguishes process memory from host RAM",
