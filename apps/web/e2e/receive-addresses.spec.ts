@@ -6,7 +6,6 @@ import { FrameReader, frameAddress } from "../src/address-qr";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import {
-  clearSiteData,
   createAccount,
   lockAccount,
   unlockAccount,
@@ -105,14 +104,17 @@ async function openAddresses(page: Page) {
 
 test("the private address is shareable, usable in Send, and recovered from a backup", async ({
   page,
+  browser,
+  baseURL,
 }) => {
   test.setTimeout(240_000);
   // Screenshots at other sizes: SEAL_ACCOUNT_WIDTHS=390 SEAL_ACCOUNT_THEMES=dark
   const width = Number(process.env.SEAL_ACCOUNT_WIDTHS ?? "1440");
-  await page.setViewportSize({ width, height: width < 760 ? 844 : 1000 });
-  await page.emulateMedia({
-    colorScheme: process.env.SEAL_ACCOUNT_THEMES === "dark" ? "dark" : "light",
-  });
+  const viewport = { width, height: width < 760 ? 844 : 1000 };
+  const colorScheme =
+    process.env.SEAL_ACCOUNT_THEMES === "dark" ? "dark" : "light";
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ colorScheme });
   await installPool(page, mock);
   const { password, file: recovery } = await createAccount(page);
   // Send options are available only when the account holds an asset.
@@ -179,7 +181,7 @@ test("the private address is shareable, usable in Send, and recovered from a bac
   ).toBeDisabled();
   await shot(page, "addresses-2-link");
 
-  // Save the account file now, clear the device, and restore it with the recovery words.
+  // Save the account file now, then restore it with the recovery words on a fresh device.
   // Settings, opened in the app: a new navigation would ask for the password again.
   await page
     .getByRole("button", { name: "Settings", exact: true })
@@ -189,14 +191,22 @@ test("the private address is shareable, usable in Send, and recovered from a bac
   const downloaded = page.waitForEvent("download");
   await section.getByRole("button", { name: "Download", exact: true }).click();
   const file = (await (await downloaded).path())!;
-  await clearSiteData(page);
-  await installPool(page, mock);
-  await restoreAccount(page, recovery, password, { accountFile: file });
-  expect(await privateAddress(page)).toBe(main);
-  const again = await openAddresses(page);
-  await expect(
-    again.getByRole("textbox", { name: "Your private address", exact: true }),
-  ).toHaveValue(main);
+  // A second context cannot reuse the sender's unlocked session or IndexedDB.
+  // Keep the first context open so both downloads remain available.
+  const fresh = await browser.newContext({ baseURL, viewport, colorScheme });
+  try {
+    const restored = await fresh.newPage();
+    await installPool(restored, mock);
+    await restoreAccount(restored, recovery, password, { accountFile: file });
+    expect(await privateAddress(restored)).toBe(main);
+    const again = await openAddresses(restored);
+    await expect(
+      again.getByRole("textbox", { name: "Your private address", exact: true }),
+    ).toHaveValue(main);
+    expect(await shownAddress(restored)).toBe(main);
+  } finally {
+    await fresh.close();
+  }
 });
 
 test("a payment link opens a claim panel that waits for an account", async ({
