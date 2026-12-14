@@ -51,11 +51,11 @@ def Client (H : Hash Digest) (permute : Permute) (s : RecursiveStatements.Slot F
 
 /-- Local evidence extracted from a root proof and its recursive children.
 Each published digest is linked to its producing circuit rows. -/
-structure ExtractedBatch (H : Hash Digest) (permute : Permute) (c : Capacity)
+structure BatchRows (valid : RecursiveStatements.Slot Field → Prop) (permute : Permute) (c : Capacity)
     (publicDigest : Fin 16 → Field) where
   slots : Slots Field c.height
   childDigest : RecursiveStatements.Digest Field
-  children : StatementReexport.PublishedTree permute (Client H permute) c.height childDigest
+  children : StatementReexport.PublishedTree permute valid c.height childDigest
   kTree : StatementSponge.TreeRun 0 permute slots childDigest
   wires : Fin (152*c.slots) → KStatement.Limb
   bits : Fin c.slots → Fin 76 → KStatement.Bits 31
@@ -69,6 +69,11 @@ structure ExtractedBatch (H : Hash Digest) (permute : Permute) (c : Capacity)
   wrap : StatementReexport.Checks wrapLayer
     (fun j => (states (KAbsorb.blocks c.slots) (j.castLE (by decide))).toNat) wrapped
   root : StatementReexport.Checks rootLayer wrapped publicDigest
+
+/-- The batch argument only needs the settlement consequences of each leaf.
+A more concrete extractor can supply the trace checks instead. -/
+abbrev ExtractedBatch (H : Hash Digest) (permute : Permute) :=
+  BatchRows (Client H permute) permute
 
 def PerSlot (H : Hash Digest) (permute : Permute) {n : ℕ}
     (rows : Fin n → Slot) (ledger : Fin n → List Note) (settled : Fin n → Prop) : Prop :=
