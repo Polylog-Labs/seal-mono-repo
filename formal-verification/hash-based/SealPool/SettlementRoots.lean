@@ -52,7 +52,7 @@ private theorem append (h : SettlementRoots dep s)
 private theorem current : PrefixRoot dep.H s.leaves (currentRoot dep.H s) :=
   ⟨_, List.prefix_refl _, rfl⟩
 
-private theorem selected (h : SettlementRoots dep s) {r : D}
+theorem selected (h : SettlementRoots dep s) {r : D}
     (ok : s.rootTime r ≠ 0 ∨ r = currentRoot dep.H s) : PrefixRoot dep.H s.leaves r := by
   rcases ok with old | rfl
   · exact h.known _ old
@@ -91,22 +91,20 @@ private theorem used (h : SettlementRoots dep s) (r : D) (now : Nat) :
 
 /-- Direct acceptance can record the current root on demand. Its
 timestamp would be the current block, so that case cannot refund. -/
-private theorem direct_delay {st : TxStmt D} {w : TxWitness D} {now : Nat}
+theorem refund_before {st : TxStmt D} {now : Nat}
     (ok : s.rootTime st.root ≠ 0 ∨ st.root = currentRoot dep.H s)
     (delay : st.refund = true →
-      (useRoot dep.H now s st.root).rootTime st.root + REFUND_DELAY ≤ now) :
-    MatureRefund (useRoot dep.H now s st.root) (.tx st w now) := by
-  intro refund
+      (useRoot dep.H now s st.root).rootTime st.root + REFUND_DELAY ≤ now)
+    (refund : st.refund = true) :
+    s.rootTime st.root ≠ 0 ∧ s.rootTime st.root + REFUND_DELAY ≤ now := by
   have bound := delay refund
-  refine ⟨?_, bound⟩
-  change (useRoot dep.H now s st.root).rootTime st.root ≠ 0
   by_cases fresh : s.rootTime st.root = 0
   · have same := ok.resolve_left (fun ne => ne fresh)
     rw [same] at fresh bound
     simp [useRoot, commit, fresh, REFUND_DELAY] at bound
     omega
-  · rw [useRoot_known _ _ _ fresh]
-    exact fresh
+  · rw [useRoot_known _ _ _ fresh] at bound
+    exact ⟨fresh, bound⟩
 
 private theorem accept {st : TxStmt D} {w : TxWitness D} {mid : State D}
     {recipient relayer fee : Nat} (h : SettlementRoots dep s)
@@ -152,7 +150,11 @@ private theorem step {c : Call D} (h : SettlementRoots dep s) (run : Step dep en
   | commitRoot => exact h.committed _
   | transact _ tx | transactForAction _ tx =>
     obtain ⟨_, _, scope, _, _, ok, delay, _, _, _, _, settle, pay⟩ := tx
-    exact (h.used _ _).accept scope (h.selected ok) (direct_delay ok delay) settle pay
+    refine (h.used _ _).accept scope (h.selected ok) ?_ settle pay
+    intro refund
+    have known := (refund_before ok delay refund).1
+    rw [useRoot_known _ _ _ known]
+    exact ⟨known, (refund_before ok delay refund).2⟩
   | @consolidate st _ _ _ _ w _ tx =>
     obtain ⟨_, _, _, scope, _, ok, _, _, ins⟩ := tx
     unfold insertLeaves at ins
