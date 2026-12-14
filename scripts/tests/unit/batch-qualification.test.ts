@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { settlementWaitMs } from "../support/batch-timeouts.ts";
 import { batchLimits } from "../../lib/batch-cgroup.ts";
 import {
   batchBinaries,
@@ -10,6 +11,13 @@ import {
   checkSettlementBinaries,
   takeAppBinaries,
 } from "../../lib/batch-qualification.ts";
+
+test("settlement checks outlast the full default or configured proof attempt", () => {
+  assert.equal(settlementWaitMs(), 35 * 60_000);
+  assert.equal(settlementWaitMs(60), 35 * 60_000);
+  assert.equal(settlementWaitMs(1_800), 35 * 60_000);
+  assert.equal(settlementWaitMs(3_600), 65 * 60_000);
+});
 
 function limits(files: Record<string, string>) {
   return batchLimits(async (path) => {

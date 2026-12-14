@@ -26,6 +26,7 @@ import {
 import {
   addressOf,
   balances,
+  BATCH_TEST_TIMEOUT,
   batchQueue,
   nav,
   person,
@@ -36,11 +37,12 @@ import {
   relayer,
   seal,
   send,
+  SETTLEMENT_TIMEOUT,
   waiting,
 } from "./fixtures/batch";
 import { restoreForkClock, rpc } from "./fixtures/environment";
 
-// Five to eight browser proofs, a deposit for each, and an aggregated proof.
+// The direct recovery cases only wait for individual browser proofs.
 test.setTimeout(2_700_000);
 
 /** One display step of an ETH amount on the Overview (it is cut down, never rounded up). */
@@ -226,6 +228,7 @@ const unexpected = (problems: string[]) =>
 test("of two batched payments, the one that settled shows settled and the other's funds come back, from chain data alone", async ({
   browser,
 }) => {
+  test.setTimeout(BATCH_TEST_TIMEOUT);
   test.skip(!seal.batchSettlement, "this deployment has no batch settlement");
   const alice = await person(browser);
   const bob = await person(browser);
@@ -292,7 +295,7 @@ test("of two batched payments, the one that settled shows settled and the other'
     // The batch settles four slots, Alice's first among them, and nothing else.
     await expect
       .poll(async () => (await poolBatches(from)).map((b) => b.settled), {
-        timeout: 1_500_000,
+        timeout: SETTLEMENT_TIMEOUT,
         intervals: [5_000],
       })
       .toEqual([4]);
@@ -346,6 +349,7 @@ test("of two batched payments, the one that settled shows settled and the other'
 test("of several batched payments, those that settled show settled and the rest come back, while the relayer no longer knows any", async ({
   browser,
 }) => {
+  test.setTimeout(BATCH_TEST_TIMEOUT);
   test.skip(!seal.batchSettlement, "this deployment has no batch settlement");
   const alice = await person(browser);
   const bob = await person(browser);
@@ -406,7 +410,7 @@ test("of several batched payments, those that settled show settled and the rest 
 
     await expect
       .poll(async () => (await poolBatches(from)).map((b) => b.settled), {
-        timeout: 1_500_000,
+        timeout: SETTLEMENT_TIMEOUT,
         intervals: [5_000],
       })
       .toEqual([4]);
