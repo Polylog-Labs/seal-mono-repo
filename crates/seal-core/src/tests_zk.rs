@@ -14,7 +14,7 @@ use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField32};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use seal_air::consolidate::{ConsolidateAir, Layout as ConsolidateLayout};
-use seal_air::params::{TAG_NF, TAG_NF_DUMMY};
+use seal_air::params::{DOMAIN_LIMBS, TAG_NF, TAG_NF_DUMMY};
 use seal_air::transact::{Layout as TransactLayout, QUOTIENT_CHUNKS, TransactAir};
 
 use crate::config::{EXT_DEGREE, NUM_RANDOM_CODEWORDS, P100, P100T, Profile, SALT};
@@ -562,7 +562,7 @@ fn consolidation_public_values_see_secrets_only_through_their_hashes() {
 }
 
 /// A real and a dummy nullifier are one function, `compress(X, out(tag ‖ key ‖ index lanes ‖
-/// scope))`: the two key inputs differ only in the lane-0 tag (and the index lanes, 0 for a
+/// scope))`: the two key inputs differ only in the four-byte domain tag (and the index lanes, 0 for a
 /// dummy). The witness APIs of both AIRs produce exactly these (SPEC §1.5).
 #[test]
 fn real_and_dummy_nullifiers_have_one_shape() {
@@ -575,8 +575,8 @@ fn real_and_dummy_nullifiers_have_one_shape() {
         let real = nk_input(TAG_NF, &sk, index, &sc);
         let dummy = nk_input(TAG_NF_DUMMY, &sk, 0, &sc);
         let real_at_0 = nk_input(TAG_NF, &sk, 0, &sc);
-        assert_ne!(real_at_0[0], dummy[0]);
-        assert_eq!(real_at_0[1..], dummy[1..]);
+        assert_ne!(real_at_0[..DOMAIN_LIMBS], dummy[..DOMAIN_LIMBS]);
+        assert_eq!(real_at_0[DOMAIN_LIMBS..], dummy[DOMAIN_LIMBS..]);
         assert_eq!(nullifier(&sk, &x, index, &sc), compress(&x, &out(real)));
         assert_eq!(nullifier_dummy(&sk, &x, 0, &sc), compress(&x, &out(dummy)));
 

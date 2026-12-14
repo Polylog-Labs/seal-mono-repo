@@ -166,6 +166,19 @@ grinding are disabled. These are research parameters for the new trace.
 | Recursive layer | 4 | 48 | 16 | BLAKE3 |
 | EVM-facing batch root | 8 | 20 | 24 | Keccak-256 |
 
+The profiles below are the inputs to the client comparison. The last column
+uses the earlier BCHKS25 count. The other estimates use DKT26. P100 is a
+comparison profile. The inner profile is the client configuration for aggregation.
+See the [per-term results](SOUNDNESS.md#blake3-branch) for the scope of these numbers.
+
+| Relation and profile | log₂ blowup | Queries | Query PoW | Query bits | Minimum | Sum bound | BCHKS25 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Transact P100T | 7 | 24 | 24 | 106.13 | 105.94 | 105.03 | 103.33 |
+| Consolidation P100T | 7 | 24 | 24 | 105.61 | 105.61 | 104.77 | 102.66 |
+| Transact P100 | 7 | 27 | 16 | 107.38 | 107.38 | 106.48 | 104.50 |
+| Consolidation P100 | 7 | 27 | 16 | 106.79 | 106.79 | 106.01 | 104.12 |
+| Transact P100_BATCH inner | 6 | 34 | 16 | 112.22 | 111.17 | 110.60 | 107.64 |
+
 The [benchmark](../../benchmarks/blake3/PROOFS.md) distinguishes the first measurement
 using the original parameters from the new configuration. Round estimates for an
 individual statement do not establish end-to-end protocol soundness.
@@ -827,7 +840,7 @@ with `publicOut = 0`, or publicly with `publicOut = fee`; a self-submitted one h
 
 | Columns | Name | Contents |
 |---|---|---|
-| 0..164 | Poseidon1 | one permutation per row (`crates/seal-air/src/trace/poseidon.rs`) |
+| 0..164 | Poseidon1 | one complete compression per 32 rows (`crates/seal-air/src/trace/blake3.rs`) |
 | 164 | `bit` | path direction |
 | 165, 166 | `alo`, `ahi` | index accumulators |
 | 167 | `d` | dummy bit of the current input |
@@ -936,21 +949,17 @@ count and degree, and a unit test checks both. The emission order is listed in
 
 ### 2.8 Proof system and measurements (P100T)
 
-Profile P100T (§0.6): ZK uni-STARK (`HidingFriPcs`, salted MMCS, OS randomness), blowup 2^10,
-17 queries, arity 8, 22-bit query PoW, keccak Merkle trees and transcript.
+The [P100T profile](#06-proof-system-and-profiles) uses Keccak-256 commitments and transcript.
+Each BLAKE3 operation occupies 32 rows. A statement selector fires on the last row of a block.
 
 | | TransactAir⟨2, 3⟩ |
 |---|---|
-| Trace | 256 × 207 (138 rows used) |
-| Constraints (max degree) | 486 (3) |
-| Public values | 76 |
-| Interactive round estimate (Plonky3, `Profile::security_of`) | **105 bits** (`p100t_security_of_transact_air`); 105.67 recomputed term by term, 103.22 with BCHKS25's count (`docs/hash-based/SOUNDNESS.md`) |
-| Prove (native, multi-threaded, M4 Pro) | about 0.1–0.5 s; 0.31–0.67 s per proof in `seal-stark demo-transact` on a shared machine |
-| Peak RSS of `seal-stark demo-transact` (two proofs) | 875–884 MB |
-| Proof calldata (flat EVM encoding, §0.8) | 79,264–79,456 bytes (committed fixtures) |
-| Prove in a browser (WASM, §7.5) | 1.2–1.8 s with threads, 5.9–12.0 s on one thread |
+| Trace | 8192 × 411 |
+| Constraints (max degree) | 3064 (4) |
+| Public values | 124 |
+| Interactive round estimate | 105 bits |
 
-The proof size varies with query collisions in the pruned Merkle paths.
+The [direct measurements](../../benchmarks/blake3/PROOFS.md) include proof size, time and memory.
 
 ### 2.9 Tests
 
@@ -996,8 +1005,8 @@ layout and constraints apart from trace generation (the "processor") and from th
 | Path | Role |
 |---|---|
 | `crates/seal-air/src/params.rs` | Statement parameters: digest size, tree depth, domain tags |
-| `crates/seal-air/src/trace/poseidon.rs` | The Poseidon1-16 column block (164 columns) and its named offsets |
-| `crates/seal-air/src/constraints/poseidon.rs` | The permutation sub-AIR, on every row |
+| `crates/seal-air/src/trace/blake3.rs` | The BLAKE3 block (352 columns), selectors and named offsets |
+| `crates/seal-air/src/constraints/blake3.rs` | The permutation sub-AIR, on every row |
 | `crates/seal-air/src/constraints/merkle.rs` | Path bits, path chaining, index accumulators |
 | `crates/seal-air/src/constraints/note.rs` | Note and nullifier input shapes and row links |
 | `crates/seal-air/src/constraints/public.rs` | Binding of trace cells to public values |
@@ -2311,7 +2320,7 @@ For the output: `cmOut = cm(out(TAG_PRE ‖ pk(sk) ‖ blind), asset, shares)`. 
 
 | Columns | Name | Contents |
 |---|---|---|
-| 0..164 | Poseidon1 | one permutation per row |
+| 0..164 | Poseidon1 | one complete compression per 32 rows |
 | 164 | `bit` | path direction |
 | 165, 166 | `alo`, `ahi` | index accumulators |
 | 167 | `d` | dummy bit of the current input |
@@ -2402,38 +2411,18 @@ The emission order is listed in `seal_air::consolidate`.
 
 ### 6.8 Proof system, measurements and tests
 
-P100T, as for transact (§0.6, §2.8): ZK uni-STARK, blowup 2^10, 17 queries, arity 8, 22-bit
-query PoW, keccak trees and transcript.
+The same direct P100T profile applies to consolidation. The eight input blocks support
+a mix of real and dummy inputs. Each BLAKE3 operation occupies 32 rows.
 
 | | ConsolidateAir⟨8, 1⟩ |
 |---|---|
-| Trace | 512 × 206 |
-| Constraints (max degree) | 394 (3) |
-| Public values | 93 |
-| Periodic columns | 25 (15 of period 64) |
-| Interactive round estimate (`Profile::security_of`) | 105 bits (`p100t_security_of_consolidate_air` asserts ≥ 100); 105.31 recomputed, 102.49 with BCHKS25's count |
-| FRI folding (log₂ arities) | 3, 3, 3, 1 |
-| Prove (native, `seal-stark demo-consolidate`, M4 Pro, shared machine) | 0.65–0.85 s per proof |
-| Peak RSS of `seal-stark demo-consolidate` (two proofs) | 1.72–1.73 GB |
-| Proof calldata (flat EVM encoding) | 83,740–86,428 bytes (committed fixtures) |
-| Prove in a browser (WASM, §7.5) | 2.0–3.5 s with threads |
+| Trace | 16384 × 418 |
+| Constraints (max degree) | 2902 (4) |
+| Public values | 173 |
+| Interactive round estimate | 105 bits |
 
-**Tests** (`tests_consolidate.rs`, plus the module unit tests):
-* Honest **proofs** (OS randomness): 8 → 1, and 3 real + 5 dummies (interleaved) → 1. Each
-  rejects a changed root, nullifier (first, middle, last), `cmOut` or `ctx`. Notes spent in
-  both proofs publish the same nullifier; all others are distinct.
-* Honest **traces**: all inputs disabled; one real input; eight notes summing to
-  `2^128 − 1` (every boundary carries); ⟨2, 1⟩ and ⟨4, 2⟩.
-* **One pool with TransactAir**: a note's nullifier equals TransactAir's; the merged note is
-  spent by a TransactAir⟨2, 3⟩ withdrawal.
-* **Rejected**, each at the expected rows: wrong root; inflation by one share (and deflation
-  at the 128-bit edge); another token's note, or the Aave position, among idle notes; the
-  output under another position; the same note twice (its pair's `NEQ` row), and two
-  dummies with one `rho`; a note of another key, and a proof under another key; a dummy
-  with shares; a dummy forged to reproduce a real note's nullifier; a public nullifier or
-  `cmOut` not the trace's, and two nullifiers swapped between slots.
-* **Flat EVM mirror** (`flat_evm_mirror_verifies`): `evm::Verifier`, unchanged, accepts the
-  proof and rejects a changed `ctx` (§6.9).
+See [proof measurements](../../benchmarks/blake3/PROOFS.md) and the consolidation
+checks in `crates/seal-core/src/tests_consolidate.rs`.
 
 ### 6.9 ConsolidateVerifierP100T
 

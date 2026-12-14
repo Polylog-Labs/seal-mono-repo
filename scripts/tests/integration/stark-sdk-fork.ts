@@ -30,7 +30,7 @@
  *     scripts/tests/fixtures/relayer-wire/hash-based): it quotes, opens each sealed frame with its
  *     submission key and sends the actions from its own key. Alice pays Bob through it (fee note),
  *     Bob withdraws through it (public fee) with no signer of his own, and Alice consolidates
- *     through it (the fee transact and the consolidation in one 192 KiB frame).
+ *     through it (the fee transact and the consolidation in one 384 KiB frame).
  * 12. Alice cancels her intent. Alice and Bob prove an RFQ leg each, restart from their saved
  *     states and settle the pair. Check both debits, both credits and the spent inputs.
  * It prints each proof's Node proving time.
@@ -943,10 +943,10 @@ try {
   assert.deepEqual(
     relayed.map((r) => [r.operation, r.size, r.txs.length]),
     [
-      ["transfer", 98_304, 1],
-      ["transfer", 98_304, 1],
-      ["withdraw", 98_304, 1],
-      ["consolidate", 196_608, 2],
+      ["transfer", 196_608, 1],
+      ["transfer", 196_608, 1],
+      ["withdraw", 196_608, 1],
+      ["consolidate", 393_216, 2],
     ],
   );
   submissionKey.close();

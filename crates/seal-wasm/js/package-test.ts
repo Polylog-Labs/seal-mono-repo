@@ -94,7 +94,7 @@ for (const name of HELPERS) {
 }
 check(loaded.accountPk(WORDS) === pk, "loadHelpers: accountPk");
 check(loaded.depositNote(WORDS, CHAIN_ID, POOL).pk === pk, "loadHelpers: depositNote");
-check(loaded.verifyTransact("0x00", new Array(76).fill(0)) === false, "loadHelpers: verifyTransact refuses a bad proof");
+check(loaded.verifyTransact("0x00", new Array(124).fill(0)) === false, "loadHelpers: verifyTransact refuses a bad proof");
 const sc = loaded.scope(CHAIN_ID, POOL);
 check(JSON.stringify(sc) === JSON.stringify(node.scope(CHAIN_ID, POOL)) && sc.length === 5, "scope");
 const blind = node.noteSecret(WORDS, CHAIN_ID, POOL, "request.rho", "0x000102030405060708090a0b0c0d0e0f", 0);

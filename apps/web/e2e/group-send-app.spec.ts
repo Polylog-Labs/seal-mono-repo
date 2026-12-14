@@ -84,7 +84,7 @@ async function relayer(page: Page) {
       newRoot: Boolean(body.newRoot),
       fee: tier ? TIER_FEE[tier] : "400000",
       deadline: String(now() + (window ?? 120)),
-      ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+      ...(tier ? { route: "batch", tier, sizeClass: 393_216 } : {}),
     });
     if (body.route !== "batch") return route.fulfill({ json: quote() });
     // The batch route answers every tier at every wait at once.

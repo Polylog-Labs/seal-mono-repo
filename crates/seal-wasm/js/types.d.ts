@@ -131,7 +131,7 @@ export interface ConsolidateWitness extends WitnessCtx, FromWords {
 export interface ProofResult {
   position: string;
   root: string;
-  /** The public values (76 for transact, 93 for consolidate), canonical field elements. */
+  /** The public values (124 for transact, 173 for consolidate), canonical field elements. */
   publicValues: number[];
   /** The same, as the CLI writes them. */
   pv: number[];

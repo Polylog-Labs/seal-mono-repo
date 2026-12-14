@@ -39,7 +39,7 @@ sol! {
     function deposit(address token, uint256 amount, bytes32 pre, uint256 mode, bytes32 hint);
     struct Leg {
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         address relayer;
         uint256 fee;
         bytes32 memoHash;

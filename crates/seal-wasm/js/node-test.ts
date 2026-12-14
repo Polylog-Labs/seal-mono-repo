@@ -68,7 +68,7 @@ console.log(`sdk vectors: ${Object.keys(V).filter((k) => Array.isArray(V[k])).ma
 // Transfer: output 0 pays toShares to toPre, output 1 is the change, output 2 the relayer's
 // private fee note (feeShares to feePre).
 const [tw, t] = prove("transact", seal.proveTransact, transactWitness);
-check(t.method === "transact" && t.publicValues.length === 76 && t.cm.length === 3, "transact result shape");
+check(t.method === "transact" && t.publicValues.length === 124 && t.cm.length === 3, "transact result shape");
 check(t.calldata.startsWith("0x") && t.calldata.length > t.proof.length, "transact calldata");
 check(JSON.stringify(t.publicValues) === JSON.stringify(t.pv), "publicValues = pv");
 const totalIn = tw.in.reduce((s, n) => s + BigInt(n.shares), 0n);
@@ -93,7 +93,7 @@ check(again.cm[0] === t.cm[0] && again.cm[2] === t.cm[2], "same witness, same fi
 // ClientProof bytes, written as transact-batch.proof for `seal-stark batch-check --proof`.
 const [, b] = prove("transact-batch", seal.proveBatch, transactWitness);
 const BATCH_TAG = `0x${Buffer.from("seal/batch").toString("hex").padEnd(64, "0")}`;
-check(b.method === "batch" && b.calldata === undefined && b.publicValues.length === 76, "batch slot shape");
+check(b.method === "batch" && b.calldata === undefined && b.publicValues.length === 124, "batch slot shape");
 check(b.actionHash === BATCH_TAG, "a batch slot binds BATCH_TAG");
 check(JSON.stringify(b.nf) === JSON.stringify(t.nf) && b.cm[0] === t.cm[0], "a batch slot spends the same notes");
 check(seal.verifyBatch(b.proof, b.publicValues), "verifyBatch accepts the slot");
@@ -103,7 +103,7 @@ writeFileSync(join(out, "transact-batch.proof"), Buffer.from(b.proof.slice(2), "
 
 // Consolidation: 1..8 notes of one key into one.
 const [cw, c] = prove("consolidate", seal.proveConsolidate, consolidateWitness);
-check(c.method === "consolidate" && c.publicValues.length === 93, "consolidate result shape");
+check(c.method === "consolidate" && c.publicValues.length === 173, "consolidate result shape");
 const merged = cw.in.reduce((s, n) => s + BigInt(n.shares), 0n);
 check(BigInt(c.mergedNote.shares) === merged && c.cm === c.mergedNote.cm, "merged note");
 

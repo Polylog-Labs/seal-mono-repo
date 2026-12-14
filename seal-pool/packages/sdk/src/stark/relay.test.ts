@@ -47,7 +47,7 @@ const quoteOf = (newRoot: boolean, fee = "250000") => ({
   feeNote: { pre: "0x" + "22".repeat(32) },
   newRoot,
   deadline: "1800000600",
-  sizeClass: 98304,
+  sizeClass: 196_608,
   transport: "private-queue",
   submissionKey: "0x",
   networkCost: {},
@@ -441,7 +441,7 @@ describe("a relay client on the batch route", () => {
   const slotQuote = (route?: "batch", tier: number | null = 8) => ({
     ...quoteOf(false),
     deadline: "1800003000",
-    sizeClass: 196608,
+    sizeClass: 393_216,
     ...(route ? { route } : {}),
     ...(route && tier !== null ? { tier } : {}),
   });
@@ -550,7 +550,7 @@ describe("a relay client on the batch route", () => {
       { quotes: [{ ...good[0], quote: slotQuote("batch", null) }] },
       { quotes: [{ ...good[0], quote: slotQuote() }] },
       {
-        quotes: [{ ...good[0], quote: { ...good[0].quote, sizeClass: 98304 } }],
+        quotes: [{ ...good[0], quote: { ...good[0].quote, sizeClass: 196_608 } }],
       },
       { quotes: [{ ...good[0], quote: { ...good[0].quote, newRoot: true } }] },
     ];
@@ -759,7 +759,7 @@ describe("a relay client on the batch route", () => {
 describe("a batch submission", () => {
   const slot = (actionHash = BATCH_TAG) => ({
     method: "batch" as const,
-    proof: `0x${"07".repeat(95_276)}`,
+    proof: `0x${"07".repeat(MAX_RELAY_BATCH_PROOF_BYTES)}`,
     publicValues: Array.from({ length: 124 }, (_, i) => i),
     relayer: quoteOf(false).relayer,
     recipient: "0x0000000000000000000000000000000000000000",
@@ -772,7 +772,7 @@ describe("a batch submission", () => {
   const quote = {
     ...quoteOf(false),
     deadline: "1800003000",
-    sizeClass: 196608 as const,
+    sizeClass: 393_216 as const,
     route: "batch" as const,
   };
   const memo = `0x02${"55".repeat(1501)}`;
@@ -792,7 +792,7 @@ describe("a batch submission", () => {
       proof: 0,
       memo: 1,
     });
-    expect(attachments[0]).toHaveLength(95_276);
+    expect(attachments[0]).toHaveLength(MAX_RELAY_BATCH_PROOF_BYTES);
     expect(frameRelaySubmission(submission, attachments)).toHaveLength(393_216);
   });
 
