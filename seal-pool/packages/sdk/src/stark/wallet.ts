@@ -89,7 +89,6 @@ import {
 } from "./address.js";
 import {
   coverMemo,
-  memoHash as hashMemo,
   openNoteMemo,
   randomBlind,
   sealNoteMemo,
@@ -766,7 +765,8 @@ export class PositionWallet {
 
   /** Takes in the note `memo` announces, if it is ours and its log created it. */
   private openMemo(log: MemoLog, memo: string | undefined): boolean {
-    if (!memo || hashMemo(memo) !== log.memoHash) return false;
+    // readMemos has already checked the hash against this log.
+    if (!memo) return false;
     const note = openNoteMemo(
       this.keys.viewing,
       this.chainId,

@@ -486,6 +486,44 @@ describe("a direct payment's memo", () => {
     },
   );
 
+  it.each(["truncated", "wrong hash", "missing body"])(
+    "recovers an older payment across restart after a 200 response with %s",
+    async (kind) => {
+      let response: Response;
+      const http = httpMemoStore("https://relayer.test/", async () => response);
+      const { w, mine, save, deliver, state } = bob({
+        get: http.get,
+        put: async () => {},
+      });
+      const payment = directPayment(w.paymentAddress(), 17n);
+      const valid = Buffer.from(payment.memo.slice(2), "hex");
+      const damaged = Buffer.from(valid);
+      damaged[0] ^= 1;
+      response = new Response(
+        kind === "wrong hash"
+          ? damaged
+          : kind === "truncated"
+            ? valid.subarray(1)
+            : null,
+      );
+      mine(KEPT_DEPTH + 1);
+      await deliver(payment);
+      expect(state.notes).toEqual([]);
+      const saved = save.mock.calls[0][0];
+      expect(saved.memosScanned).toBe(1);
+      response = new Response(valid);
+      const restored = new PositionWallet({
+        ...w.options,
+        state: saved,
+        history: w.history,
+      });
+      expect(await restored.balances()).toEqual([
+        { position: USDC, shares: 17n, notes: 1 },
+      ]);
+      expect(saved.memosScanned).toBe(2);
+    },
+  );
+
   it("retries a failed historical read but accepts a definitive absence after the live tail", async () => {
     const { w, state, deliver, memos, mine } = bob();
     const missing = directPayment(w.paymentAddress(), 1n);

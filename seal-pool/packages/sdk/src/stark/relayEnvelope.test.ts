@@ -311,6 +311,72 @@ describe("memo storage", () => {
     });
     expect(calls[1].path).toBe(wire("memo-get").request.path);
   });
+  it("checks the full decoded body before returning a memo across chunks", async () => {
+    const bytes = b64(wire("memo-get").bodyBase64);
+    const memo = toHex(bytes);
+    const store = httpMemoStore(
+      "https://relayer.test",
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes.subarray(0, 93));
+              controller.enqueue(bytes.subarray(93));
+              controller.close();
+            },
+          }),
+        ),
+    );
+    expect(await store.get(memoHash(memo))).toBe(memo);
+  });
+
+  it("stops reading at an extra byte even with a matching prefix and length header", async () => {
+    const bytes = b64(wire("memo-get").bodyBase64);
+    const cancel = vi.fn();
+    const store = httpMemoStore(
+      "https://relayer.test",
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.enqueue(new Uint8Array([42]));
+            },
+            cancel,
+          }),
+          { headers: { "content-length": String(bytes.length) } },
+        ),
+    );
+    await expect(store.get(memoHash(bytes))).rejects.toThrow(
+      "Oversized memo response",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("reports only invalid custom-store replies as failures, independent of decryption", async () => {
+    const memo = toHex(b64(wire("memo-get").bodyBase64));
+    const other = "0x" + "ab".repeat(1502);
+    const replies = [undefined, other, "0xzz", memo];
+    const failures: number[] = [];
+    const result = await readMemos(
+      { get: async () => replies.shift(), put: async () => {} },
+      Array(4).fill(memoHash(memo)),
+      1,
+      (index) => failures.push(index),
+    );
+    expect(result).toEqual([undefined, undefined, undefined, memo]);
+    expect(failures).toEqual([1, 2]);
+  });
+
+  it("rejects invalid hex and trailing half bytes before a memo upload", async () => {
+    const request = vi.fn<typeof fetch>();
+    const store = httpMemoStore("https://relayer.test", request);
+    const memo = toHex(b64(wire("memo-get").bodyBase64));
+    await expect(store.put(memo + "a")).rejects.toThrow();
+    await expect(store.put(memo.slice(0, -1) + "x")).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("reads memos side by side, in order, and a missing one is absent", async () => {
     const memo = "0x" + "ab".repeat(1502);
     const held = memoHash(memo);
