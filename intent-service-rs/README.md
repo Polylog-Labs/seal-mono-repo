@@ -341,9 +341,11 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   CPU and I/O priority (`nice` 19, `ionice` idle, `oom_score_adj` 1000 on Linux), killed after
   `batch.aggregateTimeoutSeconds`. Meanwhile the engine keeps expiring and resolving queued
   slots and reporting the queue, and direct sends go on as before. A failure returns the slots
-  to the queue, releasing any whose proof `batch-check` now refuses, and any after two failures;
-  an aggregation the kernel killed for memory counts against no slot and is retried with every
-  large layer recomputed (`SEAL_LAZY_LDE_LAYERS=all`). `batch-check` runs at most two at a time;
+  to the queue, releasing any whose proof `batch-check` now refuses and any after two failures.
+  The five-minute `batch aggregation failed` counters distinguish `timeout`, `killed` (SIGKILL)
+  and `other`. A timeout counts as a failure. SIGKILL can indicate memory pressure. The engine
+  retries it without charging a failure, recomputing every large layer
+  (`SEAL_LAZY_LDE_LAYERS=all`). `batch-check` runs at most two at a time;
   a third submission waits up to ten seconds, then gets 503. The engine then sends
   `authenticateCompact` twice, `certify` and `settle` to the `BatchSettlement` from the batch
   signer, through its own nonces and the journal. Before each it checks

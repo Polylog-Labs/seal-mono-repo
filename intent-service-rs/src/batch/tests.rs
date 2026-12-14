@@ -1035,6 +1035,7 @@ struct Chain {
     /// Slots whose payout the token refuses.
     refused: Vec<String>,
     aggregate_fails: bool,
+    aggregate_error: Option<anyhow::Error>,
     /// The kernel kills the next aggregation for memory.
     aggregate_killed: bool,
     /// Whether each aggregation was asked to keep every large layer lazy.
@@ -1317,6 +1318,9 @@ impl Host for Fake {
                 return Err(super::prover::Killed.into());
             }
             chain.aggregated.push(n);
+            if let Some(error) = chain.aggregate_error.take() {
+                return Err(error);
+            }
             anyhow::ensure!(
                 !chain.aggregate_fails,
                 "seal-stark aggregate failed: killed"
@@ -1702,6 +1706,40 @@ async fn the_report_gives_the_queue_its_cover_and_each_tier_s_outlook() {
     assert_eq!(report["inFlight"]["stage"], "settling");
     assert_eq!(report["inFlight"]["slots"], 16);
     assert_eq!(report["queue"]["queued"], 0);
+}
+
+#[tokio::test]
+async fn an_aggregation_timeout_preserves_unpaid_slots_across_restart() {
+    let mut r = run(16, 2 * GWEI).await;
+    let before = r.store.payloads(&r.slots).await.unwrap();
+    let timeout = tokio::time::timeout(std::time::Duration::ZERO, std::future::pending::<()>())
+        .await
+        .unwrap_err();
+    r.chain().aggregate_error = Some(timeout.into());
+    r.tick().await;
+    assert_eq!(r.sent(), 0);
+    assert!(r.chain().settled.is_empty());
+
+    let mut restarted = Engine::new(r.fake.clone(), r.store.clone(), Statuses::default());
+    restarted.load().await.unwrap();
+    assert_eq!(r.store.payloads(&r.slots).await.unwrap(), before);
+    for i in 0..16 {
+        let slot = r.slot(i).await;
+        assert_eq!(slot.status, Status::Queued);
+        assert_eq!(slot.failures, 1);
+        assert!(slot.batch.is_none());
+        assert!(r.store.reserved(&slot.nullifiers).await.unwrap());
+        assert_eq!(restarted.statuses.read().await[&slot.id]["state"], "queued");
+    }
+    for _ in 0..5 {
+        restarted.tick().await.unwrap();
+    }
+    assert_eq!(r.sent(), 4);
+    assert_eq!(r.chain().aggregated, vec![16, 16]);
+    assert_eq!(r.chain().settled.len(), 1);
+    for i in 0..16 {
+        assert_eq!(r.status(i).await, (Status::Settled, None));
+    }
 }
 
 #[tokio::test]

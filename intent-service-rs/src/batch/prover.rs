@@ -56,15 +56,27 @@ impl Terms {
     }
 }
 
-/// An aggregation the kernel killed (`SIGKILL`): the machine ran short of memory, not the proofs.
+/// An aggregation stopped by SIGKILL. This can indicate memory pressure.
 #[derive(Debug)]
 pub struct Killed;
 impl std::fmt::Display for Killed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("seal-stark was killed (out of memory)")
+        f.write_str("seal-stark was killed (SIGKILL)")
     }
 }
 impl std::error::Error for Killed {}
+
+/// Classify by type. Neither prover output nor a per-batch identifier belongs
+/// in the operator's aggregation failure counters.
+pub(super) fn failure_reason(error: &anyhow::Error) -> &'static str {
+    if error.is::<tokio::time::error::Elapsed>() {
+        "timeout"
+    } else if error.is::<Killed>() {
+        "killed"
+    } else {
+        "other"
+    }
+}
 
 /// The `seal-stark` command; `background` runs it at the lowest CPU and I/O priority.
 fn command(config: &Config, background: bool) -> Command {
@@ -260,10 +272,9 @@ mod tests {
             echo '[agg] Prove L1 node=0 seconds=1.500 rss' >&2; echo '[agg] table' >&2; \
             exec sleep 30";
         let (result, reported) = run(shell(script), 1, "prover").await;
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "prover timed out after 1 s"
-        );
+        let error = result.unwrap_err();
+        assert_eq!(error.to_string(), "prover timed out after 1 s");
+        assert_eq!(failure_reason(&error), "timeout");
         assert_eq!(
             steps(&reported),
             [
@@ -280,6 +291,15 @@ mod tests {
         let (result, _) = run(shell("echo first >&2; echo last >&2; exit 3"), 10, "prover").await;
         assert_eq!(result.unwrap_err().to_string(), "prover failed: last");
         let (result, _) = run(shell("kill -9 $$"), 10, "prover").await;
-        assert!(result.unwrap_err().is::<Killed>());
+        let error = result.unwrap_err();
+        assert!(error.is::<Killed>());
+        assert_eq!(failure_reason(&error), "killed");
+        let (result, _) = run(
+            shell("echo 'prover timed out after 1 s' >&2; exit 1"),
+            10,
+            "prover",
+        )
+        .await;
+        assert_eq!(failure_reason(&result.unwrap_err()), "other");
     }
 }
