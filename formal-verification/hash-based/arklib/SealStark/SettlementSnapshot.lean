@@ -1,6 +1,6 @@
 import SealPool.BatchStates
 import SealPool.SettlementRoots
-import SealStark.SettlementTree
+import SealStark.SettlementEffects
 
 /-!
 # Choose the ledger for a settled slot from the reachable pool
@@ -115,8 +115,9 @@ theorem settle_packed {hash : RootSplit.Hash} {preprocessed : OpeningBinding.Dig
       (∀ i, notes i <+: ledger) ∧
       (∀ i, decisions[i.val]? = some .settled →
         Admission dep env initial (BatchStatement.decode raw i) (pool i)) ∧
-      ((PerSlot dep.H reference (BatchStatement.decode raw) notes
-          (fun i => decisions[i.val]? = some .settled) ∨
+      Writes initial final (BatchStatement.decode raw) decisions ∧
+      (((∃ out, Outputs dep.H (BatchStatement.decode raw) notes decisions out ∧
+            final.leaves = (ledger ++ emitted decisions out).map (commit directHash)) ∨
         PoseidonCollision reference ∨ KeccakCollision) ∨ CacheCollision hash preprocessed heads) := by
   obtain ⟨width, states, rows, seen, plan⟩ := BatchPayout.observations step
   obtain ⟨notes, part, roots⟩ := snapshots reach decoded seen leaves env
@@ -126,14 +127,18 @@ theorem settle_packed {hash : RootSplit.Hash} {preprocessed : OpeningBinding.Dig
   rw [plan] at replayed
   cases replayed
   rw [List.length_ofFn] at accounts
-  refine ⟨_, rows, notes, plan, accounts, group, part, ?_, ?_⟩
+  refine ⟨_, rows, notes, plan, accounts, group, part, ?_,
+    writes decoded.statement plan accounts.count, ?_⟩
   · exact fun i active => admission decoded seen i ((outcome_iff seen i).mp active)
   have same : (fun i : Fin n => (outcomes dep env pool states)[i.val]? = some .settled) =
       Settles dep env pool states := by
     funext i
     exact propext (outcome_iff seen i)
-  rw [same]
-  exact sixteen_from_traces dep env pool states evaluated route width raw pad checked extract
+  have result := sixteen_from_traces dep env pool states evaluated route width raw pad checked extract
     notes roots node zero (fun i _ => earlier i)
+  rw [← same] at result
+  -- Keep all collision branches. Only the certified branch opens the new leaves.
+  exact result.imp (fun checked => checked.imp
+    (opened leaves (writes decoded.statement plan accounts.count)) id) id
 
 end SealStark.BatchSettlementSoundness

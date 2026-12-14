@@ -18,6 +18,7 @@ import SealPool.DirectExit
 import SealPool.PreparedExit
 import SealPool.Proved
 import SealPool.BatchPayout
+import SealPool.BatchEffects
 import SealPool.BatchStates
 import SealPool.Credits
 import SealPool.BatchExpiry

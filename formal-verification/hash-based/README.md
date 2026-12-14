@@ -594,14 +594,30 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `settle_packed` selects a prefix of the initial log for every settled
   slot, derives its creator openings from one opening of that log and
   checks the deployment scope, expiry and refund delay. The same replay
-  accounts for the grouped payouts and the number of appended leaves.
-  Skips require no membership or authorization claim. The statement
+  accounts for the grouped payouts. Skips require no membership or
+  authorization claim. The statement
   decoder and scope comparison, a valid opening of the initial log,
   hash correspondence, canonical field checks and trace extraction are
   still hypotheses. The statement retains collision alternatives. It
   does not derive satisfying traces from verifier bytecode or prove
   equivalence to the EVM loop. Run
   `lake env lean ../evidence/SnapshotAxioms.lean` from `arklib/`.
+* [BatchEffects](SealPool/BatchEffects.lean) determines the writes
+  for the exact status list returned by a successful replay. Concatenate
+  the settled slots' three commitments and two nullifiers per slot in
+  wire order. These commitments are the entire new suffix of the tree.
+  The nullifiers are distinct and previously unspent. The final spent
+  set is exactly their union with the old set. Each position loses
+  exactly the sum of its settled public share amounts.
+
+  [SettlementEffects](arklib/SealStark/SettlementEffects.lean) expresses
+  these changes in the public words of the packed statement. In the
+  certified branch of `settle_packed`, the same traces that justify the
+  inputs open all appended commitments. Mapping the extended list of
+  notes back to commitments yields the final log. This does not provide
+  opening keys for new precommitments or guarantee future spendability.
+  The extraction, decoding and collision qualifications above still apply.
+  From `arklib/`, run `lake env lean ../evidence/EffectAxioms.lean`.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
