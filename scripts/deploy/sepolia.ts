@@ -1,6 +1,6 @@
 /** Deploy the reviewed hash-based stack on Sepolia and write its public connection records. */
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -16,12 +16,13 @@ import {
 } from "ethers";
 import {
   connect,
+  detectTarget,
   isLoopback,
   readChainRules,
   retry,
   sleep,
 } from "../lib/deploy-chain.ts";
-import { DeploymentJournal } from "../lib/deploy-journal.ts";
+import { DeploymentJournal, lockDeploymentRun } from "../lib/deploy-journal.ts";
 import { digestOf, sha256Hex } from "../lib/deploy-plan.ts";
 import { readSealArtifact } from "../lib/seal-artifacts.ts";
 import {
@@ -80,27 +81,28 @@ const readMock = async (name: string) =>
       "utf8",
     ),
   ) as { abi: any[]; bytecode: { object: string } };
-const lock = resolve(directory, "broadcast.lock");
-let locked = false;
+let lock: Awaited<ReturnType<typeof lockDeploymentRun>> | undefined;
 let step = "preflight";
 const output = (name: string, value: unknown) =>
   writeFile(resolve(directory, name), JSON.stringify(value, null, 2) + "\n");
 
 try {
-  assert.equal(await rpc.getNetwork().then((n) => Number(n.chainId)), chainId);
   assert.equal(profile.chainId, chainId);
+  const target = await detectTarget(rpc, rpcUrl);
+  assert.equal(target.chainId, chainId);
   const { amsterdamHeader, block } = await readChainRules(rpc);
-  if (values.rehearse)
-    assert.match(
-      await rpc.send("web3_clientVersion", []),
-      /anvil/i,
-      "A rehearsal runs on a local Anvil fork",
-    );
-  else
+  let journalTarget = "sepolia-amsterdam";
+  if (values.rehearse) {
+    assert.ok(target.kind === "fork", "A rehearsal runs on a local Anvil fork");
+    assert.match(target.forkBlockHash, /^0x[0-9a-f]{64}$/i);
+    journalTarget = `fork:${target.forkBlock}:${target.forkBlockHash}`;
+  } else {
+    assert.equal(target.kind, "live", "Use --rehearse on a local fork");
     assert.ok(
       amsterdamHeader,
       "Sepolia must be running Amsterdam for the measured creation limits",
     );
+  }
   assert.ok(
     block.baseFee + priorityFeePerGas <= maxFeePerGas,
     "Sepolia fees exceed the deployment fee cap",
@@ -250,13 +252,16 @@ try {
   );
 
   if (values.broadcast) {
-    await mkdir(directory, { recursive: true });
-    await mkdir(lock);
-    locked = true;
+    lock = await lockDeploymentRun(directory);
+    // A previous release used a lock directory. Never delete it or assume its writer stopped.
+    assert.ok(
+      !(await readdir(directory)).includes("broadcast.lock"),
+      "A previous release left broadcast.lock. Check the deployer and journal before resuming.",
+    );
     const journal = await DeploymentJournal.open(directory, rpc, {
       chainId,
       deployer: wallet.address,
-      target: "sepolia-amsterdam",
+      target: journalTarget,
       plan: digestOf({
         creationPins,
         listings,
@@ -433,7 +438,7 @@ try {
       {
         chainId,
         deployer: wallet.address,
-        target: "sepolia-amsterdam",
+        target: journalTarget,
         plan: digestOf({
           rfqAdapter: config.rfqAdapter,
           creation: calldataArtifact.bytecode.object,
@@ -549,5 +554,5 @@ try {
   process.exitCode = 1;
 } finally {
   rpc.destroy();
-  if (locked) await rm(lock, { recursive: true });
+  await lock?.close();
 }
