@@ -6,6 +6,7 @@
  */
 export * from "./types.js";
 export * from "./position.js";
+export * from "./payout.js";
 export * from "./abi.js";
 export * from "./memo.js";
 export * from "./address.js";

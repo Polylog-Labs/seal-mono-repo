@@ -96,7 +96,8 @@ contract SealPool {
     uint256 public constant BATCH_PAY_GAS = 50_000;
     /// Gas forwarded to each ERC-20 `transfer` of a batch.
     uint256 public constant BATCH_TOKEN_GAS = 100_000;
-    /// Aave payouts per batch (each is a withdraw from the Aave pool; SPEC §B.4).
+    uint256 private constant RAY = 1e27;
+    /// Aave payout rows per batch. Each makes at most two withdrawals (SPEC §B.4).
     uint256 public constant BATCH_MAX_AAVE_PAYOUTS = 2;
     /// `BatchSlotSkipped` reasons.
     uint256 public constant SKIP_EXPIRED = 1;
@@ -212,6 +213,8 @@ contract SealPool {
     error TooManyAavePayouts();
     /// Positive Aave shares that would redeem for zero assets (SPEC §1.3): the note is kept.
     error AaveRedeemsZero();
+    error InvalidAavePayee();
+    error OnlySelf();
     error ZeroManager();
     error NotPoolManager(address caller);
     error AlreadyRegistered();
@@ -619,7 +622,7 @@ contract SealPool {
         );
     }
 
-    /// Burns `shares` of position `id`, converts them to assets and pays them out.
+    /// Burns shares and delivers a public payout. ERC-20 Aave legs never enter the idle balance.
     function _payout(uint256 id, uint256 shares, address recipient, address relayer, uint256 fee) private {
         uint256 supply = totalShares[id];
         if (shares > supply) revert SharesExceedSupply();
@@ -628,39 +631,82 @@ contract SealPool {
         uint256 assets;
         if (mode == MODE_IDLE) {
             assets = shares;
+            if (fee > assets) revert FeeTooHigh();
+            if (assets > fee && recipient == address(0)) revert ZeroRecipient();
         } else if (mode == MODE_AAVE && address(aavePool) != address(0)) {
-            // supply ≥ shares > 0: a deposit made this position, so its reserve is cached.
-            assets = _redeemAave(_reserve(token), shares, supply);
-            if (token == address(0)) weth.withdraw(assets);
+            assets = _redeemAave(token, shares, supply, recipient, relayer, fee);
         } else {
             revert BadMode();
         }
         totalShares[id] = supply - shares;
-        if (fee > assets) revert FeeTooHigh();
-        uint256 net = assets - fee;
-        if (net != 0 && recipient == address(0)) revert ZeroRecipient();
         emit Payout(id, shares, assets, recipient, relayer, fee);
         if (token == address(0)) {
-            _payEth(recipient, net);
+            _payEth(recipient, assets - fee);
             _payEth(relayer, fee);
-        } else {
-            _payToken(token, recipient, net);
+        } else if (mode == MODE_IDLE) {
+            _payToken(token, recipient, assets - fee);
             _payToken(token, relayer, fee);
         }
     }
 
-    /// `shares · (A + 1) / (S + V)`, rounded down (< A + 1, so never more than the pool holds),
-    /// withdrawn from Aave with the receipt checked (seal AaveV3Vault._ensureLiquidity).
-    function _redeemAave(address token, uint256 shares, uint256 supply) private returns (uint256 assets) {
-        address aToken = aTokenOf[token];
-        assets = shares * (IERC20Min(aToken).balanceOf(address(this)) + 1) / (supply + VIRTUAL_SHARES);
-        // Reverting undoes the nullifiers and the burn: the note stays spendable (SPEC §1.3).
+    /// Maximum gross payout with the same scaled debit as a single withdrawal. Aave rounds
+    /// each burn up. Reserve the fee's scaled units first, then floor the remaining capacity.
+    /// Never increase the original quote or convert a positive net payout to a fee-only burn.
+    function _splitAssets(address token, uint256 assets, uint256 fee) private view returns (uint256) {
+        uint256 index = aavePool.getReserveNormalizedIncome(token);
+        uint256 budget = (assets * RAY + index - 1) / index;
+        uint256 feeUnits = (fee * RAY + index - 1) / index;
+        uint256 net = (budget - feeUnits) * index / RAY;
+        if (net == 0) revert AaveRedeemsZero();
+        return net < assets - fee ? net + fee : assets;
+    }
+
+    /// Check the actual beneficiary of each leg, including the pool for the WETH unwrap.
+    function _withdrawExact(address reserve, address payee, uint256 amount) private {
+        uint256 before = IERC20Min(reserve).balanceOf(payee);
+        uint256 got = aavePool.withdraw(reserve, amount, payee);
+        uint256 afterBalance = IERC20Min(reserve).balanceOf(payee);
+        if (got != amount || afterBalance < before || afterBalance - before != amount) revert InexactTransfer();
+    }
+
+    function _payFromReserve(address token, address payee, uint256 amount) private {
+        if (amount == 0) return;
+        if (payee == address(0)) revert ZeroRecipient();
+        if (payee == address(this) || payee == aTokenOf[token]) revert InvalidAavePayee();
+        _withdrawExact(token, payee, amount);
+    }
+
+    /// One gross quote at the pre-burn rate. Aave accrues once per block. With distinct payees
+    /// a second withdrawal uses the same liquidity index as the first.
+    function _redeemAave(
+        address token,
+        uint256 shares,
+        uint256 supply,
+        address recipient,
+        address relayer,
+        uint256 fee
+    ) private returns (uint256 assets) {
+        assets = _aaveQuote(token, shares, supply);
         if (assets == 0) revert AaveRedeemsZero();
-        uint256 idle = IERC20Min(token).balanceOf(address(this));
-        uint256 received = aavePool.withdraw(token, assets, address(this));
-        if (received != assets || IERC20Min(token).balanceOf(address(this)) - idle != assets) {
-            revert InexactTransfer();
+        if (fee > assets) revert FeeTooHigh();
+        if (assets > fee && recipient == address(0)) revert ZeroRecipient();
+        if (token == address(0)) {
+            _withdrawExact(address(weth), address(this), assets);
+            weth.withdraw(assets);
+        } else if (recipient == relayer) {
+            _payFromReserve(token, recipient, assets);
+        } else {
+            if (fee != 0 && assets > fee) assets = _splitAssets(token, assets, fee);
+            _payFromReserve(token, recipient, assets - fee);
+            _payFromReserve(token, relayer, fee);
         }
+    }
+
+    /// Isolates both legs of one Aave row. Only the pool can call this while settling.
+    /// Reverting unwinds both payments before the caller skips the row.
+    function redeemBatchAave(uint256 id, uint256 shares, BatchSlot calldata slot) external returns (uint256) {
+        if (msg.sender != address(this) || !locked) revert OnlySelf();
+        return _redeemAave(_token(id), shares, totalShares[id], slot.recipient, slot.relayer, slot.fee);
     }
 
     // ------------------------------------------------------------------- batches
@@ -696,16 +742,17 @@ contract SealPool {
     ///   root's REFUND_DELAY (`SKIP_REFUND_EARLY`), an Aave payout that Aave cannot make or that
     ///   redeems for less than its fee (`SKIP_AAVE`);
     /// * otherwise as `transact`: both nullifiers spent, three outputs inserted, `Transact`, and
-    ///   `publicOut` paid. Fees go to each settled slot's relayer, once per run of settled slots
-    ///   with the same relayer and token. ETH payees get BATCH_PAY_GAS, or a `claim` credit;
-    ///   ERC-20 transfers get BATCH_TOKEN_GAS.
+    ///   `publicOut` paid. Aave pays ERC-20 beneficiaries within their row. The pool groups
+    ///   other fees by relayer and token. ETH payees get BATCH_PAY_GAS or a `claim` credit.
+    ///   Idle ERC-20 transfers get BATCH_TOKEN_GAS.
     /// Then `BatchSubmitted(digest, settled, skipped)`.
     // Keep the batch's checks and atomic writes together.
     // solhint-disable-next-line function-max-lines
-    function settleVerified(bytes32 digest, uint256[76][] calldata rows, BatchSlot[] calldata slots)
-        external
-        nonReentrant
-    {
+    function settleVerified(
+        bytes32 digest,
+        uint256[76][] calldata rows,
+        BatchSlot[] calldata slots
+    ) external nonReentrant {
         if (msg.sender != rootVerifier) revert InvalidProof();
         uint256 n = slots.length;
         if (n == 0 || n > BATCH_SLOTS || n != rows.length) revert InvalidProof();
@@ -760,7 +807,7 @@ contract SealPool {
             uint256 assets;
             if (reason == 0 && shares != 0) {
                 bool ok;
-                (ok, assets) = _batchRedeem(id, shares, fee);
+                (ok, assets) = _batchRedeem(id, shares, m);
                 if (!ok) reason = SKIP_AAVE;
             }
             if (reason != 0) {
@@ -784,6 +831,7 @@ contract SealPool {
             if (shares == 0) continue;
             address token = _token(id);
             emit Payout(id, shares, assets, m.recipient, relayer, fee);
+            if (token != address(0) && id >> 160 == MODE_AAVE) continue;
             _batchPay(token, m.recipient, assets - fee);
             if (fee == 0) continue;
             if (relayer != feeTo || token != feeToken) {
@@ -796,33 +844,21 @@ contract SealPool {
         emit BatchSubmitted(digest, settled, n - settled);
     }
 
-    /// Burns `shares` of position `id` for their assets, as `_payout` does, without paying.
-    /// `settleVerified` checked the mode and an idle fee. Aave: returns false when the shares
-    /// convert to 0 assets, when the fee exceeds the assets at this rate, or when Aave cannot pay
-    /// (liquidity, pause), so that a batch skips the slot instead of reverting after its root
-    /// proof was verified.
-    function _batchRedeem(uint256 id, uint256 shares, uint256 fee) private returns (bool ok, uint256 assets) {
+    /// An Aave failure skips just this row. Neither payment nor the share burn can
+    /// survive a failed second leg. Idle assets and unwrapped ETH are paid by the loop.
+    function _batchRedeem(uint256 id, uint256 shares, BatchSlot calldata slot) private returns (bool, uint256) {
         uint256 supply = totalShares[id];
         if (shares > supply) revert SharesExceedSupply();
-        if (id >> 160 == MODE_IDLE) {
-            assets = shares;
-        } else {
-            address token = _token(id);
-            address reserve = _reserve(token);
-            assets = shares * (IERC20Min(aTokenOf[reserve]).balanceOf(address(this)) + 1) / (supply + VIRTUAL_SHARES);
-            if (assets == 0 || fee > assets) return (false, 0);
-            uint256 idle = IERC20Min(reserve).balanceOf(address(this));
-            try aavePool.withdraw(reserve, assets, address(this)) returns (uint256 got) {
-                if (got != assets || IERC20Min(reserve).balanceOf(address(this)) - idle != assets) {
-                    revert InexactTransfer();
-                }
+        uint256 assets = shares;
+        if (id >> 160 == MODE_AAVE) {
+            try this.redeemBatchAave(id, shares, slot) returns (uint256 paid) {
+                assets = paid;
             } catch {
                 return (false, 0);
             }
-            if (token == address(0)) weth.withdraw(assets);
         }
         totalShares[id] = supply - shares;
-        ok = true;
+        return (true, assets);
     }
 
     /// Pays a batch payee with bounded gas: ETH gets BATCH_PAY_GAS and no return data is copied
@@ -922,12 +958,33 @@ contract SealPool {
         return amount * (totalShares[id] + VIRTUAL_SHARES) / (assets + 1);
     }
 
-    /// @notice Token units that `shares` of position `id` pay out now, before the fee.
-    function previewRedeem(uint256 id, uint256 shares) external view returns (uint256) {
-        if (id >> 160 == MODE_IDLE) return shares;
-        address aToken = aTokenOf[_reserve(_token(id))];
+    function _aaveQuote(address token, uint256 shares, uint256 supply) private view returns (uint256) {
+        address aToken = aTokenOf[_reserve(token)];
         if (aToken == address(0)) return 0;
-        return shares * (IERC20Min(aToken).balanceOf(address(this)) + 1) / (totalShares[id] + VIRTUAL_SHARES);
+        return shares * (IERC20Min(aToken).balanceOf(address(this)) + 1) / (supply + VIRTUAL_SHARES);
+    }
+
+    /// @notice Gross token units before any fee split. See `previewPayout` for two beneficiaries.
+    function previewRedeem(uint256 id, uint256 shares) public view returns (uint256) {
+        if (id >> 160 == MODE_IDLE) return shares;
+        return _aaveQuote(_token(id), shares, totalShares[id]);
+    }
+
+    /// @notice Gross token units including a fee in underlying units. Use the effective relayer
+    /// (the submitter when the direct context leaves it open). Liquidity and delivery may change.
+    function previewPayout(
+        uint256 id,
+        uint256 shares,
+        address recipient,
+        address relayer,
+        uint256 fee
+    ) external view returns (uint256 assets) {
+        assets = previewRedeem(id, shares);
+        if (fee > assets) revert FeeTooHigh();
+        address token = _token(id);
+        if (id >> 160 == MODE_AAVE && token != address(0) && fee != 0 && assets > fee && recipient != relayer) {
+            assets = _splitAssets(token, assets, fee);
+        }
     }
 
     /// @notice `cm = compress(out(TAG_NOTE ‖ pre ‖ asset ‖ 0), shares)` (SPEC §1.4).

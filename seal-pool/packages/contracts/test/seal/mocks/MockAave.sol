@@ -77,6 +77,10 @@ contract MockAavePool {
         paused = p;
     }
 
+    function getReserveNormalizedIncome(address asset) external view returns (uint256) {
+        return liquidityIndex[asset];
+    }
+
     function getReserveData(address asset) external view returns (IAaveV3.ReserveData memory d) {
         // forge-lint: disable-next-line(unsafe-typecast)
         d.liquidityIndex = uint128(liquidityIndex[asset]);
@@ -90,7 +94,7 @@ contract MockAavePool {
         (bool ok,) =
             asset.call(abi.encodeCall(MockERC20.transferFrom, (msg.sender, address(this), amount)));
         require(ok, "pull");
-        // Aave rounds the scaled amount half up; rounding down is the conservative case here.
+        // The reserve floors the scaled mint and rounds the scaled burn up.
         MockAToken(aToken).mintScaled(onBehalfOf, amount * RAY / liquidityIndex[asset]);
     }
 

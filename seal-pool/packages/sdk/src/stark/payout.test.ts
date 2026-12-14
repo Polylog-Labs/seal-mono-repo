@@ -1,0 +1,144 @@
+import { AbiCoder, ZeroAddress, getAddress, id, type Provider } from "ethers";
+import { describe, it, expect } from "vitest";
+import { payoutAssets, readPayoutQuote } from "./payout.js";
+import { positionId } from "./position.js";
+
+const addr = (pair: string) => getAddress("0x" + pair.repeat(20));
+const recipient = addr("b2");
+const relay = { executor: addr("a1"), publicFee: 1n };
+const ray = 10n ** 27n;
+
+describe("a payout with a public relay fee", () => {
+  it("reserves the fee first and never rounds a positive net to zero", () => {
+    const quote = { assets: 3n, index: (3n * ray) / 2n };
+    expect(payoutAssets(quote, recipient, relay)).toBe(2n);
+    expect(payoutAssets(quote, recipient)).toBe(3n);
+    expect(payoutAssets(quote, relay.executor.toLowerCase(), relay)).toBe(3n);
+    expect(payoutAssets(quote, recipient, { ...relay, publicFee: 3n })).toBe(
+      3n,
+    );
+    expect(payoutAssets({ assets: 3n }, recipient, relay)).toBe(3n);
+    expect(() =>
+      payoutAssets({ assets: 2n, index: 2n * ray }, recipient, relay),
+    ).toThrow("too small");
+    expect(() =>
+      payoutAssets(quote, recipient, { ...relay, publicFee: 4n }),
+    ).toThrow("cover");
+  });
+
+  it("matches the largest payable net across several indices and quote sizes", () => {
+    for (const index of [
+      ray,
+      ray + 1n,
+      (11n * ray) / 10n,
+      (3n * ray) / 2n,
+      2n * ray,
+      4n * ray + 1n,
+    ]) {
+      const debit = (n: bigint) => (n * ray + index - 1n) / index;
+      for (let assets = 2n; assets <= 24n; assets++) {
+        for (let fee = 1n; fee < assets; fee++) {
+          let net = assets - fee;
+          while (net > 0n && debit(net) + debit(fee) > debit(assets)) net--;
+          const pay = () =>
+            payoutAssets({ assets, index }, recipient, {
+              ...relay,
+              publicFee: fee,
+            });
+          if (net === 0n) expect(pay).toThrow("too small");
+          else expect(pay()).toBe(net + fee);
+        }
+      }
+    }
+  });
+});
+
+describe("a withdrawal review uses public position values at one block", () => {
+  const pool = addr("c3"),
+    token = addr("d4"),
+    receipt = addr("e5"),
+    market = addr("f6");
+  const position = positionId(token, "aave");
+  const shares = 3_000_000n;
+  function node() {
+    const calls: { to: string; data: string; blockTag: number }[] = [];
+    const abi = AbiCoder.defaultAbiCoder();
+    const word = (value: bigint) => abi.encode(["uint256"], [value]);
+    const address = (value: string) => abi.encode(["address"], [value]);
+    const rpc = {
+      getBlockNumber: async () => 77,
+      call: async (tx: (typeof calls)[number]) => {
+        calls.push(tx);
+        switch (tx.data.slice(0, 10)) {
+          case id("totalShares(uint256)").slice(0, 10):
+            return word(100_000_000n);
+          case id("weth()").slice(0, 10):
+            return address(token);
+          case id("aTokenOf(address)").slice(0, 10):
+            return address(receipt);
+          case id("balanceOf(address)").slice(0, 10):
+            return word(100n);
+          case id("aavePool()").slice(0, 10):
+            return address(market);
+          case id("getReserveNormalizedIncome(address)").slice(0, 10):
+            return word((3n * ray) / 2n);
+          default:
+            throw new Error("Unexpected call");
+        }
+      },
+    } as unknown as Provider;
+    return { rpc, calls };
+  }
+  it("quotes direct and batch fees locally from a shared snapshot", async () => {
+    const { rpc, calls } = node();
+    const quote = await readPayoutQuote(
+      { rpc, pool, chainId: 1n },
+      position,
+      shares,
+    );
+    expect(quote).toEqual({ assets: 3n, index: (3n * ray) / 2n });
+    expect(payoutAssets(quote, recipient, relay)).toBe(2n);
+    expect(payoutAssets(quote, recipient, { ...relay, publicFee: 0n })).toBe(
+      3n,
+    );
+    expect(calls.map((c) => c.to.toLowerCase())).toEqual(
+      [pool, pool, receipt, pool, market].map((c) => c.toLowerCase()),
+    );
+    for (const { blockTag, data } of calls) {
+      expect(blockTag).toBe(77);
+      for (const v of [recipient, relay.executor, shares.toString(16)])
+        expect(data.toLowerCase()).not.toContain(
+          v.toLowerCase().replace(/^0x/, ""),
+        );
+    }
+  });
+  it("leaves idle, wrapped ETH and the existing Sepolia deployment on the unsplit quote", async () => {
+    const { rpc, calls } = node();
+    const live = "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3";
+    const options = { rpc, pool: live, chainId: 11155111n };
+    expect(
+      await readPayoutQuote(options, positionId(token, "idle"), shares),
+    ).toEqual({ assets: shares });
+    expect(calls).toHaveLength(0);
+    expect(await readPayoutQuote(options, position, shares)).toEqual({
+      assets: 3n,
+    });
+    expect(
+      await readPayoutQuote(
+        { ...options, pool },
+        positionId(ZeroAddress, "aave"),
+        shares,
+      ),
+    ).toEqual({ assets: 3n });
+    expect(calls.some((c) => c.to.toLowerCase() === market.toLowerCase())).toBe(
+      false,
+    );
+    expect(
+      (await readPayoutQuote({ ...options, pool }, position, shares)).index,
+    ).toBe((3n * ray) / 2n);
+    expect(
+      (await readPayoutQuote({ ...options, chainId: 1n }, position, shares))
+        .index,
+    ).toBe((3n * ray) / 2n);
+  });
+});
