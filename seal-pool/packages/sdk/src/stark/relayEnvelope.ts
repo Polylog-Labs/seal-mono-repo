@@ -369,16 +369,18 @@ export function sealRelayFrame(
 ): RelayEnvelope {
   const receiver = parseXWingPublicKey(quote.submissionKey, "0x");
   const sealed = encapsulateXWing(receiver, random);
-  const nonce = random(12);
-  if (nonce.length !== 12) throw new Error("Invalid encryption randomness");
-  const key = hkdf(
-    sha256,
-    sealed.shared,
-    concatBytes(sealed.ciphertext, receiver),
-    utf8ToBytes("seal.xwing.relay-key"),
-    32,
-  );
+  let key: Uint8Array | undefined;
   try {
+    const nonce = random(12);
+    if (!(nonce instanceof Uint8Array) || nonce.length !== 12)
+      throw new Error("Invalid encryption randomness");
+    key = hkdf(
+      sha256,
+      sealed.shared,
+      concatBytes(sealed.ciphertext, receiver),
+      utf8ToBytes("seal.xwing.relay-key"),
+      32,
+    );
     return {
       version: RELAY_ENVELOPE_FORMAT,
       suite: RELAY_ENVELOPE_SUITE,
@@ -394,7 +396,7 @@ export function sealRelayFrame(
     };
   } finally {
     sealed.shared.fill(0);
-    key.fill(0);
+    key?.fill(0);
   }
 }
 

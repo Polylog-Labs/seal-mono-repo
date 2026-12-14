@@ -160,16 +160,26 @@ export function wordKeys(words: string): WordKeys {
 
 // --------------------------------------------------------------------------- envelope
 
-function envelopeKeys(
+// The KEM result belongs to this operation. The caller keeps the seed,
+// plaintext and viewing key. Only a copy of the commitment goes on the wire.
+function withEnvelopeKeys<T extends Uint8Array | undefined>(
   shared: Uint8Array,
   ct: Uint8Array,
   receiver: Uint8Array,
-) {
-  const salt = concatBytes(ct, receiver);
-  return {
-    key: hkdf(sha256, shared, salt, KEY_INFO, 32),
-    commitment: hkdf(sha256, shared, salt, COMMITMENT_INFO, 32),
-  };
+  use: (key: Uint8Array, commitment: Uint8Array) => T,
+): T {
+  let key: Uint8Array | undefined;
+  let commitment: Uint8Array | undefined;
+  try {
+    const salt = concatBytes(ct, receiver);
+    key = hkdf(sha256, shared, salt, KEY_INFO, 32);
+    commitment = hkdf(sha256, shared, salt, COMMITMENT_INFO, 32);
+    return use(key, commitment);
+  } finally {
+    shared.fill(0);
+    key?.fill(0);
+    commitment?.fill(0);
+  }
 }
 
 /** Seals a 321-byte plaintext to `receiver` with a 64-byte encapsulation seed and a nonce. */
@@ -194,16 +204,22 @@ export function sealEnvelope(
       return new Uint8Array(encapsulationSeed);
     },
   );
-  const { key, commitment } = envelopeKeys(sharedSecret, cipherText, receiver);
-  const header = concatBytes(
-    Uint8Array.of(SUITE),
+  return withEnvelopeKeys(
+    sharedSecret,
     cipherText,
-    nonce,
-    commitment,
-  );
-  return concatBytes(
-    header,
-    chacha20poly1305(key, nonce, header).encrypt(plaintext),
+    receiver,
+    (key, commitment) => {
+      const header = concatBytes(
+        Uint8Array.of(SUITE),
+        cipherText,
+        nonce,
+        commitment,
+      );
+      return concatBytes(
+        header,
+        chacha20poly1305(key, nonce, header).encrypt(plaintext),
+      );
+    },
   );
 }
 
@@ -231,19 +247,20 @@ export function openEnvelope(
   } catch {
     return undefined;
   }
-  const { key, commitment } = envelopeKeys(shared, ct, receiver);
-  let diff = 0;
-  for (let i = 0; i < 32; i++) diff |= commitment[i] ^ got[i];
-  if (diff !== 0) return undefined;
-  try {
-    return chacha20poly1305(
-      key,
-      nonce,
-      envelope.subarray(0, HEADER_BYTES),
-    ).decrypt(envelope.subarray(HEADER_BYTES));
-  } catch {
-    return undefined;
-  }
+  return withEnvelopeKeys(shared, ct, receiver, (key, commitment) => {
+    let diff = 0;
+    for (let i = 0; i < 32; i++) diff |= commitment[i] ^ got[i];
+    if (diff !== 0) return undefined;
+    try {
+      return chacha20poly1305(
+        key,
+        nonce,
+        envelope.subarray(0, HEADER_BYTES),
+      ).decrypt(envelope.subarray(HEADER_BYTES));
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /** A 32-byte big-endian word. */
@@ -371,10 +388,27 @@ export function scopeOf(chainId: bigint, pool: string): bigint {
   );
 }
 
+/** Random sources supply fresh buffers to the wallet. The deterministic
+ * sealEnvelope API borrows its arguments, so dispose of our copies here. */
+function sealWalletMemo(
+  receiver: Uint8Array,
+  plaintext: Uint8Array,
+  random: (length: number) => Uint8Array,
+): string {
+  let seed: Uint8Array | undefined;
+  try {
+    seed = random(64);
+    return hex(sealEnvelope(receiver, plaintext, seed, random(NONCE_BYTES)));
+  } finally {
+    seed?.fill(0);
+    plaintext.fill(0);
+  }
+}
+
 /**
  * A memo that carries no note: random plaintext sealed to `receiver` (the account's own viewing
  * key). Every action carries a memo, so the store and the chain cannot tell a payment from the
- * rest.
+ * rest. A custom random source must return fresh, disposable buffers.
  */
 export function coverMemo(
   receiver: Uint8Array,
@@ -382,9 +416,7 @@ export function coverMemo(
 ): string {
   const plaintext = random(PLAINTEXT_BYTES);
   plaintext[0] = 0;
-  return hex(
-    sealEnvelope(receiver, plaintext, random(64), random(NONCE_BYTES)),
-  );
+  return sealWalletMemo(receiver, plaintext, random);
 }
 
 /**
@@ -418,7 +450,8 @@ function validPoolNote({ position, value, precommitment, salt }: SealedNote) {
  * The memo of a note paid to `receiver` (its 1,216-byte viewing key): its position, shares and
  * precommitment, and for a pending note its `refundPk` and `rho` (role 5) or for a direct payment
  * its `blind` (role 6), sealed with fresh
- * randomness. 0x hex, `MEMO_BYTES` long.
+ * randomness. 0x hex, `MEMO_BYTES` long. A custom random source must return
+ * fresh, disposable buffers.
  */
 export function sealNoteMemo(
   receiver: Uint8Array,
@@ -449,9 +482,7 @@ export function sealNoteMemo(
             : NOTE_BODY_BYTES),
     ),
   );
-  return hex(
-    sealEnvelope(receiver, plaintext, random(64), random(NONCE_BYTES)),
-  );
+  return sealWalletMemo(receiver, plaintext, random);
 }
 
 /** A memo's note for this viewing key and pool, or undefined. */
@@ -468,7 +499,13 @@ export function openNoteMemo(
   } else if (!(memo instanceof Uint8Array)) return undefined;
   const bytes = typeof memo === "string" ? unhex(memo) : memo;
   const plaintext = openEnvelope(viewing.publicKey, viewing.secretKey, bytes);
-  const note = plaintext && readNote(plaintext);
+  if (!plaintext) return undefined;
+  let note: SealedNote | undefined;
+  try {
+    note = readNote(plaintext);
+  } finally {
+    plaintext.fill(0);
+  }
   if (!note || note.scope !== scopeOf(chainId, pool) || !validPoolNote(note))
     return undefined;
   return {

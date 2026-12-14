@@ -80,12 +80,26 @@ export function viewingKeyPair(viewingSecret: Uint8Array) {
 
 // --------------------------------------------------------------------------- envelope
 
-function envelopeKeys(shared: Uint8Array, ct: Uint8Array, receiver: Uint8Array) {
-  const salt = concatBytes(ct, receiver);
-  return {
-    key: hkdf(sha256, shared, salt, KEY_INFO, 32),
-    commitment: hkdf(sha256, shared, salt, COMMITMENT_INFO, 32),
-  };
+// The KEM result belongs to this operation. The caller keeps the seed,
+// plaintext and viewing key. Only a copy of the commitment goes on the wire.
+function withEnvelopeKeys<T extends Uint8Array | undefined>(
+  shared: Uint8Array,
+  ct: Uint8Array,
+  receiver: Uint8Array,
+  use: (key: Uint8Array, commitment: Uint8Array) => T,
+): T {
+  let key: Uint8Array | undefined;
+  let commitment: Uint8Array | undefined;
+  try {
+    const salt = concatBytes(ct, receiver);
+    key = hkdf(sha256, shared, salt, KEY_INFO, 32);
+    commitment = hkdf(sha256, shared, salt, COMMITMENT_INFO, 32);
+    return use(key, commitment);
+  } finally {
+    shared.fill(0);
+    key?.fill(0);
+    commitment?.fill(0);
+  }
 }
 
 /** Seals a 321-byte plaintext to `receiver` with a 64-byte encapsulation seed and a nonce. */
@@ -107,9 +121,10 @@ export function sealEnvelope(
   if (plaintext.length !== PLAINTEXT_BYTES) throw new Error("plaintext size");
   if (nonce.length !== NONCE_BYTES) throw new Error("nonce size");
   const { cipherText, sharedSecret } = xwing.encapsulate(receiver, encapsulationSeed);
-  const { key, commitment } = envelopeKeys(sharedSecret, cipherText, receiver);
-  const header = concatBytes(Uint8Array.of(SUITE), cipherText, nonce, commitment);
-  return concatBytes(header, chacha20poly1305(key, nonce, header).encrypt(plaintext));
+  return withEnvelopeKeys(sharedSecret, cipherText, receiver, (key, commitment) => {
+    const header = concatBytes(Uint8Array.of(SUITE), cipherText, nonce, commitment);
+    return concatBytes(header, chacha20poly1305(key, nonce, header).encrypt(plaintext));
+  });
 }
 
 /**
@@ -132,17 +147,18 @@ export function openEnvelope(
   } catch {
     return undefined; // a low-order key share: an ordinary non-match
   }
-  const { key, commitment } = envelopeKeys(shared, ct, receiver);
-  let diff = 0;
-  for (let i = 0; i < 32; i++) diff |= commitment[i] ^ got[i];
-  if (diff !== 0) return undefined;
-  try {
-    return chacha20poly1305(key, nonce, envelope.subarray(0, HEADER_BYTES)).decrypt(
-      envelope.subarray(HEADER_BYTES),
-    );
-  } catch {
-    return undefined;
-  }
+  return withEnvelopeKeys(shared, ct, receiver, (key, commitment) => {
+    let diff = 0;
+    for (let i = 0; i < 32; i++) diff |= commitment[i] ^ got[i];
+    if (diff !== 0) return undefined;
+    try {
+      return chacha20poly1305(key, nonce, envelope.subarray(0, HEADER_BYTES)).decrypt(
+        envelope.subarray(HEADER_BYTES),
+      );
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /** A 32-byte big-endian word. */
