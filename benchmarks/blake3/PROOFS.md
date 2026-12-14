@@ -18,6 +18,20 @@ These are single observations of synthetic SEAL proofs on a shared Linux x86-64 
 | Process user CPU seconds | 11.5 | 157.03 | +1,265.48% |
 | Peak RSS, KiB | 313,552 | 951,920 | +203.59% |
 
+### Eight-input consolidation
+
+| Measure | Poseidon1 | BLAKE3 | Change |
+| --- | ---: | ---: | ---: |
+| Proof bytes | 84,476 | 159,256 | +88.52% |
+| Calldata bytes | 87,524 | 164,868 | +88.37% |
+| Verifier transaction gas | 4,313,062 | 14,404,521 | +233.97% |
+| Calldata floor gas | 3,430,580 | 6,436,740 | +87.63% |
+| Verifier + tables deployment gas | 13,169,874 | 11,312,056 | -14.11% |
+| Proving wall time, ms | 26,645 | 1,106,935 | +4,054.38% |
+| Flat verification mean, µs | 5,597 | 47,832 | +754.60% |
+| Process user CPU seconds | 20.85 | 576.35 | +2,664.27% |
+| Peak RSS, KiB | 621,232 | 1,903,300 | +206.38% |
+
 ### First layout, transfer only
 
 The [first implementation](https://github.com/Polylog-Labs/seal-mono-repo/tree/9d9a812) used 16 rows per hash and retained the old FRI settings. It is included to show what changed during this experiment. Its transfer trace was 4,096 × 683. The larger trace lowered the Plonky3 estimator from 105 to 103 bits. The branch now uses a different layout and parameters.
@@ -40,7 +54,7 @@ The [first implementation](https://github.com/Polylog-Labs/seal-mono-repo/tree/9
 - Both revised circuits use [32 rows per BLAKE3 hash](../../docs/hash-based/BLAKE3.md) and constrain every output bit. P100T changes from 17 queries, 22 grinding bits and log blowup 10 to 24 queries, 24 grinding bits and log blowup 7, with eight quotient chunks. Thus the measured deltas include parameters, encoding, layout and prover changes. The target is 105 bits on the Plonky3 estimator for each direct circuit. This estimate is specific to that model and covers only part of a protocol.
 - The measurements used solc 0.8.36, via IR, 500 optimizer runs, Cancun bytecode and no metadata trailer. Each run deployed a fresh data contract and verifier to a local Anvil 1.5.1 Osaka chain. The constructor creates the constraint evaluator. The script requires both a successful receipt and an ABI-encoded true response. It uses the standard code size limit and a 2²⁴ gas limit per transaction. Deployment totals sum two receipts.
 - The [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623) floor is 21,000 + 10 × (zero bytes + 4 × nonzero bytes) for this call without contract creation. It bounds the gain possible from optimizing execution alone at a fixed payload.
-- CPU seconds and peak resident memory are GNU time measurements of the example process. They include proving, encoding, one Plonky3 check and 31 flat verification runs. The proving and verification timers use elapsed time, which includes CPU scheduling delays. The flat verifier number is the mean of 31 runs. Different quotas, contention and random grinding affect these times. Neither timing series estimates phone or browser latency. [Raw results](results/) include proof parameters.
+- CPU seconds and peak resident memory are GNU time measurements of the example process. They include proving, encoding, one Plonky3 check and 31 flat verification runs. The proving and verification timers use elapsed time, which includes CPU scheduling delays. Each native verifier number is the elapsed mean of 31 runs. The client slot uses a single proving run and 31 checks as well. Different quotas, contention and random grinding affect these times. Neither timing series estimates phone or browser latency. [Raw results](results/) include proof parameters.
 - The native hash uses the standard Rust implementation. The trace covers four parallel G functions, all seven rounds, the final XOR, root flag and message bit decomposition. Sixteen little-endian 16-bit limbs preserve all 256 output bits. Keccak remains the direct proof transcript and FRI hash. This differs from the single-row Plonky3 component measured for width only in the hash microbenchmark.
 
 ## Run locally
@@ -50,6 +64,7 @@ Run `./proof.sh transfer`, `./proof.sh withdraw`, `./proof.sh eight` or `./proof
 ```sh
 python3 report.py results/initial transfer
 python3 report.py results transfer
+python3 report.py results eight
 ```
 
-This benchmark covers direct proofs. A batch certificate, client WASM performance and migration of existing notes require separate evaluation.
+Run `./client.sh` to measure the native batch slot separately. A batch certificate, client WASM performance and migration of existing notes require separate evaluation.

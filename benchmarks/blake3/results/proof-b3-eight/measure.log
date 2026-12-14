@@ -1,0 +1,4 @@
+kind=eight rows=16384 width=418 public=173 chunks=8 proof_head=92248 params=Security { proven_bits: 105, conjectured_bits: 123, num_quotient_chunks: 8, num_batched_functions: 936, num_constraints: 2902 }
+prove_ms=1106935 proof_bytes=159256 nonzero=158522 public_bytes=5536
+plonky3_verified_us=33395
+encoded_verify_mean_us=47832

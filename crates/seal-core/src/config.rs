@@ -53,6 +53,13 @@ pub enum ProofMemory {
 }
 
 impl ProofMemory {
+    // A single full 2^22 × 418 extension takes over 6 GiB for consolidation.
+    // The CLIs and browser link the tiled PCS. A verifier-only build can use upstream.
+    #[cfg(feature = "compact-prover")]
+    const DIRECT: Self = Self::Compact;
+    #[cfg(not(feature = "compact-prover"))]
+    const DIRECT: Self = Self::Standard;
+
     /// Recompute the lowest three layers from the salted leaves on a compact worker.
     pub const fn pruned_layers(self) -> usize {
         match self {
@@ -161,7 +168,7 @@ impl Profile {
     /// The direct configuration. `mask_rng` and `salt_rng` supply masks and salts; they
     /// must come from OS randomness except in tests (`direct_config`).
     pub fn config_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> DirectConfig {
-        self.config_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+        self.config_with_memory(mask_rng, salt_rng, ProofMemory::DIRECT)
     }
 
     /// As `config_with_rngs`, with a choice of working memory for the prover.
@@ -179,13 +186,13 @@ impl Profile {
 
     /// The hiding PCS of this profile (Merkle cap height 0: one root per commitment).
     pub fn pcs_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> Pcs {
-        self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+        self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::DIRECT)
     }
 
     fn pcs_with_memory(&self, mask_rng: StdRng, salt_rng: StdRng, memory: ProofMemory) -> Pcs {
         let hash = ByteHash {};
         let val_mmcs = ValMmcs::new(FieldHash::new(hash), Compress::new(hash), 0, salt_rng);
-        // The standalone CLI and relayer use upstream Plonky3 without the memory options.
+        // The relayer uses upstream Plonky3 without the prover memory options.
         #[cfg(feature = "compact-prover")]
         let val_mmcs = val_mmcs.with_pruned_layers(memory.pruned_layers());
         let challenge_mmcs = ChallengeMmcs::new(val_mmcs.clone());

@@ -41,8 +41,8 @@ unicode-normalization = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [features]
-default = ["prover", "verifier"]
-# Allow the browser to trade extra transforms for a smaller proof heap.
+default = ["prover", "verifier", "compact-prover"]
+# Allow direct provers to trade extra transforms for a smaller proof heap.
 compact-prover = ["p3-fri/lazy-lde"]
 # Witnesses and traces, proving, the Solidity generators, the keys from the recovery words and
 # the rebuild from the logs.

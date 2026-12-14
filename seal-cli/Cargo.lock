@@ -2847,8 +2847,6 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5375c6915178b6651823e9cd44dbea947a5c1029fd13d83c9904b54056d1a560"
 dependencies = [
  "itertools 0.15.0",
  "p3-challenger",
@@ -2933,8 +2931,6 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76c3255f4483fff346c8d6cd390b3ce585af080acdd14ed550462cd34c59e836"
 dependencies = [
  "itertools 0.15.0",
  "p3-commit",
