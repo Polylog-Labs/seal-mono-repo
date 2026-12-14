@@ -657,12 +657,11 @@ impl<H: Host> Engine<H> {
                                 let killed = error.is::<super::prover::Killed>();
                                 log(
                                     "batch aggregation failed",
-                                    json!({"batch":batch.id,"error":error.to_string(),"killed":killed,
-                                        "seconds":self.host.now().saturating_sub(started)}),
+                                    json!({"reason":super::prover::failure_reason(&error)}),
                                 );
                                 if killed {
-                                    // The machine ran short of memory, not the proofs: the
-                                    // slots wait again, charged nothing, and the next try keeps
+                                    // Retry SIGKILL as possible memory pressure. The slots
+                                    // wait again without a failure and the next try keeps
                                     // every large layer lazy.
                                     self.low_memory.store(true, Ordering::Relaxed);
                                     return self.requeue(batch, &mut slots).await;

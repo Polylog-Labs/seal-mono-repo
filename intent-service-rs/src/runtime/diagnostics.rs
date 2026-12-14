@@ -29,6 +29,7 @@ const REASONS: &[&str] = &[
     "expired",
     "unavailable",
     "low_memory",
+    "killed",
     "terms",
     "position",
     "redeem",
@@ -335,6 +336,30 @@ mod tests {
         );
         assert_eq!(operation("private"), "other");
         assert_eq!(reason("executor_nonce_gap"), "executor_nonce_gap");
+    }
+
+    #[test]
+    fn aggregation_failures_count_only_known_reasons() {
+        let event = "batch aggregation failed";
+        let mut counts = Counts::new();
+        for reason in ["timeout", "timeout", "killed", "private detail"] {
+            let fields = json!({"reason":reason,"batch":"private","error":"private", "seconds":42});
+            assert!(status(event, &fields).is_none());
+            assert!(qualification(event, &fields).is_none());
+            record(&mut counts, event, &fields);
+        }
+        let rows: Vec<_> = counts
+            .into_iter()
+            .map(|(key, totals)| details(key, totals))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                json!({"reason":"killed","count":1}),
+                json!({"reason":"other","count":1}),
+                json!({"reason":"timeout","count":2}),
+            ]
+        );
     }
 
     #[test]
