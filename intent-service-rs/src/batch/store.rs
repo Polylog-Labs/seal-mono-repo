@@ -40,6 +40,43 @@ pub struct Memory {
     pub gas: std::collections::BTreeMap<(String, u64), alloy::primitives::U256>,
 }
 
+/// Executors with work that still needs the original pool. Reset removes all
+/// lanes. A deployment change only retires one. Read without installing tables
+/// so this also works before the first batch and on a separate transfer database.
+pub(crate) async fn unfinished(
+    client: &tokio_postgres::Client,
+    lane: Option<&Config>,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut pending = std::collections::BTreeSet::new();
+    let chain = lane.map(|c| c.chain_id as i64);
+    let pool = lane.map(|c| lower(c.pool));
+    let executor = lane.map(|c| lower(c.executor));
+    // The engine can still learn the outcome of a certified, released slot.
+    // Closing the batch is a separate write after recording the last slot.
+    for (table, query) in [
+        (
+            "slots",
+            "SELECT DISTINCT lower(executor) FROM seal_batch.slots
+             WHERE ($1::bigint IS NULL OR (chain_id=$1 AND lower(pool)=$2 AND lower(executor)=$3))
+               AND (status IN ('queued','aggregating','settling')
+                    OR (status='released' AND (record->>'certified')::boolean IS TRUE))",
+        ),
+        (
+            "batches",
+            "SELECT DISTINCT lower(executor) FROM seal_batch.batches
+             WHERE ($1::bigint IS NULL OR (chain_id=$1 AND lower(pool)=$2 AND lower(executor)=$3))
+               AND open",
+        ),
+    ] {
+        if crate::storage::db::table_exists(client, "seal_batch", table).await? {
+            for row in client.query(query, &[&chain, &pool, &executor]).await? {
+                pending.insert(row.try_get(0)?);
+            }
+        }
+    }
+    Ok(pending)
+}
+
 fn lock_key(pool: &str, nullifier: &B256) -> String {
     format!("{pool}:{nullifier:#x}")
 }
