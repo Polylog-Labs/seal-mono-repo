@@ -883,7 +883,7 @@ impl Wallet {
         let shares: u128 = field::<String>(&file, "shares")?.parse()?;
         let cm: B256 = field(&file, "commitment")?;
         let kind: String = field(&file, "kind")?;
-        let record = match kind.as_str() {
+        let (record, pre) = match kind.as_str() {
             "direct" => {
                 let pre: B256 = field(&file, "precommitment")?;
                 let blind = if file["blind"].is_null() {
@@ -893,7 +893,7 @@ impl Wallet {
                 };
                 let r = self.direct_record(id, shares, pre, blind, "direct")?;
                 ensure!(r.cm == cm, "the payment's commitment does not match");
-                r
+                (r, pre.0)
             }
             "pending" | "link" => {
                 let pending: crate::store::PendingRecord = field(&file, "pending")?;
@@ -917,17 +917,7 @@ impl Wallet {
                     shares,
                 ));
                 ensure!(cm_got == cm, "the payment's commitment does not match");
-                if let (Some(m), crate::wallet::Keys::Words { viewing, .. }) =
-                    (file["memo"].as_str(), &self.keys)
-                {
-                    let bytes = hex::decode(m.trim_start_matches("0x"))?;
-                    let note = memo::open(viewing, &bytes).and_then(|p| memo::read_note(&p));
-                    ensure!(
-                        note.is_some_and(|n| n.pre == digest_word(&open.pre()) && n.value == shares),
-                        "the payment's memo does not open to this note"
-                    );
-                }
-                NoteRecord {
+                let record = NoteRecord {
                     position: position_word(&pos),
                     shares: shares.to_string(),
                     cm,
@@ -935,10 +925,32 @@ impl Wallet {
                     sk,
                     pending: Some(pending),
                     source: if kind == "link" { "link" } else { "received" }.into(),
-                }
+                };
+                (record, digest_word(&open.pre()))
             }
             other => bail!("unknown payment kind {other}"),
         };
+        if let crate::wallet::Keys::Words { viewing, .. } = &self.keys
+            && !file["memo"].is_null()
+        {
+            let expected = SealedNote {
+                scope: scope_of(self.chain.chain_id(), &self.pool_bytes()),
+                position: pos.word(),
+                value: shares,
+                pre,
+                pending: record.pending.as_ref().map(|p| memo::PendingSecret {
+                    refund_pk: p.refund_pk.0,
+                    rho: p.rho,
+                }),
+                blind: record.blind,
+            };
+            ensure!(
+                file["memo"]
+                    .as_str()
+                    .is_some_and(|m| memo::matches_payment(viewing, m, &expected)),
+                "the payment's memo does not open to this note"
+            );
+        }
         self.state.add_note(record.clone());
         self.save()?;
         let view = self.sync().await?;

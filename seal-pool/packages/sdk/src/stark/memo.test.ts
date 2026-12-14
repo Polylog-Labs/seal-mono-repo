@@ -475,3 +475,66 @@ test("a pending note's memo carries its refund key and rho (role 5)", () => {
     ROLE_NOTE,
   );
 });
+
+test("wallet memos only hand native helpers a pool position, uint128 and canonical precommitment", () => {
+  const chainId = 1n;
+  const pool = "0x00000000000000000000000000000000000000a1";
+  const viewing = viewingKeyPair(new Uint8Array(32).fill(6));
+  const boundary = {
+    position: (1n << 161n) - 1n,
+    shares: (1n << 128n) - 1n,
+    precommitment: BigInt("0x" + "7f000000".repeat(8)),
+  };
+  const asNote = (fields: typeof boundary) => ({
+    position: "0x" + fields.position.toString(16).padStart(64, "0"),
+    shares: fields.shares,
+    precommitment: "0x" + fields.precommitment.toString(16).padStart(64, "0"),
+  });
+  const valid = asNote(boundary);
+  const blind = [1, 2, 3, 4, 5, 6, 7];
+  const pending = { refundPk: valid.precommitment, rho: blind };
+  for (const note of [valid, { ...valid, blind }, { ...valid, pending }]) {
+    const memo = sealNoteMemo(viewing.publicKey, chainId, pool, note);
+    assert.deepEqual(openNoteMemo(viewing, chainId, pool, memo), note);
+  }
+  assert.throws(
+    () =>
+      sealNoteMemo(viewing.publicKey, chainId, pool, {
+        ...valid,
+        blind,
+        pending,
+      }),
+    /Invalid pool note/,
+  );
+  for (const fields of [
+    { ...boundary, position: 1n << 161n },
+    { ...boundary, shares: 1n << 128n },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      ...boundary,
+      precommitment: 0x7f000001n << BigInt(i * 32),
+    })),
+  ]) {
+    // Preserve the generic full-width codec used by the historical vectors.
+    const plain = notePlaintext(
+      {
+        scope: scopeOf(chainId, pool),
+        position: fields.position,
+        value: fields.shares,
+        precommitment: fields.precommitment,
+        salt: 0n,
+      },
+      new Uint8Array(160),
+    );
+    const bytes = sealEnvelope(
+      viewing.publicKey,
+      plain,
+      new Uint8Array(64),
+      new Uint8Array(12),
+    );
+    assert.equal(openNoteMemo(viewing, chainId, pool, bytes), undefined);
+    assert.throws(
+      () => sealNoteMemo(viewing.publicKey, chainId, pool, asNote(fields)),
+      /Invalid pool note/,
+    );
+  }
+});

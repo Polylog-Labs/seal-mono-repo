@@ -1054,6 +1054,15 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
                 .cli(2, "bob", &["payment", "import", &wrong.to_string_lossy()])
                 .unwrap_err();
             assert!(error.to_string().contains("commitment does not match"));
+            // The commitment and blind are correct. A bad attachment must
+            // still fail before any note is recorded.
+            let mut damaged = file.clone();
+            damaged["memo"] = json!("0x");
+            fs::write(&wrong, damaged.to_string())?;
+            let error = f
+                .cli(2, "bob", &["payment", "import", &wrong.to_string_lossy()])
+                .unwrap_err();
+            assert!(error.to_string().contains("memo does not open"));
             assert_eq!(f.shares(2, "bob", &toka)?, before);
         }
         let imported = f.cli(2, "bob", &["payment", "import", &direct.to_string_lossy()])?;
