@@ -77,19 +77,17 @@ theorem afterSupply {i r : Nat} (hi : 0 < i) (hr : 0 < r) (scaled amount : Nat)
       (Nat.add_pos_right _ (by decide : 0 < VIRTUAL_SHARES)) rate held)
     (quote (supply hi hr scaled amount) (Nat.le_trans incumbent (Nat.le_add_right _ _)))
 
-/-- A different holder leaves. Assume the shares and assets are available.
-The model uses natural subtraction. A completed reserve burn also requires
-sufficient scaled units. -/
+/-- A different holder leaves. Sufficient shares imply the quote fits
+within the balance read. -/
 theorem afterBurn {i r : Nat} (hr : 0 < r) (scaled : Nat)
-    {total burned held : Nat} (remaining : held + burned ≤ total)
-    (covered : burned * (scaled * i / r + 1) / (total + VIRTUAL_SHARES) ≤ scaled * i / r) :
+    {total burned held : Nat} (remaining : held + burned ≤ total) :
     let balance := scaled * i / r
     let paid := burned * (balance + 1) / (total + VIRTUAL_SHARES)
     let debited := (scaled - (paid * r + i - 1) / i) * i / r
     held * (balance + 1) / (total + VIRTUAL_SHARES) ≤
       held * (debited + 1) / (total - burned + VIRTUAL_SHARES) + loss i r := by
   intro balance paid debited
-  have enough : paid ≤ balance := covered
+  have enough : paid ≤ balance := quote_le_balance _ (by omega)
   have rate : (balance + 1) * (total - burned + VIRTUAL_SHARES) ≤
       (balance - paid + 1) * (total + VIRTUAL_SHARES) := by
     rw [← Nat.sub_add_comm (by omega : burned ≤ total), ← Nat.sub_add_comm enough]
