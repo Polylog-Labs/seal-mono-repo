@@ -4,7 +4,19 @@ These are single observations of synthetic SEAL proofs on a shared Linux x86-64 
 
 ## Revised layout
 
-The revised build is being measured. The table below records the first layout only.
+### Transfer
+
+| Measure | Poseidon1 | BLAKE3 | Change |
+| --- | ---: | ---: | ---: |
+| Proof bytes | 80,608 | 151,232 | +87.61% |
+| Calldata bytes | 83,108 | 155,268 | +86.83% |
+| Verifier transaction gas | 4,274,710 | 12,989,407 | +203.87% |
+| Calldata floor gas | 3,266,840 | 6,098,250 | +86.67% |
+| Verifier + tables deployment gas | 13,751,116 | 9,442,168 | -31.34% |
+| Proving wall time, ms | 14,558 | 361,013 | +2,379.83% |
+| Flat verification mean, µs | 5,604 | 31,736 | +466.31% |
+| Process user CPU seconds | 11.5 | 157.03 | +1,265.48% |
+| Peak RSS, KiB | 313,552 | 951,920 | +203.59% |
 
 ### First layout, transfer only
 
@@ -37,6 +49,7 @@ Run `./proof.sh transfer`, `./proof.sh withdraw`, `./proof.sh eight` or `./proof
 
 ```sh
 python3 report.py results/initial transfer
+python3 report.py results transfer
 ```
 
 This benchmark covers direct proofs. A batch certificate, client WASM performance and migration of existing notes require separate evaluation.

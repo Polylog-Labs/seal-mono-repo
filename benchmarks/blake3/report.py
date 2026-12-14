@@ -1,4 +1,4 @@
-"""Compare matched direct proofs using receipt gas, user CPU and peak RSS."""
+"""Compare matched direct or batch-client proofs with the same proof type."""
 
 import json
 import re
@@ -7,19 +7,35 @@ from pathlib import Path
 
 
 def results(impl, kind):
-    directory = Path(sys.argv[1]) / f"proof-{impl}-{kind}"
-    result = json.loads((directory / "gas.json").read_text())
-    assert result["implementation"] == impl and result["statement"] == kind
+    if not __debug__:
+        raise RuntimeError("Run Python with assertions enabled")
+    if kind == "client":
+        directory = Path(sys.argv[1]) / f"client-{impl}"
+    else:
+        directory = Path(sys.argv[1]) / f"proof-{impl}-{kind}"
     log = (directory / "measure.log").read_text()
     timing = (directory / "measure.time").read_text()
+    if not re.search(r"Exit status: 0$", timing, re.MULTILINE):
+        raise ValueError(f"Unsuccessful measurement for {impl} {kind}")
+    common = {
+        "prover_cpu_s": float(re.search(r"User time \(seconds\): ([\d.]+)", timing)[1]),
+        "peak_kib": int(
+            re.search(r"Maximum resident set size \(kbytes\): (\d+)", timing)[1]
+        ),
+        "prover_wall_ms": int(re.search(r"prove_ms=(\d+)", log)[1]),
+    }
+    if kind == "client":
+        return {
+            **common,
+            "client_bytes": int(re.search(r"client_bytes=(\d+)", log)[1]),
+            "verify_mean_us": int(re.search(r"verify_mean_us=(\d+)", log)[1]),
+        }
+    result = json.loads((directory / "gas.json").read_text())
+    assert result["implementation"] == impl and result["statement"] == kind
     assert "plonky3_verified_us=" in log and "encoded_verify_mean_us=" in log
     assert int(re.search(r"proof_bytes=(\d+)", log)[1]) == result["proof_bytes"]
     result.update(
-        prover_cpu_s=float(re.search(r"User time \(seconds\): ([\d.]+)", timing)[1]),
-        peak_kib=int(
-            re.search(r"Maximum resident set size \(kbytes\): (\d+)", timing)[1]
-        ),
-        prover_wall_ms=int(re.search(r"prove_ms=(\d+)", log)[1]),
+        **common,
         verify_mean_us=int(re.search(r"encoded_verify_mean_us=(\d+)", log)[1]),
         verifier_creation=result["creation"] + result["data_creation"],
     )
@@ -31,14 +47,21 @@ def main():
     before, after = [results(impl, kind) for impl in ("baseline", "b3")]
     print("| Measure | Poseidon1 | BLAKE3 | Change |")
     print("| --- | ---: | ---: | ---: |")
-    for label, key in (
-        ("Proof bytes", "proof_bytes"),
-        ("Calldata bytes", "calldata_bytes"),
-        ("Verifier transaction gas", "gas"),
-        ("Calldata floor gas", "floor"),
-        ("Verifier + tables deployment gas", "verifier_creation"),
+    rows = (
+        (("Serialized client proof bytes", "client_bytes"),)
+        if kind == "client"
+        else (
+            ("Proof bytes", "proof_bytes"),
+            ("Calldata bytes", "calldata_bytes"),
+            ("Verifier transaction gas", "gas"),
+            ("Calldata floor gas", "floor"),
+            ("Verifier + tables deployment gas", "verifier_creation"),
+        )
+    )
+    verifier = "Client" if kind == "client" else "Flat"
+    for label, key in rows + (
         ("Proving wall time, ms", "prover_wall_ms"),
-        ("Flat verification mean, µs", "verify_mean_us"),
+        (f"{verifier} verification mean, µs", "verify_mean_us"),
         ("Process user CPU seconds", "prover_cpu_s"),
         ("Peak RSS, KiB", "peak_kib"),
     ):
