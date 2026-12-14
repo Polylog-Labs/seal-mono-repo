@@ -14,7 +14,7 @@ use crate::{
 };
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolCall;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 alloy::sol! {
     function transfer(address to, uint256 amount) returns (bool);
@@ -301,9 +301,6 @@ impl Host for Live {
             let file = inputs.path().join(format!("slot{i:02}.proof"));
             std::fs::write(&file, proof)?;
             files.push(file);
-        }
-        if !self.config.batch.root_key().is_file() {
-            bail!("root16.key is missing");
         }
         super::prover::aggregate(&self.config, &files, out, low_memory).await
     }

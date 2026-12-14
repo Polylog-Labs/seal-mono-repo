@@ -45,6 +45,43 @@ fn config() -> Config {
     c
 }
 
+#[tokio::test]
+async fn batch_route_requires_the_release_key_before_consulting_the_chain() {
+    let mut c = config();
+    c.chain_id = 1;
+    c.mode = "profitable".into();
+    c.pause_signing = false;
+    let (rpc, _chain, _server) = support::mock_for(&c).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("operator.key");
+    c.batch.seal_stark = Some(std::env::current_exe().unwrap());
+    c.batch.root_key = Some(path.clone());
+    assert_eq!(super::unavailable(&c, &rpc).await, Some("root_key_missing"));
+
+    let key =
+        include_bytes!("../../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key");
+    let mut changed = key.to_vec();
+    changed[0] ^= 1;
+    let extended = [key.as_slice(), &[0]].concat();
+    for bytes in [&changed[..], &key[..key.len() - 1], &extended[..], &[]] {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            super::unavailable(&c, &rpc).await,
+            Some("root_key_mismatch")
+        );
+    }
+    std::fs::write(&path, key).unwrap();
+    assert_eq!(super::unavailable(&c, &rpc).await, None);
+
+    // A file replaced after startup must fail before starting the prover.
+    std::fs::write(&path, changed).unwrap();
+    c.batch.seal_stark = Some(dir.path().join("absent-prover"));
+    let error = super::prover::aggregate(&c, &[], dir.path(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "root_key_mismatch");
+}
+
 #[test]
 fn only_the_configured_sepolia_settlement_gets_a_state_gas_reserve() {
     use super::host::{gas_ceiling, gas_limit};

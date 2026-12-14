@@ -197,11 +197,24 @@ fn status(event: &str, fields: &Value) -> Option<Value> {
             "inFlight",
             "deferred",
         ],
+        "batch route off" => {
+            let reasons = &[
+                "chain_unsupported",
+                "signing_paused",
+                "seal_stark_missing",
+                "root_key_missing",
+                "root_key_unreadable",
+                "root_key_mismatch",
+                "rpc_unavailable",
+                "settlement_mismatch",
+            ];
+            let reason = fields["reason"].as_str().unwrap_or_default();
+            return Some(json!({"reason": known(reasons, reason)}));
+        }
         "solver_ready"
         | "solver_off"
         | "treasury_ready"
         | "treasury_off"
-        | "batch route off"
         | "onion proof-of-work unavailable"
         | "mirror off"
         | "wallet balance unavailable"
@@ -322,6 +335,22 @@ mod tests {
         );
         assert_eq!(operation("private"), "other");
         assert_eq!(reason("executor_nonce_gap"), "executor_nonce_gap");
+    }
+
+    #[test]
+    fn batch_startup_logs_only_known_reasons() {
+        for (input, expected) in [
+            ("root_key_mismatch", "root_key_mismatch"),
+            ("private", "other"),
+        ] {
+            assert_eq!(
+                status(
+                    "batch route off",
+                    &json!({"reason":input, "path":"private"})
+                ),
+                Some(json!({"reason":expected}))
+            );
+        }
     }
 
     #[test]

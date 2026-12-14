@@ -179,6 +179,27 @@ pub async fn check(config: &Config, proof: &Path, terms: &Terms) -> Result<[B256
     Ok([words[0], words[1]])
 }
 
+/// Reject a stale or truncated public key before accepting work or starting a proof.
+/// The CLI independently compares the generated key after aggregation.
+pub(super) fn checked_root_key(config: &Config) -> Result<std::path::PathBuf, &'static str> {
+    use std::io::Read;
+    const EXPECTED: &[u8] =
+        include_bytes!("../../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key");
+    let path = config.batch.root_key();
+    if !path.is_file() {
+        return Err("root_key_missing");
+    }
+    let file = std::fs::File::open(&path).map_err(|_| "root_key_unreadable")?;
+    let mut bytes = Vec::with_capacity(EXPECTED.len() + 1);
+    file.take((EXPECTED.len() + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "root_key_unreadable")?;
+    if bytes != EXPECTED {
+        return Err("root_key_mismatch");
+    }
+    Ok(path)
+}
+
 /// Aggregates the client proofs `files`, in slot order, into the settlement package in `out`;
 /// with `low_memory` every large layer keeps its low-degree extensions lazily.
 pub async fn aggregate(
@@ -187,7 +208,7 @@ pub async fn aggregate(
     out: &Path,
     low_memory: bool,
 ) -> Result<()> {
-    let key = config.batch.root_key();
+    let key = checked_root_key(config).map_err(anyhow::Error::msg)?;
     let mut command = command(config, true);
     if low_memory {
         command.env("SEAL_LAZY_LDE_LAYERS", "all");
