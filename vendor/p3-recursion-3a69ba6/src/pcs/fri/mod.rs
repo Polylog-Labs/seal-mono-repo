@@ -6,7 +6,9 @@ mod targets;
 mod verifier;
 
 pub use context::{CheckedFriCommitment, CheckedFriOpening, ValidatedFriContext};
-pub use params::{FriInputError, FriVerifierParams, FriVerifierParamsError, NativeFriParams};
+pub use params::{
+    FriHash, FriInputError, FriVerifierParams, FriVerifierParamsError, NativeFriParams,
+};
 #[cfg(test)]
 pub(crate) use targets::fri_pcs_transcript_seed;
 pub(crate) use targets::validate_merkle_cap_context;

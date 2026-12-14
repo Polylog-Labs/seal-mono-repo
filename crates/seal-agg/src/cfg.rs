@@ -1,22 +1,11 @@
-//! Configurations of the batch layers (docs/SPEC.md §A.3).
-//!
-//! * `InnerCfg`: the client proof, ZK exactly as seal's direct proof (D1). That means
-//!   `HidingFriPcs` with `NUM_RANDOM_CODEWORDS` random codewords, a salted
-//!   `MerkleTreeHidingMmcs` (5 salt elements), and the quintic extension. It differs from the
-//!   direct proof only in its hash: Poseidon1-16 MMCS and a Poseidon1 duplex challenger, so
-//!   that a circuit can verify it.
-//! * `OuterCfg`: the aggregation layers. Non-hiding `TwoAdicFriPcs`, Poseidon1-16, quintic.
-//!
-//! Each config implements `FriRecursionConfig`, following Plonky3-recursion's built-in
-//! `KoalaBearD4Poseidon2SaltedConfig` (salted, D4, Poseidon2) and `KoalaBearD5Poseidon1Binary`
-//! (D5, Poseidon1, not hiding). Upstream has no built-in config that combines D5, Poseidon1
-//! and salting.
-
+//! D5 batch configurations. The client uses a salted, hiding FRI PCS and
+//! the aggregation layers use the plain PCS. Both use full BLAKE3 with
+//! 16 little-endian 16-bit limbs. The final EVM-facing layer keeps Keccak.
+use crate::blake3::{Blake3, Blake3Challenger};
 use std::sync::Arc;
 
-use p3_challenger::{DuplexChallenger, HashChallenger, SerializingChallenger32};
-use p3_circuit::ops::poseidon1_perm::KoalaBearD1Width16;
-use p3_circuit::ops::{Poseidon1Config, generate_poseidon1_trace, generate_recompose_trace};
+use p3_challenger::{HashChallenger, SerializingChallenger32};
+use p3_circuit::ops::generate_recompose_trace;
 use p3_circuit::{CircuitBuilder, CircuitRunner, NonPrimitiveOpId};
 use p3_commit::{ExtensionMmcs, Pcs};
 use p3_dft::Radix2DitParallel;
@@ -24,7 +13,7 @@ use p3_field::Field;
 use p3_field::extension::QuinticTrinomialExtensionField;
 use p3_fri::{FriParameters, HidingFriPcs, TwoAdicFriPcs};
 use p3_keccak::Keccak256Hash;
-use p3_koala_bear::{KoalaBear, Poseidon1KoalaBear, default_koalabear_poseidon1_16};
+use p3_koala_bear::KoalaBear;
 use p3_lookup::logup::LogUpGadget;
 use p3_merkle_tree::{MerkleTreeHidingMmcs, MerkleTreeMmcs};
 use p3_recursion::generation::{
@@ -34,17 +23,12 @@ use p3_recursion::pcs::fri::{
     FriProofTargets, HidingFriProofTargets, InputProofTargets, MerkleCapTargets,
     RecExtensionValMmcs, RecValHidingMmcs, RecValMmcs, Witness,
 };
-use p3_recursion::pcs::{
-    restore_fri_query_paths, restore_hiding_fri_query_paths, set_fri_mmcs_private_data,
-};
+use p3_recursion::pcs::{restore_fri_query_paths, restore_hiding_fri_query_paths};
 use p3_recursion::{
     FriRecursionConfig, FriVerifierParams, NativeFriParams, RecursionInput, RecursiveAir,
     VerificationError,
 };
-use p3_symmetric::{
-    CompressionFunctionFromHasher, PaddingFreeSponge, Permutation, SerializingHasher,
-    TruncatedPermutation,
-};
+use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::{StarkConfig, StarkGenericConfig, Val};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -52,38 +36,44 @@ use seal_core::config::{NUM_RANDOM_CODEWORDS, ProofMemory};
 
 pub type F = KoalaBear;
 pub type EF = QuinticTrinomialExtensionField<F>;
-pub type Perm = Poseidon1KoalaBear<16>;
-pub type Hash = PaddingFreeSponge<Perm, 16, 8, 8>;
-pub type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
+pub type Hash = Blake3;
+pub type Compress = Blake3;
 type Pk = <F as Field>::Packing;
-pub type PlainMmcs = MerkleTreeMmcs<Pk, Pk, Hash, Compress, 2, 8>;
+pub type PlainMmcs = MerkleTreeMmcs<Pk, Pk, Hash, Compress, 2, 16>;
 /// Salt elements per Merkle leaf, as the direct proof (docs/SPEC.md §0.6).
 pub use seal_core::config::SALT;
-pub type HidingMmcs = MerkleTreeHidingMmcs<Pk, Pk, Hash, Compress, StdRng, 2, 8, SALT>;
+pub type HidingMmcs = MerkleTreeHidingMmcs<Pk, Pk, Hash, Compress, StdRng, 2, 16, SALT>;
 pub type HidingChMmcs = ExtensionMmcs<F, EF, HidingMmcs>;
 pub type PlainChMmcs = ExtensionMmcs<F, EF, PlainMmcs>;
 pub type Dft = Radix2DitParallel<F>;
-pub type Chal = DuplexChallenger<F, Perm, 16, 8>;
+pub type Chal = Blake3Challenger;
 pub type InnerPcs = HidingFriPcs<F, Dft, HidingMmcs, HidingChMmcs, StdRng>;
 pub type InnerStark = StarkConfig<InnerPcs, EF, Chal>;
 pub type OuterPcs = TwoAdicFriPcs<F, Dft, PlainMmcs, PlainChMmcs>;
 pub type OuterStark = StarkConfig<OuterPcs, EF, Chal>;
 
-type RecHiding = RecValHidingMmcs<F, 8, SALT, Hash, Compress, StdRng>;
+type RecHiding = RecValHidingMmcs<F, 16, SALT, Hash, Compress, StdRng>;
 type InInputProof = InputProofTargets<F, EF, RecHiding>;
 type InOpening = HidingFriProofTargets<
     F,
     EF,
-    RecExtensionValMmcs<F, EF, 8, RecHiding>,
+    RecExtensionValMmcs<F, EF, 16, RecHiding>,
     InInputProof,
     Witness<F>,
 >;
-type RecPlain = RecValMmcs<F, 8, Hash, Compress>;
+type RecPlain = RecValMmcs<F, 16, Hash, Compress>;
 type OutInputProof = InputProofTargets<F, EF, RecPlain>;
 type OutOpening =
-    FriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 8, RecPlain>, OutInputProof, Witness<F>>;
+    FriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 16, RecPlain>, OutInputProof, Witness<F>>;
 
-pub const PERM_CFG: Poseidon1Config = Poseidon1Config::KOALA_BEAR_D1_W16;
+impl p3_recursion::ChallengerPermConfig for Blake3 {
+    fn extension_degree(&self) -> usize {
+        1
+    }
+    fn is_blake3(&self) -> bool {
+        true
+    }
+}
 
 /// Committed LDEs of the aggregation layers at least this large are kept as coefficients and
 /// recomputed in blocks (vendor/PATCHES.md §5). Proofs and keys do not depend on it.
@@ -150,7 +140,7 @@ pub fn memory_limit() -> Option<u64> {
 pub enum LazyLayers {
     /// The root, whose LDEs dominate (14 GB of 28 GB for 16 slots): the fastest.
     Root,
-    /// Also the digest layer and the wrap, the largest Poseidon layers: 3 GB for 16 slots.
+    /// Also the digest layer and the wrap, the largest BLAKE3 layers: 3 GB for 16 slots.
     Large,
     /// Every layer.
     All,
@@ -228,36 +218,18 @@ fn verifier_params(p: &FriP) -> FriVerifierParams {
         p.commit_pow_bits,
         p.query_pow_bits,
         p.num_queries,
-        PERM_CFG,
+        p3_recursion::pcs::fri::FriHash::Blake3,
     )
 }
 
-/// D5 Poseidon lanes are base-field values carried in the constant coefficient of an
-/// extension element (as upstream's private `LiftPermToQuintic`).
-#[derive(Clone)]
-pub struct LiftPermToQuintic(pub Perm);
-
-impl Permutation<[EF; 16]> for LiftPermToQuintic {
-    fn permute(&self, input: [EF; 16]) -> [EF; 16] {
-        use p3_field::BasedVectorSpace;
-        let b: [F; 16] = core::array::from_fn(|i| input[i].as_basis_coefficients_slice()[0]);
-        let o = self.0.permute(b);
-        core::array::from_fn(|i| EF::from(o[i]))
-    }
-}
-
 fn prepare_circuit(circuit: &mut CircuitBuilder<EF>) {
-    circuit.enable_poseidon1_perm_base::<KoalaBearD1Width16, _>(
-        generate_poseidon1_trace::<EF, KoalaBearD1Width16>,
-        LiftPermToQuintic(default_koalabear_poseidon1_16()),
-    );
+    circuit.enable_blake3_compress::<F>();
     circuit.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
     circuit.set_recompose_coeff_ctl_for_decompose_links(true);
 }
 
 fn hash_compress() -> (Hash, Compress) {
-    let perm = default_koalabear_poseidon1_16();
-    (Hash::new(perm.clone()), Compress::new(perm))
+    (Blake3, Blake3)
 }
 
 // ------------------------------------------------------------------------------- inner (ZK)
@@ -293,10 +265,7 @@ impl InnerCfg {
         let fri = fri_params(&p, HidingChMmcs::new(mmcs.clone()));
         let native = NativeFriParams::try_from_native::<F, _>(&fri).expect("FRI params");
         let pcs = InnerPcs::new(Dft::default(), mmcs, fri, NUM_RANDOM_CODEWORDS, mask_rng);
-        let cfg = InnerStark::new(
-            memory.configure(pcs),
-            Chal::new(default_koalabear_poseidon1_16()),
-        );
+        let cfg = InnerStark::new(memory.configure(pcs), Chal::default());
         Self {
             cfg: Arc::new(cfg),
             p,
@@ -319,11 +288,11 @@ impl StarkGenericConfig for InnerCfg {
 }
 
 impl FriRecursionConfig for InnerCfg {
-    type Commitment = MerkleCapTargets<F, 8>;
+    type Commitment = MerkleCapTargets<F, 16>;
     type InputProof = InInputProof;
     type OpeningProof = InOpening;
     type RawOpeningProof = <InnerPcs as Pcs<EF, Chal>>::Proof;
-    const DIGEST_ELEMS: usize = 8;
+    const DIGEST_ELEMS: usize = 16;
 
     fn native_fri_validation_params(&self) -> Option<NativeFriParams> {
         Some(self.native)
@@ -355,12 +324,24 @@ impl FriRecursionConfig for InnerCfg {
     }
 
     fn set_fri_private_data(
-        config: &Self,
-        runner: &mut CircuitRunner<'_, EF>,
+        _: &Self,
+        _: &mut CircuitRunner<'_, EF>,
         op_ids: &[NonPrimitiveOpId],
+        _: &Self::RawOpeningProof,
+        _: OpeningTranscript<Self>,
+    ) -> Result<(), &'static str> {
+        if op_ids.is_empty() {
+            Ok(())
+        } else {
+            Err("unexpected BLAKE3 path operation IDs")
+        }
+    }
+
+    fn fri_path_inputs(
+        config: &Self,
         opening_proof: &Self::RawOpeningProof,
         transcript: OpeningTranscript<Self>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<EF>, &'static str> {
         let (h, c) = hash_compress();
         // Verification only: this instance never commits or draws randomness.
         let hiding = HidingMmcs::new(h.clone(), c.clone(), 0, StdRng::seed_from_u64(0)); // audit-p3: verification only
@@ -394,7 +375,13 @@ impl FriRecursionConfig for InnerCfg {
             &claims,
         )
         .map_err(|_| "restore salted FRI query paths")?;
-        set_fri_mmcs_private_data::<F, EF, 8>(runner, op_ids, &paths, PERM_CFG)
+        Ok(paths
+            .into_iter()
+            .flat_map(|q| q.input.into_iter().chain(q.commit_phase))
+            .flatten()
+            .flatten()
+            .map(EF::from)
+            .collect())
     }
 }
 
@@ -429,7 +416,7 @@ impl OuterCfg {
             OuterPcs::new(Dft::default(), mmcs.clone(), fri.clone()),
             lazy_lde,
         );
-        let cfg = OuterStark::new(pcs, Chal::new(default_koalabear_poseidon1_16()));
+        let cfg = OuterStark::new(pcs, Chal::default());
         Self {
             cfg: Arc::new(cfg),
             p,
@@ -453,11 +440,11 @@ impl StarkGenericConfig for OuterCfg {
 }
 
 impl FriRecursionConfig for OuterCfg {
-    type Commitment = MerkleCapTargets<F, 8>;
+    type Commitment = MerkleCapTargets<F, 16>;
     type InputProof = OutInputProof;
     type OpeningProof = OutOpening;
     type RawOpeningProof = <OuterPcs as Pcs<EF, Chal>>::Proof;
-    const DIGEST_ELEMS: usize = 8;
+    const DIGEST_ELEMS: usize = 16;
 
     fn native_fri_validation_params(&self) -> Option<NativeFriParams> {
         Some(self.native)
@@ -489,12 +476,24 @@ impl FriRecursionConfig for OuterCfg {
     }
 
     fn set_fri_private_data(
-        config: &Self,
-        runner: &mut CircuitRunner<'_, EF>,
+        _: &Self,
+        _: &mut CircuitRunner<'_, EF>,
         op_ids: &[NonPrimitiveOpId],
+        _: &Self::RawOpeningProof,
+        _: OpeningTranscript<Self>,
+    ) -> Result<(), &'static str> {
+        if op_ids.is_empty() {
+            Ok(())
+        } else {
+            Err("unexpected BLAKE3 path operation IDs")
+        }
+    }
+
+    fn fri_path_inputs(
+        config: &Self,
         opening_proof: &Self::RawOpeningProof,
         transcript: OpeningTranscript<Self>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<EF>, &'static str> {
         let OpeningTranscript {
             mut challenger,
             commitments_with_opening_points,
@@ -518,7 +517,13 @@ impl FriRecursionConfig for OuterCfg {
             &claims,
         )
         .map_err(|_| "restore FRI query paths")?;
-        set_fri_mmcs_private_data::<F, EF, 8>(runner, op_ids, &paths, PERM_CFG)
+        Ok(paths
+            .into_iter()
+            .flat_map(|q| q.input.into_iter().chain(q.commit_phase))
+            .flatten()
+            .flatten()
+            .map(EF::from)
+            .collect())
     }
 }
 
@@ -551,101 +556,4 @@ pub fn keccak_config(p: &FriP) -> KeccakStark {
     // 0.8 s more at four workers.
     let pcs = lazy_quotients(lazy(KPcs::new(Dft::default(), mmcs, fri), true));
     KeccakStark::new(pcs, KChal::from_hasher(vec![], h))
-}
-
-#[cfg(test)]
-mod tests {
-    use p3_circuit::StatementExport;
-    use p3_circuit::ops::{NpoTypeId, Poseidon1Trace};
-    use p3_circuit_prover::batch_stark_prover::poseidon1_preprocessor;
-    use p3_field::PrimeCharacteristicRing;
-    use p3_recursion::pcs::hash_base_targets;
-    use p3_symmetric::CryptographicHasher;
-
-    use super::*;
-    use crate::child::{Child, Transact};
-
-    #[test]
-    fn statement_sponge_uses_ordered_overwrite_rows() {
-        let perm = default_koalabear_poseidon1_16();
-        for (width, schedule) in [
-            (Transact::SLOT_PV, &[8, 8, 8, 8, 8, 8, 8, 8, 8, 4][..]),
-            (2 * crate::batch::NODE_DIGEST, &[8, 8][..]),
-        ] {
-            let mut builder = CircuitBuilder::<EF>::new();
-            prepare_circuit(&mut builder);
-            let inputs = builder.alloc_private_inputs(width, "statement");
-            let two = builder.define_const(EF::TWO);
-            for &input in &inputs {
-                let _ = builder.mul(input, two);
-            }
-            let outputs =
-                hash_base_targets::<F, EF>(&mut builder, &PERM_CFG.into(), &inputs).unwrap();
-            let exports: Vec<_> = outputs.iter().copied().map(StatementExport::Base).collect();
-            builder.set_statement_exports::<F>(&exports).unwrap();
-            let circuit = builder.build().unwrap();
-            let ty = NpoTypeId::poseidon1_perm(PERM_CFG);
-            let mut preprocessed = circuit.generate_preprocessed_columns::<5>().unwrap();
-            let tables = poseidon1_preprocessor::<F>()
-                .preprocess(&circuit, &mut preprocessed)
-                .unwrap();
-            let columns = &tables[&ty];
-            assert_eq!(columns.len(), 62 * schedule.len());
-
-            let values: Vec<F> = (1..=width).map(|i| F::from_usize(i * i + 17)).collect();
-            let mut runner = circuit.runner();
-            runner
-                .set_private_inputs(&values.iter().copied().map(EF::from).collect::<Vec<_>>())
-                .unwrap();
-            let trace = runner.run().unwrap();
-            let perm_rows = &trace
-                .non_primitive_trace::<Poseidon1Trace<F>>(&ty)
-                .unwrap()
-                .operations;
-            assert_eq!(perm_rows.len(), schedule.len());
-
-            let mut state = [F::ZERO; 16];
-            for (i, (row, prep)) in perm_rows.iter().zip(columns.chunks_exact(62)).enumerate() {
-                let len = schedule[i];
-                assert_eq!(row.new_start, i == 0);
-                assert!(!row.merkle_path);
-                assert_eq!(row.absorb_len, 0);
-                assert_eq!(prep[8..10], [F::ZERO, F::from_bool(i != 0)]);
-                assert_eq!(prep[18..26], [F::ZERO; 8]);
-                assert_eq!(prep[34..42], [F::ZERO; 8]);
-                // Earlier outputs chain inside the Poseidon table. The final
-                // rate lanes go through WitnessChecks to the Statement table.
-                assert_eq!(prep[50..58], [F::from_bool(i + 1 == schedule.len()); 8]);
-                assert_eq!(
-                    prep[58..62],
-                    [F::ZERO, F::ZERO, F::from_bool(i == 0), F::ZERO]
-                );
-                for j in 0..8 {
-                    assert_eq!(prep[j], F::from_bool(j < len));
-                    assert_eq!(prep[10 + j], F::from_bool(i != 0 && j >= len));
-                    if j < len {
-                        let input = circuit.private_input_rows[8 * i + j];
-                        assert_eq!(prep[26 + j], input.base_field_index::<F, 5>());
-                        state[j] = values[8 * i + j];
-                    }
-                }
-                assert_eq!(row.input_values, state);
-                state = perm.permute(state);
-            }
-            let digest: [F; 8] = Hash::new(perm.clone()).hash_iter(values);
-            let last = columns.chunks_exact(62).last().unwrap();
-            for (i, output) in outputs.iter().enumerate() {
-                let id = circuit.expr_to_widx[output];
-                let id = circuit
-                    .witness_rewrite
-                    .as_ref()
-                    .map_or(id, |w| id.resolve(w));
-                assert_eq!(last[42 + i], id.base_field_index::<F, 5>());
-                assert_eq!(
-                    trace.witness_trace.get_value(id),
-                    Some(&EF::from(digest[i]))
-                );
-            }
-        }
-    }
 }

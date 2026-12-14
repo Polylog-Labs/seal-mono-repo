@@ -1,4 +1,4 @@
-//! seal batch path (docs/SPEC.md §A): client proofs under the salted-ZK D5 Poseidon1 inner
+//! seal batch path (docs/SPEC.md §A): client proofs under the salted-ZK D5 BLAKE3 inner
 //! config, and their trusted aggregation into one keccak root proof whose statement is the
 //! ordered public values of the 16 slots.
 
@@ -6,6 +6,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod batch;
+pub mod blake3;
 pub mod cfg;
 pub mod child;
 pub mod evm;

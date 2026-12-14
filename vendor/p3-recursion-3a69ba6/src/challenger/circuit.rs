@@ -172,6 +172,33 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
         self.initialized = true;
     }
 
+    /// Mirror the native BLAKE3 challenger. Each draw chains the complete
+    /// previous 32-byte digest. The fixed tag distinguishes transcripts from trees.
+    fn blake3_draw<BF, EF>(&mut self, circuit: &mut CircuitBuilder<EF>) -> Vec<Target>
+    where
+        BF: PrimeField64,
+        EF: ExtensionField<BF>,
+    {
+        self.init::<BF, EF>(circuit);
+        let mut message = Vec::with_capacity(20 + 2 * self.input_buffer.len());
+        for pair in b"SEAL-FS1".chunks_exact(2) {
+            message
+                .push(circuit.define_const(EF::from_u16(u16::from_le_bytes([pair[0], pair[1]]))));
+        }
+        message.extend_from_slice(&self.state[..16]);
+        message.extend(
+            circuit
+                .serialize_field_elements_to_limbs::<BF>(&self.input_buffer)
+                .expect("serialize challenger observations"),
+        );
+        let digest = circuit
+            .blake3_limbs::<BF>(&message)
+            .expect("BLAKE3 challenger requires the BLAKE3 compression table");
+        self.state[..16].copy_from_slice(&digest);
+        self.input_buffer.clear();
+        digest
+    }
+
     /// Perform duplexing: absorb inputs, permute, fill output buffer.
     ///
     /// Matches native `DuplexChallenger::duplexing()` exactly.
@@ -451,7 +478,7 @@ where
 
         self.input_buffer.push(value);
 
-        if self.input_buffer.len() == RATE {
+        if !self.config.is_blake3() && self.input_buffer.len() == RATE {
             self.duplexing::<BF, EF>(circuit);
         }
     }
@@ -460,6 +487,15 @@ where
         // Ensure initialized
         self.init::<BF, EF>(circuit);
 
+        if self.config.is_blake3() {
+            let radix = circuit.define_const(EF::from_u32(1 << 16));
+            let zero = circuit.define_const(EF::ZERO);
+            return self
+                .blake3_draw::<BF, EF>(circuit)
+                .into_iter()
+                .rev()
+                .fold(zero, |v, limb| circuit.mul_add(v, radix, limb));
+        }
         // If we have buffered inputs or ran out of outputs, duplex
         // (matches native DuplexChallenger::sample behavior)
         if !self.input_buffer.is_empty() || self.output_len == 0 {
@@ -504,6 +540,18 @@ where
                 expected: bf_bits,
                 n_bits: num_bits,
             });
+        }
+        if self.config.is_blake3() {
+            let mut bits = Vec::with_capacity(num_bits);
+            for limb in self
+                .blake3_draw::<BF, EF>(circuit)
+                .into_iter()
+                .take(num_bits.div_ceil(16))
+            {
+                bits.extend(circuit.decompose_to_bits::<BF>(limb, 16)?);
+            }
+            bits.truncate(num_bits);
+            return Ok(bits);
         }
         let base_sample = self.sample(circuit);
         // Decompose base field element to bits

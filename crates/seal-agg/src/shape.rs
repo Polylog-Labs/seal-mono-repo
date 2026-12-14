@@ -268,7 +268,7 @@ where
 
 /// Plonky3's proven-security estimator applied to a batch proof's FRI parameters and shape.
 /// It is an approximation for a batch STARK: the AIR terms use the summed constraint count,
-/// the maximum constraint degree 3 (Poseidon1 S-box), the largest table and every opened
+/// the maximum constraint degree 3 (see the AIR metadata), the largest table and every opened
 /// column. The FRI query term dominates.
 pub fn proven_bits(p: &FriP, t: &[Table], max_degree: usize) -> usize {
     let regime = FriRegime {
@@ -456,7 +456,7 @@ mod tests {
         );
         assert_eq!(client.log_height, pad.proof.degree_bits);
         let client_bound = soundness::bound(
-            &fri_model(&params.inner, Transcript::Poseidon1),
+            &fri_model(&params.inner, Transcript::Blake3),
             &[client],
             0,
             Count::Dkt26,
@@ -506,7 +506,7 @@ mod tests {
         for ((layer, tables, _), (expected, occurrences)) in layers.into_iter().zip(multiplicities)
         {
             assert_eq!(layer, expected);
-            let b = rigorous_bits(&params.outer, &tables, Transcript::Poseidon1);
+            let b = rigorous_bits(&params.outer, &tables, Transcript::Blake3);
             let folding = b.folding.iter().copied().fold(f64::INFINITY, f64::min);
             eprintln!(
                 "{slots} slots {layer}: worst round {:.2}, sum {:.2}, m {}; batching {:.2}, \

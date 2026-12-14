@@ -9,7 +9,7 @@ use rand::{Rng, SeedableRng};
 use seal_agg::batch::{ClientProof, P100_BATCH};
 use seal_agg::child::{Child, Transact};
 use seal_air::transact::{Layout, QUOTIENT_CHUNKS};
-use seal_core::config::{EXT_DEGREE, NUM_RANDOM_CODEWORDS, P100, SALT};
+use seal_core::config::{EXT_DEGREE, NUM_RANDOM_CODEWORDS, SALT};
 
 // Reference for ProverSampling.sample: Plonky3 accepts high 31-bit Montgomery
 // residues. Use raw u32s here so this replay is independent of its field sampler.
@@ -71,7 +71,11 @@ fn batch_client_proofs_are_hiding_and_fresh() {
         docs.lines()
             .any(|line| line == format!("batch_client_queries = {}", P100_BATCH.inner.num_queries))
     );
-    assert_eq!(P100_BATCH.inner.log_blowup, P100.log_blowup);
+    assert!(
+        docs.lines().any(
+            |line| line == format!("batch_client_log_blowup = {}", P100_BATCH.inner.log_blowup)
+        )
+    );
     let w = Transact::padding_witness(&mut StdRng::seed_from_u64(45));
     let a = Transact::prove_client(&P100_BATCH, &w);
     let b = Transact::prove_client(&P100_BATCH, &w);
@@ -192,7 +196,7 @@ fn hiding_pcs_recomposes_all_masked_chunks() {
         })
         .collect();
     assert_eq!(masked.len(), QUOTIENT_CHUNKS);
-    let height = (2 * n) << P100.log_blowup;
+    let height = (2 * n) << P100_BATCH.inner.log_blowup;
     assert!(
         masked
             .iter()
@@ -287,14 +291,13 @@ fn hiding_pcs_randomizer_rows_match_the_sampled_fields() {
 fn merkle_salts_follow_parent_and_fork_streams() {
     use p3_commit::Mmcs;
     use p3_field::PrimeCharacteristicRing;
-    use p3_koala_bear::default_koalabear_poseidon1_16;
     use p3_matrix::dense::RowMajorMatrix;
-    use seal_agg::cfg::{Compress, F, Hash, HidingMmcs};
+    use seal_agg::blake3::Blake3;
+    use seal_agg::cfg::{F, HidingMmcs};
 
     let seeded = || StdRng::seed_from_u64(55);
     let mut parent_rng = seeded();
-    let perm = default_koalabear_poseidon1_16();
-    let parent = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm), 0, seeded());
+    let parent = HidingMmcs::new(Blake3, Blake3, 0, seeded());
     let fork = parent.clone();
     let mut fork_rng = StdRng::from_rng(&mut parent_rng);
     // Alternate trees and reuse each generator to check that opening rows

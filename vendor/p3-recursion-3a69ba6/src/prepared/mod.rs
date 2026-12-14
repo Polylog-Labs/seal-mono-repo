@@ -54,7 +54,8 @@ use p3_field::Field;
 use p3_lookup::logup::LogUpGadget;
 use p3_uni_stark::{StarkGenericConfig, Val};
 pub use trusted::{
-    PairExports, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource,
+    PairExports, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer,
+    TrustedPreparedSource,
 };
 
 use crate::recursion::{PcsRecursionBackend, RecursionInput};
@@ -324,6 +325,16 @@ where
         statement: &[Val<SC>],
         circuit: &mut CircuitBuilder<SC::Challenge>,
     ) -> Result<Self::VerifierResult, VerificationError>;
+
+    /// Additional scalar witnesses for a batch child replayed under its retained descriptor.
+    fn trusted_additional_private_inputs(
+        &self,
+        _verifier: &CircuitVerifier<SC>,
+        _proof: &BatchStarkProof<SC>,
+        _statement: &[Val<SC>],
+    ) -> Result<Vec<SC::Challenge>, VerificationError> {
+        Ok(Vec::new())
+    }
 
     /// Populate backend-private witness data using transcript replay under the retained child
     /// verifier descriptor/common data.

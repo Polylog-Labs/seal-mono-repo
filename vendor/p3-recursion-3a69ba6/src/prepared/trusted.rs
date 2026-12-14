@@ -1,5 +1,6 @@
 use alloc::string::ToString;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use p3_air::{SymbolicExpression, SymbolicExpressionExt};
 use p3_circuit::{
@@ -388,7 +389,10 @@ where
     /// the child verifier result together to audit the Statement wiring.
     pub const fn compiled_verifier(
         &self,
-    ) -> (&Circuit<InSC::Challenge>, &<B as PcsRecursionBackend<InSC, A, D>>::VerifierResult) {
+    ) -> (
+        &Circuit<InSC::Challenge>,
+        &<B as PcsRecursionBackend<InSC, A, D>>::VerifierResult,
+    ) {
         (&self.circuit, &self.result)
     }
 
@@ -415,7 +419,13 @@ where
         self.check_input(&input)?;
         let prev = self.child.recursion_input(&input)?;
         let public = self.result.pack_public_inputs(&prev)?;
-        let private = self.result.pack_private_inputs(&prev)?;
+        let mut private = self.result.pack_private_inputs(&prev)?;
+        private.extend(child_scalars::<InSC, A, B, D>(
+            &self.backend,
+            &self.child,
+            &input,
+            &prev,
+        )?);
         let mut runner = self.circuit.runner();
         runner
             .set_public_inputs(&public)
@@ -544,7 +554,15 @@ where
         params: ProveNextLayerParams,
         exports: alloc::boxed::Box<PairExports<'_, InSC::Challenge>>,
     ) -> Result<Self, VerificationError> {
-        Self::new_with_composition(left, right, output_config, backend, params, None, Some(exports))
+        Self::new_with_composition(
+            left,
+            right,
+            output_config,
+            backend,
+            params,
+            None,
+            Some(exports),
+        )
     }
 
     /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
@@ -558,7 +576,15 @@ where
         params: ProveNextLayerParams,
         layout: StateTransitionLayout,
     ) -> Result<Self, VerificationError> {
-        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None)
+        Self::new_with_composition(
+            left,
+            right,
+            output_config,
+            backend,
+            params,
+            Some(layout),
+            None,
+        )
     }
 
     #[allow(
@@ -774,7 +800,19 @@ where
         let mut public = self.left_result.pack_public_inputs(&left_prev)?;
         public.extend(self.right_result.pack_public_inputs(&right_prev)?);
         let mut private = self.left_result.pack_private_inputs(&left_prev)?;
+        private.extend(child_scalars::<InSC, A1, B, D>(
+            &self.backend,
+            &self.left,
+            &left,
+            &left_prev,
+        )?);
         private.extend(self.right_result.pack_private_inputs(&right_prev)?);
+        private.extend(child_scalars::<InSC, A2, B, D>(
+            &self.backend,
+            &self.right,
+            &right,
+            &right_prev,
+        )?);
         let mut runner = self.circuit.runner();
         runner
             .set_public_inputs(&public)
@@ -1017,6 +1055,32 @@ where
             TrustedChildAuthority::Batch { verifier, .. },
             TrustedPreparedInput::BatchStark { proof, statement },
         ) => backend.build_trusted_batch_verifier_circuit(verifier, proof, statement, builder),
+        _ => unreachable!(),
+    }
+}
+
+fn child_scalars<'air, 'p, SC, A, B, const D: usize>(
+    backend: &B,
+    authority: &TrustedChildAuthority<'air, SC, A>,
+    input: &TrustedPreparedInput<'p, SC>,
+    prev: &RecursionInput<'_, SC, A>,
+) -> Result<Vec<SC::Challenge>, VerificationError>
+where
+    SC: StarkGenericConfig + 'static,
+    A: RecursiveAir<Val<SC>, SC::Challenge, LogUpGadget>,
+    B: TrustedPcsRecursionBackend<SC, A, D>,
+    Val<SC>: PrimeField64 + StarkField,
+    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
+        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
+{
+    match (authority, input) {
+        (TrustedChildAuthority::Uni { .. }, TrustedPreparedInput::UniStark { .. }) => {
+            backend.additional_private_inputs(authority.config(), prev)
+        }
+        (
+            TrustedChildAuthority::Batch { verifier, .. },
+            TrustedPreparedInput::BatchStark { proof, statement },
+        ) => backend.trusted_additional_private_inputs(verifier, proof, statement),
         _ => unreachable!(),
     }
 }

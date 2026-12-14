@@ -264,7 +264,11 @@ where
         self.check_input(&input)?;
         let prev = legacy_input(self.air, &input)?;
         let public = self.verifier_result.pack_public_inputs(&prev)?;
-        let private = self.verifier_result.pack_private_inputs(&prev)?;
+        let mut private = self.verifier_result.pack_private_inputs(&prev)?;
+        private.extend(
+            self.backend
+                .additional_private_inputs(&self.config, &prev)?,
+        );
         let mut runner = self.circuit.runner();
         runner
             .set_public_inputs(&public)

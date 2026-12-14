@@ -17,6 +17,11 @@ pub trait ChallengerPermConfig: Send + Sync {
     /// width-16 Poseidon2 with `d() == 1` can pair with a quartic or quintic challenge).
     fn extension_degree(&self) -> usize;
 
+    /// True for the byte-oriented BLAKE3 transcript, which has no sponge rate.
+    fn is_blake3(&self) -> bool {
+        false
+    }
+
     /// Poseidon2 config if this is a Poseidon2 permutation; `None` otherwise.
     fn as_poseidon2(&self) -> Option<&Poseidon2Config> {
         None

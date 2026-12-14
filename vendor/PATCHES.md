@@ -98,6 +98,22 @@ from its children's statements, instead of their concatenation.
 and verifier results retained by trusted layers. SEAL compares the committed
 L1, pair and W Statement wiring with the child verifier targets.
 
+**Change 6 (BLAKE3, experimental).** The FRI config distinguishes permutations
+from byte-oriented BLAKE3. The latter uses the upstream BLAKE3 circuit operations
+and D5 compression table. `challenger/circuit.rs` reproduces the native challenger
+in `crates/seal-agg/src/blake3.rs`, including repeated draws without new observations.
+The leaf gadget hashes field serialization and the parent gadget concatenates two
+raw 32-byte digests. The FRI replay supplies sibling limbs as additional private
+inputs, after ordinary witness packing. Both the single-child and trusted multi-child
+builders follow this order. Keccak remains the root PCS and the batch statement hash.
+Other upstream configurations still use their original dispatch. The historical
+Poseidon wiring described in change 1 is inactive in SEAL.
+
+To reproduce the patch from the repository root, copy the upstream `recursion/src`
+at `3a69ba6` to a temporary directory under the name `src`. Run
+`patch --fuzz=0 -p2 -d "$tmp" < vendor/p3-recursion-3a69ba6.diff` and
+`diff -rq "$tmp/src" vendor/p3-recursion-3a69ba6/src`.
+
 ## 5. `vendor/p3-fri-0.9.0-rc.2/` and `vendor/p3-merkle-tree-0.9.0-rc.2/` (prover memory)
 
 `[patch.crates-io]` in `crates/Cargo.toml` replaces both crates for every crate of the
