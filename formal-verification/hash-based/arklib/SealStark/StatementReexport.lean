@@ -142,6 +142,15 @@ inductive PublishedTree (permute : State A → State A) (valid : Slot A → Prop
       (sink : Checks layer (digestOfRows 0 rows).get parent.get) :
       PublishedTree permute valid (h+1) parent
 
+/-- Change what is proved about a leaf, retaining the published digest
+and every intermediate sponge and sink check. -/
+theorem PublishedTree.imp {permute : State A → State A} {p q : Slot A → Prop}
+    {h : Nat} {digest : Digest A} (tree : PublishedTree permute p h digest)
+    (step : ∀ s, p s → q s) : PublishedTree permute q h digest := by
+  induction tree with
+  | l1 l r run sink => exact .l1 (step _ l) (step _ r) run sink
+  | pair _ _ run sink hl hr => exact .pair hl hr run sink
+
 /-- The export at each recursive layer has the ordered statement enforced
 by the client, sponge and Statement rows at that layer. -/
 theorem PublishedTree.verified {permute : State A → State A} {valid : Slot A → Prop}

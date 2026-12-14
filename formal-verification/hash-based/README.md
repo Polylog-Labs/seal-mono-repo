@@ -566,6 +566,26 @@ It pins ArkLib and its dependencies in its Lake manifest.
   selected equations vanish. Merkle membership, key routing, the ledger
   snapshot and proof extraction are separate obligations. After the Lean
   build, run `lake env lean ../evidence/OutputAxioms.lean` from `arklib/`.
+* [SettlementInputs](arklib/SealStark/SettlementInputs.lean) constructs
+  `TransactSettlement.Extracted` for a direct transact trace. Both input
+  positions use the path, key and flag from their actual rows, including
+  dummy slots. It derives the ordinary and pending key equations, the
+  refund bit, and the amounts above for a single set of 76 public words.
+  `Checks.certified` proves the conditional authorization and integer
+  share balance results, preserving the explicit collision alternatives.
+  The pool supplies its snapshot, the node and zero hash rules, and the
+  creator openings at populated positions.
+
+  [SettlementTree](arklib/SealStark/SettlementTree.lean) supplies the
+  recursive client premise from those gates. `sixteen_from_traces`
+  covers the packed 16-slot route, with the public words in recursive
+  order and the reference Poseidon permutation. Only settled slots need
+  registered roots. The extraction premise still has to supply satisfying
+  client traces, recursive sponge and re-export checks, and K, W and R
+  rows for the authenticated claims. The pool states and their connection
+  to the decoded statements remain external. Neither result derives
+  satisfying traces from verifier bytecode. Run
+  `lake env lean ../evidence/SettlementAxioms.lean` from `arklib/`.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers

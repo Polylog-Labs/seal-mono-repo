@@ -40,7 +40,7 @@ structure KeyChecks (s : Fin 2) (t : Trace) (v : Words) : Prop where
 
 /-- One trace and one public statement supply all the gates, including
 the ordinary input checks shared with the pending case. -/
-structure Checks (s : Fin 2) (t : Trace) (v : Words) : Prop where
+structure SlotGates (s : Fin 2) (t : Trace) (v : Words) : Prop where
   path : transact.Checks s t
   input : transact.input.Checks s t
   sparse : transact.SparseChecks s t
@@ -50,6 +50,9 @@ structure Checks (s : Fin 2) (t : Trace) (v : Words) : Prop where
   publication : TransactRoute.Checks s t v
   owner : TransactOwner.Checks s t v
   key : KeyChecks s t v
+
+/-- An enabled input. The gate record also applies to a dummy. -/
+structure Checks (s : Fin 2) (t : Trace) (v : Words) : Prop extends SlotGates s t v where
   real : transact.input.root.flag s t ≠ 1
 
 variable {s : Fin 2} {t : Trace} {v : Words}
@@ -58,7 +61,7 @@ set_option maxRecDepth 4096 in
 private theorem carry_active : ∀ a, transact.periodic a (nk a + 3)
     transact.input.keepSelect.column = 1 := by decide
 
-theorem Checks.pending_at_key (g : Checks s t v) :
+theorem SlotGates.pending_at_key (g : SlotGates s t v) :
     t (nk s + 4) pendingColumn = transactPublication.pending s t := by
   have copy : ∀ q r u, OwnerData.Transact.pendingCopy q r u =
       q transact.input.keepSelect.column * (u pendingColumn - r pendingColumn) := by
@@ -67,7 +70,7 @@ theorem Checks.pending_at_key (g : Checks s t v) :
   rw [copy, carry_active, one_mul] at eq
   exact (sub_eq_zero.mp eq).trans (TransactOwner.pending_at g.owner 3 (by decide))
 
-theorem Checks.position (g : Checks s t v) :
+theorem SlotGates.position (g : SlotGates s t v) :
     t (nk s + 4) 14 = t (nk s) 9 ∧ t (nk s + 4) 15 = t (nk s) 10 := by
   have stop : ∀ a, nk a + 4 ≤ transact.nf a := by decide
   obtain ⟨lo, hi⟩ := index_before_path transact_correct g.path
@@ -84,7 +87,7 @@ theorem Checks.position (g : Checks s t v) :
 
 /-- The pending key enters the C registers at offset four. There are
 three more transitions before NF absorbs it. -/
-def Checks.keyRows (g : Checks s t v) :
+def SlotGates.keyRows (g : SlotGates s t v) :
     PendingNullifier.Rows directHash (transactSlot.scope v) (inputs (t (nk s + 4)))
       (inputs (t (transact.input.cm s - 1))) (inputs (t (transact.input.cm s)))
       (inputs (t (transact.nf s))) (t (nk s) 9) (t (nk s) 10)
@@ -126,10 +129,12 @@ def Checks.keyRows (g : Checks s t v) :
   key := g.publication.output.2.1
   leaf j := by
     have eq := (transactSlot_correct.link g.input g.slot.forward).forward
-    have enabled := (InputCommitment.Profile.binary transact_correct.profile g.input).resolve_right g.real
-    rw [g.sparse.commitment transact_correct, enabled] at eq
-    rw [enabled, sub_zero, one_mul]
-    exact sub_eq_zero.mpr (congrFun eq.enabled j)
+    rw [g.sparse.commitment transact_correct] at eq
+    rcases InputCommitment.Profile.binary transact_correct.profile g.input with enabled | dummy
+    · rw [enabled] at eq
+      rw [enabled, sub_zero, one_mul]
+      exact sub_eq_zero.mpr (congrFun eq.enabled j)
+    · rw [dummy, sub_self, zero_mul]
   publicGate := by
     have output : digest (t (transact.nf s)) = directHash (inputs (t (transact.nf s))) :=
       SparseRounds.Direct.digest (g.sparse 3)

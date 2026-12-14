@@ -58,6 +58,7 @@ import SealStark.PendingStatement
 import SealStark.BalanceStatement
 import SealStark.AssetStatement
 import SealStark.SettlementAmounts
+import SealStark.SettlementInputs
 import SealStark.AcceptedStatements
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
@@ -77,3 +78,4 @@ import SealStark.RootRowWrite
 import SealStark.RootButterfly
 import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
+import SealStark.SettlementTree
