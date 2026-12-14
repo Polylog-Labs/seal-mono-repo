@@ -37,7 +37,7 @@ build-web *args:
 build-testnet:
     {{node}} scripts/build/build-web.ts --target testnet
 
-# Verify the reviewed Ethereum run at latest and build its wallet.
+# Verify the Ethereum deployment at finality and at the head, then build its wallet.
 [group('build')]
 build-mainnet:
     {{node}} scripts/build/build-web.ts --target mainnet

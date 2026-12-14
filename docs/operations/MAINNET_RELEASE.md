@@ -127,6 +127,15 @@ For a separately authorized live deployment, the release owner supplies the depl
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
+Wait for the activation receipt to finalize before running `just build-mainnet`.
+The hosted build checks the deployment commit and profile digest, the named
+creation receipts and their inclusion in canonical blocks. The wallet checkpoint
+and scan start must match the pool creation. Runtime pins, verifier wiring,
+listings, manager, reserve addresses and fee must match at both the finalized
+block and the latest head. Keep both block numbers and hashes from the build
+log. Repeat with an independent RPC before publishing. A local Anvil rehearsal
+checks its fork anchor and latest state, since the activation is local.
+
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
 
 #### Record one unsigned Ethereum fork manifest

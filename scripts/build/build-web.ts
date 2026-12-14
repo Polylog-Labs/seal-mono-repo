@@ -82,6 +82,18 @@ const verified =
         Boolean(values.rehearsal),
       )
     : null;
+if (verified?.finalizedAt) {
+  // Leave chain observations in the build log, outside the reproducible site.
+  console.log(
+    JSON.stringify({
+      pool: verified.pool,
+      deploymentCommit: verified.commit,
+      checkpoint: verified.checkpoint,
+      finalized: verified.finalizedAt,
+      latest: verified.verifiedAt,
+    }),
+  );
+}
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {
