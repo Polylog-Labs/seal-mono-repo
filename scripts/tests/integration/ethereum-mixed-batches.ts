@@ -15,7 +15,6 @@ import {
   getAddress,
   parseUnits,
   JsonRpcProvider,
-  keccak256,
 } from "ethers";
 import {
   BATCH_TIERS,
@@ -38,6 +37,7 @@ import {
 } from "../../lib/measured-gas-sources.ts";
 import { batchLimits } from "../../lib/batch-cgroup.ts";
 import { devKey, startForkEnvironment } from "../../lib/position-fork.ts";
+import { forkGas, signedForkCall } from "../support/fork-gas.ts";
 import { settlementWaitMs } from "../support/batch-timeouts.ts";
 import { checkBatchExpiry } from "./batch-expiry.ts";
 import {
@@ -65,12 +65,11 @@ interface Queued extends Holder {
   inFlightId: string;
 }
 
-interface SettlementReceipt {
+interface SettlementReceipt extends Awaited<ReturnType<typeof forkGas>> {
   method: string;
   hash: string;
   block: number;
   blockHash: string;
-  gas: number;
   calldataBytes: number;
   signedBytes: number;
 }
@@ -106,6 +105,8 @@ async function readTransactions(
   end: number,
 ) {
   const transactions: SettlementReceipt[] = [];
+  // The expiry drill replays these exact calls. Keep proofs out of the report.
+  const calls: Awaited<ReturnType<typeof signedForkCall>>[] = [];
   for (let block = start + 1; block <= end; block++) {
     const mined = await rpc.getBlock(block, true);
     assert.ok(mined?.hash);
@@ -113,11 +114,9 @@ async function readTransactions(
       if (getAddress(tx.from) !== signer) continue;
       assert.equal(tx.to, target);
       const receipt = await rpc.getTransactionReceipt(tx.hash);
-      assert.ok(
-        receipt && receipt.status === 1 && receipt.blockHash === mined.hash,
-      );
-      assert.ok(receipt.gasUsed > 0n && receipt.gasUsed <= 16_777_216n);
-      const call = settlement.parseTransaction({ data: tx.data });
+      assert.ok(receipt);
+      const signed = await signedForkCall(rpc, tx.hash, signer, target);
+      const call = settlement.parseTransaction({ data: signed.data });
       assert.ok(call);
       const method =
         call.name === "authenticateCompact"
@@ -125,16 +124,15 @@ async function readTransactions(
             ? "authenticateCompact(fri)"
             : "authenticateCompact(inputs)"
           : call.name;
-      const raw = await rpc.send("eth_getRawTransactionByHash", [tx.hash]);
-      assert.equal(keccak256(raw), tx.hash);
+      calls.push(signed);
       transactions.push({
         method,
         hash: tx.hash,
         block,
         blockHash: mined.hash,
-        gas: Number(receipt.gasUsed),
-        calldataBytes: dataLength(tx.data),
-        signedBytes: dataLength(raw),
+        ...(await forkGas(rpc, mined, signed, receipt)),
+        calldataBytes: dataLength(signed.data),
+        signedBytes: dataLength(signed.serialized),
       });
     }
   }
@@ -147,7 +145,7 @@ async function readTransactions(
       "settle",
     ],
   );
-  return transactions;
+  return { transactions, calls };
 }
 
 function positionsFor(tier: BatchTier) {
@@ -316,7 +314,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
     const receipt = await rpc.getTransactionReceipt(hash);
     assert.ok(receipt && receipt.status === 1);
     const block = receipt.blockNumber;
-    const transactions = await readTransactions(
+    const { transactions, calls } = await readTransactions(
       rpc,
       signer,
       getAddress(batchSettlement),
@@ -428,8 +426,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
     }
     let expiryCheck;
     if (expiry) {
-      const tx = await rpc.getTransaction(hash);
-      assert.ok(tx && tx.to === getAddress(batchSettlement));
+      const tx = calls.at(-1)!;
       const call = settlement.parseTransaction({ data: tx.data });
       assert.ok(call && call.name === "settle");
       assert.equal(call.args.proof, "0x");
@@ -451,13 +448,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
         },
       );
       assert.equal(new Set(ordered.map((s) => s.recipient)).size, tier);
-      const proofs = await Promise.all(
-        transactions.slice(0, -1).map(async ({ hash }) => {
-          const signed = await rpc.getTransaction(hash);
-          assert.ok(signed && signed.to === tx.to);
-          return signed.data;
-        }),
-      );
+      const proofs = calls.slice(0, -1).map((tx) => tx.data);
       // This is the last operation on this disposable fork. Stop the single
       // signer before returning to the deposited, unspent state.
       await service.stop();

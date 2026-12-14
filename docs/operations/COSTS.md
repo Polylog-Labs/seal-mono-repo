@@ -98,6 +98,8 @@ The `cgroupV2` field records the lowest visible [Linux cgroup v2 limits](https:/
 
 For each of the four signed hashes, the report pairs the signing time with the time the service first observed a confirmed receipt. This includes polling delay. Public builder acceptance and inclusion on Ethereum require separate measurements. Record the workload and worst remaining timeout and deadline margins alongside payouts and nullifier outcomes. Leave batching disabled on an unqualified host. A run that needed a retry, missed a deadline or exceeded available resources needs investigation before approval.
 
+For each included batch step and builder trade, the Osaka fork records `parentEstimate` (gas estimated at the parent block), `gasLimit` (signed allowance), `gas` (receipt usage) and `feeWei` (usage times the effective EIP-1559 price). The transaction must come first in its block so the estimate uses the state before the call. Repeating a simulation may give a different estimate from the one used at signing. Use the receipt to calculate cost. Keep the signed limit and parent hash when comparing schedules. Only mined trades have an inclusion block. The expiry drill reports the nonce repair separately.
+
 ### Settlement at a withdrawal deadline
 
 The [four-wallet rehearsal](evidence/ethereum-batch-expiry-fork.json) forks Ethereum at block 26,610,500. The relayer authenticates both opening sets, certifies a real proof and settles all four withdrawals. The test then stops the relayer and restores the deposited state. Sending the same settlement before certification must revert with `InvalidProof` and leave the balances, shares and eight nullifiers unchanged.
