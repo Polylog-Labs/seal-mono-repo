@@ -79,3 +79,4 @@ import SealStark.RootButterfly
 import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
 import SealStark.SettlementTree
+import SealStark.SettlementSnapshot
