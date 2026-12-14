@@ -36,6 +36,8 @@
  *
  * With `--write-gas` (`just measure-gas`) it writes the receipts' gas to config/measured-gas.json.
  * The batch aggregates on this machine with the release `seal-stark` (`just measure-gas` builds it).
+ * With `just measure-release-gas DIR`, use the native release for both the service and
+ * the prover. Check the inventory against this commit before and after the run.
  * Nothing leaves the machine but the fork's reads of the upstream RPC.
  *
  * With --direct-expiry, use the first deposit to verify the relayer's
@@ -51,6 +53,11 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { tmpdir } from "node:os";
+import {
+  batchHost,
+  gasArtifacts,
+  gasBinaries,
+} from "../../lib/batch-qualification.ts";
 import { rehearsalFork } from "../../lib/rehearsal-fork.ts";
 import {
   Contract,
@@ -100,20 +107,17 @@ const { values } = parseArgs({
   options: {
     rehearsal: { type: "string" },
     binaries: { type: "string" },
+    threads: { type: "string" },
     "write-gas": { type: "boolean" },
     "direct-expiry": { type: "boolean" },
   },
 });
 const writeGas = values["write-gas"] ?? false;
 const directExpiry = values["direct-expiry"] ?? false;
-assert.ok(
-  values.rehearsal === undefined || !writeGas,
-  "The rehearsal cannot overwrite gas measurements",
-);
-assert.ok(
-  values.binaries === undefined || values.rehearsal !== undefined,
-  "Use --binaries with --rehearsal",
-);
+assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
+const measuring = gasBinaries(values);
+const artifacts = measuring && (await gasArtifacts(measuring));
+if (measuring) await batchHost(measuring);
 const rehearsal =
   values.rehearsal === undefined
     ? undefined
@@ -121,7 +125,6 @@ const rehearsal =
 const directory = rehearsal
   ? await mkdtemp(join(tmpdir(), "seal-relayer-rehearsal-"))
   : resolve(root, ".local/relayer-seal-fork");
-assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
 const exec = promisify(execFile);
 // seal-core's SDK vector accounts (crates/seal-core/testdata/sdk-vectors.json): public test words.
 const ALICE =
@@ -152,7 +155,8 @@ async function loadProver(): Promise<Prover> {
 const say = (text: string) => console.log(`\n== ${text}`);
 const env = await startForkEnvironment(directory, {
   rehearsal,
-  rehearsalBinaries: values.binaries,
+  rehearsalBinaries: rehearsal ? values.binaries : undefined,
+  batchRehearsal: measuring,
   web: false,
   fundTokens: false,
   maker: "off",
@@ -898,7 +902,7 @@ async function run() {
   runtime.overrides.maxTransactionWei = parseEther("1").toString();
   runtime.batch = {
     ...runtime.batch,
-    threads: 4,
+    threads: measuring?.batch.threads ?? 4,
     aggregateTimeoutSeconds: 1800,
   };
   await writeFile(runtimePath, JSON.stringify(runtime, null, 2) + "\n", {
@@ -1528,6 +1532,16 @@ async function run() {
       },
       measurements,
     };
+    if (measuring) {
+      assert.deepEqual(
+        await gasArtifacts(measuring),
+        artifacts,
+        "Release inputs changed while measuring",
+      );
+      console.log(
+        "MEASURED_GAS_INPUTS " + JSON.stringify({ ...artifacts, timing }),
+      );
+    }
     await writeFile(
       "config/measured-gas.json",
       JSON.stringify(report, null, 2) + "\n",
