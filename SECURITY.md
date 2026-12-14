@@ -8,6 +8,10 @@ The [recipient privacy review](releases/qualification/pq-encryption/release-revi
 
 A deployment review must establish that the deployed pool, verifiers and configured adapters match the reviewed source. A local fork test exercises the binaries and configuration used for that run.
 
+Use the [source comparison](scripts/release/README.md#compare-the-reviewed-source-with-a-release-candidate)
+to inventory changes between the independently reviewed commit and the release
+candidate. Confirm the scope and exclusions with the reviewer.
+
 ## Reporting a vulnerability
 
 Report issues privately to security@sealpool.app. See the [disclosure policy](https://sealpool.app/security-policy.txt) for scope and what to include.
