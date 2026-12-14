@@ -282,8 +282,7 @@ test-pool-e2e-batch: setup-contracts
 test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
-# The Sepolia release on an Anvil fork of Sepolia, deployed by scripts/deploy/sepolia.ts --rehearse:
-# USDC and DAI deposited into the mock Aave market, 30 days of interest, withdrawn with it.
+# Rehearse a Sepolia deploy, restart, local reorg and withdrawals on Anvil. Use --block N to repeat an origin.
 [group('fork')]
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"

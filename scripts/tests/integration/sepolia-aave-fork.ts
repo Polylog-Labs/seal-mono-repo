@@ -1,7 +1,8 @@
 /**
  * `just test-sepolia-fork`: the Sepolia release on a local Anvil fork of Sepolia, deployed by
  * `scripts/deploy/sepolia.ts --rehearse` itself, then the SDK's `PositionWallet` on it with real
- * proofs from the pinned Node prover:
+ * proofs from the pinned Node prover. Before using the wallet, repeat the deployment with the
+ * same journal, then roll back its local blocks and recover both journals on a new branch:
  *  1. Alice deposits USDC and DAI into their Aave positions on the mock Aave market.
  *  2. Each reserve reports its supply rate as the wallet reads it (`yield-rates.ts`), and
  *     Aave's Sepolia oracle prices it (`onchain-prices.ts`).
@@ -37,12 +38,22 @@ import {
   positionId,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
-import { redactUrl, resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
+import {
+  connect,
+  detectTarget,
+  redactUrl,
+  resolveAnvil,
+  retry,
+  startAnvil,
+} from "../../lib/deploy-chain.ts";
 import { freePort } from "../../lib/local-postgres.ts";
 import { devKey } from "../../lib/position-fork.ts";
 
 const { values } = parseArgs({
-  options: { keep: { type: "boolean", default: false } },
+  options: {
+    keep: { type: "boolean", default: false },
+    block: { type: "string" },
+  },
 });
 const root = process.cwd();
 const directory = resolve(root, ".local/sepolia-fork");
@@ -52,7 +63,16 @@ const DAYS = 30;
 // seal-core's SDK vector account (crates/seal-core/testdata/sdk-vectors.json): public test words.
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
-const profile = JSON.parse(
+const profile: {
+  rpcUrl: string;
+  assets: {
+    address: string;
+    symbol: string;
+    decimals: number;
+    aprBps: number;
+  }[];
+  mockAave: { faucet: string };
+} = JSON.parse(
   await readFile(
     "seal-pool/packages/contracts/deployments/profiles/position-sepolia.json",
     "utf8",
@@ -62,12 +82,29 @@ const upstream =
   process.env.SEAL_SEPOLIA_RPC_URL ??
   process.env.ETHEREUM_SEPOLIA_RPC ??
   profile.rpcUrl;
-const source = new JsonRpcProvider(upstream, CHAIN_ID, {
-  staticNetwork: true,
-  batchMaxCount: 1,
-});
-const forkBlock = (await source.getBlockNumber()) - 2;
-source.destroy();
+async function anchor() {
+  const height =
+    values.block === undefined ? "finalized" : Number(values.block);
+  assert.ok(
+    height === "finalized" || (Number.isSafeInteger(height) && height > 0),
+    "Invalid Sepolia block",
+  );
+  const source = connect(upstream, CHAIN_ID);
+  try {
+    assert.equal(
+      BigInt(await retry(() => source.send("eth_chainId", []))),
+      BigInt(CHAIN_ID),
+      "Expected Sepolia upstream",
+    );
+    const block = await retry(() => source.getBlock(height));
+    assert.ok(block?.hash, "Sepolia fork block unavailable");
+    if (height !== "finalized") assert.equal(block.number, height);
+    return { number: block.number, hash: block.hash };
+  } finally {
+    source.destroy();
+  }
+}
+const { number: forkBlock, hash: forkHash } = await anchor();
 const home = join(directory, "anvil-home");
 await mkdir(home, { recursive: true, mode: 0o700 });
 // Prague: Anvil has no Amsterdam, and Osaka's per-transaction gas cap is below the pinned
@@ -102,9 +139,19 @@ const POOL = [
   "function aavePool() view returns (address)",
 ];
 
+let keep = false;
 try {
+  const origin = await detectTarget(rpc, anvil.url);
+  assert.ok(origin.kind === "fork");
+  assert.equal(origin.chainId, CHAIN_ID);
+  assert.equal(origin.forkBlock, forkBlock);
+  assert.equal(
+    origin.forkBlockHash,
+    forkHash,
+    "Anvil loaded a different Sepolia block",
+  );
   console.log(
-    `Anvil ${anvil.version} forked Sepolia block ${forkBlock} from ${redactUrl(upstream)}`,
+    `Anvil ${anvil.version} forked Sepolia block ${forkBlock} (${forkHash}) from ${redactUrl(upstream)}`,
   );
   const [deployer, alice] = [0, 1].map((i) => new Wallet(devKey(i)).address);
   for (const address of [deployer, alice]) {
@@ -117,26 +164,82 @@ try {
 
   console.log("\n== deploy: scripts/deploy/sepolia.ts --broadcast --rehearse");
   await rm(run, { recursive: true, force: true });
-  const deployed = spawnSync(
-    process.execPath,
-    [
-      "--experimental-strip-types",
-      "scripts/deploy/sepolia.ts",
-      "--broadcast",
-      "--rehearse",
-      "--directory",
-      run,
-    ],
-    {
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        SEAL_SEPOLIA_RPC_URL: anvil.url,
-        SEAL_TESTNET_PRIVATE_KEY: devKey(0),
+  const deploy = () => {
+    const deployed = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "scripts/deploy/sepolia.ts",
+        "--broadcast",
+        "--rehearse",
+        "--directory",
+        run,
+      ],
+      {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          SEAL_SEPOLIA_RPC_URL: anvil.url,
+          SEAL_TESTNET_PRIVATE_KEY: devKey(0),
+        },
       },
-    },
+    );
+    assert.equal(deployed.status, 0, "The Sepolia deployment failed");
+  };
+  const snapshot = await rpc.send("evm_snapshot", []);
+  const nonce = () => rpc.getTransactionCount(deployer, "pending");
+  const start = await nonce();
+  const records = () =>
+    Promise.all(
+      [
+        "deployment-receipts.json",
+        "testnet-config.json",
+        "relayer-pins.json",
+      ].map((file) => readFile(join(run, file), "utf8")),
+    );
+  deploy();
+  const first = await records();
+  const receipts = (
+    json: string,
+  ): { step: string; hash: string; blockHash: string }[] =>
+    JSON.parse(json).transactions;
+  const steps = receipts(first[0]);
+  assert.ok(
+    steps.some((tx) => tx.step === "SealPool") &&
+      steps.at(-1)?.step === "RfqCalldata",
   );
-  assert.equal(deployed.status, 0, "The Sepolia deployment failed");
+  const end = start + steps.length;
+  assert.equal(await nonce(), end);
+
+  // A healthy restart must reuse all receipts, including the separate RFQ deployment.
+  deploy();
+  assert.equal(await nonce(), end, "Restart consumed another deployer nonce");
+  assert.deepEqual(
+    await records(),
+    first,
+    "Restart changed public deployment records",
+  );
+
+  // Keep the journal, replace all local deployment blocks, and require the same signed
+  // transactions. A later timestamp guarantees a different block hash after the rollback.
+  assert.equal(await rpc.send("evm_revert", [snapshot]), true);
+  assert.equal(await nonce(), start);
+  await rpc.send("evm_increaseTime", [120]);
+  deploy();
+  const recovered = receipts((await records())[0]);
+  assert.equal(await nonce(), end);
+  assert.equal(recovered.length, steps.length);
+  for (const [i, tx] of recovered.entries()) {
+    assert.equal(tx.step, steps[i].step);
+    assert.equal(tx.hash, steps[i].hash, tx.step);
+    assert.notEqual(tx.blockHash, steps[i].blockHash, tx.step);
+    const receipt = await rpc.getTransactionReceipt(tx.hash);
+    assert.equal(receipt?.status, 1, tx.step);
+    assert.equal(receipt.blockHash, tx.blockHash, tx.step);
+  }
+  console.log(
+    `Resumed without new transactions and recovered ${steps.length} receipts in replacement blocks.`,
+  );
   const web = JSON.parse(
     await readFile(join(run, "testnet-config.json"), "utf8"),
   );
@@ -172,18 +275,18 @@ try {
   });
   const signer = await rpc.getSigner(alice);
   // Only faucet-mintable tokens are listed on Sepolia: ETH is idle only, and no WETH.
-  const tokenOf = (symbol: string) =>
-    profile.assets.find((a) => a.symbol === symbol);
   const deposits = [
     { symbol: "USDC", amount: parseUnits("1000", 6) },
     { symbol: "DAI", amount: parseUnits("1000", 18) },
   ].map(({ symbol, amount }) => {
-    const token = tokenOf(symbol);
+    const token = profile.assets.find((asset) => asset.symbol === symbol);
+    assert.ok(token, `Missing Sepolia asset ${symbol}`);
     return {
       id: positionId(token.address, "aave"),
       symbol,
-      token: token.address as string,
-      decimals: token.decimals as number,
+      token: token.address,
+      decimals: token.decimals,
+      aprBps: token.aprBps,
       amount,
     };
   });
@@ -225,8 +328,7 @@ try {
       data: RESERVE.encodeFunctionData("getReserveData", [asset]),
     });
     const apr = Number(BigInt(dataSlice(data, 64, 96))) / 1e27;
-    const expected =
-      profile.assets.find((a) => a.address === asset).aprBps / 10_000;
+    const expected = d.aprBps / 10_000;
     assert.equal(apr, expected, `${d.symbol} supply rate`);
     const price = Number(await oracle.getAssetPrice(asset)) / 1e8;
     assert.ok(price > 0, `${d.symbol} has a price`);
@@ -277,10 +379,11 @@ try {
   }
   console.log(`\nRun files: ${run}`);
   if (values.keep) {
+    keep = true;
     console.log(`Anvil stays at ${anvil.url}. Stop it with Ctrl-C.`);
     await new Promise(() => {});
   }
 } finally {
   rpc.destroy();
-  if (!values.keep) await anvil.stop();
+  if (!keep) await anvil.stop();
 }

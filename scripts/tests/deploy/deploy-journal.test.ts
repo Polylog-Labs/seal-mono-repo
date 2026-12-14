@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -99,6 +100,27 @@ test("a held deployment directory excludes another writer and can be reopened", 
   } finally {
     await holder.close();
   }
+  await (await lockDeploymentRun(directory)).close();
+});
+
+test("a deployment can resume after the lock holder exits without cleanup", async () => {
+  const directory = await mkdtemp(resolve(tmpdir(), "seal-deploy-exit-"));
+  const module = new URL("../../lib/deploy-journal.ts", import.meta.url);
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "--input-type=module",
+      "--eval",
+      `const { lockDeploymentRun } = await import(process.argv[1]);
+       const lock = await lockDeploymentRun(process.argv[2]);
+       process.exit(17);`,
+      module.href,
+      directory,
+    ],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(child.status, 17, child.stderr);
   await (await lockDeploymentRun(directory)).close();
 });
 
