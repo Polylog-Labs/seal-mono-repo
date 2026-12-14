@@ -139,6 +139,32 @@ test("security.txt is served by the landing and the app, unexpired", () => {
   }
 });
 
+test("OSV covers every tracked npm and Cargo lockfile", () => {
+  const expected = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--",
+      "package-lock.json",
+      "Cargo.lock",
+      "*/package-lock.json",
+      "*/Cargo.lock",
+    ],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean)
+    .sort();
+  const workflow = read(".github/workflows/supply-chain.yml");
+  const checked = [...workflow.matchAll(/^\s*--lockfile (\S+)/gm)]
+    .map(([, path]) => path)
+    .sort();
+  assert.ok(expected.includes("config/npm/package-lock.json"));
+  assert.ok(expected.includes("clients/memo/package-lock.json"));
+  assert.deepEqual(checked, expected);
+});
+
 test("deny.toml and osv-scanner.toml accept the same Rust advisories", () => {
   const deny = new Set(
     [...read("config/deny.toml").matchAll(/\{ id = "(RUSTSEC-[\d-]+)"/g)].map(
