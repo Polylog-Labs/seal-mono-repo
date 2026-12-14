@@ -36,6 +36,53 @@ This checks request support only. Rehearse the actual payout with the operator's
 `gasHeadroomBps` setting. The default is 12,500, so a 19,770,340 estimate reaches
 the 24,000,000 ceiling. At 12,000 the same estimate gives 23,724,408.
 
+## Rehearse without a funded account
+
+Run `just test-sepolia-fork` from a clean checkout with the pinned tools and
+Python 3 on a Unix host. The upstream RPC supplies read-only data. The command
+starts Anvil on loopback, checks the Sepolia chain ID and fork block hash, and
+uses local test accounts. It defaults to the finalized block. Pass
+`--block 12337506` to replay that height with an archive RPC. Override the
+provider with `SEAL_SEPOLIA_RPC_URL` or `ETHEREUM_SEPOLIA_RPC`.
+
+The rehearsal deploys the stack and repeats the command with the two journals.
+The restart must preserve the deployer's nonce, wallet configuration, relayer
+pins and receipts. Then the test rolls back only the local deployment blocks.
+It recovers both journals and checks that every transaction hash returns in a
+different block. On the recovered pool it deposits USDC and DAI in the mock
+market, advances 30 days and withdraws both with interest.
+
+Save the source commit, fork height and hash, prover manifest digest and test
+results. Keep `.local/sepolia-fork` private. A new test replaces its run files.
+Pass `--keep` to leave the fork running after success. Anvil uses Prague
+rules here. Check the [Amsterdam gas limits](../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas.json)
+on the selected build and use fresh estimates for unpinned calls. Never copy
+the fork's gas estimates or connection files into a live run.
+
 ## Deployment
 
-Use `just build-contracts`, then load the private deployment environment with Node's `--env-file` and run `scripts/deploy/sepolia.ts` for a read-only preflight. Add `--broadcast` to deploy. The script deploys the mock Aave market and its aTokens, then deploys the pool on that market. It pins the solver's mock exchange (`solver.mockMarket` and `mockMarketPools` in the profile), which stays across releases. `just test-sepolia-fork` rehearses the same script with `--rehearse` on an Anvil fork of Sepolia, then deposits USDC and DAI into Aave, lets 30 days pass and withdraws both with their interest. The script uses the build's pinned Amsterdam creation limits (`seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas.json`) and records each signed transaction before broadcasting it. The current limits keep the previous release's Amsterdam figures for every contract whose deployed size did not grow, including the pool, whose code shrank by 762 bytes. `BatchSettlement`, the pool's root verifier over the 16-slot aggregate verifier, grew by 44 bytes; its limit is scaled from that release's Sepolia receipt at about 1,556 gas per deployed byte with the same 10.9% margin. The eight-slot root verifier is no longer deployed. Use the same output directory to resume an interrupted deployment. The journal stays in `.local/sepolia-release`. The public connection files and receipts go in `config/sepolia` after review.
+Compare the existing release with the proposed build before scheduling a new
+pool. A wallet or service update can use the same pool when the contracts and
+configuration still match. Preserve the previous complete release and keep
+withdrawals available for any older pool.
+
+Use `just build-contracts`, then load the private deployment environment with
+Node's `--env-file` and run `scripts/deploy/sepolia.ts` for a read-only
+preflight. Use `--broadcast` only for an approved deployment. The script
+deploys the mock market, its aTokens, the pool and the RFQ calldata contract.
+The solver's mock exchange stays across releases. The script checks the
+creation pins and saves each signed transaction before sending it.
+
+Resume an interrupted deployment with the same build, deployer and private
+output directory (default `.local/sepolia-release`). The deployment uses
+the same Python 3 directory lock as Ethereum. The operating system releases
+it when the process exits. Never run two versions against one directory.
+If a previous version left `broadcast.lock`, stop and reconcile the old
+process, journals, pending transactions and nonce before clearing the old
+lock. Never remove a journal to retry a failed step. A new rehearsal needs
+a fresh directory and cannot continue a live deployment.
+
+Review `testnet-config.json`, `relayer-pins.json` and
+`deployment-receipts.json` before placing them in `config/sepolia`. Keep
+the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#candidate-manifest)
+and wallet exercise with the installed service before cutover.
