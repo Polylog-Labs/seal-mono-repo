@@ -92,6 +92,8 @@ export async function fundedWallet(
     wallet.address,
     toQuantity(parseUnits(eth, 18)),
   ]);
+  // ETH-only bootstrap and exit rehearsals may have no token funder.
+  if (Object.keys(tokens).length === 0) return wallet;
   const funder = await rpc.getSigner(FUNDER);
   for (const [symbol, amount] of Object.entries(tokens)) {
     const position = config.sealPool.positions.find((p) => p.symbol === symbol);
