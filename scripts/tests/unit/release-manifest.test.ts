@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Wallet } from "ethers";
 import { starkProverVersion } from "../../build/stark-prover-version.ts";
+import { singleEthereumDeployment } from "../../release/ethereum-wallet.ts";
 import { checksums } from "../../lib/mirror.ts";
 import {
   catalogDeployments,
@@ -348,6 +349,67 @@ test("k of n signatures: ed25519 and EIP-191 signers, bad and foreign signatures
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("the Ethereum wallet may retain public previews alongside its one live deployment", async (t) => {
+  const { root, site } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const name of ["preview-config.json", "preview-base-config.json"])
+    await cp(
+      new URL("../../../apps/web/public/" + name, import.meta.url),
+      join(site, name),
+    );
+  const { manifest } = await createManifest({ site, computeCid: noCid });
+  const previews = manifest.deployments.filter((d) =>
+    d.path.startsWith("preview"),
+  );
+  const live = structuredClone(
+    manifest.deployments.find((d) => d.path === "production-config.json")!,
+  );
+  assert.equal(previews.length, 2);
+  assert.equal(singleEthereumDeployment(previews), false);
+  live.path = "mainnet-config.json";
+  assert.equal(singleEthereumDeployment([...previews, live]), false);
+  live.deployments[0].chainId = 1;
+  assert.equal(singleEthereumDeployment([...previews, live]), true);
+  assert.equal(
+    singleEthereumDeployment([
+      ...previews,
+      live,
+      manifest.deployments.find((d) => d.path === "production-config.json")!,
+    ]),
+    false,
+  );
+  assert.equal(
+    singleEthereumDeployment([{ ...live, path: "other.json" }]),
+    false,
+  );
+  live.deployments.push(previews[0].deployments[0]);
+  assert.equal(singleEthereumDeployment([live]), false);
+});
+
+test("verify derives the inventories from site bytes even when a changed manifest has a fresh digest", async (t) => {
+  const { root, site } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest } = await createManifest({ site, computeCid: noCid });
+  for (const [changed, message] of [
+    [{ site: { ...manifest.site, count: 1 } }, /file count/],
+    [{ site: { ...manifest.site, bytes: 0 } }, /byte total/],
+    [{ deployments: [] }, /deployment inventory/],
+    [{ prover: null }, /prover inventory/],
+  ] satisfies [Partial<typeof manifest>, RegExp][]) {
+    const signed = envelope({ ...manifest, ...changed });
+    const { problems } = await verifyRelease(signed, {
+      site,
+      computeCid: noCid,
+    });
+    assert.match(problems.join(" "), message);
+  }
+  await writeFile(join(site, "mainnet-config.json"), "{}");
+  await assert.rejects(
+    createManifest({ site, computeCid: noCid }),
+    /Expected one Ethereum deployment/,
+  );
 });
 
 test("native builds stage the same committed files at the same path in both checkouts", async (t) => {

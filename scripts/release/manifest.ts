@@ -18,6 +18,11 @@
  *
  * It builds and checks files only. It never publishes, pins or deploys anything.
  */
+import {
+  checkEthereumWallet,
+  singleEthereumDeployment,
+} from "./ethereum-wallet.ts";
+import { walletBuildRecord } from "../lib/wallet-inputs.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -290,7 +295,13 @@ async function deploymentFiles(site: string, files: Record<string, string>) {
   for (const path of Object.keys(files).filter(
     (name) => name.endsWith(".json") && !name.includes("/"),
   )) {
-    const value = JSON.parse(await readFile(join(site, path), "utf8"));
+    const bytes = await readFile(join(site, path));
+    assert.equal(
+      sha256Hex(bytes),
+      files[path],
+      "Site JSON changed during release check",
+    );
+    const value = JSON.parse(bytes.toString());
     if (isDeploymentConfig(value))
       deployments.push({
         path,
@@ -299,6 +310,23 @@ async function deploymentFiles(site: string, files: Record<string, string>) {
       });
   }
   return deployments;
+}
+
+async function siteInventory(site: string, files: Record<string, string>) {
+  const deployments = await deploymentFiles(site, files);
+  const prover = await releaseProver(
+    files,
+    deployments.some((entry) =>
+      entry.deployments.some((deployment) => deployment.contracts.length > 0),
+    ),
+  );
+  if (ethereumRelease(deployments) || files["mainnet-config.json"]) {
+    assert.ok(
+      singleEthereumDeployment(deployments),
+      "Expected one Ethereum deployment in mainnet-config.json",
+    );
+  }
+  return { deployments, prover };
 }
 
 export async function hashBinary(binary: BinaryInput) {
@@ -385,12 +413,9 @@ export async function createManifest(options: {
     layout.release.sha256sums !== hashed.sums.digest
   )
     problems.push("release.json's sha256sums does not match the site's files");
-  const deployments = await deploymentFiles(layout.site, hashed.files);
-  const prover = await releaseProver(
+  const { deployments, prover } = await siteInventory(
+    layout.site,
     hashed.files,
-    deployments.some((entry) =>
-      entry.deployments.some((deployment) => deployment.contracts.length > 0),
-    ),
   );
   assert.equal(
     problems.length,
@@ -443,7 +468,14 @@ export async function createManifest(options: {
       options.native,
       "Ethereum releases require --native DIR with all three release binaries",
     );
-    assert.ok(!uncommittedSources, "Use a clean release checkout");
+    assert.equal(uncommittedSources, false, "Use a clean release checkout");
+    await checkEthereumWallet(
+      repository,
+      layout.site,
+      hashed.files,
+      commit,
+      toolchain,
+    );
   }
   const binaries = await Promise.all(
     releaseInputs(options, commit).map(hashBinary),
@@ -670,6 +702,9 @@ export async function verifyRelease(
     problems.push(
       "The digest is not the manifest's: the manifest changed after it was made",
     );
+  const ethereum =
+    ethereumRelease(manifest.deployments) ||
+    Object.hasOwn(manifest.site.files, "mainnet-config.json");
   if (options.site) {
     const layout = await siteLayout(options.site);
     const hashed = await hashSite(layout.site);
@@ -683,6 +718,33 @@ export async function verifyRelease(
         problems.push(`Extra site file ${path}`);
     if (hashed.sums.digest !== manifest.site.sha256sums)
       problems.push("The site's SHA256SUMS digest differs from the manifest's");
+    else if (!problems.length) {
+      if (
+        manifest.site.bytes !== hashed.bytes ||
+        manifest.site.count !== Object.keys(hashed.files).length
+      )
+        problems.push("Wrong site file count or byte total");
+      try {
+        const { deployments, prover } = await siteInventory(
+          layout.site,
+          hashed.files,
+        );
+        if (canonicalJson(deployments) !== canonicalJson(manifest.deployments))
+          problems.push("Site deployment inventory differs from the manifest");
+        if (canonicalJson(prover) !== canonicalJson(manifest.prover))
+          problems.push("Site prover inventory differs from the manifest");
+        if (ethereumRelease(deployments))
+          await checkEthereumWallet(
+            repository,
+            layout.site,
+            hashed.files,
+            manifest.commit,
+            manifest.toolchain,
+          );
+      } catch (error) {
+        problems.push("Site verification failed: " + (error as Error).message);
+      }
+    }
     if (manifest.site.cid) {
       const cid = (options.computeCid ?? siteCid)(layout.site);
       if (cid === null)
@@ -704,10 +766,16 @@ export async function verifyRelease(
     problems.push("Duplicate binary name and target");
   for (const listed of manifest.binaries)
     if (!inputs.has(id(listed))) problems.push("Missing binary " + id(listed));
-  if (ethereumRelease(manifest.deployments)) {
+  if (ethereum) {
+    if (
+      !singleEthereumDeployment(manifest.deployments) ||
+      !manifest.site.files["mainnet-config.json"] ||
+      !manifest.site.files[walletBuildRecord]
+    )
+      problems.push("Incomplete Ethereum wallet inventory");
     if (!options.native)
       problems.push("Ethereum releases require --native DIR");
-    if (manifest.uncommittedSources)
+    if (manifest.uncommittedSources !== false)
       problems.push("Uncommitted Ethereum release");
     for (const name of nativeNames)
       if (
