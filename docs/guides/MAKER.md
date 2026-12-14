@@ -31,6 +31,8 @@ seal-cli/target/release/seal --config deployment.json --db wallet.json --key-fil
 
 `deployment.json` is `{"chainId": …, "sealPool": {"pool": "0x…", "fromBlock": …, "rfqAdapter": "0x…"}}`. The account is 24 recovery words, like any SEAL account: `seal account new` prints them once; write them down. A deposit is public, like every [deposit](DEPOSIT.md); to keep the source of your inventory private, pay the account from another SEAL account instead. Deposit inventory as several notes: an open quote holds whole notes until it expires.
 
+Keep the wallet file and its signing key backed up. The words alone cannot recover a maker payment. [Check recovery from an encrypted export](../../seal-cli/README.md#recover-a-maker-payment) before using the account for live fills.
+
 ## Ethereum USDC and USDT
 
 Use [the stablecoin maker profile](../../config/maker.usdc-usdt.ethereum.json) for both directions between the Ethereum launch pool's USDC and USDT Aave positions. It pays from private inventory. It needs no DEX account or API key. The [public filler](../operations/SIMPLE_RELAYER.md#solver) is a separate role and can run on the same relayer.

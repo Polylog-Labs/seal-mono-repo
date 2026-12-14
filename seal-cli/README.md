@@ -1,6 +1,6 @@
 # SEAL CLI
 
-`seal` manages a private account on the hash-based `SealPool` ([docs/hash-based/SPEC.md](../docs/hash-based/SPEC.md)). Every key and note secret derives from the account's 24 recovery words (`seal_core::keys`, SPEC §1.2), every action carries its recovery hint (§4.13), and the account rebuilds from the words and the pool's logs alone (`seal_core::recover`, §4.14). Proofs are made natively on every core with `seal-client` and checked with `seal_core::verify` before anything is sent.
+`seal` manages a private account on the hash-based [SealPool](../docs/hash-based/SPEC.md). The 24 recovery words derive the account keys. The CLI uses these keys and the pool's logs to recover deposits and outputs with recovery hints. **Keep the wallet file and its key or a current encrypted account export as well.** Incoming RFQ payments and other [records kept off chain](#leave-without-the-app) need that additional state. The CLI makes proofs locally with `seal-client` and checks them with `seal_core::verify` before submission.
 
 ## Build and configure
 
@@ -28,6 +28,8 @@ The deployment file names the chain and the pool:
   "tokens": [{ "address": "0x…", "symbol": "USDC", "decimals": 6 }]
 }
 ```
+
+The CLI uses `tokens` for display labels. If a token has no entry there, the CLI also accepts a single matching `sealPool.positions` entry from the web deployment. Its ID, token address and mode must match the on-chain position. Labels never change the units used in a transaction.
 
 The adapters are optional; the commands that need one say so. `SEAL_RPC_URL` overrides `rpcUrl`.
 
@@ -94,6 +96,29 @@ seal exit --to <your address>
 The import reads every pool log from the deployment block by the pool's address only and rebuilds the account (deposits by their hints, every action's outputs and credits by its hint). `exit` claims received payments, consolidates each position down to two notes and withdraws them to `--to`.
 
 Limits: payments others sent you (the CLI reads them from their payment files, not from the relayer's memo store), direct payments to your address, notes paid to precommitments you handed out (RFQ legs) and pending payments you sent to another account's key are not in the words; keep the wallet file or an `account export`. Notes behind an open intent or a live RFQ leg stay reserved.
+
+### Recover a maker payment
+
+Stop the maker and preserve its private files before attempting recovery.
+With the original CLI wallet and its signing key, use `seal balance` on the
+original deployment. The CLI can recognize a payment saved with `rfq leg
+--receive` once it appears in the pool.
+
+For a portable backup, run `seal account export FILE` against that wallet
+with a new private output path. The export must include the leg. A backup
+taken before the leg was saved lacks its opening. Keep the words separate.
+To rehearse recovery, select the same chain and pool, use a fresh wallet
+path and supply the words privately.
+
+```sh
+seal --db restored.json account import --words
+seal --json --db restored.json account import FILE
+seal --db restored.json balance
+```
+
+Check that the file covered this pool (`data.imported` is true) and match the
+position and shares against settled trades. Keep outstanding legs reserved.
+Run only one writer against the inventory.
 
 ## Local verification
 

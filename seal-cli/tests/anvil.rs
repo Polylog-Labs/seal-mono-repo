@@ -274,7 +274,9 @@ impl Fixture {
         fs::write(
             &config,
             json!({"chainId": CHAIN, "rpcUrl": url, "sealPool": {"pool": pool, "fromBlock": 0,
-                "intentAdapter": intents, "rfqAdapter": rfq, "convertAdapter": convert},
+                "intentAdapter": intents, "rfqAdapter": rfq, "convertAdapter": convert,
+                "positions": [{"id": B256::ZERO, "token": Address::ZERO, "mode": "idle",
+                    "symbol": "ETH", "decimals": 18}]},
                 "tokens": [{"address": token, "symbol": "TOKA", "decimals": 18}]})
             .to_string(),
         )?;
@@ -465,7 +467,13 @@ async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
     );
 
     let positions = f.cli(1, "alice", &["positions"])?;
-    assert_eq!(positions["positions"].as_array().unwrap().len(), 3);
+    let rows = positions["positions"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let symbol = if row["id"] == eth { "ETH" } else { "TOKA" };
+        assert_eq!(row["symbol"], symbol);
+        assert_eq!(row["decimals"], 18);
+    }
 
     // Deposits: ETH and the token's idle position.
     f.deposit(1, "alice", ETH, &(2 * E18).to_string())?;
@@ -773,6 +781,10 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
         .filter(|n| n["reserved"] == true)
         .count();
     assert_eq!(reserved, 1);
+    // Back up exactly what is durable before either leg reaches the adapter.
+    let backup = f.path("maker-account.json");
+    let path = backup.to_string_lossy();
+    f.cli(1, "alice", &["account", "export", &path])?;
     let decode = |v: &Value| -> Result<Leg> {
         let bytes = hex::decode(v["data"].as_str().unwrap().trim_start_matches("0x"))?;
         Ok(Leg::abi_decode(&bytes)?)
@@ -830,6 +842,51 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     assert_eq!(f.shares(2, "bob", &toka)?, s_maker);
     assert_eq!(f.shares(2, "bob", &eth)?, E18 - s_taker);
 
+    // Restore in a new wallet. The chain cannot supply the maker's random
+    // precommitment nonce. The encrypted export can, even after a lost reply.
+    let restored = "maker-restore";
+    f.run(
+        1,
+        restored,
+        Some(&alice_words),
+        &["account", "import", "--words"],
+    )?;
+    assert_eq!(f.shares(1, restored, &toka)?, 1000 * E18 - s_maker);
+    assert_eq!(f.shares(1, restored, &eth)?, 0);
+    let import = ["account", "import", &path];
+    assert!(
+        f.cli(2, "bob", &import)
+            .unwrap_err()
+            .to_string()
+            .contains("these words do not open")
+    );
+    for _ in 0..2 {
+        assert_eq!(f.cli(1, restored, &import)?["imported"], true);
+        assert_eq!(f.shares(1, restored, &eth)?, s_taker);
+    }
+    // Prove that the recovered opening spends, and that importing the old
+    // account file again cannot resurrect a spent note.
+    let recipient = Address::repeat_byte(0xa1);
+    let amount = s_taker.to_string();
+    f.cli(
+        1,
+        restored,
+        &[
+            "withdraw",
+            ETH,
+            &amount,
+            "--recipient",
+            &recipient.to_string(),
+            "--min-assets",
+            &amount,
+            "--execute",
+        ],
+    )?;
+    assert_eq!(f.eth_balance(recipient).await?, U256::from(s_taker));
+    f.cli(1, restored, &import)?;
+    assert_eq!(f.shares(1, restored, &eth)?, 0);
+    assert_eq!(f.shares(1, "alice", &eth)?, 0);
+
     // An intent: Alice sells 50 TOKA for at least 0.01 ETH; a solver without an account fills it.
     let created = f.cli(
         1,
@@ -869,7 +926,7 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     )?;
     assert!(filled["txHash"].is_string());
     let eth_now = f.shares(1, "alice", &eth)?;
-    assert!(eth_now >= s_taker + E18 / 100, "credit rebuilt: {eth_now}");
+    assert!(eth_now >= E18 / 100, "credit rebuilt: {eth_now}");
     assert_eq!(
         f.shares(1, "alice", &toka)?,
         1000 * E18 - s_maker - 50 * E18
