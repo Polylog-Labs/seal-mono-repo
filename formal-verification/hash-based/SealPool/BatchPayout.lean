@@ -6,10 +6,13 @@ import SealPool.BatchStatus
 # Batch payout amounts (§B.4)
 
 The custody model pays a fee at each settled row. The loop in `SealPool.settleVerified`
-keeps one running fee, flushes it on a change of token or relayer, and flushes once
-more at the end. Compare amounts owed to each (token, payee) pair. This counts a
+pays ERC-20 Aave fees directly from the reserve. For other rows it keeps
+one running fee, flushes it on a change of token or relayer, and flushes
+once more at the end. Compare amounts owed to each (token, payee) pair. This counts a
 deferred ETH credit at its face value. It does not identify transfer order, the
 number of external calls, or whether a particular ETH push succeeds.
+The nominal ledger uses the gross quote. The fixed-index cap and resulting
+recipient amount for a reserve split are modeled in SealPool.AavePayout.
 -/
 
 namespace SealPool.BatchPayout
@@ -28,6 +31,7 @@ structure Row where
   relayer : Addr
   assets : Nat
   fee : Nat
+  fromReserve : Bool := false
   deriving DecidableEq, Repr
 
 def Row.net (r : Row) : Transfer := ⟨r.token, r.recipient, r.assets - r.fee⟩
@@ -37,11 +41,13 @@ def Row.charge (r : Row) : Transfer := ⟨r.token, r.relayer, r.fee⟩
 def individual (rows : List Row) : List Transfer :=
   rows.flatMap fun r => [r.net, r.charge]
 
-/-- The contract's payment schedule. In particular, a zero fee does not split a run. -/
+/-- ERC-20 reserve payouts send the fee directly and leave any pending
+group untouched. A zero fee also leaves a group untouched. -/
 def grouped (due : Transfer) : List Row → List Transfer
   | [] => [due]
   | r :: rs => r.net ::
-    (if r.fee = 0 then grouped due rs
+    (if r.fromReserve then r.charge :: grouped due rs
+     else if r.fee = 0 then grouped due rs
      else if r.relayer = due.payee ∧ r.token = due.token then
        grouped { due with amount := due.amount + r.fee } rs
      else due :: grouped r.charge rs)
@@ -66,20 +72,23 @@ private theorem flush (t a : Addr) (rows : List Row) (due : Transfer) :
       simp [individual]
     rw [grouped, split, cons, cons, cons]
     split
-    · rename_i zero
-      have free : credit t a r.charge = 0 := by simp [credit, Row.charge, zero]
-      rw [ih, free]
+    · rw [cons, ih]
       omega
     · split
-      · rename_i same
-        have combine : credit t a { due with amount := due.amount + r.fee } =
-            credit t a due + credit t a r.charge := by
-          simp only [credit, Row.charge, same.1, same.2]
-          split <;> simp
-        rw [ih, combine]
+      · rename_i zero
+        have free : credit t a r.charge = 0 := by simp [credit, Row.charge, zero]
+        rw [ih, free]
         omega
-      · rw [cons, ih]
-        omega
+      · split
+        · rename_i same
+          have combine : credit t a { due with amount := due.amount + r.fee } =
+              credit t a due + credit t a r.charge := by
+            simp only [credit, Row.charge, same.1, same.2]
+            split <;> simp
+          rw [ih, combine]
+          omega
+        · rw [cons, ih]
+          omega
 
 /-- Per token and payee, grouping preserves the whole amount for any list of rows. -/
 theorem grouped_total (t a : Addr) (rows : List Row) :
@@ -111,7 +120,7 @@ theorem recorded_pay {token payee amount : Nat}
 def row (s : State D) (sl : Slot D) : Row :=
   let id := sl.st.pubAsset
   let assets := if modeOf id = 0 then sl.st.publicOut else aaveAssets s id sl.st.publicOut
-  ⟨tokenOf id, sl.side.recipient, sl.side.relayer, assets, sl.side.fee⟩
+  ⟨tokenOf id, sl.side.recipient, sl.side.relayer, assets, sl.side.fee, decide (modeOf id = 1 ∧ tokenOf id ≠ 0)⟩
 
 open BatchStatus
 
