@@ -174,11 +174,13 @@ Set `dir` to the directory containing the reviewed `seal`, `seal-intent-service`
 
 ```sh
 just full-e2e-test --binaries "$dir" --builder-fallback
+just full-e2e-test --binaries "$dir" --builder-restart
+just full-e2e-test --binaries "$dir" --builder-expiry
 just full-e2e-test --binaries "$dir" --restore-db --failover-rpc hash-based-core.spec.ts hash-based-deposit.spec.ts
 just full-e2e-test --binaries "$dir" hash-based-batch.spec.ts --grep "a group of four payments"
 ```
 
-Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. The local builder test checks resubmission across endpoints. Measure inclusion with the selected public network operators separately.
+Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. Save `.local/app-ui-e2e/rfq-builder.json` after each builder drill, before starting the next one. Check that the retry after restart settled both payments once and that expiry instead left both inventories intact and repaired the unused nonce. Measure inclusion with the selected public network operators separately.
 
 #### Rebuild and compare the L1 verifiers
 

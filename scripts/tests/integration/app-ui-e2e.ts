@@ -24,23 +24,28 @@ const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
 const stableMaker = args.includes("--stable-maker");
-const builderFallback = args.includes("--builder-fallback");
+const builderModes = ["fallback", "restart", "expiry"] as const;
+const builders = builderModes.filter((mode) =>
+  args.includes(`--builder-${mode}`),
+);
+const builder = builders[0];
 const playwrightArgs = args.filter(
   (arg) =>
     ![
       "--serve",
       "--restore-db",
       "--failover-rpc",
-      "--builder-fallback",
+      ...builderModes.map((mode) => `--builder-${mode}`),
       "--stable-maker",
     ].includes(arg),
 );
 if (stableMaker && !serve) playwrightArgs.push("stable-market.spec.ts");
-if (builderFallback && (serve || restore || failover || playwrightArgs.length))
-  throw new Error(
-    "Run --builder-fallback alone to exercise the two-proof RFQ.",
-  );
-if (builderFallback)
+if (
+  builder &&
+  (builders.length > 1 || serve || restore || failover || playwrightArgs.length)
+)
+  throw new Error("Run exactly one builder drill on its own.");
+if (builder)
   playwrightArgs.push(
     "rfq.spec.ts",
     "--grep",
@@ -94,6 +99,7 @@ const description = {
   directory,
   serviceLog: join(directory, "service/intent-service.log"),
   maker: stack.maker,
+  builder,
   routeSolver: stack.routeSolver,
   forkBlock: stack.forkBlock,
   config,
@@ -139,8 +145,8 @@ try {
       );
       child.on("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
     });
-  exitCode = builderFallback
-    ? await rehearseBuilderFallback(environment, directory, runBrowser)
+  exitCode = builder
+    ? await rehearseBuilderFallback(environment, directory, runBrowser, builder)
     : await runBrowser(restore || failover);
   if ((restore || failover) && exitCode === 0) {
     if (restore) await rehearseRelayerRestore(service, directory);
