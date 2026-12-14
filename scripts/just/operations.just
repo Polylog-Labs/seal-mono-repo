@@ -3,6 +3,11 @@
 release-version *args:
     @{{node}} scripts/release/version.ts "$@"
 
+# List every committed path changed since the reviewed source. Supply two full commit SHAs.
+[group('release')]
+compare-release-sources reviewed candidate:
+    @{{node}} scripts/release/compare-sources.ts "$1" "$2"
+
 # Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
 [group('release')]
 check-sepolia-release:

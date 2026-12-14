@@ -25,6 +25,30 @@ Package versions identify individual npm, Rust and Lean packages. Manifest versi
 wire formats. A repository candidate can reuse the exact lockfiles, binaries and proof bundles
 from qualification, with their existing package and format versions.
 
+## Compare the reviewed source with a release candidate
+
+Record the commit and scope supplied by the reviewer. From a trusted clone
+containing both commits, pass their full lowercase SHAs in this order.
+
+```sh
+candidate=$(git rev-parse HEAD)
+just compare-release-sources "$reviewed" "$candidate" > ../source-changes.json
+```
+
+The local report identifies both commits and trees, counts their files and
+lists every path with changed Git object ID or mode. A move appears as a
+removal and addition. Area labels help assign review. Check all entries,
+including `other`, against the actual scope and record the disposition of
+each affected component. Inspect the actual patch for each path with
+`git --no-replace-objects diff "$reviewed" "$candidate" -- path/to/file`.
+Keep private review details out of public artifacts.
+
+This compares tracked source trees only. It ignores the working directory,
+treats submodule commits and symbolic links as entries, and does not infer
+review coverage. Independently verify build inputs, prover and verifier
+bytes, deployed configuration and enabled routes. See the
+[release decision](../../docs/operations/MAINNET_RELEASE.md).
+
 ## The manifest
 
 [`manifest.ts`](manifest.ts) writes one JSON document:
