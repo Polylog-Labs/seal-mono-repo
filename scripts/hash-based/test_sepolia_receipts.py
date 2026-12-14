@@ -183,6 +183,22 @@ class SepoliaResponses(unittest.TestCase):
         self.assertEqual(pause.call_args_list, [call(0.25), call(0.5), call(0.75)] + [call(1)] * 4)
 
     @patch("time.sleep")
+    def test_repeated_null_batch_retries_in_smaller_groups(self, pause):
+        calls = [("eth_getTransactionReceipt", [i]) for i in range(6)]
+
+        def serve(group):
+            return [{"result": None if len(group) > 2 else {"index": params[0]}}
+                    for _, params in group]
+
+        with patch.object(audit, "_rpc_batch", side_effect=serve) as send:
+            self.assertEqual(audit.rpc(calls), [{"index": i} for i in range(6)])
+        self.assertEqual(send.call_args_list, [
+            call(calls), call(calls), call(calls[:3]), call(calls[3:]),
+            call(calls[:2]), call(calls[2:4]), call(calls[4:]),
+        ])
+        self.assertEqual(pause.call_count, 3)
+
+    @patch("time.sleep")
     def test_a_receipt_retry_still_requires_consistent_response_ids(self, pause):
         missing = [{"jsonrpc": "2.0", "id": 0, "result": None}]
         unexpected = [{"jsonrpc": "2.0", "id": 1, "result": {}}]
