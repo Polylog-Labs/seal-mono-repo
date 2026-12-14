@@ -190,11 +190,23 @@ down. For that arithmetic, [`ScaledReserve`](SealPool/ScaledReserve.lean)
 proves a separate bound. At a fixed positive index, an incumbent who keeps
 their shares can lose at most `ceil(index / 10^27)` smallest underlying units
 of quote **per** other supply or redemption. The proof includes rounding of
-the share amount and both balance reads. The bound can accumulate and does
-not ensure that a dust quote remains positive. The Solidity fuzz test
-`testFuzz_yield_quotes_and_fee_split` checks the two bounds separately.
-A deployed reserve still needs its own rounding, liquidity, loss and
-arithmetic checks.
+the share amount and both balance reads.
+
+[`ScaledReserve.History.exit`](SealPool/ScaledHistory.lean) allows a
+nondecreasing positive index between calls. Add the ceiling above at each
+supply or burn, using that call's index. If the original quote exceeds this
+sum, a holder who retains their shares has a positive quote of at least the
+difference. For example, with two calls at indices of 1.1 and 1.2 times
+`10^27`, an original quote of 100 still quotes at least 96. Accrual alone
+costs nothing. The estimate need not be tight and gives no positivity
+guarantee for smaller quotes.
+
+`ScaledReserve.debit_le` derives that the rounded-up debit fits the scaled
+balance from the share bound. The Solidity test `testFuzz_scaled_history_exit`
+checks six pairs of other deposits and withdrawals with changing indices,
+then redeems the retained shares. It uses the mock reserve and verifier.
+Liquidity, inclusion, losses, overflow and equivalence to the deployed
+reserve remain separate checks.
 
 The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
 unsigned 256-bit additions, multiplication and division. For any reachable state,
@@ -301,7 +313,7 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
-| 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.afterSupply`, `ScaledReserve.afterBurn` | **proved** for exact transfers, with a separate per-call bound for the scaled fixture |
+| 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
