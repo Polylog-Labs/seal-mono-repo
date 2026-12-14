@@ -50,6 +50,10 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.directWithdrawal
 #print axioms SealPool.directAaveWithdrawal
 #print axioms SealPool.claimReady
+#print axioms SealPool.Credits.step
+#print axioms SealPool.Credits.History.exactly
+#print axioms SealPool.Credits.reachable
+#print axioms SealPool.Credits.History.collect
 #print axioms SealPool.Example.nonvacuous
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline

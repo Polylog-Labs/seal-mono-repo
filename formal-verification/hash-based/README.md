@@ -228,6 +228,36 @@ adjusted multiplier, rounding down. The proof covers the expression in the
 source. The actual balance reads, reserve transfers and compiled implementation
 still need independent checks.
 
+### ETH delivery and claims
+
+A rejected push records a deferred payment. A later successful claim records a
+second payment for that same obligation. Adding both entries overstates what
+the pool paid. [Credits.lean](SealPool/Credits.lean) sums successful ETH deliveries
+and counts a failed push only while the credit is outstanding.
+
+For every address and every modeled execution from construction,
+`Credits.History.exactly` proves
+
+    ETH sent + outstanding ETH credit = ETH due from the calls
+
+`Credits.owed` derives the right side from the statements, the redemption prices
+and the fee recipients. It uses the caller as the action recipient, applies the
+direct relayer fallback, and uses ordered batch replay and grouped fees for settled
+rows. A claim adds nothing to this side. The same address can receive both parts.
+`Credits.reachable` covers every reachable state. If a caller with a nonzero credit
+accepts ETH, `Credits.History.collect` constructs a claim that completes delivery
+and rules out another immediate claim by the same address.
+
+The model includes successful calls. It assumes the payment outcomes supplied by
+the environment. It does not verify external code, atomic rollback in the EVM,
+transaction inclusion or the generated verifier. Two Solidity tests exercise
+those accounting checks on the pool using the mock direct verifier and the
+real 16-slot batch fixture respectively.
+
+```sh
+just test-contracts --match-test 'testFuzz_eth_credit_history|test_batch_credits_survive_failed_claim_and_replay'
+```
+
 ### Batch payments
 
 [`BatchPayout.replay_iff`](SealPool/BatchPayout.lean) relates an executable
@@ -312,6 +342,7 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
+| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect` | **proved** for each [payee and history](#eth-delivery-and-claims) |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |

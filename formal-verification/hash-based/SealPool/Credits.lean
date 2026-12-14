@@ -1,0 +1,258 @@
+import SealPool.BatchPayout
+import SealPool.IdleBacking
+
+/-!
+# ETH delivery and outstanding claims
+
+A failed ETH push and its later claim are two entries in the payment log for one
+obligation. Count only successful transfers and the credit still in the pool.
+Compute what is owed from the call and its starting state, independently of
+the payment log. For batches, use the ordered redemption prices and grouped fees.
+-/
+
+namespace SealPool.Credits
+
+open BatchPayout
+
+variable {D : Type} {dep : Deployment D} {env : Env} {s s' : State D}
+
+/-- ETH delivered to this address, including successful claims. -/
+def sent (s : State D) (a : Addr) : Nat :=
+  (s.payments.map fun p =>
+    if p.token = 0 ∧ p.payee = a ∧ p.deferred = false then p.amount else 0).sum
+
+def accounted (s : State D) (a : Addr) : Nat := sent s a + pendingOf s a
+
+/-- A direct call can charge a fee in the same asset as the public output.
+A transfer with no public output incurs no ETH payout. -/
+def direct (env : Env) (s : State D) (st : TxStmt D) (ctx : CtxArgs) : List Transfer :=
+  if st.publicOut = 0 then []
+  else
+    let id := st.pubAsset
+    let assets := if modeOf id = 0 then st.publicOut else aaveAssets s id st.publicOut
+    let r : Row := ⟨tokenOf id, ctx.recipient, relayerOr ctx.relayer env.sender, assets, ctx.fee⟩
+    [r.net, r.charge]
+
+private theorem pay_amount {token payee amount : Nat}
+    (ok : pay env s token payee amount = some s') (a : Addr) :
+    accounted s' a = accounted s a + credit 0 a ⟨token, payee, amount⟩ := by
+  unfold pay at ok
+  split at ok
+  · rename_i zero
+    cases ok
+    simp [credit, zero]
+  · split at ok
+    · rename_i failed
+      obtain ⟨rfl, _⟩ := failed
+      cases ok
+      by_cases same : payee = a <;> simp [accounted, sent, pendingOf, credit, same, Nat.add_assoc]
+    · split at ok
+      · cases ok
+        simp [accounted, sent, pendingOf, credit]
+        omega
+      · cases ok
+
+private theorem unchanged (log : s'.payments = s.payments) (credits : s'.pending = s.pending)
+    (a : Addr) : accounted s' a = accounted s a := by
+  rw [accounted, accounted, sent, sent, pendingOf, pendingOf, log, credits]
+
+variable [DecidableEq D]
+
+private theorem payout_amount {id shares to relay fee : Nat}
+    (ok : payout dep env s id shares to relay fee = some s') (a : Addr) :
+    let assets := if modeOf id = 0 then shares else aaveAssets s id shares
+    accounted s' a = accounted s a +
+      credit 0 a ⟨tokenOf id, to, assets - fee⟩ + credit 0 a ⟨tokenOf id, relay, fee⟩ := by
+  unfold payout at ok
+  split at ok
+  · cases ok
+  · rename_i redeemed assets hr
+    obtain ⟨_, log, credits, _, _, price⟩ := redeem_spec hr
+    split at ok
+    · cases ok
+    · split at ok
+      · cases ok
+      · rename_i net paid
+        rw [pay_amount ok, pay_amount paid, unchanged log credits]
+        rcases price with ⟨mode, rfl, _⟩ | ⟨mode, rfl, _⟩ <;> simp [mode]
+
+private theorem transaction {st : TxStmt D} {ctx : CtxArgs} {w : TxWitness D}
+    (ok : TxStep dep env s st ctx w s') (a : Addr) :
+    accounted s' a = accounted s a + total 0 a (direct env s st ctx) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, written, hs, hp⟩ := ok
+  have same : accounted written a = accounted s a ∧
+      aaveAssets written st.pubAsset st.publicOut = aaveAssets s st.pubAsset st.publicOut := by
+    unfold settleTx insertLeaves at hs
+    split at hs
+    · simp only [Option.map_some, Option.some.injEq] at hs
+      subst hs
+      exact ⟨rfl, rfl⟩
+    · simp at hs
+  split at hp
+  · rename_i zero
+    subst hp
+    simpa [direct, zero, total] using same.1
+  · rename_i positive
+    rw [payout_amount hp, same.1, same.2]
+    simp [direct, positive, total, Row.net, Row.charge, Nat.add_assoc]
+
+/-- During a batch a credit can be created but cannot be claimed. Thus the
+change in delivered ETH plus credit equals the change in the gross payment
+log. The log alone double counts a deferred payout after a later claim. -/
+private def Balanced (s s' : State D) (a : Addr) : Prop :=
+  accounted s' a + recorded 0 a s = accounted s a + recorded 0 a s'
+
+omit [DecidableEq D] in
+private theorem Balanced.trans {mid : State D} {a : Addr}
+    (h : Balanced s mid a) (h' : Balanced mid s' a) : Balanced s s' a := by
+  unfold Balanced at *
+  omega
+
+omit [DecidableEq D] in
+private theorem same_balance (log : s'.payments = s.payments) (pend : s'.pending = s.pending)
+    (a : Addr) : Balanced s s' a := by
+  unfold Balanced
+  rw [unchanged log pend, recorded, recorded, log]
+
+private theorem balanced_pay {token payee amount : Nat}
+    (ok : pay env s token payee amount = some s') (a : Addr) : Balanced s s' a := by
+  unfold Balanced
+  rw [pay_amount ok, recorded_pay ok]
+  omega
+
+private theorem balanced_payout {id shares to relay fee : Nat}
+    (ok : payout dep env s id shares to relay fee = some s') (a : Addr) :
+    Balanced s s' a := by
+  unfold payout at ok
+  split at ok
+  · cases ok
+  · rename_i redeemed assets hr
+    obtain ⟨_, log, pend, _⟩ := redeem_spec hr
+    split at ok
+    · cases ok
+    · split at ok
+      · cases ok
+      · rename_i net paid
+        exact (same_balance log pend a).trans ((balanced_pay paid a).trans (balanced_pay ok a))
+
+private theorem balanced_batch {slots : List (Slot D)} (ok : Settle dep env s slots s')
+    (a : Addr) : Balanced s s' a := by
+  induction ok with
+  | nil => rfl
+  | skip _ _ _ ih => exact ih
+  | settle _ _ hs hp _ ih =>
+    obtain ⟨_, _, _, log, _, _, pend⟩ := settleTx_spec hs
+    apply (same_balance log pend a).trans
+    split at hp
+    · subst hp; exact ih
+    · exact (balanced_payout hp a).trans ih
+
+/-- Amounts newly owed by the call. A claim delivers an existing obligation. -/
+def owed (dep : Deployment D) (env : Env) (s : State D) (c : Call D) : List Transfer :=
+  match c with
+  | .transact st ctx _ => direct env s st ctx
+  | .transactForAction st ctx _ => direct env s st { ctx with recipient := env.sender }
+  | .settleVerified slots =>
+    match replay dep env s slots with
+    | some (_, _, rows) => grouped empty rows
+    | none => []
+  | .registerPosition .. | .deposit .. | .commitRoot | .consolidate .. |
+    .claim | .donate .. | .accrue .. => []
+
+omit [DecidableEq D] in
+private theorem claim (s : State D) (caller a : Addr) :
+    accounted { s with
+      pending := s.pending.filter (·.1 ≠ caller)
+      payments := s.payments ++ [⟨0, caller, pendingOf s caller, false⟩] } a = accounted s a := by
+  by_cases eq : a = caller
+  · subst a
+    have none : s.pending.filter (fun _ => false) = [] := by simp
+    simp [accounted, sent, pendingOf, List.filter_filter, none]
+  · have filter : (s.pending.filter (·.1 ≠ caller)).filter (·.1 = a) =
+        s.pending.filter (·.1 = a) := by
+      rw [List.filter_filter]
+      congr 1
+      funext p
+      by_cases same : p.1 = a <;> simp [same, eq]
+    simp only [accounted, pendingOf, filter]
+    simp [sent, Ne.symm eq]
+
+/-- A successful step delivers or credits exactly the newly owed ETH for
+each payee. Neither a claim nor an unrelated call adds a second obligation. -/
+theorem step {c : Call D} (ok : Step dep env s c s') (a : Addr) :
+    accounted s' a = accounted s a + total 0 a (owed dep env s c) := by
+  cases ok with
+  | transact _ tx => exact transaction tx a
+  | transactForAction _ tx => exact transaction tx a
+  | settleVerified enabled nonempty count cap settled =>
+    obtain ⟨_, _, plan, _, amounts⟩ :=
+      settlement (.settleVerified enabled nonempty count cap settled)
+    have balance := balanced_batch settled a
+    unfold Balanced at balance
+    simp only [owed, plan]
+    rw [amounts] at balance
+    omega
+  | claim =>
+    exact claim s env.sender a
+  | consolidate cons =>
+    obtain ⟨_, _, _, _, _, _, _, _, ins⟩ := cons
+    unfold insertLeaves at ins
+    split at ins
+    · simp only [Option.map_some, Option.some.injEq] at ins
+      subst ins
+      rfl
+    · simp at ins
+  | registerPosition | deposit | commitRoot | donate | accrue => rfl
+
+/-- All successful calls in order. Accumulate obligations independently
+of whether a payment succeeds on the first try. -/
+inductive History (dep : Deployment D) : Nat → State D → List Transfer → Prop
+  | init : History dep dep.deployTime (initState dep) []
+  | step {t s env c s' due} : History dep t s due → t ≤ env.now → Step dep env s c s' →
+      History dep env.now s' (due ++ owed dep env s c)
+
+theorem History.exactly {t : Nat} {due : List Transfer} (run : History dep t s due) (a : Addr) :
+    sent s a + pendingOf s a = total 0 a due := by
+  change accounted s a = _
+  induction run with
+  | init => rfl
+  | step _ _ ok ih =>
+    rw [Credits.step ok, ih]
+    simp [total]
+
+/-- Every reachable state has such a history. No additional extraction,
+hash, timing or ETH delivery assumption is needed. -/
+theorem reachable {t : Nat} (hr : Reachable dep t s) :
+    ∃ due, History dep t s due ∧ ∀ a, sent s a + pendingOf s a = total 0 a due := by
+  have run : ∃ due, History dep t s due := by
+    induction hr with
+    | init => exact ⟨[], .init⟩
+    | step _ time ok ih =>
+      obtain ⟨_, h⟩ := ih
+      exact ⟨_, .step h time ok⟩
+  obtain ⟨due, h⟩ := run
+  exact ⟨due, h, h.exactly⟩
+
+/-- Once the payee accepts ETH, a successful claim leaves all obligations to
+that address delivered. A second claim needs a new credit, even if the next
+call uses a different environment. -/
+theorem History.collect {t : Nat} {due : List Transfer} (run : History dep t s due)
+    (later : t ≤ env.now) (credit : pendingOf s env.sender ≠ 0)
+    (accepts : env.pushFails env.sender = false) :
+    ∃ paid, Step dep env s .claim paid ∧ sent paid env.sender = total 0 env.sender due ∧
+      pendingOf paid env.sender = 0 ∧
+      ∀ next : Env, next.sender = env.sender → ¬∃ last, Step dep next paid .claim last := by
+  have reached : Reachable dep t s := by
+    clear later credit
+    induction run with
+    | init => exact .init
+    | step _ time action ih => exact .step ih time action
+  obtain ⟨paid, ok, _, _, _, zero, _⟩ := claimReady reached later credit accepts
+  have continued : History dep env.now paid due := by
+    simpa [owed] using History.step run later ok
+  refine ⟨paid, ok, by simpa [zero] using continued.exactly env.sender, zero, ?_⟩
+  rintro next same ⟨last, again⟩
+  cases again with
+  | claim positive _ _ => exact positive (same.symm ▸ zero)
+
+end SealPool.Credits
