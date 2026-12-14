@@ -32,14 +32,14 @@ Market and limit orders are **zkIntents**: orders authorized by a zero-knowledge
 
 ```mermaid
 flowchart LR
-    W["Your Ethereum wallet"] -->|deposit| N
+    W["Your wallet"] -->|deposit| N
     subgraph pool["SEAL pool"]
-        N(["Your private notes"])
-        N <-->|private payment| R(["Another user's notes"])
-        N <-->|RFQ| M(["A market maker's notes"])
+        N(["Your notes"])
+        N <-->|private payment| R(["Another user"])
+        N <-->|RFQ| M(["Market maker"])
     end
-    N <-->|"market and limit orders"| S["Solvers and public DEXs"]
-    N -->|withdraw| A["Any Ethereum address"]
+    N <-->|"market and limit orders"| S["Any solver"]
+    N -->|withdraw| A["Any address"]
 ```
 
 1. **Deposit** a supported token. The pool records a hash commitment to your new note.
