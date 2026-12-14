@@ -41,6 +41,7 @@
  */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
+import { checkAaveDeposit } from "../support/aave-supply.ts";
 import { checkHolderWithdrawal } from "../support/holder-withdrawal.ts";
 import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
 import { mkdir, readFile } from "node:fs/promises";
@@ -315,10 +316,26 @@ try {
       assert.equal(deposit.shares, expectedShares);
       assert.equal(await shares(bob, id), deposit.shares);
       assert.equal(await pool.totalShares(id), atStart + deposit.shares);
+      const depositReceipt = await rpc.getTransactionReceipt(
+        deposit.transactionHash,
+      );
+      assert.ok(depositReceipt && depositReceipt.status === 1);
+      const supply =
+        mode === "aave"
+          ? await checkAaveDeposit(
+              rpc,
+              contracts.pool,
+              id,
+              native ? MAINNET.weth : token,
+              MAINNET.aavePool,
+              depositReceipt.blockNumber,
+              amount,
+              deposit.shares,
+            )
+          : undefined;
       const preview: bigint = await pool.previewRedeem(id, deposit.shares);
-      // Each position starts empty. Aave rounds down by at most one base unit
-      // here and can accrue interest while the wallet proves its withdrawal.
-      assert.ok(preview >= amount - 1n);
+      if (supply) assert.ok(preview >= supply.preview);
+      else assert.equal(preview, amount);
       const withdrawn = await bob.withdraw(
         bobSigner,
         id,
@@ -358,6 +375,8 @@ try {
             block: tx.blockNumber,
             blockHash: tx.blockHash,
             depositAssets: amount.toString(),
+            scaledBalance: supply?.scaledAfter.toString(),
+            normalizedIncomeRay: supply?.index.toString(),
             shares: deposit.shares.toString(),
             preview: preview.toString(),
             totalShares,
