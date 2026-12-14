@@ -1,5 +1,5 @@
 /** A read-only comparison for the Safe signers, before or after activation.
- * Read only deployment-candidate.json. Never open the private signing journal. */
+ * Read the public candidate and optional launch file. Never open the signing journal. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -34,6 +34,12 @@ import {
   verifyEthereumPoolManager,
   type deploySealPool,
 } from "../lib/seal-deployment.ts";
+import {
+  checkLaunch,
+  launchNonce,
+  type LaunchFile,
+  type Registration,
+} from "./ethereum-activation.ts";
 import {
   checkCreations,
   checkInventory,
@@ -130,13 +136,6 @@ export function commonBlock(heads: Anchor[], block?: number) {
 
 const seal = new Interface(poolAbi);
 const registered = seal.getEvent("PositionRegistered")!;
-type Registration = {
-  id: string;
-  transaction: string;
-  block: number;
-  blockHash: string;
-};
-
 export function listedPosition(log: Pick<Log, "data" | "topics">) {
   assert.ok(
     log.topics.length === 3 && isHexString(log.data, 32),
@@ -222,6 +221,7 @@ export async function inspectCandidate(
   target: string,
   block: Anchor,
   active: boolean,
+  batch?: LaunchFile,
 ) {
   const { byName, roles } = candidateInventory(candidate, target);
   const { number: height } = block;
@@ -305,6 +305,8 @@ export async function inspectCandidate(
         "Cached reserve mismatch",
       );
   }
+  const launch =
+    batch && (await checkLaunch(rpc, height, roles.pool, batch, events));
   assert.deepEqual(
     await anchor(rpc, height),
     block,
@@ -322,6 +324,7 @@ export async function inspectCandidate(
     dependencies: dependencies.length,
     positions,
     events,
+    launch,
   };
 }
 
@@ -353,6 +356,8 @@ async function main(checking: (step: string) => void) {
   const { values } = parseArgs({
     options: {
       candidate: { type: "string" },
+      launch: { type: "string" },
+      nonce: { type: "string" },
       block: { type: "string" },
       activated: { type: "boolean" },
       rehearsal: { type: "boolean" },
@@ -360,11 +365,17 @@ async function main(checking: (step: string) => void) {
   });
   assert.ok(values.candidate, "Supply --candidate PATH");
   const rehearsal = Boolean(values.rehearsal);
+  const active = Boolean(values.activated);
+  const nonce = launchNonce(active, values.launch, values.nonce);
   if (rehearsal && values.block !== undefined)
     throw new Error("Rehearsals only check the current head");
   checking("reading the original deployment candidate");
   const bytes = await readFile(resolve(values.candidate));
   const candidate: Candidate = JSON.parse(bytes.toString());
+  checking("reading the public Safe launch file");
+  const batch = values.launch
+    ? { bytes: await readFile(resolve(values.launch)), nonce }
+    : undefined;
   checking("selecting the deployment RPC providers");
   const urls = endpoints(
     rehearsal,
@@ -403,7 +414,6 @@ async function main(checking: (step: string) => void) {
       heads.every((h) => h.number > height || h.hash === block.hash),
       "Finalized block disagreement",
     );
-    const active = Boolean(values.activated);
     checking("comparing the candidate and requested listing state");
     const result = await inspectCandidate(
       providers[0],
@@ -411,11 +421,12 @@ async function main(checking: (step: string) => void) {
       target,
       block,
       active,
+      batch,
     );
     checking("cross-checking the result with the second provider");
     for (const peer of providers.slice(1))
       assert.deepEqual(
-        await inspectCandidate(peer, candidate, target, block, active),
+        await inspectCandidate(peer, candidate, target, block, active, batch),
         result,
         "Provider disagreement",
       );

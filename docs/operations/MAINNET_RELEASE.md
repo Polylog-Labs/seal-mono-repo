@@ -45,7 +45,8 @@ Use two HTTPS archive nodes operated independently. Set `ETHEREUM_MAINNET_RPC` a
 independence.
 
 ```sh
-just check-ethereum-candidate --candidate "$run/deployment-candidate.json" > before.json
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
+  --launch "$run/safe-launch.json" > before.json
 ```
 
 Wait for all creations to finalize first. Compare the result, including the Safe owners and
@@ -56,16 +57,41 @@ checks the three constructor children, verifier wiring, external code and implem
 pins, Safe policy, initial fee and absence of registrations. Stop if any check fails or
 the proposed calls differ from the approved token and mode list.
 
-After the Safe executes and the activation finalizes, use the **same** candidate file.
+Keep the original `safe-launch.json` from the inactive deployment. With `--launch`,
+the check regenerates that exact file and independently encodes the full listing
+sequence. It pins the Safe 1.5.0 MultiSendCallOnly code, reads the Safe nonce and
+compares a local EIP-712 hash with the Safe's `getTransactionHash` result. This covers
+the rehearsed atomic batch with no Safe reimbursement and zero gas fields.
+
+Before approving, compare `launch.safeTxHash` and `launch.nonce` with the transaction
+presented to each signer. Inspect the calls too. A different helper, another nonce,
+a partial list or different gas settings require a new review. Resolve competing
+Safe requests first. A finalized block can lag the current Safe nonce. These checks
+cannot see pending approvals or reserve a nonce.
+
+After the Safe executes and the activation finalizes, use the **same** candidate and
+launch files and the nonce from the reviewed report.
 
 ```sh
-just check-ethereum-candidate --candidate "$run/deployment-candidate.json" --activated > after.json
+nonce=$(jq -er '.launch.nonce' before.json)
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
+  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > after.json
+jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
+  .[0].launch.safeTxHash == .[1].launch.safeTxHash and
+  .[0].launch.fileSha256 == .[1].launch.fileSha256 and
+  .[1].launch.execution != null' before.json after.json
 ```
 
 This requires the complete registration set, matching pool events and receipts, and the
 cached aToken addresses in the selected profile. A partial activation passes neither
-phase. Keep the reports with the Safe transaction hash, execution record and approved
-calls. Use `--block NUMBER` to repeat a past observation at a particular finalized block.
+phase. With the launch file, the registrations must occur in order in one signed
+transaction to the Safe. The check compares its exact calls and payment fields
+and requires the Safe's success event for the reviewed hash. Record the outer
+transaction hash (`launch.execution`) separately from the Safe hash. The Safe
+checks signatures. This report does not establish who operated a signing device.
+
+Omitting `--launch` checks the deployment and listing state alone. Keep the reports
+with the approved calls. Use `--block NUMBER` to repeat a past observation at a particular finalized block.
 A historical check cannot confirm the latest state. The report records the chain
 observations. Separately review the Safe transaction contents, candidate build and
 deployment signer. The command never opens a signing key or sends a transaction.
@@ -79,13 +105,17 @@ reports separate from live evidence.
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
 
-After the release owner approves activation, prepare the unsigned Safe Transaction Builder file using the reviewed configuration containing the `sealPool` record. Set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's public endpoint.
+Use the reviewed `safe-launch.json` from the inactive deployment for the full launch.
+To reproduce the unsigned file separately from a configuration containing a `sealPool`
+record, set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's public
+endpoint. Compare the files while every position is still inactive.
 
 ```sh
 node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
+cmp "$run/safe-launch.json" launch-positions.json
 ```
 
-Import the file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. A zero token address registers native ETH, which falls outside the V1 target. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. A zero token address registers native ETH, which falls outside the V1 target. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
 
 `just test-seal-fork` rehearses the deployment and Safe activation on a local chain-1 fork. The rehearsal at Ethereum block 26,607,324 exercised seven listings with simulated owner approvals. Replay it with `just test-seal-fork --block 26607324` using an RPC with state at that block. The test writes its results to `.local/seal-pool-fork/deployment.json`. [Fork listing receipt and deposit transactions](evidence/ethereum-pool-activation-fork.json).
 
