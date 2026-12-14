@@ -533,6 +533,23 @@ It pins ArkLib and its dependencies in its Lake manifest.
   that deployed verifier acceptance supplies such rows and that the checked
   outputs are the notes the pool appends. It does not establish aggregation
   soundness or the success of a payout.
+* [AssetRows.opened and AssetRows.packed](arklib/SealStark/AssetStatement.lean)
+  tie that balance and the public asset to the same trace. The
+  [exporter](../../crates/seal-core/tests/note_gates/asset.rs) reads six asset
+  transitions for each circuit, two payout tests and six public words.
+  [AssetRows](arklib/SealStark/AssetRows.lean) carries these words unchanged to
+  the input commitment rows. On row 136 the eight bounded payout limbs sum
+  to zero in the field exactly when the integer payout is zero. A positive
+  payout names the asset in the extracted input note. A zero payout publishes
+  six zero words. The packed version uses the canonical bytes of the same
+  populated slot. `AssetRows.consolidation` connects each checked input to the
+  common private asset on its trace.
+
+  These results assume the input opening gates, the node hash relation and
+  vanishing of the specified gates on the given trace. They do not prove
+  asset registration, output openings, payment delivery or extraction from
+  an accepted proof. Run the export check above and
+  `lake env lean ../evidence/AssetAxioms.lean` from `arklib/`.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
