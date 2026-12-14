@@ -238,9 +238,18 @@ pool must name as its `rootVerifier`), the service also keeps a queue of batch s
 them up to sixteen at a time, only once their fees pay for the batch. `/relay/info` advertises
 the route under `batch`
 (`{"signer":"0x…","slots":16,"quoteSeconds":43200,"margin":1000,"marginBps":1000,"operations":["transfer","withdraw"],"tiers":[4,8,16],"defaultTier":8,"windows":[3600,14400,43200]}`,
-the margin in basis points) only when it runs: `batchSettlement` set, `seal-stark` and
-`root16.key` on disk, and signing on. `signer` is the batch signer, the key batch transactions
-are sent from: `keccak256("seal/batch-signer/v1" ‖ executor key)`, on its own nonce, so a
+the margin in basis points) only when signing is enabled, the pool points to its
+`batchSettlement`, `seal-stark` is installed and the configured public `root16.key` matches
+the key compiled into the relayer. A custom key path is fine if the bytes match.
+
+If the service logs `batch route off` with `root_key_missing`, `root_key_unreadable` or
+`root_key_mismatch`, check `batch.rootKey`, then `SEAL_BATCH_ROOT_KEY` and the checkout
+default. Restore the approved file and restart with the same executor and journal.
+The service checks again before each aggregation. The prover still compares the
+generated key with that file. A local match alone cannot verify the deployed verifier.
+
+`signer` is the batch signer, the key batch transactions are sent from. It uses
+`keccak256("seal/batch-signer/v1" ‖ executor key)` and has its own nonce, so a
 pending batch transaction never holds up a direct send. The executor keeps it funded, sending it
 six times a batch's worst-case cost whenever it holds less than one (at most once a minute).
 
@@ -368,7 +377,7 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
 | `sealStark`               | `SEAL_STARK_BIN`, else `crates/target/release/seal-stark`                                      | The prover binary.                                                                                                                                                          |
 | `rootKey`                 | `SEAL_BATCH_ROOT_KEY`, else `seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key` | The 16-slot root key the deployed verifier was generated from.                                                                                                              |
 | `scratch`                 | the prover's own                                                                               | `seal-stark aggregate --scratch` (a directory, or `off`).                                                                                                                   |
-| `aggregateTimeoutSeconds` | 1800                                                                                           | When an aggregation is stopped. The log's `batch prover steps` has what it finished.                                                                                        |
+| `aggregateTimeoutSeconds` | 1800                                                                                           | When an aggregation stops. Local fork qualification records the completed steps.                                                                                        |
 
 A quoted window must be at least `aggregateTimeoutSeconds + 468` and at most
 `batch.quoteSeconds`. The default 1,800-second timeout fits every standard window.
