@@ -195,6 +195,7 @@ pub(crate) struct MockChain {
     pub(crate) simulation_resume: tokio::sync::Notify,
     pub(crate) latest_nonce: AtomicU64,
     pub(crate) pending_nonce: AtomicU64,
+    pub(crate) pending_by_account: Mutex<BTreeMap<Address, u64>>,
     /// The pool knows no root a proof names (`knownRoot` false).
     pub(crate) root_unknown: AtomicBool,
     /// What `currentRoot` answers; unset answers `0x11…11`.
@@ -482,9 +483,17 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
         "eth_getTransactionCount" => json!(format!(
             "0x{:x}",
             if p[1] == "pending" {
-                state
-                    .pending_nonce
-                    .load(Ordering::SeqCst)
+                serde_json::from_value::<Address>(p[0].clone())
+                    .ok()
+                    .and_then(|address| {
+                        state
+                            .pending_by_account
+                            .lock()
+                            .unwrap()
+                            .get(&address)
+                            .copied()
+                    })
+                    .unwrap_or_else(|| state.pending_nonce.load(Ordering::SeqCst))
                     .max(state.latest_nonce.load(Ordering::SeqCst))
             } else if p[1] == "0x63" {
                 state.finalized_nonce.lock().unwrap().unwrap_or_default()

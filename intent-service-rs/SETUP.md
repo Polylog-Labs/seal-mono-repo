@@ -284,7 +284,28 @@ on a private fork before scheduling a cutover.
    resolve queued batches and payment consolidations, reconcile every signed
    transaction and confirm the executor and batch signer nonces at the chosen
    head. Keep the old identity, fee wallet and journal together for recovery.
-   Stop and fence the old writer.
+   Stop the old writer and disable its restart policy on every host. Use
+   the original service account, checkout and private environment to check it.
+
+   ```sh
+   SEAL_DEPLOYMENT_RUN="$verified_run" "$service" --env "$old_env" check-handover
+   ```
+
+   Save the public block numbers, executor, batch signer and nonces only on
+   success. The command checks the local lock and port, opens the existing
+   journal and reads this executor's deferred requests, reservations and
+   batches in one PostgreSQL snapshot. It checks the deployment and requires
+   both signers' head, pending and finalized nonces to agree. A healthy HTTP
+   response or a fixed wait can miss work still awaiting finality. If a check
+   fails, keep the replacement stopped and resolve the cause on the original
+   instance. Preserve signed bytes for recovery.
+
+   The check never signs, funds, migrates tables or changes the journal. It
+   can temporarily start the instance's own stopped PostgreSQL. The local
+   lock lasts only for the command. Keep other writers fenced, verify the
+   database and RPC are the original ones, and check any independent solver
+   and maker inventory separately. The check cannot see another host's
+   private queues or unsubmitted client quotes.
 2. Select the same verified deployment and a **new** private environment path.
    With a disposable copy of the database, run the reviewed binary as the service
    account. The command checks the deployment and applies schema migrations.
@@ -306,7 +327,8 @@ on a private fork before scheduling a cutover.
    public addresses, transaction hashes and nonce observations.
 4. Rehearse rollback by draining and fencing the new writer before resuming
    the old instance with its **own** environment and journal. Preserve both
-   histories. Reconcile pending transactions again before enabling signing.
+   histories. Run `check-handover` with `"$new_env"` before rollback.
+   Reconcile pending transactions again before enabling signing.
 
 This is a manual handover. Automatic key derivation, funding and scheduled
 rotation remain outside this procedure. Keep relayed signing disabled if the

@@ -57,7 +57,8 @@ async fn run() -> anyhow::Result<()> {
     let mut args = env::args().skip(1);
     let mut command = args.next().unwrap_or_else(|| "help".into());
     let mut env_path = env::current_dir()?.join(".env");
-    if command == "--env" {
+    let explicit_env = command == "--env";
+    if explicit_env {
         let path = args
             .next()
             .ok_or_else(|| anyhow::anyhow!("Missing environment file"))?;
@@ -136,6 +137,13 @@ async fn run() -> anyhow::Result<()> {
                 }
             }
             runtime::reset::run(&env::current_dir()?, &env_path, options).await?;
+        }
+        "check-handover" => {
+            anyhow::ensure!(
+                explicit_env && args.next().is_none(),
+                runtime::standalone::StartupFailure("Use --env PRIVATE_ENV_FILE check-handover.")
+            );
+            runtime::standalone::check_handover(&env::current_dir()?, &env_path).await?;
         }
         "check-config" => runtime::standalone::check_config(&env::current_dir()?)?,
         // The operator's pricing in the saved configuration, such as `set serviceMarkupBps=1000`.
@@ -378,7 +386,7 @@ async fn run() -> anyhow::Result<()> {
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | init | [--env PRIVATE_ENV_FILE] run [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())

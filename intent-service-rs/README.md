@@ -91,6 +91,8 @@ make run INTENT_ENV_FILE=/absolute/private/.env
 Stop a systemd-managed instance before running a foreground process. On an
 already-installed VPS, use `systemctl restart seal-intent-service` instead of
 starting a second executor. See [SETUP.md](SETUP.md) for host installation.
+For a planned change or rollback, [check the stopped executor](SETUP.md#rehearse-an-executor-change)
+with `--env PRIVATE_ENV_FILE check-handover` before activating another signer.
 
 The recommended HTTPS origin is `https://intent.sealpool.app`. Configure its DNS, certificate and reverse proxy before setting `SEAL_RELAYER_ORIGIN` and the frontend's `relayerUrl`.
 
