@@ -94,8 +94,7 @@ theorem certify {H : Hash Digest} {permute : Permute} {c : Capacity} {n : ℕ}
     (ledger : Fin n → List Note) (settled : Fin n → Prop)
     (registered : ∀ i, settled i →
       TransactStatement.root (rows i) = rootOf H ((ledger i).map (commit (noteHash permute))))
-    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0)
-    (owners : ∀ i, settled i → TransactSettlement.LedgerOwners (noteHash permute) (ledger i)) :
+    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0) :
     PerSlot H permute rows ledger settled ∨ PoseidonCollision permute ∨ KeccakCollision := by
   let full := canonicalSlots x.slots
   have kDigest : (fun j : Fin 16 => ((x.states (KAbsorb.blocks c.slots)
@@ -119,7 +118,7 @@ theorem certify {H : Hash Digest} {permute : Permute} {c : Capacity} {n : ℕ}
         Nonempty (TransactSettlement.Extracted H (noteHash permute) notes (full (Fin.castLE bound i))) at valid
       rw [← same] at valid
       obtain ⟨client⟩ := valid (ledger i) known
-      exact ⟨client, TransactSettlement.certify client node zero (owners i active)⟩
+      exact ⟨client, TransactSettlement.certify client node zero⟩
     · obtain ⟨_, _, a, _, b, _, distinct, equal⟩ := spongeCollision
       exact Or.inr (Or.inl ⟨a, b, distinct, equal⟩)
   · exact Or.inr (Or.inr ⟨_, _, mismatch⟩)
@@ -154,14 +153,13 @@ theorem statement_to_settlement {H : Hash Digest} {permute : Permute} {c : Capac
     (ledger : Fin n → List Note) (settled : Fin n → Prop)
     (registered : ∀ i, settled i →
       TransactStatement.root (rows i) = rootOf H ((ledger i).map (commit (noteHash permute))))
-    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0)
-    (owners : ∀ i, settled i → TransactSettlement.LedgerOwners (noteHash permute) (ledger i)) :
+    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0) :
     (PerSlot H permute rows ledger settled ∨ PoseidonCollision permute ∨ KeccakCollision) ∨
       CacheCollision hash preprocessed heads := by
   have proceed (auth : RootSplit.AuthenticatedRows hash preprocessed heads words) :
       PerSlot H permute rows ledger settled ∨ PoseidonCollision permute ∨ KeccakCollision := by
     obtain ⟨x⟩ := extract auth
-    exact certify bound rows padding x ledger settled registered node zero owners
+    exact certify bound rows padding x ledger settled registered node zero
   cases route with
   | inline ok => exact Or.inl (proceed (RootSplit.inline_authenticates evaluated ok))
   | split reach ok =>
@@ -202,9 +200,7 @@ theorem sixteen_packed {H : Hash Digest} {permute : Permute} {hash : RootSplit.H
     (registered : ∀ i, Settles dep env pool before i →
       TransactStatement.root (BatchStatement.decode raw i) =
         rootOf H ((ledger i).map (commit (noteHash permute))))
-    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0)
-    (owners : ∀ i, Settles dep env pool before i →
-      TransactSettlement.LedgerOwners (noteHash permute) (ledger i)) :
+    (node : ∀ a b, H.out (.node a b) = noteHash permute (pair a b)) (zero : H.zero = 0) :
     (PerSlot H permute (BatchStatement.decode raw) ledger (Settles dep env pool before) ∨
       PoseidonCollision permute ∨ KeccakCollision) ∨ CacheCollision hash preprocessed heads := by
   have fits : 304*n < 2^256 := (Nat.mul_le_mul_left 304 bound).trans_lt (by decide)
@@ -212,6 +208,6 @@ theorem sixteen_packed {H : Hash Digest} {permute : Permute} {hash : RootSplit.H
   have decoded := BatchStatement.encode_decode raw canonical
   exact statement_to_settlement evaluated route bound (BatchStatement.decode raw) (packedPadding n pad)
     (fun auth => decoded.symm ▸ extract auth) ledger (Settles dep env pool before) registered node
-    zero owners
+    zero
 
 end SealStark.BatchSettlementSoundness

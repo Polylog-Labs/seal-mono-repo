@@ -4,9 +4,9 @@ import SealStark.SettlementAmounts
 # The settlement witness for a transact trace
 
 Both slots supply commitment and path gates, including dummy slots.
-Derive both key relations on those rows. Only the recorded owner chooses
-which relation to use for an enabled spend. The statement, the ledger
-snapshot and the creator's openings remain explicit.
+Derive both key relations on those rows. The enabled rows select ordinary or
+pending authorization. They must agree with any creator opening at
+the same index, subject to the stated hash collision alternatives.
 -/
 
 namespace SealStark.PathSchedule.Schedule
@@ -138,10 +138,9 @@ theorem Checks.input_at (g : Checks t v) (words : TransactPending.Reads v pv)
 
 theorem Checks.certified (g : Checks t v) (words : TransactPending.Reads v pv)
     (snapshot : TransactStatement.root pv = rootOf H (ledger.map (commit directHash)))
-    (node : ∀ a b, H.out (.node a b) = directHash (pair a b)) (zero : H.zero = 0)
-    (owners : TransactSettlement.LedgerOwners directHash ledger) :
+    (node : ∀ a b, H.out (.node a b) = directHash (pair a b)) (zero : H.zero = 0) :
     TransactSettlement.Certified (g.extracted words snapshot) :=
-  TransactSettlement.certify _ node zero owners
+  TransactSettlement.certify _ node zero
 
 end SettlementInputs
 end SealStark.PathSchedule.Schedule
