@@ -862,7 +862,8 @@ A disabled input runs the same rows as an enabled one (a chain owned by `sk` wit
 shares), and an ordinary input the same rows as a pending one, so the trace shape never
 depends on `d` or `k`.
 
-**Fees.** The contract pays `publicOut − fee` (converted from shares) to the recipient and
+**Fees.** The contract converts `publicOut` shares to a gross amount in underlying
+units (§4.1), pays the gross amount less `fee` to the recipient, and pays the exact
 `fee` to the relayer. A relayed transfer pays its relayer either privately, through output 2
 with `publicOut = 0`, or publicly with `publicOut = fee`; a self-submitted one has
 `publicOut = 0`.
@@ -1115,6 +1116,35 @@ emitted, and if `publicOut ≠ 0` the payout follows (§2.3, `Payout`).
   `transactForAction` is the recipient of a different `ctx` (`ContextMismatch`), and the plain
   path rejects any `actionHash`. The adapter in turn only runs it for the action it hashes.
 * Adapter proofs (intents, RFQ, conversion) use `refund = 0`.
+
+**Aave redemptions.** Let `Q = floor(shares · (A + 1) / (S + 10^6))` be the
+single-withdrawal quote before burning shares. Here `A` is the pool's aToken balance
+in underlying units and `S` is the position's share supply. Reject a zero quote,
+a fee `F > Q` or a missing recipient for a positive net payout. Idle payouts remain
+one underlying unit per share.
+
+For ERC-20 Aave positions the reserve pays each positive leg directly. The pool
+checks both the withdrawal return value and the beneficiary's exact token balance
+increase. Neither the pool nor the reserve's aToken can be a beneficiary of a
+positive leg. If the recipient is the effective relayer, combine both legs. A single
+beneficiary receives `Q`, including when the fee is zero or equals the quote. For
+native ETH the reserve sends WETH to the pool for unwrapping. ETH payout and
+deferred credits follow the existing rules.
+
+For two distinct positive ERC-20 payments use one normalized income index `I`
+for both calls. With `R = 10^27` and `U(x) = ceil(x · R / I)`, pay the recipient
+`N = min(Q − F, floor((U(Q) − U(F)) · I / R))` and the relayer `F`. Reject
+`N = 0`. At an unchanged index `I ≥ R`, the two payments use exactly `U(Q)`
+scaled units. This maximizes the recipient's amount without exceeding the original
+quote or its scaled debit. The gross `Payout.assets` is `N + F`. A failure of
+either leg reverts the whole direct transaction. A batch uses the slot rule in §B.4.
+
+`previewRedeem` returns the single-payment quote. `previewPayout` returns the
+gross amount after split rounding for the given shares, recipient, effective
+relayer and fee. The wallet computes the same amount locally using only public
+totals and the reserve index at a single block. A wallet minimum checks that
+estimate before proving. The proof binds shares and the fee, so the final amount
+can still change with the reserve before inclusion.
 
 **Stateful contract tests.** Foundry handlers track issued and spent shares independently of
 the pool, and check idle backing, pending ETH and Aave custody over sequences of deposits,
@@ -3615,13 +3645,16 @@ Any account can send each transaction. Each public fee goes to that slot's bound
   3. Either nullifier is spent, including by an earlier row of this batch
      (`SKIP_SPENT` = 2).
   4. A refund uses a root younger than `REFUND_DELAY` (`SKIP_REFUND_EARLY` = 4, §1.7).
-  5. An Aave payout converts to zero assets, falls short of the fee or
-     cannot be redeemed (`SKIP_AAVE` = 3, §1.3).
+  5. The Aave redemption or either direct reserve payment fails
+     (`SKIP_AAVE` = 3, §4.1). A self-call restricted to the active settlement
+     executes the redemption. A failed second leg rolls back the first payment
+     and the share burn. Earlier settled slots remain settled.
 * **Settled rows.** The pool marks both nullifiers spent, inserts three outputs
   and emits `Transact`, as on the direct path. A nonzero public output also
-  emits `Payout`. The recipient receives `assets − fee`. The pool groups fees
-  by relayer and token, paying the accumulated amount when a nonzero fee
-  changes either of them and at the end of the batch.
+  emits `Payout`. The recipient receives `assets − fee`. Each ERC-20 Aave
+  fee is paid from the reserve in that slot, leaving pending groups untouched.
+  The pool groups other fees by relayer and token, paying the accumulated
+  amount when a nonzero grouped fee changes either of them or the batch ends.
 * **Summary.** The pool emits `BatchSubmitted(digest, settled, skipped)` after
   processing the real rows.
 * **Retries.** A certificate authenticates the digest. It does not consume the
@@ -3642,7 +3675,7 @@ only for the configured settlement contract's final call on Sepolia.
 The pool limits the gas it forwards to payees.
 * ETH payees get `BATCH_PAY_GAS = 50,000` gas and no return data is copied; a failed push is
   credited to `pending` for `claim`.
-* ERC-20 `transfer` gets `BATCH_TOKEN_GAS = 100,000` gas, reads at most 32 bytes back, and must
+* For pool-paid ERC-20 transfers, `transfer` gets `BATCH_TOKEN_GAS = 100,000` gas, reads at most 32 bytes back, and must
   succeed (`TokenCallFailed`). Any ERC-20 can be deposited, so the token set of a batch is the
   aggregator's choice: a token whose transfer costs more than a standard one shrinks the margin;
   an aggregator should batch only tokens it has simulated.

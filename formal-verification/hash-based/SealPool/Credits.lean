@@ -30,7 +30,8 @@ def direct (env : Env) (s : State D) (st : TxStmt D) (ctx : CtxArgs) : List Tran
   else
     let id := st.pubAsset
     let assets := if modeOf id = 0 then st.publicOut else aaveAssets s id st.publicOut
-    let r : Row := ⟨tokenOf id, ctx.recipient, relayerOr ctx.relayer env.sender, assets, ctx.fee⟩
+    let r : Row := ⟨tokenOf id, ctx.recipient, relayerOr ctx.relayer env.sender, assets, ctx.fee,
+      decide (modeOf id ≠ 0 ∧ tokenOf id ≠ 0)⟩
     [r.net, r.charge]
 
 private theorem pay_amount {token payee amount : Nat}
