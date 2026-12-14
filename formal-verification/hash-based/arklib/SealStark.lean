@@ -83,3 +83,4 @@ import SealStark.SettlementTree
 import SealStark.SettlementEffects
 import SealStark.SettlementSnapshot
 import SealStark.DirectSettlement
+import SealStark.ConsolidateSettlement

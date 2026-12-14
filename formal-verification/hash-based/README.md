@@ -651,6 +651,26 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `lake env lean ../evidence/DirectSettlementAxioms.lean`. The example
   there witnesses the state effects for a failed ETH push with a free
   term hash. It does not supply an AIR trace.
+* [ConsolidateSettlement](arklib/SealStark/ConsolidateSettlement.lean)
+  binds all 93 checked public words to one successful consolidation.
+  Trace equations carry one key across all eight inputs and the output. Each enabled
+  input authenticates a note in the selected prefix or yields a specific
+  path or commitment collision. In the first case, distinct public
+  nullifiers imply distinct spent indices, even for two identical deposits.
+  Padding contributes zero. The new note holds the sum of the spent shares
+  in the same position and is appended to the full ledger.
+
+  [ConsolidateEffects](SealPool/ConsolidateEffects.lean) proves that the
+  eight nullifiers become spent and the pool's liabilities, reserves and
+  payments stay unchanged. [An example](SealPool/ConsolidateExample.lean)
+  reaches that transition with two identical 100-share deposits, six padding
+  slots and a single 200-share output. It uses the free term hash.
+
+  The theorem assumes the modeled step, a ledger of openings, public
+  checks, scope encoding, the node hash and satisfying trace equations.
+  The example witnesses the relation and state transition. Trace extraction
+  from proof bytes, the context hash preimage and deployed code refinement
+  remain open. Use the same axiom check as for direct settlement above.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
