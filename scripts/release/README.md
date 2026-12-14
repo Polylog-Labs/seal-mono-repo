@@ -102,6 +102,21 @@ node --experimental-strip-types scripts/release/manifest.ts verify --manifest .l
   --policy signers.json
 ```
 
+For Ethereum, create and verify the site from a clean checkout of the wallet release
+commit. Keep the manifest, signatures and build outputs outside tracked source, for
+example in `.local/`. The wallet release can follow the deployment commit once the
+reviewed deployment records are checked in. The native build and wallet must share
+one release commit.
+
+The site check recomputes the deployment and prover inventories, file count and byte
+total. For Ethereum it compares `.well-known/seal-build-inputs.json` with the Git tree,
+pinned Node version and hashes of the lockfile, host policy, prover manifest and three
+deployment records. It accepts either boolean screening selection. Compare that choice
+with the intended frontend configuration. The hosted wallet must ship the committed
+catalog byte for byte. A mirror must ship the exact [mirror transformation](../lib/mirror.ts)
+that discovers the onion relayer's key. This consistency check still requires an
+independent rebuild and comparison of the entire site before signing.
+
 For Ethereum, both creation and verification require `--native DIR`. The build record must
 name the same commit as the manifest and list the pinned compiler release, target,
 CPU profiles, build timestamp and native package versions. Every listed binary must match in
