@@ -269,6 +269,29 @@ pub fn open(key: &SecretKey, envelope: &[u8]) -> Option<Zeroizing<[u8; PLAINTEXT
     Some(Zeroizing::new(plain.as_slice().try_into().ok()?))
 }
 
+/// Match an optional file attachment to a note the wallet has already
+/// reconstructed. Role 3 predates the opening inside a role-5 or role-6 memo.
+pub fn matches_payment(key: &SecretKey, encoded: &str, expected: &SealedNote) -> bool {
+    let digits = encoded.strip_prefix("0x").unwrap_or(encoded);
+    if digits.len() != 2 * MEMO_BYTES {
+        return false;
+    }
+    let Some(note) = hex::decode(digits)
+        .ok()
+        .and_then(|bytes| open(key, &bytes))
+        .and_then(|plain| read_note(&plain))
+    else {
+        return false;
+    };
+    note == *expected
+        || note
+            == SealedNote {
+                pending: None,
+                blind: None,
+                ..*expected
+            }
+}
+
 /// `memoHash = keccak256(memo)`.
 pub fn memo_hash(memo: &[u8]) -> [u8; 32] {
     keccak256(memo).0
@@ -330,6 +353,64 @@ mod tests {
         let mut salted = *plain;
         salted[1 + 32 * 4 + 31] = 1;
         assert_eq!(read_note(&salted), None);
+    }
+
+    #[test]
+    fn payment_attachments_bind_all_fields_and_any_supplied_opening() {
+        let key = viewing_key(&[7; 32]);
+        let (note, _) = pending_case();
+        let encode = |n: &SealedNote| hex::encode(seal(key.public(), n).unwrap());
+        let encoded = encode(&note);
+        let legacy = SealedNote {
+            pending: None,
+            ..note
+        };
+        let direct = SealedNote {
+            blind: Some([5; 7]),
+            ..legacy
+        };
+        let direct_memo = encode(&direct);
+        assert!(matches_payment(&key, &encoded, &note));
+        assert!(matches_payment(&key, &format!("0x{direct_memo}"), &direct));
+        for expected in [note, direct] {
+            assert!(matches_payment(&key, &encode(&legacy), &expected));
+            for invalid in ["", "zz", &"xx".repeat(MEMO_BYTES), &encoded[2..]] {
+                assert!(!matches_payment(&key, invalid, &expected));
+            }
+        }
+        let mut wrong_opening = note;
+        wrong_opening.pending.as_mut().unwrap().rho[0] += 1;
+        for mismatch in [
+            SealedNote {
+                scope: [0; 32],
+                ..note
+            },
+            SealedNote {
+                position: [0; 32],
+                ..note
+            },
+            SealedNote {
+                value: note.value + 1,
+                ..note
+            },
+            SealedNote {
+                pre: [0; 32],
+                ..note
+            },
+            wrong_opening,
+            direct,
+        ] {
+            assert!(!matches_payment(&key, &encoded, &mismatch));
+        }
+        assert!(!matches_payment(&key, &direct_memo, &note));
+        assert!(!matches_payment(
+            &key,
+            &direct_memo,
+            &SealedNote {
+                blind: Some([6; 7]),
+                ..direct
+            }
+        ));
     }
 
     /// The pending note of the SDK's role-5 test (`seal-pool/packages/sdk/src/stark/memo.test.ts`),

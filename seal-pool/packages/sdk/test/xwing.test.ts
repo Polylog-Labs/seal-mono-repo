@@ -17,6 +17,15 @@ import {
   xwingPublicKey,
   type XWingUse,
 } from "../src/xwing.js";
+import {
+  coverMemo,
+  openEnvelope,
+  openNoteMemo,
+  sealEnvelope,
+  sealNoteMemo,
+  viewingKeyPair,
+} from "../src/stark/memo.js";
+import { sealRelayFrame } from "../src/stark/relayEnvelope.js";
 
 const v = JSON.parse(
   readFileSync(new URL("./fixtures/xwing-vectors.json", import.meta.url), "utf8"),
@@ -151,6 +160,86 @@ describe("X-Wing", () => {
     expect(random).toEqual(new Uint8Array(64));
 
   });
+
+  it("clears memo keys after encryption, decryption and rejected attachments", async () => {
+    const vector = v.envelopes.hybrid[0];
+    const viewing = viewingKeyPair(hexToBytes(vector.viewingSecret));
+    const seed = hexToBytes(vector.eseed);
+    const plain = hexToBytes(vector.plaintext);
+    const nonce = hexToBytes(vector.nonce);
+    const expected = [vector.sharedSecret, vector.key];
+    const written = await wiped(() => {
+      const bytes = sealEnvelope(viewing.publicKey, plain, seed, nonce);
+      expect(bytesToHex(bytes)).toBe(vector.envelope);
+    });
+    expect(written).toEqual(expect.arrayContaining(expected));
+    expect(bytesToHex(plain)).toBe(vector.plaintext);
+    expect(bytesToHex(seed)).toBe(vector.eseed);
+    const bytes = hexToBytes(vector.envelope);
+    const read = (input: Uint8Array) =>
+      openEnvelope(viewing.publicKey, viewing.secretKey, input);
+    expect(await wiped(() => expect(read(bytes)).toEqual(plain))).toEqual(
+      expect.arrayContaining(expected),
+    );
+    // One altered commitment and one altered authentication tag.
+    for (const offset of [1 + XWING_CIPHERTEXT_BYTES + 12, bytes.length - 1]) {
+      const changed = bytes.slice();
+      changed[offset] ^= 1;
+      expect(await wiped(() => expect(read(changed)).toBeUndefined())).toEqual(
+        expect.arrayContaining(expected),
+      );
+    }
+    // The higher-level reader owns the plaintext, even for another pool.
+    expect(
+      await wiped(() => openNoteMemo(viewing, 1n, "0x01", bytes)),
+    ).toContain(vector.plaintext);
+    expect(read(bytes)).toEqual(plain);
+  });
+
+  it("disposes of wallet randomness after a failed nonce draw", () => {
+    const pub = hexToBytes(v.envelopes.hybrid[0].ek);
+    for (const action of [
+      coverMemo,
+      (key: Uint8Array, random: (n: number) => Uint8Array) =>
+        sealNoteMemo(
+          key,
+          1n,
+          "0x01",
+          { position: "1", shares: 1n, precommitment: "2" },
+          random,
+        ),
+    ]) {
+      const seed = new Uint8Array(64).fill(7);
+      expect(() =>
+        action(pub, (n) => {
+          if (n === 12) throw new Error("nonce unavailable");
+          return n === seed.length ? seed : new Uint8Array(n);
+        }),
+      ).toThrow("nonce unavailable");
+      expect(seed).toEqual(new Uint8Array(64));
+    }
+  });
+
+  it("clears the relay shared secret even when drawing the nonce fails", async () => {
+    const vector = v.envelopes.hybrid[0];
+    const quote = {
+      id: "quote",
+      chainId: "1",
+      pool: "0x01",
+      submissionKey: "0x" + vector.ek,
+    };
+    const frame = new Uint8Array(8).fill(1);
+    const failed = await wiped(() => {
+      expect(() =>
+        sealRelayFrame(quote, frame, (n) =>
+          n === 64 ? hexToBytes(vector.eseed) : new Uint8Array(0),
+        ),
+      ).toThrow("Invalid encryption randomness");
+    });
+    expect(failed).toContain(vector.sharedSecret);
+    expect(frame).toEqual(new Uint8Array(8).fill(1));
+  });
+
   it("opens nothing once closed, even what was already under way", async () => {
     const key = new XWingKey(hexToBytes(v.keys.rfqReply.secret), "rfq");
     const { ciphertext } = encapsulateXWing(key.publicKey);

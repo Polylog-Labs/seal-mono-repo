@@ -27,15 +27,6 @@ structure Decoded (dep : Deployment Digest) (pv : Fin n → Slot)
   statement : ∀ i, (pool i).st = TransactPending.statement (pv i) dep.scope
   scope : ∀ i, TransactPending.ScopeMatches (pv i) dep.scope
 
-theorem prefix_owners {notes : List Note} (part : notes <+: ledger)
-    (owners : TransactSettlement.LedgerOwners directHash ledger) :
-    Nonempty (TransactSettlement.LedgerOwners directHash notes) := by
-  obtain ⟨suffix, rfl⟩ := part
-  refine ⟨fun i => ?_⟩
-  let original := owners ⟨i.val, by rw [List.length_append]; omega⟩
-  refine ⟨original.owner, original.blind, fun m found => original.created m ?_⟩
-  rwa [List.getElem?_append_left i.isLt]
-
 variable {pool : Fin n → SealPool.Slot Digest} {before : Fin n → State Digest}
   {pv : Fin n → Slot}
 
@@ -106,7 +97,6 @@ theorem settle_packed {hash : RootSplit.Hash} {preprocessed : OpeningBinding.Dig
       Nonempty (BatchRows Leaf reference .sixteen (StatementReexport.digestValues
         (keccak (List.ofFn raw ++ packedPadding n pad)))))
     (leaves : initial.leaves = ledger.map (commit directHash))
-    (owners : TransactSettlement.LedgerOwners directHash ledger)
     (node : ∀ a b, dep.H.out (.node a b) = directHash (pair a b)) (zero : dep.H.zero = 0) :
     ∃ (decisions : List Status) (rows : List BatchPayout.Row) (notes : Fin n → List Note),
       replay dep env initial (List.ofFn pool) = some (final, decisions, rows) ∧
@@ -121,8 +111,6 @@ theorem settle_packed {hash : RootSplit.Hash} {preprocessed : OpeningBinding.Dig
         PoseidonCollision reference ∨ KeccakCollision) ∨ CacheCollision hash preprocessed heads) := by
   obtain ⟨width, states, rows, seen, plan⟩ := BatchPayout.observations step
   obtain ⟨notes, part, roots⟩ := snapshots reach decoded seen leaves env
-  have earlier : ∀ i, TransactSettlement.LedgerOwners directHash (notes i) :=
-    fun i => Classical.choice (prefix_owners (part i) owners)
   obtain ⟨decisions, payments, replayed, accounts, group⟩ := BatchPayout.settlement step
   rw [plan] at replayed
   cases replayed
@@ -135,7 +123,7 @@ theorem settle_packed {hash : RootSplit.Hash} {preprocessed : OpeningBinding.Dig
     funext i
     exact propext (outcome_iff seen i)
   have result := sixteen_from_traces dep env pool states evaluated route width raw pad checked extract
-    notes roots node zero (fun i _ => earlier i)
+    notes roots node zero
   rw [← same] at result
   -- Keep all collision branches. Only the certified branch opens the new leaves.
   exact result.imp (fun checked => checked.imp
