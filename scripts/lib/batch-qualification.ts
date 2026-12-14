@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, statfs } from "node:fs/promises";
 import { availableParallelism, cpus, totalmem } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { verifyNative } from "../build/release-native.ts";
 import { batchLimits } from "./batch-cgroup.ts";
 import type { RehearsalFork } from "./rehearsal-fork.ts";
 
@@ -27,7 +28,7 @@ export function batchBinaries(directory?: string) {
 type BatchBinaries = ReturnType<typeof batchBinaries>;
 export type BatchRehearsal = ReturnType<typeof batchRehearsal>;
 
-/** Only the host qualification run prepares and checks an explicit scratch directory. */
+/** Prepare a local batch run. Check the scratch directory with batchHost before starting it. */
 export function batchRehearsal(
   directory?: string,
   threads?: string,
@@ -56,6 +57,40 @@ export function batchRehearsal(
       aggregateTimeoutSeconds: setting(timeout, 60, 3600),
     },
   };
+}
+
+/** A gas measurement deploys a fresh pool. A recorded deployment has its own inputs. */
+export function gasBinaries(options: {
+  "write-gas"?: boolean;
+  rehearsal?: string;
+  binaries?: string;
+  threads?: string;
+}) {
+  const { binaries, threads, rehearsal, "write-gas": measure } = options;
+  assert.ok(
+    !measure || rehearsal === undefined,
+    "The rehearsal cannot overwrite gas measurements",
+  );
+  if (measure && binaries !== undefined) {
+    assert.ok(binaries.trim(), "Supply a release directory");
+    return batchRehearsal(binaries, threads);
+  }
+  assert.equal(
+    threads,
+    undefined,
+    "Use --threads with --write-gas and --binaries",
+  );
+  assert.ok(
+    binaries === undefined || rehearsal !== undefined,
+    "Use --binaries with --rehearsal or --write-gas",
+  );
+}
+
+/** Recheck the executable bytes and checkout immediately before writing the measurements. */
+export async function gasArtifacts(files: BatchRehearsal) {
+  const artifacts = await batchArtifacts(files);
+  verifyNative(dirname(files.service), artifacts.commit);
+  return artifacts;
 }
 
 function rehearsalCommit() {

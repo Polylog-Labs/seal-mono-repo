@@ -83,6 +83,14 @@ to replay the deployment journal, listing and deposit checks at a fixed block. A
 receives every transaction. The upstream RPC supplies historical state.
 `just test-release-prover` uses the pinned browser prover and compiled EVM verifiers.
 
+To refresh gas with a native release on a clean Linux checkout, build it with
+`just build-release-native`. Set `ETHEREUM_MAINNET_RPC` to a read-only archive endpoint.
+Run `just measure-release-gas .local/release-native --threads 1`. Keep 6 GB free for
+prover scratch. This deploys a fresh pool on local Anvil. It checks the three files
+against `native.json` and the source commit before the run and before writing
+`config/measured-gas.json`. Save the `MEASURED_GAS_INPUTS` line with the receipts.
+The separate `--rehearsal` mode verifies an existing deployment and cannot write prices.
+
 For a full Forge run, set `ETH_RPC_URL` to a read-only Ethereum archive endpoint.
 Run `just test-contracts-release 26614174 0x145` with the desired block and hex seed.
 This builds the locked CLI, checks the pinned browser prover and generates fresh proof
