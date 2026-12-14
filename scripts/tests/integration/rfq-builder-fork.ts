@@ -11,6 +11,7 @@ import {
   keccak256,
   verifyMessage,
 } from "ethers";
+import { forkGas, signedForkCall } from "../support/fork-gas.ts";
 import adapterAbi from "../../../seal-pool/packages/sdk/src/abi/RfqAdapter.json" with { type: "json" };
 import { assertLocalRpc } from "../../lib/local-funding.ts";
 import type { startForkEnvironment } from "../../lib/position-fork.ts";
@@ -216,11 +217,12 @@ export async function rehearseBuilderFallback(
         ).length,
         1,
       );
+      const signed = await signedForkCall(rpc, first.hash, executor, target);
       outcome = {
         included,
         latencyMs,
         blockTimestamp: block.timestamp,
-        gas: Number(receipt.gasUsed),
+        ...(await forkGas(rpc, block, signed, receipt)),
       };
     }
     assert.equal(await rpc.getTransactionCount(executor), first.nonce + 1);

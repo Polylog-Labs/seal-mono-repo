@@ -9,6 +9,7 @@ import {
   keccak256,
   type JsonRpcProvider,
 } from "ethers";
+import { settlementPrice } from "../lib/settlement-cost.ts";
 import config from "../../config/sepolia/testnet-config.json" with { type: "json" };
 import {
   calls,
@@ -152,20 +153,8 @@ async function finalized(rpc: Reader) {
 // the signed caps and the inclusion block rather than trusting an RPC fee.
 export function stepCost(step: Step) {
   const { tx, receipt, baseFee } = step;
-  const { maxFeePerGas: cap, maxPriorityFeePerGas: tip } = tx;
-  check(
-    tx.type === 2 &&
-      tx.value === 0n &&
-      baseFee !== null &&
-      baseFee >= 0n &&
-      cap !== null &&
-      tip !== null &&
-      tip >= 0n &&
-      cap >= baseFee &&
-      cap >= tip,
-    "Expected an EIP-1559 batch transaction",
-  );
-  const price = baseFee + tip < cap ? baseFee + tip : cap;
+  const price = settlementPrice(tx, baseFee);
+  check(price !== undefined, "Expected an EIP-1559 batch transaction");
   check(receipt.gasPrice === price, "Inconsistent gas price");
   return {
     gasPriceWei: price.toString(),
@@ -233,6 +222,7 @@ async function scan(rpc: Reader, hashes: string[], anchor: number) {
       blockHash: step.blockHash,
       index: step.tx.index,
       signedBytes: step.signedBytes,
+      gasLimit: step.tx.gasLimit.toString(),
       gasUsed: step.receipt.gasUsed.toString(),
       ...stepCost(step),
     })),
