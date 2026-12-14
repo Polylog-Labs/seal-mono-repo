@@ -494,6 +494,8 @@ end SealStark.ConsolidateRootData
 
 #[path = "note_gates/amount.rs"]
 mod amount;
+#[path = "note_gates/balance.rs"]
+mod balance;
 #[path = "note_gates/input.rs"]
 mod input;
 #[path = "note_gates/owner.rs"]

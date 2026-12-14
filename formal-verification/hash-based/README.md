@@ -510,6 +510,29 @@ It pins ArkLib and its dependencies in its Lake manifest.
   field equations, including Booleanity of the 16 range lanes and 21 carry bits.
   It reuses the primality certificate and field from ArkLib's CompPoly dependency.
   Its conclusion supplies the balance equation used by the note-binding proof.
+* [Balance.direct, Balance.packed and Balance.consolidation](arklib/SealStark/BalanceStatement.lean)
+  derive that integer equality from vanishing Rust expressions on a single trace.
+  The [exporter](../../crates/seal-core/tests/note_gates/balance.rs) finds each
+  expression by its compiled gate and body, then writes the original expression.
+  [BalanceRows](arklib/SealStark/BalanceRows.lean) checks the initial selector,
+  the transition factor and the signed coefficient on every row before the
+  carries. The consolidation input column repeats every 64 rows while its
+  single output selector spans the trace. All 21 carry bits are checked,
+  including the carry whose lanes cross into the next row. Both profiles
+  connect the eight rotations and any held registers to every input and
+  output. The transact proof also checks the payout range and the eight
+  public limbs starting at word 54. Packing those limbs gives the same
+  payout as the canonical direct or 304-byte settlement slot. Consolidation
+  has zero payout.
+
+  From `crates/`, run `cargo test --locked --release -p seal-air --test share_schedules`
+  and `cargo test --locked --release -p seal-core --test note_gates` to check the
+  schedules and exports. After the Lean build, run
+  `lake env lean ../evidence/BalanceAxioms.lean` from `arklib/`.
+  The result concerns the values in the registers. It still needs a proof
+  that deployed verifier acceptance supplies such rows and that the checked
+  outputs are the notes the pool appends. It does not establish aggregation
+  soundness or the success of a payout.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
