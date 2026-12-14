@@ -29,6 +29,7 @@
  * (`GET /relay/batch`, `RelayBatchState`). Sending it on the direct route instead spends the same notes, so the pool
  * runs only one of the two, and a slot whose notes were spent is skipped and never charged.
  */
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { admittedFetch } from "../admission.js";
 import { MEMO_BYTES, memoHash as hashOf } from "./memo.js";
 import {
@@ -118,7 +119,8 @@ export interface PositionActionRelay {
 
 /** Memos by their hash. */
 export interface MemoStore {
-  /** The memo bound by `memoHash`, or undefined when the store has none. */
+  /** The memo bound by `memoHash`, or undefined when the store has none.
+   * Reject failed reads, including corrupt responses, so recovery can retry them. */
   get(memoHash: string): Promise<string | undefined>;
   /** Keeps a memo; the store indexes it by its own `keccak256`. */
   put(memo: string): Promise<void>;
@@ -146,7 +148,13 @@ export async function readMemos(
     while (next < hashes.length) {
       const index = next++;
       try {
-        memos[index] = await store.get(hashes[index]);
+        const hash = hashes[index];
+        const memo = await store.get(hash);
+        // Custom stores need the same check as HTTP. Retry corrupt reads
+        // independently of which wallet (if any) can open the envelope.
+        if (memo !== undefined && hashOf(memo) !== hash.toLowerCase())
+          throw new Error("Memo store returned a different memo");
+        memos[index] = memo;
       } catch {
         memos[index] = undefined;
         onReadError?.(index);
@@ -175,13 +183,30 @@ export function memoryMemoStore(): MemoStore & { size(): number } {
 }
 
 const withSlash = (base: string) => (base.endsWith("/") ? base : `${base}/`);
-const hex = (b: Uint8Array) =>
-  `0x${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
-const unhex = (s: string) =>
-  Uint8Array.from(
-    (s.startsWith("0x") ? s.slice(2) : s).match(/../g) ?? [],
-    (x) => parseInt(x, 16),
-  );
+
+/** Bound the decoded stream even if the response omits Content-Length or is compressed. */
+async function readMemoBytes(response: Response): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing memo response body");
+  const bytes = new Uint8Array(MEMO_BYTES);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > MEMO_BYTES - size) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("Oversized memo response");
+      }
+      bytes.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (size !== MEMO_BYTES) throw new Error("Incomplete memo response");
+  return bytes;
+}
 
 /**
  * The relayer's memo store over HTTP: `GET /memos/{memoHash}` and `PUT /memos/{memoHash}`, the
@@ -197,16 +222,21 @@ export function httpMemoStore(
   return {
     async get(hash) {
       const response = await request(url(hash));
-      if (response.status === 404) return undefined;
-      if (!response.ok) throw new Error(`Memo store: ${response.status}`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.length !== MEMO_BYTES) return undefined;
-      const memo = hex(bytes);
-      return hashOf(memo) === hash.toLowerCase() ? memo : undefined;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        if (response.status === 404) return undefined;
+        throw new Error(`Memo store: ${response.status}`);
+      }
+      const bytes = await readMemoBytes(response);
+      if (hashOf(bytes) !== hash.toLowerCase())
+        throw new Error("Memo store returned a different memo");
+      return `0x${bytesToHex(bytes)}`;
     },
     async put(memo) {
-      const bytes = unhex(memo);
-      if (bytes.length !== MEMO_BYTES) throw new Error("A memo is 1,502 bytes");
+      const digits = memo.startsWith("0x") ? memo.slice(2) : memo;
+      if (digits.length !== 2 * MEMO_BYTES)
+        throw new Error("A memo is 1,502 bytes");
+      const bytes = hexToBytes(digits);
       // A write carries the relayer's admission work, as every other write does.
       const response = await admittedFetch(request, url(hashOf(memo)), {
         method: "PUT",
