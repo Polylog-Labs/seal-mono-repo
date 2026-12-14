@@ -836,6 +836,26 @@ the AIR's test for one. `packed_recorded` uses the four-word loads
 and Montgomery reduction for a batch of up to 16 rows. It also recovers
 the exact prefix of encoded bytes, independently of the padding suffix.
 
+[`SpendOpening.Checked.unique`](../../formal-verification/hash-based/arklib/SealStark/CheckedSpends.lean)
+compares two enabled inputs at the same leaf index in a reachable pool.
+An input can occupy either transact slot or any of the eight consolidation
+slots. Its opening follows from the selected rows, including the share
+registers, secret, owner and authentication path. The public values must
+match a successful modeled record and its scope check. Consolidation
+uses 93 words, with eight nullifiers starting at word 8 and five scope
+limbs starting at word 88. The build checks the offsets and readers in
+`ConsolidatePV.sol` and `TransactPV.sol` against the model.
+
+Each recorded root selects a prefix of the final log. With the modeled
+node hash and zero leaf, both openings must match the occupied leaf
+at that index or expose a collision in a compared path. Matching leaves
+give matching nullifiers unless the note, owner or key comparisons expose
+a collision. Nullifier uniqueness both within a record and across the
+history then forces the same record and slot. In every collision case
+`ComparedCollision.witness` supplies two distinct inputs with the same
+`directHash` output. This argument needs no creator opening and gives
+no bound on the probability of finding such a pair.
+
 The proofs assume that the selected constraints vanish. Extracting
 a trace from an accepted proof, checking that deployed execution
 produces the modeled records and verifying the Rust exporter and
@@ -860,6 +880,7 @@ lake env lean ../evidence/InputCommitmentAxioms.lean
 lake env lean ../evidence/PathScheduleAxioms.lean
 lake env lean ../evidence/InputSlotAxioms.lean
 lake env lean ../evidence/PendingSlotAxioms.lean
+lake env lean ../evidence/AcceptedInputsAxioms.lean
 ```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and

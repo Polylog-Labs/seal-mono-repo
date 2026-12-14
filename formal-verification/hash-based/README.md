@@ -576,6 +576,18 @@ It pins ArkLib and its dependencies in its Lake manifest.
   across either schedule or a collision in the compared PK, ownership or
   note-commitment blocks. The test checks all eight consolidation selectors
   at each input's NF row against the symbolic AIR and periodic columns.
+* [`SpendOpening.Checked.unique`](arklib/SealStark/CheckedSpends.lean)
+  compares enabled inputs at the same tree index. Either they belong to
+  the same accepted record and slot, or two distinct inputs to the concrete
+  hash have equal outputs. It covers transact, packed transact and
+  consolidation, including pairs within one record. Each input can have
+  a different trace and root. The proof derives the openings from the
+  selected equations, uses the recorded prefix for each root and checks
+  the published nullifier against the record. It assumes reachable model
+  state, matching public words and scope, and agreement on the node hash
+  and zero leaf. The source checks include the 93-word consolidation
+  layout. To inspect the dependencies, run
+  `lake env lean ../evidence/AcceptedInputsAxioms.lean` in `arklib/`.
 * `SealStark.PermutationRows.canonical_digest` proves that every satisfying
   Poseidon1-16 row has the digest obtained by solving its equations in column
   order. The Rust test checks all 148 permutation assertions in both direct

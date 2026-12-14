@@ -37,7 +37,7 @@ private theorem Rows.encoding {hash scope nk cm1 cm nf lo hi k d published}
   funext i
   fin_cases i <;> first | rfl | exact g.tag | exact g.low | exact g.high | exact g.scopeLane 0 | exact g.scopeLane 1 | exact g.scopeLane 2 | exact g.scopeLane 3 | exact g.scopeLane 4
 
-private theorem Rows.output {hash scope nk cm1 cm nf lo hi published}
+theorem Rows.output {hash scope nk cm1 cm nf lo hi published}
     (g : Rows hash scope nk cm1 cm nf lo hi 1 0 published) :
     published = hash (pair (hash cm) (hash (keyBlock (preimage cm1) scope lo hi))) := by
   have reg : g.reg 0 = hash nk := funext fun j => sub_eq_zero.mp (by simpa using g.pendingKey j)
