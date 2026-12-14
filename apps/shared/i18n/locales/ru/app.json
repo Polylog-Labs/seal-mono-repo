@@ -5284,5 +5284,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "Почта и кошелёк не нужны. Файл восстановления можно сохранить сейчас или позже.",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "Пароль открывает Сил в этом браузере. Восстановить с его помощью аккаунт на другом устройстве нельзя.",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "Код не совпадает. Откройте последний PDF для этого аккаунта или выберите файл для проверки.",
+  "The swap settled. Refresh your account to see your updated balance.": "Обмен прошёл. Обновите аккаунт, чтобы увидеть новый баланс.",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Не удалось подтвердить обмен. Он ещё может пройти. Ваши ноты зарезервированы до {0}. Прежде чем снова торговать, обновите аккаунт и проверьте баланс.",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Не удалось подтвердить обмен. Прежде чем снова торговать, обновите аккаунт и проверьте баланс.",
   "Invalid setup code.": "Неверный код настройки."
 }

@@ -89,6 +89,24 @@ export function confirmedTrade(
   );
 }
 
+/** Only the adapter event confirms settlement. A later failure to sync the
+ * account cannot undo that receipt or make it safe to submit another trade. */
+export async function finishRfqTrade(
+  receipt: Parameters<typeof confirmedTrade>[0],
+  adapter: string,
+  tradeHash: string,
+  sync: () => Promise<unknown>,
+) {
+  if (!confirmedTrade(receipt, adapter, tradeHash))
+    throw new Error("The pool has not confirmed this trade.");
+  try {
+    await sync();
+    return { tradeHash, balancePending: false };
+  } catch {
+    return { tradeHash, balancePending: true };
+  }
+}
+
 /** The Rust relayer serializes field elements and the fee as decimal strings. */
 export function readMakerLeg(value: unknown): RfqLeg {
   if (!value || typeof value !== "object")

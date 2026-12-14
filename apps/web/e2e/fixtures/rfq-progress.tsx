@@ -44,8 +44,8 @@ import "../../src/position-app.css";
 /**
  * A private-quote trade being settled, as the Swap page shows it: the quote list
  * beside the dock's "Swapping with a maker" panel. `?stage=` is the last stage
- * the taker reported (settling by default), `?view=failed` a trade the maker
- * didn't settle, and `?expired=1` a quote whose countdown already ran out.
+ * the taker reported (settling by default), `?view=failed` a quote that expires
+ * before the proof is ready, and `?expired=1` a quote whose countdown already ran out.
  * Synthetic data for browser tests; never imported by the application.
  */
 applyAppearance(readAppearance());
@@ -145,11 +145,7 @@ const review = darkPoolReview(
     into: "USDT · Idle",
   },
 );
-const FAILED = makerFailureText(
-  new Error("The maker timed out"),
-  true,
-  seconds + 120,
-);
+const FAILED = makerFailureText(new Error("The quote expired."), false);
 
 function Dock() {
   const current = useRfqProgress();

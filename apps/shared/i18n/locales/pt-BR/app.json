@@ -5182,5 +5182,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "Você não precisa de e-mail nem de carteira. Pode salvar o arquivo de recuperação agora ou depois.",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "Esta senha desbloqueia o SEAL neste navegador. Ela não restaura sua conta em outro dispositivo.",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "O código não confere. Abra o PDF mais recente desta conta ou escolha o arquivo para verificar.",
+  "The swap settled. Refresh your account to see your updated balance.": "A troca foi concluída. Atualize sua conta para ver o novo saldo.",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Não foi possível confirmar a troca. Ela ainda pode ser concluída. Suas notas ficam reservadas até as {0}. Atualize sua conta e confira seu saldo antes de negociar de novo.",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Não foi possível confirmar a troca. Atualize sua conta e confira seu saldo antes de negociar de novo.",
   "Invalid setup code.": "Código de configuração inválido."
 }

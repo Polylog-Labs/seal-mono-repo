@@ -3078,23 +3078,31 @@ export function PositionApp({
           execute: async () => {
             const control = proofControl.current?.control;
             setProgressTitle(en("Swapping with a maker"));
+            let sent = false;
             try {
               const settled = await rfq.accept(offer, (stage) => {
                 setMessage(RFQ_STAGE_TEXT[stage]);
-                // Our leg is out: from here the maker answers, nothing to cancel.
-                if (stage === "accepted") control?.submitting();
+                if (stage === "proved") {
+                  control?.submitting();
+                  sent = true;
+                }
               });
               return {
                 hash: settled.transactionHash,
                 received,
                 // Its leg's trade hash: the record names the leg, which keeps what it sold.
                 trade: settled.tradeHash,
+                balancePending: settled.balancePending,
                 result: [
                   en("Swap complete"),
                   en("Received"),
-                  en(
-                    "A maker filled it in one private transaction. It’s in your balance.",
-                  ),
+                  settled.balancePending
+                    ? en(
+                        "The swap settled. Refresh your account to see your updated balance.",
+                      )
+                    : en(
+                        "A maker filled it in one private transaction. It’s in your balance.",
+                      ),
                 ],
               };
             } catch (failure) {
@@ -3102,7 +3110,10 @@ export function PositionApp({
               // Never the public market from here: say so, and free what can be freed.
               const { reserved, deadline } = rfq.release(offer, aborted);
               if (aborted) throw failure;
-              throw new Error(makerFailureText(failure, reserved, deadline));
+              // A missing reservation is no evidence that a sent leg was rejected.
+              throw new Error(
+                makerFailureText(failure, sent || reserved, deadline),
+              );
             }
           },
         };
@@ -4399,6 +4410,11 @@ export function PositionApp({
           typeof result.trade === "string"
             ? result.trade
             : undefined;
+        const balancePending =
+          result &&
+          typeof result === "object" &&
+          "balancePending" in result &&
+          result.balancePending === true;
         const shared =
           result &&
           typeof result === "object" &&
@@ -4548,7 +4564,12 @@ export function PositionApp({
           note,
           // A batched action's receipt stays: it says where to follow it.
           autoCloseMs:
-            shared || sharedFile || undelivered || notice || queued
+            shared ||
+            sharedFile ||
+            undelivered ||
+            notice ||
+            queued ||
+            balancePending
               ? 0
               : undefined,
         });

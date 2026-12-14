@@ -4980,5 +4980,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "无需邮箱或钱包。你可以现在或稍后保存恢复文件。",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "此密码只能在本浏览器解锁 SEAL，无法在其他设备上恢复账户。",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "设置码不匹配。请打开此账户最新的 PDF，或直接选择文件验证。",
+  "The swap settled. Refresh your account to see your updated balance.": "兑换已结算。请刷新账户查看最新余额。",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "暂时无法确认兑换是否已结算。这笔兑换仍有可能结算。你的票据会保留到 {0}。再次交易前，请刷新账户并核对余额。",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "暂时无法确认兑换是否已结算。再次交易前，请刷新账户并核对余额。",
   "Invalid setup code.": "设置码无效。"
 }

@@ -9,7 +9,7 @@ import { loadNodeProver } from "../../../seal-pool/packages/sdk/src/stark/testPr
 import quoteFixture from "../../../scripts/tests/fixtures/relayer-wire/hash-based/rfq-quote.json";
 import bookFixture from "../../../scripts/tests/fixtures/relayer-wire/hash-based/intent-book.json";
 import postFixture from "../../../scripts/tests/fixtures/relayer-wire/hash-based/intent-submit.json";
-import { checkHostedQuote, confirmedTrade } from "./hosted-rfq";
+import { checkHostedQuote, confirmedTrade, finishRfqTrade } from "./hosted-rfq";
 import { publishSealIntent, readSealBook } from "./seal-market";
 import type { Config } from "./types";
 
@@ -82,6 +82,39 @@ it("requires the configured adapter to emit the reviewed trade in a successful r
   expect(confirmedTrade({ status: 1, logs: [log] }, adapter, takerNote)).toBe(
     false,
   );
+});
+
+it("keeps confirmed settlement even if the account cannot sync", async () => {
+  const { adapter, tradeHash } = quoteFixture.body;
+  const receipt = {
+    status: 1,
+    logs: [
+      {
+        address: adapter,
+        topics: [id("RfqSettled(bytes32,bytes32,bytes32)"), tradeHash],
+      },
+    ],
+  };
+  const sync = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("RPC unavailable"))
+    .mockResolvedValueOnce(undefined);
+  for (const balancePending of [true, false]) {
+    await expect(
+      finishRfqTrade(receipt, adapter, tradeHash, sync),
+    ).resolves.toEqual({ tradeHash, balancePending });
+  }
+  expect(sync).toHaveBeenCalledTimes(2);
+  for (const missing of [
+    null,
+    { ...receipt, status: 0 },
+    { status: 1, logs: [] },
+  ]) {
+    await expect(
+      finishRfqTrade(missing, adapter, tradeHash, sync),
+    ).rejects.toThrow("The pool has not confirmed");
+  }
+  expect(sync).toHaveBeenCalledTimes(2);
 });
 
 it("recovers orders beyond an empty filtered page and validates the venue on every page", async () => {

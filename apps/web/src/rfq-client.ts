@@ -1,35 +1,25 @@
 import { dateLocale, en } from "../../shared/i18n/core";
 import { errorText, RELAYER_DOWN, relayerUnreachable } from "./errors";
 
-/**
- * Why a private-quote trade did not settle, and where the notes stand: free again,
- * or reserved until the trade's deadline (unix seconds) because the maker
- * holds a proved leg it could still pair.
- */
+/** A missing reply is not evidence that the maker did not settle. Once the
+ * leg may have left this device, never suggest retrying on another route. */
 export function makerFailureText(
   error: unknown,
-  reserved: boolean,
+  maySettle: boolean,
   deadline?: number,
 ): string {
-  // The wait for the maker ends at the trade's deadline (AbortSignal.timeout): that is the maker
-  // not sending its side, never an outage of the relayer or the RPC.
-  const { name, message } = (error ?? {}) as {
-    name?: string;
-    message?: string;
-  };
-  const late = name === "TimeoutError" || /\btimed out\b/i.test(message ?? "");
-  const reason = late
-    ? en("It didn’t send its side in time.")
-    : relayerUnreachable(error)
-      ? RELAYER_DOWN
-      : errorText(error);
-  const until = deadline
-    ? new Date(deadline * 1000).toLocaleTimeString(dateLocale(), {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : en("the trade’s deadline");
-  return reserved
-    ? en`The maker didn’t settle, so nothing was traded. ${reason} Your notes stay reserved until ${until}, in case the maker settles late.`
-    : en`The maker didn’t settle, so nothing was traded. ${reason} Your notes are free again.`;
+  if (maySettle) {
+    if (!deadline || deadline <= Date.now() / 1000)
+      return en(
+        "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.",
+      );
+    const until = new Date(deadline * 1000).toLocaleTimeString(dateLocale(), {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    return en`We couldn’t confirm the swap. It may still settle. Your notes stay reserved until ${until}. Refresh your account and check your balance before trading again.`;
+  }
+  const reason = relayerUnreachable(error) ? RELAYER_DOWN : errorText(error);
+  return en`The maker didn’t settle, so nothing was traded. ${reason} Your notes are free again.`;
 }

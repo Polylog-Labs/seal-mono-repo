@@ -767,7 +767,7 @@ test("with no maker listed the Private quotes tab stays and says who can run one
   await shot(page, info.outputPath("private-quotes-empty-dark.png"));
 });
 
-test("a maker that doesn't settle: nothing is traded, and Swap is one click", async ({
+test("a failed proof leaves the notes free and Swap one click away", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
@@ -775,9 +775,9 @@ test("a maker that doesn't settle: nothing is traded, and Swap is one click", as
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const status = page.getByRole("dialog", { name: "Request status" });
   await expect(status.getByRole("alert")).toContainText(
-    "The maker didn’t settle, so nothing was traded. It didn’t send its side in time.",
+    "The maker didn’t settle, so nothing was traded. The quote expired.",
   );
-  await expect(status).toContainText("Your notes stay reserved until");
+  await expect(status).toContainText("Your notes are free again.");
   await expect(ticket.locator(".dark-pool-notice")).toContainText(
     "The maker didn’t settle, so nothing was traded. Ask again, or use Swap.",
   );

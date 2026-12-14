@@ -4980,5 +4980,8 @@
   "No email or wallet needed. You can save your recovery file now or later.": "이메일이나 지갑이 필요 없어요. 복구 파일은 지금 또는 나중에 저장할 수 있어요.",
   "This password unlocks SEAL in this browser. It can’t restore your account on another device.": "이 비밀번호로 이 브라우저에서 SEAL을 잠금 해제할 수 있어요. 다른 기기에서 계정을 복구할 수는 없어요.",
   "That code doesn’t match. Open the latest PDF for this account or choose the file instead.": "코드가 일치하지 않아요. 이 계정의 최신 PDF를 열거나 파일을 직접 선택하세요.",
+  "The swap settled. Refresh your account to see your updated balance.": "스왑이 정산됐어요. 계정을 새로고침해 변경된 잔액을 확인하세요.",
+  "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "스왑 정산을 확인하지 못했어요. 아직 정산될 수 있어요. 노트는 {0}까지 예약된 상태로 유지돼요. 다시 거래하기 전에 계정을 새로고침하고 잔액을 확인하세요.",
+  "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "스왑 정산을 확인하지 못했어요. 다시 거래하기 전에 계정을 새로고침하고 잔액을 확인하세요.",
   "Invalid setup code.": "잘못된 설정 코드예요."
 }
