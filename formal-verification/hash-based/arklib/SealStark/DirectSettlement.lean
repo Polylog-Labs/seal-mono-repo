@@ -6,7 +6,7 @@ import SealStark.SettlementSnapshot
 
 The direct entry points receive 76 unsigned 256-bit values. Use the field
 bounds checked by the pool before interpreting those values in the AIR.
-The initial ledger, owner openings and extraction of satisfying rows are
+The initial ledger and extraction of satisfying rows are
 explicit assumptions. The proof chooses the snapshot from reachable state.
 -/
 
@@ -122,7 +122,6 @@ theorem settle (reach : Reachable dep time initial)
     (scope : TransactPending.ScopeMatches ok.row dep.scope)
     (read : TransactPending.Reads v ok.row) (gates : SettlementInputs.Checks t v)
     (leaves : initial.leaves = ledger.map (commit directHash))
-    (owners : TransactSettlement.LedgerOwners directHash ledger)
     (node : ∀ a b, dep.H.out (.node a b) = directHash (pair a b)) (zero : dep.H.zero = 0) :
     Direct.Effects dep env initial final (TransactPending.statement ok.row dep.scope) ctx w ∧
     (∀ i : Fin 8, (raw ⟨62+i.val, by omega⟩).toNat =
@@ -152,8 +151,7 @@ theorem settle (reach : Reachable dep time initial)
     rw [List.map_take, ← leaves, ← List.prefix_iff_eq_take.mp part]
     exact root
   have initialSegment : notes <+: ledger := List.take_prefix ..
-  obtain ⟨keys⟩ := BatchSettlementSoundness.prefix_owners initialSegment owners
-  have certified := gates.certified read snapshot node zero keys
+  have certified := gates.certified read snapshot node zero
   refine ⟨notes, initialSegment, snapshot, certified, ?_⟩
   rw [done.leaves, leaves, List.map_append]
   apply congrArg (List.append (ledger.map (commit directHash)))

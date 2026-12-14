@@ -21,13 +21,13 @@ knowledge-soundness transfer as open.
 
 [`TransactSettlement.certify`](hash-based/arklib/SealStark/TransactSettlement.lean)
 uses the same 76 public words as the transact AIR and the pool. With extracted
-rows and creator openings for the registered snapshot, it ties each enabled
-input to a populated note position and checks the spend key and nullifier
-against that opening, up to the stated hash collisions. It also binds the
-three output commitments and proves that snapshot shares equal output shares
-plus the decoded public payout, up to the stated commitment and Merkle
-collisions. The theorem takes the ledger's recorded openings and the link from
-verified proofs to satisfying AIR rows as premises.
+rows and a snapshot of notes, it ties each enabled input to a populated
+position and recovers the owner, permission and scoped nullifier from the
+spend. Any creator opening of that note must agree on authorization. The
+three output commitments open to notes whose shares, plus the decoded
+payout, equal the spent shares. Each claim retains the applicable Merkle,
+commitment or ownership collision alternatives. The theorem assumes the
+link from verified proofs to satisfying AIR rows.
 
 ## K's settlement digest
 
@@ -78,7 +78,8 @@ The root path result checks the modeled openings under the common transcript
 indices. The extraction premise must establish the client predicates, L1 and
 pair row equations, lookup balances and writer ownership, K permutation
 steps, and spend equations from those openings. The ledger premise associates
-registered roots with snapshots and supplies their creator openings. Refinement from
+registered roots with snapshots of note precommitments, assets and amounts.
+Unspent notes can have opaque precommitments. Refinement from
 generated EVM execution, the transcript and knowledge-soundness reduction,
 and equivalence of the native hash implementations to the reference
 permutations remain open.

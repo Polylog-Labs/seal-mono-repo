@@ -213,8 +213,11 @@ The recursive settlement theorems compose the modeled openings and extracted
 client, pair, K, W and R statement rows with the pool's per-slot spend certificate.
 The result covers both capacities and makes the hash collision alternatives
 explicit. It assumes the common transcript queries, extraction of the local
-equations from proof acceptance, and the registered snapshot and its recorded
-creator openings. An end-to-end claim about an accepted false spend also needs
+equations from proof acceptance, and the opening of each registered snapshot
+into notes with a precommitment, asset and share amount. The spend rows
+supply an owner opening for each enabled input. An independently supplied
+opening for the same note must authorize that spend or yield a collision
+between the compared ownership blocks. An end-to-end claim also needs
 the Fiat–Shamir knowledge reduction, refinement from generated Solidity and
 the generated AIRs, and a link from the authenticated lower-height digests to
 the opened field values. [Theorem interfaces](formal-verification/hash-based/arklib/SealStark/BatchSettlementSoundness.lean)

@@ -62,13 +62,11 @@ theorem sixteen_from_traces {H : Hash Digest} {hash : RootSplit.Hash}
     (registered : ∀ i, Settles dep env pool before i →
       TransactStatement.root (BatchStatement.decode raw i) =
         rootOf H ((ledger i).map (commit directHash)))
-    (node : ∀ a b, H.out (.node a b) = directHash (pair a b)) (zero : H.zero = 0)
-    (owners : ∀ i, Settles dep env pool before i →
-      TransactSettlement.LedgerOwners directHash (ledger i)) :
+    (node : ∀ a b, H.out (.node a b) = directHash (pair a b)) (zero : H.zero = 0) :
     (PerSlot H reference (BatchStatement.decode raw) ledger (Settles dep env pool before) ∨
       PoseidonCollision reference ∨ KeccakCollision) ∨ CacheCollision hash preprocessed heads := by
   apply sixteen_packed (permute := reference) dep env pool before evaluated route bound raw pad
-    checked _ ledger registered node zero owners
+    checked _ ledger registered node zero
   intro auth
   obtain ⟨rows⟩ := extract auth
   exact ⟨rows.clients H⟩

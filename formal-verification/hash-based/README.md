@@ -573,8 +573,18 @@ It pins ArkLib and its dependencies in its Lake manifest.
   refund bit, and the amounts above for a single set of 76 public words.
   `Checks.certified` proves the conditional authorization and integer
   share balance results, preserving the explicit collision alternatives.
-  The pool supplies its snapshot, the node and zero hash rules, and the
-  creator openings at populated positions.
+  The pool supplies its snapshot and the node and zero hash rules.
+  A note in this snapshot needs a precommitment, asset and share amount.
+
+  [InputEvidence](arklib/SealStark/TransactSettlement.lean) recovers
+  the owner and blind from the enabled input itself. The scoped
+  nullifier uses the authenticated index. A pending claim and refund
+  choose different key roles but use the same nullifier formula. For
+  any creator opening of the indexed note, the same authorization must
+  hold or the two ownership computations must exhibit a collision.
+  The other alternatives identify a conflict between the trace and
+  snapshot commitments, or between the two Merkle paths. No opening
+  of an unrelated precommitment is needed.
 
   [SettlementTree](arklib/SealStark/SettlementTree.lean) supplies the
   recursive client premise from those gates. `sixteen_from_traces`
@@ -592,8 +602,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   The root registry stays fixed for this loop.
 
   `settle_packed` selects a prefix of the initial log for every settled
-  slot, derives its creator openings from one opening of that log and
-  checks the deployment scope, expiry and refund delay. The same replay
+  slot and checks the deployment scope, expiry and refund delay. The same replay
   accounts for the grouped payouts. Skips require no membership or
   authorization claim. The statement
   decoder and scope comparison, a valid opening of the initial log,
@@ -634,8 +643,8 @@ It pins ArkLib and its dependencies in its Lake manifest.
   the pool step shared by `transact` and `transactForAction`. It leaves
   subsequent adapter actions outside the theorem.
 
-  The theorem assumes a successful modeled step, the input log and
-  creator openings, the public checks and hash functions, and satisfying
+  The theorem assumes a successful modeled step, a log of notes,
+  the public checks and hash functions, and satisfying
   trace equations. It retains the collision alternatives. Computing the
   Keccak preimage, extracting the trace from a proof and connecting the
   deployed runtime to the model remain open. From `arklib/`, run
