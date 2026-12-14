@@ -35,6 +35,46 @@ The Ethereum target is **WETH, wstETH, WBTC, USDC, USDT, EURC and Tether Gold (X
 
 The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) currently produce two native ETH positions, USDC and USDT in Aave, and idle WETH, WBTC and wstETH. The seven positions in the previous rehearsal cover a different set of assets. Align the generated calls with the target before signing. For EURC and XAUt, verify contract addresses, decimals, code hashes and fee pricing. Rehearse each enabled route, including a restored account withdrawing without the relayer. Offer swaps only on tested pairs.
 
+## Independently check the deployment before opening deposits
+
+Use the original `deployment-candidate.json` from the inactive deployment. It contains the
+public creation records. Keep the signing journal private. Review the deployment commit,
+profile, plan digest, deployer, expected pool and Safe owners through an independent channel.
+Use two HTTPS archive nodes operated independently. Set `ETHEREUM_MAINNET_RPC` and
+`ETHEREUM_SECONDARY_RPC` in the environment. Different hostnames alone do not guarantee
+independence.
+
+```sh
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" > before.json
+```
+
+Wait for all creations to finalize first. Compare the result, including the Safe owners and
+threshold, with the approvals before signing. This checks the same finalized block on both
+nodes. It reconstructs each signed deployment transaction and checks its code prefix,
+constructor parameters, CREATE address, receipt, block inclusion and runtime. It also
+checks the three constructor children, verifier wiring, external code and implementation
+pins, Safe policy, initial fee and absence of registrations. Stop if any check fails or
+the proposed calls differ from the approved token and mode list.
+
+After the Safe executes and the activation finalizes, use the **same** candidate file.
+
+```sh
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" --activated > after.json
+```
+
+This requires the complete registration set, matching pool events and receipts, and the
+cached aToken addresses in the selected profile. A partial activation passes neither
+phase. Keep the reports with the Safe transaction hash, execution record and approved
+calls. Use `--block NUMBER` to repeat a past observation at a particular finalized block.
+A historical check cannot confirm the latest state. The report records the chain
+observations. Separately review the Safe transaction contents, candidate build and
+deployment signer. The command never opens a signing key or sends a transaction.
+
+For a local chain-1 Anvil fork, point `ETHEREUM_MAINNET_RPC` at its loopback URL and add
+`--rehearsal`. This checks only the local head with one provider and disallows
+`--block`. It records the fork origin and marks the result unfinalized. Keep these
+reports separate from live evidence.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
