@@ -34,6 +34,7 @@ use tokio::{
 };
 
 mod batch;
+pub(super) use batch::batch_signer;
 mod deferred;
 #[cfg(test)]
 mod gap_tests;

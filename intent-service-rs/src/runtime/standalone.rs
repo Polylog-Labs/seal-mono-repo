@@ -39,6 +39,9 @@ use std::{
 use tokio::{net::TcpListener, process::Command, sync::watch, time};
 use zeroize::Zeroizing;
 
+mod handover;
+pub use handover::check_handover;
+
 /// Static operator-facing context. The underlying error may contain secrets.
 #[derive(Debug)]
 pub struct StartupFailure(pub &'static str);
@@ -151,26 +154,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
             bind_ethereum_solver(&mut config, seal_pool(&run.deployment)?, endpoint)?;
             config.validate()?;
         }
-        if run.rehearsal() {
-            let info = rpc.request("anvil_nodeInfo", json!([])).await?;
-            let anchor = run.deployment["fork"]["blockNumber"]
-                .as_u64()
-                .context("Missing rehearsal block")?;
-            ensure!(
-                info["forkConfig"]["forkBlockNumber"].as_u64() == Some(anchor),
-                "Rehearsal is on another fork"
-            );
-            let block = rpc
-                .request(
-                    "eth_getBlockByNumber",
-                    json!([format!("{anchor:#x}"), false]),
-                )
-                .await?;
-            ensure!(
-                block["hash"].is_string() && block["hash"] == run.deployment["fork"]["blockHash"],
-                "Rehearsal fork hash mismatch"
-            );
-        }
+        run.check_fork(&rpc).await?;
     }
     let head = rpc.head(&config).await.context(StartupFailure(
         "Cannot read the blockchain head. Check RPC availability, chain ID and head freshness.",
@@ -886,6 +870,30 @@ impl Run {
         self.deployment["local"] == true
             && self.deployment["chainId"] == 1
             && self.deployment["fork"]["chainId"] == 1
+    }
+
+    async fn check_fork(&self, rpc: &Rpc) -> Result<()> {
+        if self.rehearsal() {
+            let info = rpc.request("anvil_nodeInfo", json!([])).await?;
+            let anchor = self.deployment["fork"]["blockNumber"]
+                .as_u64()
+                .context("Missing rehearsal block")?;
+            ensure!(
+                info["forkConfig"]["forkBlockNumber"].as_u64() == Some(anchor),
+                "Rehearsal is on another fork"
+            );
+            let block = rpc
+                .request(
+                    "eth_getBlockByNumber",
+                    json!([format!("{anchor:#x}"), false]),
+                )
+                .await?;
+            ensure!(
+                block["hash"].is_string() && block["hash"] == self.deployment["fork"]["blockHash"],
+                "Rehearsal fork hash mismatch"
+            );
+        }
+        Ok(())
     }
 
     fn require_rehearsal_rpc(&self, url: &str) -> Result<()> {
