@@ -207,12 +207,48 @@ total variation distance is at most
    initial cache bound from an adaptive prelude with private coins.
    `local_bound` checks the two numerical inequalities above.
 
-These are local bounds for one trace. No row has been opened. Extending
-the comparison requires consistent selected openings, later OOD and FRI
-values, a simulation of the prover's commitments and composition across
-spends. Connecting the salt model to the actual generator, replacing the
-random oracle with concrete Keccak and extracting the implementation are
-separate obligations. The [two-draw comparison](FIAT_SHAMIR_PROBE.md#the-first-two-draws)
+### Repeated traces on one oracle
+
+Suppose a client asks for `n` traces of one direct profile. It can keep
+all labels, roots, challenge replies and replies to its own queries. It
+can use that state to select the next request. The prelude can include
+private coins. Each request uses a fresh independent salt vector. The
+simulator and the real experiment each keep their own lazy byte oracle
+for the whole interaction.
+
+Write `N = n * k` for the total number of rows. Allow `P` earlier requests
+and at most `Q` client requests per trace of the relevant byte length.
+For `B ≥ P + n * Q`,
+[`repeated`](../arklib/SealStark/TraceSessions.lean) bounds the total
+variation distance from the simulator by
+
+```text
+(N * (N - 1) / 2 + N * B) / 2130706433^5
+```
+
+To replace the first real trace, fix the independent salts for the
+remaining traces. Those later traces still query the oracle on their
+private leaves. `realRun_budget` counts these calls even when the client
+makes no guesses. Each pair of rows in different traces is charged once,
+when replacing the earlier trace. The simulator never inserts the
+private leaves. When bounding the next replacement only client queries
+from the simulated prefix can enlarge the relevant cache. The sum counts
+all pairs among the `N` rows, including pairs inside each trace.
+
+With up to 65,536 traces and `B ≤ 2^64`, `repeated_cost` gives at most
+`2^-55` for transact or `2^-54` for consolidation. `change_rows` compares
+two private row strategies through the same simulator at twice the
+bound. The seed, statement, supplied rule producing later commitments
+and observer must agree at every shared client state. These are
+statistical bounds for this part of the protocol only.
+
+No row has been opened. Extending the comparison requires consistent
+selected openings, later OOD and FRI values, a simulation of the prover's
+commitments and composition of complete proofs, including mixed profiles
+and recursive batches. Connecting the salt model to the actual generator,
+replacing the random oracle with concrete Keccak and extracting the
+implementation are separate obligations. The
+[two-draw comparison](FIAT_SHAMIR_PROBE.md#the-first-two-draws)
 studies uniform challenges under different hypotheses.
 
 ## Replay
@@ -223,7 +259,7 @@ With the pinned Rust, Lean and Foundry toolchains, run
 python3 scripts/hash-based/inventory-withdraw-transcript.py --fixture all > direct-ranges.json
 python3 scripts/hash-based/test_direct_transcript.py
 (cd formal-verification/hash-based/arklib && lake build SealStark.TraceAlpha && lake env lean ../evidence/TraceAlphaChecks.lean)
-(cd formal-verification/hash-based/arklib && lake build SealStark.TraceHistory && lake env lean ../evidence/TraceObserverAxioms.lean)
+(cd formal-verification/hash-based/arklib && lake build SealStark.TraceSessions && lake env lean ../evidence/TraceObserverAxioms.lean)
 (cd crates && cargo test --locked --release -p seal-core --lib transact_proofs_of_one_witness_differ)
 ```
 

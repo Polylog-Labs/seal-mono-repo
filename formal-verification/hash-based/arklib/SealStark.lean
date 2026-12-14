@@ -38,6 +38,7 @@ import SealStark.TraceObserver
 import SealStark.TraceBudget
 import SealStark.TracePrivacy
 import SealStark.TraceHistory
+import SealStark.TraceSessions
 import SealStark.RepeatSession
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure

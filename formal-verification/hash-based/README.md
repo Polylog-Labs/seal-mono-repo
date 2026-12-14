@@ -911,6 +911,11 @@ It pins ArkLib and its dependencies in its Lake manifest.
   [`TraceObserver.adaptive`](arklib/SealStark/TraceHistory.lean) removes
   the private trace table from the observer's simulation. It charges
   duplicate keys and earlier and later calls at the trace length.
+  [`TraceObserver.repeated`](arklib/SealStark/TraceSessions.lean) allows
+  the next request to depend on earlier replies from the same oracle.
+  The bound counts pairs of rows both within and across traces of one
+  direct profile. `change_rows` compares two private row strategies with
+  the same public behavior at each state.
   The [bound and assumptions](evidence/WITHDRAW_TRANSCRIPT.md#adaptive-queries-before-openings)
   stop before the first opening.
   `DigestRoute.mixed`
