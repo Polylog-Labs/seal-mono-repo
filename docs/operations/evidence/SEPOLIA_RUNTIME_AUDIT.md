@@ -60,6 +60,58 @@ The same three final calls totaled 7,924 signed bytes and 4,683,979 gas. The che
 cannot identify the wallets, establish completeness if both providers omit the
 same events or replace the funded rehearsal with independent balance checks.
 
+### Full four-call cost
+
+Each group below contains two compact path authentications, a proof
+certification and an empty-proof settlement. The calls came from a single
+signer with consecutive nonces within each group. All 12 slots settled.
+The calls include no payouts, fees to a relayer from payouts, or skips.
+
+| First through last block | Signed bytes | Gas used | Transaction fees in Sepolia wei |
+| --- | ---: | ---: | ---: |
+| 12,321,500–12,321,539 | 197,654 | 19,435,048 | 2,069,809,480,384 |
+| 12,321,672–12,321,710 | 204,492 | 19,736,557 | 1,324,349,356,954 |
+| 12,322,068–12,322,105 | 203,340 | 19,660,118 | 743,867,525,259 |
+| **Total** | **605,486** | **58,831,723** | **4,138,026,362,597** |
+
+Both configured providers returned the same evidence. Each command picked
+a common finalized block for both providers, here 12,334,133 at
+`0x015e75b0e137e4a6ca80f17cbaaa604210371b306857c65a2d725bad904668d6`. The commands
+require the pinned settlement, pool and root verifier runtimes. They expand
+each opening, replay its Merkle paths with the verifier and check that both
+claims match the prefix evaluated against the padded settlement digest.
+They also check the signed type-2 fee caps against the block base fee and
+the receipt's effective gas price. Replay uses read-only calls at the
+selected block. It cannot establish when a path or certification was first
+cached. These fees do not predict Ethereum transaction prices or demonstrate
+that the relayer recovered its costs.
+
+To repeat the checks, supply transaction hashes in inclusion order. An
+unavailable receipt or a failed verifier replay stops the check. Use a
+complete run for each group.
+
+```sh
+just check-sepolia-route \
+  0xfa397157366a8f286486c056e3feabf1ac3f1cfecaa65b12f8846fecef6c0cf0 \
+  0x2ad04ec7eb97acd238f71763350a6addf7a8bca16f7e86e9735c5341859f7ce1 \
+  0xe3f5e959fa0b8caad20869d645017ed606bfdbde991f8f87bb58b7f15346d3ba \
+  0x2017a40a11c107aca5472a35af7befba22870f94afe3505eb8a1cfada29202b6
+
+just check-sepolia-route \
+  0xb265f9ff1242eac401584af0752f397855ee7c58b9e9e273fe6eadb3e1bd0882 \
+  0x89dfd39a686784f8cb26a520aad3f32652e4280d09c1bb6219deb24cd5e841ac \
+  0x688962dc9c51f6a88fcfb823cea43f5c4df2eeed5badbbc4b1495bddf87b9fa6 \
+  0x1d875c098fcd80354183703b3407e966d5297b2918a2c4470d7c9cb6e2c08d19
+
+just check-sepolia-route \
+  0x095f0e0cca82b6575bcca95639546927f1ebe78f4a5a465cd50365d3140424d9 \
+  0xa626aabf37c5735418625a7e7ce72361169ef0b398c7d738e406b28e42f27955 \
+  0x633a16e78a4aa7b740e71559e35fcc721a9462f9ed6610be25b2291eb7d4eadf \
+  0x81ae66dec809fbb45ac7b85b7c8e3cbf87ec1512c5cec1796b7b60633c250f29
+```
+
+### Locate the final calls
+
 To locate these receipts with a read-only Sepolia RPC, run this from the repository root.
 
 ```sh

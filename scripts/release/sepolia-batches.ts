@@ -21,14 +21,14 @@ import settlementAbi from "../../seal-pool/packages/sdk/src/abi/BatchSettlement.
 const pool = getAddress(config.sealPool.pool);
 const settlement = getAddress(config.sealPool.batchSettlement);
 const events = new Interface(poolAbi);
-const calls = new Interface(settlementAbi);
+export const calls = new Interface(settlementAbi);
 const submitted = events.getEvent("BatchSubmitted")!.topicHash;
-const chainId = 11155111;
+export const chainId = 11155111;
 const rowBytes = 304;
 type Event = Pick<Log, "address" | "data" | "topics">;
 
-class EvidenceError extends Error {}
-function check(condition: unknown, message: string): asserts condition {
+export class EvidenceError extends Error {}
+export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new EvidenceError(message);
 }
 
@@ -77,14 +77,19 @@ function row(bytes: Buffer, slot: number) {
   };
 }
 
-export function checkSettlement(data: string, logs: readonly Event[]) {
+export function decodeSettlement(data: string) {
   const {
     pool: target,
+    proof,
     packed,
     slots,
   } = calls.decodeFunctionData("settle", data);
   check(target === pool, "Incorrect settlement pool");
-  const { bytes, digest } = unpack(packed, slots.length);
+  return { proof, slots, ...unpack(packed, slots.length) };
+}
+
+export function checkSettlement(data: string, logs: readonly Event[]) {
+  const { slots, bytes, digest } = decodeSettlement(data);
   const outcomes = logs
     .filter((l) => l.address === pool)
     .map((log) => {
@@ -166,7 +171,7 @@ type Reader = Pick<
 
 // History may be missing on one backend behind a public RPC. Retry only absent
 // responses or request failures. Never retry a mismatched block, receipt or log.
-async function read<T>(
+export async function read<T>(
   name: string,
   request: () => Promise<T | null>,
 ): Promise<T> {
@@ -178,13 +183,19 @@ async function read<T>(
   throw new EvidenceError("Missing RPC evidence for " + name);
 }
 
-async function readSettlement(rpc: Reader, log: Log) {
-  const {
-    blockNumber,
-    blockHash,
-    transactionHash: hash,
-    transactionIndex: index,
-  } = log;
+/** Require the signed transaction and every receipt log to belong to the same canonical block. */
+export async function readDirect(rpc: Reader, hash: string) {
+  const tx = await read("getTransaction", () => rpc.getTransaction(hash));
+  const { blockNumber, blockHash, index } = tx;
+  check(
+    tx.hash === hash &&
+      tx.chainId === BigInt(chainId) &&
+      blockNumber !== null &&
+      blockNumber >= config.sealPool.deploymentBlock &&
+      isHexString(blockHash, 32) &&
+      tx.to === settlement,
+    "Expected a direct BatchSettlement transaction",
+  );
   const block = await read("getBlock", () => rpc.getBlock(blockNumber));
   check(
     block.number === blockNumber &&
@@ -192,19 +203,12 @@ async function readSettlement(rpc: Reader, log: Log) {
       block.transactions[index] === hash,
     "Settlement missing from canonical block",
   );
-  const tx = await read("getTransaction", () => rpc.getTransaction(hash));
-  check(
-    tx.hash === hash &&
-      tx.chainId === BigInt(chainId) &&
-      tx.blockHash === blockHash &&
-      tx.blockNumber === blockNumber &&
-      tx.index === index &&
-      tx.to === settlement,
-    "Expected a direct settlement transaction",
-  );
   // Re-encode the signed transaction, including its calldata, before counting bytes.
   const signed = Transaction.from(tx);
-  check(signed.hash === hash, "Signed transaction mismatch");
+  check(
+    signed.hash === hash && signed.from === tx.from,
+    "Signed transaction mismatch",
+  );
   const receipt = await read("getTransactionReceipt", () =>
     rpc.getTransactionReceipt(hash),
   );
@@ -233,6 +237,30 @@ async function readSettlement(rpc: Reader, log: Log) {
     );
     previous = entry.index;
   }
+  return {
+    tx,
+    receipt,
+    baseFee: block.baseFeePerGas,
+    blockNumber,
+    blockHash,
+    signedBytes: dataLength(signed.serialized),
+  };
+}
+
+async function readSettlement(rpc: Reader, log: Log) {
+  const {
+    blockNumber,
+    blockHash,
+    transactionHash: hash,
+    transactionIndex: index,
+  } = log;
+  const { tx, receipt, signedBytes } = await readDirect(rpc, hash);
+  check(
+    tx.blockHash === blockHash &&
+      tx.blockNumber === blockNumber &&
+      tx.index === index,
+    "Submission log differs from transaction",
+  );
   const last = receipt.logs.filter((entry) => entry.address === pool).at(-1);
   check(
     last?.index === log.index &&
@@ -252,7 +280,7 @@ async function readSettlement(rpc: Reader, log: Log) {
       .filter((l) => l.address === pool)
       .map((l) => [l.index, l.topics, l.data]),
     gas: receipt.gasUsed,
-    signedBytes: dataLength(signed.serialized),
+    signedBytes,
     ...totals,
   };
 }
@@ -360,7 +388,7 @@ export async function compareBatches(
   };
 }
 
-function provider(url: string) {
+export function provider(url: string) {
   const request = new FetchRequest(url);
   request.timeout = 20_000;
   return new JsonRpcProvider(request, undefined, {
