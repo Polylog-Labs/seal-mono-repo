@@ -1133,33 +1133,74 @@ positions. The proof's amount bounds and Aave's reserve rules still apply.
 
 ### 4.3 Intents (`IntentAdapter`)
 
-A private sell order priced by a Dutch auction. A limit order is `startAmount = endAmount`.
+An intent authorizes a solver to sell a fixed number of position shares for a minimum
+amount of the buy token. The owner sets a Dutch auction or a fixed limit price
+(`startAmount = endAmount`). Creating the intent moves no funds. A fill publishes the
+order terms and proof on chain and credits the owner with a new private note.
 
-```
+```solidity
 struct IntentTerms {
     uint256 sellPosition;  uint128 sellShares;  uint256 buyPosition;
     uint128 startAmount;   uint128 endAmount;
     uint64  auctionStart;  uint64  auctionEnd;  uint64  expiresAt;
     bytes32 receivePrecommitment;  bytes32 nonce;
 }
+
+struct Intent {
+    IntentTerms terms;
+    bytes proof;
+    uint256[76] pv;
+    bytes32 memoHash;
+    bytes32 hint;
+}
+```
+
+**Order terms.** The solver submits the full `Intent`. The owner chooses the terms.
+
+* `sellPosition` and `buyPosition` encode the token and mode as `token | (mode << 160)`.
+  `sellShares` counts shares of the sell position. The solver receives the tokens
+  those shares redeem for, which can differ from the share count in Aave mode.
+* `startAmount` and `endAmount` are the owner's credits in the buy token's smallest
+  units. All three times are Unix timestamps in seconds. A fill can occur before
+  `auctionStart` and up to and including `expiresAt`.
+* `receivePrecommitment` is the owner's precommitment for the bought note (§1.4).
+  A distinct `nonce` gives otherwise identical terms a different order ID.
+
+The order ID commits to the chain, adapter and ten fields of `terms` in declaration
+order. Each field occupies one 32-byte ABI word.
+
+```
 INTENT_DOMAIN = keccak256("pq3.intent.dutch")
 intentHash    = keccak256(abi.encode(INTENT_DOMAIN, chainId, adapter, terms))
 ```
-`abi.encode` of the static struct is its ten fields, each one 32-byte word, in order.
 
-**The owner's proof** spends the notes to sell:
-* `publicOut = sellShares` and `pubAsset` = `sellPosition`;
-* `ctx = (recipient = adapter, relayer = 0, fee = 0, actionHash = intentHash, memoHash,
-  expiry = expiresAt)`;
-* outputs: the owner's change, as in any withdraw.
+**What the proof binds.** The owner's `proof` authorizes a withdrawal to the adapter.
+Its 76 public values (`pv`, §2.2) include `pubAsset = sellPosition` and `publicOut = sellShares`.
+Values `pv[62]` through `pv[69]` must match the eight limbs returned by the pool for
+this chain and the following arguments.
 
-The solver submits `Intent { terms, proof, pv, memoHash }`. Creating an intent moves
-nothing.
+```
+ctx = pool.transactCtx(adapter, 0, 0, intentHash, memoHash, hint, terms.expiresAt)
+```
 
-**Price.** `amountAt(t) = startAmount` for `t ≤ auctionStart`, `endAmount` for
-`t ≥ auctionEnd`, and in between
+The adapter is the recipient. The relayer and relayer fee are both zero. The order ID
+is the action hash. The solver pays a separate fill fee on top of the owner's credit (§4.9).
+
+`memoHash` is the Keccak-256 hash of the off-chain memo. The encrypted `hint` (§4.13,
+op `0x06`) lets the owner recover change in output 1 and identify the bought note in
+the same receipt. Each field is zero when omitted by the prover. The solver must pass
+both values unchanged. The bought note's own `Deposit` event always has a zero hint.
+
+**Price.** The adapter checks the start boundary first. At or before `auctionStart`,
+`amountAt(t) = startAmount`. Otherwise, at or after `auctionEnd`, it equals `endAmount`.
+If both timestamps coincide, the price changes immediately after that timestamp.
+Between distinct boundaries the price is
 `startAmount − ⌊(startAmount − endAmount)(t − auctionStart) / (auctionEnd − auctionStart)⌋`,
-rounded in the owner's favour. The amount is in buy-token units.
+rounded in the owner's favour.
+
+For example, halfway through an auction from 1,000,000 to 900,000 units, the owner
+receives credit for 950,000 units. At 10 basis points the fee is 950 units, so the
+solver owes 950,950 units.
 
 **Admission** (`_check`; `validate` adds the read-only pool checks):
 * `now ≤ expiresAt`;
@@ -1171,7 +1212,11 @@ rounded in the owner's favour. The amount is in buy-token units.
   position id that the pool lists) and the proof. It returns the intent hash, the owner's
   credit at the current price, and `buyAmount = credit + fee` (§4.9).
 
-**`fill(intents, data)`** is open to anyone and needs no capital (flash style):
+**Settlement.** Anyone can call `fill(intents, data)` with one or more intents.
+The solver receives the sold tokens first and can trade them during the callback.
+It must cover any shortfall, including fees. A successful `validate` cannot guarantee
+that liquidity will be available when the solver fills the order.
+
 1. For each intent, in order:
    * run its proof with `transactForAction`, paying the sold tokens to the adapter, which
      measures them by balance delta;
@@ -1188,9 +1233,8 @@ rounded in the owner's favour. The amount is in buy-token units.
      note; the buy position's mode picks idle or Aave.
 4. Refund any ETH left over to the caller, except the accrued ETH fees.
 
-Any failure reverts the whole fill. Opposite intents in one fill cross: each side's sold
-tokens pay the other side's buy, so the solver needs only the spread; each side's fee comes
-out of what the solver supplies for that side.
+Any failure reverts the whole fill. With opposite intents in one call, the solver
+can use each side's sold tokens to pay the other side's buy amount.
 
 **Order fills and cancellation.** A fill spends the order's input nullifiers.
 The owner can cancel an unfilled order by spending one of its input notes elsewhere,
@@ -1230,7 +1274,8 @@ tradeHash  = keccak256(abi.encode(RFQ_DOMAIN, chainId, adapter,
                                   makerNote, takerNote, deadline, nonce))
 ```
 Each leg's ctx is `(recipient = adapter, relayer, fee, actionHash = tradeHash, memoHash,
-expiry = deadline)`. The hash commits to the notes, not to ctx, so it has no cycle.
+hint, expiry = deadline)`. Each party supplies its own `memoHash` and `hint`. Both
+proofs bind the same `tradeHash`, which can be computed before either proof is made.
 
 **`settle(makerLeg, takerLeg, terms)`**, open to anyone:
 1. Check `now ≤ deadline` and `makerNote ≠ takerNote`.
@@ -1260,7 +1305,8 @@ party backs out before settlement by spending an input of its leg.
 | Nullifiers, output commitments | 2 + 3 per intent, plus the bought note | 4 + 6 | 4 + 6 |
 | Sell position and shares | public (`pubAsset`, `publicOut`) | hidden | the taker's position and fee only |
 | Buy position, amount, owner's new `cm` | public (deposit) | hidden | hidden |
-| Price terms (`IntentTerms`) | public (`fill` calldata) | hidden (only `tradeHash`) | hidden |
+| Price terms | public (`IntentTerms` in `fill` calldata) | hidden | hidden |
+| RFQ settlement terms | — | public commitments, deadline and nonce | same |
 | Parties | hidden: owners appear only as precommitments; the solver is public | hidden | hidden; the relayer is public |
 | Token movements | sold tokens to the solver, bought tokens into the pool | none | the fee to the relayer |
 | Submitter, adapter | public | public | public |
@@ -1458,9 +1504,10 @@ intent fill fee. Its address is fixed at deployment.
 
 ### 4.10 Route solver (`SealRouteSolver`)
 
-A reference `IIntentSolver` (§4.3) that fills intents without capital through any liquidity
-source, for example Uniswap V3 `exactInputSingle`. It is a convenience: the intent adapter does
-not trust it, and the owner's floor is enforced by the adapter.
+The caller picks a route off chain, for example a Uniswap V3 `exactInputSingle` swap.
+`SealRouteSolver` can fill without prefunding when the route turns the sold tokens
+into enough buy tokens to cover the owner's credit and the fee (§4.3). The adapter
+enforces the auction price. It does not compare routes or guarantee the best market price.
 
 ```
 struct RouteCall { address target; bytes data; address token; uint256 allowance; uint256 value; }
@@ -1983,8 +2030,11 @@ adapter a swap, to the convert adapter a conversion) and out = inputs − owned 
 an owned note created by another's action is received. Balances are the owned notes unspent at
 `asOf.block`. What it cannot show: that no notes were left out, and who paid.
 
-**Screening.** `screening {source: "eth-labels", revision, checkedAt, addresses[{address,
-listed}]}` covers every funding address; the verifier rereads the list and shows both answers.
+**Screening.** The optional `screening {source: "eth-labels", revision, checkedAt,
+addresses[{address, listed}]}` field must cover every funding address when present.
+The frontend fetches a list for deposits, report creation and verification only when
+`VITE_DEPOSIT_SCREENING=true`. A verifier can still check an existing report with
+screening disabled. It displays the file’s answers without querying the list.
 
 **Tests.** `seal-pool/packages/sdk/src/stark/statement.test.ts` (format, the key proof's nullifier equals
 `nullifier(sk, cm, leaf, scope)`, activity, PDF), `scripts/tests/integration/statement-fork.ts`
@@ -2268,26 +2318,20 @@ deployment; ⟨2, 1⟩ and ⟨4, 2⟩ are exercised by trace tests.
 | 80 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
 | 88 | `scope[5]` | the pool's scope (§1.6), in the `NK` rows' five free lanes |
 
-**ctx: kept, same encoding as §2.2** (`CTX_TAG`, the same ten words). The pool requires
-`recipient = 0`, `fee = 0` and `actionHash = 0`; what remains bound is `chainId`, `pool`,
-`relayer`, `memoHash` and `expiry`.
+**Context and submission.** Consolidation uses the same ten ABI words as §2.2.
+The pool fixes `recipient = 0`, `fee = 0` and `actionHash = 0`. It checks the
+context against the proof's public values (§6.10).
 
-* **Not needed for funds.** The output is the spender's own note and `cmOut` is public and
-  bound by the proof, so a front-runner who submits someone's consolidation only pays its
-  gas: the notes merge exactly as their owner proved.
-* **Still worth its cost** (8 public values, one keccak in the pool, nothing in the AIR):
-  * `chainId` and `pool` stop a replay on another deployment or a fork whose tree has the
-    same root;
-  * `memoHash` binds the memo (§4.13) that carries the merged note's opening to the owner's
-    other devices, so a front-runner cannot swap it for garbage;
-  * `expiry` bounds how long a proof may sit with a relayer;
-  * `relayer`, **binding the submitter**: with `relayer ≠ 0` the pool requires
-    `msg.sender = relayer`. A self-submitted consolidation links the sender's account to it,
-    so privacy calls for a relayer; with no on-chain fee, the relayer is paid off chain or by
-    a separate transact proof's fee, and needs exclusivity so that nobody else lands its
-    transaction. `relayer = 0` lets anyone submit.
-* **Recommendation:** keep ctx with this encoding, and have the pool enforce
-  `recipient = fee = actionHash = 0` and `msg.sender = relayer` when `relayer ≠ 0`.
+* `chainId` and `pool` bind the proof to this deployment.
+* `memoHash` binds the off-chain memo with the merged note's opening. `hint`
+  binds its encrypted recovery hint (§4.13, op `0x0c`).
+* `expiry` is the last block timestamp at which the pool accepts the proof.
+* `relayer` is part of the context. Changing its value invalidates the proof.
+
+Any account can submit the unchanged proof, even when `relayer` is nonzero.
+The pool does not compare `msg.sender` with `relayer`. The submitter pays gas
+and cannot redirect the merged note. Consolidation pays no public fee.
+A self-submitted transaction reveals the sender's address.
 
 ### 6.3 Relation
 

@@ -167,6 +167,12 @@ export function rootKeysOf(
 export const recoveryFileName = (name?: string, at = Date.now()) =>
   datedDownloadName("account", name, at, "pdf");
 
+/** A visual check for this download, never a credential. Uses only the sheet's public metadata. */
+export function recoverySetupCode(accountId: string, createdAt: number) {
+  const digest = keccak256(toUtf8Bytes(`seal.setup|${accountId}|${createdAt}`));
+  return (BigInt(digest) % 1_000_000n).toString().padStart(6, "0");
+}
+
 /**
  * The recovery file: a printable PDF with the 24 words, instructions and warnings, which also
  * carries the words as an attached text file that SEAL reads back (the SDK's recovery sheet). No
@@ -176,7 +182,12 @@ export const recoveryFilePdf = (
   phrase: string,
   account: { id: string; name: string; backupRelayers?: readonly string[] },
   createdAt = Date.now(),
-) => recoverySheetPdf(phrase, { ...account, createdAt });
+) =>
+  recoverySheetPdf(phrase, {
+    ...account,
+    createdAt,
+    setupCode: recoverySetupCode(account.id, createdAt),
+  });
 
 /** Read a recovery PDF or literal words locally. */
 export const readRecoveryFile = (file: Uint8Array | string) =>

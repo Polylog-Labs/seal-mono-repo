@@ -2,6 +2,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
+  ACCENT,
+  BOX,
   CONTENT,
   DANGER,
   INK,
@@ -46,6 +48,8 @@ const WARN_FILL: Color = [1, 0.95, 0.95];
 interface SheetAccount {
   id: string;
   name: string;
+  /** Optional, non-secret confirmation that the user opened the downloaded sheet. */
+  setupCode?: string;
   /** Candidate origins for manual recovery. Never used as network configuration. */
   backupRelayers?: readonly string[];
 }
@@ -73,6 +77,13 @@ function render(words: string[], account: SheetAccount, made: string): Page[] {
   const left = PAGE.left;
   layout.y -= 22;
   layout.text(left, layout.y, winAnsi("Recovery sheet"), "F2", 22);
+  if (account.setupCode !== undefined) {
+    if (!/^[0-9]{6}$/.test(account.setupCode)) throw new Error("Invalid setup code.");
+    const x = left + CONTENT - 158;
+    layout.rect(x, layout.y - 6, 158, 28, BOX);
+    layout.text(x + 10, layout.y + 3, "Setup code", "F2", 11, ACCENT);
+    layout.text(x + 82, layout.y + 1, account.setupCode, "F3", 16, INK);
+  }
   layout.y -= 17;
   layout.text(left, layout.y, winAnsi(`Account ${account.name} · ${account.id.slice(0, 10)}… · made ${made}`), "F1", 9, MUTED);
 

@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
-    process,
+    process::ExitCode,
     str::FromStr,
 };
 use tokio::signal::{self, unix};
@@ -22,9 +22,14 @@ mod storage;
 mod transport;
 mod xwing;
 
-#[tokio::main]
-async fn main() {
-    if let Err(error) = run().await {
+fn main() -> ExitCode {
+    let service = tokio::runtime::Runtime::new().expect("start the service runtime");
+    let result = service.block_on(run());
+    // Aborting a supervisor schedules its cancellation. Give Tokio time to drop the
+    // child handles before exiting, or Tor and Kubo can outlive us and hold both
+    // repositories across a restart. Never wait indefinitely on blocking work.
+    service.shutdown_timeout(std::time::Duration::from_secs(2));
+    if let Err(error) = result {
         // Print only typed static context, never provider/database error chains.
         if let Some(failure) = error.downcast_ref::<config::ConfigurationFailure>() {
             eprintln!("Intent service command failed: {failure}");
@@ -35,10 +40,9 @@ async fn main() {
                 "Intent service command failed; check its configuration and service availability."
             );
         }
-        process::exit(1);
+        return ExitCode::FAILURE;
     }
-    // Everything `run` owns is already stopped. Exiting here does not wait on tasks it abandoned.
-    process::exit(0);
+    ExitCode::SUCCESS
 }
 
 async fn run() -> anyhow::Result<()> {
@@ -53,7 +57,8 @@ async fn run() -> anyhow::Result<()> {
     let mut args = env::args().skip(1);
     let mut command = args.next().unwrap_or_else(|| "help".into());
     let mut env_path = env::current_dir()?.join(".env");
-    if command == "--env" {
+    let explicit_env = command == "--env";
+    if explicit_env {
         let path = args
             .next()
             .ok_or_else(|| anyhow::anyhow!("Missing environment file"))?;
@@ -133,6 +138,13 @@ async fn run() -> anyhow::Result<()> {
             }
             runtime::reset::run(&env::current_dir()?, &env_path, options).await?;
         }
+        "check-handover" => {
+            anyhow::ensure!(
+                explicit_env && args.next().is_none(),
+                runtime::standalone::StartupFailure("Use --env PRIVATE_ENV_FILE check-handover.")
+            );
+            runtime::standalone::check_handover(&env::current_dir()?, &env_path).await?;
+        }
         "check-config" => runtime::standalone::check_config(&env::current_dir()?)?,
         // The operator's pricing in the saved configuration, such as `set serviceMarkupBps=1000`.
         "set" => runtime::standalone::set_policy(
@@ -143,6 +155,15 @@ async fn run() -> anyhow::Result<()> {
         "maker" => anyhow::bail!(
             "The maker runs inside the relayer: set SEAL_MAKER_CONFIG to its configuration and start the relayer with run"
         ),
+        "mirror-build-target" => {
+            anyhow::ensure!(
+                args.next().is_none(),
+                "Unexpected mirror-build-target argument"
+            );
+            if let Some(target) = runtime::mirror::build_target()? {
+                println!("{target}");
+            }
+        }
         "mirror" => {
             anyhow::ensure!(args.next().is_none(), "Unexpected mirror argument");
             runtime::mirror::run_alone(shutdown()).await?;
@@ -331,7 +352,22 @@ async fn run() -> anyhow::Result<()> {
                     "No solver is configured, SEAL_SOLVER_PRIVATE_KEY is missing, or signing is paused."
                 ));
             };
-            tokio::select! { result = solver => result?, _ = shutdown() => {} }
+            // A standalone solver has no executor to report its operational counters.
+            let mut solver = solver;
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(
+                runtime::direct::SUMMARY_SECONDS,
+            ));
+            interval.tick().await;
+            let stopped = shutdown();
+            tokio::pin!(stopped);
+            loop {
+                tokio::select! {
+                    result = &mut solver => { result?; break; },
+                    _ = &mut stopped => break,
+                    _ = interval.tick() => runtime::diagnostics::flush(),
+                }
+            }
+            runtime::diagnostics::flush();
         }
         "pin-code" => {
             let config = config::Config::load()?;
@@ -350,7 +386,7 @@ async fn run() -> anyhow::Result<()> {
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | init | [--env PRIVATE_ENV_FILE] run [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())

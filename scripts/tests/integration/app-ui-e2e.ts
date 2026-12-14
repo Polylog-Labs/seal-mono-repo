@@ -1,11 +1,16 @@
 // Start a SealPool fork, run the production wallet in Chromium, then stop the services.
 // Use --serve to keep the stack running, --restore-db to rehearse a restore,
 // or --failover-rpc to rehearse a provider outage before a second browser run.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { JsonRpcProvider } from "ethers";
+import {
+  appArtifacts,
+  takeAppBinaries,
+} from "../../lib/batch-qualification.ts";
 import { startForkEnvironment } from "../../lib/position-fork.ts";
 import { repositoryRoot } from "../../lib/intent-service-binary.ts";
 import { selectForkBlock } from "../support/fork-prices.ts";
@@ -14,24 +19,33 @@ import { rehearseRelayerRestore } from "./relayer-restore.ts";
 import { rehearseBuilderFallback } from "./rfq-builder-fork.ts";
 
 const args = process.argv.slice(2);
+const appBinaries = takeAppBinaries(args);
 const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
-const builderFallback = args.includes("--builder-fallback");
+const stableMaker = args.includes("--stable-maker");
+const builderModes = ["fallback", "restart", "expiry"] as const;
+const builders = builderModes.filter((mode) =>
+  args.includes(`--builder-${mode}`),
+);
+const builder = builders[0];
 const playwrightArgs = args.filter(
   (arg) =>
     ![
       "--serve",
       "--restore-db",
       "--failover-rpc",
-      "--builder-fallback",
+      ...builderModes.map((mode) => `--builder-${mode}`),
+      "--stable-maker",
     ].includes(arg),
 );
-if (builderFallback && (serve || restore || failover || playwrightArgs.length))
-  throw new Error(
-    "Run --builder-fallback alone to exercise the two-proof RFQ.",
-  );
-if (builderFallback)
+if (stableMaker && !serve) playwrightArgs.push("stable-market.spec.ts");
+if (
+  builder &&
+  (builders.length > 1 || serve || restore || failover || playwrightArgs.length)
+)
+  throw new Error("Run exactly one builder drill on its own.");
+if (builder)
   playwrightArgs.push(
     "rfq.spec.ts",
     "--grep",
@@ -60,12 +74,16 @@ const block = await selectForkBlock(
 ).finally(() => source.destroy());
 
 const directory = resolve(repositoryRoot, ".local/app-ui-e2e");
+const artifacts = appBinaries && (await appArtifacts(appBinaries));
+if (artifacts) console.log("APP_BINARIES", JSON.stringify(artifacts));
 const started = Date.now();
 // Each start deploys a new pool and wipes the directory but Anvil's fork cache.
 const environment = await startForkEnvironment(directory, {
+  appBinaries,
   upstream,
   // The upstream is an archive endpoint: market quotes read it at the fork block, not Anvil.
   marketRpc: upstream,
+  stableMaker,
   block,
 });
 const { config, service, stack } = environment;
@@ -81,6 +99,7 @@ const description = {
   directory,
   serviceLog: join(directory, "service/intent-service.log"),
   maker: stack.maker,
+  builder,
   routeSolver: stack.routeSolver,
   forkBlock: stack.forkBlock,
   config,
@@ -126,8 +145,8 @@ try {
       );
       child.on("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
     });
-  exitCode = builderFallback
-    ? await rehearseBuilderFallback(environment, directory, runBrowser)
+  exitCode = builder
+    ? await rehearseBuilderFallback(environment, directory, runBrowser, builder)
     : await runBrowser(restore || failover);
   if ((restore || failover) && exitCode === 0) {
     if (restore) await rehearseRelayerRestore(service, directory);
@@ -135,6 +154,12 @@ try {
     // Fresh accounts execute through the recovered service using the original executor journal.
     exitCode = await runBrowser();
   }
+  if (appBinaries)
+    assert.deepEqual(
+      await appArtifacts(appBinaries),
+      artifacts,
+      "Wallet rehearsal inputs changed",
+    );
   console.log(
     `${exitCode === 0 ? "PASS" : "FAIL"}: app UI integration in ${Math.round((Date.now() - started) / 1000)} s. Relayer log: ${description.serviceLog}`,
   );

@@ -11,7 +11,8 @@
  *  1. Alice deposits ETH and USDC into their listed positions.
  *  2. Alice pays Bob ETH as a pending payment; Bob's memo scan recovers its opening, he imports the
  *     payment file, claims it and withdraws part of it to a separate recipient.
- *  3. The same with USDC from Alice's Aave position.
+ *  3. The same with USDC from Alice's Aave position. Lose the withdrawal receipt and
+ *     recover the transaction from the saved account and pool history.
  *  4. Bob finds a direct payment through the memo store. A fresh wallet without that store
  *     recovers the same note from the file Alice exports after a restart.
  *  5. Alice pays Bob ETH from Aave, which Bob never claims: her reclaim is refused before seven
@@ -40,6 +41,7 @@
  */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
+import { checkAaveDeposit } from "../support/aave-supply.ts";
 import { checkHolderWithdrawal } from "../support/holder-withdrawal.ts";
 import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
 import { mkdir, readFile } from "node:fs/promises";
@@ -49,6 +51,7 @@ import { readFileSync } from "node:fs";
 import {
   Contract,
   JsonRpcProvider,
+  VoidSigner,
   Wallet,
   ZeroAddress,
   ZeroHash,
@@ -264,7 +267,7 @@ try {
     return wallet(name, name === "alice" ? ALICE : BOB, structuredClone(state));
   }
   const alice = wallet("alice", ALICE);
-  const bob = wallet("bob", BOB);
+  let bob = wallet("bob", BOB);
   const aliceSigner: Signer = await rpc.getSigner(keys[1]);
   const bobSigner: Signer = await rpc.getSigner(keys[2]);
   const shares = async (w: PositionWallet, id: string) =>
@@ -313,10 +316,26 @@ try {
       assert.equal(deposit.shares, expectedShares);
       assert.equal(await shares(bob, id), deposit.shares);
       assert.equal(await pool.totalShares(id), atStart + deposit.shares);
+      const depositReceipt = await rpc.getTransactionReceipt(
+        deposit.transactionHash,
+      );
+      assert.ok(depositReceipt && depositReceipt.status === 1);
+      const supply =
+        mode === "aave"
+          ? await checkAaveDeposit(
+              rpc,
+              contracts.pool,
+              id,
+              native ? MAINNET.weth : token,
+              MAINNET.aavePool,
+              depositReceipt.blockNumber,
+              amount,
+              deposit.shares,
+            )
+          : undefined;
       const preview: bigint = await pool.previewRedeem(id, deposit.shares);
-      // Each position starts empty. Aave rounds down by at most one base unit
-      // here and can accrue interest while the wallet proves its withdrawal.
-      assert.ok(preview >= amount - 1n);
+      if (supply) assert.ok(preview >= supply.preview);
+      else assert.equal(preview, amount);
       const withdrawn = await bob.withdraw(
         bobSigner,
         id,
@@ -356,6 +375,8 @@ try {
             block: tx.blockNumber,
             blockHash: tx.blockHash,
             depositAssets: amount.toString(),
+            scaledBalance: supply?.scaledAfter.toString(),
+            normalizedIncomeRay: supply?.index.toString(),
             shares: deposit.shares.toString(),
             preview: preview.toString(),
             totalShares,
@@ -477,15 +498,38 @@ try {
     await bob.importPayment(out.file);
     await bob.claim(bobSigner, out.commitment);
     assert.equal(await shares(bob, USDC_AAVE), usdcPay);
-    const exit = await bob.withdraw(
-      bobSigner,
-      USDC_AAVE,
-      usdcPay,
-      recipient,
-      1n,
+    // Send and mine the real withdrawal. Lose only the reply to wait().
+    const disconnected = new Error("Lost the withdrawal receipt");
+    const interrupted = new VoidSigner(bobAddress, rpc);
+    let hash: string | undefined;
+    interrupted.sendTransaction = async (request) => {
+      const tx = await bobSigner.sendTransaction(request);
+      hash = tx.hash;
+      const wait = tx.wait.bind(tx);
+      tx.wait = async () => {
+        await wait();
+        throw disconnected;
+      };
+      return tx;
+    };
+    await assert.rejects(
+      bob.withdraw(interrupted, USDC_AAVE, usdcPay, recipient, 1n),
+      (error) => error === disconnected,
     );
-    await checkWithdrawal(exit.transactionHash, bobAddress, USDC_AAVE, usdcPay);
+    assert.ok(hash);
+    const pending = saved.get("bob");
+    assert.ok(pending);
+    const record = pending.inFlight.find((r) => r.transactionHash === hash);
+    assert.equal(record?.state, "broadcast");
+    assert.equal(record.notes.length, 1);
+    await checkWithdrawal(hash, bobAddress, USDC_AAVE, usdcPay);
+
+    bob = resume("bob");
     assert.equal(await shares(bob, USDC_AAVE), 0n);
+    assert.equal(
+      bob.inFlight().find((r) => r.id === record.id)?.state,
+      "mined",
+    );
   }
 
   say("4. direct payment to Bob's SEAL address, found through the memo store");

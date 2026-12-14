@@ -73,6 +73,13 @@ fn parse_payment_address(text: &str) -> Result<SealAddress> {
     Ok(address::decode(text.trim())?)
 }
 
+/// The payment expected from the other leg of an RFQ pair.
+pub struct RfqPayment {
+    pub position: U256,
+    pub shares: u128,
+    pub precommitment: B256,
+}
+
 impl Wallet {
     async fn preview_redeem(&self, id: U256, shares: U256) -> Result<U256> {
         self.chain
@@ -765,10 +772,10 @@ impl Wallet {
         Ok(elements(&account.request_owner(&q)?.blind))
     }
 
-    /// Records an ordinary note paid to this account's key: with the `blind` its sender drew (a
+    /// Reconstructs an ordinary note paid to this account's key: with the `blind` its sender drew (a
     /// direct payment, role 6), or to a precommitment the account handed out.
-    fn receive_direct(
-        &mut self,
+    fn direct_record(
+        &self,
         id: U256,
         shares: u128,
         pre: B256,
@@ -794,7 +801,7 @@ impl Wallet {
             b256(&file.pre()) == pre,
             "the precommitment is not this account's"
         );
-        let record = NoteRecord {
+        Ok(NoteRecord {
             position: position_word(&pos),
             shares: shares.to_string(),
             cm: b256(&file.cm().expect("note")),
@@ -802,15 +809,32 @@ impl Wallet {
             sk: None,
             pending: None,
             source: source.into(),
-        };
-        self.state.add_note(record.clone());
-        self.save()?;
-        Ok(record)
+        })
+    }
+
+    fn expected_payment(&self, payment: RfqPayment) -> Result<NoteRecord> {
+        let RfqPayment {
+            position,
+            shares,
+            precommitment,
+        } = payment;
+        ensure!(shares > 0, "the expected payment is zero");
+        ensure!(
+            self.state.requests.iter().any(|r| {
+                r.pre == precommitment
+                    && r.purpose == "rfq"
+                    && r.position == Some(B256::from(position))
+            }),
+            "expected an RFQ precommitment issued for the receiving position"
+        );
+        self.direct_record(position, shares, precommitment, None, "rfq")
     }
 
     pub async fn rfq_receive(&mut self, id: U256, shares: u128, pre: &str) -> Result<Value> {
         let pre = B256::from(parse_uint_word(pre)?);
-        let record = self.receive_direct(id, shares, pre, None, "rfq")?;
+        let record = self.direct_record(id, shares, pre, None, "rfq")?;
+        self.state.add_note(record.clone());
+        self.save()?;
         let view = self.sync().await?;
         let on_chain = view.index_of(&digest(record.cm)?).is_some();
         Ok(json!({"commitment": U256::from_be_bytes(record.cm.0).to_string(), "onChain": on_chain}))
@@ -859,7 +883,7 @@ impl Wallet {
         let shares: u128 = field::<String>(&file, "shares")?.parse()?;
         let cm: B256 = field(&file, "commitment")?;
         let kind: String = field(&file, "kind")?;
-        let record = match kind.as_str() {
+        let (record, pre) = match kind.as_str() {
             "direct" => {
                 let pre: B256 = field(&file, "precommitment")?;
                 let blind = if file["blind"].is_null() {
@@ -867,9 +891,9 @@ impl Wallet {
                 } else {
                     Some(field::<[u32; 7]>(&file, "blind")?)
                 };
-                let r = self.receive_direct(id, shares, pre, blind, "direct")?;
+                let r = self.direct_record(id, shares, pre, blind, "direct")?;
                 ensure!(r.cm == cm, "the payment's commitment does not match");
-                r
+                (r, pre.0)
             }
             "pending" | "link" => {
                 let pending: crate::store::PendingRecord = field(&file, "pending")?;
@@ -893,17 +917,7 @@ impl Wallet {
                     shares,
                 ));
                 ensure!(cm_got == cm, "the payment's commitment does not match");
-                if let (Some(m), crate::wallet::Keys::Words { viewing, .. }) =
-                    (file["memo"].as_str(), &self.keys)
-                {
-                    let bytes = hex::decode(m.trim_start_matches("0x"))?;
-                    let note = memo::open(viewing, &bytes).and_then(|p| memo::read_note(&p));
-                    ensure!(
-                        note.is_some_and(|n| n.pre == digest_word(&open.pre()) && n.value == shares),
-                        "the payment's memo does not open to this note"
-                    );
-                }
-                let r = NoteRecord {
+                let record = NoteRecord {
                     position: position_word(&pos),
                     shares: shares.to_string(),
                     cm,
@@ -912,12 +926,33 @@ impl Wallet {
                     pending: Some(pending),
                     source: if kind == "link" { "link" } else { "received" }.into(),
                 };
-                self.state.add_note(r.clone());
-                self.save()?;
-                r
+                (record, digest_word(&open.pre()))
             }
             other => bail!("unknown payment kind {other}"),
         };
+        if let crate::wallet::Keys::Words { viewing, .. } = &self.keys
+            && !file["memo"].is_null()
+        {
+            let expected = SealedNote {
+                scope: scope_of(self.chain.chain_id(), &self.pool_bytes()),
+                position: pos.word(),
+                value: shares,
+                pre,
+                pending: record.pending.as_ref().map(|p| memo::PendingSecret {
+                    refund_pk: p.refund_pk.0,
+                    rho: p.rho,
+                }),
+                blind: record.blind,
+            };
+            ensure!(
+                file["memo"]
+                    .as_str()
+                    .is_some_and(|m| memo::matches_payment(viewing, m, &expected)),
+                "the payment's memo does not open to this note"
+            );
+        }
+        self.state.add_note(record.clone());
+        self.save()?;
         let view = self.sync().await?;
         let on_chain = view.index_of(&digest(record.cm)?).is_some();
         Ok(
@@ -1274,6 +1309,7 @@ impl Wallet {
         deadline: u64,
         notes: Option<&str>,
         counterparty_root: Option<B256>,
+        receive: Option<RfqPayment>,
     ) -> Result<Value> {
         let pre = parse_digest(to_pre)?;
         if let Some(known) = self.chain.config.pool().rfq_adapter {
@@ -1281,6 +1317,12 @@ impl Wallet {
         }
         let view = self.sync().await?;
         view.listed(id)?;
+        let incoming = receive
+            .map(|payment| {
+                view.listed(payment.position)?;
+                self.expected_payment(payment)
+            })
+            .transpose()?;
         ensure!(deadline > view.head_time(), "the deadline has passed");
         let inputs = match notes {
             Some(list) => {
@@ -1341,11 +1383,18 @@ impl Wallet {
             hint: B256::from(t.ctx.hint),
         };
         let reserved: Vec<B256> = inputs.iter().map(|n| b256(&n.nf)).collect();
+        // The process may exit as soon as the caller has the leg. Save the opening with
+        // the reservation. Wallet sync counts it only if it appears in the pool.
+        let receives = incoming.map(|record| {
+            let cm = record.cm;
+            self.state.add_note(record);
+            cm
+        });
         self.state.legs.push(LegRecord {
             trade_hash,
             deadline,
             nullifiers: reserved.clone(),
-            receives: None,
+            receives,
         });
         self.after(t, "change")?;
         self.save()?;
@@ -1361,6 +1410,7 @@ impl Wallet {
             "proof": format!("0x{}", hex::encode(&t.proved.proof)),
             "reserved": reserved.iter().map(|n| U256::from_be_bytes(n.0).to_string()).collect::<Vec<_>>(),
             "note": dec(&output_cm(&t.proved, 0)),
+            "receives": receives.map(|cm| U256::from_be_bytes(cm.0).to_string()),
             "spent": inputs.iter().map(|n| dec(&n.cm)).collect::<Vec<_>>(),
             "change": change_rows,
             "proveSeconds": round(proved.seconds),

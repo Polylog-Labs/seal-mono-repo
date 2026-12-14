@@ -35,7 +35,7 @@ DKT26. P100T has 17 queries for this reason (`OPEN_QUESTIONS.md` Q14); at
 **Direct proofs** (`p3-uni-stark` with `HidingFriPcs`, SPEC §0.6). The transcript is
 `SerializingChallenger32` over keccak256. The rounds, in transcript order:
 1. Commit the trace, extended to degree < k = 2N by N random rows, with 5 random columns
-   appended (`docs/ZK.md` §4).
+   appended (`docs/hash-based/ZK.md` §4).
 2. Constraint challenge α_c. The constraints are folded as `acc = acc·α_c + c`, a polynomial of
    degree (number of constraints − 1) in α_c.
 3. Commit the 8 quotient chunks, each 5 base columns plus 5 random ones, degree < k, and the
@@ -604,7 +604,7 @@ where bits is the round-by-round bound above. The hash enters as premise P2:
   digests of 8 elements give about 124 bits of collision resistance (SPEC §A.7). Field-element
   outputs are taken as uniform in F_p, which is what §4.5's sampling factor assumes.
 
-No term of the soundness bound depends on the zero-knowledge masks (`docs/ZK.md`); they only add columns
+No term of the soundness bound depends on the zero-knowledge masks (`docs/hash-based/ZK.md`); they only add columns
 to N_open.
 
 The oracle-query bound above is classical. A quantum-accessible oracle calls for a
@@ -685,10 +685,181 @@ the NK row. Each proof also derives that a dummy contributes zero shares.
 `InputCommitment.Link.occupied` combines those results with the public-root
 and nonzero checks. Given the remaining path and counter equations and a
 public root matching the snapshot, a real input identifies a note at its
-index or gives a hash collision. The proof uses no separate assumption that
-the commitment is nonzero. It still needs a trace satisfying the emitted
-gates. Extracting that trace from verifier acceptance and linking the hash
-permutation to all of the path rows remain open.
+index or gives a hash collision. The proof derives the nonzero condition
+from the emitted gates.
+
+**From the path to the index in the nullifier key.** The Rust exporter
+also selects 54 equations from those same symbolic AIRs. The numbers
+below are zero-based constraint indices. The two transact inputs have
+separate selectors for their first step. All eight consolidation inputs
+use the same selector, repeated every 64 rows.
+
+| Gate | Transact | Consolidate |
+| --- | ---: | ---: |
+| Direction bit is Boolean | 148 | 148 |
+| Read both index words at NK | 151–152 | 232–233 |
+| First step from the NF input | 299–306, 323–330 | 264–271 |
+| Later steps from the preceding digest | 331–338 | 272–279 |
+| Carry the two counters | 339–340 | 280–281 |
+| Both counters vanish at the root | 363–364 | 312–313 |
+
+`PathSchedule.transact_correct` and `consolidate_correct` check the
+expressions, their periods and the trace subgroup generators. On trace
+row `i` the transition factor is `g^i - g⁻¹`. It vanishes on the last
+row. The proof checks that every transition it uses is earlier and cancels
+the nonzero factor before using a carry or a path equation.
+
+The counters start in lanes 9 and 10 of the NK input. They stay fixed
+until NF. The first 16 direction bits consume the low word and the last
+16 consume the high word. `PathSchedule.Schedule.inputRows` reconstructs
+both phases and the path from the same bits. The first step selects the
+commitment from the NF **input**. Each later step uses the previous path
+digest. `Schedule.hashRows_of_poseidon` supplies all 32 digests from the
+row equations with the specified MDS matrix and supplied round constants.
+
+`Schedule.occupied` now needs no independently supplied path, direction
+bits or index witness. `Schedule.ordinary` uses the same position in the
+ordinary nullifier certificate. It additionally assumes the amount, note
+and owner equations, the commitment hash, the key header and scope, the
+nullifier publication route and the creation of the referenced output.
+
+`Schedule.ordinary_from_sparse` specializes this certificate to the
+direct sparse permutation in §6.2. It uses 36
+permutation rows for one input. CM1 and CM open the note. NK and NF
+compute the key and the nullifier. The remaining 32 rows authenticate
+the leaf. `selected_injective` and `selected_lt` check that these rows
+are disjoint across inputs and inside the trace, including the layout
+where NK precedes CM1.
+
+Five Rust tests locate another 315 expressions in the direct AIRs and
+export the original expressions with their constraint numbers.
+
+| Export | Transact | Consolidation | What Lean checks |
+| --- | ---: | ---: | --- |
+| `SlotData` | 30 | 30 | Note tag, asset, padding, CM1 digest copy, share registers, key tag and public scope |
+| `RouteData` | 48 | 16 | Key selection, propagation, absorption and public nullifier lanes |
+| `AmountData` | 33 | 33 | Range bits, little-endian reconstruction, limb rotation and register holds |
+| `OwnerData` | 60 | 49 | Key and precommitment headers, secret copies, refund and pending bits, and digest routing |
+| `PendingData` | 16 | 0 | NKP tag, public scope, low and high index words and the selected pending key |
+
+`transactSlot_correct` checks the signed share selector at the two input
+rows. `consolidateSlot_correct` checks the other layout's selector at all
+eight inputs. Both reuse the commitment forwarding gates. The activated
+key header reads the same flag as the root check. The scope and the
+published nullifier come from the public vector that supplies that root.
+
+`transactPublication_correct` follows the key register for seven transitions.
+For each slot it uses that slot's NF selector for the absorbed key and the
+public digest. `ConsolidateRoute.correct` reads the key from the previous
+row. It checks all eight publication coefficients at each of the eight
+NF rows. The same coefficients also take negative values elsewhere.
+
+`Amount.Checks.gates` derives the input amount conditions from those
+equations on the same trace. On each of eight range rows, the first
+sixteen cells are bits whose little-endian value is the low limb of the
+register. The register rotates by one limb per row. Transact preserves
+it from the CM row to the first range row. Consolidation checks the
+eight limbs first, then preserves them from the end of the rotations
+to CM. Lean checks the selectors and row bounds for all ten input
+slots. This step concerns input amounts only. Output ranges, the
+running sum and final carries are separate obligations.
+
+Both layouts read the spending secret from the NK input. In the
+[transact proof](../../formal-verification/hash-based/arklib/SealStark/TransactOwner.lean),
+the first-row selector evaluates to 256 at one. Its gate checks that
+the public refund word is a bit. The pending bit travels from NK to
+PK, PAIR and PRE. It selects the owner and precommitment tag and also
+controls the nullifier route. NKP forwards the PRE digest to CM1. In
+the [consolidation proof](../../formal-verification/hash-based/arklib/SealStark/ConsolidateOwner.lean),
+four transitions carry the same secret register from PK to NK. PRE
+takes the PK digest and CM1 takes the PRE digest.
+
+The additional permutations are PK, PAIR and PRE for transact and PK
+and PRE for consolidation. `OwnerSchedule` checks their bounds and
+disjointness from each other and the earlier 36 rows, including across
+slots. This gives 39 distinct permutations per transact input and 38
+per consolidation input. The count concerns this ordinary-input
+argument. It omits NKP's output and the rest of the trace.
+
+`transact_ordinary` and `consolidate_ordinary` instantiate
+`OpensOrdinary` with the two layouts and their activation proofs.
+They assume vanishing of the indicated gates on a trace, a snapshot
+matching the root and the ordinary owner data of the referenced
+output at creation. Both retain the explicit collision alternatives in
+`OrdinaryNullifier.Certified` and
+`NoteAuthentication.SnapshotCollision`.
+
+[`TransactPending.Checks.certified`](../../formal-verification/hash-based/arklib/SealStark/PendingSlot.lean)
+covers a real pending input in either transact slot. It adds the NKP
+permutation, giving 40 distinct permutations per input. The pending
+bit reaches NKP from PRE. The low and high position words at NKP
+come from the same two counters as the Merkle path. The row hashes
+the pending key tag, the precommitment forwarded to CM1, the five
+public scope words and those two position words. Three transitions
+keep the selected key until NF publishes the nullifier.
+
+`TransactPending.claim_refund` compares two such traces. The snapshots
+may differ by appended notes. The position and scope must agree, the
+public refund bits must select claim and refund respectively, and
+the note at that position must have the creator's pending opening.
+The result gives equal public nullifiers and identifies both spending
+public keys, or exhibits a discrepancy in the path or compared
+openings. It assumes neither equal secrets nor equal output digests.
+
+For the pool model, [`SettlementRoots.reachable`](../../formal-verification/hash-based/SealPool/SettlementRoots.lean)
+derives the scope and a prefix of the commitment log for every accepted
+statement. It follows direct calls, actions, consolidation and settlement
+of each batch row. A skipped row adds no statement. This induction needs
+no openings or extracted witnesses. `Recorded.refund_delay` proves
+that the chosen root was registered at least seven days before a
+successful refund. A direct call cannot register a new root and
+refund against it immediately. In a batch an early row is skipped.
+This is a bound on the root timestamp. The separate pool theorem
+`refundDelay` tracks insertion time under extraction and hash premises.
+
+[`TransactPending.accepted_claim_refund`](../../formal-verification/hash-based/arklib/SealStark/PendingHistory.lean)
+then takes two successful transaction records, each linked to its
+trace by the root, five scope limbs, refund flag and nullifier at the
+selected slot. It assumes openings matching the final commitment log
+and the creator's pending opening at the shared index. Both snapshots
+are prefixes of that log, in either order. The opposite refund flags
+distinguish the records. The pool's nullifier invariant makes their
+nullifiers distinct, so a claim and refund of that leaf together require
+a path, commitment or owner discrepancy. This conclusion is conditional
+on the public words matching those successful records.
+
+[`Reads.recorded`](../../formal-verification/hash-based/arklib/SealStark/PendingStatement.lean)
+derives that correspondence from a single canonical row read by the
+trace, the scope comparison and acceptance of the modeled statement
+for that row. The refund gate equates the pool's nonzero test with
+the AIR's test for one. `packed_recorded` uses the four-word loads
+and Montgomery reduction for a batch of up to 16 rows. It also recovers
+the exact prefix of encoded bytes, independently of the padding suffix.
+
+[`SpendOpening.Checked.unique`](../../formal-verification/hash-based/arklib/SealStark/CheckedSpends.lean)
+compares two enabled inputs at the same leaf index in a reachable pool.
+An input can occupy either transact slot or any of the eight consolidation
+slots. Its opening follows from the selected rows, including the share
+registers, secret, owner and authentication path. The public values must
+match a successful modeled record and its scope check. Consolidation
+uses 93 words, with eight nullifiers starting at word 8 and five scope
+limbs starting at word 88. The build checks the offsets and readers in
+`ConsolidatePV.sol` and `TransactPV.sol` against the model.
+
+Each recorded root selects a prefix of the final log. With the modeled
+node hash and zero leaf, both openings must match the occupied leaf
+at that index or expose a collision in a compared path. Matching leaves
+give matching nullifiers unless the note, owner or key comparisons expose
+a collision. Nullifier uniqueness both within a record and across the
+history then forces the same record and slot. In every collision case
+`ComparedCollision.witness` supplies two distinct inputs with the same
+`directHash` output. This argument needs no creator opening and gives
+no bound on the probability of finding such a pair.
+
+The proofs assume that the selected constraints vanish. Extracting
+a trace from an accepted proof, checking that deployed execution
+produces the modeled records and verifying the Rust exporter and
+Solidity translation remain open.
 
 To regenerate the modules and compare them with the production AIRs,
 run these commands from `crates/`. For a read-only check run only the
@@ -700,12 +871,16 @@ cargo test --locked --release -p seal-core --test note_gates
 ```
 
 Run `just formally-verify-stark-arklib` from the repository root and
-inspect the proof dependencies with both commands.
+inspect the proof dependencies with these commands.
 
 ```sh
 cd formal-verification/hash-based/arklib
 lake env lean ../evidence/DirectRootAxioms.lean
 lake env lean ../evidence/InputCommitmentAxioms.lean
+lake env lean ../evidence/PathScheduleAxioms.lean
+lake env lean ../evidence/InputSlotAxioms.lean
+lake env lean ../evidence/PendingSlotAxioms.lean
+lake env lean ../evidence/AcceptedInputsAxioms.lean
 ```
 
 The empty leaf is the eight-lane zero digest. On an enabled input, transact and

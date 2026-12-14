@@ -21,10 +21,12 @@ the sandbox, which needs no wallet and no tokens.
 
 ## Your account
 
-Choose **Open account**, then **Create a new account**. Choose a device password, save your recovery
-file (your 24 recovery words) and drop it back in to check it. There is no email, sign-in or reset.
-The words are your account: see [Backup & Recovery](RECOVERY.md). On another device or a mirror of
-the app, choose **Restore with recovery words**.
+Choose **Create account** and set a device password. Your account is ready. You can choose
+**Do this later** to explore. Before receiving money, save your recovery PDF offline. Open the PDF
+and enter the six-digit setup code in SEAL. The check happens on this device.
+
+Your 24 recovery words let you restore on another device. Keep an up-to-date encrypted backup too,
+since some incoming payments need additional data. See [Backup & Recovery](RECOVERY.md).
 
 > [!WARNING]
 >

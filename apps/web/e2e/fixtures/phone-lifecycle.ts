@@ -91,6 +91,9 @@ export async function createAndCheckAfterLeaving(
   await expect(
     create.getByRole("heading", { name: "Check your recovery file" }),
   ).toBeVisible();
+  await create
+    .getByRole("button", { name: "No code? Choose a recovery file" })
+    .click();
   // A tap opens the chooser; the page is left again while it is up.
   const chooser = page.waitForEvent("filechooser");
   await create.getByLabel("Your recovery file", { exact: true }).click();
@@ -100,7 +103,7 @@ export async function createAndCheckAfterLeaving(
     .getByRole("button", { name: "Check recovery file", exact: true })
     .click();
   await expect(
-    create.getByRole("heading", { name: "Print it, then delete the download" }),
+    create.getByRole("heading", { name: "Keep an offline copy" }),
   ).toBeVisible({ timeout: 30_000 });
   await create.getByRole("button", { name: "Done", exact: true }).click();
   await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });

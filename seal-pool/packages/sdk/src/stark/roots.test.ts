@@ -4,6 +4,7 @@
 // old committed root; an order filled later commits one first.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonRpcProvider, toBeHex } from "ethers";
+import { SEAL_POOL } from "./abi.js";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
@@ -243,6 +244,17 @@ describe("the root a proof names", () => {
     // A signer's estimate carries the decoded revert.
     expect(staleRoot({ revert: { name: "UnknownRoot" } })).toBe(true);
     expect(staleRoot(new Error("insufficient funds"))).toBe(false);
+  });
+
+  it("recognizes UnknownRoot in a wrapped RPC error or a wallet's short message", () => {
+    const data = SEAL_POOL.encodeErrorResult("UnknownRoot");
+    expect(staleRoot({ info: { error: { data } } })).toBe(true);
+    expect(staleRoot({ shortMessage: `execution reverted: ${data}` })).toBe(
+      true,
+    );
+    const unrelated = { info: {} };
+    unrelated.info = { error: unrelated };
+    expect(staleRoot(unrelated)).toBe(false);
   });
 });
 

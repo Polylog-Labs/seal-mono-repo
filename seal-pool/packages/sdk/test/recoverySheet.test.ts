@@ -42,6 +42,16 @@ describe("recovery sheet PDF", () => {
     expect(Buffer.from(recoverySheetPdf(phrase, account)).equals(Buffer.from(pdf))).toBe(true);
   });
 
+  it("keeps the optional setup code out of the attached recovery words", async () => {
+    const sheet = recoverySheetPdf(phrase, { ...account, setupCode: "012345" });
+    const rendered = latin1(sheet);
+    expect(rendered).toContain("(Setup code) Tj");
+    expect(rendered).toContain("(012345) Tj");
+    expect(attachment.exec(rendered)?.[3]).toBe(`${phrase}\n`);
+    expect(await readRecoverySheet(sheet)).toBe(phrase);
+    expect(() => recoverySheetPdf(phrase, { ...account, setupCode: "12345a" })).toThrow();
+  });
+
   it("prints each backup origin once without making it clickable or adding it to the words", async () => {
     const relayers = ["https://relay.example:8443", "http://127.0.0.1:9426", "https://relay.example:8443"];
     const sheet = recoverySheetPdf(phrase, { ...account, backupRelayers: relayers });

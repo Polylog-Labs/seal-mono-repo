@@ -39,6 +39,9 @@ use std::{
 use tokio::{net::TcpListener, process::Command, sync::watch, time};
 use zeroize::Zeroizing;
 
+mod handover;
+pub use handover::check_handover;
+
 /// Static operator-facing context. The underlying error may contain secrets.
 #[derive(Debug)]
 pub struct StartupFailure(pub &'static str);
@@ -90,7 +93,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     // operator's settings.
     config.load_measured_gas()?;
     // Each pricing and limit setting, and whether it is this release's default or the operator's.
-    direct::log("operator settings", config.policy_report()?);
+    super::diagnostics::settings(&config)?;
     let backup_max_bytes = super::backup::max_bytes()?;
     let lock = executor_lock(&config)?;
     if lock.try_lock().is_err() {
@@ -133,29 +136,25 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     // One client for the whole service: the engine, admission, solver and treasury share its
     // rate limit, with signing and submission ahead of background reads.
     let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
+    super::diagnostics::configure(&config, rpc.url());
     if config.chain_id == 1 {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
-        if run.rehearsal() {
-            let info = rpc.request("anvil_nodeInfo", json!([])).await?;
-            let anchor = run.deployment["fork"]["blockNumber"]
-                .as_u64()
-                .context("Missing rehearsal block")?;
+        if let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
+            && !endpoint.is_empty()
+        {
             ensure!(
-                info["forkConfig"]["forkBlockNumber"].as_u64() == Some(anchor),
-                "Rehearsal is on another fork"
+                !run.rehearsal(),
+                "Use a local solver configuration for rehearsals"
             );
-            let block = rpc
-                .request(
-                    "eth_getBlockByNumber",
-                    json!([format!("{anchor:#x}"), false]),
-                )
-                .await?;
             ensure!(
-                block["hash"].is_string() && block["hash"] == run.deployment["fork"]["blockHash"],
-                "Rehearsal fork hash mismatch"
+                env::var(super::solver::KEY).is_ok_and(|key| !key.is_empty()),
+                "Ethereum routing needs a separate SEAL_SOLVER_PRIVATE_KEY"
             );
+            bind_ethereum_solver(&mut config, seal_pool(&run.deployment)?, endpoint)?;
+            config.validate()?;
         }
+        run.check_fork(&rpc).await?;
     }
     let head = rpc.head(&config).await.context(StartupFailure(
         "Cannot read the blockchain head. Check RPC availability, chain ID and head freshness.",
@@ -498,11 +497,35 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
         Ok(finished) => finished?,
         Err(_) => abandoned.push("relayer_command"),
     }
+    super::diagnostics::flush();
     direct::log(
         "shutdown",
         json!({"stage":"complete","abandoned":abandoned}),
     );
     drop(lock);
+    Ok(())
+}
+
+/// Apply the opt-in profile only in memory, so the endpoint stays in the
+/// private environment and removing the opt-in disables the filler on restart.
+fn bind_ethereum_solver(config: &mut Config, seal: &Value, endpoint: String) -> Result<()> {
+    ensure!(
+        config.chain_id == 1 && config.solver.is_none(),
+        "Use either explicit solver settings or SEAL_SOLVER_PRIVATE_RPC_URL on Ethereum"
+    );
+    let contract = serde_json::from_value::<Address>(seal["routeSolver"].clone())?;
+    let adapter = serde_json::from_value::<Address>(seal["intentAdapter"].clone())?;
+    ensure!(
+        config.intent_adapter == Some(adapter)
+            && config.code_hashes.contains_key(&adapter)
+            && config.code_hashes.contains_key(&contract),
+        "The selected deployment must pin the intent adapter and route solver"
+    );
+    config.solver = Some(super::solver::ethereum_defaults(
+        contract,
+        config.max_fee_per_gas_wei.clone(),
+        endpoint,
+    ));
     Ok(())
 }
 
@@ -847,6 +870,30 @@ impl Run {
         self.deployment["local"] == true
             && self.deployment["chainId"] == 1
             && self.deployment["fork"]["chainId"] == 1
+    }
+
+    async fn check_fork(&self, rpc: &Rpc) -> Result<()> {
+        if self.rehearsal() {
+            let info = rpc.request("anvil_nodeInfo", json!([])).await?;
+            let anchor = self.deployment["fork"]["blockNumber"]
+                .as_u64()
+                .context("Missing rehearsal block")?;
+            ensure!(
+                info["forkConfig"]["forkBlockNumber"].as_u64() == Some(anchor),
+                "Rehearsal is on another fork"
+            );
+            let block = rpc
+                .request(
+                    "eth_getBlockByNumber",
+                    json!([format!("{anchor:#x}"), false]),
+                )
+                .await?;
+            ensure!(
+                block["hash"].is_string() && block["hash"] == self.deployment["fork"]["blockHash"],
+                "Rehearsal fork hash mismatch"
+            );
+        }
+        Ok(())
     }
 
     fn require_rehearsal_rpc(&self, url: &str) -> Result<()> {
@@ -2099,6 +2146,32 @@ mod tests {
     use super::{requested_subsidy, *};
     use alloy::primitives::Address;
     use std::{env, ffi::OsStr};
+
+    #[test]
+    fn default_ethereum_solver_requires_both_pins_and_preserves_explicit_settings() {
+        let mut config = support::config();
+        let adapter = Address::repeat_byte(1);
+        let contract = Address::repeat_byte(2);
+        let seal = json!({"intentAdapter":adapter, "routeSolver":contract});
+        let bind =
+            |c: &mut Config| bind_ethereum_solver(c, &seal, "https://private.example".into());
+        config.chain_id = 1;
+        config.intent_adapter = Some(adapter);
+        config.code_hashes.insert(adapter, "a".into());
+        assert!(bind(&mut config).is_err());
+        config.code_hashes.insert(contract, "b".into());
+        bind(&mut config).unwrap();
+        let solver = config.solver.as_ref().unwrap();
+        assert_eq!(solver.contract, contract);
+        assert_eq!(solver.fee_tiers, [100, 500, 3000, 10000]);
+        assert_eq!(solver.via.len(), 3);
+        assert_eq!(solver.max_fee_per_gas_wei, config.max_fee_per_gas_wei);
+        assert!(solver.min_gas_margin_bps > 0);
+        assert!(bind(&mut config).is_err());
+        config.chain_id = 11155111;
+        config.solver = None;
+        assert!(bind(&mut config).is_err());
+    }
 
     /// A missing seed also points at `make reset`, which an environment from before X-Wing needs.
     /// Another missing key does not.

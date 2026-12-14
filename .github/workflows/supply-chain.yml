@@ -61,6 +61,7 @@ jobs:
           echo "$OSV_SCANNER_SHA256  $scanner" | sha256sum --check --strict
           chmod +x "$scanner"
           "$scanner" scan source --config config/osv-scanner.toml \
+            --lockfile clients/memo/package-lock.json \
             --lockfile config/npm/package-lock.json \
             --lockfile intent-service-rs/Cargo.lock \
             --lockfile seal-cli/Cargo.lock \

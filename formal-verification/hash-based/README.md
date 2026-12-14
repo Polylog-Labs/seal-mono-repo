@@ -149,8 +149,10 @@ At inclusion the note must still be live. The dummy must remain unused and
 distinct from the real nullifier. The tree needs room for three leaves. The
 withdrawal proof uses the same opening, hash and extraction assumptions as
 `directWithdrawal`. The caller may differ from the recipient. For Aave, the
-positive redemption amount comes from the reserve **at inclusion** and the
-withdrawal must succeed. Settlement marks exactly the two nullifiers in the
+redemption amount comes from the reserve **at inclusion** and the withdrawal
+must succeed. In the exact-transfer model, a positive quote at preparation
+suffices for the nonzero check at inclusion (`AfterCommit.positive`).
+The exit theorem bounds the payment below by the quote at preparation. Settlement marks exactly the two nullifiers in the
 statement. A failed ETH push credits the recipient. After the
 deadline, `DirectExit.expired` rules out a successful direct step.
 
@@ -174,6 +176,38 @@ one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
 preserve or increase the backing per share. The immediate redemption quote for
 just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
+
+[`AaveRate.step`](SealPool/AaveStability.lean) lifts the comparison to the
+rounded redemption quote for a fixed number of shares. It handles every
+successful call, including skipped rows and multiple payouts in one batch.
+`AfterCommit.quote` then gives a lower bound across any number of calls. This
+assumes exact reserve credits and debits and nonnegative accrual. It says
+nothing about whether the holder still owns the shares or can get included.
+
+The [scaled reserve fixture](../../seal-pool/packages/contracts/test/seal/mocks/MockAave.sol)
+rounds the credited units down, the debited units up and the balance read
+down. For that arithmetic, [`ScaledReserve`](SealPool/ScaledReserve.lean)
+proves a separate bound. At a fixed positive index, an incumbent who keeps
+their shares can lose at most `ceil(index / 10^27)` smallest underlying units
+of quote **per** other supply or redemption. The proof includes rounding of
+the share amount and both balance reads.
+
+[`ScaledReserve.History.exit`](SealPool/ScaledHistory.lean) allows a
+nondecreasing positive index between calls. Add the ceiling above at each
+supply or burn, using that call's index. If the original quote exceeds this
+sum, a holder who retains their shares has a positive quote of at least the
+difference. For example, with two calls at indices of 1.1 and 1.2 times
+`10^27`, an original quote of 100 still quotes at least 96. Accrual alone
+costs nothing. The estimate need not be tight and gives no positivity
+guarantee for smaller quotes.
+
+`ScaledReserve.debit_le` derives that the rounded-up debit fits the scaled
+balance from the share bound. The Solidity test `testFuzz_scaled_history_exit`
+checks six pairs of other deposits and withdrawals with changing indices,
+then redeems the retained shares. It uses the mock reserve and verifier.
+Liquidity, inclusion, losses, overflow and equivalence to the deployed
+reserve remain separate checks.
+
 The [quote arithmetic proof](SealPool/QuoteArithmetic.lean) checks the corresponding
 unsigned 256-bit additions, multiplication and division. For any reachable state,
 assuming extraction for accepted proofs, the supply of each position plus the
@@ -194,6 +228,36 @@ adjusted multiplier, rounding down. The proof covers the expression in the
 source. The actual balance reads, reserve transfers and compiled implementation
 still need independent checks.
 
+### ETH delivery and claims
+
+A rejected push records a deferred payment. A later successful claim records a
+second payment for that same obligation. Adding both entries overstates what
+the pool paid. [Credits.lean](SealPool/Credits.lean) sums successful ETH deliveries
+and counts a failed push only while the credit is outstanding.
+
+For every address and every modeled execution from construction,
+`Credits.History.exactly` proves
+
+    ETH sent + outstanding ETH credit = ETH due from the calls
+
+`Credits.owed` derives the right side from the statements, the redemption prices
+and the fee recipients. It uses the caller as the action recipient, applies the
+direct relayer fallback, and uses ordered batch replay and grouped fees for settled
+rows. A claim adds nothing to this side. The same address can receive both parts.
+`Credits.reachable` covers every reachable state. If a caller with a nonzero credit
+accepts ETH, `Credits.History.collect` constructs a claim that completes delivery
+and rules out another immediate claim by the same address.
+
+The model includes successful calls. It assumes the payment outcomes supplied by
+the environment. It does not verify external code, atomic rollback in the EVM,
+transaction inclusion or the generated verifier. Two Solidity tests exercise
+those accounting checks on the pool using the mock direct verifier and the
+real 16-slot batch fixture respectively.
+
+```sh
+just test-contracts --match-test 'testFuzz_eth_credit_history|test_batch_credits_survive_failed_claim_and_replay'
+```
+
 ### Batch payments
 
 [`BatchPayout.replay_iff`](SealPool/BatchPayout.lean) relates an executable
@@ -202,6 +266,31 @@ state, environment and decoded slots, a successful replay gives exactly one
 final state. A failed replay means there is no successful step. A single
 invalid static check rules out the entire batch, even on a skipped row.
 The Aave cap includes skipped rows.
+
+[`BatchPayout.replay_inTime`](SealPool/BatchExpiry.lean) compares replay with
+the same ordered rows after removing those past their deadlines. It fixes the
+starting state and block time. Rows at the deadline stay in the batch. The
+original batch must fit both caps, every removed row must pass its static
+checks and at least one row must remain. Under those conditions, the two
+replays agree on failure or return the same post-state, ordered payouts and
+statuses of surviving rows. The proof filters statuses by row index because
+an unknown root takes precedence over expiry. `expired_rows_isolated` gives
+the same equivalence for the model's pool steps. If every row has expired,
+`all_expired` proves that an enabled batch meeting its static checks can
+execute with no change of state.
+
+The comparison concerns the pool loop after verification. Removing a row
+changes the certified input. The theorem gives no permission to edit a proof
+or reuse it on another input. Gas costs, transaction inclusion, external
+contract behavior and agreement with deployed bytecode remain separate checks.
+
+The [Solidity comparison](../../seal-pool/packages/contracts/test/seal/BatchSettlement.t.sol)
+runs all 256 patterns of eight ETH withdrawals. Each row is at its deadline or
+one second late. The test compares the filtered and original calls from the
+same snapshot and checks the commitment root, leaf count, asset balance,
+shares, fees, recipients and both nullifiers per row. It uses a digest verifier
+to bind the two different input lists in the fixture. `just test-batch-payouts`
+separately checks the fixed certified batch against the Lean replay.
 
 [`BatchStatus.classify`](SealPool/BatchStatus.lean) applies skip reasons in
 pool order. A missing root takes precedence over expiry, followed by spent
@@ -253,8 +342,9 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
+| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect` | **proved** for each [payee and history](#eth-delivery-and-claims) |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
-| 3 Aave rounding | `AaveRate.deposit`, `AaveRate.redeem`, `AaveRate.roundTrip` | **proved** for the modeled state changes |
+| 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
 | 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
 | 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
@@ -420,6 +510,147 @@ It pins ArkLib and its dependencies in its Lake manifest.
   field equations, including Booleanity of the 16 range lanes and 21 carry bits.
   It reuses the primality certificate and field from ArkLib's CompPoly dependency.
   Its conclusion supplies the balance equation used by the note-binding proof.
+* [Balance.direct, Balance.packed and Balance.consolidation](arklib/SealStark/BalanceStatement.lean)
+  derive that integer equality from vanishing Rust expressions on a single trace.
+  The [exporter](../../crates/seal-core/tests/note_gates/balance.rs) finds each
+  expression by its compiled gate and body, then writes the original expression.
+  [BalanceRows](arklib/SealStark/BalanceRows.lean) checks the initial selector,
+  the transition factor and the signed coefficient on every row before the
+  carries. The consolidation input column repeats every 64 rows while its
+  single output selector spans the trace. All 21 carry bits are checked,
+  including the carry whose lanes cross into the next row. Both profiles
+  connect the eight rotations and any held registers to every input and
+  output. The transact proof also checks the payout range and the eight
+  public limbs starting at word 54. Packing those limbs gives the same
+  payout as the canonical direct or 304-byte settlement slot. Consolidation
+  has zero payout.
+
+  From `crates/`, run `cargo test --locked --release -p seal-air --test share_schedules`
+  and `cargo test --locked --release -p seal-core --test note_gates` to check the
+  schedules and exports. After the Lean build, run
+  `lake env lean ../evidence/BalanceAxioms.lean` from `arklib/`.
+  The result concerns the values in the registers. It still needs a proof
+  that deployed verifier acceptance supplies such rows and that the checked
+  outputs are the notes the pool appends. It does not establish aggregation
+  soundness or the success of a payout.
+* [AssetRows.opened and AssetRows.packed](arklib/SealStark/AssetStatement.lean)
+  tie that balance and the public asset to the same trace. The
+  [exporter](../../crates/seal-core/tests/note_gates/asset.rs) reads six asset
+  transitions for each circuit, two payout tests and six public words.
+  [AssetRows](arklib/SealStark/AssetRows.lean) carries these words unchanged to
+  the input commitment rows. On row 136 the eight bounded payout limbs sum
+  to zero in the field exactly when the integer payout is zero. A positive
+  payout names the asset in the extracted input note. A zero payout publishes
+  six zero words. The packed version uses the canonical bytes of the same
+  populated slot. `AssetRows.consolidation` connects each checked input to the
+  common private asset on its trace.
+
+  These results assume the input opening gates, the node hash relation and
+  vanishing of the specified gates on the given trace. They do not prove
+  asset registration, output openings, payment delivery or extraction from
+  an accepted proof. Run the export check above and
+  `lake env lean ../evidence/AssetAxioms.lean` from `arklib/`.
+* [OutputRows](arklib/SealStark/OutputRows.lean) checks the two Poseidon
+  rows for each of the three transact outputs and the consolidation output.
+  The [exporter](../../crates/seal-core/tests/note_gates/output.rs) finds the
+  32 public digest gates. The openings use the same asset register and
+  range-checked shares as the running sum. The share selector at transact
+  output rows is negative one. Only its nonzero value is needed.
+  [OutputStatement](arklib/SealStark/OutputStatement.lean) gives the same
+  result for a canonical populated settlement slot.
+
+  [OutputRows.Checks.amounts](arklib/SealStark/SettlementAmounts.lean)
+  constructs the `TransactSettlement.AmountRows` witness from the checked
+  trace and the 76 public words. This covers both input commitment rows,
+  including dummy inputs, and all three output commitments. It assumes the
+  selected equations vanish. Merkle membership, key routing, the ledger
+  snapshot and proof extraction are separate obligations. After the Lean
+  build, run `lake env lean ../evidence/OutputAxioms.lean` from `arklib/`.
+* [SettlementInputs](arklib/SealStark/SettlementInputs.lean) constructs
+  `TransactSettlement.Extracted` for a direct transact trace. Both input
+  positions use the path, key and flag from their actual rows, including
+  dummy slots. It derives the ordinary and pending key equations, the
+  refund bit, and the amounts above for a single set of 76 public words.
+  `Checks.certified` proves the conditional authorization and integer
+  share balance results, preserving the explicit collision alternatives.
+  The pool supplies its snapshot and the node and zero hash rules.
+  A note in this snapshot needs a precommitment, asset and share amount.
+
+  [InputEvidence](arklib/SealStark/TransactSettlement.lean) recovers
+  the owner and blind from the enabled input itself. The scoped
+  nullifier uses the authenticated index. A pending claim and refund
+  choose different key roles but use the same nullifier formula. For
+  any creator opening of the indexed note, the same authorization must
+  hold or the two ownership computations must exhibit a collision.
+  The other alternatives identify a conflict between the trace and
+  snapshot commitments, or between the two Merkle paths. No opening
+  of an unrelated precommitment is needed.
+
+  [SettlementTree](arklib/SealStark/SettlementTree.lean) supplies the
+  recursive client premise from those gates. `sixteen_from_traces`
+  covers the packed 16-slot route, with the public words in recursive
+  order and the reference Poseidon permutation. Only settled slots need
+  registered roots. The extraction premise still has to supply satisfying
+  client traces, recursive sponge and re-export checks, and K, W and R
+  rows for the authenticated claims. Run
+  `lake env lean ../evidence/SettlementAxioms.lean` from `arklib/`.
+* [SettlementSnapshot](arklib/SealStark/SettlementSnapshot.lean) connects
+  this result to one reachable pool state and a successful batch step.
+  [BatchStates](SealPool/BatchStates.lean) reconstructs the state at
+  each slot in order, using the same statuses and payment rows as
+  `BatchPayout.replay`. Spent flags and balances can change between rows.
+  The root registry stays fixed for this loop.
+
+  `settle_packed` selects a prefix of the initial log for every settled
+  slot and checks the deployment scope, expiry and refund delay. The same replay
+  accounts for the grouped payouts. Skips require no membership or
+  authorization claim. The statement
+  decoder and scope comparison, a valid opening of the initial log,
+  hash correspondence, canonical field checks and trace extraction are
+  still hypotheses. The statement retains collision alternatives. It
+  does not derive satisfying traces from verifier bytecode or prove
+  equivalence to the EVM loop. Run
+  `lake env lean ../evidence/SnapshotAxioms.lean` from `arklib/`.
+* [BatchEffects](SealPool/BatchEffects.lean) determines the writes
+  for the exact status list returned by a successful replay. Concatenate
+  the settled slots' three commitments and two nullifiers per slot in
+  wire order. These commitments are the entire new suffix of the tree.
+  The nullifiers are distinct and previously unspent. The final spent
+  set is exactly their union with the old set. Each position loses
+  exactly the sum of its settled public share amounts.
+
+  [SettlementEffects](arklib/SealStark/SettlementEffects.lean) expresses
+  these changes in the public words of the packed statement. In the
+  certified branch of `settle_packed`, the same traces that justify the
+  inputs open all appended commitments. Mapping the extended list of
+  notes back to commitments yields the final log. This does not provide
+  opening keys for new precommitments or guarantee future spendability.
+  The extraction, decoding and collision qualifications above still apply.
+  From `arklib/`, run `lake env lean ../evidence/EffectAxioms.lean`.
+* [DirectSettlement](arklib/SealStark/DirectSettlement.lean) uses all
+  76 calldata words for the direct path. Two checked arrays read by
+  the same trace are equal. Six little-endian 27-bit limbs determine
+  the position. The eight 16-bit payout limbs give the same integer
+  as the share balance. Each of the eight context limbs matches the
+  corresponding 30 bits of the modeled context hash.
+
+  `settle` selects a prefix from the reachable pool state and certifies
+  the spent notes against that snapshot. It appends the three output
+  notes from the same trace to the **full** log, even for an older root.
+  [DirectEffects](SealPool/DirectEffects.lean) accounts for the fresh
+  nullifiers, the shares burned at each position and each payee's
+  receipts, including ETH still owed after a failed push. This covers
+  the pool step shared by `transact` and `transactForAction`. It leaves
+  subsequent adapter actions outside the theorem.
+
+  The theorem assumes a successful modeled step, a log of notes,
+  the public checks and hash functions, and satisfying
+  trace equations. It retains the collision alternatives. Computing the
+  Keccak preimage, extracting the trace from a proof and connecting the
+  deployed runtime to the model remain open. From `arklib/`, run
+  `lake env lean ../evidence/DirectSettlementAxioms.lean`. The example
+  there witnesses the state effects for a failed ETH push with a free
+  term hash. It does not supply an AIR trace.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
@@ -429,7 +660,32 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `checks_iff`, `reject_changed_lane` and `witness` characterize the gates
   and give both a rejection result and a construction for arbitrary
   public words. From `arklib/`, run `lake env lean ../evidence/DirectRootAxioms.lean`.
-  [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#6-1-empty-merkle-leaves-and-backing).
+  [Scope and regeneration](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing).
+* `SealStark.PathSchedule.Schedule.inputRows` reconstructs the 32 Merkle
+  steps and both index counters from 54 more emitted equations. It keeps
+  the direction bits shared between selection and index reconstruction.
+  `Schedule.occupied` rules out a missing leaf unless the rows give a
+  collision. `Schedule.ordinary` connects the same index to the published
+  nullifier under the owner, amount, note, hash and publication hypotheses
+  listed in the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing).
+  From `arklib/`, run `lake env lean ../evidence/PathScheduleAxioms.lean`.
+* `SealStark.PathSchedule.Schedule.ordinary_from_sparse` derives the
+  ordinary input's commitment, position and published nullifier from
+  one trace and one public word vector. It uses the two commitment rows,
+  the key, the nullifier and the 32 path steps. The proof checks that
+  these 36 permutation rows per input are distinct and within the trace.
+  `Amount.Checks.gates` derives the eight range-checked limbs at CM from
+  the bit, rotation and hold equations exported in `AmountData.lean`.
+  `TransactOwner.correct` connects that NK secret to PK and follows
+  the public refund bit and pending flag to the precommitment.
+  `ConsolidateOwner.correct` follows the same register over the four
+  transitions from PK to NK. `OwnerSchedule` counts three and two extra
+  permutations respectively. The two concrete statements
+  `transact_ordinary` and `consolidate_ordinary` require vanishing gates,
+  creation of the referenced ordinary output and a matching snapshot.
+  They retain the explicit collision alternatives.
+  See the [row map](../../docs/hash-based/SOUNDNESS.md#61-empty-merkle-leaves-and-backing)
+  and run `lake env lean ../evidence/InputSlotAxioms.lean` from `arklib/`.
 * `SealStark.NotePath.ledger_conservation` connects that equation to a snapshot.
   At each enabled input it follows the commitment into a 32-level path, reconstructs
   the index from two 16-bit counters and looks up the creator's note. The eight
@@ -467,6 +723,35 @@ It pins ArkLib and its dependencies in its Lake manifest.
   public nullifiers agree and that each spending key hashes to the party
   selected by the refund bit, or gives a collision among the compared
   ownership or note blocks. Both spends use the same five public scope lanes.
+* [`TransactPending.claim_refund`](arklib/SealStark/PendingSlot.lean) applies
+  that statement to both slots of the direct transact layout, including
+  a claim and refund in different slots. Sixteen more equations from
+  `pending_key_export` bind the pending key tag, scope, position words
+  and digest selection. The index comes from the path. Each trace uses
+  40 distinct permutations per input, including NKP. The theorem keeps
+  the snapshot and creation hypotheses and the collision alternatives.
+  It does not imply extraction from verifier acceptance or enforcement
+  of the refund deadline.
+* [`SettlementRoots.reachable`](SealPool/SettlementRoots.lean) derives a
+  prefix of the commitment log and the pool scope for each accepted
+  statement, without extracting a witness. In
+  [`TransactPending.accepted_claim_refund`](arklib/SealStark/PendingHistory.lean)
+  the two roots can therefore refer to prefixes in either order. The
+  proof assumes that the public words match two successful records
+  and that the commitment log has the supplied openings. The pool
+  cannot have accepted the same nullifier twice, so successful claim
+  and refund of one pending leaf require a discrepancy in the path,
+  note or owner hashes. `Recorded.refund_delay` proves the seven-day
+  delay from registration of the selected root in direct calls,
+  actions and successful batch rows. This uses the public refund flag.
+* [`Reads.recorded` and `packed_recorded`](arklib/SealStark/PendingStatement.lean)
+  derive the selected fields from a single canonical 76-word row and
+  the scope comparison. The packed version follows the four-word
+  decoder and recovers the exact batch bytes before padding. Both
+  require acceptance of the corresponding modeled statement. The
+  refund gate makes the pool's nonzero test and the circuit's test
+  for one agree. From `arklib/`, run
+  `lake env lean ../evidence/PendingSlotAxioms.lean`.
 * `SealStark.OrdinaryNullifier.certified` checks ordinary nullifier derivation
   in transact and consolidation. The transact C register crosses seven
   transitions. Consolidation feeds the key directly into NF and selects the
@@ -475,6 +760,18 @@ It pins ArkLib and its dependencies in its Lake manifest.
   across either schedule or a collision in the compared PK, ownership or
   note-commitment blocks. The test checks all eight consolidation selectors
   at each input's NF row against the symbolic AIR and periodic columns.
+* [`SpendOpening.Checked.unique`](arklib/SealStark/CheckedSpends.lean)
+  compares enabled inputs at the same tree index. Either they belong to
+  the same accepted record and slot, or two distinct inputs to the concrete
+  hash have equal outputs. It covers transact, packed transact and
+  consolidation, including pairs within one record. Each input can have
+  a different trace and root. The proof derives the openings from the
+  selected equations, uses the recorded prefix for each root and checks
+  the published nullifier against the record. It assumes reachable model
+  state, matching public words and scope, and agreement on the node hash
+  and zero leaf. The source checks include the 93-word consolidation
+  layout. To inspect the dependencies, run
+  `lake env lean ../evidence/AcceptedInputsAxioms.lean` in `arklib/`.
 * `SealStark.PermutationRows.canonical_digest` proves that every satisfying
   Poseidon1-16 row has the digest obtained by solving its equations in column
   order. The Rust test checks all 148 permutation assertions in both direct
@@ -778,7 +1075,18 @@ It pins ArkLib and its dependencies in its Lake manifest.
   first challenge for fresh, distinct leaf keys in a shared random oracle.
   `TraceZeta.fresh_pair` delays installing those keys until after the
   second draw for a supplied public commitment rule, preserving the
-  continuation and final cache. `DigestRoute.mixed`
+  continuation and final cache. With independent uniform salts,
+  [`TraceObserver.adaptive`](arklib/SealStark/TraceHistory.lean) removes
+  the private trace table from the observer's simulation. It charges
+  duplicate keys and earlier and later calls at the trace length.
+  [`TraceObserver.repeated`](arklib/SealStark/TraceSessions.lean) allows
+  the next request to depend on earlier replies from the same oracle.
+  The bound counts pairs of rows both within and across traces of one
+  direct profile. `change_rows` compares two private row strategies with
+  the same public behavior at each state.
+  The [bound and assumptions](evidence/WITHDRAW_TRANSCRIPT.md#adaptive-queries-before-openings)
+  stop before the first opening.
+  `DigestRoute.mixed`
   interleaves adaptive raw calls, private coins and both bounded direct
   samplers. For `Q` public requests it proves at most `Q` recognized
   first-digest calls and `Q * max 1 fuel` total digest calls.

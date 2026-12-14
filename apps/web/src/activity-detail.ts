@@ -795,7 +795,7 @@ function sendDetail(facts: Facts, { format }: DetailContext): Draft {
     return {
       title: en("Reclaimable send"),
       summary: en(
-        "You can take it back 7 days after sending if it isn’t claimed.",
+        "If unclaimed, you can take it back 7 days after the pool first includes it in a committed root.",
       ),
       status,
       rows: [amount, to],

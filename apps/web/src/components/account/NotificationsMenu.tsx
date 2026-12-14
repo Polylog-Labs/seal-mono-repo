@@ -40,6 +40,7 @@ export function NotificationsMenu({
   checkPassword,
   changePassword,
   openBackup,
+  openRecovery,
   payments = [],
   viewPayments,
   dismissPayments,
@@ -50,6 +51,7 @@ export function NotificationsMenu({
   changePassword?: () => void;
   /** Opens the automatic backup setup in the account dock. */
   openBackup?: () => void;
+  openRecovery?: () => void;
   /** Payments received since they were last looked at: one entry for them all. */
   payments?: readonly ArrivedPayment[];
   viewPayments?: (payments: readonly ArrivedPayment[]) => void;
@@ -88,7 +90,9 @@ export function NotificationsMenu({
   // Backup keys derive from the recovery words, so automatic backup works on every SEAL site.
   const offerAutomatic = openBackup && automaticOff;
   const due = passwordCheckDue(session.address);
+  const recovery = !session.vault.recoveryVerifiedAt && openRecovery;
   const count =
+    (recovery ? 1 : 0) +
     (payments.length ? 1 : 0) +
     (backup ? 1 : 0) +
     (folder && !covered ? 1 : 0) +
@@ -130,6 +134,33 @@ export function NotificationsMenu({
               </span>
               <strong>{t("You’re all caught up.")}</strong>
               <p>{t("Payments and account reminders appear here.")}</p>
+            </div>
+          )}
+          {recovery && (
+            <div className="notification-item">
+              <ShieldAlert
+                className="notification-icon"
+                size={18}
+                aria-hidden="true"
+              />
+              <div>
+                <strong>{t("Save your recovery file")}</strong>
+                <p>
+                  {t(
+                    "Your device password only works here. If you lose this device, you’ll need your 24 words.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="button secondary small-button"
+                  onClick={() => {
+                    setOpen(false);
+                    recovery();
+                  }}
+                >
+                  {t("Save and check")}
+                </button>
+              </div>
             </div>
           )}
           {payments.length > 0 && (

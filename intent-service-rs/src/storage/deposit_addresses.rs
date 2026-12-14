@@ -1,9 +1,8 @@
 //! The deposit addresses this relayer watches (`migrations/031_deposits.sql`), in the main
 //! database, so every executor lane sharing it watches one list and a restart keeps it.
 //!
-//! An address is registered with its terms only. Who registered it is not stored with it: each
-//! client's registrations are counted per UTC day in a table of their own, which holds no
-//! address, and its times are kept to the hour, not the second it was registered. Lanes take due
+//! Registration stores only the watch, with registration times rounded to the hour. The caller
+//! checks its in-memory budget without giving the database a client identifier. Lanes take due
 //! addresses with `FOR UPDATE SKIP LOCKED`, so no two read or sweep one address at once.
 //!
 //! The list cannot be held full (#354): an address that never received funds is watched for
@@ -114,17 +113,16 @@ pub enum Refused {
 
 /// Registers `address` with `terms`, or renews its watch: either way it is watched from `now`
 /// for `unfundedHours` while it has never been funded, `expireDays` once it has, and checked at
-/// once. A renewal counts against no limit. A new address counts against the client's day, when
-/// the client is known (`None` for Tor clients without a circuit, who share one identity), and
-/// against `maxWatched`; when the list is full, the unfunded address registered first is dropped
-/// for it. `from_block` is where screening starts looking for its funders.
+/// once. A renewal counts against no limit. A new watch needs a slot from `admit_new` and room
+/// under `maxWatched`. A full list can evict the oldest unfunded address. `from_block` is where
+/// screening starts looking for funders.
 #[allow(clippy::too_many_arguments)]
 pub async fn register(
     pool: &Pool,
     scope: Scope,
     address: Address,
     terms: &Terms,
-    client: Option<&[u8]>,
+    admit_new: impl FnOnce() -> bool,
     limits: &DepositSweeps,
     from_block: u64,
     now: u64,
@@ -135,7 +133,6 @@ pub async fn register(
     let now_i = i64::try_from(now)?;
     let hour = i64::try_from(now / 3_600 * 3_600)?;
     let from_block = i64::try_from(from_block)?;
-    let day = i64::try_from(now / 86_400)?;
     let mut db = pool.get().await.context("deposit addresses unavailable")?;
     let tx = db.transaction().await?;
     tx.batch_execute("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")
@@ -172,28 +169,6 @@ pub async fn register(
         &[&chain, &factory, &address.as_slice()],
     )
     .await?;
-    if let Some(client) = client {
-        tx.execute(
-            "DELETE FROM seal_deposit_addresses.clients WHERE day<$1",
-            &[&day],
-        )
-        .await?;
-        let counted = tx
-            .query_opt(
-                "INSERT INTO seal_deposit_addresses.clients(client,day,registrations) VALUES($1,$2,1)
-                 ON CONFLICT(client,day) DO UPDATE SET registrations=clients.registrations+1
-                 WHERE clients.registrations<$3 RETURNING registrations",
-                &[
-                    &client,
-                    &day,
-                    &i32::try_from(limits.per_client_per_day)?,
-                ],
-            )
-            .await?;
-        if counted.is_none() {
-            return Ok(Err(Refused::ClientLimit));
-        }
-    }
     let active: i64 = tx
         .query_one(
             "SELECT count(*) FROM seal_deposit_addresses.watched WHERE chain_id=$1 AND factory=$2 AND expires_at>$3",
@@ -215,6 +190,11 @@ pub async fn register(
         if evicted == 0 {
             return Ok(Err(Refused::Full));
         }
+    }
+    // A refusal rolls back any eviction. Charge just before writing a new watch, so
+    // renewals and a full list are free. A failed or uncertain write still spends its slot.
+    if !admit_new() {
+        return Ok(Err(Refused::ClientLimit));
     }
     let row = tx
         .query_one(
@@ -325,7 +305,7 @@ pub async fn save(pool: &Pool, scope: Scope, row: &Watched) -> Result<()> {
     Ok(())
 }
 
-/// Deletes addresses expired more than `KEEP_EXPIRED_SECONDS` ago, and past days' client counts.
+/// Deletes addresses expired more than `KEEP_EXPIRED_SECONDS` ago.
 /// Returns how many addresses it deleted.
 pub async fn prune(pool: &Pool, scope: Scope, now: u64) -> Result<u64> {
     let (chain, factory) = keys(scope)?;
@@ -340,11 +320,6 @@ pub async fn prune(pool: &Pool, scope: Scope, now: u64) -> Result<u64> {
             ],
         )
         .await?;
-    db.execute(
-        "DELETE FROM seal_deposit_addresses.clients WHERE day<$1",
-        &[&i64::try_from(now / 86_400)?],
-    )
-    .await?;
     Ok(deleted)
 }
 

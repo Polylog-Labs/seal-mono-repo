@@ -116,12 +116,16 @@ try {
 
   console.log("== 1. activity");
   await fundLocalToken(rpc, anvil.url, USDC.address, keys[1], parseUnits("10000", 6));
+  const needsKey = /A key proof needs an ordinary note/;
+  await assert.rejects(buildStatement(alice), needsKey);
   await alice.deposit(aliceSigner, USDC_IDLE, parseUnits("1000", 6), 1n);
   await alice.deposit(aliceSigner, USDC_IDLE, parseUnits("500", 6), 1n);
   const pending = await alice.transfer(aliceSigner, USDC_IDLE, parseUnits("100", 6), bob.paymentAddress());
+  assert.equal((await bob.importPayment(pending.file)).onChain, true);
+  // Bob can see the payment. Its public nullifier still cannot prove control of his key.
+  await assert.rejects(buildStatement(bob), needsKey);
   await alice.directSend(aliceSigner, USDC_IDLE, parseUnits("50", 6), bob.paymentAddress());
   await alice.withdraw(aliceSigner, USDC_IDLE, parseUnits("200", 6), keys[0], 1n);
-  await bob.importPayment(pending.file);
   await bob.claim(bobSigner, pending.commitment);
   await rpc.send("evm_mine", []);
 
@@ -169,6 +173,17 @@ try {
   assert.equal(a.activity.rows[4].recipient, keys[0]);
   assert.equal(a.activity.rows[2].reclaimable?.[0].status, "claimed");
   assert.equal(a.activity.balances[0].shares, parseUnits("1150", 6).toString());
+  // A live screening outage must leave the signed answers intact and the current ones unknown.
+  const offline = await verifyStatement(a.statement, rpc, {
+    helpers: prover,
+    deployment,
+    screening: async () => {
+      throw new Error("Screening unavailable");
+    },
+  });
+  assert.equal(offline.valid, true);
+  assert.equal(offline.screening.now, undefined);
+  assert.deepEqual(offline.screening.addresses, [{ address: keys[1], stated: false, now: undefined }]);
   const b = await made("bob", bob);
   assert.deepEqual(kinds(b.activity), ["received", "received", "internal"]);
   assert.equal(b.activity.balances[0].shares, parseUnits("150", 6).toString());
@@ -202,6 +217,16 @@ try {
     assert.match(failure.text, reason, what);
     console.log(`   ${what}: ${failure.text}`);
   };
+  await rejects("no key proof", /has no key proof/, (s) => {
+    s.proofs = [];
+  });
+  await rejects("unlisted position", /position this pool doesn’t list/, (s) => {
+    s.notes[0].position = positionId(USDC.address, "aave");
+  });
+  await rejects("mismatched proof and note indices", /isn’t over the notes it names/, (s) => {
+    assert.ok(s.proofs.length >= 2);
+    s.proofs[0].notes = s.proofs[1].notes;
+  });
   await rejects("changed shares", /doesn’t open to the commitment at leaf/, (s) => {
     const n = s.notes.find((x) => x.kind === "note")!;
     n.shares = (BigInt(n.shares) + 1n).toString();

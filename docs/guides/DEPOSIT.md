@@ -15,11 +15,13 @@ Mainnet deposits are not yet available. Use demonstration funds in the sandbox o
 
 ## Deposit address screening
 
-The SEAL frontend on Vercel checks funding wallets against the public [eth-labels dataset](https://github.com/dawsbot/eth-labels). A GitHub clone runs with screening off by default. The hosted browser checks locally before review and again before wallet approval or signing. It refuses listed addresses, keeps its last complete list when a refresh fails, and waits for a list before allowing a deposit review on a fresh browser. Relayer operators can separately opt into checks of sponsored-deposit authorizations.
+**Screening is off by default on every frontend, including Vercel production.** Only `VITE_DEPOSIT_SCREENING=true` enables it. If the setting is missing or false, deposits and statements make no list requests. The pool contracts have no address list.
+
+When enabled, the browser downloads the whole public [eth-labels dataset](https://github.com/dawsbot/eth-labels) filtered to the categories below, then checks funding wallets locally. The frontend refuses listed addresses before review and again before wallet approval or signing. If a refresh fails, it keeps using the last complete list. A fresh browser without a list must wait until one is available.
 
 The list includes explorer categories for exploits, attacks, heists, phishing, scams and OFAC, plus account name tags containing “exploiter”. It applies across chains. A label can describe an address associated with an incident, including a compromised wallet. An exact address match says nothing about other wallets or the identity of their owners.
 
-For exchange deposits, the app checks your deposit address and any connected wallet. The relayer checks the derived address at registration and before sweeping. The original exchange customer or sender of an external transfer can be unknown. Screening takes place in these interfaces. The pool contracts remain permissionless and direct CLI deposits follow their usual path.
+For exchange deposits, an enabled frontend checks the deposit address and any connected wallet. A relayer can [opt in separately](../operations/RELAYER.md#configure-deposit-screening) for sponsored deposits and for checking a derived address at registration and before sweeping. The original customer or sender of an external transfer can be unknown. Direct CLI deposits follow their usual path.
 
 ## Earning or idle
 
@@ -43,7 +45,7 @@ a different, boolean authorization format; the standard permit flow must not
 be used for it. USDT, WETH and WBTC use wallet approvals. The app verifies the
 configured permit domain before requesting a signature.
 
-Sepolia's Earn positions use a mock Aave V3 market that pays fixed test rates on Aave's test tokens: 5% for USDC, USDT and DAI, 2% for ETH and 1% for WBTC. Get the [registered test assets](NETWORKS.md#support-by-network) from [Aave’s testnet faucet](https://aave.com/docs/aave-v3/smart-contracts/testing-and-debugging). The app detects permits before requesting a signature. Sepolia WETH uses a wallet approval.
+On Sepolia, ETH is available for custody only. The mock lending market pays fixed test rates on the four tokens listed in [Assets and positions](../protocol/DEPLOYMENTS.md#assets-and-positions). Get those tokens from [Aave’s testnet faucet](https://aave.com/docs/aave-v3/smart-contracts/testing-and-debugging). The app checks permit support before requesting a signature.
 
 Keep the saved account data while execution is pending. If the page reloads or
 the service response is interrupted, the app reconciles the saved intent with
@@ -51,6 +53,10 @@ the chain. Check or resume that intent before signing a replacement. Closing
 the panel does not cancel an already submitted authorization.
 
 ## Deposit addresses
+
+If you skipped recovery during setup, save and check your recovery file before
+the app displays or registers a deposit address. You can still check for and
+recover funds already sent.
 
 In **Deposit** or **Shield**, choose **Send to an address** and the asset, and send that asset, on
 the network shown, to the address. On Sepolia or a local fork send only test tokens, never real

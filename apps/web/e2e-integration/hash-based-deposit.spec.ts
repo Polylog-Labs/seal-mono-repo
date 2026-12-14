@@ -503,23 +503,40 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   const topDeposit = page.locator(".topnav-deposit");
   const card = page.locator(".shield-card");
   const shieldDock = page.locator("aside.shield-dock");
-  const pulsing = () =>
-    page
-      .locator(".shield-account")
-      .evaluate((node) =>
-        node
-          .getAnimations()
-          .some((animation) => animation.playState === "running"),
-      );
-  for (const name of ["Overview", "Swap", /^(Shielded transfers|Transfers)$/]) {
-    await nav.getByRole("button", { name, exact: true }).click();
-    await topDeposit.click();
+  async function showDeposit() {
+    // Observe the short pulse during the click. A busy browser can finish the
+    // animation before Playwright returns from the tab assertion.
+    const before = await page.evaluate(() => performance.now());
+    await Promise.all([
+      page.waitForFunction(
+        (start) =>
+          document
+            .querySelector(".shield-account")
+            ?.getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" &&
+                typeof animation.startTime === "number" &&
+                animation.startTime >= start &&
+                animation.effect instanceof KeyframeEffect &&
+                animation.effect
+                  .getKeyframes()
+                  .some((key) => key.boxShadow !== undefined),
+            ),
+        before,
+        { timeout: 30_000 },
+      ),
+      topDeposit.click(),
+    ]);
     await expect(card.getByRole("tab", { name: "Deposit" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect.poll(pulsing).toBe(true);
     await expect(shieldDock.getByRole("dialog")).toHaveCount(0);
+  }
+  for (const name of ["Overview", "Swap", /^(Shielded transfers|Transfers)$/]) {
+    await nav.getByRole("button", { name, exact: true }).click();
+    await showDeposit();
   }
   const amount = card.getByRole("textbox", { name: "Amount" });
   await amount.fill("100");
@@ -528,14 +545,8 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   );
 
   await card.getByRole("tab", { name: "Withdraw" }).click();
-  await topDeposit.click();
-  await expect(card.getByRole("tab", { name: "Deposit" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect.poll(pulsing).toBe(true);
+  await showDeposit();
   await expect(amount).toHaveValue("100");
-  await expect(shieldDock.getByRole("dialog")).toHaveCount(0);
 
   const owner = config.accounts[0];
   const nonce = await rpc.getTransactionCount(owner);

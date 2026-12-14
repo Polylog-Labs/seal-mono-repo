@@ -456,7 +456,6 @@ export class SealAccountWallet {
     };
   }
 
-  /** Notes an open intent or a live RFQ leg holds, by position. */
   /**
    * Whether spending `shares` of `position` (or the `named` notes, by commitment) commits the
    * pool's current root inline: its relayer quote then prices that in (`newRoot`).
@@ -468,6 +467,7 @@ export class SealAccountWallet {
   claimCommitsRoot(note: AccountNote) {
     return Boolean(this.view && !this.view.committedRoot(note.index + 1));
   }
+  /** Notes an open intent or a live RFQ leg holds, by position. */
   heldShares(position: string) {
     const id = BigInt(position);
     return (this.view ? this.sdk.notes(this.view) : [])
@@ -489,6 +489,28 @@ export class SealAccountWallet {
         index: n.index,
         committed: Boolean(this.view?.committedRoot(n.index + 1)),
       }));
+  }
+
+  /**
+   * Free inputs in a private quote this wallet proved and that has expired.
+   * A recorded leg may have reached the other party, even if the reply never
+   * arrived. Live legs still reserve their inputs. Settled inputs are spent.
+   *
+   * Match by nullifier first. An intent names a commitment, so while a matching
+   * copy is free we cannot safely name another free copy with the same commitment.
+   */
+  rfqExposedNotes(position: string) {
+    const exposed = new Set<bigint>();
+    const legs = this.sdk.state.legs;
+    if (!this.view || !legs.length) return exposed;
+    const now = this.view.time;
+    const inputs = new Set(
+      legs.filter((leg) => leg.deadline < now).flatMap((leg) => leg.nullifiers),
+    );
+    const id = BigInt(position);
+    for (const n of this.collectable)
+      if (n.note.asset === id && inputs.has(n.nf)) exposed.add(n.proof.leaf);
+    return exposed;
   }
 
   /** Spendable shares of `position` as of the last sync. */

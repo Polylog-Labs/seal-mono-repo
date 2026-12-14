@@ -1,6 +1,30 @@
-# Post-quantum address QR: what can be settled without a phone
+# Testing SEAL address QR codes
 
-For #277. The measurements below compare candidates from before the final address format. The final format uses the same 1,599-character packed address in both share links and QR codes. The current scanner test is in `apps/web/e2e/qr-scan.spec.ts`. Everything here is synthetic: no phone has scanned these codes. All data is throwaway random data, and no code is an address the app accepts.
+## Current wallet
+
+The [SDK](../../../../seal-pool/packages/sdk/src/paymentAddressFormat.ts) encodes 1,226 bytes as 1,758 characters, including `SEAL_`. A [share link](../../../../apps/web/src/address-link.ts) carries that text after `#send=`. The [QR display](../../../../apps/web/src/components/AddressQr.tsx) shows the binary payload in [five frames](../../../../apps/web/src/address-qr.ts) at correction level M. Each automatic cycle takes one second. The wallet scanner collects all five parts in any order. Use the in-app scanner for this sequence.
+
+Run these checks from `apps/web` with Playwright's browsers installed.
+
+```sh
+SEAL_ACCOUNT_WIDTHS=390 npx playwright test receive-addresses.spec.ts --browser=chromium --browser=webkit
+npx playwright test qr-scan.spec.ts --browser=chromium
+```
+
+The [recovery test](../../../../apps/web/e2e/receive-addresses.spec.ts) reads the rendered codes, transfers the two downloads to a clean browser context, restores the account and decodes the display again. The [scanner test](../../../../apps/web/e2e/qr-scan.spec.ts) feeds synthetic camera frames to Chromium. Neither measures a phone camera.
+
+## Device check before release
+
+Use disposable test accounts on the candidate wallet. Record the revision, prover version, browser, device model and OS, display size, lighting and number of attempts. Include iPhone and Android as both the displaying and scanning device, and try a laptop camera. Check normal and dim light.
+
+1. Open Receive on the first device and scan from Send on the second. Compare the entire reconstructed address with the copied text locally. Stop before submitting a payment.
+2. Pause the display and advance the frames manually. Confirm that repeated or missing frames leave the recipient unselected until the remaining codes arrive. Repeat with reduced motion enabled.
+3. Restore from the recovery sheet and account file in a clean profile. Scan again, compare the full address and check the shared link independently.
+4. Report time to first success, failed attempts, incorrect recipients and whether the fallback worked. Keep addresses, links, images, recovery files and secrets out of the report. Link aggregate results to the release decision in #127.
+
+## Earlier experiments
+
+The rest of this document records candidate encodings and synthetic tests from before the current format. The sample codes on the historical test page contain throwaway data and cannot be used to qualify the shipped wallet.
 
 ## Historical candidate and phone test
 
@@ -102,10 +126,10 @@ With the 640 px image the 69-module frames read 0 of 1,200 looks; the table uses
 - Simulated optics only: no real focus, exposure, hand shake across frames, moiré, rolling shutter, screen glare or thermal throttling.
 - The conditions are parameters chosen by this script, not measured phone cameras. The noise levels were lowered after a first run where noise 8 stopped `jsqr` reading codes that included today's (it speckles white areas at that level). Lens distortion and tilt were not recalibrated. So treat the ranking as the result, not the absolute percentages.
 - Vision cross-check is macOS, not iOS. No Android decoder was tested.
-- The app was not changed. `AddressQr.tsx` still renders 640 px at level M.
-- `parsePaymentAddress` caps an address at 1,024 characters and must change for #284. `readAddressLink` caps the fragment at 4,096, which this fits.
+- The app at the time rendered 640 px images at level M.
+- The old `parsePaymentAddress` limited addresses to 1,024 characters. The fragment limit in `readAddressLink` was 4,096.
 
-## Owner's test
+## Historical test page
 
 Two iPhones, two Androids and a laptop: 96 scans. On the Mac, in this folder, run `python3 -m http.server 8277`. Find the Mac's address with `ipconfig getifaddr en0`. The laptop opens `http://localhost:8277/test-page.html`; a phone that shows the code opens `http://<address>:8277/test-page.html` on the same Wi-Fi. Stop the server afterwards.
 

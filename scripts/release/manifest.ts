@@ -18,6 +18,11 @@
  *
  * It builds and checks files only. It never publishes, pins or deploys anything.
  */
+import {
+  checkEthereumWallet,
+  singleEthereumDeployment,
+} from "./ethereum-wallet.ts";
+import { walletBuildRecord } from "../lib/wallet-inputs.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -28,9 +33,9 @@ import {
   verify as verifyBytes,
   type KeyObject,
 } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { constants, existsSync } from "node:fs";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getAddress, verifyMessage } from "ethers";
 import { canonicalJson, sha256Hex } from "../lib/deploy-plan.ts";
@@ -40,7 +45,12 @@ import {
   verifyNative,
 } from "../build/release-native.ts";
 import { starkProverVersion } from "../build/stark-prover-version.ts";
-import { checksums, isDeploymentConfig } from "../lib/mirror.ts";
+import {
+  checksums,
+  isDeploymentConfig,
+  siteCid,
+  siteFiles,
+} from "../lib/mirror.ts";
 
 export const FORMAT = "seal-release-manifest";
 export const SIGNING_DOMAIN = "seal-release-manifest-v2";
@@ -103,22 +113,6 @@ export function manifestDigest(manifest: ReleaseManifest) {
 }
 export const signingMessage = (digest: string) => `${SIGNING_DOMAIN}:${digest}`;
 
-async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      relative(directory, join(entry.parentPath, entry.name)).replaceAll(
-        "\\",
-        "/",
-      ),
-    )
-    .sort();
-}
-
 /** The site directory of a build: a `make site` output (with `site/`) or a plain build. */
 export async function siteLayout(directory: string) {
   const packaged = join(directory, "site");
@@ -144,7 +138,7 @@ export async function siteLayout(directory: string) {
 
 export async function hashSite(site: string) {
   const files = await Promise.all(
-    (await walk(site)).map(async (path) => ({
+    (await siteFiles(site)).map(async (path) => ({
       path,
       bytes: new Uint8Array(await readFile(join(site, path))),
     })),
@@ -301,7 +295,13 @@ async function deploymentFiles(site: string, files: Record<string, string>) {
   for (const path of Object.keys(files).filter(
     (name) => name.endsWith(".json") && !name.includes("/"),
   )) {
-    const value = JSON.parse(await readFile(join(site, path), "utf8"));
+    const bytes = await readFile(join(site, path));
+    assert.equal(
+      sha256Hex(bytes),
+      files[path],
+      "Site JSON changed during release check",
+    );
+    const value = JSON.parse(bytes.toString());
     if (isDeploymentConfig(value))
       deployments.push({
         path,
@@ -310,6 +310,23 @@ async function deploymentFiles(site: string, files: Record<string, string>) {
       });
   }
   return deployments;
+}
+
+async function siteInventory(site: string, files: Record<string, string>) {
+  const deployments = await deploymentFiles(site, files);
+  const prover = await releaseProver(
+    files,
+    deployments.some((entry) =>
+      entry.deployments.some((deployment) => deployment.contracts.length > 0),
+    ),
+  );
+  if (ethereumRelease(deployments) || files["mainnet-config.json"]) {
+    assert.ok(
+      singleEthereumDeployment(deployments),
+      "Expected one Ethereum deployment in mainnet-config.json",
+    );
+  }
+  return { deployments, prover };
 }
 
 export async function hashBinary(binary: BinaryInput) {
@@ -328,21 +345,6 @@ export function parseBinary(value: string): BinaryInput {
   const match = value.match(/^([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?=(.+)$/);
   assert.ok(match, `Use --binary NAME[:TARGET]=PATH, not ${value}`);
   return { name: match[1], target: match[2] ?? null, path: match[3] };
-}
-
-/** The CID `ipfs add` gives the site, or null without Kubo. */
-export function siteCid(site: string): string | null {
-  try {
-    return execFileSync(
-      "ipfs",
-      ["add", "-r", "-Q", "--only-hash", "--cid-version=1", site],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    )
-      .toString()
-      .trim();
-  } catch {
-    return null;
-  }
 }
 
 function git(...args: string[]) {
@@ -411,20 +413,30 @@ export async function createManifest(options: {
     layout.release.sha256sums !== hashed.sums.digest
   )
     problems.push("release.json's sha256sums does not match the site's files");
-  const deployments = await deploymentFiles(layout.site, hashed.files);
-  const prover = await releaseProver(
+  const { deployments, prover } = await siteInventory(
+    layout.site,
     hashed.files,
-    deployments.some((entry) =>
-      entry.deployments.some((deployment) => deployment.contracts.length > 0),
-    ),
   );
   assert.equal(
     problems.length,
     0,
     `Not a consistent release:\n- ${problems.join("\n- ")}`,
   );
-  let cid = options.cid ?? layout.release?.cid ?? null;
-  if (!cid) cid = (options.computeCid ?? siteCid)(layout.site);
+  const supplied = options.cid ?? layout.release?.cid ?? null;
+  const computed = (options.computeCid ?? siteCid)(layout.site);
+  if (computed && supplied)
+    assert.equal(
+      computed,
+      supplied,
+      "The supplied release CID differs from the site",
+    );
+  if (layout.release?.cid && options.cid)
+    assert.equal(
+      options.cid,
+      layout.release.cid,
+      "The supplied CID differs from release.json",
+    );
+  const cid = computed ?? supplied;
   if (!cid)
     warnings.push("No CID: install Kubo, or pass --cid from `make site`");
   const toolchain = options.toolchain ?? (await pinnedToolchain());
@@ -456,7 +468,14 @@ export async function createManifest(options: {
       options.native,
       "Ethereum releases require --native DIR with all three release binaries",
     );
-    assert.ok(!uncommittedSources, "Use a clean release checkout");
+    assert.equal(uncommittedSources, false, "Use a clean release checkout");
+    await checkEthereumWallet(
+      repository,
+      layout.site,
+      hashed.files,
+      commit,
+      toolchain,
+    );
   }
   const binaries = await Promise.all(
     releaseInputs(options, commit).map(hashBinary),
@@ -615,6 +634,49 @@ export function checkSignatures(signed: SignedRelease, policy: SignerPolicy) {
   };
 }
 
+/** Check the operator's final paths separately from the build directory.
+ * Open once so a symlink (including /proc/PID/exe) cannot change between
+ * checking the file type and hashing the bytes on the same descriptor.
+ */
+async function installedProblems(manifest: ReleaseManifest, entries: string[]) {
+  const files = entries.map((value) => {
+    assert.match(
+      value,
+      /^[A-Za-z0-9_.-]+=.+$/,
+      "Use --installed NAME=PATH for each installed executable",
+    );
+    return parseBinary(value);
+  });
+  if (
+    files.length !== nativeNames.length ||
+    nativeNames.some((name) => !files.some((f) => f.name === name))
+  )
+    return ["Supply each installed executable once with --installed NAME=PATH"];
+  const problems: string[] = [];
+  for (const { name, path } of files) {
+    const expected = manifest.binaries.find(
+      (b) => b.name === name && b.target === nativeTarget,
+    );
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || !(info.mode & 0o111))
+        problems.push(name + " must be an executable file");
+      else if (
+        !expected ||
+        info.size !== expected.bytes ||
+        sha256Hex(await file.readFile()) !== expected.sha256
+      )
+        problems.push(
+          "Installed executable " + name + " differs from the manifest",
+        );
+    } finally {
+      await file.close();
+    }
+  }
+  return problems;
+}
+
 /** Everything a verifier can check: the digest, the files given, and the signatures. */
 export async function verifyRelease(
   signed: SignedRelease,
@@ -622,6 +684,7 @@ export async function verifyRelease(
     site?: string;
     binaries?: BinaryInput[];
     native?: string;
+    installed?: string[];
     policy?: SignerPolicy;
     computeCid?: (site: string) => string | null;
   } = {},
@@ -639,6 +702,9 @@ export async function verifyRelease(
     problems.push(
       "The digest is not the manifest's: the manifest changed after it was made",
     );
+  const ethereum =
+    ethereumRelease(manifest.deployments) ||
+    Object.hasOwn(manifest.site.files, "mainnet-config.json");
   if (options.site) {
     const layout = await siteLayout(options.site);
     const hashed = await hashSite(layout.site);
@@ -652,6 +718,33 @@ export async function verifyRelease(
         problems.push(`Extra site file ${path}`);
     if (hashed.sums.digest !== manifest.site.sha256sums)
       problems.push("The site's SHA256SUMS digest differs from the manifest's");
+    else if (!problems.length) {
+      if (
+        manifest.site.bytes !== hashed.bytes ||
+        manifest.site.count !== Object.keys(hashed.files).length
+      )
+        problems.push("Wrong site file count or byte total");
+      try {
+        const { deployments, prover } = await siteInventory(
+          layout.site,
+          hashed.files,
+        );
+        if (canonicalJson(deployments) !== canonicalJson(manifest.deployments))
+          problems.push("Site deployment inventory differs from the manifest");
+        if (canonicalJson(prover) !== canonicalJson(manifest.prover))
+          problems.push("Site prover inventory differs from the manifest");
+        if (ethereumRelease(deployments))
+          await checkEthereumWallet(
+            repository,
+            layout.site,
+            hashed.files,
+            manifest.commit,
+            manifest.toolchain,
+          );
+      } catch (error) {
+        problems.push("Site verification failed: " + (error as Error).message);
+      }
+    }
     if (manifest.site.cid) {
       const cid = (options.computeCid ?? siteCid)(layout.site);
       if (cid === null)
@@ -673,10 +766,16 @@ export async function verifyRelease(
     problems.push("Duplicate binary name and target");
   for (const listed of manifest.binaries)
     if (!inputs.has(id(listed))) problems.push("Missing binary " + id(listed));
-  if (ethereumRelease(manifest.deployments)) {
+  if (ethereum) {
+    if (
+      !singleEthereumDeployment(manifest.deployments) ||
+      !manifest.site.files["mainnet-config.json"] ||
+      !manifest.site.files[walletBuildRecord]
+    )
+      problems.push("Incomplete Ethereum wallet inventory");
     if (!options.native)
       problems.push("Ethereum releases require --native DIR");
-    if (manifest.uncommittedSources)
+    if (manifest.uncommittedSources !== false)
       problems.push("Uncommitted Ethereum release");
     for (const name of nativeNames)
       if (
@@ -714,6 +813,14 @@ export async function verifyRelease(
         `Ignored signatures from signers outside the policy: ${signatures.unknown.join(", ")}`,
       );
   } else notes.push("Signatures not checked: pass --policy");
+  if (options.installed) {
+    if (!options.native || !options.policy)
+      problems.push("Checking installed files requires --native and --policy");
+    else if (manifest.uncommittedSources !== false)
+      problems.push("Installed files require a clean release commit");
+    else if (!problems.length)
+      problems.push(...(await installedProblems(manifest, options.installed)));
+  }
   return { problems, notes, signatures };
 }
 
@@ -735,6 +842,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       cid: { type: "string" },
       binary: { type: "string", multiple: true },
       native: { type: "string" },
+      installed: { type: "string", multiple: true },
       out: { type: "string" },
       manifest: { type: "string" },
       policy: { type: "string" },
@@ -744,6 +852,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       signature: { type: "string" },
     },
   });
+  assert.ok(
+    !values.installed || command === "verify",
+    "--installed is only valid for verify",
+  );
   const binaries = (values.binary ?? []).map(parseBinary);
   switch (command) {
     case "create": {
@@ -835,6 +947,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const result = await verifyRelease(signed, {
         site: values.site ? resolve(values.site) : undefined,
         native: values.native,
+        installed: values.installed,
         binaries,
         policy: values.policy ? await readJson(values.policy) : undefined,
       });
@@ -844,6 +957,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         console.log(
           `Signed by: ${result.signatures.valid.join(", ") || "nobody"}`,
         );
+      if (values.installed && !result.problems.length) {
+        console.log(
+          "Installed executables match release " +
+            signed.digest +
+            " at " +
+            signed.manifest.commit,
+        );
+        for (const b of signed.manifest.binaries)
+          console.log(b.sha256 + "  " + b.name);
+      }
       console.log(
         result.problems.length
           ? "The release does not verify."

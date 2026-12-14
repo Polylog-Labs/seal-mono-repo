@@ -186,6 +186,8 @@ import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
   orderNotes,
+  quoteSplit,
+  spendNotes,
   splitFeeHold,
   splitsFirst,
   worthSplitting,
@@ -300,7 +302,6 @@ import { useLastValuation } from "./saved-valuation";
 import { ASSETS, type TokenSymbol } from "./assets";
 import { formatSwapAmount } from "./swap-amount";
 import { orderTerms, reviewAmount } from "./order-terms";
-import { type RefreshFor } from "./refresh-review";
 import {
   capAmountText,
   formatTokenAmount,
@@ -322,7 +323,6 @@ import type { PoolPosition } from "./types";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
-  pickInputs,
   relayOperation as relayOperationOf,
   type BatchSlotQueued,
   type BatchTier,
@@ -419,6 +419,7 @@ import {
 import { AccountSecuritySettings } from "./components/account/AccountSecuritySettings";
 import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
+import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
@@ -898,7 +899,9 @@ export function PositionApp({
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
   /** Deposit was asked for before an account was open: it opens once one is. */
-  const depositAfterAccount = useRef(false);
+  const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
+    undefined,
+  );
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
   const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
@@ -2237,8 +2240,12 @@ export function PositionApp({
   useEffect(() => {
     if (accountPanel || !depositAfterAccount.current) return;
     // The account flow closed: open the deposit it was for, or drop it if no account opened.
-    depositAfterAccount.current = false;
-    if (access.session) openAction("deposit");
+    const creating = depositAfterAccount.current === "create";
+    depositAfterAccount.current = undefined;
+    // Skipping recovery should land on the open wallet, not send the user
+    // straight back to the recovery check on the deposit form.
+    if (access.session && (!creating || !depositGate(access.session.vault)))
+      openAction("deposit");
   }, [accountPanel, access.session]);
   /**
    * Opens a review at once and prepares it in place. `draft` is what the form already knows (its
@@ -2600,22 +2607,6 @@ export function PositionApp({
         { label: en("Proof"), value: en("Generated on this device") },
       ],
     };
-  }
-  /**
-   * Notes others have seen, to refresh before anything spends them. On the hash-based pool a payment
-   * to claim is claimed into a fresh note before it is spent, and an RFQ leg that did not settle
-   * leaves its notes unspent and unseen on chain: none is refreshed first.
-   */
-  const refreshFirst = (_from: PositionWallet) => new Set<bigint>();
-  /** A refresh before the action (`refreshFirst`): none on the hash-based pool. */
-  async function reviewRefresh(
-    _from: PositionWallet,
-    _position: string,
-    _debit: bigint,
-    _what: RefreshFor,
-    _spend: { assets: bigint } | { shares: bigint },
-  ): Promise<boolean> {
-    return false;
   }
   async function reviewOperation(
     minimum = "",
@@ -3023,12 +3014,6 @@ export function PositionApp({
           throw new Error(
             "Your balance can’t cover this trade and its relay fee. Choose a smaller amount.",
           );
-        if (
-          await reviewRefresh(wallet, source, sold + offer.feeShares, "trade", {
-            assets: parseUnits(amount, selected.decimals),
-          })
-        )
-          return;
         const into =
           positions.find(
             (p) => p.id.toLowerCase() === offer.buyPosition.toLowerCase(),
@@ -3060,11 +3045,7 @@ export function PositionApp({
         const tradeNotes = () =>
           notesSignature({
             available: freeShares(wallet, source),
-            plan: orderNotes(
-              freeNotes(source),
-              sold + offer.feeShares,
-              refreshFirst(wallet),
-            ),
+            plan: spendNotes(wallet.freeNotes(source), sold + offer.feeShares),
           });
         const tradeReview: NonNullable<typeof review> = {
           ...darkPoolReview(
@@ -3097,23 +3078,31 @@ export function PositionApp({
           execute: async () => {
             const control = proofControl.current?.control;
             setProgressTitle(en("Swapping with a maker"));
+            let sent = false;
             try {
               const settled = await rfq.accept(offer, (stage) => {
                 setMessage(RFQ_STAGE_TEXT[stage]);
-                // Our leg is out: from here the maker answers, nothing to cancel.
-                if (stage === "accepted") control?.submitting();
+                if (stage === "proved") {
+                  control?.submitting();
+                  sent = true;
+                }
               });
               return {
                 hash: settled.transactionHash,
                 received,
                 // Its leg's trade hash: the record names the leg, which keeps what it sold.
                 trade: settled.tradeHash,
+                balancePending: settled.balancePending,
                 result: [
                   en("Swap complete"),
                   en("Received"),
-                  en(
-                    "A maker filled it in one private transaction. It’s in your balance.",
-                  ),
+                  settled.balancePending
+                    ? en(
+                        "The swap settled. Refresh your account to see your updated balance.",
+                      )
+                    : en(
+                        "A maker filled it in one private transaction. It’s in your balance.",
+                      ),
                 ],
               };
             } catch (failure) {
@@ -3121,7 +3110,10 @@ export function PositionApp({
               // Never the public market from here: say so, and free what can be freed.
               const { reserved, deadline } = rfq.release(offer, aborted);
               if (aborted) throw failure;
-              throw new Error(makerFailureText(failure, reserved, deadline));
+              // A missing reservation is no evidence that a sent leg was rejected.
+              throw new Error(
+                makerFailureText(failure, sent || reserved, deadline),
+              );
             }
           },
         };
@@ -3177,18 +3169,14 @@ export function PositionApp({
         const title = marketOrder
           ? en("Review swap")
           : en("Review limit order");
-        // An order holds its whole input notes until it closes; its change only
-        // returns then. A note that already fits is sold on its own; otherwise
-        // the wallet picks (largest first, two at most). When that holds more
-        // than the order, the note is split first, without asking: the review
-        // shows one quiet step, and the split's fee counts in the total cost.
-        // Never sell a note an RFQ maker saw in a leg that did not settle: split it first.
+        // A public order names the reviewed inputs, or an exact new note
+        // when the review includes a split. A maker quote uses the SDK pick.
         const readOrderFunds = () => {
-          const free = freeNotes(source);
+          const free = wallet.freeNotes(source);
           return {
             free,
-            available: free.reduce((sum, note) => sum + note.value, 0n),
-            plan: orderNotes(free, shares, refreshFirst(wallet)),
+            available: free.reduce((sum, n) => sum + n.shares, 0n),
+            plan: orderNotes(free, shares, wallet.rfqExposedNotes(source)),
           };
         };
         const funds = readOrderFunds();
@@ -3203,7 +3191,7 @@ export function PositionApp({
           entry?.shares ? (value * entry.assets) / entry.shares : 0n;
         const heldAssets = toAssets(heldShares);
         const holdsMore = worthSplitting(heldShares, shares);
-        const resplit = plan?.resplit === true;
+        const resplit = plan.resplit === true;
         // A swap fills within about a minute, so holding its whole note that long costs nothing,
         // and a split first would mean a second proof. A limit order can hold its note for hours:
         // only it is split. A note a maker saw is always split, swap or not.
@@ -3218,11 +3206,7 @@ export function PositionApp({
         if (split) {
           // The split's relay fee: the review waits for its quote.
           preparingFor(en("Getting fee…"));
-          const relay = await spendRelay(
-            "transfer",
-            source,
-            wallet.commitsRoot(source, shares, plan.leaves),
-          ).catch(() => undefined);
+          const relay = await splitQuote(source, shares);
           if (relay) splitRelay = { relay, feeShares: relay.fee?.shares ?? 0n };
           else if (!connection) hold = relayerDown ? "offline" : "no-payer";
           else if (!(await walletHasGas(connection))) hold = "no-gas";
@@ -3502,9 +3486,9 @@ export function PositionApp({
                       "Your balance changed while you reviewed. Review the limit order again.",
                     ),
               );
-            let notes = plan?.leaves;
+            let notes = plan.leaves;
             // Held whole when the review's choice says so: the order then runs one proof.
-            const splitting = split && !way.hold;
+            const splitting = resplit || (split && !way.hold);
             // Refused before the split is paid for: its new notes need a root committed before
             // a limit order can rest on them, and only a connected wallet sends that commit.
             if (splitting && !marketOrder && !connection)
@@ -3604,10 +3588,6 @@ export function PositionApp({
           throw new Error(
             "The conversion is too small to cover its relay fee.",
           );
-        if (
-          await reviewRefresh(wallet, source, shares, "conversion", { shares })
-        )
-          return;
         const minAssets = ((assets - relayFee) * 995n) / 1000n;
         const expected: bigint = await previewDeposit(
           wallet,
@@ -4430,6 +4410,11 @@ export function PositionApp({
           typeof result.trade === "string"
             ? result.trade
             : undefined;
+        const balancePending =
+          result &&
+          typeof result === "object" &&
+          "balancePending" in result &&
+          result.balancePending === true;
         const shared =
           result &&
           typeof result === "object" &&
@@ -4579,7 +4564,12 @@ export function PositionApp({
           note,
           // A batched action's receipt stays: it says where to follow it.
           autoCloseMs:
-            shared || sharedFile || undelivered || notice || queued
+            shared ||
+            sharedFile ||
+            undelivered ||
+            notice ||
+            queued ||
+            balancePending
               ? 0
               : undefined,
         });
@@ -4688,7 +4678,9 @@ export function PositionApp({
       !access.session &&
       access.state !== "opening-local"
     ) {
-      depositAfterAccount.current = true;
+      depositAfterAccount.current = access.accounts.length
+        ? "unlock"
+        : "create";
       if (access.accounts.length > 0) unlock();
       else setAccountPanel("create");
       return;
@@ -5272,7 +5264,7 @@ export function PositionApp({
           detail:
             state === "pending"
               ? t(
-                  "You can take it back 7 days after sending if it isn’t claimed",
+                  "If unclaimed, you can take it back 7 days after the pool first includes it in a committed root.",
                 )
               : undefined,
           actions: (
@@ -5415,9 +5407,8 @@ export function PositionApp({
     >(),
   );
   /**
-   * What the relayer takes for a swap of `assets` of `id`, as its review will price it: a split's
-   * fee when the note is split first, else the root it commits now when the notes aren't in a
-   * committed root, else nothing. Unknown (no quote): undefined.
+   * The split fee shown in the swap ticket. A swap without a split pays
+   * no relay fee. An unavailable quote leaves the estimate unknown.
    */
   const swapRelayFee = async (
     id: string,
@@ -5426,26 +5417,27 @@ export function PositionApp({
     const entry = balances[id];
     if (!wallet || !entry?.shares || !entry.assets) return undefined;
     const shares = (assets * entry.shares) / entry.assets;
-    const notes = freeNotes(id);
-    const exposed = refreshFirst(wallet);
-    const split = splitsFirst(notes, shares, exposed, true);
-    const plan = orderNotes(notes, shares, exposed);
+    const notes = wallet.freeNotes(id);
+    const split = splitsFirst(notes, shares, wallet.rfqExposedNotes(id), true);
     // A swap that holds its notes whole pays the relayer nothing: its fill commits the pool's
     // current root inline when they are newer than every committed root.
     if (!split) return { amount: 0n };
-    const newRoot = wallet.commitsRoot(id, shares, plan?.leaves);
-    const key = id + ":" + String(newRoot);
-    let cached = swapFeeQuotes.current.get(key);
-    if (!cached || Date.now() - cached.at > 25_000) {
-      cached = {
-        at: Date.now(),
-        relay: spendRelay("transfer", id, newRoot).catch(() => undefined),
-      };
-      swapFeeQuotes.current.set(key, cached);
-    }
-    const fee = (await cached.relay)?.fee?.shares;
+    const fee = (await splitQuote(id, shares, true))?.fee?.shares;
     if (fee === undefined) return undefined;
     return { amount: (fee * entry.assets + entry.shares - 1n) / entry.shares };
+  };
+  /** Only an estimate may reuse a quote. Review asks for a fresh one. */
+  const splitQuote = async (id: string, shares: bigint, estimate = false) => {
+    if (!wallet) return undefined;
+    const quote = (newRoot: boolean) => {
+      const key = id + ":" + String(newRoot);
+      const cached = estimate && swapFeeQuotes.current.get(key);
+      if (cached && Date.now() - cached.at <= 25_000) return cached.relay;
+      const relay = spendRelay("transfer", id, newRoot).catch(() => undefined);
+      if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
+      return relay;
+    };
+    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`
@@ -5653,18 +5645,9 @@ export function PositionApp({
     const free = wallet.freeNotes(hold.position);
     const sum = (notes: readonly { shares: bigint }[]) =>
       notes.reduce((total, n) => total + n.shares, 0n);
-    const committed = free.filter((n) => n.committed);
-    let notes: { shares: bigint }[] | undefined;
-    try {
-      notes =
-        (committed.length < free.length && sum(committed) >= spends
-          ? pickInputs(committed, spends)
-          : undefined) ?? pickInputs(free, spends);
-    } catch {
-      return undefined;
-    }
-    if (!notes?.length) return undefined;
-    const whole = sum(notes);
+    const plan = spendNotes(free, spends);
+    if (!plan) return undefined;
+    const whole = plan.held;
     const totals = await vaultTotals(wallet, hold.position);
     const assets = (shares: bigint) =>
       shares > 0n ? convertToAssets(totals, shares, "floor") : 0n;
@@ -6959,11 +6942,6 @@ export function PositionApp({
       .filter((row) => row.status === "open")
       .flatMap((row) => row.notes),
   );
-  /** The SDK excludes notes reserved by open orders, live RFQs and pending actions. */
-  const freeNotes = (id: string) =>
-    (wallet?.collectable ?? [])
-      .filter((n) => n.note.asset === BigInt(id))
-      .map((n) => ({ leaf: n.proof.leaf, value: n.note.value }));
   /** Shares of a position held by open orders: each holds its whole input notes until it closes. */
   const sharesHeld = (id: string) => {
     const held = (wallet?.spendable ?? [])
@@ -7353,6 +7331,17 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
+  const needsRecovery =
+    session?.vault.access && !session.vault.recoveryVerifiedAt;
+  const protectFunds =
+    incoming.length > 0 ||
+    (balancesShown &&
+      (Object.values(balances).some((b) => b.shares > 0n) ||
+        Object.values(inFlightFunds).some((hold) => hold.assets > 0n)));
+  const openRecovery = () => setAccountPanel("recovery-file");
+  const recoveryNotice = needsRecovery && !accountPanel && (
+    <RecoveryNotice urgent={protectFunds} open={openRecovery} disabled={busy} />
+  );
   /** A send in the asset: each of the asset's positions' funds, once the balances show. */
   const sendFundsOf = (symbol: string) =>
     balancesShown
@@ -9105,17 +9094,20 @@ export function PositionApp({
       }}
       known={known}
       depositAddress={
-        <DepositFromExchange
-          key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
-          config={config}
-          position={depositAddressPosition(config, selected.symbol)}
-          vault={session?.vault}
-          cache={session ?? undefined}
-          signer={connection?.signer}
-          openAccount={accountBusy ? undefined : unlock}
-          connect={() => connectWallet()}
-          onSwept={refreshQuietly}
-        />
+        <>
+          {recoveryNotice}
+          <DepositFromExchange
+            key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
+            config={config}
+            position={depositAddressPosition(config, selected.symbol)}
+            vault={session?.vault}
+            cache={session ?? undefined}
+            signer={connection?.signer}
+            openAccount={accountBusy ? undefined : unlock}
+            connect={() => connectWallet()}
+            onSwept={refreshQuietly}
+          />
+        </>
       }
       amountProblem={
         fundsAction === "send" && sendMode === "link" && amount
@@ -9189,6 +9181,7 @@ export function PositionApp({
       notifications={
         <NotificationsMenu
           session={session}
+          openRecovery={openRecovery}
           checkPassword={() => setAccountPanel("check-password")}
           changePassword={() => setAccountPanel("change-password")}
           openBackup={() => setAccountPanel("backup")}
@@ -9219,6 +9212,7 @@ export function PositionApp({
           />
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
+        {protectFunds && recoveryNotice}
         {page === "overview" && (
           <>
             <AccountOverview
@@ -9469,8 +9463,8 @@ export function PositionApp({
                   ? (id, assets, market, minimum) => {
                       const entry = balances[id];
                       if (!entry?.shares || !entry.assets) return undefined;
-                      const notes = freeNotes(id);
-                      const exposed = refreshFirst(wallet);
+                      const notes = wallet.freeNotes(id);
+                      const exposed = wallet.rfqExposedNotes(id);
                       if (
                         !splitsFirst(
                           notes,
@@ -9606,17 +9600,20 @@ export function PositionApp({
               setAutoReview(true);
             }}
             depositAddress={(symbol) => (
-              <DepositFromExchange
-                key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
-                config={config}
-                position={depositAddressPosition(config, symbol)}
-                vault={session?.vault}
-                cache={session ?? undefined}
-                signer={connection?.signer}
-                openAccount={accountBusy ? undefined : unlock}
-                connect={() => connectWallet()}
-                onSwept={refreshQuietly}
-              />
+              <>
+                {!protectFunds && recoveryNotice}
+                <DepositFromExchange
+                  key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
+                  config={config}
+                  position={depositAddressPosition(config, symbol)}
+                  vault={session?.vault}
+                  cache={session ?? undefined}
+                  signer={connection?.signer}
+                  openAccount={accountBusy ? undefined : unlock}
+                  connect={() => connectWallet()}
+                  onSwept={refreshQuietly}
+                />
+              </>
             )}
             funds={fundsBySymbol}
             onCancelOrder={setCancelling}
@@ -9734,6 +9731,7 @@ export function PositionApp({
             }
             receive={
               <>
+                {!protectFunds && recoveryNotice}
                 {privateAddress && (
                   <div className="transfer-receive-address">
                     <SealAddressChip
@@ -10065,6 +10063,7 @@ export function PositionApp({
       {receiveModal && (
         <PositionReceiveDialog
           key={actionDialog}
+          recoveryNotice={recoveryNotice}
           address={privateAddress || undefined}
           addresses={
             privateAddress && (
@@ -10108,6 +10107,7 @@ export function PositionApp({
       {actionDialog === "request" && privateAddress && (
         <PositionPaymentRequest
           config={config}
+          recoveryNotice={recoveryNotice}
           recipient={privateAddress}
           close={() => setActionDialog(undefined)}
         />
@@ -10184,6 +10184,7 @@ export function PositionApp({
         )}
       {claim && !actionModal && !receiveModal && !otherTab && (
         <ClaimLinkPanel
+          recoveryNotice={recoveryNotice}
           amount={claim.amount && say(claim.amount)}
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}

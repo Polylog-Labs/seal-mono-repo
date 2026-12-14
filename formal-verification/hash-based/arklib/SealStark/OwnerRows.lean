@@ -101,7 +101,7 @@ def calls (hash : Input → Digest) (o : Owner) (b : Blind) : List Input :=
 def Conflicting (hash : Input → Digest) (o c : Owner) (b d : Blind) : Prop :=
   ∃ x ∈ calls hash o b, ∃ y ∈ calls hash c d, x ≠ y ∧ hash x = hash y
 
-private theorem binding (hash : Input → Digest) (o c : Owner) (b d : Blind)
+theorem binding (hash : Input → Digest) (o c : Owner) (b d : Blind)
     (same : hash (block hash o b) = hash (block hash c d)) :
     o = c ∨ Conflicting hash o c b d := by
   classical

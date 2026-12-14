@@ -6,18 +6,18 @@ Your SEAL account is 24 recovery words. Every key of the account comes from them
 
 - **Your recovery file.** It is a PDF you download with the account name and date in its filename, with your 24 words, what they are and how to restore. **Anyone with this file or these words controls your funds.** Keep it offline: once SEAL has checked it, print it (or copy it to a USB drive kept somewhere safe), then delete the download and empty the trash. Never upload it, email it, photograph it, paste it into a website or chat, or type the words anywhere but SEAL.
 
-That is all you must keep. With the words, SEAL rebuilds your account on any device and any copy of the app, even with no SEAL server running. [A few things](#what-comes-back-from-the-words) also need your encrypted backup or account file.
+- **A current encrypted backup or account file.** Your words restore your keys and onchain history. [Incoming payments and some other activity](#what-comes-back-from-the-words) can also require records from your backup or a payment delivery message.
 
 The PDF is static: it holds no script, image, link or embedded font, so opening it never contacts anything. It also carries the words as an attached text file, which is what SEAL reads when you drop the PDF in. A copy you print to PDF again, or scan, loses that attachment: restore from the file SEAL saved, or type the words.
 
 ## Set up your account
 
-1. Choose **Open account**, then **Create a new account**.
+1. Choose **Create account**, or **Create a new account** if you already have one.
 2. Choose a **device password**. It locks the account in this browser only and never leaves this device. Make it hard to guess: anyone who copies this browser's data can try passwords offline, and the right one opens the recovery words kept there. The app shows how easy it is to guess and warns about an easy one, but doesn't block it; you can change it later in Settings. Five random words work well; **Suggest a passphrase** makes some for you.
-3. **Save your recovery file.** Keep it offline. It includes the [backup relayers configured on this device](BACKUP.md#restore-on-a-new-device) so you can check their addresses if you need them later.
-4. **Check your recovery file**: drop the file you just saved back in. It is read on this device; nothing is sent.
+3. Your account is ready. Choose **Do this later** to explore, or **Save recovery file** to download the PDF. It includes the [backup relayers configured on this device](BACKUP.md#restore-on-a-new-device). On iPhone, look in **Files → Downloads**. If you can't find the file, choose **Download again**.
+4. Open the latest PDF. Enter the six digits at the top right under **Setup code**. The code confirms which PDF you opened. It cannot restore your account. If you have an older file, choose **No code? Choose a recovery file** and select it or enter your 24 words. All three checks run on this device.
 
-You can leave steps 3 and 4 for later, but **no deposit goes through until the recovery file is saved and checked**. The deposit review opens the steps for you. You can save and check it again any time in **Settings → Account and backup → Recovery file**.
+Save the file before receiving money. If you skipped the check, SEAL reminds you when you share an address and displays a warning when funds arrive. The app asks you to finish the check before your first deposit. You can also choose **Settings → Account and backup → Recovery file**.
 
 ## What comes back from the words
 

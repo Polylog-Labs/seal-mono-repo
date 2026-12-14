@@ -161,18 +161,11 @@ export async function reviewOrRefusal(page: Page, review: Locator) {
   }
 }
 
-/**
- * Confirms the open review `title` with `confirm`, presses the submit step a proved action shows
- * once its proof is ready, and waits for `complete`. An error the app shows fails the test with
- * the app's own words, so a broken flow reports what the user would read.
- */
-export async function confirmAndFinish(
+/** Complete the acknowledgements and submit the review. The caller checks the outcome. */
+export async function confirmReview(
   page: Page,
   title: string | RegExp,
   confirm: string | RegExp,
-  complete: string | RegExp,
-  timeout = 600_000,
-  completion?: Locator,
 ) {
   const review = dock(page).getByRole("dialog", { name: title });
   await reviewOrRefusal(page, review);
@@ -191,6 +184,22 @@ export async function confirmAndFinish(
     await expect(button).toBeEnabled({ timeout: 1_000 });
   }).toPass({ timeout: 30_000 });
   await button.click();
+}
+
+/**
+ * Confirms the open review `title` with `confirm`, presses the submit step a proved action shows
+ * once its proof is ready, and waits for `complete`. An error the app shows fails the test with
+ * the app's own words, so a broken flow reports what the user would read.
+ */
+export async function confirmAndFinish(
+  page: Page,
+  title: string | RegExp,
+  confirm: string | RegExp,
+  complete: string | RegExp,
+  timeout = 600_000,
+  completion?: Locator,
+) {
+  await confirmReview(page, title, confirm);
   const submit = page.getByRole("button", {
     name: /^(Submit intent for execution|Publish order|Submit with wallet)$/,
   });

@@ -1,156 +1,27 @@
-// The batch route: a batchable action is proved as a batch slot and queued at the relayer; it is
-// followed to a final state, or sent now on the direct route over the same notes.
 import { describe, expect, it, vi } from "vitest";
-import { JsonRpcProvider, getAddress } from "ethers";
-import { PoolView, type PoolEvent } from "./history.js";
-import type { PositionActionRelay, RelayStatus } from "./relay.js";
-import { BATCH_TAG } from "./relayEnvelope.js";
+import { getAddress } from "ethers";
+import { PoolView, type PoolEvent } from "../src/stark/history.js";
+import type { RelayStatus } from "../src/stark/relay.js";
+import { BATCH_TAG } from "../src/stark/relayEnvelope.js";
 import {
   BATCHABLE_OPERATIONS,
   PositionWallet,
-  emptyPositionWalletState,
   isBatchable,
-  type HeldNote,
-} from "./wallet.js";
+} from "../src/stark/wallet.js";
 import {
   inFlightOwnNotes,
   reconcileInFlightRecords,
   reservedByInFlight,
-} from "./inFlight.js";
-import { loadNodeProver } from "./testProver.js";
-
-const h = await loadNodeProver();
-
-const WORDS = `${"abandon ".repeat(23)}art`;
-const CHAIN = 11155111n;
-const POOL = "0x00000000000000000000000000000000000000a1";
-const RELAYER = "0x00000000000000000000000000000000000000b2";
-const RECIPIENT = "0x00000000000000000000000000000000000000c3";
-const USDC = {
-  id: "0x0000000000000000000000000000000000000000000000000000000000000011",
-  token: "0x0000000000000000000000000000000000000011",
-  mode: 0,
-  symbol: "USDC",
-  decimals: 6,
-} as const;
-const hex = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
-
-/** A pool of `leaves` deposits, all under one committed root. */
-const pool = (leaves: number) =>
-  new PoolView({ number: 7, hash: "0x07", timestamp: 1_000 }, [
-    ...Array.from(
-      { length: leaves },
-      (_, i): PoolEvent => ({
-        event: "Deposit",
-        positionId: USDC.id,
-        cm: hex(0x1000 + i),
-        leaf: i,
-        amount: "1",
-        shares: "1",
-        hint: hex(0),
-        block: 1,
-        index: i,
-        tx: "0x",
-      }),
-    ),
-    {
-      event: "RootCommitted",
-      root: hex(1),
-      leaves,
-      block: 2,
-      index: 0,
-      tx: "0x",
-    },
-  ]);
-
-const note = (index: number, shares: bigint) =>
-  ({
-    index,
-    shares,
-    position: USDC.id,
-    nf: hex(0xf000 + index),
-    cm: hex(0x1000 + index),
-    file: {},
-    spent: false,
-    kind: "note",
-    source: "words",
-  }) as unknown as HeldNote;
-
-/** A prover that answers a slot or a direct proof of the witness it gets. */
-const prover = () =>
-  vi.fn(async (kind: string, witness: { fee?: string }) => ({
-    result: {
-      method: kind === "batch" ? "batch" : "transact",
-      root: hex(1),
-      nf: [hex(0xf000 + 61), hex(0xe000)],
-      cm: [hex(0xa000), hex(0xa100), hex(0xa200)],
-      relayer: RELAYER,
-      recipient: RECIPIENT,
-      fee: witness.fee ?? "0",
-      actionHash: kind === "batch" ? BATCH_TAG : hex(0),
-      memoHash: hex(0),
-      hint: hex(0),
-      expiry: 2000,
-      publicValues: [],
-      proof: "0x01",
-      ...(kind === "batch" ? {} : { calldata: "0x02" }),
-    },
-    ms: 1,
-  }));
-
-function wallet(prove = prover()) {
-  const view = pool(64);
-  const w = new PositionWallet({
-    chainId: CHAIN,
-    pool: POOL,
-    deploymentBlock: 0,
-    positions: [USDC as never],
-    rpc: new JsonRpcProvider("http://127.0.0.1:1"),
-    words: WORDS,
-    helpers: h as never,
-    prove: prove as never,
-    proofsVerifiedByProver: true,
-    state: emptyPositionWalletState(CHAIN, POOL),
-    save: async () => {},
-    pollMilliseconds: 1,
-  });
-  w.sync = async () => view;
-  const internals = w as unknown as {
-    pool: unknown;
-    spendable(): HeldNote[];
-    notes(): HeldNote[];
-    landed(): Promise<PoolView>;
-    state: { inFlight: { released?: true; nullifiers: string[] }[] };
-  };
-  internals.pool = {
-    previewRedeem: async (_: bigint, shares: bigint) => shares,
-    currentRoot: async () => hex(1),
-    nextIndex: async () => 64n,
-  };
-  internals.spendable = () => [note(61, 100n)];
-  internals.notes = () => [note(61, 100n)];
-  internals.landed = async () => view;
-  return { w, internals, prove };
-}
-
-const relayOf = (
-  route: "batch" | "direct",
-  publicFee: bigint,
-  submit = vi.fn(
-    async (): Promise<{ status?: RelayStatus; transactionHash?: string }> =>
-      route === "batch"
-        ? { status: { state: "queued" } }
-        : { transactionHash: "0xd1" },
-  ),
-): PositionActionRelay => ({
-  route,
-  quoteId: route === "batch" ? "ab".repeat(32) : "cd".repeat(32),
-  executor: RELAYER,
-  deadline: 2000n,
-  feePosition: USDC.id,
-  publicFee,
-  submit,
-});
+} from "../src/stark/inFlight.js";
+import {
+  RECIPIENT,
+  USDC,
+  hex,
+  pool,
+  note,
+  relayOf,
+  wallet,
+} from "./support/withdrawal.js";
 
 describe("batchable actions", () => {
   it("are payments, claims, refunds and withdrawals, never orders, swaps or conversions", () => {
@@ -290,6 +161,34 @@ describe("a withdrawal on the batch route", () => {
       expect(w.inFlight()[0].released).toBeFalsy();
     });
 
+    it("waits through the deadline when a reported settlement has no output in the pool", async () => {
+      const { w, id } = await queuedWithdrawal();
+      const [{ deadline, nullifiers }] = w.inFlight();
+      const sync = vi
+        .spyOn(w, "sync")
+        .mockResolvedValueOnce(pool(64, Number(deadline)))
+        .mockResolvedValue(pool(64, Number(deadline + 1n)));
+      const relay = {
+        followBatch: async () => ({
+          state: "settled",
+          transactionHash: hex(7),
+        }),
+      };
+      await expect(w.followBatch(id, relay)).rejects.toThrow(
+        "expired before it landed",
+      );
+      expect(sync).toHaveBeenCalledTimes(2);
+      expect(w.inFlight()).toMatchObject([
+        {
+          id,
+          released: true,
+          transactionHash: hex(7),
+          nullifiers,
+          notes: [],
+        },
+      ]);
+    });
+
     it("stops looking for settled outputs without forgetting the broadcast", async () => {
       const { w, id, stop, signal } = await queuedWithdrawal();
       const sync = vi.spyOn(w, "sync");
@@ -321,7 +220,7 @@ describe("a withdrawal on the batch route", () => {
   });
 
   it("frees its notes when the relayer drops the slot", async () => {
-    const { w, internals } = wallet();
+    const { w } = wallet();
     const queued = await w.withdraw(
       undefined,
       USDC.id,
@@ -330,9 +229,7 @@ describe("a withdrawal on the batch route", () => {
       0n,
       relayOf("batch", 5n),
     );
-    expect(
-      reservedByInFlight(internals.state.inFlight as never, 1000n).size,
-    ).toBeGreaterThan(0);
+    expect(reservedByInFlight(w.state.inFlight, 1000n).size).toBeGreaterThan(0);
     const followBatch = vi.fn(
       async (
         _id: string,
@@ -357,9 +254,7 @@ describe("a withdrawal on the batch route", () => {
     );
     expect(seen).toEqual(["aggregating"]);
     expect(w.inFlight()[0].released).toBe(true);
-    expect(
-      reservedByInFlight(internals.state.inFlight as never, 1000n).size,
-    ).toBe(0);
+    expect(reservedByInFlight(w.state.inFlight, 1000n).size).toBe(0);
   });
 });
 
@@ -367,19 +262,27 @@ describe("batch withdrawal checks before submission", () => {
   it.each([
     ["a direct proof", { method: "transact" }, "direct proof for a batch slot"],
     ["another root", { root: hex(2) }, "root does not match its logs"],
-    ["another note", { nf: [hex(3), hex(4)] }, "spends another note than planned"],
-  ] as const)("refuses %s without reserving notes", async (_, patch, reason) => {
-    const { w, prove } = wallet();
-    const reply = await prover()("batch", { fee: "5" });
-    Object.assign(reply.result, patch);
-    prove.mockResolvedValueOnce(reply);
-    const relay = relayOf("batch", 5n);
-    await expect(
-      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
-    ).rejects.toThrow(reason);
-    expect(relay.submit).not.toHaveBeenCalled();
-    expect(w.inFlight()).toEqual([]);
-  });
+    [
+      "another note",
+      { nf: [hex(3), hex(4)] },
+      "spends another note than planned",
+    ],
+  ] as const)(
+    "refuses %s without reserving notes",
+    async (_, patch, reason) => {
+      const { w, prove } = wallet();
+      const reply = prove.getMockImplementation()!;
+      prove.mockImplementationOnce((...args) =>
+        Object.assign(reply(...args), patch),
+      );
+      const relay = relayOf("batch", 5n);
+      await expect(
+        w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
+      ).rejects.toThrow(reason);
+      expect(relay.submit).not.toHaveBeenCalled();
+      expect(w.inFlight()).toEqual([]);
+    },
+  );
 
   it("refuses a quote in another position before proving", async () => {
     const { w, prove } = wallet();
@@ -396,19 +299,75 @@ describe("following or resending an existing withdrawal", () => {
   async function queued() {
     const ctx = wallet();
     const relay = relayOf("batch", 5n);
-    const out = await ctx.w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay);
+    const out = await ctx.w.withdraw(
+      undefined,
+      USDC.id,
+      40n,
+      RECIPIENT,
+      0n,
+      relay,
+    );
     if (!out.batch) throw new Error("Expected a queued withdrawal");
-    return { ...ctx, relay, id: out.batch.inFlightId, deadline: out.batch.deadline };
+    return {
+      ...ctx,
+      relay,
+      id: out.batch.inFlightId,
+      deadline: out.batch.deadline,
+    };
   }
+
+  it("drops the batch fee when the direct replacement is subsidized", async () => {
+    const { w, id, prove } = await queued();
+    const direct = relayOf("direct", 0n);
+    delete direct.publicFee;
+    await w.sendNow(id, direct);
+    expect(prove).toHaveBeenCalledTimes(2);
+    expect(prove.mock.calls[0][1].fee).toBe("5");
+    expect(prove.mock.calls[1][1]).toMatchObject({
+      fee: undefined,
+      publicOut: "40",
+      inIndex: [61],
+    });
+    expect(direct.submit).toHaveBeenCalledOnce();
+  });
+
+  it("can discard an unsent proof after the wallet stops during the first save", async () => {
+    const { w, saved } = wallet();
+    const relay = relayOf("batch", 5n);
+    const save = w.options.save;
+    const stopped = new Error("wallet closed after save");
+    w.options.save = async (state) => {
+      await save(state);
+      throw stopped;
+    };
+    await expect(
+      w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
+    ).rejects.toBe(stopped);
+    expect(relay.submit).not.toHaveBeenCalled();
+    const reopened = new PositionWallet({
+      ...w.options,
+      save,
+      state: saved.at(-1)!,
+    });
+    const [record] = reopened.inFlight();
+    expect(record.state).toBe("proved");
+    await reopened.cancelInFlight(record.id);
+    expect(reopened.inFlight()).toEqual([]);
+    expect(saved.at(-1)?.inFlight).toEqual([]);
+  });
 
   it("reuses the recorded request at the deadline and records the returned transaction", async () => {
     const { w, id, deadline, relay, prove } = await queued();
     w.chainTime = deadline;
     const submit = vi.fn(async () => ({ transactionHash: hex(5) }));
     await w.retryInFlight(id, { submit });
-    expect(submit).toHaveBeenCalledExactlyOnceWith(...vi.mocked(relay.submit).mock.calls[0]);
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      ...vi.mocked(relay.submit).mock.calls[0],
+    );
     expect(prove).toHaveBeenCalledTimes(1);
-    expect(w.inFlight()).toMatchObject([{ id, state: "broadcast", transactionHash: hex(5) }]);
+    expect(w.inFlight()).toMatchObject([
+      { id, state: "broadcast", transactionHash: hex(5) },
+    ]);
   });
 
   it("leaves a failed retry reserved and refuses another attempt after the deadline", async () => {
@@ -417,9 +376,13 @@ describe("following or resending an existing withdrawal", () => {
     const submit = vi.fn().mockRejectedValue(outage);
     w.chainTime = deadline - 1n;
     await expect(w.retryInFlight(id, { submit })).rejects.toBe(outage);
-    expect(reservedByInFlight(w.inFlight(), w.chainTime)).toContain(hex(0xf000 + 61));
+    expect(reservedByInFlight(w.inFlight(), w.chainTime)).toContain(
+      hex(0xf000 + 61),
+    );
     w.chainTime = deadline + 1n;
-    await expect(w.retryInFlight(id, { submit })).rejects.toThrow("action expired");
+    await expect(w.retryInFlight(id, { submit })).rejects.toThrow(
+      "action expired",
+    );
     expect(submit).toHaveBeenCalledTimes(1);
     expect(prove).toHaveBeenCalledTimes(1);
   });
@@ -430,7 +393,9 @@ describe("following or resending an existing withdrawal", () => {
       const { w, id, prove } = await queued();
       await w.markInFlight(id, state);
       const direct = relayOf("direct", 9n);
-      await expect(w.retryInFlight(id, direct)).rejects.toThrow("nothing left to send");
+      await expect(w.retryInFlight(id, direct)).rejects.toThrow(
+        "nothing left to send",
+      );
       await expect(w.sendNow(id, direct)).rejects.toThrow("already ended");
       expect(prove).toHaveBeenCalledTimes(1);
       expect(direct.submit).not.toHaveBeenCalled();
@@ -441,7 +406,9 @@ describe("following or resending an existing withdrawal", () => {
   it("keeps a reservation when the relayer returns a nonfinal state", async () => {
     const { w, id } = await queued();
     const followBatch = vi.fn(async () => ({ state: "aggregating" }));
-    await expect(w.followBatch(id, { followBatch })).rejects.toThrow("reports aggregating as final");
+    await expect(w.followBatch(id, { followBatch })).rejects.toThrow(
+      "reports aggregating as final",
+    );
     expect(reservedByInFlight(w.inFlight(), 1000n)).toContain(hex(0xf000 + 61));
   });
 
@@ -449,7 +416,9 @@ describe("following or resending an existing withdrawal", () => {
     const { w, internals, id, prove } = await queued();
     internals.notes = () => [{ ...note(61, 100n), spent: true }];
     const direct = relayOf("direct", 9n);
-    await expect(w.sendNow(id, direct)).rejects.toThrow("notes are already spent");
+    await expect(w.sendNow(id, direct)).rejects.toThrow(
+      "notes are already spent",
+    );
     expect(prove).toHaveBeenCalledTimes(1);
     expect(direct.submit).not.toHaveBeenCalled();
   });
@@ -458,9 +427,15 @@ describe("following or resending an existing withdrawal", () => {
     const { w, prove } = wallet();
     const direct = relayOf("direct", 9n);
     const followBatch = vi.fn();
-    await expect(w.retryInFlight("missing", direct)).rejects.toThrow("nothing left to send");
-    await expect(w.followBatch("missing", { followBatch })).rejects.toThrow("not waiting in a batch");
-    await expect(w.sendNow("missing", direct)).rejects.toThrow("not waiting in a batch");
+    await expect(w.retryInFlight("missing", direct)).rejects.toThrow(
+      "nothing left to send",
+    );
+    await expect(w.followBatch("missing", { followBatch })).rejects.toThrow(
+      "not waiting in a batch",
+    );
+    await expect(w.sendNow("missing", direct)).rejects.toThrow(
+      "not waiting in a batch",
+    );
     expect(prove).not.toHaveBeenCalled();
     expect(followBatch).not.toHaveBeenCalled();
     expect(direct.submit).not.toHaveBeenCalled();
@@ -468,31 +443,14 @@ describe("following or resending an existing withdrawal", () => {
 });
 
 describe("a batch slot's funds while it waits", () => {
-  /** A prover whose slot pays `change` back to the account as output 1. */
-  const withChange = (change: bigint) =>
-    vi.fn(async (kind: string, witness: { fee?: string }) => {
-      const out = await prover()(kind, witness);
-      return {
-        ...out,
-        result: {
-          ...out.result,
-          changeNote: {
-            sk: [],
-            blind: [],
-            position: USDC.id,
-            shares: change.toString(),
-            cm: hex(0xa100),
-          },
-        },
-      };
-    });
-  const own = (w: PositionWallet) => (w as unknown as { sk: number[] }).sk;
-
   it("counts its change in place of the note it spends, until the chain ends it", async () => {
-    const { w, internals } = wallet(
-      withChange(55n) as unknown as ReturnType<typeof prover>,
+    const { w, internals } = wallet({ change: 55n });
+    const held = note(61, 100n);
+    held.file = w.options.helpers.depositNote(
+      w.keys.words,
+      w.options.chainId,
+      w.options.pool,
     );
-    const held = { ...note(61, 100n), file: { sk: own(w) } } as HeldNote;
     internals.spendable = () => [held];
     internals.notes = () => [held];
     const out = await w.withdraw(
@@ -505,7 +463,7 @@ describe("a batch slot's funds while it waits", () => {
     );
     const [record] = w.inFlight();
     expect(inFlightOwnNotes(record)).toEqual([
-      { position: USDC.id, shares: 55n, cm: hex(0xa100) },
+      { position: USDC.id, shares: 55n, cm: hex(0xa100 + 61) },
     ]);
     const view = pool(64);
     expect(w.inFlightFunds(view)).toEqual([
@@ -519,9 +477,7 @@ describe("a batch slot's funds while it waits", () => {
       },
     ]);
     // Released by the relayer: its note is free again, and its change no longer counts.
-    const state = internals.state as unknown as {
-      inFlight: Parameters<typeof reconcileInFlightRecords>[0];
-    };
+    const { state } = w;
     state.inFlight![0].released = true;
     expect(w.inFlightFunds(view)).toEqual([]);
     delete state.inFlight![0].released;
@@ -580,33 +536,7 @@ describe("a batch slot's funds while it waits", () => {
 describe("two batch slots of one wallet", () => {
   it("are followed at once, and one is sent now while the other is followed", async () => {
     // Each slot spends its own note: nullifiers and outputs follow the input's leaf.
-    const prove = vi.fn(
-      async (kind: string, witness: { fee?: string; inIndex: number[] }) => {
-        const i = witness.inIndex[0];
-        return {
-          result: {
-            method: kind === "batch" ? "batch" : "transact",
-            root: hex(1),
-            nf: [hex(0xf000 + i), hex(0xe000 + i)],
-            cm: [hex(0xa000 + i), hex(0xa100 + i), hex(0xa200 + i)],
-            relayer: RELAYER,
-            recipient: RECIPIENT,
-            fee: witness.fee ?? "0",
-            actionHash: kind === "batch" ? BATCH_TAG : hex(0),
-            memoHash: hex(0),
-            hint: hex(0),
-            expiry: 2000,
-            publicValues: [],
-            proof: "0x01",
-            ...(kind === "batch" ? {} : { calldata: "0x02" }),
-          },
-          ms: 1,
-        };
-      },
-    );
-    const { w, internals } = wallet(
-      prove as unknown as ReturnType<typeof prover>,
-    );
+    const { w, internals, prove } = wallet();
     internals.notes = () => [note(61, 100n), note(62, 100n)];
     const slot = async (index: number, quoteId: string) => {
       internals.spendable = () => [note(index, 100n)];
@@ -713,9 +643,8 @@ describe("the root a batch slot names", () => {
   });
 
   it("waits an hour at most when only the pool's current root holds its notes", async () => {
-    const { w, internals, prove } = wallet();
+    const { w, prove } = wallet();
     w.sync = async () => rooted([32]);
-    void internals;
     const fresh = { ...relayOf("batch", 5n), newRoot: true };
     await expect(
       w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, {

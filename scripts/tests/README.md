@@ -20,6 +20,14 @@ Put each new local script test in a `*.test.ts` file directly under `unit/` or `
 Both commands discover files automatically. Use [fixtures](fixtures/) for shared data,
 [support](support/) for helpers and [checks](checks/) for standalone tool checks.
 
+Run `just test-sdk test/withdrawal.test.ts test/batch.test.ts` for the
+[wallet-paid](../../seal-pool/packages/sdk/test/withdrawal.test.ts) and
+[batched](../../seal-pool/packages/sdk/test/batch.test.ts) withdrawal flows.
+These tests simulate prover and chain responses to exercise signing, retries and
+recovery. The SDK fork suite below uses the pinned prover and mined receipts.
+`just typecheck` checks both the tests beside the SDK sources and the separate
+[`test/` directory](../../seal-pool/packages/sdk/test/).
+
 Run `just test-script-coverage` to measure line, branch and function coverage with Node's
 test runner. It runs both suites one file at a time and reports only the `scripts/lib/*.ts`
 modules they load. Compare the file lists as well as the totals between runs. A library

@@ -240,6 +240,10 @@ impl Batch {
     pub fn admission_seconds(&self) -> u64 {
         self.choice_seconds() + BATCH_ADMISSION_WAIT
     }
+    /// A newly quoted window must also leave two minutes for the client to prove.
+    pub fn minimum_window_seconds(&self) -> u64 {
+        self.admission_seconds() + 120
+    }
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -249,7 +253,7 @@ impl Batch {
                 && (600..=86_400).contains(&self.quote_seconds)
                 && (1..=64).contains(&self.threads)
                 && (60..=3_600).contains(&self.aggregate_timeout_seconds)
-                && self.admission_seconds() + 120 <= self.quote_seconds
+                && self.minimum_window_seconds() <= self.quote_seconds
                 && (60..=43_200).contains(&self.target_wait_seconds)
                 && self.urgent_margin_bps <= self.margin_bps,
             "Invalid batch: marginBps at most 10000, quoteSeconds 600 to 86400, threads 1 to 64, aggregateTimeoutSeconds 60 to 3600, quoteSeconds at least aggregateTimeoutSeconds plus 468 (four blocks, five minutes' wait and two minutes to prove), targetWaitSeconds 60 to 43200, and urgentMarginBps at most marginBps."
@@ -1166,11 +1170,11 @@ impl Config {
         // cannot use leave it quoting Ethereum mainnet's budgets (`ETHEREUM_ACTION_GAS`).
         if self.quotes_mainnet_gas() {
             let loaded = self.load_measured_gas_from_env();
-            if let Err(error) = &loaded {
+            if loaded.is_err() {
                 self.measured_gas = None;
                 notice(
                     "measured gas unusable, quoting Ethereum budgets",
-                    serde_json::json!({"error": format!("{error:#}")}),
+                    serde_json::json!({}),
                 );
             }
             return Ok(());

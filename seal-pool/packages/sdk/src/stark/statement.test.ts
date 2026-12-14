@@ -1,9 +1,12 @@
 // Account statements: the format, the key proof's nullifiers, the derived activity and the PDF.
 // The chain-backed checks (the hasher's root, the pool's ctx) run in scripts/tests/integration/
 // statement-fork.ts.
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { Interface, ZeroHash, getAddress, id, toBeHex, zeroPadValue, type Provider, type TransactionReceipt } from "ethers";
-import { loadNodeProver } from "./testProver.js";
+import { Interface, Mnemonic, ZeroHash, getAddress, id, toBeHex, zeroPadValue, type Provider, type TransactionReceipt } from "ethers";
+import { encodeSealAddress } from "./address.js";
+import { REPOSITORY, loadNodeProver } from "./testProver.js";
+import { nodeProve } from "./types.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { positionId } from "./position.js";
 import { pvDigest } from "./rfq.js";
@@ -11,6 +14,8 @@ import {
   STATEMENT_LIMITS,
   STATEMENT_VERSION,
   StatementFormatError,
+  buildStatement,
+  verifyStatement,
   canonicalJson,
   chainReads,
   keyProofWitness,
@@ -23,6 +28,7 @@ import {
   type StatementChainReads,
 } from "./statement.js";
 import { readStatementFile, statementPdf, statementReport } from "./statementPdf.js";
+import { emptyPositionWalletState, PositionWallet } from "./wallet.js";
 
 const h = await loadNodeProver();
 const WORDS =
@@ -150,6 +156,112 @@ describe("reading a statement file", () => {
     await expect(readStatementFile(append(make({ ...s, audience: "another reader" })))).rejects.toThrow(
       /more than one statement/,
     );
+  });
+});
+
+describe("statement selection", () => {
+  const otherPk = h.accountPk(Mnemonic.fromEntropy(new Uint8Array(32).fill(7)).phrase);
+  function account(input: "empty" | "pending" | "spent" | "ordinary") {
+    const state = emptyPositionWalletState(CHAIN, POOL);
+    const rpc = { getBlock: async (block: number) => ({ timestamp: block * 100 }) } as unknown as Provider;
+    const prove = vi.fn(async (): Promise<never> => {
+      throw new Error("Started a key proof");
+    });
+    const wallet = new PositionWallet({
+      chainId: CHAIN, pool: POOL, deploymentBlock: 0, words: WORDS, positions: [USDC], rpc,
+      state, helpers: h, prove, save: async () => {},
+    });
+    const at = { block: 1, tx: id("receive") };
+    const logs: PoolEvent[] = [
+      { ...at, index: 0, event: "PositionRegistered", positionId: USDC.id, token: USDC.token, mode: 0 },
+    ];
+    if (input !== "empty") {
+      const shares = "100";
+      const pending = { recipientPk: pk, refundPk: otherPk, rho: BLIND };
+      const cm = input === "pending"
+        ? h.noteCommitment(USDC.id, shares, h.pendPre(pk, pending.refundPk, BLIND))
+        : cmOf(shares);
+      state.notes.push({
+        cm, position: USDC.id, shares, source: "received",
+        ...(input === "pending" ? { pending } : { blind: BLIND }),
+      });
+      logs.push({
+        ...at, index: 1, event: "Transact", nf: [toBeHex(1, 32), toBeHex(2, 32)],
+        cm: [cm, toBeHex(3, 32), toBeHex(4, 32)], firstIndex: 0, memoHash: ZeroHash, hint: ZeroHash,
+      });
+      if (input === "spent") {
+        const nf = h.nullifier(sk, cm, 0, scope);
+        logs.push({
+          block: 2, index: 0, tx: id("spent"), event: "Transact", nf: [nf, toBeHex(5, 32)],
+          cm: [toBeHex(6, 32), toBeHex(7, 32), toBeHex(8, 32)], firstIndex: 3, memoHash: ZeroHash, hint: ZeroHash,
+        });
+      }
+    }
+    const view = new PoolView({ number: 3, hash: id("head"), timestamp: 300 }, logs);
+    vi.spyOn(wallet.history, "sync").mockResolvedValue(view);
+    return { wallet, prove };
+  }
+
+  const later = { kind: "range" as const, from: 201, to: 300 };
+
+  it("reports lagging pool history even when the statement block is available", async () => {
+    const { wallet } = account("ordinary");
+    const statement = base();
+    const { block, hash, time } = statement.asOf;
+    const rpc = {
+      getNetwork: async () => ({ chainId: CHAIN }),
+      getBlock: async () => ({ number: block, hash, timestamp: time }),
+    } as unknown as Provider;
+    const result = await verifyStatement(statement, rpc, {
+      deployment: { chainId: CHAIN, pool: POOL, deploymentBlock: 0 },
+      helpers: h,
+      history: wallet.history,
+    });
+    expect(result.valid).toBe(false);
+    expect(result.activity).toBeUndefined();
+    expect(result.checks.filter((c) => c.status === "failed")).toEqual([
+      { status: "failed", text: "The RPC hasn’t reached the statement block yet." },
+    ]);
+  });
+
+  it("checks the account key before proving the selected notes", async () => {
+    const { wallet, prove } = account("ordinary");
+    const address = encodeSealAddress({ pk: otherPk, viewingKey: wallet.viewingPublicKey });
+    await expect(buildStatement(wallet, { address })).rejects.toThrow("isn’t this account’s");
+    expect(prove).not.toHaveBeenCalled();
+  });
+
+  it("requires a verified proof for the notes in this statement", async () => {
+    const { wallet } = account("ordinary");
+    const fixture = "seal-pool/packages/contracts/test/fixtures/seal/transact-withdraw-p100t.json";
+    const { calldata: proof, pv: publicValues } = JSON.parse(
+      readFileSync(REPOSITORY + fixture, "utf8"),
+    ) as { calldata: string; pv: number[] };
+    expect(h.verifyTransact(proof, publicValues)).toBe(true);
+
+    wallet.options.prove = nodeProve({ ...h, proveTransact: () => ({ proof: "0x", publicValues }) });
+    await expect(buildStatement(wallet)).rejects.toThrow("A key proof does not verify");
+
+    // The withdrawal verifies in isolation, but it names a different note.
+    wallet.options.prove = nodeProve({ ...h, proveTransact: () => ({ proof, publicValues }) });
+    await expect(buildStatement(wallet)).rejects.toThrow("A key proof names another nullifier");
+  });
+
+  it.each(["empty", "pending", "spent"] as const)("refuses a report without a key proof (%s)", async (input) => {
+    const { wallet, prove } = account(input);
+    const onProgress = vi.fn();
+    await expect(buildStatement(wallet, { scope: input === "spent" ? later : undefined, onProgress }))
+      .rejects.toThrow("A key proof needs an ordinary note");
+    expect(prove).not.toHaveBeenCalled();
+    expect(onProgress).not.toHaveBeenCalledWith("screening");
+  });
+
+  it.each(["spent", "ordinary"] as const)("keeps an ordinary note in scope for its key proof (%s)", async (input) => {
+    const { wallet, prove } = account(input);
+    // An unspent balance belongs in the report even when the receipt predates the range.
+    await expect(buildStatement(wallet, { scope: input === "ordinary" ? later : undefined }))
+      .rejects.toThrow("Started a key proof");
+    expect(prove).toHaveBeenCalledOnce();
   });
 });
 
@@ -316,6 +428,8 @@ describe("activity", () => {
       "SponsoredDeposit", [who, USDC.id, executor, 1_000_100, 100, 1_000_000, cm, ZeroHash],
     );
     const receipt = receiptWith(
+      // Skip an unrelated anonymous log before finding the matching event.
+      { address: adapter, topics: [], data: "0x" },
       { address: POOL, ...sponsored(executor, deposited) },
       { address: adapter, ...sponsored(executor, change) },
       { address: adapter, ...sponsored(owner, deposited) },

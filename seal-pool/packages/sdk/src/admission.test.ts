@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { admissionDigest, admittedFetch, satisfiesWork } from "./admission.js";
+import { describe, expect, it, vi } from "vitest";
+import { admissionDigest, admittedFetch, satisfiesWork, solveAdmission } from "./admission.js";
 
 /** A relayer that admits a POST only with valid work on its current token. */
 function relayer(difficulty = 1) {
@@ -46,6 +46,122 @@ describe("admission", () => {
     const other = relayer();
     await admittedFetch(other.fetch, "http://one.test/relay/quote", post("a"));
     expect(other.seen.map(Boolean)).toEqual([false, true]);
+  });
+
+  it.each([
+    { token: "invalid" }, { difficulty: 0 }, { difficulty: 26 }, { difficulty: 1.5 },
+    { expiresAt: 0 }, { expiresAt: Number.MAX_SAFE_INTEGER + 1 },
+  ])("stops before retrying a malformed or expired challenge %j", async (change) => {
+    const admission = { token: `1.${"ab".repeat(32)}`, difficulty: 1, expiresAt: Math.floor(Date.now() / 1000) + 600, ...change };
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ admission }, { status: 428 }));
+    await expect(admittedFetch(request, "http://relay.test/relay/submit", post("a"))).rejects.toThrow("Invalid or excessive");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("can renew an evicted challenge when one transport serves many origins", async () => {
+    const relay = relayer();
+    const write = (id: number) => admittedFetch(relay.fetch, `http://r${id}.test/relay/quote`, post("a"));
+    for (let i = 0; i < 33; ++i) await write(i);
+    expect((await write(32)).status).toBe(200);
+    expect((await write(0)).status).toBe(200);
+    expect(relay.seen.slice(-3).map(Boolean)).toEqual([true, false, true]);
+  });
+
+  it("does not retry when cancelled while waiting for the first response", async () => {
+    const relay = relayer();
+    const controller = new AbortController();
+    const request: typeof fetch = async (url, init) => {
+      const response = await relay.fetch(url, init);
+      controller.abort(new Error("Quote cancelled"));
+      return response;
+    };
+    await expect(admittedFetch(request, "http://relay.test/relay/quote", {
+      ...post("a"), signal: controller.signal,
+    })).rejects.toThrow("Quote cancelled");
+    expect(relay.seen).toEqual([null]);
+  });
+
+  it("does not start a write if the caller has already cancelled", async () => {
+    const request = vi.fn<typeof fetch>();
+    const signal = AbortSignal.abort(new Error("Stopped"));
+    await expect(admittedFetch(request, "http://relay.test/relay/quote", { ...post("a"), signal })).rejects.toBe(signal.reason);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancel", "expire"] as const)("stops on resume after the caller or clock ends the work (%s)", async (end) => {
+    // For this salt and body the first attempt misses and the first one after the yield matches.
+    vi.useFakeTimers({ now: 1_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const random = vi.spyOn(crypto, "getRandomValues").mockImplementationOnce((buffer) => buffer);
+    try {
+      const challenge = { token: `1.${"ab".repeat(32)}`, difficulty: 1, expiresAt: 2 };
+      const controller = new AbortController();
+      const work = solveAdmission(challenge, "/relay/quote", "b", controller.signal);
+      expect(vi.getTimerCount()).toBe(1);
+      if (end === "cancel") controller.abort(new Error("Quote cancelled"));
+      else vi.setSystemTime(2_000);
+      const stopped = end === "cancel"
+        ? expect(work).rejects.toBe(controller.signal.reason)
+        : expect(work).rejects.toThrow("Admission challenge expired");
+      vi.advanceTimersByTime(0);
+      await stopped;
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["cancel", "expire"] as const)("checks completed work before the transport runs (%s)", async (end) => {
+    const relay = relayer();
+    const url = "http://relay.test/relay/quote";
+    vi.useFakeTimers({ now: 1_000, toFake: ["Date"] });
+    try {
+      await admittedFetch(relay.fetch, url, post("a"));
+      // With this salt the first nonce works. The send resumes in a microtask.
+      const random = vi.spyOn(crypto, "getRandomValues").mockImplementationOnce((buffer) => buffer);
+      const controller = new AbortController();
+      const write = admittedFetch(relay.fetch, url, { ...post("c"), signal: controller.signal });
+      random.mockRestore();
+      if (end === "cancel") {
+        controller.abort(new Error("Stopped"));
+        await expect(write).rejects.toBe(controller.signal.reason);
+      } else {
+        vi.setSystemTime(601_000);
+        await expect(write).rejects.toThrow("Admission challenge expired");
+      }
+      expect(relay.seen.map(Boolean)).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves cancellation when a cached challenge cannot be used", async () => {
+    const relay = relayer(26);
+    const url = "http://relay.test/relay/quote";
+    await expect(admittedFetch(relay.fetch, url, post("a"))).rejects.toThrow("Invalid or excessive");
+    const signal = AbortSignal.abort(new Error("Quote cancelled"));
+    await expect(admittedFetch(relay.fetch, url, { ...post("b"), signal })).rejects.toBe(signal.reason);
+    expect(relay.seen).toEqual([null]);
+  });
+
+  it("drops an unusable cached challenge and asks for a new one on the next write", async () => {
+    const invalid = relayer(26);
+    const valid = relayer();
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(invalid.fetch).mockImplementation(valid.fetch);
+    const url = "http://relay.test/relay/quote";
+    await expect(admittedFetch(request, url, post("a"))).rejects.toThrow("Invalid or excessive");
+    expect((await admittedFetch(request, url, post("b"))).status).toBe(200);
+    expect(invalid.seen).toEqual([null]);
+    expect(valid.seen.map(Boolean)).toEqual([false, true]);
+  });
+
+  it("never resubmits a write after the admitted request loses its response", async () => {
+    const relay = relayer();
+    const lost = new Error("Connection closed");
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(relay.fetch).mockRejectedValueOnce(lost);
+    const url = "http://relay.test/relay/submit";
+    await expect(admittedFetch(request, url, post("a"))).rejects.toBe(lost);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(new Headers(request.mock.calls[1][1]?.headers).has("x-seal-work")).toBe(true);
   });
 
   it("sends reads as they are", async () => {

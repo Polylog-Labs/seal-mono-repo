@@ -19,16 +19,34 @@ if [ -z "$run_dir" ]; then
     run_dir="$root/config/sepolia"
     if [ -f "$env_file" ] && grep -q '^SEAL_DEPLOYMENT_RUN=' "$env_file"; then saved_run=1; fi
 fi
-# Reported by /relay/health, so a status page shows which release is running.
-SEAL_COMMIT=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
+# The monitor compares this checkout label with the full commit in the release manifest.
+SEAL_COMMIT=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || true)
 export SEAL_COMMIT
-# Every relayer hosts the app: the published release, else a local `make site` build, over Tor and
-# IPFS where they are installed (docs/operations/MIRRORS.md). SEAL_MIRROR=0 in the private
-# environment turns it off.
+# Prefer a selected site, published release or manual package. If none is
+# available, build the committed wallet once for the selected deployment.
 SEAL_MIRROR=${SEAL_MIRROR:-auto}
 SEAL_SITE_RELEASE=${SEAL_SITE_RELEASE:-"$root/releases/site/release.json"}
-SEAL_SITE_LOCAL=${SEAL_SITE_LOCAL:-"$root/.local/site"}
+SEAL_SITE_LOCAL=${SEAL_SITE_LOCAL:-}
+if [ -z "$SEAL_SITE_LOCAL" ] && [ -f "$root/.local/site/mirror.json" ]; then
+    SEAL_SITE_LOCAL="$root/.local/site"
+fi
 export SEAL_MIRROR SEAL_SITE_RELEASE SEAL_SITE_LOCAL
+
+# The binary reads private settings as the service user. Only a fixed
+# target name can cross into the build, never private configuration.
+prepare_site() {
+    case "$1" in
+        testnet|mainnet) ;;
+        "") return 0 ;;
+        *) echo "Unexpected wallet build target." >&2; exit 1 ;;
+    esac
+    if site=$(cd "$root" && env -i PATH=/usr/local/bin:/usr/bin:/bin \
+        sh scripts/mirror/prepare.sh "$1" "$2" "$3"); then
+        SEAL_SITE_LOCAL=$site
+    else
+        echo "Wallet build unavailable. Check the deployment or set SEAL_SITE_DIR to a verified package." >&2
+    fi
+}
 
 test -f "$env_file" || {
 	echo "No $env_file. Run make init once to create the executor and its settings."
@@ -44,6 +62,8 @@ if [ "$(id -u)" -ne 0 ] || [ "$owner" = root ]; then
 		SEAL_TESTNET_RUN=$run_dir exec "$binary" --env "$env_file" "$@"
 	fi
 	SEAL_TESTNET_RUN=$run_dir "$binary" --env "$env_file" prepare-run
+	target=$(SEAL_TESTNET_RUN=$run_dir "$binary" --env "$env_file" mirror-build-target)
+	prepare_site "$target" "$run_dir" "$root/.local/mirrors"
 	"$binary" --env "$env_file" postgres
 	SEAL_TESTNET_RUN=$run_dir exec "$binary" --env "$env_file" run "$@"
 fi
@@ -72,11 +92,25 @@ for name in mainnet-config.json testnet-config.json relayer-pins.json summary.js
 		rm -f "$copy/run/$name"
 	fi
 done
-if [ -f "$SEAL_SITE_RELEASE" ]; then
-	install -m 0644 "$SEAL_SITE_RELEASE" "$copy/run/site-release.json"
-else
-	rm -f "$copy/run/site-release.json"
-fi
+# The mirror looks for the public signer policy and signed manifest beside the
+# release record. Keep the three together when changing accounts. Never follow
+# links to unrelated files or retain sidecars from the previous launch.
+site_dir=$(dirname -- "$SEAL_SITE_RELEASE")
+stage_release_file() {
+	if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+		echo "Expected a regular public mirror release file." >&2
+		exit 1
+	fi
+	if [ -f "$1" ]; then
+		install -m 0644 "$1" "$copy/run/$2"
+	else
+		rm -f "$copy/run/$2"
+	fi
+}
+stage_release_file "$SEAL_SITE_RELEASE" site-release.json
+for name in release-signers.json release-manifest.json; do
+	stage_release_file "$site_dir/$name" "$name"
+done
 # The measured gas quotes price. Without it (an empty path) they price each action's configured
 # gas budget.
 measured=
@@ -125,6 +159,8 @@ if [ "${1:-}" = reset ]; then
 	exit
 fi
 as_owner prepare-run
+target=$(as_owner mirror-build-target)
+prepare_site "$target" "$copy/run" "$copy/mirrors"
 as_owner postgres
 echo "Running the intent service as $owner, the owner of $env_file."
 as_owner run "$@"

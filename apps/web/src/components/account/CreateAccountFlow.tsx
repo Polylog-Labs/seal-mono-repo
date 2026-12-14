@@ -14,11 +14,16 @@ import {
   listAccountRecords,
   prepareNewAccount,
   recoveryPhrase,
+  verifyRecoveryCode,
   verifyRecoveryFile,
   type NewAccount,
 } from "../../private-account";
 import { configuredBackupRelayers } from "../../account-backup-relayer";
-import { recoveryFileName, recoveryFilePdf } from "../../account-root";
+import {
+  readRecoveryFile,
+  recoveryFileName,
+  recoveryFilePdf,
+} from "../../account-root";
 import { downloadText } from "../../files";
 import { recordPasswordCheck } from "../../account-backup-status";
 import { saveVault } from "../../storage";
@@ -33,7 +38,6 @@ import { noteDevicePassword } from "../../weak-device-password";
 import { accountError, readRecoveryBytes } from "./account-actions";
 import {
   FilePicker,
-  FlowSteps,
   RECOVERY_FILE_HINT,
   RECOVERY_FILE_TOUCH_HINT,
   RECOVERY_FILE_TYPES,
@@ -45,12 +49,6 @@ import type { Config, Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
 
-const STEPS = [
-  en("Device password"),
-  en("Recovery file"),
-  en("Check"),
-] as const;
-
 /**
  * Download the account's recovery file: a printable PDF with its 24 words, which SEAL reads back.
  * Returns its name and the time to record with `recordRecoverySaved`.
@@ -59,31 +57,42 @@ export async function downloadRecoveryFile(session: Session, config: Config) {
   const phrase = await recoveryPhrase(session);
   const savedAt = Date.now();
   const filename = recoveryFileName(session.name, savedAt);
-  downloadText(
-    filename,
-    recoveryFilePdf(
-      phrase,
-      {
-        id: session.address,
-        name: session.name,
-        backupRelayers: configuredBackupRelayers(config),
-      },
-      savedAt,
-    ),
-    "application/pdf",
+  const pdf = recoveryFilePdf(
+    phrase,
+    {
+      id: session.address,
+      name: session.name,
+      backupRelayers: configuredBackupRelayers(config),
+    },
+    savedAt,
   );
+  // The browser cannot tell us whether the download finished. Check the actual
+  // attachment locally before offering confirmation with the printed code.
+  downloadText(filename, pdf, "application/pdf");
+  if ((await readRecoveryFile(pdf)) !== phrase)
+    throw new Error(
+      "The recovery file couldn’t be checked. Download it again.",
+    );
+
   return { filename, savedAt };
 }
 
-/** Records in the account that its recovery file was saved at `savedAt`. */
+/** Records a download attempt. Only the separate check marks recovery verified. */
 export async function recordRecoverySaved(session: Session, savedAt: number) {
-  session.vault.recoverySavedAt = savedAt;
-  await saveVault(session);
+  const vault = session.vault;
+  const previous = vault.recoverySavedAt;
+  vault.recoverySavedAt = savedAt;
+  try {
+    await saveVault(session);
+  } catch (error) {
+    vault.recoverySavedAt = previous;
+    throw error;
+  }
 }
 
 /**
- * The recovery-file steps on their own: save it, drop it back in to check it, then print it and
- * delete the download: a copy left in Downloads is the easiest one for malware to find.
+ * Optional after creation. The code lets people check their download without selecting a file
+ * or entering any recovery words. Previously issued sheets still work through the file picker.
  */
 export function RecoveryFileSteps({
   config,
@@ -92,7 +101,6 @@ export function RecoveryFileSteps({
   done,
   later,
   start = 0,
-  onStep,
 }: {
   config: Config;
   session: Session;
@@ -101,17 +109,11 @@ export function RecoveryFileSteps({
   /** Leave setup now; the deposit gate asks again. */
   later?: () => void;
   start?: 0 | 1;
-  onStep?: (step: 0 | 1) => void;
 }) {
   /** 2: the check passed; print the file and delete the download. */
-  const [step, setStepState] = useState<0 | 1 | 2>(start);
-  const setStep = (next: 0 | 1) => {
-    setStepState(next);
-    onStep?.(next);
-  };
+  const [step, setStep] = useState<0 | 1 | 2>(start);
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
-  const [savedFilename, setSavedFilename] = useState<string>();
   // A phone can report the page as left while the download sheet is open: the account closes and
   // opens again as a new session (use-account-access.ts). The save is then recorded through the
   // session open now, or, when none is yet, held here until the account is open again.
@@ -129,11 +131,11 @@ export function RecoveryFileSteps({
       current = false;
     };
   }, [session, unrecorded]);
-  const saved =
-    Boolean(session.vault.recoverySavedAt) || unrecorded !== undefined;
+  const [method, setMethod] = useState<"code" | "file" | "words">("code");
+  const [code, setCode] = useState("");
   const [file, setFile] = useState<File>();
   /** The words typed from the saved file, where a phone can't pick the file itself. */
-  const [typing, setTyping] = useState(false);
+  const typing = method === "words";
   const [typed, setTyped] = useState("");
   const touch = touchDevice();
   const savedHint = touch ? savedFilesHint() : undefined;
@@ -152,6 +154,35 @@ export function RecoveryFileSteps({
       onBusy(false);
     }
   }
+  function choose(next: typeof method) {
+    setError("");
+    setMethod(next);
+    setFile(undefined);
+    setCode("");
+    setTyped("");
+  }
+  const download = () =>
+    void act(en("Preparing your recovery file…"), async () => {
+      const { savedAt } = await downloadRecoveryFile(session, config);
+      try {
+        await recordRecoverySaved(live.current, savedAt);
+      } catch (failure) {
+        if (!live.current.locked) throw failure;
+        setUnrecorded(savedAt);
+      }
+      choose("code");
+      setStep(1);
+    });
+  const skip = later && (
+    <button
+      type="button"
+      className="button secondary full-width"
+      disabled={!!working}
+      onClick={later}
+    >
+      {t("Do this later")}
+    </button>
+  );
   return (
     <>
       {step === 0 && (
@@ -162,7 +193,7 @@ export function RecoveryFileSteps({
           <h3>{t("Save your recovery file")}</h3>
           <p>
             {t(
-              "Your account is 24 recovery words. This PDF holds them, with instructions. With it, you can restore the account on any device, even if SEAL’s servers are gone.",
+              "This PDF contains your 24 recovery words. Save it before receiving money. You’ll need to check it before your first deposit.",
             )}
           </p>
           <p className="account-warning" role="note">
@@ -176,71 +207,33 @@ export function RecoveryFileSteps({
           </p>
           <button
             type="button"
-            className={`button full-width ${saved ? "secondary" : "primary"}`}
+            className="button primary full-width"
             disabled={!!working || session.locked}
-            onClick={() =>
-              void act(en("Preparing your recovery file…"), async () => {
-                const { filename, savedAt } = await downloadRecoveryFile(
-                  session,
-                  config,
-                );
-                setSavedFilename(filename);
-                try {
-                  await recordRecoverySaved(live.current, savedAt);
-                } catch (failure) {
-                  if (!live.current.locked) throw failure;
-                  setUnrecorded(savedAt);
-                }
-                setStep(1);
-              })
-            }
+            onClick={download}
           >
-            <Download size={16} />
-            {saved ? t("Save it again") : t("Save recovery file")}
+            <Download size={16} /> {t("Save recovery file")}
           </button>
-          {saved && (
-            <>
-              <p className="account-success" role="status">
-                <Check size={16} />
-                {savedFilename
-                  ? t("Saved as {filename}", { filename: savedFilename })
-                  : t("Recovery file saved")}
-              </p>
-              <button
-                type="button"
-                className="button primary full-width"
-                onClick={() => setStep(1)}
-              >
-                {t("Continue")}
-              </button>
-            </>
-          )}
-          {later && (
-            <button
-              type="button"
-              className="text-button account-back"
-              onClick={later}
-            >
-              {t("Do this later (needed before your first deposit)")}
-            </button>
-          )}
+          {skip}
         </div>
       )}
       {step === 1 && (
         <form
-          className="account-step"
+          className="account-step recovery-check"
           onSubmit={(event) => {
             event.preventDefault();
             void act(
               en("Checking your recovery file on this device…"),
               async () => {
-                await verifyRecoveryFile(
-                  session,
-                  typing ? typed : await readRecoveryBytes(file),
-                );
+                if (method === "code") await verifyRecoveryCode(session, code);
+                else
+                  await verifyRecoveryFile(
+                    session,
+                    typing ? typed : await readRecoveryBytes(file),
+                  );
                 setFile(undefined);
                 setTyped("");
-                setStepState(2);
+                setCode("");
+                setStep(2);
               },
             );
           }}
@@ -249,20 +242,32 @@ export function RecoveryFileSteps({
             <FileCheck2 size={22} />
           </span>
           <h3>{t("Check your recovery file")}</h3>
-          <p>
-            {typing
-              ? t(
-                  "Open the file you just saved and type its 24 words, in order. They’re read on this device only; nothing is sent.",
-                )
-              : touch
-                ? t(
-                    "Choose the file you just saved, as you would on a new device. It’s read on this device only; nothing is sent.",
-                  )
-                : t(
-                    "Drop the file you just saved here, as you would on a new device. It’s read on this device only; nothing is sent.",
-                  )}
-          </p>
-          {typing ? (
+          {method === "code" ? (
+            <>
+              <p>
+                {t(
+                  "Open the PDF and enter the six digits at the top right. The check stays on this device. You never need to upload the PDF.",
+                )}
+              </p>
+              {savedHint && <p className="field-note">{say(savedHint)}</p>}
+              <label className="field setup-code">
+                <span>{t("Setup code")}</span>
+                <input
+                  inputMode="numeric"
+                  autoComplete="off"
+                  dir="ltr"
+                  placeholder="000000"
+                  maxLength={6}
+                  value={code}
+                  onChange={(event) => {
+                    setCode(event.target.value.replace(/[^0-9]/g, ""));
+                    setError("");
+                  }}
+                  disabled={!!working}
+                />
+              </label>
+            </>
+          ) : typing ? (
             <label className="field">
               <span>{t("Your 24 recovery words, in order")}</span>
               <textarea
@@ -276,6 +281,11 @@ export function RecoveryFileSteps({
             </label>
           ) : (
             <>
+              <p>
+                {t(
+                  "Choose your original PDF. SEAL checks it on this device without uploading it.",
+                )}
+              </p>
               <FilePicker
                 label={t("Your recovery file")}
                 hint={RECOVERY_FILE_HINT}
@@ -289,41 +299,48 @@ export function RecoveryFileSteps({
             </>
           )}
           <button
-            type="button"
-            className="text-button"
-            disabled={!!working}
-            onClick={() => {
-              setTyping(!typing);
-              setError("");
-            }}
-          >
-            {typing
-              ? t("Use my recovery file instead")
-              : t("Type the words instead")}
-          </button>
-          <button
             className="button primary full-width"
             disabled={
-              session.locked || (typing ? !typed.trim() : !file) || !!working
+              session.locked ||
+              !!working ||
+              (method === "code"
+                ? code.length !== 6 || unrecorded !== undefined
+                : typing
+                  ? !typed.trim()
+                  : !file)
             }
           >
             {t("Check recovery file")}
+          </button>
+          {skip}
+          <button
+            type="button"
+            className="text-button account-back"
+            disabled={!!working || session.locked}
+            onClick={download}
+          >
+            <Download size={15} /> {t("Can’t find it? Download again")}
           </button>
           <button
             type="button"
             className="text-button account-back"
             disabled={!!working}
-            onClick={() => setStep(0)}
+            onClick={() => choose(method === "code" ? "file" : "code")}
           >
-            {t("Back to saving")}
+            {method === "code"
+              ? t("No code? Choose a recovery file")
+              : t("Use the setup code")}
           </button>
-          {later && (
+          {method !== "code" && (
             <button
               type="button"
               className="text-button account-back"
-              onClick={later}
+              disabled={!!working}
+              onClick={() => choose(typing ? "file" : "words")}
             >
-              {t("Do this later (needed before your first deposit)")}
+              {typing
+                ? t("Use my recovery file instead")
+                : t("Type the words instead")}
             </button>
           )}
         </form>
@@ -333,9 +350,12 @@ export function RecoveryFileSteps({
           <span className="account-step-icon">
             <Printer size={22} />
           </span>
-          <h3>{t("Print it, then delete the download")}</h3>
+          <h3>{t("Keep an offline copy")}</h3>
           <p className="account-success" role="status">
-            <Check size={16} /> {t("Your recovery file works.")}
+            <Check size={16} />{" "}
+            {method === "code"
+              ? t("Setup code confirmed.")
+              : t("Your recovery file works.")}
           </p>
           <p>
             {t(
@@ -350,7 +370,7 @@ export function RecoveryFileSteps({
             </li>
             <li>
               {t(
-                "Delete it from your Downloads folder, and empty the trash or recycle bin.",
+                "Check that your offline copy is readable before deleting the download and emptying the trash.",
               )}
             </li>
           </ol>
@@ -406,7 +426,6 @@ export function CreateAccountFlow({
   ) => Promise<void>;
   done: () => void;
 }) {
-  const [step, setStep] = useState(0);
   const [chosen, setChosen] = useState<NewPassword>({
     password: "",
     ready: false,
@@ -425,8 +444,7 @@ export function CreateAccountFlow({
   useEffect(() => () => discardNewAccount(account.current), []);
   return (
     <div className="account-flow">
-      <FlowSteps steps={STEPS} current={step} />
-      {step === 0 && (
+      {!created && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -457,7 +475,6 @@ export function CreateAccountFlow({
                 setCurrent("");
                 await onCreated(created, pending.rawKey, pending.device);
                 setCreated(created);
-                setStep(1);
               } catch (failure) {
                 setError(accountError(failure));
               } finally {
@@ -469,7 +486,7 @@ export function CreateAccountFlow({
         >
           <p className="account-lede">
             {t(
-              "SEAL makes 24 recovery words for your account. They are the account: every key comes from them, and nobody else has them, not even SEAL. There is no email and no reset.",
+              "No email or wallet needed. You can save your recovery file now or later.",
             )}
           </p>
           {asks === "nothing" && (
@@ -502,7 +519,7 @@ export function CreateAccountFlow({
             <>
               <p className="account-lede">
                 {t(
-                  "A device password locks them in this browser. It never leaves this device, and it guards your recovery words here, so make it hard to guess.",
+                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />
@@ -516,13 +533,11 @@ export function CreateAccountFlow({
           </button>
         </form>
       )}
-      {step > 0 && session && (
+      {session && (
         <RecoveryFileSteps
           config={config}
           session={session}
           onBusy={onBusy}
-          start={step === 2 ? 1 : 0}
-          onStep={(sub) => setStep(sub + 1)}
           done={done}
           later={done}
         />

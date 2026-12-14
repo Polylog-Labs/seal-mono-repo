@@ -10,11 +10,19 @@ import SealPool.Goals
 import SealPool.Frame
 import SealPool.IdleBacking
 import SealPool.AaveRate
+import SealPool.AaveStability
+import SealPool.ScaledReserve
+import SealPool.ScaledHistory
 import SealPool.QuoteArithmetic
 import SealPool.DirectExit
 import SealPool.PreparedExit
 import SealPool.Proved
 import SealPool.BatchPayout
+import SealPool.BatchEffects
+import SealPool.BatchStates
+import SealPool.Credits
+import SealPool.DirectEffects
+import SealPool.BatchExpiry
 import SealPool.LiveNullifiers
 import SealPool.Example
 import SealPool.ExitExample
@@ -25,6 +33,7 @@ import SealPool.OpeningBinding
 import SealPool.ShareRows
 import SealPool.SpendBinding
 import SealPool.History
+import SealPool.SettlementRoots
 import SealPool.Authorization
 import SealPool.SingleSpending
 import SealPool.Conservation

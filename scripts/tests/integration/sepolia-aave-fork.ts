@@ -2,7 +2,7 @@
  * `just test-sepolia-fork`: the Sepolia release on a local Anvil fork of Sepolia, deployed by
  * `scripts/deploy/sepolia.ts --rehearse` itself, then the SDK's `PositionWallet` on it with real
  * proofs from the pinned Node prover:
- *  1. Alice deposits USDC and ETH into their Aave positions on the mock Aave market.
+ *  1. Alice deposits USDC and DAI into their Aave positions on the mock Aave market.
  *  2. Each reserve reports its supply rate as the wallet reads it (`yield-rates.ts`), and
  *     Aave's Sepolia oracle prices it (`onchain-prices.ts`).
  *  3. After 30 days both positions are worth their deposit plus the rate's interest.

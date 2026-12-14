@@ -46,7 +46,7 @@ structure Rows (hash : Input → Digest) (scope : Fin 5 → F) (nk cm nf : Input
   cmLink : NotePath.Forward d (hash cm) (left nf)
   route : Route (hash nk) nf (hash nf) published k
 
-private theorem Rows.output {hash scope nk cm nf sk lo hi published} (r : Rows hash scope nk cm nf sk lo hi 0 0 published) :
+theorem Rows.output {hash scope nk cm nf sk lo hi published} (r : Rows hash scope nk cm nf sk lo hi 0 0 published) :
     published = hash (pair (hash cm) (hash (keyBlock sk scope lo hi))) := by
   obtain ⟨key,pub⟩ := r.route.ordinary
   have enc : nk = keyBlock sk scope lo hi := by

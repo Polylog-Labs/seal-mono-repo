@@ -1,5 +1,7 @@
 # Run a Relayer
 
+For an initialized Droplet, follow the [DigitalOcean quick start](../../intent-service-rs/SETUP.md#digitalocean-quick-start-for-an-existing-relayer).
+
 For a fresh Sepolia instance, first install and verify the selected deployment as described in [the testnet runbook](SEPOLIA_SANDBOX.md). From the repository root:
 
 ```sh
@@ -321,18 +323,48 @@ address using its configured factory and watches it for funding. Read its status
 
 ## Logs and fee quotes
 
-The foreground CLI writes one JSON line per event, `{time, level, event,
-details}`. `level` is `warn` when something did not happen as intended and
-`info` otherwise, so `grep '"warn"'` finds what needs a look. An action's life
-reads `intent received`, `transaction signed`, `transaction broadcast`, then
-`transaction confirmed` or `intent rejected` with a reason, or `intent deferred`
-while it waits; each names its `operation` (`deposit`, `settle`, `withdraw`, …).
-Transaction events include the public transaction hash once one exists.
-`summary` reports every five minutes how many actions confirmed and failed by
-operation, and how many are in flight or deferred. `wallet balance` reports the
-executor's pending ETH balance every minute and marks an empty wallet as needing
-funding. Logs omit encrypted request bodies,
-private keys, note openings, database URLs and raw provider errors.
+The foreground CLI writes JSON with `time`, `level`, `event` and `details`.
+Startup, shutdown, operator settings, funding health and public mirror
+locations appear immediately. Every five minutes, and on orderly shutdown,
+action logs report counts. For example, `solver_fill_confirmed` gives the
+number of confirmed fills. `batch settled` totals the batches and settled and
+skipped slots. `summary` reports confirmations and failures by operation and
+the number of actions in flight or deferred. Only fixed operation and reason
+codes label counters. Unknown values become `other`. A log time is the report
+time. An abrupt exit can lose the latest counts.
+
+Keep IPs, client hashes, URLs, order and account identifiers, transaction hashes,
+amounts, request contents, keys and raw errors out of request diagnostics. Use
+`/relay/metrics` for aggregate rates and latency. A user can follow their own
+transaction in their wallet. The synthetic batch qualifier alone requests
+per-transaction timing on a local development chain and loopback endpoints.
+That mode is unavailable on Sepolia and Ethereum.
+
+**State needed for the service.** The journal and database are separate from
+diagnostics. The executor needs pending actions, nonce and recovery records to
+avoid double execution. Order settlement, deposit watches, delivery of encrypted
+memos and optional encrypted backups also require state. A public order and
+chain history are observable. Restrict database and backup access. Set
+`SEAL_BACKUP_MAX_BYTES=0` to pause new backup copies. This does not erase
+existing copies. Never send storage snapshots to analytics or attach them to
+bug reports.
+
+**Upgrade.** Stop all older processes sharing the deposit database before
+migrating. The migration removes `seal_deposit_addresses.clients`, which held
+daily registration counters. It leaves active watches and sponsored deposits
+in place. New registration counters live in a bounded in-memory cache of
+65,536 identities per process. They reset on a UTC day change, eviction or
+restart. Separate lanes have separate budgets. A renewal or full watch list
+does not consume quota. A write failure after admission can consume a slot.
+The overall watch cap remains in PostgreSQL. Old backups and logs have their
+own retention policies.
+
+The owned PostgreSQL server disables statement and bind-parameter logging and
+suppresses ordinary error payloads. Check the [logging settings](https://www.postgresql.org/docs/current/runtime-config-logging.html)
+of managed databases separately. Audit proxy, CDN, host and monitoring
+retention with a synthetic request, including a rejected request. Keep only
+aggregate counters. Avoid request-level tracing, crash dumps and support
+bundles that capture client data.
 
 A small execution fee to cover gas applies. Review the current quote before
 submitting your intent for execution. Request a quote with the desired `feeAsset`
@@ -377,7 +409,7 @@ chain ID 1. One reading serves every fee for 12 seconds. Each endpoint gets 3 se
 them together get 6. If none answers, fees are priced at Sepolia's own gas price for the next
 12 seconds and the log says `mainnet gas price unavailable`. Quoting never stops. To use other
 endpoints, set `SEAL_MAINNET_RPC_URLS` in the private `.env` to a comma-separated list. The
-logs name only each endpoint's host.
+logs omit endpoint URLs.
 
 ### Pricing and limits: defaults and overrides
 
@@ -541,6 +573,9 @@ existing host whose `/relay/` route has no limit of its own must be edited and
 reloaded too: the startup check below reads routes, sends no body and can't notice.
 
 ```nginx
+# Apply to the entire virtual host, including errors and unknown routes.
+access_log off;
+error_log /dev/null;
 location /relay/ {
     client_max_body_size 288k;
     include /etc/nginx/snippets/seal-relayer-proxy.conf;
@@ -559,9 +594,13 @@ location /archive/ {
 }
 ```
 
-The shared proxy snippet forwards to `127.0.0.1:8789` without logging or disk
-request buffering. The current deployment template includes these routes. The
-server-wide limit is 64 KiB, so each needs its own:
+Forward to `127.0.0.1:8789`. Check the effective nginx configuration for
+location-level log overrides and other listeners, including the HTTP redirect.
+[Disable access logs](https://nginx.org/en/docs/http/ngx_http_log_module.html#access_log)
+and suppress raw request errors, which can include IPs and paths. The example
+discards virtual-host error messages. Use status counts for monitoring. Disable
+request and response buffering to disk in the shared proxy snippet. The
+server-wide limit is 64 KiB, so each route needs its own limit.
 
 - 288 KiB on `/relay/`, the service's own limit (`MAX_BODY`, 294,912 bytes). A
   hash-based pool submission is sealed into one of two size classes: 96 KiB for
@@ -690,7 +729,8 @@ can give the backup tables a dedicated volume and monitor its free space separat
    If the reserve or growth measurement is unknown, set the override to zero until
    the operator approves a budget.
 3. Confirm `/archive/backup/info` reports `readable`. It reports `writable` only below
-   90% usage with room for a whole copy. Alert on either flag clearing and on physical
+   90% usage with room for a whole copy. Pass each archive origin as `--backup`
+   to the [external probe](INCIDENTS.md#external-probe). Alert on either flag clearing and on physical
    free space approaching the reserve. At capacity, redirect new backups to an
    independently operated archive or save a folder copy. Check recovery there first.
 
@@ -807,7 +847,7 @@ its own keys can do.
 
 ## Tor and IPFS mirrors
 
-A relayer hosts the app by default. `make run` serves the published site release (or a local `make site` build) as an onion service and pins it on IPFS, so the app can stay reachable without Vercel. With neither, it runs without a mirror. The onion address also serves this relayer's API, so Tor users relay through it without leaving Tor. Host setup installs tor and Kubo; `SEAL_MIRROR=0` in the private `.env` turns the mirror off, and `SEAL_ONION=0` or `SEAL_IPFS=0` turns off one part. See [Tor and IPFS mirrors](MIRRORS.md).
+A relayer hosts the app by default. `make run` serves the published wallet release or a local package as an onion service and pins it on IPFS. When neither is available and no release policy is configured, the launcher builds and caches the committed wallet for the selected network. The onion address also serves this relayer's API, so Tor users relay through it without leaving Tor. Host setup installs tor and Kubo; `SEAL_MIRROR=0` in the private `.env` turns the mirror off, and `SEAL_ONION=0` or `SEAL_IPFS=0` turns off one part. See [Tor and IPFS mirrors](MIRRORS.md).
 
 ## Any site may call the service
 
@@ -873,8 +913,10 @@ There is no origin allowlist, and the configuration has no `origins` field.
 
 ### Limits per client
 
-A client is its address, or the trusted proxy's `X-Real-IP`, hashed with the
-admission key. Each client has a budget of 180 private requests a minute, and a
+For rate limits the relayer uses a keyed hash of the client address or
+trusted proxy’s `X-Real-IP` (an IPv6 /64), or a Tor circuit identifier.
+A fresh random key exists only in memory for this process. It changes on
+restart and is separate from the admission key. Each client has a budget of 180 private requests a minute, and a
 separate one of 150 status polls (`GET /relay/status/{id}`) a minute, so a wallet
 following its actions does not spend the rest. Each budget is a token bucket that
 refills continuously, so a client over it waits seconds, not the rest of a minute.
@@ -1182,8 +1224,8 @@ RPC priority. An imported order must satisfy local proof, chain, expiry, conflic
 capacity checks before it is served to the next hop. An order this hub refuses is skipped on
 that link for ten minutes, or one minute when the refusal was this hub's RPC, database or
 capacity, so a neighbor's orders this hub cannot take (a higher `minimumIntentUsd`, a full
-pair, orders already filled) do not cost RPC calls on every rescan. The log line
-`intent peer orders refused` counts new refusals per page. The existing book sweep follows fills
+pair, orders already filled) do not cost RPC calls on every rescan. The `intent peer orders refused`
+counter totals pages with new refusals. The existing book sweep follows fills
 and cancellations onchain. A competing solver can spend gas on a losing transaction.
 
 Only public market and limit orders use these links. Each peer can see their public terms,
@@ -1319,15 +1361,15 @@ Nothing is set up by hand:
    relayer's RFQ routes and quotes USDC for USDT both ways from its idle
    positions, and takes either token's Aave position for the other's idle one.
    It quotes Binance's USDC/USDT price less 2 basis points, for 1 to 2,000
-   tokens a request, with quotes valid for 90 seconds. The kill switch is off,
+   tokens a request, with quotes valid for 90 seconds. The last look and minimum retained edge are each one basis point. The kill switch is off,
    so testers are not refused. Everything else is the maker's default in
    [Run a Maker](../guides/MAKER.md).
 
 `/relay/health` reports it under `maker`: `state` is `starting`,
 `waiting_for_inventory`, `quoting`, `unavailable` (with the `stage` and
 `reason`) or `off`, with the maker's `address` and the `inventory` its account
-holds; while quoting it adds the maker's own status (quotes, fills, refusals,
-the kill switch). The log says the same with `maker account created`,
+holds. While quoting it adds operational counts. The maker counts fills and
+refusals without keeping an event history. Aggregate counts cover `maker account created`,
 `maker waiting for inventory`, `maker_inventory_moved`,
 `maker_inventory_deposited`, `maker starting` and `maker unavailable`.
 
@@ -1343,9 +1385,20 @@ maker as [Run a Maker](../guides/MAKER.md) describes.
 The service can also fill the intents its hub lists. With a `solver` section in
 the service configuration, `make run` starts a reference solver that fills through a
 [`SealRouteSolver`](../../seal-pool/packages/contracts/src/contracts/seal/routing/SealRouteSolver.sol)
-contract. Without the section nothing is filled, and nothing changes. On Sepolia,
+contract. On Sepolia,
 every start takes the section and the runtime pins from the selected run, so a
 redeployed solver arrives with `git pull`.
+
+For the default Ethereum filler, use a reviewed chain-1 run that pins both
+`intentAdapter` and `routeSolver`. Set `SEAL_SOLVER_PRIVATE_KEY` for a separately
+funded filler and `SEAL_SOLVER_PRIVATE_RPC_URL` for private transaction submission in
+the relayer's private environment. Run `make run` and check for `solver_ready`.
+The profile is applied in memory. Remove the endpoint and restart to turn it off.
+Use either this profile or an explicit `solver` section. The profile inherits the
+relayer's gas price cap, polls every four seconds and requires a $250 purchase
+and a 5% margin over estimated gas. After five blocks a still-valid unmined
+transaction can be broadcast publicly. The maker has its own [inventory and
+spread settings](../guides/MAKER.md#ethereum-usdc-and-usdt).
 
 `SealRouteSolver` is permissionless. It has no operator: anyone may call `fill`
 with any key. What is left of each fill's sold and bought tokens is paid to the
@@ -1398,28 +1451,40 @@ private `.env`, next to the other keys. It is the solver's whole identity. It
 must not be the executor's key: the relayer signs the executor's nonces from its
 journal, and a second sender would invalidate them. On Sepolia, `make run`
 creates this key once and saves it in the private `.env`, like the executor's,
-and logs `solver key created` with its address. On other chains, add the key
+and logs `solver key created`. On other chains, add the key
 yourself.
 
 Without a key the service logs `solver_off` and runs without filling. A solver
 that cannot start, because its key is the executor's, its contract serves
 another intent adapter or the RPC does not answer, leaves the relayer running and
-logs the reason once. `pauseSigning` also stops the solver.
+reports `solver_off`. `pauseSigning` also stops the solver.
 `seal-intent-service solver` runs the solver alone, reading the book from
 `SEAL_DATABASE_URL`, the database `run` uses, for a deployment that keeps this key
 out of the `run` process.
 
 On each pass the solver plans each open intent's fill, oldest first. What the
 fill must pay comes from the adapter's `owed`, so it includes whatever protocol
-fee the chain charges at the time; the solver never assumes one. An intent
-selling one token for another is routed whole through Uniswap V3: with a
-`quoter`, the route that returns the most, either the direct pool on its best tier
-or two pools through a `via` token, each on its best tier; without one, the direct
-`poolFee` pool. Where the bought token has a price, each route's swap gas, as the
-quoter estimates it, is taken off what it returns first, so a second pool is used
-only when it pays for itself. A two-hop swap is two `exactInputSingle` steps: the
-first must return at least what the second sells, its quoted amount, so a price
-moved against it reverts the fill. Quotes are asked once per block. An intent
+fee the chain charges at the time; the solver never assumes one.
+
+For Ethereum ERC-20 pairs, the wallet and filler share
+[`config/intent-routing.ethereum.json`](../../config/intent-routing.ethereum.json).
+They read Uniswap V3 QuoterV2 and eligible Curve pools at one block through
+Multicall3. A Curve runtime hash mismatch excludes that pool. The default V3
+search compares four fee tiers and paths through WETH, USDC or USDT. It tries
+even splits over routes without shared pools, then requotes the best pair at
+10% intervals. These are bounded candidates. Other paths or allocations may
+pay more. Quotes can change between the wallet preview and inclusion.
+
+The filler simulates up to one leading V3 route, Curve route and split per
+intent, then compares the amounts left after simulated gas costs. It builds
+the swap calls locally. V3 uses a packed `exactInput` path. Curve uses the
+configured coin indices and `exchange`. Each leg receives an allowance for
+its exact input and a proportional share of the combined output floor.
+A failed batch leaves other complete quotes usable. With no usable batch,
+the solver can still query individual V3 pools. Native ETH, custom routers
+and Sepolia keep the existing single-route flow.
+
+An intent
 between two positions on the same token needs no swap. A fill may take up to 9
 million gas: the transact proof's verification, the pool's withdrawal and deposit,
 and a two-pool swap with an unwrap. An intent fill with real proofs measures about
@@ -1427,32 +1492,27 @@ and a two-pool swap with an unwrap. An intent fill with real proofs measures abo
 its own and kept only when **what it leaves the solver pays for its gas**: the
 fill's estimated gas at the next base fee plus the tip (and, on Base, its L1 data
 fee), converted to the bought token through the ETH/USD feed in `nativeUsd` and
-the bought token's `usd` feeds (ETH's for a `nativeWrapped` asset). Each swap
-carries that floor, what the auction pulls plus the gas and any configured `minGasMarginBps` allowance in the bought token, as
-its `amountOutMinimum`. A price moved against the fill between simulation and
-inclusion, by the market or by a sandwich, reverts the swap instead of costing
-the solver: anyone in between can take at most the solver's margin above the
-floor, and never its gas or the owner's floor. A fill short of its floor is tried
+the bought token's `usd` feeds (ETH's for a `nativeWrapped` asset). The combined swap floor covers the auction payment, estimated gas
+and any configured `minGasMarginBps` allowance. A swap below the floor reverts.
+A reverted transaction still costs gas. A fill short of its floor is tried
 again on the next pass, which is how a Dutch auction is picked up once it has
 decayed far enough to pay for its gas. An intent buying less than
 `minNotionalUsd` is left alone.
 
 On Ethereum (chain 1) and Base (8453) nothing is filled without both prices: the
-log says `solver_fill_skipped` with reason `unpriced` once per token. On other
+summary counts `solver_fill_skipped` with reason `unpriced`. On other
 chains, such as Sepolia and local test chains without feeds, an unpriced fill's
 floor is what the auction pulls, with no gas allowance. On Sepolia in `test-subsidy` mode the
 market swap quote (`POST /relay/intents/quote`) still charges a fill's network cost as mainnet
 would: 5 million gas at Ethereum mainnet's gas price, converted at the test-token reference
 prices ([Sepolia fees at the Ethereum mainnet gas price](#sepolia-fees-at-the-ethereum-mainnet-gas-price)).
 
-An intent the solver leaves is never left silently. The log says
-`solver_fill_skipped` with the `intent` and a `reason`, once per reason, and again
-when the reason changes: `terms` (it no longer checks or expires too soon),
+The `solver_fill_skipped` counter increases when an order first waits or
+its reason changes. Reasons include `terms` (it no longer checks or expires too soon),
 `position`, `redeem` or `owed` (the pool or adapter refuses to price it),
 `notional` (below `minNotionalUsd`), `no_route` (no pool of `feeTiers`, direct or
 through `via`, quotes the pair at its size), `below_auction` (the market returns
-`quoted`, less than the `owed` the auction asks now: it is tried again as the
-auction falls), `reverts` (its simulation reverts, with the contract `error`),
+less than the auction asks now), `reverts` (simulation reverted),
 `gas` (it needs more than the 9 million gas a fill may take) or `gas_cost` (what
 it leaves would not pay for its gas). While gas is above the solver's
 `maxFeePerGasWei` nothing is filled, and `solver_waiting` says so once with reason
@@ -1463,10 +1523,9 @@ Right before sending, the solver checks at the newest block that neither of the 
 nullifiers is spent. An intent whose fill reverts, or cannot be sent, is set aside for 30
 seconds, longer each time it happens again. The solver then waits for that transaction
 before sending another; a mined fill closes the intent in the book with its `IntentFilled`
-log. The log reports `solver_fill_sent` (with `private`), `solver_fill_confirmed`,
-`solver_fill_reverted` (another solver was first, or the market moved), each with the
-`intent`, and `solver_waiting` with a reason. A reason starting `rpc_` means the RPC failed,
-and `rpcMethod` names the request.
+log. The service counts `solver_fill_sent`, `solver_fill_confirmed`,
+`solver_fill_reverted` and `solver_waiting`. For RPC failures the metrics
+endpoint gives aggregate error counts by method.
 
 **ETH.** A position's token is the low 160 bits of its id, so an Aave position pays out its
 underlying token. Selling ETH, the swap step carries the ETH as its value; buying ETH, the
@@ -1661,8 +1720,8 @@ individual transfers. Proving stays in `seal`, run as its own program; the servi
 passes it only the RPC, the fee keys and the reserve key.
 `make run` builds it (`make seal-cli` builds it alone); set `SEAL_CLI` to use
 another binary. The fee account's own state is in `fee-account/` beside the journal. A
-failed import or claim logs `fee_notes_claim_failed` with `seal`'s one-line
-message, and is tried again ten minutes later, the next time the executor is low.
+failed import or claim increments `fee_notes_claim_failed` and is tried
+again ten minutes later, the next time the executor is low.
 A host with less than 800 MB of memory available skips the claim, with the
 reason `low_memory`; see [Hardware](#hardware).
 
@@ -1674,14 +1733,8 @@ the Chainlink value and the gas used), `treasury_unwrapped` (the WETH a batch
 pulled), `treasury_swap_skipped` with a reason (said once until it changes),
 `fee_notes_claimed`, `fee_notes_claim_failed` and `fee_notes_claim_skipped`.
 
-`just test-relayer-treasury-fork` runs all of this on a mainnet fork: the real
-service and `seal`, the real Uniswap pools and Chainlink feeds, a pool pushed off
-its price first, and relayed transfers whose fee notes are claimed. It checks that
-nothing happens while the executor holds enough ETH, then one batch for every
-token, a second batch without approvals followed by the reserve top-up, and an
-idle pass after. It also prints the gas of the batch beside that of one swap and
-one exact approval per token on the same holdings. It reads the fork from
-`ETHEREUM_MAINNET_RPC`, or the profile's public RPC, and needs Foundry's anvil
-1.5.1 or later (`SEAL_ANVIL`). The RPC must serve block 0, which `seal` reads to
-identify the chain; some public endpoints prune it, and some limit the burst of
-reads a fork makes.
+**Treasury rehearsal.** The general relayer fork test covers the relay path.
+Before enabling automatic treasury operations, rehearse them separately on a fork.
+Check that the service leaves a funded executor alone. With a low executor balance,
+verify fee-note claims, the swap receipts, the reserve top-up and the idle pass
+that follows. Compare the resulting executor and reserve balances with the journal.

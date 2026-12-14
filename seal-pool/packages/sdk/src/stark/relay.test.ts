@@ -91,6 +91,21 @@ describe("Retry-After", () => {
   });
 });
 
+it("rejects an unsupported operation before requesting a quote", async () => {
+  const { request, calls } = scripted([]);
+  const client = relayClient({
+    url: "http://relayer.test",
+    chainId: CHAIN,
+    pool: POOL,
+    fetch: request,
+  });
+  // @ts-expect-error JavaScript callers can pass an operation outside RelayOperation.
+  await expect(client.quote("rfq", FEE_POSITION)).rejects.toThrow(
+    "The relayer does not submit rfq",
+  );
+  expect(calls).toHaveLength(0);
+});
+
 describe("a relay client on a 429", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -329,6 +344,24 @@ describe("a relay client pricing the inline commit", () => {
     });
   });
 
+  it("requires a fresh review if the executor or submission key changes while repricing", async () => {
+    for (const change of [
+      { relayer: POOL },
+      { submissionKey: "0x12" },
+      { transport: "unrecognized" },
+    ]) {
+      const { request } = scripted([
+        () => ok(quoteOf(false)),
+        () => ok({ ...quoteOf(true), ...change }),
+      ]);
+      const provider = client(request);
+      const relay = provider.relay(
+        await provider.quote("transfer", FEE_POSITION),
+      );
+      await expect(relay.requote!(true)).rejects.toThrow(/relayer/i);
+    }
+  });
+
   it("checks the deployment before accepting relay capabilities", async () => {
     for (const mismatch of [
       { stack: "other" },
@@ -426,6 +459,21 @@ describe("a relay client on the batch route", () => {
         },
       })),
     ),
+  });
+
+  it("checks the selected batch replacement against the original recipient", async () => {
+    const replacements = grid(true);
+    const selected = replacements.quotes.find(
+      ({ window, quote }) => window === 3600 && quote.tier === 16,
+    )!;
+    selected.quote.submissionKey = "0x12";
+    const { request } = scripted([() => ok(grid()), () => ok(replacements)]);
+    const provider = client(request);
+    const slots = await provider.batchQuotes("transfer", FEE_POSITION);
+    const relay = provider.relay(batchQuote(slots, 16, 43200)!, {
+      timeoutSeconds: 43200,
+    });
+    await expect(relay.requote!(true)).rejects.toThrow(/relayer/i);
   });
 
   it("asks once for every slot, naming no tier or wait, and requotes the same tier on the same route", async () => {

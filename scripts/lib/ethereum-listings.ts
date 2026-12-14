@@ -5,6 +5,7 @@ import poolAbi from "../../seal-pool/packages/sdk/src/abi/SealPool.json" with { 
 import { type ManagerCall, transactionBuilderBatch } from "./deploy-plan.ts";
 import { assertListingCodeHashes } from "./listing-code-hash.ts";
 import {
+  type SealPosition,
   sealListings,
   sealPositions,
   verifyEthereumPoolManager,
@@ -71,23 +72,34 @@ export async function ethereumListingBatch(
   );
   await assertListingCodeHashes(rpc, ethereum, ethereum.assets, blockTag);
   const positions = ethereumLaunchPositions();
-  const calls: ManagerCall[] = [];
-  for (const { token, id, mode, symbol } of positions) {
+  const pending: SealPosition[] = [];
+  for (const position of positions) {
+    const { id, mode, symbol } = position;
     const registered = await pool.registered(id, { blockTag });
     if (pendingOnly && registered) continue;
     assert.equal(registered, false, `${symbol} ${mode} is already listed`);
-    calls.push({
-      to,
-      method: "registerPosition",
-      inputs: [
-        { name: "token", type: "address" },
-        { name: "mode", type: "uint256" },
-      ],
-      values: { token, mode: mode === "idle" ? "0" : "1" },
-    });
+    pending.push(position);
   }
+  return listingFile(to, safe, pending);
+}
+
+/** The file is deterministic. Only the deployment resume path uses a subset. */
+export function listingFile(
+  to: string,
+  safe: string,
+  positions: readonly SealPosition[],
+) {
+  const calls: ManagerCall[] = positions.map(({ token, mode }) => ({
+    to,
+    method: "registerPosition",
+    inputs: [
+      { name: "token", type: "address" },
+      { name: "mode", type: "uint256" },
+    ],
+    values: { token, mode: mode === "idle" ? "0" : "1" },
+  }));
   return transactionBuilderBatch({
-    chainId,
+    chainId: 1,
     safe,
     calls,
     name: "SEAL launch positions",

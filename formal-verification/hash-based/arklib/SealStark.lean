@@ -5,6 +5,8 @@ import SealStark.TransactRootLane0
 import SealStark.DirectRootGate
 import SealStark.InputCommitment
 import SealStark.InputPath
+import SealStark.PathNullifier
+import SealStark.InputSlot
 import SealStark.TransactSettlement
 import SealStark.TraceMask
 import SealStark.ShareGates
@@ -32,6 +34,11 @@ import SealStark.DigestExperiment
 import SealStark.DigestState
 import SealStark.AdaptiveChallenge
 import SealStark.ZetaHistory
+import SealStark.TraceObserver
+import SealStark.TraceBudget
+import SealStark.TracePrivacy
+import SealStark.TraceHistory
+import SealStark.TraceSessions
 import SealStark.RepeatSession
 import SealStark.SamplerFuel
 import SealStark.LeafDisclosure
@@ -45,6 +52,14 @@ import SealStark.PermutationRows
 import SealStark.PoseidonRows
 import SealStark.SparseProfile
 import SealStark.PendingNullifier
+import SealStark.PendingSlot
+import SealStark.PendingHistory
+import SealStark.PendingStatement
+import SealStark.BalanceStatement
+import SealStark.AssetStatement
+import SealStark.SettlementAmounts
+import SealStark.SettlementInputs
+import SealStark.AcceptedStatements
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
 import SealStark.ProverCoins
@@ -64,3 +79,7 @@ import SealStark.RootRowWrite
 import SealStark.RootButterfly
 import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
+import SealStark.SettlementTree
+import SealStark.SettlementEffects
+import SealStark.SettlementSnapshot
+import SealStark.DirectSettlement

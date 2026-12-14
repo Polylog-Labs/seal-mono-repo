@@ -42,12 +42,13 @@ const fromFixture = async (file: string) =>
 const source = await fromFixture("deployment-receipts.json");
 const layout = (await fromFixture("testnet-config.json")).sealPool;
 const transactions = source.transactions.filter(
-  (tx: { step: string }) => !/^(Sepolia|Register |Aave reserve)/.test(tx.step),
+  (tx: { step: string }) =>
+    !/^(Sepolia|Register |Aave reserve|RfqCalldata)/.test(tx.step),
 );
 const blocks = new Map(transactions.map((tx: any) => [tx.hash, tx]));
 const codes = new Map<string, string>();
 const contracts = source.contracts
-  .filter((row: any) => blocks.has(row.hash) && row.name !== "RfqCalldata")
+  .filter((row: any) => blocks.has(row.hash))
   .map((row: any, index: number) => {
     const code = "0x60" + index.toString(16).padStart(2, "0");
     codes.set(getAddress(row.address), code);
@@ -56,10 +57,17 @@ const contracts = source.contracts
 const codeHashes = Object.fromEntries(
   contracts.map((contract: any) => [contract.address, contract.codeHash]),
 );
-const blockHash = transactions[0].blockHash;
+const blockHash = "0x" + "11".repeat(32);
+const poolTx = transactions.find(
+  (tx: { step: string }) => tx.step === "SealPool",
+);
+const checkpoint = { number: poolTx.block, hash: poolTx.blockHash };
 const record = { version: 1, chainId: 1, pool: layout.pool, codeHashes };
 const positions = ethereumLaunchPositions();
 const release = {
+  commit: "c".repeat(40),
+  planSha256: ethereumPlanSha256("c".repeat(40)),
+  target: "ethereum",
   chainId: 1,
   poolManager: ethereum.authorities.poolManager,
   positions: positions.length,
@@ -70,7 +78,7 @@ const wallet = {
   ...record,
   local: false,
   rpcUrl: "https://rpc.example",
-  rpcPolicy: { checkpoint: { number: transactions[0].block, hash: blockHash } },
+  rpcPolicy: { checkpoint },
   aavePool: ethereum.aavePool,
   sealPool: {
     ...layout,
@@ -131,10 +139,14 @@ const state = new Interface([
   "function feeBps() view returns(uint16)",
 ]);
 const height = transactions[0].block + 100;
+const finalized = height - 50;
+function atHead(block: unknown) {
+  assert.ok(block === height || block === finalized);
+}
 const rpc = {
   provider: null,
   async call(tx: TransactionRequest) {
-    assert.equal(tx.blockTag, height);
+    atHead(tx.blockTag);
     const read = state.parseTransaction({ data: String(tx.data) })!;
     const target = getAddress(String(tx.to));
     const dependency = dependencies[target]?.[read.name];
@@ -156,12 +168,22 @@ const rpc = {
     return state.encodeFunctionResult(read.fragment, [values[read.name]]);
   },
   send: async () => "0x1",
-  getBlock: async (tag: number | "latest") => ({
-    number: tag === "latest" ? height : tag,
-    hash: blockHash,
-  }),
+  getBlock: async (tag: number | "latest" | "finalized") => {
+    const number =
+      tag === "latest" ? height : tag === "finalized" ? finalized : tag;
+    const included = transactions.filter(
+      (tx: { block: number }) => tx.block === number,
+    );
+    return {
+      number,
+      hash:
+        included[0]?.blockHash ??
+        (number === finalized ? "0x" + "22".repeat(32) : blockHash),
+      transactions: included.map((tx: { hash: string }) => tx.hash),
+    };
+  },
   getCode: async (address: string, at: number) => {
-    assert.equal(at, height);
+    atHead(at);
     return codes.get(getAddress(address)) ?? "0x";
   },
   getTransactionReceipt: async (hash: string) => {
@@ -171,6 +193,7 @@ const rpc = {
     return tx
       ? {
           status: 1,
+          hash,
           blockHash: tx.blockHash,
           blockNumber: tx.block,
           contractAddress: tx.address,
@@ -179,8 +202,19 @@ const rpc = {
   },
   destroy() {},
 };
-test("joins the deployment record to successful creation receipts and latest Ethereum code", async () => {
-  await verifyMainnetDeployment(directory, () => rpc);
+test("verifies receipt inclusion and the finalized and current Ethereum state", async () => {
+  const heights = new Set<number>();
+  const checked = await verifyMainnetDeployment(directory, () => ({
+    ...rpc,
+    getCode: (address, block) => {
+      heights.add(block);
+      return rpc.getCode(address, block);
+    },
+  }));
+  assert.deepEqual(heights, new Set([finalized, height]));
+  assert.deepEqual(checked.checkpoint, checkpoint);
+  assert.equal(checked.verifiedAt.number, height);
+  assert.equal(checked.finalizedAt?.number, finalized);
   await assert.rejects(
     verifyMainnetDeployment(directory, () => ({
       ...rpc,
@@ -206,10 +240,171 @@ test("joins the deployment record to successful creation receipts and latest Eth
     verifyMainnetDeployment(directory, () => ({
       ...rpc,
       getBlock: async (tag) =>
-        tag === transactions[0].block ? null : rpc.getBlock(tag),
+        tag === poolTx.block ? null : rpc.getBlock(tag),
     })),
     /checkpoint mismatch/,
   );
+});
+
+test("a live wallet cannot use an unavailable or incomplete finalized state", async () => {
+  for (const number of [null, transactions.at(-1).block - 1]) {
+    await assert.rejects(
+      verifyMainnetDeployment(directory, () => ({
+        ...rpc,
+        getBlock: async (tag) =>
+          tag !== "finalized"
+            ? rpc.getBlock(tag)
+            : number === null
+              ? null
+              : rpc.getBlock(number),
+      })),
+      /finalized/i,
+    );
+  }
+  for (const bad of [height, finalized]) {
+    await assert.rejects(
+      verifyMainnetDeployment(directory, () => ({
+        ...rpc,
+        getCode: (address, at) =>
+          at === bad ? Promise.resolve("0x") : rpc.getCode(address, at),
+      })),
+      /runtime mismatch/,
+    );
+    await assert.rejects(
+      verifyMainnetDeployment(directory, () => ({
+        ...rpc,
+        getBlock: async (tag) => ({
+          ...(await rpc.getBlock(tag)),
+          ...(tag === bad ? { number: bad + 1 } : {}),
+        }),
+      })),
+      /verification block changed/,
+    );
+  }
+});
+
+test("a successful receipt must identify the transaction in its canonical block", async () => {
+  const first = transactions[0];
+  for (const change of [
+    { hash: blockHash },
+    { number: first.block + 1 },
+    { transactions: [] },
+  ]) {
+    await assert.rejects(
+      verifyMainnetDeployment(directory, () => ({
+        ...rpc,
+        getBlock: async (tag) => ({
+          ...(await rpc.getBlock(tag)),
+          ...(tag === first.block ? change : {}),
+        }),
+      })),
+      /deployment block mismatch/i,
+    );
+  }
+  for (const change of [
+    { hash: blockHash },
+    { contractAddress: wallet.pool },
+  ]) {
+    await assert.rejects(
+      verifyMainnetDeployment(directory, () => ({
+        ...rpc,
+        getTransactionReceipt: async (hash) => {
+          const receipt = await rpc.getTransactionReceipt(hash);
+          return receipt && hash === first.hash
+            ? { ...receipt, ...change }
+            : receipt;
+        },
+      })),
+      /transaction receipt mismatch/i,
+    );
+  }
+});
+
+test("each profile step has one receipt and its direct or constructor-created addresses", async () => {
+  const child = contracts.find(
+    (entry: { createdBy?: string }) => entry.createdBy,
+  );
+  for (const [steps, changed, error] of [
+    [transactions.slice(1), contracts, /transactions differ/],
+    [[...transactions, transactions[0]], contracts, /transactions differ/],
+    [
+      transactions,
+      contracts.map((entry: typeof child) =>
+        entry === child ? { ...entry, createdBy: "SealPool" } : entry,
+      ),
+      /creation receipt/,
+    ],
+    [
+      transactions,
+      contracts.map((entry: typeof child) =>
+        entry === child ? { ...entry, block: child.block + 1 } : entry,
+      ),
+      /creation receipt/,
+    ],
+  ] as const) {
+    const copy = await mkdtemp(join(directory, "deployment-"));
+    for (const file of ["relayer-pins.json", "mainnet-config.json"])
+      await cp(join(directory, file), join(copy, file));
+    await writeFile(
+      join(copy, "deployment-receipts.json"),
+      JSON.stringify({
+        ...record,
+        transactions: steps,
+        contracts: changed,
+        release,
+      }),
+    );
+    await assert.rejects(
+      verifyMainnetDeployment(copy, () => rpc),
+      error,
+    );
+  }
+});
+
+test("check the deployment profile, target and pool scan start before using an RPC", async () => {
+  for (const [config, details, error] of [
+    [wallet, { ...release, target: "fork-" + blockHash }, /deployment target/],
+    [wallet, { ...release, commit: "c".repeat(7) }, /deployment commit/],
+    [wallet, { ...release, planSha256: "a".repeat(64) }, /deployment profile/],
+    [
+      {
+        ...wallet,
+        rpcPolicy: { checkpoint: { ...checkpoint, hash: blockHash } },
+      },
+      release,
+      /checkpoint/,
+    ],
+    [
+      {
+        ...wallet,
+        sealPool: { ...wallet.sealPool, fromBlock: poolTx.block + 1 },
+      },
+      release,
+      /scan start/,
+    ],
+  ] as const) {
+    const copy = await mkdtemp(join(directory, "changed-"));
+    await cp(
+      join(directory, "relayer-pins.json"),
+      join(copy, "relayer-pins.json"),
+    );
+    await writeFile(join(copy, "mainnet-config.json"), JSON.stringify(config));
+    await writeFile(
+      join(copy, "deployment-receipts.json"),
+      JSON.stringify({
+        ...record,
+        transactions,
+        contracts,
+        release: details,
+      }),
+    );
+    await assert.rejects(
+      verifyMainnetDeployment(copy, () => {
+        throw Error("unexpected RPC call");
+      }),
+      error,
+    );
+  }
 });
 
 async function localDeployment() {
@@ -264,6 +459,18 @@ async function localDeployment() {
 
 test("a local chain-ID-1 catalog requires the original fork and cannot select a live release", async () => {
   const { run, fork, config, provider } = await localDeployment();
+  const result = await verifyMainnetDeployment(
+    run,
+    () => ({
+      ...provider,
+      getBlock: (tag) => {
+        assert.notEqual(tag, "finalized");
+        return provider.getBlock(tag);
+      },
+    }),
+    true,
+  );
+  assert.equal(result.finalizedAt, undefined);
   await assert.rejects(
     verifyMainnetDeployment(run, () => provider),
     /live or rehearsal/,
@@ -276,7 +483,7 @@ test("a local chain-ID-1 catalog requires the original fork and cannot select a 
         ...provider,
         getBlock: async (tag) =>
           tag === fork.blockNumber
-            ? { number: tag, hash: "0x" + "91".repeat(32) }
+            ? { number: tag, hash: "0x" + "91".repeat(32), transactions: [] }
             : rpc.getBlock(tag),
       }),
       true,
@@ -340,7 +547,7 @@ test("settlement and SDK replicas require the original catalog and an unchanged 
       },
       getBlock: async (tag) =>
         advanced && tag === "latest"
-          ? { number: height + 1, hash: blockHash }
+          ? { number: height + 1, hash: blockHash, transactions: [] }
           : provider.getBlock(tag),
     })),
     /advanced during snapshot/,
@@ -718,7 +925,7 @@ test("rejects a missing pool registration, a changed fill fee and a replaced ver
       ...rpc,
       getBlock: async (tag) =>
         tag === height
-          ? { number: height, hash: "0x" + "ff".repeat(32) }
+          ? { number: height, hash: "0x" + "ff".repeat(32), transactions: [] }
           : rpc.getBlock(tag),
     })),
     /verification block changed/,

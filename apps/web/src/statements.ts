@@ -1,8 +1,8 @@
 /**
  * Account statements in the app (docs/guides/STATEMENTS.md): a report of this account's own
  * history that its owner chooses to share, built from the words and the chain on this device, and
- * the check a recipient runs with an RPC and no account. Nothing is sent anywhere but chain reads
- * and the screening list's download: the file is downloaded, as a PDF that carries the statement.
+ * the check a recipient runs with an RPC and no account. Network requests are chain reads and,
+ * on opted-in frontends, a download of the public list. The PDF is generated locally.
  */
 import {
   PositionWallet,
@@ -15,47 +15,15 @@ import {
   type StatementActivity,
   type StatementBuildStep,
   type StatementScope,
-  type StatementScreeningList,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
 import { plural, t } from "../../shared/i18n/core";
+import { statementScreening } from "./deposit-screening";
 import { accountRpc } from "./rpc";
 import { browserProve, memoStoreFor, poolHistoryFor } from "./seal-wallet";
 import { loadHelpers, type StarkProgress } from "./stark-prover";
 import { sealWalletStorage } from "./wallet-storage";
 import type { Config, DeploymentCatalog, Session } from "./types";
-
-/**
- * The SEAL app's deposit screening list (`/api/deposit-screening`: eth-labels' sanctioned, exploit
- * and phishing addresses), the one deposits are screened against. Undefined where the deployment
- * doesn't serve it (local and preview builds).
- */
-export async function screeningList(
-  request: typeof fetch = (...args) => fetch(...args),
-): Promise<StatementScreeningList | undefined> {
-  let response: Response;
-  try {
-    response = await request("/api/deposit-screening", { signal: AbortSignal.timeout(35_000) });
-  } catch {
-    return undefined;
-  }
-  if (!response.ok) return undefined;
-  const snapshot = await response.json().catch(() => undefined);
-  if (
-    !snapshot ||
-    !/^[0-9a-f]{40}$/.test(snapshot.revision) ||
-    !Number.isSafeInteger(snapshot.checkedAt) ||
-    !Array.isArray(snapshot.addresses) ||
-    !snapshot.addresses.every((a: unknown) => typeof a === "string" && /^0x[0-9a-f]{40}$/.test(a))
-  )
-    return undefined;
-  const listed = new Set<string>(snapshot.addresses);
-  return {
-    revision: snapshot.revision,
-    checkedAt: snapshot.checkedAt,
-    isListed: (address) => listed.has(address.toLowerCase()),
-  };
-}
 
 const contractsOf = (config: Config) => ({
   intentAdapter: config.sealPool?.intentAdapter,
@@ -120,7 +88,7 @@ export async function makeStatement(
     ...request,
     address: wallet.paymentAddress(),
     contracts: contractsOf(config),
-    screening: () => screeningList(),
+    screening: statementScreening,
     onProgress,
   });
 }
@@ -135,7 +103,7 @@ export function reportSummary({ statement, activity }: MadeStatement) {
   const checked = statement.screening?.addresses ?? [];
   if (!activity.fundingAddresses.length)
     return t("{entries} · no deposits, so no funding addresses to screen", { entries });
-  if (!statement.screening) return t("{entries} · no screening list on this network", { entries });
+  if (!statement.screening) return [entries, t("No screening in this statement")].join(" · ");
   const listed = checked.filter((a) => a.listed).length;
   const addresses = plural(checked.length, "{count} funding address screened", "{count} funding addresses screened", {
     count: checked.length,
@@ -200,7 +168,7 @@ export async function checkStatement(statement: Statement, deployment: Config, r
       deploymentBlock: seal.deploymentBlock,
       contracts: contractsOf(deployment),
     },
-    screening: () => screeningList(),
+    screening: statementScreening,
     ...(own ? {} : { history: poolHistoryFor(deployment) }),
   });
 }

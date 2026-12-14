@@ -3,12 +3,32 @@
 release-version *args:
     @{{node}} scripts/release/version.ts "$@"
 
+# List every committed path changed since the reviewed source. Supply two full commit SHAs.
+[group('release')]
+compare-release-sources reviewed candidate:
+    @{{node}} scripts/release/compare-sources.ts "$1" "$2"
+
+# Compare a public Ethereum deployment candidate against two finalized RPC views. No signer required.
+[group('release')]
+check-ethereum-candidate *args:
+    @{{node}} scripts/release/ethereum-candidate.ts "$@"
+
 # Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
 [group('release')]
 check-sepolia-release:
     @just --quiet build-sdk >&2
     @just --quiet build-contracts >&2
     @{{node}} scripts/release/sepolia.ts
+
+# Cross-check finalized settlement calls and receipts using two public Sepolia providers.
+[group('release')]
+check-sepolia-batches from_block to_block:
+    @{{node}} scripts/release/sepolia-batches.ts "$@"
+
+# Check a finalized four-call batch against the Sepolia verifier and both configured providers.
+[group('release')]
+check-sepolia-route inputs fri certification settlement:
+    @{{node}} scripts/release/sepolia-route.ts "$@"
 
 # Package the built wallet as a relayer-served mirror site (run just build-web first).
 [group('release')]

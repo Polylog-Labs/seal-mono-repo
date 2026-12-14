@@ -117,15 +117,15 @@ export function AutoBackupSettings({
             )
           : status.relayer.state === "saved" && status.relayer.full
             ? t("A copy was saved. Another relayer’s backup storage is full.")
-          : relayer.kind === "current"
-            ? t(
-                "On · backed up {age}. Encrypted with your recovery words; relayers can’t read it.",
-                { age: age(relayer) },
-              )
-            : t(
-                "On · last backup {age}; the next one is on its way. Encrypted with your recovery words; relayers can’t read it.",
-                { age: age(relayer) },
-              )
+            : relayer.kind === "current"
+              ? t(
+                  "On · backed up {age}. Encrypted with your recovery words; relayers can’t read it.",
+                  { age: age(relayer) },
+                )
+              : t(
+                  "On · last backup {age}; the next one is on its way. Encrypted with your recovery words; relayers can’t read it.",
+                  { age: age(relayer) },
+                )
     : blocked === undefined
       ? t(
           "An encrypted copy that relayers keep for you, refreshed every 6 to 24 hours and soon after a payment to you arrives. Your recovery words find and open it on any device.",
@@ -161,6 +161,13 @@ export function AutoBackupSettings({
         <div>
           <strong>{t("Automatic backup")}</strong>
           <p aria-live="polite">{relayerLine}</p>
+          {on && relayer.kind !== "none" && relayer.singleDestination && (
+            <p role="status">
+              {t(
+                "Only one relayer confirmed the last backup. Keep a separate file or folder copy.",
+              )}
+            </p>
+          )}
           {on && filled >= BACKUP_FULL_WARNING && (
             <p role="status">
               {t(

@@ -42,6 +42,7 @@ import {
   ZeroHash,
   getAddress,
   hexlify,
+  isError,
   randomBytes,
   type Provider,
   type Signer,
@@ -88,11 +89,11 @@ import {
 } from "./address.js";
 import {
   coverMemo,
-  memoHash as hashMemo,
   openNoteMemo,
   randomBlind,
   sealNoteMemo,
   wordKeys,
+  type MemoNote,
   type WordKeys,
 } from "./memo.js";
 import {
@@ -474,6 +475,30 @@ const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
 
+/** Role 3 only announced the precommitment. A newer memo must also
+ * reproduce the opening that the payment file supplied. */
+function matchesPaymentMemo(memo: MemoNote, note: StoredNote, pre: string) {
+  if (
+    memo.position !== note.position ||
+    memo.shares.toString() !== note.shares ||
+    memo.precommitment !== lower(pre)
+  )
+    return false;
+  if (memo.pending) {
+    const pending = note.pending;
+    return (
+      !!pending &&
+      memo.pending.refundPk === lower(pending.refundPk) &&
+      memo.pending.rho.every((x, i) => x === pending.rho[i])
+    );
+  }
+  if (memo.blind) {
+    const blind = note.blind;
+    return !!blind && memo.blind.every((x, i) => x === blind[i]);
+  }
+  return true;
+}
+
 /** The relayer's name for an action. */
 export function relayOperation(operation: InFlightOperation): RelayOperation {
   if (
@@ -765,7 +790,8 @@ export class PositionWallet {
 
   /** Takes in the note `memo` announces, if it is ours and its log created it. */
   private openMemo(log: MemoLog, memo: string | undefined): boolean {
-    if (!memo || hashMemo(memo) !== log.memoHash) return false;
+    // readMemos has already checked the hash against this log.
+    if (!memo) return false;
     const note = openNoteMemo(
       this.keys.viewing,
       this.chainId,
@@ -1006,13 +1032,8 @@ export class PositionWallet {
     shares: bigint,
   ) {
     const leaves = view.roots.at(-1)?.leaves ?? 0;
-    const held = notes.filter((n) => n.index < leaves);
-    if (held.length < notes.length && sumShares(held) >= shares) {
-      const picked = pickInputs(held, shares);
-      if (picked) return picked;
-    }
     try {
-      return pickInputs(notes, shares);
+      return pickInputs(notes, shares, (n) => n.index < leaves);
     } catch (error) {
       if (error instanceof InsufficientSharesError)
         throw new InsufficientSharesError(
@@ -1578,19 +1599,7 @@ export class PositionWallet {
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       await this.options.memos?.put(options.memo);
-      try {
-        transactionHash = await this.send(options.signer, options.call, () =>
-          this.markInFlight(id, "submitted"),
-        );
-      } catch (error) {
-        const sent = sentTransactionHash(error);
-        if (sent)
-          await this.markInFlight(id, "broadcast", { transactionHash: sent });
-        else if (staleRoot(error)) await this.dropInFlight(id);
-        else await this.cancelInFlight(id);
-        throw error;
-      }
-      await this.markInFlight(id, "broadcast", { transactionHash });
+      transactionHash = await this.send(options.signer, options.call, id);
       this.progress("syncing");
       await this.sync();
     }
@@ -1620,22 +1629,69 @@ export class PositionWallet {
     }
   }
 
-  /** Sends a call with `signer` and waits for its receipt; reverts throw. */
+  /** Track a wallet spend through signing, broadcast and confirmation. */
   private async send(
     signer: Signer,
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
-    before?: () => Promise<void>,
+    id?: string,
   ): Promise<string> {
-    await before?.();
+    if (id) await this.markInFlight(id, "submitted");
     this.progress("wallet");
-    const tx = await signer.sendTransaction({
-      ...call,
-      value: call.value ?? 0n,
-    });
+    let tx;
+    try {
+      tx = await signer.sendTransaction({ ...call, value: call.value ?? 0n });
+    } catch (error) {
+      if (!id) throw error;
+      const sent = sentTransactionHash(error);
+      if (sent)
+        await this.markInFlight(id, "broadcast", { transactionHash: sent });
+      else if (staleRoot(error)) await this.dropInFlight(id);
+      else if (
+        isError(error, "ACTION_REJECTED") ||
+        isError(error, "INSUFFICIENT_FUNDS") ||
+        (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
+      )
+        await this.cancelInFlight(id);
+      // An interrupted request may still reach the wallet. Keep the
+      // submitted record and its bounded grace period until sync resolves it.
+      throw error;
+    }
+
+    // A reload or RPC failure during wait() must not lose a broadcast.
+    if (id)
+      await this.markInFlight(id, "broadcast", { transactionHash: tx.hash });
     this.progress("confirming");
-    const receipt = await tx.wait();
-    if (!receipt || receipt.status !== 1)
-      throw new Error(`Transaction ${tx.hash} reverted`);
+    let receipt;
+    try {
+      receipt = await tx.wait();
+    } catch (error) {
+      if (isError(error, "TRANSACTION_REPLACED")) {
+        if (error.cancelled || error.reason !== "repriced") {
+          if (id && error.receipt) await this.cancelInFlight(id);
+          throw error;
+        }
+        // A fee bump mined the same call under a different hash.
+        receipt = error.receipt;
+      } else {
+        if (
+          id &&
+          isError(error, "CALL_EXCEPTION") &&
+          error.receipt?.status === 0
+        )
+          await this.cancelInFlight(id);
+        throw error;
+      }
+    }
+    if (id && receipt && receipt.hash !== tx.hash)
+      await this.markInFlight(id, "broadcast", {
+        transactionHash: receipt.hash,
+      });
+    if (receipt?.status === 0) {
+      if (id) await this.cancelInFlight(id);
+      throw new Error(`Transaction ${receipt.hash} reverted`);
+    }
+    if (receipt?.status !== 1)
+      throw new Error(`No confirmed receipt for transaction ${tx.hash}`);
     return receipt.hash;
   }
 
@@ -2856,13 +2912,10 @@ export class PositionWallet {
     const shares = BigInt(file.shares);
     const cm = lower(file.commitment);
     let note: StoredNote;
+    let pre: string;
     if (file.kind === "direct") {
-      const direct = this.directNote(
-        file.precommitment ?? "",
-        position,
-        shares,
-        file.blind,
-      );
+      pre = file.precommitment ?? "";
+      const direct = this.directNote(pre, position, shares, file.blind);
       if (!direct) throw new Error("This direct payment is to another account");
       note = direct;
     } else if (file.kind === "pending" || file.kind === "link") {
@@ -2872,21 +2925,7 @@ export class PositionWallet {
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
         throw new Error("The link's key is missing");
-      const pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
-      if (file.memo) {
-        const opened = openNoteMemo(
-          this.keys.viewing,
-          this.chainId,
-          this.poolAddress,
-          file.memo,
-        );
-        if (
-          !opened ||
-          lower(opened.precommitment) !== lower(pre) ||
-          opened.shares !== shares
-        )
-          throw new Error("The payment's memo does not open to this note");
-      }
+      pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
       note = {
         position,
         shares: shares.toString(),
@@ -2898,6 +2937,16 @@ export class PositionWallet {
     } else throw new Error("Unknown payment kind");
     if (note.cm !== cm)
       throw new Error("The payment's commitment does not match");
+    if (file.memo != null) {
+      const memo = openNoteMemo(
+        this.keys.viewing,
+        this.chainId,
+        this.poolAddress,
+        file.memo,
+      );
+      if (!memo || !matchesPaymentMemo(memo, note, pre))
+        throw new Error("The payment's memo does not open to this note");
+    }
     this.addNote(note);
     this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
     await this.save();
@@ -2942,7 +2991,7 @@ export class PositionWallet {
   /** Sends a recorded action again, the same proof and memo, through `relay`. */
   async retryInFlight(id: string, relay: Pick<PositionActionRelay, "submit">) {
     const record = this.state.inFlight.find((r) => r.id === id);
-    if (!record?.request || isFinalInFlight(record.state))
+    if (!record?.request || record.released || isFinalInFlight(record.state))
       throw new Error("This action has nothing left to send");
     if (this.chainTime > record.deadline)
       throw new Error("This action expired. Nothing moved; start it again.");
@@ -3089,6 +3138,8 @@ export class PositionWallet {
     if (record.state === "proved")
       this.state.inFlight = this.state.inFlight.filter((r) => r !== record);
     else {
+      // Sync still needs the nullifiers to recognize a late receipt.
+      record.released = true;
       record.notes = [];
       record.updatedAt = Date.now();
     }

@@ -19,7 +19,7 @@ use crate::{
         relay::WireError,
         rfq::{Accept, Makers, QuoteRequest},
     },
-    runtime::{direct::log, maker::Refusal},
+    runtime::maker::Refusal,
 };
 use alloy::primitives::B256;
 use axum::{
@@ -128,14 +128,7 @@ pub(crate) async fn quote(
         return response;
     }
     match desk.quote(request).await {
-        Ok(quote) => {
-            log(
-                "rfq quote issued",
-                json!({"sellPosition":quote.sell_position,"buyPosition":quote.buy_position,
-                    "sellShares":quote.sell_shares,"buyShares":quote.buy_shares}),
-            );
-            Json(quote).into_response()
-        }
+        Ok(quote) => Json(quote).into_response(),
         Err(refusal) => refused(refusal),
     }
 }

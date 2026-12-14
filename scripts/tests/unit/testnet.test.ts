@@ -452,7 +452,7 @@ describe("Sepolia release", () => {
     ...target,
     ok: true,
     signingPaused: false,
-    commit: "abc1234",
+    commit,
   };
   const batch = {
     slots: 16,
@@ -486,6 +486,32 @@ describe("Sepolia release", () => {
       matched: true,
       batch: longer,
     });
+  });
+
+  test("a matching short revision never qualifies the service for release", async () => {
+    for (const revision of [
+      commit.slice(0, 7),
+      commit.slice(0, 39),
+      commit.slice(0, 39) + "1",
+    ]) {
+      const result = await checkRelay(
+        commit,
+        pool,
+        replies({ ...health, commit: revision }, info),
+      );
+      assert.equal(result.health.status, 200);
+      assert.equal(result.health.matched, false);
+      assert.equal(result.info.matched, true);
+      assert.ok("revision" in result.health);
+      assert.equal(result.health.revision, revision);
+    }
+    const short = commit.slice(0, 7);
+    const bothShort = await checkRelay(
+      short,
+      pool,
+      replies({ ...health, commit: short }, info),
+    );
+    assert.equal(bothShort.health.matched, false);
   });
 
   test("compare both public relayer responses to the same chain, pool and release", async () => {

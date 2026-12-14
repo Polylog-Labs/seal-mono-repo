@@ -8,7 +8,9 @@ Every copy is encrypted with a key from your 24 recovery words. Nobody can read 
 
 Automatic backup is on for every account from the start. **Settings → Account and backup → Automatic backup** shows when the last copy was saved.
 
-Check the last successful save before changing devices. Multiple generations on one
+Check the last successful save before changing devices. Settings warns you when
+only one relayer confirmed the last upload from this device. Older records may
+lack this information. Even two URLs can share a database or operator. Multiple generations on one
 relayer can all become unavailable together. If the relayer is full or offline, save
 an encrypted file or folder copy somewhere you can reach without that relayer.
 Keep the 24 recovery words separately.

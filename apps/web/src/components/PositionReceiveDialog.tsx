@@ -20,7 +20,9 @@ export function PositionReceiveDialog({
   open,
   close,
   addresses,
+  recoveryNotice,
 }: {
+  recoveryNotice?: ReactNode;
   address?: string;
   /** The address view: the main address and addresses per payer. */
   addresses?: ReactNode;
@@ -67,6 +69,7 @@ export function PositionReceiveDialog({
           </div>
         ) : (
           <div className="transfer-receive position-receive-body">
+            {recoveryNotice}
             <div
               className="segmented-control"
               role="group"

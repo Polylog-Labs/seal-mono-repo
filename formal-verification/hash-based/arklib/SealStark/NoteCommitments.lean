@@ -80,6 +80,13 @@ theorem limbs_injective : Function.Injective limbs := by
 
 def amount (r : Nat → F) : Nat := pack (fun k => (r k).val) 0 8
 
+theorem amount_lt (r : Nat → F) (range : ∀ k < 8, (r k).val < 2^16) :
+    amount r < 2^128 := by
+  apply pack_lt (fun k => (r k).val) 0 8
+  intro i hi
+  rw [Nat.zero_add]
+  exact range i hi
+
 theorem netValue_eq (r : Nat → F) :
     ShareCarries.netValue (fun k => rep (r k)) 0 8 = (amount r : Int) := by
   have aux (s n : Nat) : ShareCarries.netValue (fun k => rep (r k)) s n =
@@ -95,7 +102,7 @@ theorem range_encoding {r lanes : Trace} {row start : Nat} (g : AmountGates r la
     have lim := (g.toRows.limbBound k h).2
     change ((r row k).val : Int) ≤ 65535 at lim
     change _ < 65536; omega
-  let n : Shares := ⟨amount (r row), pack_lt (fun k => (r row k).val) 0 8 (by simpa only [Nat.zero_add] using bound)⟩
+  let n : Shares := ⟨amount (r row), amount_lt _ bound⟩
   refine ⟨n,rfl,?_⟩
   funext k
   have hk := digit_pack (fun k => (r row k).val) 0 8 k.val k.isLt (by simpa only [Nat.zero_add] using bound)

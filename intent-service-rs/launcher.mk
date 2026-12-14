@@ -20,7 +20,7 @@ INTENT_SUBSIDY_FLAG := --subsidize
 else ifneq ($(SUBSIDIZE),0)
 $(error SUBSIDIZE must be 0 or 1)
 endif
-# The web build `make site` packages: `testnet` (the committed Sepolia run) or `production`.
+# The web build `make site` packages: `testnet` (the committed Sepolia run) or `mainnet`.
 SITE_TARGET ?= testnet
 SEAL_SITE_DIR ?= $(CURDIR)/.local/site
 RUSTUP := $(shell command -v rustup 2>/dev/null || printf '%s/bin/rustup' "$${CARGO_HOME:-$$HOME/.cargo}")

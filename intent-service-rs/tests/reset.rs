@@ -1044,3 +1044,73 @@ fn prepare_run_upgrades_with_its_stopped_owned_postgres() {
     assert!(control(&["stop"]).success());
     assert_eq!(left, "t|1");
 }
+
+#[test]
+fn handover_requires_the_old_private_environment_stopped_writer_and_recoverable_journal() {
+    let service = Instance::create();
+    let command = |args: &[&str]| service.command(args).output().unwrap();
+    let check = || command(&["--env", ".env", "check-handover"]);
+    let message = |out: Output| {
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let message = text(&out);
+        for k in ["SEAL_JOURNAL_KEY", "SEAL_EXECUTOR_PRIVATE_KEY"] {
+            assert!(!message.contains(&service.values()[k]));
+        }
+        assert!(!message.contains("fixture_password"));
+        message
+    };
+    assert!(message(command(&["check-handover"])).contains("--env"));
+    assert!(message(command(&["--env", ".env", "check-handover", "--execute"])).contains("--env"));
+    service.edit_env(|values| {
+        values.insert(
+            "SEAL_DATABASE_URL".into(),
+            "postgresql://test:fixture_password@127.0.0.1:1/db?sslmode=require".into(),
+        );
+    });
+    let lock = service.lock();
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::set_permissions(lock.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    let held = fs::File::create(&lock).unwrap();
+    held.try_lock().unwrap();
+    assert!(message(check()).contains("Stop the original executor"));
+    drop(held);
+    let before = snapshot(&service.root);
+    assert!(message(check()).contains("Restore the original recovery journal"));
+    assert_eq!(snapshot(&service.root), before);
+    let journal = PathBuf::from(&service.values()["SEAL_JOURNAL_PATH"]);
+    fs::write(&journal, "invalid").unwrap();
+    assert!(message(check()).contains("authenticate"));
+    for record in [
+        json!({"state":"deferred"}),
+        json!({"state":"rejected","signed":{"raw":"private_raw"},"completedAt":1}),
+        json!({"state":"confirmed","followUp":{"state":"waiting"},"completedAt":1}),
+    ] {
+        let mut data = json!({"deadline":999,"remote":false,"digest":"fixture","nullifiers":[]});
+        data.as_object_mut()
+            .unwrap()
+            .extend(record.as_object().unwrap().clone());
+        service.journal(json!({"intent":data}), Value::Null, |_| {
+            panic!("unexpected RPC call")
+        });
+        let before = snapshot(&service.root);
+        let report = message(check());
+        assert!(
+            report.contains("original") && !report.contains("private_raw"),
+            "{report}"
+        );
+        assert_eq!(snapshot(&service.root), before);
+    }
+    service.journal(json!({}), json!({"nonce":1}), |_| {
+        panic!("unexpected RPC call")
+    });
+    assert!(message(check()).contains("nonce repair"));
+    service.edit_env(|values| {
+        values.remove("SEAL_JOURNAL_PATH");
+    });
+    let missing = service
+        .command(&["--env", ".env", "check-handover"])
+        .env("SEAL_JOURNAL_PATH", &journal)
+        .output()
+        .unwrap();
+    assert!(message(missing).contains("complete original"));
+}

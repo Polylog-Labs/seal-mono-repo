@@ -47,10 +47,24 @@ const TOOLS: [&str; 3] = ["initdb", "pg_ctl", "postgres"];
 fn max_connections(pool_size: usize) -> usize {
     4 * pool_size + 4
 }
-/// Whether a server's recorded command line (`postmaster.opts`) set `max_connections` to `wanted`.
+/// PostgreSQL errors can contain a statement or its bind values. Keep the owned server's
+/// operational messages, but no statements, durations, connection events or error payloads.
+const PRIVATE_LOGS: &str = "-c log_statement=none -c log_duration=off -c log_min_duration_statement=-1 \
+    -c log_min_duration_sample=-1 -c log_statement_sample_rate=0 -c log_transaction_sample_rate=0 \
+    -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 \
+    -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_min_messages=fatal \
+    -c log_connections=off -c log_disconnections=off";
+
+/// Whether an existing postmaster uses this release's limit and logging policy.
 fn started_with(opts: &str, wanted: usize) -> bool {
-    opts.split(|c: char| c.is_whitespace() || c == '"')
-        .any(|arg| arg == format!("max_connections={wanted}"))
+    let args: Vec<_> = opts
+        .split(|c: char| c.is_whitespace() || c == '"')
+        .collect();
+    args.contains(&format!("max_connections={wanted}").as_str())
+        && PRIVATE_LOGS
+            .split_whitespace()
+            .filter(|&s| s != "-c")
+            .all(|s| args.contains(&s))
 }
 /// Sized for the service's database, a few megabytes, so a 1 GB host has room for the rest.
 /// PostgreSQL's own defaults suit a database server: 128 MB of shared buffers, parallel workers
@@ -299,7 +313,7 @@ impl Cluster {
         Ok(format!(
             "-c listen_addresses=127.0.0.1 -c port={} -c unix_socket_directories='' -c ssl=on \
              -c ssl_cert_file='{}' -c ssl_key_file='{}' \
-             -c password_encryption=scram-sha-256 -c max_connections={} {SMALL_INSTANCE}",
+             -c password_encryption=scram-sha-256 -c max_connections={} {SMALL_INSTANCE} {PRIVATE_LOGS}",
             self.port()?,
             quoted(self.certificate()),
             quoted(self.directory.join("server.key")),
@@ -495,6 +509,23 @@ mod tests {
             .unwrap()
             .get(0);
         assert!(tls);
+        let value: String = client
+            .query_one("SHOW log_parameter_max_length_on_error", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(value, "0");
+        assert!(
+            client
+                .batch_execute("SELECT 'private-diagnostic-sentinel'::integer")
+                .await
+                .is_err()
+        );
+        assert!(
+            !fs::read_to_string(cluster.data().join("server.log"))
+                .unwrap()
+                .contains("private-diagnostic-sentinel")
+        );
         client
             .batch_execute(&format!(
                 "{}{}",
@@ -546,6 +577,8 @@ mod tests {
                 "/usr/lib/postgresql/16/bin/postgres \"-D\" \"/var/lib/seal/pg\" \"-c\" \"listen_addresses=127.0.0.1\" \"-c\" \"max_connections={n}\"\n"
             )
         };
+        assert!(!started_with(&opts(68), 68));
+        let opts = |n| format!("{} {PRIVATE_LOGS}", opts(n));
         assert!(started_with(&opts(68), 68));
         assert!(!started_with(&opts(20), 68));
         assert!(!started_with(&opts(680), 68));

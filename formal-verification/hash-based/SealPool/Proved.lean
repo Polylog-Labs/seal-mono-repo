@@ -250,17 +250,20 @@ theorem pendingNullifier_perLeaf (H : Hash D) (cm pre : D) (scope i j : Nat)
   have hb := hcf _ _ (Or.inl rfl) (Or.inr (Or.inl rfl)) rfl hk
   injection hb with _ hi
 
-/-- **Goal 3 (Aave backing).** `shares · (A + 1) / (S + V) ≤ A` for `shares ≤ S`. -/
-theorem backingAave (dep : Deployment D) : Goal_backingAave dep := by
-  intro s id shares hs
-  unfold aaveAssets
+/-- The virtual offsets keep every redemption quote within the reported balance. -/
+theorem quote_le_balance (assets : Nat) {shares total : Nat} (hs : shares ≤ total) :
+    shares * (assets + 1) / (total + VIRTUAL_SHARES) ≤ assets := by
   have hV : 0 < VIRTUAL_SHARES := by decide
   apply Nat.le_of_lt_succ
   rw [Nat.div_lt_iff_lt_mul (by omega)]
-  calc shares * (s.aBal (tokenOf id) + 1)
-      ≤ s.totalShares id * (s.aBal (tokenOf id) + 1) := Nat.mul_le_mul_right _ hs
-    _ < (s.totalShares id + VIRTUAL_SHARES) * (s.aBal (tokenOf id) + 1) :=
+  calc shares * (assets + 1)
+      ≤ total * (assets + 1) := Nat.mul_le_mul_right _ hs
+    _ < (total + VIRTUAL_SHARES) * (assets + 1) :=
         Nat.mul_lt_mul_of_pos_right (by omega) (by omega)
-    _ = (s.aBal (tokenOf id)).succ * (s.totalShares id + VIRTUAL_SHARES) := Nat.mul_comm _ _
+    _ = assets.succ * (total + VIRTUAL_SHARES) := Nat.mul_comm _ _
+
+/-- **Goal 3 (Aave backing).** `shares · (A + 1) / (S + V) ≤ A` for `shares ≤ S`. -/
+theorem backingAave (dep : Deployment D) : Goal_backingAave dep :=
+  fun _ _ _ hs => quote_le_balance _ hs
 
 end SealPool

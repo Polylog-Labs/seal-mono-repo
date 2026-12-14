@@ -6,14 +6,16 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from compiled_runtime import CONTRACTS, ROOT, candidate_artifact, cast, compiled_runtime, read_json
 
 SEPOLIA = ROOT / "config/sepolia"
 LOCAL_EVM = "http://127.0.0.1:18545"
+RECEIPT_BATCH = 6
 
 
-def rpc(calls):
+def _rpc_batch(calls):
     requests = [dict(jsonrpc="2.0", id=i, method=method, params=params)
                 for i, (method, params) in enumerate(calls)]
     reply = subprocess.run(
@@ -40,6 +42,28 @@ def rpc(calls):
     responses = sorted(messages, key=lambda msg: msg["id"])
     if [msg["id"] for msg in responses] != list(range(len(calls))):
         raise ValueError("unexpected JSON-RPC response IDs")
+    return responses
+
+
+def rpc(calls):
+    responses = _rpc_batch(calls)
+    # As in the settlement audit, allow eight reads in total. Some providers
+    # intermittently return null for a whole batch of historical receipts.
+    # Preserve the first non-null answer or explicit error for each request.
+    for attempt, size in enumerate((RECEIPT_BATCH, 3, 2, 2, 1, 1, 1), start=1):
+        missing = [
+            i for i, msg in enumerate(responses)
+            if calls[i][0] == "eth_getTransactionReceipt"
+            and "result" in msg and msg["result"] is None
+        ]
+        if not missing:
+            break
+        time.sleep(min(attempt * 0.25, 1))
+        for start in range(0, len(missing), size):
+            group = missing[start:start + size]
+            retry = _rpc_batch([calls[i] for i in group])
+            for i, msg in zip(group, retry, strict=True):
+                responses[i] = msg
     return [msg.get("result") for msg in responses]
 
 
@@ -196,7 +220,8 @@ def transaction_checks(journal, height):
     # A receipt and the journal can agree on a block that is no longer canonical.
     # Fetch each height once. Include transaction hashes, without full transaction objects.
     blocks = list(dict.fromkeys(tx["block"] for tx in entries))
-    receipts = list(batched([("eth_getTransactionReceipt", [tx["hash"]]) for tx in entries], 6))
+    receipt_calls = [("eth_getTransactionReceipt", [tx["hash"]]) for tx in entries]
+    receipts = list(batched(receipt_calls, RECEIPT_BATCH))
     headers = batched([("eth_getBlockByNumber", [hex(n), False]) for n in blocks], 4)
     by_height = dict(zip(blocks, headers, strict=True))
     results = []

@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
 import { ethereumForkManifest, forkSource } from "../release/ethereum-fork.ts";
+import { walletBuildRecord, walletInputs } from "../lib/wallet-inputs.ts";
 import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -32,6 +33,8 @@ assert.ok(
 );
 if (process.env.VERCEL_ENV === "production") {
   for (const key of Object.keys(process.env)) {
+    // The frontend operator can opt into screening. Network and contract inputs stay pinned.
+    if (key === "VITE_DEPOSIT_SCREENING") continue;
     if (key.startsWith("VITE_") || key.startsWith("SEAL_")) {
       throw new Error(
         `Hosted deployment inputs must come from the repository: ${key}`,
@@ -80,6 +83,18 @@ const verified =
         Boolean(values.rehearsal),
       )
     : null;
+if (verified?.finalizedAt) {
+  // Leave chain observations in the build log, outside the reproducible site.
+  console.log(
+    JSON.stringify({
+      pool: verified.pool,
+      deploymentCommit: verified.commit,
+      checkpoint: verified.checkpoint,
+      finalized: verified.finalizedAt,
+      latest: verified.verifiedAt,
+    }),
+  );
+}
 process.env.VITE_CONFIG_URL = configUrl;
 
 function buildWorkspace(workspace: string) {
@@ -175,23 +190,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
 
 // Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
 if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
-  const inputs = [
-    "config/npm/package-lock.json",
-    "config/node-version",
-    "apps/web/vercel.json",
-    "releases/prover/seal-wasm/manifest.json",
-    ...[
-      configUrl.slice(1),
-      "relayer-pins.json",
-      "deployment-receipts.json",
-    ].map(
-      (file) =>
-        "config/" +
-        (target === "mainnet" ? "ethereum" : "sepolia") +
-        "/" +
-        file,
-    ),
-  ];
+  const inputs = walletInputs(target);
   const hashes = Object.fromEntries(
     await Promise.all(
       inputs.map(async (file) => [
@@ -210,12 +209,20 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
         "Ethereum deployment record changed during build: " + file,
       );
   }
+  // Match Vite's production mode, including the local .env files for self-hosted builds.
+  const { loadEnv } = await import("vite");
+  const screening = loadEnv(
+    "production",
+    resolve(root, "apps/web"),
+    "VITE_DEPOSIT_SCREENING",
+  );
   const inputManifest = {
     version: 1,
     target,
     configUrl,
     commit: git("rev-parse", "HEAD"),
     sourceTree: git("rev-parse", "HEAD^{tree}"),
+    depositScreening: screening.VITE_DEPOSIT_SCREENING === "true",
     sourceModified:
       git("status", "--porcelain", "--untracked-files=no").length > 0,
     node: process.version,
@@ -231,7 +238,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
       "The production build changed tracked inputs",
     );
   await writeFile(
-    resolve(output, ".well-known/seal-build-inputs.json"),
+    resolve(output, walletBuildRecord),
     JSON.stringify(inputManifest, null, 2) + "\n",
   );
 }

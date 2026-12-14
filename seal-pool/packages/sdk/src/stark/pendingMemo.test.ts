@@ -5,7 +5,13 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { JsonRpcProvider, ZeroHash, toBeHex } from "ethers";
 import { loadNodeProver } from "./testProver.js";
-import { memoHash, randomBlind, sealNoteMemo, wordKeys } from "./memo.js";
+import {
+  type MemoNote,
+  memoHash,
+  randomBlind,
+  sealNoteMemo,
+  wordKeys,
+} from "./memo.js";
 import { decodeSealAddress } from "./address.js";
 import { PositionWallet, emptyPositionWalletState } from "./wallet.js";
 import { KEPT_DEPTH, PoolView, type PoolEvent } from "./history.js";
@@ -159,6 +165,144 @@ describe("a pending payment's memo", () => {
     // The same memo read again adds nothing.
     await w.rebuild();
     expect(state.notes).toHaveLength(1);
+  });
+
+  it("tracks a sent payment from confirmation to refund eligibility and spending", async () => {
+    const { w, state, logs, deliver, mine } = bob();
+    const recipientPk = h.accountPk(ALICE);
+    const pending = { recipientPk, refundPk: w.pk, rho: RHO };
+    const pre = h.pendPre(recipientPk, w.pk, RHO);
+    const cm = h.noteCommitment(USDC.id, "5", pre);
+    const memo = sealNoteMemo(wordKeys(ALICE).viewing.publicKey, CHAIN, POOL, {
+      position: USDC.id,
+      shares: 5n,
+      precommitment: pre,
+      pending: { refundPk: w.pk, rho: RHO },
+    });
+    state.sent.push({
+      kind: "pending",
+      position: USDC.id,
+      shares: "5",
+      cm,
+      pending,
+      memo,
+    });
+    await expect(w.exportPayment(cm)).rejects.toThrow(/not been confirmed/);
+    expect(await w.payments()).toEqual([]);
+
+    const view = await deliver({ cm, memo });
+    await expect(w.exportPayment(cm)).resolves.toMatchObject({
+      commitment: cm,
+      kind: "pending",
+    });
+    const [note] = w.notes(view);
+    const rootTime = vi
+      .spyOn(w.options.rpc, "call")
+      .mockImplementation(async (request) => {
+        expect(request.data).toBe(
+          w.pool.interface.encodeFunctionData("rootTime", [hex(301)]),
+        );
+        return w.pool.interface.encodeFunctionResult("rootTime", [36n]);
+      });
+    const payment = {
+      direction: "outgoing",
+      status: "pending",
+      commitment: cm,
+    };
+    expect(await w.payments()).toMatchObject([
+      { ...payment, refundableAt: undefined },
+    ]);
+    expect(rootTime).not.toHaveBeenCalled();
+    mine();
+    logs.push({
+      event: "RootCommitted",
+      index: 0,
+      block: 3,
+      tx: hex(201),
+      root: hex(301),
+      leaves: 3,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        refundableAt: 36n + 7n * 24n * 3600n,
+      },
+    ]);
+    expect(rootTime).toHaveBeenCalledTimes(1);
+
+    mine();
+    logs.push({
+      event: "Transact",
+      index: 0,
+      block: 4,
+      tx: hex(202),
+      firstIndex: 3,
+      cm: [hex(401), hex(402), hex(403)],
+      nf: [note.nf, hex(404)],
+      memoHash: ZeroHash,
+      hint: ZeroHash,
+    });
+    expect(await w.payments()).toMatchObject([
+      {
+        ...payment,
+        status: "spent",
+        refundableAt: undefined,
+      },
+    ]);
+    await expect(w.reclaim(undefined, cm)).rejects.toThrow(
+      /already claimed or reclaimed/,
+    );
+    expect(rootTime).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a pending memo's position, precommitment and opening before saving the file", async () => {
+    const { w, state, save } = bob();
+    const { cm, pre, alicePk, memo } = transfer(w.pk, () => ({}));
+    const file = {
+      format: "seal-payment",
+      stack: "hash-based",
+      chainId: Number(CHAIN),
+      pool: POOL,
+      kind: "pending",
+      position: USDC.id,
+      shares: "5",
+      commitment: cm,
+      pending: { recipientPk: w.pk, refundPk: alicePk, rho: RHO },
+    } as const;
+    const view = wordKeys(BOB).viewing.publicKey;
+    const fields = { position: USDC.id, shares: 5n, precommitment: pre };
+    const opening = { refundPk: alicePk, rho: RHO };
+    const sealed = (note: MemoNote) => sealNoteMemo(view, CHAIN, POOL, note);
+    for (const other of [
+      directPayment(w.paymentAddress(), 5n).memo,
+      sealed({
+        ...fields,
+        position: toBeHex(BigInt(USDC.id) | (1n << 160n), 32),
+      }),
+      sealed({ ...fields, precommitment: w.pk }),
+      sealed({ ...fields, shares: 6n }),
+      sealed({ ...fields, blind: RHO }),
+      sealed({ ...fields, pending: { ...opening, refundPk: w.pk } }),
+      sealed({
+        ...fields,
+        pending: { ...opening, rho: RHO.slice().reverse() },
+      }),
+    ]) {
+      await expect(w.importPayment({ ...file, memo: other })).rejects.toThrow(
+        "memo does not open to this note",
+      );
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(state.notes).toEqual([]);
+    // Older files only announced the note or omitted the memo.
+    await w.importPayment({
+      ...file,
+      memo: sealed({ ...fields, pending: opening }),
+    });
+    await w.importPayment({ ...file, memo });
+    await w.importPayment(file);
+    expect(state.notes).toHaveLength(1);
+    expect(state.notes[0].cm).toBe(cm);
   });
 
   it("takes over a payment an older memo only announced", async () => {
@@ -376,6 +520,44 @@ describe("a direct payment's memo", () => {
     },
   );
 
+  it.each(["truncated", "wrong hash", "missing body"])(
+    "recovers an older payment across restart after a 200 response with %s",
+    async (kind) => {
+      let response: Response;
+      const http = httpMemoStore("https://relayer.test/", async () => response);
+      const { w, mine, save, deliver, state } = bob({
+        get: http.get,
+        put: async () => {},
+      });
+      const payment = directPayment(w.paymentAddress(), 17n);
+      const valid = Buffer.from(payment.memo.slice(2), "hex");
+      const damaged = Buffer.from(valid);
+      damaged[0] ^= 1;
+      response = new Response(
+        kind === "wrong hash"
+          ? damaged
+          : kind === "truncated"
+            ? valid.subarray(1)
+            : null,
+      );
+      mine(KEPT_DEPTH + 1);
+      await deliver(payment);
+      expect(state.notes).toEqual([]);
+      const saved = save.mock.calls[0][0];
+      expect(saved.memosScanned).toBe(1);
+      response = new Response(valid);
+      const restored = new PositionWallet({
+        ...w.options,
+        state: saved,
+        history: w.history,
+      });
+      expect(await restored.balances()).toEqual([
+        { position: USDC, shares: 17n, notes: 1 },
+      ]);
+      expect(saved.memosScanned).toBe(2);
+    },
+  );
+
   it("retries a failed historical read but accepts a definitive absence after the live tail", async () => {
     const { w, state, deliver, memos, mine } = bob();
     const missing = directPayment(w.paymentAddress(), 1n);
@@ -498,6 +680,61 @@ describe("a direct payment's memo", () => {
     expect(state.notes).toHaveLength(1);
   });
 
+  function requestedPayment(precommitment: string) {
+    return {
+      format: "seal-payment",
+      stack: "hash-based",
+      kind: "direct",
+      chainId: Number(CHAIN),
+      pool: POOL,
+      position: USDC.id,
+      shares: "17",
+      commitment: h.noteCommitment(USDC.id, "17", precommitment),
+      precommitment,
+    } as const;
+  }
+
+  it("uses the saved RFQ request to open a payment file without a blind", async () => {
+    const { w, state } = bob();
+    const { precommitment } = await w.rfqReceive();
+    const file = requestedPayment(precommitment);
+    // The same account, restored without the request, cannot derive the opening.
+    const restored = bob();
+    await expect(restored.w.importDirect(file)).rejects.toThrow(
+      /another account/,
+    );
+    expect(restored.save).not.toHaveBeenCalled();
+
+    restored.state.requests.push(structuredClone(state.requests[0]));
+    await expect(restored.w.importDirect(file)).resolves.toMatchObject({
+      commitment: file.commitment,
+      shares: 17n,
+      onChain: false,
+    });
+    const [note] = restored.state.notes;
+    expect(h.precommitment(restored.w.pk, note.blind!)).toBe(precommitment);
+    // Re-importing the file cannot make an unconfirmed payment spendable.
+    await restored.w.importDirect(file);
+    expect(restored.state.notes).toHaveLength(1);
+    expect(await restored.w.balances()).toEqual([
+      { position: USDC, shares: 0n, notes: 0 },
+    ]);
+  });
+
+  it("does not save a payment when the request nonce belongs to another quote", async () => {
+    const { w, state, save } = bob();
+    const { precommitment } = await w.rfqReceive();
+    await w.rfqReceive();
+    const [first, second] = state.requests;
+    first.nonce = second.nonce;
+    save.mockClear();
+    await expect(
+      w.importDirect(requestedPayment(precommitment)),
+    ).rejects.toThrow("The precommitment is not this account's");
+    expect(state.notes).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("leaves the wallet unchanged when a payment file belongs elsewhere", async () => {
     const { w, state, save } = bob();
     const d = directPayment(w.paymentAddress(), 17n);
@@ -519,6 +756,36 @@ describe("a direct payment's memo", () => {
     expect(() => new PositionWallet({ ...w.options, chainId: 1n })).toThrow(
       /another pool/,
     );
+  });
+
+  it("checks an attached direct memo before saving a payment file", async () => {
+    const { w, state, save } = bob();
+    const { file, memo, pre, blind } = directPayment(w.paymentAddress(), 17n);
+    const seal = (extra: Pick<MemoNote, "blind" | "pending">) =>
+      sealNoteMemo(wordKeys(BOB).viewing.publicKey, CHAIN, POOL, {
+        position: USDC.id,
+        shares: 17n,
+        precommitment: pre,
+        ...extra,
+      });
+    for (const other of [
+      "",
+      "0x",
+      memo.slice(0, -1) + "z",
+      directPayment(w.paymentAddress(), 17n).memo,
+      seal({ blind: blind.map((x) => (x === 0 ? 1 : 0)) }),
+      seal({ pending: { refundPk: h.accountPk(ALICE), rho: RHO } }),
+    ]) {
+      await expect(w.importDirect({ ...file, memo: other })).rejects.toThrow(
+        "memo does not open to this note",
+      );
+    }
+    expect(state.notes).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+    await w.importDirect({ ...file, memo });
+    await w.importDirect({ ...file, memo: seal({}) });
+    await w.importDirect(file);
+    expect(state.notes).toHaveLength(1);
   });
 
   it("pays the same address on every pool", () => {

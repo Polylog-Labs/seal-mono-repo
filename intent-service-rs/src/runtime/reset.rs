@@ -388,7 +388,7 @@ impl Instance {
         journal: Option<&Journal>,
         databases: &[Database],
     ) -> Result<Vec<String>> {
-        let mut found = self.unfinalized(journal).await?;
+        let mut found = self.journal_blockers(journal).await?;
         for database in databases {
             let reasons = refusals(&database.client, &self.saved, &database.own).await?;
             found.extend(named(database, reasons));
@@ -396,22 +396,29 @@ impl Instance {
         Ok(found)
     }
 
-    /// Signed transactions the chain has not finalized, each named.
-    async fn unfinalized(&self, journal: Option<&Journal>) -> Result<Vec<String>> {
+    /// Work that still needs the saved deployment or a finality check.
+    async fn journal_blockers(&self, journal: Option<&Journal>) -> Result<Vec<String>> {
         let Some(journal) = journal else {
             return Ok(Vec::new());
         };
-        let signed: Vec<_> = journal
+        // A batch has a separate signer. Even a mined batch still needs the slot
+        // records until BatchCommand::Finish clears it from the journal.
+        let mut blockers = Vec::new();
+        if journal.data.batch.is_some() {
+            blockers.push("A batch transaction still needs recovery. Resume the current deployment and let the batch finish before resetting.".into());
+        }
+        if journal.data.records.values().any(|r| r.pending_follow_up()) {
+            blockers.push("A payment consolidation is unfinished. Resume the current deployment and let it finish before resetting.".into());
+        }
+        if !journal
             .data
             .records
             .values()
-            .filter(|record| record.signed.is_some())
-            .collect();
-        if signed.is_empty()
+            .any(|record| record.signed.is_some())
             && journal.data.nonce_repair.is_none()
             && journal.data.rfq_bundle.is_none()
         {
-            return Ok(Vec::new());
+            return Ok(blockers);
         }
         let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
         // Nonces read from another chain would prove nothing.
@@ -422,7 +429,8 @@ impl Instance {
                 "The RPC does not answer for this chain, so signed transactions cannot be shown to be final. This run dropped and replaced nothing."
             )
         );
-        unfinalized(&rpc, &self.saved, journal).await
+        blockers.extend(unfinalized(&rpc, &self.saved, journal).await?);
+        Ok(blockers)
     }
 
     /// Why this command's own work on files would fail, found before anything changes: a file it
@@ -1079,14 +1087,8 @@ async fn refusals(
             "SELECT DISTINCT lower(lane) FROM seal_lanes.reservations
              WHERE lower(lane)<>$1 AND expires_at>extract(epoch FROM now())",
         ),
-        (
-            "seal_batch",
-            "slots",
-            "SELECT DISTINCT lower(executor) FROM seal_batch.slots
-             WHERE lower(executor)<>$1 AND status IN ('queued','aggregating','settling')",
-        ),
     ] {
-        if !exists(client, schema, table).await? {
+        if !db::table_exists(client, schema, table).await? {
             continue;
         }
         for row in client.query(query, &[&executor]).await? {
@@ -1096,18 +1098,13 @@ async fn refusals(
             ));
         }
     }
+    // Reset drops the entire schema. Include this executor and other pools.
+    for executor in crate::batch::store::unfinished(client, None).await? {
+        found.push(format!(
+            "{executor} has unfinished batch work. Resume it on its original pool and let recovery finish."
+        ));
+    }
     Ok(found)
-}
-
-async fn exists(client: &tokio_postgres::Client, schema: &str, table: &str) -> Result<bool> {
-    Ok(client
-        .query_one(
-            "SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-             WHERE n.nspname=$1 AND c.relname=$2)",
-            &[&schema, &table],
-        )
-        .await?
-        .get(0))
 }
 
 /// A database whose transaction has dropped the data and waits to commit.
@@ -1187,9 +1184,9 @@ async fn drop_data(
         .await?;
     let lanes: Option<String> = client
         .query_one(
-            "SELECT string_agg(format('%I.%I',n.nspname,c.relname),',')
+            "SELECT string_agg(format('%I.%I',n.nspname,c.relname),',' ORDER BY n.nspname,c.relname)
              FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-             WHERE c.relkind IN ('r','p') AND n.nspname IN ('seal_deferred','seal_lanes')",
+             WHERE c.relkind IN ('r','p') AND n.nspname IN ('seal_deferred','seal_lanes','seal_batch')",
             &[],
         )
         .await?
@@ -1808,6 +1805,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unfinished_batch_blocks_reset_and_deployment_change() {
+        let (root, instance) = instance(Vec::new());
+        let mut journal = instance.open_journal().unwrap().unwrap();
+        let mut data = journal.data.clone();
+        data.nonce_repair = None;
+        data.records.clear();
+        journal.commit(data.clone()).unwrap();
+        assert!(
+            instance
+                .refusals(Some(&journal), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // A receipt can precede completion of slot and fee-note accounting.
+        for batch in [
+            json!({"raw":"private", "previousRaw":["replacement"]}),
+            json!({"mined":{"hash":"not-for-the-report"}}),
+        ] {
+            data.batch = Some(batch);
+            journal.commit(data.clone()).unwrap();
+            let before = snapshot(&root);
+            let reasons = instance.refusals(Some(&journal), &[]).await.unwrap();
+            assert_eq!(reasons.len(), 1);
+            assert!(reasons[0].contains("batch"));
+            assert!(!reasons[0].contains("private") && !reasons[0].contains("not-for-the-report"));
+
+            let mut target = data.clone();
+            assert!(
+                journal
+                    .change_deployment(target.clone(), "other".into())
+                    .is_err()
+            );
+            target.batch = None;
+            assert!(journal.change_deployment(target, "other".into()).is_err());
+            assert_eq!(snapshot(&root), before);
+        }
+        data.batch = None;
+        journal.commit(data).unwrap();
+        assert!(
+            instance
+                .refusals(Some(&journal), &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pending_consolidations_keep_their_original_deployment() {
+        let (root, instance) = instance(Vec::new());
+        let mut journal = instance.open_journal().unwrap().unwrap();
+        let mut data = journal.data.clone();
+        data.nonce_repair = None;
+        for (state, pending) in [
+            ("waiting", true),
+            ("broadcast", true),
+            ("confirmed", false),
+            ("failed", false),
+            ("unconfirmed", false),
+        ] {
+            let record = data.records.get_mut("request").unwrap();
+            record.completed_at = Some(now());
+            record.follow_up = Some(json!({"state": state}));
+            journal.commit(data.clone()).unwrap();
+            let reasons = instance.refusals(Some(&journal), &[]).await.unwrap();
+            assert_eq!(!reasons.is_empty(), pending, "{state}");
+            assert_eq!(journal.data.needs_original_deployment(), pending, "{state}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_signed_transaction_that_is_not_final_is_named() {
         let (root, instance) = instance(Vec::new());
         let (rpc, chain, server) = support::mock().await;
@@ -1910,7 +1982,6 @@ mod tests {
                  INSERT INTO seal_rfq.listings VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('10',20),'hex'),'{}',1,1);
                  INSERT INTO seal_deposit_addresses.watched(chain_id,factory,address,terms,state,expires_at,next_check_at)
                    VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('11',20),'hex'),'{}','watching',1,1);
-                 INSERT INTO seal_deposit_addresses.clients VALUES(decode(repeat('12',32),'hex'),1,1);
                  INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
                    VALUES(repeat('17',32),1,'p','e','settled','{}','','',1);
                  INSERT INTO seal_batch.locks VALUES('k',repeat('17',32));
@@ -2066,7 +2137,11 @@ mod tests {
                     .get(0);
                 assert_eq!(kept, limit);
             }
-            assert!(!exists(&client, "seal_relayer", "jobs").await.unwrap());
+            assert!(
+                !db::table_exists(&client, "seal_relayer", "jobs")
+                    .await
+                    .unwrap()
+            );
             for table in [
                 "seal_rescue.spend",
                 "seal_backup.stamps",
@@ -2144,6 +2219,47 @@ mod tests {
                 "UPDATE seal_deferred.intents SET deadline=1; UPDATE seal_lanes.reservations SET expires_at=1;
                  UPDATE seal_batch.slots SET status='settled'",
             )
+            .await
+            .unwrap();
+        assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn postgres_batch_recovery_must_end_before_reset() {
+        let database = Database::start();
+        let client = database.pool().get().await.unwrap();
+        let own = [pid(&client).await];
+        let config = support::config();
+        migrate(&client).await;
+        client.execute(
+            "INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
+             VALUES(repeat('16',32),1,'p',$1,'queued','{}','','',1)",
+            &[&config.executor.to_string()],
+        ).await.unwrap();
+        for state in ["queued", "aggregating", "settling", "released"] {
+            client.execute(
+                "UPDATE seal_batch.slots SET status=$1,record=jsonb_build_object('certified',true)",
+                &[&state],
+            ).await.unwrap();
+            assert!(
+                !refusals(&client, &config, &own).await.unwrap().is_empty(),
+                "{state}"
+            );
+        }
+        client
+            .batch_execute("UPDATE seal_batch.slots SET record='{}'")
+            .await
+            .unwrap();
+        assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
+        // Finishing the last slot and marking the batch done are separate writes.
+        client
+            .batch_execute("INSERT INTO seal_batch.batches VALUES('b',1,'p','other',true,'{}',1)")
+            .await
+            .unwrap();
+        assert!(!refusals(&client, &config, &own).await.unwrap().is_empty());
+        client
+            .batch_execute("UPDATE seal_batch.batches SET open=false")
             .await
             .unwrap();
         assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
@@ -2252,7 +2368,11 @@ mod tests {
             .await
             .unwrap();
         reset(&instance, &own, |_| Ok(())).await.unwrap();
-        assert!(!exists(&client, "seal_rfq", "listings").await.unwrap());
+        assert!(
+            !db::table_exists(&client, "seal_rfq", "listings")
+                .await
+                .unwrap()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2272,11 +2392,18 @@ mod tests {
         let worker = database.pool().get().await.unwrap();
         let watch = database.pool().get().await.unwrap();
         let own = [pid(&client).await, pid(&worker).await, pid(&watch).await];
-        for (work, connects, named) in [(
-            "BEGIN; LOCK TABLE seal_delivery.memos IN ACCESS SHARE MODE",
-            true,
-            "is connected",
-        )] {
+        for (work, connects, named) in [
+            (
+                "BEGIN; LOCK TABLE seal_delivery.memos IN ACCESS SHARE MODE",
+                true,
+                "is connected",
+            ),
+            (
+                "BEGIN; INSERT INTO seal_batch.batches VALUES('b',1,'p','e',true,'{}',1)",
+                false,
+                "unfinished batch",
+            ),
+        ] {
             worker.batch_execute(work).await.unwrap();
             let commits = async {
                 let blocked = "SELECT count(*) FROM pg_locks WHERE NOT granted";

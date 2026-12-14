@@ -97,7 +97,7 @@ pub struct Engine<H> {
     commit_waits: Mutex<Option<String>>,
 }
 
-fn log(message: &str, fields: serde_json::Value) {
+fn log(message: &'static str, fields: serde_json::Value) {
     crate::runtime::direct::log(message, fields);
 }
 
@@ -555,7 +555,9 @@ impl<H: Host> Engine<H> {
         log(
             "batch started",
             json!({"batch":id,"slots":chosen.len(),"reason":reason,"marginBps":margin,"priceWei":price.price.to_string(),
-                "startPriceWei":price.start.to_string()}),
+                "startPriceWei":price.start.to_string(),
+                "oldestQueueSeconds":chosen.iter().map(|slot| now.saturating_sub(slot.admitted_at)).max(),
+                "shortestDeadlineSeconds":chosen.iter().map(|slot| slot.expiry().saturating_sub(now)).min()}),
         );
         // The batch runs to its end within this tick: say it is in flight before it aggregates,
         // so `/relay/batch` shows it (its slots, its ETA) while it does.
@@ -655,11 +657,11 @@ impl<H: Host> Engine<H> {
                                 let killed = error.is::<super::prover::Killed>();
                                 log(
                                     "batch aggregation failed",
-                                    json!({"batch":batch.id,"error":error.to_string(),"killed":killed}),
+                                    json!({"reason":super::prover::failure_reason(&error)}),
                                 );
                                 if killed {
-                                    // The machine ran short of memory, not the proofs: the
-                                    // slots wait again, charged nothing, and the next try keeps
+                                    // Retry SIGKILL as possible memory pressure. The slots
+                                    // wait again without a failure and the next try keeps
                                     // every large layer lazy.
                                     self.low_memory.store(true, Ordering::Relaxed);
                                     return self.requeue(batch, &mut slots).await;

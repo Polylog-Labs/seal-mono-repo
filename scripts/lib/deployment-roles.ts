@@ -3,7 +3,7 @@ import { getAddress } from "ethers";
 
 /** Wallet contract roles must match the named creations recorded by the release. */
 export function verifyDeploymentRoles(
-  pool: Record<string, string>,
+  pool: Record<string, unknown>,
   contracts: ReadonlyMap<string, { name?: string }>,
 ) {
   const roles = {
@@ -25,12 +25,21 @@ export function verifyDeploymentRoles(
     depositAddressFactory: "SealDepositAddressFactory",
     depositAddressImplementation: "SealDepositAddress",
   };
-  for (const [field, name] of Object.entries(roles))
+  const checked = {} as Record<keyof typeof roles, string>;
+  for (const field of Object.keys(roles) as (keyof typeof roles)[]) {
+    const value = pool[field];
+    assert.ok(
+      typeof value === "string",
+      "Missing deployment address for " + field,
+    );
+    const address = getAddress(value);
     assert.equal(
-      contracts.get(getAddress(pool[field]))?.name,
-      name,
+      contracts.get(address)?.name,
+      roles[field],
       "Wrong deployed contract for " + field,
     );
+    checked[field] = address;
+  }
   const names = new Set(Array.from(contracts.values(), (entry) => entry.name));
   for (const name of [
     "TransactP100TData",
@@ -40,7 +49,5 @@ export function verifyDeploymentRoles(
     "RootTransact16P100Data2",
   ])
     assert.ok(names.has(name), "Missing verifier data contract " + name);
-  return Object.fromEntries(
-    Object.keys(roles).map((field) => [field, getAddress(pool[field])]),
-  ) as Record<keyof typeof roles, string>;
+  return checked;
 }

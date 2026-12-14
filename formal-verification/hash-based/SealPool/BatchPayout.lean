@@ -99,7 +99,8 @@ private theorem recorded_eq (h : s'.payments = s.payments) (t a : Addr) :
 
 variable [DecidableEq D]
 
-private theorem recorded_pay {token payee amount : Nat}
+/-- Increment in the gross payment log, whether delivery succeeds or is deferred. -/
+theorem recorded_pay {token payee amount : Nat}
     (paid : pay env s token payee amount = some s') (t a : Addr) :
     recorded t a s' = recorded t a s + credit t a ⟨token, payee, amount⟩ := by
   rcases (pay_spec paid).2.2 with ⟨rfl, rfl⟩ | ⟨_, h⟩

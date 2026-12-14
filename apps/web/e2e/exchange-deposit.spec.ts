@@ -2,7 +2,12 @@ import { expect, test, type Page } from "./fixtures/test";
 import { Interface, toBeHex } from "ethers";
 import { DEPOSIT_ADDRESS_FACTORY_ABI, depositAddressOf } from "@seal-pool/sdk";
 import mock from "../test-support/fork-deployment.ts";
-import { openOverviewDeposit, unlockAccount } from "./fixtures/account-setup";
+import {
+  accountDock,
+  openOverviewDeposit,
+  setupCode,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
 import { testXWingKey } from "../test-support/xwing-key";
@@ -117,7 +122,11 @@ function depositAddressFactory() {
 }
 
 /** An unlocked account holding 25 USDC, with the factory answering. Returns its quoted addresses. */
-async function openFundedAccount(page: Page, deployment: PoolConfig = mock) {
+async function openFundedAccount(
+  page: Page,
+  deployment: PoolConfig = mock,
+  recoveryChecked = true,
+) {
   const usdc = mock.walletDeployment.positions.find(
     (p) => p.symbol === "USDC" && p.mode === "idle",
   )!;
@@ -129,12 +138,17 @@ async function openFundedAccount(page: Page, deployment: PoolConfig = mock) {
   const { answer, quoted } = depositAddressFactory();
   await installPool(page, deployment, undefined, answer);
   const commitment = await page.evaluate(
-    async ({ config, position }) => {
+    async ({ config, position, recoveryChecked }) => {
       const path = "/e2e/fixtures/funded-account.ts";
       const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, "25000000");
+      return fundedAccountFixture(
+        config,
+        position,
+        "25000000",
+        recoveryChecked,
+      );
     },
-    { config: { ...mock, rpcUrl }, position: usdc.id },
+    { config: { ...mock, rpcUrl }, position: usdc.id, recoveryChecked },
   );
   await fundedSealPool(page, mock, BigInt(commitment));
   await page.reload();
@@ -289,6 +303,40 @@ async function openAddress(page: Page) {
     .click();
   return card.getByRole("region", { name: "Deposit address" });
 }
+
+test("exchange deposits wait for recovery confirmation while existing funds remain recoverable", async ({
+  page,
+}) => {
+  const registered = await depositRelayer(page);
+  const quoted = await openFundedAccount(page, relayed, false);
+  const exchange = await openAddress(page);
+  await expect(exchange).toContainText("Save your recovery file and check it");
+  await expect.poll(() => quoted.length).toBeGreaterThan(0);
+  await expect(exchange.locator(".deposit-rescue")).toBeVisible();
+  await expect(exchange.locator(".exchange-deposit-code")).toHaveCount(0);
+  await expect(exchange.getByRole("img")).toHaveCount(0);
+  expect(registered).toHaveLength(0);
+
+  await page
+    .locator("main > .recovery-notice")
+    .getByRole("button", { name: "Save and check" })
+    .click();
+  const dock = accountDock(page);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dock.getByRole("button", { name: "Save recovery file" }).click(),
+  ]);
+  await dock
+    .getByLabel("Setup code", { exact: true })
+    .fill(await setupCode((await download.path())!));
+  expect(registered).toHaveLength(0);
+  await dock.getByRole("button", { name: "Check recovery file" }).click();
+  await dock.getByRole("button", { name: "Done", exact: true }).click();
+  const address = exchange.locator(".exchange-deposit-code");
+  await expect(address).toHaveText(/^0x[0-9a-fA-F]{40}$/);
+  await expect.poll(() => registered.length).toBe(1);
+  expect(registered[0].address).toBe(await address.textContent());
+});
 
 test("the address is the same at every opening, and shows before the chain is read again", async ({
   page,

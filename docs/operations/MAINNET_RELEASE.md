@@ -8,7 +8,7 @@ Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-d
 
 ## Launch decision
 
-**Keep deposits closed.** The recorded fork rehearsal supports further testing. The release owner has yet to approve a frozen candidate or a public chain-1 deployment. Continue to support holder exits independently of any decision to accept deposits or operate a relay.
+The release owner decides when to open deposits and which relay services to offer. Continue to support holder exits independently of those decisions.
 
 Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
 
@@ -16,7 +16,7 @@ Record a named owner, candidate SHA, evidence link, decision and date per row in
 | --- | --- | --- |
 | Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner and independent reviewer |
 | Deposits and exits | Complete the funded [Sepolia rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) through the wallet with at least five wallets. Keep receipts for every enabled custody route and a holder-paid exit with the relayer offline. Verify the chain-1 deployment before Safe activation. | Release owner and Safe signers |
-| Direct relay and RFQ | Verify installed binaries, executor handover, recovery after restart and deadline handling. Measure private inclusion and builder fallback for the signed sizes actually sent. Approve operator coverage, [fees and high-gas behavior](COSTS.md#ethereum-launch-cost-scenarios). | Relayer operator and release owner |
+| Direct relay and RFQ | [Verify installed binaries](../../scripts/release/README.md#verify-installed-executables), executor handover, recovery after restart and deadline handling. Measure private inclusion and builder fallback for the signed sizes actually sent. Approve operator coverage, [fees and high-gas behavior](COSTS.md#ethereum-launch-cost-scenarios). | Relayer operator and release owner |
 | Batches | Measure 4, 8 and 16 occupied slots under ordinary load on each launch host. Record peak memory, scratch space, proof times, inclusion and remaining deadline margins. Rehearse a timeout, a retry and a skipped row. Compare fees, payouts, shares and nullifiers. | Relayer operator |
 | Recovery | Restore with one archive operator unavailable. Confirm independent copies, quota, retention, erasure and a usable holder export. | Recovery operator |
 | Incident response | Confirm the confidential contact and primary and backup responders. Demonstrate independent monitoring, alert delivery and recovery using the [incident runbook](INCIDENTS.md). Record the last verified release and rehearse recovery of the site, relayer and backup service. | Incident lead |
@@ -29,17 +29,93 @@ Record the active Ethereum fork, client versions and the next [announced activat
 
 The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 million gas for the final [Sepolia settlement](SEPOLIA_SANDBOX.md#batch-settlement) only. Ethereum still uses a 16,777,216 gas ceiling. Before a change of gas schedule, repeat the payout checks under the incoming rules on the intended submission route. If a payout no longer fits, stop offering the affected route early enough to finish outstanding batches. Keep holder withdrawals available.
 
+## V1 asset target
+
+The Ethereum target is **WETH, wstETH, WBTC, USDC, USDT, EURC and Tether Gold (XAUt)**. Use canonical WETH for the ETH balance. Native ETH still pays for holder-submitted transactions. AAVE and UNI are outside this token list. Decide separately which assets, if any, offer lending.
+
+The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) currently produce two native ETH positions, USDC and USDT in Aave, and idle WETH, WBTC and wstETH. The seven positions in the previous rehearsal cover a different set of assets. Align the generated calls with the target before signing. For EURC and XAUt, verify contract addresses, decimals, code hashes and fee pricing. Rehearse each enabled route, including a restored account withdrawing without the relayer. Offer swaps only on tested pairs.
+
+## Independently check the deployment before opening deposits
+
+Use the original `deployment-candidate.json` from the inactive deployment. It contains the
+public creation records. Keep the signing journal private. Review the deployment commit,
+profile, plan digest, deployer, expected pool and Safe owners through an independent channel.
+Use two HTTPS archive nodes operated independently. Set `ETHEREUM_MAINNET_RPC` and
+`ETHEREUM_SECONDARY_RPC` in the environment. Different hostnames alone do not guarantee
+independence.
+
+```sh
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
+  --launch "$run/safe-launch.json" > before.json
+```
+
+Wait for all creations to finalize first. Compare the result, including the Safe owners and
+threshold, with the approvals before signing. This checks the same finalized block on both
+nodes. It reconstructs each signed deployment transaction and checks its code prefix,
+constructor parameters, CREATE address, receipt, block inclusion and runtime. It also
+checks the three constructor children, verifier wiring, external code and implementation
+pins, Safe policy, initial fee and absence of registrations. Stop if any check fails or
+the proposed calls differ from the approved token and mode list.
+
+Keep the original `safe-launch.json` from the inactive deployment. With `--launch`,
+the check regenerates that exact file and independently encodes the full listing
+sequence. It pins the Safe 1.5.0 MultiSendCallOnly code, reads the Safe nonce and
+compares a local EIP-712 hash with the Safe's `getTransactionHash` result. This covers
+the rehearsed atomic batch with no Safe reimbursement and zero gas fields.
+
+Before approving, compare `launch.safeTxHash` and `launch.nonce` with the transaction
+presented to each signer. Inspect the calls too. A different helper, another nonce,
+a partial list or different gas settings require a new review. Resolve competing
+Safe requests first. A finalized block can lag the current Safe nonce. These checks
+cannot see pending approvals or reserve a nonce.
+
+After the Safe executes and the activation finalizes, use the **same** candidate and
+launch files and the nonce from the reviewed report.
+
+```sh
+nonce=$(jq -er '.launch.nonce' before.json)
+just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
+  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > after.json
+jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
+  .[0].launch.safeTxHash == .[1].launch.safeTxHash and
+  .[0].launch.fileSha256 == .[1].launch.fileSha256 and
+  .[1].launch.execution != null' before.json after.json
+```
+
+This requires the complete registration set, matching pool events and receipts, and the
+cached aToken addresses in the selected profile. A partial activation passes neither
+phase. With the launch file, the registrations must occur in order in one signed
+transaction to the Safe. The check compares its exact calls and payment fields
+and requires the Safe's success event for the reviewed hash. Record the outer
+transaction hash (`launch.execution`) separately from the Safe hash. The Safe
+checks signatures. This report does not establish who operated a signing device.
+
+Omitting `--launch` checks the deployment and listing state alone. Keep the reports
+with the approved calls. Use `--block NUMBER` to repeat a past observation at a particular finalized block.
+A historical check cannot confirm the latest state. The report records the chain
+observations. Separately review the Safe transaction contents, candidate build and
+deployment signer. The command never opens a signing key or sends a transaction.
+
+For a local chain-1 Anvil fork, point `ETHEREUM_MAINNET_RPC` at its loopback URL and add
+`--rehearsal`. This checks only the local head with one provider and disallows
+`--block`. It records the fork origin and marks the result unfinalized. Keep these
+reports separate from live evidence.
+
 ## Opening deposits
 
 Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
 
-After the release owner approves activation, prepare the unsigned Safe Transaction Builder file using the reviewed configuration containing the `sealPool` record. Set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's public endpoint.
+Use the reviewed `safe-launch.json` from the inactive deployment for the full launch.
+To reproduce the unsigned file separately from a configuration containing a `sealPool`
+record, set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's public
+endpoint. Compare the files while every position is still inactive.
 
 ```sh
 node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
+cmp "$run/safe-launch.json" launch-positions.json
 ```
 
-Import the file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile. ETH uses the zero address. WETH has its own idle position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. A zero token address registers native ETH, which falls outside the V1 target. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
 
 `just test-seal-fork` rehearses the deployment and Safe activation on a local chain-1 fork. The rehearsal at Ethereum block 26,607,324 exercised seven listings with simulated owner approvals. Replay it with `just test-seal-fork --block 26607324` using an RPC with state at that block. The test writes its results to `.local/seal-pool-fork/deployment.json`. [Fork listing receipt and deposit transactions](evidence/ethereum-pool-activation-fork.json).
 
@@ -121,6 +197,15 @@ For a separately authorized live deployment, the release owner supplies the depl
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
+Wait for the activation receipt to finalize before running `just build-mainnet`.
+The hosted build checks the deployment commit and profile digest, the named
+creation receipts and their inclusion in canonical blocks. The wallet checkpoint
+and scan start must match the pool creation. Runtime pins, verifier wiring,
+listings, manager, reserve addresses and fee must match at both the finalized
+block and the latest head. Keep both block numbers and hashes from the build
+log. Repeat with an independent RPC before publishing. A local Anvil rehearsal
+checks its fork anchor and latest state, since the activation is local.
+
 The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
 
 #### Record one unsigned Ethereum fork manifest
@@ -152,6 +237,8 @@ just test-relayer-fork --rehearsal "$run" --direct-expiry
 just test-relayer-fork --rehearsal "$run"
 ```
 
+The relayer suite checks the checkout, service and batch prover against the fork manifest before it starts. It uses the release paths above. If the two executables are in one directory, add `--binaries "$dir"` to both relayer commands. Keep the files in place for the entire run.
+
 Each suite reads a snapshot from the loopback node and loads it into an independent Anvil process on chain 31337. The suite checks the Ethereum origin, activation block hash, runtime pins and registrations before funding test accounts. The relayer suite mines ten local blocks to populate Anvil’s fee history, then starts a release build of the relayer. Save each log with the manifest. Check the printed deployment commit, manifest digest and pool address.
 
 The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `POSITION_EXIT` line for each listed position. Its [withdrawal check](../../scripts/tests/support/holder-withdrawal.ts) compares the 76 public values with the call, events, wallet scope and pool reads. Across the two blocks around each exit, it checks root registration, both spent nullifiers, the three appended outputs, the share burn, the recipient’s asset balance and the sender’s gas cost. Compare `manifestSha256` on the exits and the partial ETH withdrawal (`DIRECT_WITHDRAW`) with the fork report. See the [model comparison](../../formal-verification/hash-based/evidence/DIRECT_WITHDRAW.md) for the scope of this evidence.
@@ -159,6 +246,20 @@ The [SDK suite](../../scripts/tests/integration/stark-sdk-fork.ts) records a `PO
 Ethereum lists Aave USDC and both ETH modes, so the suite converts ETH between modes. The [settlement suite](../../scripts/tests/integration/relayer-seal-fork.ts) checks the signing cutoff separately from the full payment, recovery and batch run. Keep the `DIRECT_EXPIRY` and `BATCH_SETTLEMENT` records with the exits and check their `manifestSha256` against the fork report. Its batch case uses local test subsidies. The hosted runs below exercise the chain-ID-1 signature domain with a fresh operator.
 
 Without `--rehearsal` each suite deploys a development fixture. Keep those results separate. Never publish the private run directory or node snapshots.
+
+#### Exercise the maker, recovery and group payments on a separate app fork
+
+Set `dir` to the directory containing the reviewed `seal`, `seal-intent-service` and `seal-stark` executables. Each command deploys a fresh local fixture. Compare the commit and SHA-256 values on the `APP_BINARIES` line with the release record. The launcher rechecks all three binaries, the batch root key and both browser prover modules when the test finishes. Without `--binaries`, it compiles the CLI in release mode and the relayer in debug mode.
+
+```sh
+just full-e2e-test --binaries "$dir" --builder-fallback
+just full-e2e-test --binaries "$dir" --builder-restart
+just full-e2e-test --binaries "$dir" --builder-expiry
+just full-e2e-test --binaries "$dir" --restore-db --failover-rpc hash-based-core.spec.ts hash-based-deposit.spec.ts
+just full-e2e-test --binaries "$dir" hash-based-batch.spec.ts --grep "a group of four payments"
+```
+
+Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. Save `.local/app-ui-e2e/rfq-builder.json` after each builder drill, before starting the next one. Check that the retry after restart settled both payments once and that expiry instead left both inventories intact and repaired the unused nonce. Measure inclusion with the selected public network operators separately.
 
 #### Rebuild and compare the L1 verifiers
 
@@ -186,7 +287,9 @@ node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts 
 
 With `--fork-evidence`, the check reconstructs the manifest from the current deployment, source tree, wallet output and binaries. The head may advance, but the original verification block must retain its hash. Before starting Chromium, the check downloads and hashes every file in the local inventory from the wallet origin. Compare `forkManifestSha256` in both receipt files with the SHA-256 of `$run/fork-manifest.json` and `verifiedSiteFiles` with the inventory count. Omitting the array runs the flow without recording this link.
 
-The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance. The evidence file records their fork transactions, the emitting pool, the executor, the withdrawal fee and the recipient's balance increase.
+The check compares the served wallet catalog with the deployment record and all advertised position IDs with the relayer. It also checks that the executor advertised by the service is the public address printed by the fresh initialization. Two fresh holders make an idle ETH deposit, a private payment, a withdrawal and an Aave ETH deposit in Chromium. The Aave check verifies the increase in the pool’s aWETH balance.
+
+The service must report the full release commit. For each direct relay, the test compares the quote in the accepted submission with the executor, deadline and public fee in the mined call. If the receipt includes a new root commitment, the quote must cover it. The test reconstructs the transfer fee commitment with the pool at the receipt block and checks output 2. The withdrawal must pay exactly the quoted fee and deliver the remaining ETH to the holder. The evidence records the fork receipts, the transfer commitment check, both public withdrawal fee amounts and the holder’s balance increase. Keep the submission, fee note and recovery data out of the report.
 
 The [wallet and relayer fork receipts](evidence/ethereum-wallet-relayer-fork.json) record a clean operator initialization from 18 deployment transactions at source `9c8a199`, on a fork of finalized Ethereum block 26,609,377. The profitable relayer advertised the same seven positions as the hosted wallet. Chromium deposited 1 ETH, transferred 0.25 ETH to a second holder, withdrew 0.1 ETH gross and supplied 0.2 ETH to Aave. The second holder received 0.093017095437881514 ETH after the relayer fee. The report includes the wallet entry hash, relayer identity, receipts and the pool’s aWETH balances around the deposit.
 

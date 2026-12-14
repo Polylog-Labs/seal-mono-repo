@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   hexlify,
+  makeError,
+  VoidSigner,
   randomBytes,
   type JsonRpcProvider,
   type Signer,
@@ -50,7 +52,35 @@ export async function marketSettlement({
     (await owner.intents()).find((i) => i.id === order.id)?.status,
     "open",
   );
-  const cancelled = await owner.cancelIntent(signer, order.id);
+
+  // Decline a real cancellation after proving. Reopen the saved wallet and
+  // check that the order and its reserved notes survive the failed attempt.
+  const declined = makeError("Declined cancellation", "ACTION_REJECTED", {
+    action: "sendTransaction",
+    reason: "rejected",
+  });
+  class DecliningSigner extends VoidSigner {
+    override async sendTransaction(): Promise<never> {
+      throw declined;
+    }
+  }
+  const decline = new DecliningSigner(await signer.getAddress(), rpc);
+  await assert.rejects(
+    owner.cancelIntent(decline, order.id),
+    (error: unknown) => error === declined,
+  );
+  const retry = resume("alice");
+  const open = (await retry.intents()).find((i) => i.id === order.id);
+  assert.equal(open?.status, "open");
+  assert.equal(open.cancelled, undefined);
+  assert.equal(await balance(retry, eth), available);
+  assert.equal(
+    retry
+      .spendable(await retry.sync(), eth)
+      .some((n) => order.notes.includes(n.cm)),
+    false,
+  );
+  const cancelled = await retry.cancelIntent(signer, order.id);
   assert.ok(cancelled.transactionHash);
 
   // The cancellation spends a reserved input back to the same account. Public

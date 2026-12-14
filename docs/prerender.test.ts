@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
@@ -131,6 +132,159 @@ test("every page has readable HTML, unique metadata and valid routes and fragmen
     );
   }
   assert.equal(descriptions.size, pages.length);
+});
+
+test("the solver payload and order terms in the spec match the SDK ABI", async () => {
+  const abi = JSON.parse(
+    await readFile(
+      new URL(
+        "../seal-pool/packages/sdk/src/abi/IntentAdapter.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const spec = await readFile(
+    new URL("hash-based/SPEC.md", import.meta.url),
+    "utf8",
+  );
+  const [intent] = abi.find((entry) => entry.name === "validate").inputs;
+  const terms = intent.components.find((field) => field.name === "terms");
+  for (const { internalType, components } of [intent, terms]) {
+    const start = spec.indexOf(internalType + " {");
+    assert.ok(start >= 0, `Missing ${internalType} in the specification`);
+    const declaration = spec.slice(start, spec.indexOf("}", start) + 1);
+    const fields = components.map(
+      ({ internalType, name }) =>
+        `${internalType.replace(/^struct /, "")} ${name};`,
+    );
+    assert.equal(
+      declaration.replace(/\s+/g, " "),
+      `${internalType} { ${fields.join(" ")} }`,
+    );
+  }
+});
+
+test("Sepolia guides match registered assets and lending modes", async () => {
+  const { sealPool } = JSON.parse(
+    await readFile(
+      new URL("../config/sepolia/testnet-config.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const assets = new Map();
+  for (const { symbol, mode, token } of sealPool.positions) {
+    if (!assets.has(symbol))
+      assets.set(symbol, {
+        address: BigInt(token) === 0n ? "native" : token.toLowerCase(),
+        modes: [],
+      });
+    assets.get(symbol).modes.push(mode);
+  }
+  const rows = async (file, column) => {
+    const tokens = marked.lexer(
+      await readFile(new URL(file, import.meta.url), "utf8"),
+    );
+    const table = tokens.find(
+      (t) => t.type === "table" && t.header[0].text === column,
+    );
+    assert.ok(table, `Missing ${column} table in ${file}`);
+    return table.rows.map((row) => row.map((cell) => cell.text));
+  };
+  const networks = await rows("guides/NETWORKS.md", "Environment");
+  const sepolia = networks.find(([name]) => name === "Sepolia testnet");
+  assert.ok(sepolia, "Missing Sepolia network");
+  const list = (cell) =>
+    cell
+      .split(",")
+      .map((s) => s.trim())
+      .sort();
+  assert.deepEqual(
+    list(sepolia[1]),
+    [...assets.keys()].sort(),
+    "Sepolia assets",
+  );
+  assert.deepEqual(
+    list(sepolia[2]),
+    [...assets.keys()]
+      .filter((symbol) => assets.get(symbol).modes.includes("aave"))
+      .sort(),
+    "Sepolia Earn assets",
+  );
+
+  const positions = await rows("protocol/DEPLOYMENTS.md", "Token");
+  assert.deepEqual(
+    positions.map(([symbol]) => symbol).sort(),
+    [...assets.keys()].sort(),
+  );
+  for (const [symbol, address, modes] of positions) {
+    const expected = assets.get(symbol);
+    assert.equal(
+      address.replaceAll("`", "").toLowerCase(),
+      expected.address,
+      symbol,
+    );
+    assert.deepEqual(list(modes.toLowerCase()), expected.modes.sort(), symbol);
+  }
+});
+
+const standaloneGuides = [
+  "SOUNDNESS.md",
+  "ZK.md",
+  "../intent-service-rs/README.md",
+  "../intent-service-rs/SETUP.md",
+];
+test("standalone guides link to existing Markdown sections", async () => {
+  for (const file of standaloneGuides) {
+    const source = new URL(file, import.meta.url);
+    const tokens = marked.lexer(await readFile(source, "utf8"));
+    const links = [];
+    marked.walkTokens(tokens, (token) => {
+      if (
+        token.type === "link" &&
+        !/^[a-z]+:/i.test(token.href) &&
+        token.href.includes("#")
+      )
+        links.push(token.href);
+    });
+    for (const href of links) {
+      const target = new URL(href, source);
+      const headings = marked
+        .lexer(await readFile(target, "utf8"))
+        .filter((token) => token.type === "heading")
+        .map((h) =>
+          h.text
+            .toLowerCase()
+            .replace(/[^a-z0-9 -]/g, "")
+            .replaceAll(" ", "-"),
+        );
+      assert.ok(
+        headings.includes(target.hash.slice(1)),
+        `${file}: missing ${href}`,
+      );
+    }
+  }
+});
+
+test("documented just commands name available recipes", async () => {
+  const recipes = new Set(
+    execFileSync("just", ["--summary"], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+    })
+      .trim()
+      .split(/\s+/),
+  );
+  for (const file of [...pages.map((page) => page.source), ...standaloneGuides]) {
+    const markdown = await readFile(new URL(file, import.meta.url), "utf8");
+    marked.walkTokens(marked.lexer(markdown), (token) => {
+      if (token.type !== "code" && token.type !== "codespan") return;
+      for (const [, recipe] of token.text.matchAll(
+        /^\s*just\s+([a-z][\w-]*)/gm,
+      ))
+        assert.ok(recipes.has(recipe), `${file}: unknown recipe ${recipe}`);
+    });
+  }
 });
 
 test("page IDs in the query resolve to their pages", () => {
