@@ -1,0 +1,50 @@
+blake3_vectors 35 3 modes full XOF + first 32 bytes + one-shot hash, keccak vectors 2
+trace widths P1 164 B3_compression 9168 K_f 2633 K_rounds 24
+root Poseidon1 5da9193117e78bcd455a7bd078b050890930804c6cf1b39a419c60871dd6c7ba
+root BLAKE3 7aabd2c220aaa2fd2ad8f77cfead949d137409bc78faf8cfd9b5f068abfc4506
+root Keccak256 89c1aaa936d214b5e9b606b0987d62731671319887eb42071f050d2327dae9c3
+path_ns 0 Poseidon1 60049.96
+path_ns 0 BLAKE3 2551.91
+path_ns 0 Keccak256 20631.73
+path_ns 1 BLAKE3 2570.80
+path_ns 1 Keccak256 20818.12
+path_ns 1 Poseidon1 66523.73
+path_ns 2 Keccak256 19327.14
+path_ns 2 Poseidon1 63036.01
+path_ns 2 BLAKE3 2905.64
+path_ns 3 Poseidon1 68924.47
+path_ns 3 BLAKE3 3234.69
+path_ns 3 Keccak256 29078.87
+path_ns 4 BLAKE3 3289.67
+path_ns 4 Keccak256 26612.74
+path_ns 4 Poseidon1 91725.42
+path_ns 5 Keccak256 25695.78
+path_ns 5 Poseidon1 80400.80
+path_ns 5 BLAKE3 3213.67
+path_ns 6 Poseidon1 106702.60
+path_ns 6 BLAKE3 3251.51
+path_ns 6 Keccak256 30463.83
+path_ns 7 BLAKE3 3223.08
+path_ns 7 Keccak256 30785.66
+path_ns 7 Poseidon1 101795.49
+path_ns 8 Keccak256 43447.63
+path_ns 8 Poseidon1 110887.82
+path_ns 8 BLAKE3 3130.17
+path_ns 9 Poseidon1 90984.79
+path_ns 9 BLAKE3 3231.46
+path_ns 9 Keccak256 26157.48
+path_ns 10 BLAKE3 3076.69
+path_ns 10 Keccak256 24845.42
+path_ns 10 Poseidon1 85162.70
+path_ns 11 Keccak256 23414.75
+path_ns 11 Poseidon1 85921.21
+path_ns 11 BLAKE3 2851.86
+path_ns 12 Poseidon1 89069.61
+path_ns 12 BLAKE3 3113.78
+path_ns 12 Keccak256 27004.40
+path_ns 13 BLAKE3 3264.04
+path_ns 13 Keccak256 30369.66
+path_ns 13 Poseidon1 105316.73
+path_ns 14 Keccak256 33347.75
+path_ns 14 Poseidon1 82205.07
+path_ns 14 BLAKE3 3407.02
