@@ -60,7 +60,7 @@ The same three final calls totaled 7,924 signed bytes and 4,683,979 gas. The che
 cannot identify the wallets, establish completeness if both providers omit the
 same events or replace the funded rehearsal with independent balance checks.
 
-### Full four-call cost on 14 December 2026
+### Full four-call cost
 
 Each group below contains two compact path authentications, a proof
 certification and an empty-proof settlement. The calls came from a single
@@ -91,19 +91,19 @@ unavailable receipt or a failed verifier replay stops the check. Use a
 complete run for each group.
 
 ```sh
-just check-sepolia-route  \
+just check-sepolia-route \
   0xfa397157366a8f286486c056e3feabf1ac3f1cfecaa65b12f8846fecef6c0cf0 \
   0x2ad04ec7eb97acd238f71763350a6addf7a8bca16f7e86e9735c5341859f7ce1 \
   0xe3f5e959fa0b8caad20869d645017ed606bfdbde991f8f87bb58b7f15346d3ba \
   0x2017a40a11c107aca5472a35af7befba22870f94afe3505eb8a1cfada29202b6
 
-just check-sepolia-route  \
+just check-sepolia-route \
   0xb265f9ff1242eac401584af0752f397855ee7c58b9e9e273fe6eadb3e1bd0882 \
   0x89dfd39a686784f8cb26a520aad3f32652e4280d09c1bb6219deb24cd5e841ac \
   0x688962dc9c51f6a88fcfb823cea43f5c4df2eeed5badbbc4b1495bddf87b9fa6 \
   0x1d875c098fcd80354183703b3407e966d5297b2918a2c4470d7c9cb6e2c08d19
 
-just check-sepolia-route  \
+just check-sepolia-route \
   0x095f0e0cca82b6575bcca95639546927f1ebe78f4a5a465cd50365d3140424d9 \
   0xa626aabf37c5735418625a7e7ce72361169ef0b398c7d738e406b28e42f27955 \
   0x633a16e78a4aa7b740e71559e35fcc721a9462f9ed6610be25b2291eb7d4eadf \
