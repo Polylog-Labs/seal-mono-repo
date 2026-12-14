@@ -5,8 +5,10 @@ meta import SealPool.SplitRoot
 public import SealStark.YulWord
 public import SealStark.OpeningLayout
 public import SealStark.TransactLayout
+public import SealStark.ConsolidateLayout
 meta import SealStark.OpeningLayout
 meta import SealStark.TransactLayout
+meta import SealStark.ConsolidateLayout
 import Lean
 
 @[expose] public section
@@ -366,10 +368,34 @@ private meta def checkSplitRoot (dir templates : System.FilePath) : IO Unit := d
       source.contains "sp := merkle(add(SLOT_FRI0, r), shift, sub(LOG_MAX, shift), calldataload(add(roots, shl(5, r))), sp)" do
     throw (IO.userError "split root: unexpected proof offsets or digest layout")
 
-/-- Check the field selectors and packed row reader used by settlement. -/
-private meta def checkTransactPublic (dir : System.FilePath) : IO Unit := do
+/-- Check the two public layouts read by the direct verifier models.
+These comparisons guard against source changes. They are not a proof
+of compiled Solidity behavior. -/
+private meta def checkPublicInputs (dir : System.FilePath) : IO Unit := do
   let normalize (s : String) := String.intercalate " "
     (((stripLineComments s).splitToList Char.isWhitespace).filter (!·.isEmpty))
+  let common := [
+    "function root(uint256[N] calldata pv) internal pure returns (bytes32) { return _digest(pv, ROOT); }",
+    "function nullifier(uint256[N] calldata pv, uint256 i) internal pure returns (bytes32) { return _digest(pv, NF + DIGEST * i); }",
+    "if (pv[SCOPE + i] != want[i]) return false;",
+    "if (pv[CTX + i] != want[i]) return false;",
+    "for (uint256 i = 0; i < DIGEST; ++i) { x = (x << 32) | pv[at + i]; } d = bytes32(x);"]
+  let cons := normalize (← IO.FS.readFile (dir / "ConsolidatePV.sol"))
+  let offsets := [("N", ConsolidateLayout.width), ("ROOT", ConsolidateLayout.root),
+    ("NF", ConsolidateLayout.nullifiers), ("CM_OUT", ConsolidateLayout.commitment),
+    ("CTX", ConsolidateLayout.context), ("SCOPE", ConsolidateLayout.scope),
+    ("N_IN", 8), ("DIGEST", 8)]
+  for (name, value) in offsets do
+    unless cons.contains s!"uint256 internal constant {name} = {value};" do
+      throw (IO.userError s!"ConsolidatePV: unexpected {name}")
+  let consolidation := common ++ [
+    "uint256 internal constant P = 2_130_706_433;",
+    "for (uint256 i = 0; i < N; ++i) { if (pv[i] >= P) revert NonCanonicalValue(i); }",
+    "function commitment(uint256[N] calldata pv) internal pure returns (bytes32) { return _digest(pv, CM_OUT); }",
+    "for (uint256 i = 0; i < TransactPV.SCOPE_LIMBS; ++i) { if (pv[SCOPE + i] != want[i]) return false; }",
+    "for (uint256 i = 0; i < 8; ++i) { if (pv[CTX + i] != want[i]) return false; }"]
+  unless consolidation.all (fun selector => cons.contains selector) do
+    throw (IO.userError "ConsolidatePV: unexpected public value selector")
   let source := normalize (← IO.FS.readFile (dir / "TransactPV.sol"))
   let fields := [("N", TransactLayout.width), ("ROOT", TransactLayout.root),
     ("NF", TransactLayout.nullifiers), ("CM_OUT", TransactLayout.commitments),
@@ -381,14 +407,9 @@ private meta def checkTransactPublic (dir : System.FilePath) : IO Unit := do
   for (name, value) in fields do
     unless source.contains s!"uint256 internal constant {name} = {value};" do
       throw (IO.userError s!"TransactPV: unexpected {name}")
-  let selectors := [
-    "function root(uint256[N] calldata pv) internal pure returns (bytes32) { return _digest(pv, ROOT); }",
-    "function nullifier(uint256[N] calldata pv, uint256 i) internal pure returns (bytes32) { return _digest(pv, NF + DIGEST * i); }",
+  let selectors := common ++ [
     "function commitment(uint256[N] calldata pv, uint256 j) internal pure returns (bytes32) { return _digest(pv, CM_OUT + DIGEST * j); }",
     "function refund(uint256[N] calldata pv) internal pure returns (bool) { return pv[REFUND] != 0; }",
-    "if (pv[SCOPE + i] != want[i]) return false;",
-    "if (pv[CTX + i] != want[i]) return false;",
-    "for (uint256 i = 0; i < DIGEST; ++i) { x = (x << 32) | pv[at + i]; } d = bytes32(x);",
     "uint256 l = pv[PUB_ASSET + m]; if (l >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + m); id |= l << (ASSET_LIMB_BITS * m);",
     "uint256 l = pv[PUBLIC_OUT + k]; if (l >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + k); shares |= l << (SHARE_LIMB_BITS * k);"]
   unless selectors.all (fun selector => source.contains selector) do
@@ -427,7 +448,7 @@ run_cmd
   let some parent := (System.FilePath.mk (← Lean.getFileName)).parent
     | throwError "missing source directory"
   let dir := parent / "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers"
-  checkTransactPublic dir
+  checkPublicInputs dir
   let direct : String := include_str "../../../crates/seal-core/src/evm/templates/Verifier.sol.tmpl"
   let mut directOps := templates
   for (op, src) in [("revl", direct), ("gpow", direct), ("gipow", direct), ("tab", field)] do

@@ -54,6 +54,7 @@ import SealStark.PendingNullifier
 import SealStark.PendingSlot
 import SealStark.PendingHistory
 import SealStark.PendingStatement
+import SealStark.AcceptedStatements
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
 import SealStark.ProverCoins
