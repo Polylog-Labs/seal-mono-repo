@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { id } from "ethers";
+import { formatUnits, id } from "ethers";
 import type { RfqQuote, RfqTrade } from "@seal-pool/sdk/stark";
 import {
   closeReceipt,
@@ -138,7 +138,17 @@ async function rehearseUnknownTrade(
     expect(event?.topics[1]).toBe(quote.tradeHash);
     expect(event?.data).toBe(quote.makerNote + quote.takerNote.slice(2));
     const balances = await refreshUntil(page, "WETH");
-    await expect(balances.getByTestId("asset-WETH")).toContainText(/\$[1-9]/);
+    // This pair pays idle WETH one-for-one. The wallet rounds down to
+    // six places and can display the token balance without a USD price.
+    const weth = formatUnits(BigInt(quote.buyShares) / 10n ** 12n, 6).replace(
+      /\.0$/,
+      "",
+    );
+    await expect(
+      balances
+        .getByTestId("asset-WETH")
+        .getByText(`${weth} WETH`, { exact: true }),
+    ).toBeVisible();
     await expect(balances.getByTestId("asset-USDC")).toHaveCount(0);
     await expect
       .poll(readInventory, { timeout: 120_000 })
