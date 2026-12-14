@@ -46,6 +46,9 @@ flowchart LR
     W -->|deposit| P
     P -->|withdraw| A
     P <-->|filled by solvers| D
+    %% Empty space on the right for GitHub's zoom buttons
+    D ~~~ X[" "]
+    style X fill:none,stroke:none,opacity:0
 ```
 
 1. **Deposit** a supported token. The pool records a hash commitment to your new note.
