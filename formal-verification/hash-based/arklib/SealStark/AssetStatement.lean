@@ -54,13 +54,15 @@ private theorem publish_eq (i : Fin 6) (periodic : Words) (t : Trace) (v : Words
         (v (TransactLayout.asset+i.val) - t 136 14 * atRow transactSlot t 136 i) := by
   fin_cases i <;> rfl
 
-theorem published (h : Checks t v) (bal : Balance.tx.Checks t v)
-    (read : TransactPending.Reads v pv) :
-    TransactStatement.publicAsset pv =
-      if TransactStatement.publicOut pv = 0 then 0 else atRow transactSlot t 0 := by
+structure Payout (t : Trace) (pv : TransactStatement.Slot) : Prop where
+  test : TransactStatement.payoutSum pv * (1 - t 136 14) = 0
+  witness : t 136 14 = TransactStatement.payoutSum pv * t 136 15
+  asset : ∀ i, TransactStatement.publicAsset pv i = t 136 14 * atRow transactSlot t 0 i
+
+theorem gates (h : Checks t v) (read : TransactPending.Reads v pv) :
+    Payout t pv := by
   have same := h.stable.same transact_correct tx_match 136 (by decide)
-  refine TransactStatement.publicAsset_eq pv _ (t 136 14) (t 136 15)
-    (Balance.payout_bound bal read) ?_ ?_ ?_
+  constructor
   · have gate := h.test
     rw [test_eq, active, one_mul, sum_eq read] at gate
     exact gate
@@ -74,6 +76,13 @@ theorem published (h : Checks t v) (bal : Balance.tx.Checks t v)
       read ⟨TransactLayout.asset + i.val, by change 48 + i.val < 76; omega⟩
     rw [asset] at gate
     exact sub_eq_zero.mp gate
+theorem published (h : Checks t v) (bal : Balance.tx.Checks t v)
+    (read : TransactPending.Reads v pv) :
+    TransactStatement.publicAsset pv =
+      if TransactStatement.publicOut pv = 0 then 0 else atRow transactSlot t 0 := by
+  have g := gates h read
+  exact TransactStatement.publicAsset_eq pv _ _ _ (Balance.payout_bound bal read)
+    g.test g.witness g.asset
 
 variable (H : SealPool.Hash Digest)
   (node : ∀ x y, H.out (.node x y) = directHash (pair x y))

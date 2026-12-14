@@ -550,6 +550,22 @@ It pins ArkLib and its dependencies in its Lake manifest.
   asset registration, output openings, payment delivery or extraction from
   an accepted proof. Run the export check above and
   `lake env lean ../evidence/AssetAxioms.lean` from `arklib/`.
+* [OutputRows](arklib/SealStark/OutputRows.lean) checks the two Poseidon
+  rows for each of the three transact outputs and the consolidation output.
+  The [exporter](../../crates/seal-core/tests/note_gates/output.rs) finds the
+  32 public digest gates. The openings use the same asset register and
+  range-checked shares as the running sum. The share selector at transact
+  output rows is negative one. Only its nonzero value is needed.
+  [OutputStatement](arklib/SealStark/OutputStatement.lean) gives the same
+  result for a canonical populated settlement slot.
+
+  [OutputRows.Checks.amounts](arklib/SealStark/SettlementAmounts.lean)
+  constructs the `TransactSettlement.AmountRows` witness from the checked
+  trace and the 76 public words. This covers both input commitment rows,
+  including dummy inputs, and all three output commitments. It assumes the
+  selected equations vanish. Merkle membership, key routing, the ledger
+  snapshot and proof extraction are separate obligations. After the Lean
+  build, run `lake env lean ../evidence/OutputAxioms.lean` from `arklib/`.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers

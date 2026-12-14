@@ -28,7 +28,7 @@ def TransactBalance (t : Trace) (pv : TransactStatement.Slot) : Prop :=
 
 /-- Alias only the eight payout words. No extension of the 76-word public
 vector beyond its end can affect the integer amount. -/
-private theorem paid_lane (words : TransactPending.Reads v pv) {k : Nat} (hk : k < 8) :
+theorem paid_lane (words : TransactPending.Reads v pv) {k : Nat} (hk : k < 8) :
     tx.paid v k = TransactStatement.paid pv k := by
   rw [TransactStatement.paid, dite_eq_left hk]
   exact words ⟨TransactLayout.payout + k, by change 54 + k < 76; omega⟩

@@ -500,6 +500,8 @@ mod asset;
 mod balance;
 #[path = "note_gates/input.rs"]
 mod input;
+#[path = "note_gates/output.rs"]
+mod output;
 #[path = "note_gates/owner.rs"]
 mod owner;
 #[path = "note_gates/path.rs"]

@@ -90,6 +90,37 @@ theorem Checks.paid (h : b.Checks t v) (ok : b.Correct) {k : Nat} (hk : k < 8) :
     b.paid v k = if l.publicRange.isSome then p.registers t l.carryRow k else 0 :=
   ok.payout ⟨k, hk⟩ _ _ _ ok.active (h.payout _)
 
+theorem Checks.zero (h : b.Checks t v) (ok : b.Correct) :
+    ∀ k < 8, b.running t 0 k = 0 := by
+  intro k hk
+  have eq := h.initial ⟨k,hk⟩
+  rw [ok.initial] at eq
+  exact (mul_eq_zero.mp eq).resolve_left ok.first_ne
+
+theorem Checks.accumulate (h : b.Checks t v) (ok : b.Correct) :
+    ∀ i < l.carryRow, ∀ k < 8, b.running t (i+1) k =
+      b.running t i k + signed (l.role i) (p.registers t i k) := by
+  intro i hi k hk
+  have eq := h.step i hi ⟨k,hk⟩
+  rw [ok.step ⟨i,hi⟩] at eq
+  exact sub_eq_zero.mp ((mul_eq_zero.mp eq).resolve_left
+    (d.transition_ne ok.domain (lt_trans (Nat.succ_lt_succ hi) ok.bounds)))
+
+theorem Checks.carryBits (h : b.Checks t v) (ok : b.Correct) :
+    ∀ i < 7, ∀ j < 3, carryLane l t i j * (carryLane l t i j - 1) = 0 := by
+  intro i hi j hj
+  have eq := h.bit ⟨3*i+j, by omega⟩
+  rw [ok.bit ⟨i,hi⟩ ⟨j,hj⟩, ok.active, one_mul] at eq
+  exact eq
+
+theorem Checks.finalCarry (h : b.Checks t v) (ok : b.Correct) :
+    ∀ k < 8, b.running t l.carryRow k - b.paid v k + ShareGates.carry l t k =
+      65536 * ShareGates.carry l t (k+1) := by
+  intro k hk
+  have eq := h.gate ⟨k,hk⟩
+  rw [ok.gate, ok.active, one_mul] at eq
+  exact sub_eq_zero.mp eq
+
 /-- This is an equality over the integers, with no wraparound in the sum
 of the inputs or outputs. It concerns register values, before binding to
 the committed notes and the ledger. -/
@@ -101,24 +132,8 @@ theorem Checks.conservation (h : b.Checks t v) (ok : b.Correct) :
   refine ShareGates.conservation l ok.shape (p.registers t) (b.running t) t (b.paid v)
     (fun r s mem => (h.range (r,s) mem).extract ok.amount (ok.ranges _ mem))
     (fun _ hk => h.paid ok hk)
-    (fun s hs => (h.publicRange s hs).extract ok.amount (ok.publicRange s hs)) ?_ ?_ ?_ ?_
-  · intro k hk
-    have eq := h.initial ⟨k,hk⟩
-    rw [ok.initial] at eq
-    exact (mul_eq_zero.mp eq).resolve_left ok.first_ne
-  · intro i hi k hk
-    have eq := h.step i hi ⟨k,hk⟩
-    rw [ok.step ⟨i,hi⟩] at eq
-    exact sub_eq_zero.mp ((mul_eq_zero.mp eq).resolve_left
-      (d.transition_ne ok.domain (lt_trans (Nat.succ_lt_succ hi) ok.bounds)))
-  · intro i hi j hj
-    have eq := h.bit ⟨3*i+j, by omega⟩
-    rw [ok.bit ⟨i,hi⟩ ⟨j,hj⟩, ok.active, one_mul] at eq
-    exact eq
-  · intro k hk
-    have eq := h.gate ⟨k,hk⟩
-    rw [ok.gate, ok.active, one_mul] at eq
-    exact sub_eq_zero.mp eq
+    (fun s hs => (h.publicRange s hs).extract ok.amount (ok.publicRange s hs))
+    (h.zero ok) (h.accumulate ok) (h.carryBits ok) (h.finalCarry ok)
 
 end Profile
 
