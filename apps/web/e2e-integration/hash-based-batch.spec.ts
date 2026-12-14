@@ -23,6 +23,7 @@ import {
 import {
   addressOf,
   balances,
+  BATCH_TEST_TIMEOUT,
   nav,
   person,
   pickGroupBatch,
@@ -31,13 +32,12 @@ import {
   relayer,
   seal,
   send,
+  SETTLEMENT_TIMEOUT,
   waiting,
 } from "./fixtures/batch";
 import { rpc } from "./fixtures/environment";
 
-// Four deposits and four browser proofs precede the wait for an aggregate proof.
-// The suite's 15-minute timeout would cut short the 20-minute settlement check.
-test.setTimeout(2_700_000);
+test.setTimeout(BATCH_TEST_TIMEOUT);
 
 async function expectFourSettled(from: number) {
   const signer = (await (await fetch(`${relayer}/relay/info`)).json()).batch
@@ -107,7 +107,9 @@ test("four batched payments from one person settle together in one batch", async
       .toBe(4);
 
     // 4. One batch settles all four.
-    await expect(waiting(alice.page)).toHaveCount(0, { timeout: 1_200_000 });
+    await expect(waiting(alice.page)).toHaveCount(0, {
+      timeout: SETTLEMENT_TIMEOUT,
+    });
     await expect(
       alice.page
         .getByRole("status")
@@ -184,7 +186,9 @@ test("a group of four payments sent from the Transfers card settles in one batch
 
     await nav(alice.page, "Activity");
     await expect(waiting(alice.page)).toHaveCount(4);
-    await expect(waiting(alice.page)).toHaveCount(0, { timeout: 1_200_000 });
+    await expect(waiting(alice.page)).toHaveCount(0, {
+      timeout: SETTLEMENT_TIMEOUT,
+    });
     await expect(
       alice.page
         .getByRole("status")

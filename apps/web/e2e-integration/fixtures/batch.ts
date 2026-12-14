@@ -10,10 +10,15 @@ import {
   type Page,
 } from "@playwright/test";
 import { Interface } from "ethers";
+import { settlementWaitMs } from "../../../../scripts/tests/support/batch-timeouts.ts";
 import { createAccount } from "../../e2e/fixtures/account-setup";
 import { chainWallet } from "./chain-wallet";
 import { dock, watchProblems } from "./app";
 import { config, environment, fundedWallet, rpc } from "./environment";
+
+export const SETTLEMENT_TIMEOUT = settlementWaitMs();
+// Deposits, browser proofs and receipt checks run outside the settlement wait.
+export const BATCH_TEST_TIMEOUT = SETTLEMENT_TIMEOUT + 25 * 60_000;
 
 export const seal = config.sealPool as {
   pool: string;

@@ -38,6 +38,7 @@ import {
 } from "../../lib/measured-gas-sources.ts";
 import { batchLimits } from "../../lib/batch-cgroup.ts";
 import { devKey, startForkEnvironment } from "../../lib/position-fork.ts";
+import { settlementWaitMs } from "../support/batch-timeouts.ts";
 import { checkBatchExpiry } from "./batch-expiry.ts";
 import {
   batchArtifacts,
@@ -288,10 +289,7 @@ async function measure(env: Fork, tiers: readonly BatchTier[], output: string) {
 
     // The test wait is independent of the service's per-attempt proving deadline.
     const signal = AbortSignal.timeout(
-      Math.max(
-        35 * 60,
-        (qualification?.batch.aggregateTimeoutSeconds ?? 1800) + 300,
-      ) * 1000,
+      settlementWaitMs(qualification?.batch.aggregateTimeoutSeconds),
     );
     const finals = await Promise.all(
       slots.map(({ wallet, inFlightId }, index) =>
