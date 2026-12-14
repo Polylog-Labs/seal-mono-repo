@@ -582,10 +582,26 @@ It pins ArkLib and its dependencies in its Lake manifest.
   order and the reference Poseidon permutation. Only settled slots need
   registered roots. The extraction premise still has to supply satisfying
   client traces, recursive sponge and re-export checks, and K, W and R
-  rows for the authenticated claims. The pool states and their connection
-  to the decoded statements remain external. Neither result derives
-  satisfying traces from verifier bytecode. Run
+  rows for the authenticated claims. Run
   `lake env lean ../evidence/SettlementAxioms.lean` from `arklib/`.
+* [SettlementSnapshot](arklib/SealStark/SettlementSnapshot.lean) connects
+  this result to one reachable pool state and a successful batch step.
+  [BatchStates](SealPool/BatchStates.lean) reconstructs the state at
+  each slot in order, using the same statuses and payment rows as
+  `BatchPayout.replay`. Spent flags and balances can change between rows.
+  The root registry stays fixed for this loop.
+
+  `settle_packed` selects a prefix of the initial log for every settled
+  slot, derives its creator openings from one opening of that log and
+  checks the deployment scope, expiry and refund delay. The same replay
+  accounts for the grouped payouts and the number of appended leaves.
+  Skips require no membership or authorization claim. The statement
+  decoder and scope comparison, a valid opening of the initial log,
+  hash correspondence, canonical field checks and trace extraction are
+  still hypotheses. The statement retains collision alternatives. It
+  does not derive satisfying traces from verifier bytecode or prove
+  equivalence to the EVM loop. Run
+  `lake env lean ../evidence/SnapshotAxioms.lean` from `arklib/`.
 * `SealStark.DirectRootGate.Layout.member` uses the emitted public-root
   equations for either direct P100T circuit. It derives the final gate of
   `NotePath.InputRows` from path data, the corresponding trace registers
