@@ -1087,14 +1087,8 @@ async fn refusals(
             "SELECT DISTINCT lower(lane) FROM seal_lanes.reservations
              WHERE lower(lane)<>$1 AND expires_at>extract(epoch FROM now())",
         ),
-        (
-            "seal_batch",
-            "slots",
-            "SELECT DISTINCT lower(executor) FROM seal_batch.slots
-             WHERE lower(executor)<>$1 AND status IN ('queued','aggregating','settling')",
-        ),
     ] {
-        if !exists(client, schema, table).await? {
+        if !db::table_exists(client, schema, table).await? {
             continue;
         }
         for row in client.query(query, &[&executor]).await? {
@@ -1104,18 +1098,13 @@ async fn refusals(
             ));
         }
     }
+    // Reset drops the entire schema. Include this executor and other pools.
+    for executor in crate::batch::store::unfinished(client, None).await? {
+        found.push(format!(
+            "{executor} has unfinished batch work. Resume it on its original pool and let recovery finish."
+        ));
+    }
     Ok(found)
-}
-
-async fn exists(client: &tokio_postgres::Client, schema: &str, table: &str) -> Result<bool> {
-    Ok(client
-        .query_one(
-            "SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-             WHERE n.nspname=$1 AND c.relname=$2)",
-            &[&schema, &table],
-        )
-        .await?
-        .get(0))
 }
 
 /// A database whose transaction has dropped the data and waits to commit.
@@ -1195,9 +1184,9 @@ async fn drop_data(
         .await?;
     let lanes: Option<String> = client
         .query_one(
-            "SELECT string_agg(format('%I.%I',n.nspname,c.relname),',')
+            "SELECT string_agg(format('%I.%I',n.nspname,c.relname),',' ORDER BY n.nspname,c.relname)
              FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-             WHERE c.relkind IN ('r','p') AND n.nspname IN ('seal_deferred','seal_lanes')",
+             WHERE c.relkind IN ('r','p') AND n.nspname IN ('seal_deferred','seal_lanes','seal_batch')",
             &[],
         )
         .await?
@@ -2148,7 +2137,11 @@ mod tests {
                     .get(0);
                 assert_eq!(kept, limit);
             }
-            assert!(!exists(&client, "seal_relayer", "jobs").await.unwrap());
+            assert!(
+                !db::table_exists(&client, "seal_relayer", "jobs")
+                    .await
+                    .unwrap()
+            );
             for table in [
                 "seal_rescue.spend",
                 "seal_backup.stamps",
@@ -2226,6 +2219,47 @@ mod tests {
                 "UPDATE seal_deferred.intents SET deadline=1; UPDATE seal_lanes.reservations SET expires_at=1;
                  UPDATE seal_batch.slots SET status='settled'",
             )
+            .await
+            .unwrap();
+        assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn postgres_batch_recovery_must_end_before_reset() {
+        let database = Database::start();
+        let client = database.pool().get().await.unwrap();
+        let own = [pid(&client).await];
+        let config = support::config();
+        migrate(&client).await;
+        client.execute(
+            "INSERT INTO seal_batch.slots(id,chain_id,pool,executor,status,record,proof,memo,updated_at)
+             VALUES(repeat('16',32),1,'p',$1,'queued','{}','','',1)",
+            &[&config.executor.to_string()],
+        ).await.unwrap();
+        for state in ["queued", "aggregating", "settling", "released"] {
+            client.execute(
+                "UPDATE seal_batch.slots SET status=$1,record=jsonb_build_object('certified',true)",
+                &[&state],
+            ).await.unwrap();
+            assert!(
+                !refusals(&client, &config, &own).await.unwrap().is_empty(),
+                "{state}"
+            );
+        }
+        client
+            .batch_execute("UPDATE seal_batch.slots SET record='{}'")
+            .await
+            .unwrap();
+        assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
+        // Finishing the last slot and marking the batch done are separate writes.
+        client
+            .batch_execute("INSERT INTO seal_batch.batches VALUES('b',1,'p','other',true,'{}',1)")
+            .await
+            .unwrap();
+        assert!(!refusals(&client, &config, &own).await.unwrap().is_empty());
+        client
+            .batch_execute("UPDATE seal_batch.batches SET open=false")
             .await
             .unwrap();
         assert!(refusals(&client, &config, &own).await.unwrap().is_empty());
@@ -2334,7 +2368,11 @@ mod tests {
             .await
             .unwrap();
         reset(&instance, &own, |_| Ok(())).await.unwrap();
-        assert!(!exists(&client, "seal_rfq", "listings").await.unwrap());
+        assert!(
+            !db::table_exists(&client, "seal_rfq", "listings")
+                .await
+                .unwrap()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2354,11 +2392,18 @@ mod tests {
         let worker = database.pool().get().await.unwrap();
         let watch = database.pool().get().await.unwrap();
         let own = [pid(&client).await, pid(&worker).await, pid(&watch).await];
-        for (work, connects, named) in [(
-            "BEGIN; LOCK TABLE seal_delivery.memos IN ACCESS SHARE MODE",
-            true,
-            "is connected",
-        )] {
+        for (work, connects, named) in [
+            (
+                "BEGIN; LOCK TABLE seal_delivery.memos IN ACCESS SHARE MODE",
+                true,
+                "is connected",
+            ),
+            (
+                "BEGIN; INSERT INTO seal_batch.batches VALUES('b',1,'p','e',true,'{}',1)",
+                false,
+                "unfinished batch",
+            ),
+        ] {
             worker.batch_execute(work).await.unwrap();
             let commits = async {
                 let blocked = "SELECT count(*) FROM pg_locks WHERE NOT granted";

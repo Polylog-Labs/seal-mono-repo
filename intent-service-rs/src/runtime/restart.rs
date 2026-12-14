@@ -26,6 +26,24 @@ pub(crate) fn identity(config: &Config) -> String {
     )
 }
 
+async fn ensure_drained(database: &deadpool_postgres::Pool, saved: &Config) -> Result<()> {
+    let pending = async {
+        let client = database.get().await?;
+        crate::batch::store::unfinished(&client, Some(saved)).await
+    }
+    .await
+    .context(StartupFailure(
+        "Cannot check batch recovery for the previous pool. Restore database access before switching pools.",
+    ))?;
+    ensure!(
+        pending.is_empty(),
+        StartupFailure(
+            "The previous pool has unfinished batch work. Resume that deployment with its own keys and journal until recovery finishes."
+        )
+    );
+    Ok(())
+}
+
 pub async fn journal(
     saved: &Config,
     selected: &Config,
@@ -40,6 +58,23 @@ pub async fn journal(
             && (saved.pool == selected.pool || saved.chain_id == 11155111),
         "Executor identity changed"
     );
+    // PostgreSQL owns the queue before signing and after the last receipt.
+    // Check the old lane even if its journal is absent or cannot be read.
+    if saved.pool != selected.pool {
+        ensure_drained(database, saved).await?;
+    }
+    resume(saved, selected, rpc, database, path, key).await
+}
+
+/// Local recovery after checking the executor identity and any old database queue.
+async fn resume(
+    saved: &Config,
+    selected: &Config,
+    rpc: &Rpc,
+    database: &deadpool_postgres::Pool,
+    path: PathBuf,
+    key: [u8; 32],
+) -> Result<Journal> {
     let target = identity(selected);
     // Journal replacement precedes config replacement: an interrupted run can
     // already have the target identity, and must not reset or archive it again.
@@ -231,6 +266,61 @@ mod tests {
     use std::{env, fs, sync::atomic::Ordering};
 
     #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn postgres_pool_switch_waits_for_its_own_batch_lane() {
+        let db = crate::tests::postgres::Database::start();
+        let database = db.pool();
+        let path = db.root.join("journal.bin");
+        let mut saved = support::config();
+        saved.chain_id = 11155111;
+        let mut selected = saved.clone();
+        selected.pool = "0x0000000000000000000000000000000000000999"
+            .parse()
+            .unwrap();
+        let (rpc, chain, task) = support::mock().await;
+        ensure_drained(&database, &saved).await.unwrap();
+        let client = database.get().await.unwrap();
+        client
+            .batch_execute(include_str!("../../migrations/040_batch.sql"))
+            .await
+            .unwrap();
+        client
+            .execute(
+                "INSERT INTO seal_batch.batches VALUES
+             ('ours',11155111,$1,$2,true,'{}',1), ('other',11155111,$1,'other',true,'{}',1),
+             ('elsewhere',11155111,'other',$2,true,'{}',1), ('mainnet',1,$1,$2,true,'{}',1)",
+                &[&saved.pool.to_string(), &saved.executor.to_string()],
+            )
+            .await
+            .unwrap();
+        let switch = || journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32]);
+        assert!(switch().await.is_err());
+        assert!(!path.exists());
+        // A restart on the original deployment must still be able to recover.
+        journal(&saved, &saved, &rpc, &database, path.clone(), [9; 32])
+            .await
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+        client
+            .batch_execute("UPDATE seal_batch.batches SET open=false WHERE id='ours'")
+            .await
+            .unwrap();
+        client.execute(
+            "INSERT INTO seal_batch.slots VALUES(repeat('ab',32),11155111,$1,$2,'queued','{}','','',1)",
+            &[&saved.pool.to_string(), &saved.executor.to_string()],
+        ).await.unwrap();
+        assert!(switch().await.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        client
+            .batch_execute("UPDATE seal_batch.slots SET status='expired'")
+            .await
+            .unwrap();
+        assert_eq!(switch().await.unwrap().data.identity, identity(&selected));
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn restart_preserves_wallet_accounting_and_recovers_interrupted_config_save() {
         let root = env::temp_dir().join(format!(
             "seal-restart-{}",
@@ -250,8 +340,26 @@ mod tests {
         let database =
             db::lazy_pool("postgresql://test:test@127.0.0.1:1/test?sslmode=require").unwrap();
         let target = identity(&selected);
+        // Mainnet never switches pools, even before reading the database.
+        let mut mainnet = saved.clone();
+        mainnet.chain_id = 1;
+        let mut other = selected.clone();
+        other.chain_id = 1;
+        let failure = journal(&mainnet, &other, &rpc, &database, path.clone(), [9; 32])
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(failure.to_string(), "Executor identity changed");
+        // No transition on an unavailable database. Exercise the journal-only
+        // recovery cases below independently of the PostgreSQL tests.
+        assert!(
+            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                .await
+                .is_err()
+        );
+        assert!(!path.exists());
         // Starting, a Sepolia executor whose journal is gone begins afresh at its pending nonce.
-        let fresh = journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+        let fresh = resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
             .await
             .unwrap();
         assert_eq!(fresh.data.identity, target);
@@ -280,7 +388,7 @@ mod tests {
             original.commit(outstanding.clone()).unwrap();
             let before = fs::read(&path).unwrap();
             assert!(
-                journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+                resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
                     .await
                     .is_err(),
                 "{field}"
@@ -326,7 +434,7 @@ mod tests {
         original.commit(data.clone()).unwrap();
         let bytes = fs::read(&path).unwrap();
         assert!(
-            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+            resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
                 .await
                 .is_err()
         );
@@ -335,21 +443,21 @@ mod tests {
         chain.confirmed.store(true, Ordering::SeqCst);
         chain.wrong_receipt.store(true, Ordering::SeqCst);
         assert!(
-            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+            resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
                 .await
                 .is_err()
         );
         chain.wrong_receipt.store(false, Ordering::SeqCst);
         chain.reorg.store(true, Ordering::SeqCst);
         assert!(
-            journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+            resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
                 .await
                 .is_err()
         );
         chain.reorg.store(false, Ordering::SeqCst);
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
-        let next = journal(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
+        let next = resume(&saved, &selected, &rpc, &database, path.clone(), [9; 32])
             .await
             .unwrap();
         assert_eq!(next.data.identity, identity(&selected));
@@ -382,7 +490,7 @@ mod tests {
         // Simulate a crash after journal commit, before the saved config update.
         let committed = fs::read(&path).unwrap();
         for config in [&saved, &selected] {
-            let restarted = journal(config, &selected, &rpc, &database, path.clone(), [9; 32])
+            let restarted = resume(config, &selected, &rpc, &database, path.clone(), [9; 32])
                 .await
                 .unwrap();
             assert_eq!(restarted.data.next_nonce, 7);
@@ -393,7 +501,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), committed);
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         // Starting, an unreadable journal is set aside with its exact bytes rather than refused.
-        journal(&saved, &selected, &rpc, &database, path.clone(), [8; 32])
+        resume(&saved, &selected, &rpc, &database, path.clone(), [8; 32])
             .await
             .unwrap();
         let set_aside = fs::read_dir(&root)

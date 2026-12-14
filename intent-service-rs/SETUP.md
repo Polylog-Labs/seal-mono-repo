@@ -73,8 +73,11 @@ authoritative. Mainnet policy is unchanged.
 
 The executor lock covers recovery and configuration updates. Before switching
 Sepolia pools, finish open batches, RFQ bundles, nonce repairs and payment
-consolidations on the old pool. A transaction receipt alone cannot tell the
-service whether it has saved the batch outcomes and fees. If recovery is
+consolidations on the old pool. The switch checks the old executor's PostgreSQL
+queue even if the old journal is missing. Allow released slots from a certified
+batch to finish their watch period. A database read failure stops the switch.
+A transaction receipt alone cannot tell the service whether it has saved the
+batch outcomes and fees. If recovery is
 unfinished, run the previous deployment with its own keys and journal until it
 finishes. Resolve RPC and database failures before trying again.
 
@@ -557,6 +560,9 @@ The reset refuses, and that run drops and replaces nothing, while:
 - a signed transaction still needs finality checks
 - the journal holds a batch transaction or a payment consolidation still waiting
   to be sent or confirmed. Finish recovery on the same deployment first
+- any executor in a database has an open batch or a slot queued, aggregating,
+  settling or still being watched after certification. Resume its original
+  deployment to finish that work
 - any other session is connected to one of its databases, idle or not (it names the role and
   process), or another executor's live requests are in it. A provider that keeps its own
   sessions in the database makes it impossible to reset;
