@@ -25,6 +25,9 @@ abbrev Rows (n : ℕ) := Salts n → Fin n → Wire
 
 local instance (n : ℕ) : SampleableType (Salts n) := SampleableType.ofFintype _
 
+/-- Sample one vector uniformly over all assignments to the rows. -/
+def freshSalts (n : ℕ) : ProbComp (Salts n) := ($ᵗ Salts n)
+
 def keys (row : Rows n) (x : Salts n) (i : Fin n) : Wire :=
   row x i ++ saltBytes (x i)
 
@@ -102,7 +105,7 @@ private theorem fixed_salts (row : Rows (count c)) (x : Salts (count c))
 /-- Each row may depend on the entire salt vector. The statement,
 commitment rule, observer and prior cache are fixed before sampling. -/
 def salted (row : Rows (count c)) : ProbComp β := do
-  let x ← ($ᵗ Salts (count c))
+  let x ← freshSalts (count c)
   actual seed pv a z commit cache next (keys row x)
 
 /-- The distance between real observations and the salt-free reference
