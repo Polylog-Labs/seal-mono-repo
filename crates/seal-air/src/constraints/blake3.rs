@@ -1,4 +1,4 @@
-//! Constraint system for the sixteen-row, 64-byte BLAKE3 hash.
+//! Constraint system for the 32-row, 64-byte BLAKE3 hash.
 //! A and C are pairs of little-endian u16 limbs. B and D are individual bits.
 //! XOR rotations constrain the range of the new A and C implicitly.
 
@@ -66,8 +66,8 @@ fn initialize<AB: AirBuilder>(b: &mut AB, v: &Quarter<AB::Var>, i: usize) {
 }
 
 fn root<AB: AirBuilder>(b: &mut AB, v: &Quarter<AB::Var>, j: usize, l: &[AB::Var], n: &[AB::Var]) {
-    let a = slice(l, MIDDLE + B + j * 32);
-    let c = slice(l, MIDDLE + D + j * 32);
+    let a = slice(n, STATE + j * 32);
+    let c = slice(n, STATE + 128 + j * 32);
     b.assert_bools(*a);
     b.assert_bools(*c);
     for k in 0..2 {
@@ -91,7 +91,7 @@ pub const fn num_constraints(width: usize) -> usize {
     let init = 4 + 64;
     let root = 64 + 2 * (2 + 4);
     let half_g = 2 * (2 + 32 + 2);
-    keep + message + 4 * (init + root + 2 * 2 * half_g)
+    keep + 16 + message + 4 * (init + root + 4 * half_g)
 }
 
 pub fn enforce<AB: AirBuilder>(builder: &mut AB, statement_selectors: usize) {
@@ -103,19 +103,23 @@ pub fn enforce<AB: AirBuilder>(builder: &mut AB, statement_selectors: usize) {
     for i in (MSG..MSG + LIMBS).chain(WIDTH..l.len()) {
         keep.assert_eq(l[i], n[i]);
     }
+    let mut pass = builder.when(per[BITS].into() + per[MSG_LO].into());
+    for i in OUT..OUT + 16 {
+        pass.assert_eq(l[i], n[i]);
+    }
+    let hold = per[HALF].into() + per[HALF + 1].into() + per[HALF + 2].into();
     for i in 0..LIMBS {
         builder
             .when(per[FIRST])
             .assert_eq(l[SCHEDULE + i], l[MSG + i]);
         builder
-            .when(per[COLUMN])
+            .when(hold.clone())
             .assert_eq(n[SCHEDULE + i], l[SCHEDULE + i]);
-        // Row 14 does not consume the message schedule, but its final rotation is still fixed.
         builder
-            .when(per[DIAGONAL])
+            .when(per[HALF + 3])
             .assert_eq(n[SCHEDULE + i], l[SCHEDULE + 2 * PERMUTE[i / 2] + i % 2]);
-        let mut b = builder.when(per[LINK]);
-        let bits: &[AB::Var; 16] = slice(l, STATE + 16 * i);
+        let mut b = builder.when(per[MSG_LO + i / 16]);
+        let bits: &[AB::Var; 16] = slice(l, STATE + 16 * (i % 16));
         b.assert_bools(*bits);
         b.assert_eq(
             l[MSG + i],
@@ -124,15 +128,18 @@ pub fn enforce<AB: AirBuilder>(builder: &mut AB, statement_selectors: usize) {
     }
     for j in 0..4 {
         let v = Quarter::new(l, STATE, j, 0);
-        let mid = Quarter::new(l, MIDDLE, j, 0);
         initialize(&mut builder.when(per[FIRST]), &v, j);
         root(&mut builder.when(per[ROOT]), &v, j, l, n);
-        for (sel, rotation, offset) in [(COLUMN, 3, 0), (DIAGONAL, 1, 16)] {
+        for (step, rotation, offset, r, s) in [
+            (0, 0, 0, 16, 12),
+            (1, 3, 2, 8, 7),
+            (2, 0, 16, 16, 12),
+            (3, 1, 18, 8, 7),
+        ] {
             let next = Quarter::new(n, STATE, j, rotation);
-            let mut b = builder.when(per[sel]);
+            let mut b = builder.when(per[HALF + step]);
             let msg = &l[SCHEDULE + offset + 4 * j..];
-            half(&mut b, &v, &mid, msg, 16, 12);
-            half(&mut b, &mid, &next, &msg[2..], 8, 7);
+            half(&mut b, &v, &next, msg, r, s);
         }
     }
 }

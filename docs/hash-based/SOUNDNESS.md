@@ -1,5 +1,33 @@
 # Soundness of the proofs
 
+## BLAKE3 branch
+
+The figures in this section apply to the [BLAKE3 layout](BLAKE3.md).
+Recompute them with `cargo test --release --locked -p seal-core --features compact-prover --lib soundness::tests -- --nocapture` in `crates/`.
+The entries are bits under each model. The two independent counts use the
+minimum term, followed by the negative log of the sum of the error terms in parentheses.
+
+| Direct proof | Plonky3 | DKT26 | BCHKS25 |
+|---|---:|---:|---:|
+| Transact | 105 | 105.94 (105.03) | 103.33 (102.60) |
+| Consolidate | 105 | 105.61 (104.77) | 102.66 (102.21) |
+
+Both use 24 queries, 24 query grinding bits, log blowup 7 and eight quotient
+chunks. Transact batches 922 functions and consolidation batches 936.
+The [FRI schedules](../../formal-verification/hash-based/arklib/SealStark/FriSoundness.lean)
+and the [independent-word counts](../../formal-verification/hash-based/arklib/SealStark/KeccakSampling.lean)
+cover individual steps. The original three-digest refill result assumes at most
+23 queries. It does not cover these 24-query direct proofs. The intermediate
+BLAKE3 transcript and all recursive layers need a separate analysis.
+No whole-protocol or quantum bound follows from this table.
+
+## Reference for the earlier protocol
+
+Everything below describes the earlier Poseidon1 deployment, including its
+parameters, assumption inventory and formal artifacts. Use the corresponding
+[baseline sources](https://github.com/Polylog-Labs/seal-mono-repo/tree/64827ac5d7a8d528ac2e086a8aa31c9701b52cda)
+to reproduce those numbers.
+
 This document computes interactive soundness terms for the STARK profiles used by the pool.
 It records the published theorems, parameter checks and protocol assumptions behind each term. [SPEC](SPEC.md) §0.6, §5.6, §A.3, §A.6 and §A.7 are the normative context; this file is
 linked from §0.6 and §A.7. The arithmetic is recomputed in code

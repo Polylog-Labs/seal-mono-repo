@@ -98,10 +98,10 @@
                 eqv(out, xor16(a, b, mul(16, k), 0))
                 eqv(word(M_NXT, i), out)
             }
-            function rootG(q, mid, j) {
-                gate(selector(3))
-                let a := lane(mid, 1)
-                let c := lane(mid, 3)
+            function rootG(q, j) {
+                gate(selector(5))
+                let a := ptr(M_NXT, add(B3_STATE, mul(32, j)))
+                let c := ptr(a, 128)
                 bools(a, 32)
                 bools(c, 32)
                 for { let k := 0 } lt(k, 2) { k := add(k, 1) } {
@@ -113,36 +113,41 @@
                 }
             }
             function blake3_constraints() {
-                gate(ef_sub(1, selector(4)))
+                gate(ef_sub(1, selector(8)))
                 for { let i := 0 } lt(i, 32) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
                 for { let i := B3_WIDTH } lt(i, TRACE_WIDTH) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
+                gate(ef_add(selector(6), selector(7)))
+                for { let i := B3_OUT } lt(i, add(B3_OUT, 16)) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
+                let hold := ef_add(ef_add(selector(1), selector(2)), selector(3))
                 for { let i := 0 } lt(i, 32) { i := add(i, 1) } {
                     let w := word(M_LOC, i)
                     let sched := word(M_LOC, add(32, i))
                     let next := word(M_NXT, add(32, i))
                     gate(selector(0))
                     eqv(sched, w)
-                    gate(selector(1))
+                    gate(hold)
                     eqv(next, sched)
-                    gate(selector(2))
+                    gate(selector(4))
                     let j := add(mul(2, tab(D_PERMUTE, shr(1, i))), and(i, 1))
                     eqv(next, word(M_LOC, add(32, j)))
-                    gate(selector(4))
-                    let p := ptr(M_LOC, add(B3_STATE, shl(4, i)))
+                    gate(selector(add(7, shr(4, i))))
+                    let p := ptr(M_LOC, add(B3_STATE, shl(4, and(i, 15))))
                     bools(p, 16)
                     eqv(w, pack16(p))
                 }
                 for { let j := 0 } lt(j, 4) { j := add(j, 1) } {
                     let q := quarter(ptr(M_LOC, B3_STATE), j, 0)
-                    let mid := quarter(ptr(M_LOC, B3_MIDDLE), j, 0)
+                    let next := ptr(M_NXT, B3_STATE)
                     initG(q, j)
-                    rootG(q, mid, j)
+                    rootG(q, j)
                     let mword := ptr(M_LOC, add(32, mul(4, j)))
                     gate(selector(1))
-                    halfG(q, mid, mword, 16, 12)
-                    halfG(mid, quarter(ptr(M_NXT, B3_STATE), j, 3), add(mword, 64), 8, 7)
+                    halfG(q, quarter(next, j, 0), mword, 16, 12)
                     gate(selector(2))
-                    halfG(q, mid, add(mword, 512), 16, 12)
-                    halfG(mid, quarter(ptr(M_NXT, B3_STATE), j, 1), add(mword, 576), 8, 7)
+                    halfG(q, quarter(next, j, 3), add(mword, 64), 8, 7)
+                    gate(selector(3))
+                    halfG(q, quarter(next, j, 0), add(mword, 512), 16, 12)
+                    gate(selector(4))
+                    halfG(q, quarter(next, j, 1), add(mword, 576), 8, 7)
                 }
             }

@@ -11,6 +11,11 @@ Trade, pay and earn from a private balance.
 
 </div>
 
+> **BLAKE3 research branch.** Use synthetic notes on a fresh local deployment only.
+> The existing Sepolia deployment, published paper, prover pins and release results
+> describe the original protocol. Read the [hash and format changes](docs/hash-based/BLAKE3.md)
+> and [proof measurements](benchmarks/blake3/PROOFS.md) before testing this branch.
+
 SEAL holds tokens in a shared pool on Ethereum. Your wallet tracks your share of that pool as private notes. You can pay another person, trade with a market maker inside SEAL or use a decentralized exchange on Ethereum.
 
 > [!NOTE]
@@ -59,7 +64,7 @@ Payments, withdrawals and trades use the same spending circuit. Deposits, withdr
 
 ## Post-quantum design
 
-- **Hash-based proofs.** SEAL uses Plonky3 STARKs with Keccak-256 and Poseidon1. The proofs require no trusted setup. The [direct proof estimate](docs/hash-based/SOUNDNESS.md) of about 105 bits assumes a classical adversary. There is no quantified quantum bound for these parameters.
+- **Hash-based proofs.** This branch uses Plonky3 STARKs with Keccak-256 and BLAKE3. The proofs require no trusted setup. [Parameter estimates](docs/hash-based/SOUNDNESS.md) apply to individual stages. There is no quantified quantum bound for these parameters.
 - **Hybrid encryption.** X-Wing combines ML-KEM-768 and X25519 to protect payment messages. Message confidentiality alone does not establish recipient anonymity.
 - **Offchain delivery.** The chain records a memo hash and a recovery hint. Encrypted note openings travel offchain.
 

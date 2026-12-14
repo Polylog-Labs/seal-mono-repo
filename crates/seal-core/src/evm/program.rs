@@ -1,4 +1,4 @@
-//! Straight-line compilation of an AIR's non-Poseidon constraints for the direct verifiers'
+//! Straight-line compilation of an AIR's non-BLAKE3 constraints for the direct verifiers'
 //! constraint stage (`verifier_sol`, docs/SPEC.md §0.9), with the Rust evaluator that mirrors
 //! the generated code.
 //!

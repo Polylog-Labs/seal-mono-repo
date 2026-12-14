@@ -20,6 +20,7 @@ def results(impl, kind):
             re.search(r"Maximum resident set size \(kbytes\): (\d+)", timing)[1]
         ),
         prover_wall_ms=int(re.search(r"prove_ms=(\d+)", log)[1]),
+        verify_mean_us=int(re.search(r"encoded_verify_mean_us=(\d+)", log)[1]),
         verifier_creation=result["creation"] + result["data_creation"],
     )
     return result
@@ -36,7 +37,9 @@ def main():
         ("Verifier transaction gas", "gas"),
         ("Calldata floor gas", "floor"),
         ("Verifier + tables deployment gas", "verifier_creation"),
-        ("Process CPU seconds", "prover_cpu_s"),
+        ("Proving wall time, ms", "prover_wall_ms"),
+        ("Flat verification mean, µs", "verify_mean_us"),
+        ("Process user CPU seconds", "prover_cpu_s"),
         ("Peak RSS, KiB", "peak_kib"),
     ):
         a, b = before[key], after[key]

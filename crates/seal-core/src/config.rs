@@ -102,8 +102,8 @@ pub struct Profile {
 /// >= 100 proven bits (Plonky3's estimator, `security`), the default.
 pub const P100: Profile = Profile {
     name: "P100",
-    log_blowup: 9,
-    num_queries: 20,
+    log_blowup: 7,
+    num_queries: 27,
     max_log_arity: 3,
     log_final_poly_len: 0,
     commit_pow_bits: 0,
@@ -123,18 +123,16 @@ pub const C100: Profile = Profile {
     batch_pow_bits: 0,
 };
 
-/// The profile of direct proofs (SPEC §0.6, §5.6): blowup 2^10, 17
-/// queries, 22-bit query PoW, at least 100 proven bits under BCHKS25's proximity-gap count
-/// alone (docs/SOUNDNESS.md, OPEN_QUESTIONS.md Q14). Less gas per direct transaction than P100,
-/// for twice the prover's LDE memory.
+/// Direct BLAKE3 proofs (SPEC §0.6). Use fewer LDE rows and more queries
+/// to account for the wider trace in both client batching estimates.
 pub const P100T: Profile = Profile {
     name: "P100T",
-    log_blowup: 10,
-    num_queries: 17,
+    log_blowup: 7,
+    num_queries: 24,
     max_log_arity: 3,
     log_final_poly_len: 0,
     commit_pow_bits: 0,
-    query_pow_bits: 22,
+    query_pow_bits: 24,
     batch_pow_bits: 0,
 };
 

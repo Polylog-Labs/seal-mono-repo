@@ -5,16 +5,16 @@ use p3_air::AirBuilder;
 use p3_field::PrimeCharacteristicRing;
 
 use crate::params::{
-    ASSET_LIMBS, BLOCK_LIMBS, DIGEST, SCOPE_LEN, SCOPE_WORDS, SK_WORDS, TAG_LIMBS, TAG_NF,
+    ASSET_LIMBS, BLOCK_LIMBS, DIGEST, DOMAIN_LIMBS, SCOPE_LEN, SCOPE_WORDS, SK_WORDS, TAG_NF,
     TAG_NF_DUMMY, TAG_NF_PEND, TAG_NOTE, TAG_PEND, TAG_PK, TAG_PRE,
 };
 use crate::trace::blake3::STATE;
-pub const NK_SCOPE_LANE: usize = TAG_LIMBS + SK_WORDS + 4;
-pub const NKP_SCOPE_LANE: usize = TAG_LIMBS + DIGEST;
+pub const NK_SCOPE_LANE: usize = DOMAIN_LIMBS + SK_WORDS + 4;
+pub const NKP_SCOPE_LANE: usize = DOMAIN_LIMBS + DIGEST;
 pub const NKP_INDEX_LANE: usize = NKP_SCOPE_LANE + SCOPE_WORDS;
 
 fn tag<AB: AirBuilder>(b: &mut AB, input: &[AB::Var], first: u32, second: u32, choose: AB::Expr) {
-    for i in 0..TAG_LIMBS {
+    for i in 0..DOMAIN_LIMBS {
         let x = AB::Expr::from_u16((first.swap_bytes() >> (i * 16)) as u16);
         let y = AB::Expr::from_u16((second.swap_bytes() >> (i * 16)) as u16);
         b.assert_eq(input[i], x.clone() + choose.clone() * (y - x));
@@ -35,7 +35,7 @@ fn index_words<AB: AirBuilder>(
     b.assert_zero(input[offset + 3]);
 }
 
-/// The linking row already decomposes all message limbs into bits. Keep the high bits
+/// The linking row decomposes the last sixteen message limbs into bits. Keep the high bits
 /// zero so each asset or scope word has exactly one encoding below the field modulus.
 pub fn bind_words<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
@@ -44,12 +44,13 @@ pub fn bind_words<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     words: &[S],
     bits: usize,
 ) {
+    assert!(start >= DIGEST && start + words.len() * 2 <= BLOCK_LIMBS);
     for (i, &word) in words.iter().enumerate() {
         let lhs = start + 2 * i;
         let high: AB::Expr = row[lhs + 1].into();
         b.assert_eq(row[lhs].into() + high.mul_2exp_u64(16), word.into());
         for bit in bits..32 {
-            b.assert_zero(row[STATE + 16 * lhs + bit]);
+            b.assert_zero(row[STATE + 16 * (lhs - DIGEST) + bit]);
         }
     }
 }
@@ -73,7 +74,7 @@ pub fn enforce_nk_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     row: &[AB::Var],
 ) {
     tag(b, input, TAG_NF, TAG_NF_DUMMY, d.into());
-    index_words(b, input, TAG_LIMBS + SK_WORDS, index);
+    index_words(b, input, DOMAIN_LIMBS + SK_WORDS, index);
     bind_words(b, row, NK_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
     for j in 0..DIGEST {
         b.assert_zero((AB::Expr::ONE - k.into()) * (c[j].into() - out[j].into()));
@@ -154,14 +155,14 @@ pub fn enforce_same_sk<AB: AirBuilder>(
     nk_input: &[AB::Var; BLOCK_LIMBS],
     pk_input: &[AB::Var; BLOCK_LIMBS],
 ) {
-    for j in TAG_LIMBS..TAG_LIMBS + SK_WORDS {
+    for j in DOMAIN_LIMBS..DOMAIN_LIMBS + SK_WORDS {
         b.assert_eq(pk_input[j], nk_input[j]);
     }
 }
 
 pub fn enforce_pk_row<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; BLOCK_LIMBS]) {
     domain(b, input, TAG_PK);
-    for j in TAG_LIMBS + SK_WORDS..BLOCK_LIMBS {
+    for j in DOMAIN_LIMBS + SK_WORDS..BLOCK_LIMBS {
         b.assert_zero(input[j]);
     }
 }
@@ -211,7 +212,7 @@ pub fn enforce_cm1_row<AB: AirBuilder>(
     row: &[AB::Var],
 ) {
     domain(b, input, TAG_NOTE);
-    bind_words(b, row, TAG_LIMBS + DIGEST, asset, 27);
+    bind_words(b, row, DOMAIN_LIMBS + DIGEST, asset, 27);
     b.assert_zero(input[BLOCK_LIMBS - 2]);
     b.assert_zero(input[BLOCK_LIMBS - 1]);
 }
@@ -230,9 +231,9 @@ pub fn enforce_nk_row_key<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
 ) {
     tag(b, input, TAG_NF, TAG_NF_DUMMY, d.into());
     for j in 0..SK_WORDS {
-        b.assert_eq(input[TAG_LIMBS + j], sk[j]);
+        b.assert_eq(input[DOMAIN_LIMBS + j], sk[j]);
     }
-    index_words(b, input, TAG_LIMBS + SK_WORDS, index);
+    index_words(b, input, DOMAIN_LIMBS + SK_WORDS, index);
     bind_words(b, row, NK_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
     b.assert_bool(d);
 }
@@ -315,7 +316,7 @@ mod tests {
         let mut t = nk_rows(TAG_NF, 2);
         let first = pair(TAG_NF.swap_bytes());
         let second = pair(TAG_NF_DUMMY.swap_bytes());
-        for i in 0..TAG_LIMBS {
+        for i in 0..DOMAIN_LIMBS {
             t.values[i] = first[i] + F::TWO * (second[i] - first[i]);
         }
         assert_eq!(failures(&RowsAir, &t, &[]), vec![37]);

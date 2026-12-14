@@ -297,13 +297,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn eight_by_one_fits_8192_rows() {
+    fn eight_by_one_fits_16384_rows() {
         assert_eq!(row::ROOT, 45);
         assert_eq!(row::OUT_CM, 57);
         assert_eq!(row::CONS + 1, BLOCK - 1);
-        assert_eq!(WIDTH, 690);
+        assert_eq!(WIDTH, 418);
         let l = Layout::new(8, 1);
-        assert_eq!(l.rows, 8192);
+        assert_eq!(l.rows, 16384);
         assert_eq!(l.cons, 7 * 64 + 62);
         assert_eq!(l.pv.len, 173);
         assert_eq!((l.pv.nf[7], l.pv.cm_out[0], l.pv.ctx), (128, 144, 160));
@@ -334,11 +334,11 @@ mod tests {
         let l = Layout::new(2, 1);
         assert_eq!(
             (l.rows, l.pv.len, l.neq_pairs.len()),
-            (2048, 16 + 32 + 16 + 8 + 5, 8)
+            (4096, 16 + 32 + 16 + 8 + 5, 8)
         );
         assert!(l.neq_pairs.iter().all(|&p| p == (0, 1)));
         let l = Layout::new(4, 4);
-        assert_eq!((l.rows, l.pv.len), (4096, 16 + 64 + 64 + 8 + 5));
+        assert_eq!((l.rows, l.pv.len), (8192, 16 + 64 + 64 + 8 + 5));
     }
 
     #[test]

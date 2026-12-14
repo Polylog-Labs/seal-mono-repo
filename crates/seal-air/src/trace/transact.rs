@@ -336,9 +336,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_by_three_fits_4096_rows() {
+    fn two_by_three_fits_8192_rows() {
         let l = Layout::new(2, 3);
-        assert_eq!(l.rows, 4096);
+        assert_eq!(l.rows, 8192);
         assert_eq!(INPUT_ROWS, 48);
         assert_eq!(l.cons, 2 * INPUT_ROWS + 3 * OUTPUT_ROWS + 1 + SHARE_LIMBS);
         assert_eq!((l.cons, l.cons2), (135, 136));
@@ -354,7 +354,7 @@ mod tests {
             ),
             (96, 102, 110, 118, 123)
         );
-        assert_eq!(WIDTH, 683);
+        assert_eq!(WIDTH, 411);
         assert_eq!(l.per.len, 17 + 2 + 3 + 1);
         // Selectors never fire on the wrap-around transition.
         let per = l.periodic_columns();

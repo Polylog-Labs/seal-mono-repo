@@ -6,14 +6,14 @@
 use p3_air::check_all_constraints;
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
-use p3_poseidon1_air::generate_trace_rows;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use seal_air::consolidate::{
     ALO, CM_NONZERO, ConsolidateAir, Layout, QUOTIENT_CHUNKS, R, WIDTH, row,
 };
+use seal_air::params::DIGEST;
 use seal_air::params::TAG_NF;
-use seal_air::trace::poseidon::{self, HALF_FULL, P1W, PARTIAL};
+use seal_air::trace::blake3::{self, STEPS};
 use seal_air::transact::TransactAir;
 
 use crate::tests_transact::test_scope;
@@ -164,7 +164,7 @@ fn bad_rows(t: &RowMajorMatrix<F>, pv: &[F]) -> Vec<usize> {
     let mut rows: Vec<usize> = check_all_constraints(&Air81::new(), t, pv, None)
         .failures
         .iter()
-        .map(|f| f.row)
+        .map(|f| f.row / STEPS)
         .collect();
     rows.sort_unstable();
     rows.dedup();
@@ -180,31 +180,25 @@ fn at(b: usize, o: usize) -> usize {
     Layout::at(b, o)
 }
 
-/// Recompute every row's permutation columns from its input lanes.
+/// The statement constraints read the final row of each BLAKE3 block.
+fn cell(t: &mut RowMajorMatrix<F>, block: usize, col: usize) -> &mut F {
+    &mut t.values[((block + 1) * STEPS - 1) * WIDTH + col]
+}
+
+fn output_of(t: &RowMajorMatrix<F>, block: usize) -> Digest {
+    let start = ((block + 1) * STEPS - 1) * WIDTH;
+    blake3::output(&t.values[start..start + WIDTH])
+}
+
+/// Rebuild all compression rows after changing a statement input.
 fn rebuild(t: &mut RowMajorMatrix<F>) {
-    let air = Air81::new();
-    let (full, partial) = air.constants();
-    let inputs: Vec<[F; 16]> = t
-        .values
-        .chunks_exact(WIDTH)
-        .map(|r| core::array::from_fn(|j| r[j]))
-        .collect();
-    let perms = generate_trace_rows::<F, 16, 3, 0, HALF_FULL, PARTIAL>(inputs, full, partial, 0);
-    for (row, perm) in t
-        .values
-        .chunks_exact_mut(WIDTH)
-        .zip(perms.values.chunks_exact(P1W))
-    {
-        row[..P1W].copy_from_slice(perm);
+    for rows in t.values.chunks_exact_mut(STEPS * WIDTH) {
+        let last = &rows[(STEPS - 1) * WIDTH..];
+        let input = blake3::input(last);
+        let aux = core::array::from_fn(|i| last[blake3::AUX + i]);
+        let extra = last[blake3::WIDTH..].to_vec();
+        blake3::write_block(rows, WIDTH, &input, &aux, &extra);
     }
-}
-
-fn cell(t: &mut RowMajorMatrix<F>, row: usize, col: usize) -> &mut F {
-    &mut t.values[row * WIDTH + col]
-}
-
-fn output_of(t: &RowMajorMatrix<F>, row: usize) -> Digest {
-    poseidon::output(&t.values[row * WIDTH..(row + 1) * WIDTH])
 }
 
 #[test]
@@ -233,12 +227,15 @@ fn enabled_zero_share_input_requires_a_nonzero_commitment_witness() {
         index,
         path: Box::new(world.tree.path(index)),
     };
-    inputs[1] = Input::Dummy { rho: [F::ZERO; 8] };
+    inputs[1] = Input::Dummy {
+        rho: [F::ZERO; DIGEST],
+    };
     let w = world.witness(inputs, 0);
     let (mut trace, pv) = trace_pv(&w);
     assert!(bad_rows(&trace, &pv).is_empty());
     let row = at(0, row::IN_CM);
-    trace.values[row * WIDTH + CM_NONZERO..(row + 1) * WIDTH].fill(F::ZERO);
+    let start = ((row + 1) * STEPS - 1) * WIDTH;
+    trace.values[start + CM_NONZERO..start + WIDTH].fill(F::ZERO);
     assert_eq!(bad_rows(&trace, &pv), vec![row]);
 }
 
@@ -323,7 +320,7 @@ fn other_shapes() {
     let rows: Vec<usize> = check_all_constraints(&air, &t, &pv, None)
         .failures
         .iter()
-        .map(|f| f.row)
+        .map(|f| f.row / STEPS)
         .collect();
     assert!(
         !rows.is_empty() && rows.iter().all(|&r| r == air.layout.cons),
@@ -358,7 +355,7 @@ fn shares_one_pool_with_transact() {
     };
     assert_eq!(
         tx::input_nullifier(&spend5, &world.asset, &test_scope())[..],
-        pv[l.pv.nf[4]..l.pv.nf[4] + 8]
+        pv[l.pv.nf[4]..l.pv.nf[4] + DIGEST]
     );
     // The output note, inserted into the tree, is spent by a TransactAir<2, 3> withdrawal.
     let out = w.outputs[0].note(&world.alice, &world.asset);
@@ -448,10 +445,12 @@ fn each_tamper_class_is_rejected() {
     let (mut t, mut pv) = trace_pv(&world.eight());
     let aave = position_id(&TOKEN, MODE_AAVE);
     for m in 0..6 {
-        *cell(&mut t, at(0, row::OUT_CM1), 9 + m) = aave[m];
+        let [lo, hi] = crate::hash::words(aave[m]);
+        *cell(&mut t, at(0, row::OUT_CM1), 18 + 2 * m) = lo;
+        *cell(&mut t, at(0, row::OUT_CM1), 19 + 2 * m) = hi;
     }
     rebuild(&mut t);
-    pv[l.pv.cm_out[0]..l.pv.cm_out[0] + 8].copy_from_slice(&output_of(&t, at(0, row::OUT_CM)));
+    pv[l.pv.cm_out[0]..l.pv.cm_out[0] + DIGEST].copy_from_slice(&output_of(&t, at(0, row::OUT_CM)));
     assert_eq!(
         bad_rows(&t, &pv),
         vec![at(0, row::OUT_CM1)],
@@ -501,7 +500,7 @@ fn each_tamper_class_is_rejected() {
     for r in at(0, row::IN_PK)..=at(0, row::IN_CM) {
         *cell(&mut t, r, R) = F::ONE;
     }
-    *cell(&mut t, at(0, row::IN_CM), 8) = F::ONE;
+    *cell(&mut t, at(0, row::IN_CM), DIGEST) = F::ONE;
     rebuild(&mut t);
     assert!(
         bad_rows(&t, &pv).contains(&at(0, row::IN_CM)),
@@ -511,12 +510,14 @@ fn each_tamper_class_is_rejected() {
     // A dummy dressed as note 2 (tag TAG_NF, its index, X = its commitment) to reproduce its
     // nullifier and so block it: input 0 is a dummy, note 2 is spent by input 1.
     let (mut t, mut pv) = trace_pv(&world.three());
-    let real: Vec<F> = pv[l.pv.nf[1]..l.pv.nf[1] + 8].to_vec();
+    let real: Vec<F> = pv[l.pv.nf[1]..l.pv.nf[1] + DIGEST].to_vec();
     let cm2 = world.notes[2].commitment();
     let (nk_r, nf_r) = (at(0, row::NK), at(0, row::NF));
-    *cell(&mut t, nk_r, 0) = F::from_u32(TAG_NF);
-    *cell(&mut t, nk_r, 9) = F::from_u32(OFFSET + 2);
-    for m in 0..8 {
+    let tag = crate::note::tagged(TAG_NF);
+    *cell(&mut t, nk_r, 0) = tag[0];
+    *cell(&mut t, nk_r, 1) = tag[1];
+    *cell(&mut t, nk_r, 18) = F::from_u32(OFFSET + 2);
+    for m in 0..DIGEST {
         *cell(&mut t, nk_r, R + m) = cm2[m];
         *cell(&mut t, nf_r, m) = cm2[m];
     }
@@ -525,13 +526,13 @@ fn each_tamper_class_is_rejected() {
     }
     rebuild(&mut t);
     let nk = output_of(&t, nk_r);
-    for m in 0..8 {
-        *cell(&mut t, nf_r, 8 + m) = nk[m];
+    for m in 0..DIGEST {
+        *cell(&mut t, nf_r, DIGEST + m) = nk[m];
     }
     rebuild(&mut t);
-    pv[l.pv.nf[0]..l.pv.nf[0] + 8].copy_from_slice(&output_of(&t, nf_r));
+    pv[l.pv.nf[0]..l.pv.nf[0] + DIGEST].copy_from_slice(&output_of(&t, nf_r));
     assert_eq!(
-        &pv[l.pv.nf[0]..l.pv.nf[0] + 8],
+        &pv[l.pv.nf[0]..l.pv.nf[0] + DIGEST],
         &real[..],
         "the forged dummy reproduces the nullifier"
     );
@@ -548,9 +549,9 @@ fn each_tamper_class_is_rejected() {
     // A nullifier published in another input's slot.
     let (t, mut pv) = trace_pv(&world.eight());
     let (a, b) = (l.pv.nf[1], l.pv.nf[2]);
-    let nf1: Vec<F> = pv[a..a + 8].to_vec();
-    pv.copy_within(b..b + 8, a);
-    pv[b..b + 8].copy_from_slice(&nf1);
+    let nf1: Vec<F> = pv[a..a + DIGEST].to_vec();
+    pv.copy_within(b..b + DIGEST, a);
+    pv[b..b + DIGEST].copy_from_slice(&nf1);
     let rows = bad_rows(&t, &pv);
     assert!(
         rows.contains(&at(1, row::NF)) && rows.contains(&at(2, row::NF)),

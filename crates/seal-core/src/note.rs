@@ -10,7 +10,7 @@ use seal_air::params::{
 use crate::F;
 use crate::hash::{Block, DIGEST, Digest, compress, from_bytes, hash_block, write_words};
 pub use crate::statement::Scope;
-use seal_air::params::{ASSET_WORDS, BLOCK_LIMBS, SK_WORDS, TAG_LIMBS};
+use seal_air::params::{ASSET_WORDS, BLOCK_LIMBS, DOMAIN_LIMBS, SK_WORDS};
 use seal_air::trace::blake3::pair;
 
 pub type Sk = [F; SK_LEN];
@@ -37,19 +37,19 @@ pub fn random_digest<R: rand::Rng>(rng: &mut R) -> Digest {
 /// The first four bytes are the domain tag in ASCII.
 pub fn tagged(tag: u32) -> Block {
     let mut block = [F::ZERO; BLOCK_LIMBS];
-    block[..TAG_LIMBS].copy_from_slice(&pair(tag.swap_bytes()));
+    block[..DOMAIN_LIMBS].copy_from_slice(&pair(tag.swap_bytes()));
     block
 }
 pub fn pk_input(sk: &Sk) -> Block {
     let mut block = tagged(TAG_PK);
-    write_words(&mut block[TAG_LIMBS..][..SK_WORDS], sk);
+    write_words(&mut block[DOMAIN_LIMBS..][..SK_WORDS], sk);
     block
 }
 
 pub fn owner_input(tag: u32, pk: &Digest, blind: &[F; BLIND_LEN]) -> Block {
     let mut block = tagged(tag);
-    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pk);
-    write_words(&mut block[TAG_LIMBS + DIGEST..], blind);
+    block[DOMAIN_LIMBS..][..DIGEST].copy_from_slice(pk);
+    write_words(&mut block[DOMAIN_LIMBS + DIGEST..], blind);
     block
 }
 /// `pk = out(TAG_PK ‖ sk ‖ 0^7)`.
@@ -125,8 +125,8 @@ impl Owner {
 
 pub fn cm1_input(pre: &Digest, asset: &Asset) -> Block {
     let mut block = tagged(TAG_NOTE);
-    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pre);
-    write_words(&mut block[TAG_LIMBS + DIGEST..][..ASSET_WORDS], asset);
+    block[DOMAIN_LIMBS..][..DIGEST].copy_from_slice(pre);
+    write_words(&mut block[DOMAIN_LIMBS + DIGEST..][..ASSET_WORDS], asset);
     block
 }
 
@@ -154,7 +154,7 @@ impl Note {
 }
 
 /// First lane of the scope in a nullifier key's input (after tag, key and the two index lanes).
-pub const SCOPE_LANE: usize = TAG_LIMBS + SK_WORDS + 4;
+pub const SCOPE_LANE: usize = DOMAIN_LIMBS + SK_WORDS + 4;
 
 pub fn index_words(index: u32) -> [F; 4] {
     let [lo, hi] = pair(index);
@@ -162,8 +162,8 @@ pub fn index_words(index: u32) -> [F; 4] {
 }
 pub fn nk_input(tag: u32, key: &Sk, index: u32, scope: &Scope) -> Block {
     let mut block = tagged(tag);
-    write_words(&mut block[TAG_LIMBS..][..SK_WORDS], key);
-    block[TAG_LIMBS + SK_WORDS..SCOPE_LANE].copy_from_slice(&index_words(index));
+    write_words(&mut block[DOMAIN_LIMBS..][..SK_WORDS], key);
+    block[DOMAIN_LIMBS + SK_WORDS..SCOPE_LANE].copy_from_slice(&index_words(index));
     write_words(&mut block[SCOPE_LANE..], scope);
     block
 }
@@ -259,7 +259,7 @@ mod tests {
         };
         let cm = note.commitment();
         // A dummy with rho = cm, the same key and index, still differs from the real nullifier.
-        let scope = [F::ZERO; SCOPE_LEN];
+        let scope = [F::ZERO; seal_air::params::SCOPE_LEN];
         assert_ne!(
             nullifier_dummy(&sk, &cm, 3, &scope),
             nullifier(&sk, &cm, 3, &scope)
@@ -289,27 +289,37 @@ mod tests {
                 .map(|x| std::format!("{:08x}", x.as_canonical_u32()))
                 .collect()
         };
+        let digest = |d: &Digest| -> String {
+            crate::hash::digest_word(d)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
         let nf_eth = nullifier(&sk, &cm, 7, &eth);
         let nf_base = nullifier(&sk, &cm, 7, &base);
         std::eprintln!(
             "scope_vectors: scope(1) {} scope(8453) {} cm {} nf(1) {} nf(8453) {}",
             hex(&eth),
             hex(&base),
-            hex(&cm),
-            hex(&nf_eth),
-            hex(&nf_base)
+            digest(&cm),
+            digest(&nf_eth),
+            digest(&nf_base)
         );
         // Identical notes at identical indices in two scopes: different nullifiers.
+        assert_eq!(
+            digest(&cm),
+            "3db53253b76f2182ede08704cd2546c538a2646d840ce73f5d27b5dc90fc0d47"
+        );
         assert_ne!(nf_eth, nf_base);
         // The scope reaches the nullifier only through the key's five free lanes.
         assert_eq!(nf_eth, compress(&cm, &out(nk_input(TAG_NF, &sk, 7, &eth))));
         assert_eq!(hex(&eth), SCOPE_ETH);
         assert_eq!(hex(&base), SCOPE_BASE);
-        assert_eq!(hex(&nf_eth), NF_ETH);
-        assert_eq!(hex(&nf_base), NF_BASE);
+        assert_eq!(digest(&nf_eth), NF_ETH);
+        assert_eq!(digest(&nf_base), NF_BASE);
     }
     const SCOPE_ETH: &str = "0ec87e903e845cb108d097840e91d56e2908093e";
     const SCOPE_BASE: &str = "118de93725cc61dc11b97f031a84effc1eea9dfc";
-    const NF_ETH: &str = "23601f7c306ddfc702248f8f604e0a7e4deee60a089b7f26497cc896350b3fba";
-    const NF_BASE: &str = "651f727333edf9f717b87bdc5e764fb53e1d8f3d7148fa5726e38e3e32ac31b0";
+    const NF_ETH: &str = "b6807e045b7b7f2038b699822d2c4c628a7824fd5e426c385b5e1786b204ac84";
+    const NF_BASE: &str = "4406b5464669946eb8a956b6efcf151621c4ad0466f4b71cf6ba6ebc82141d2d";
 }

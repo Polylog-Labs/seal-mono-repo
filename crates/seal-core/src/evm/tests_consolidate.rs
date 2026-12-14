@@ -59,13 +59,13 @@ fn consolidate_shape() {
     let s = Shape::consolidate(&P100);
     assert_eq!(
         (s.log_n, s.log_lde, s.width, s.chunks, s.num_public()),
-        (13, 23, 690, 8, 173)
+        (14, 22, 418, 8, 173)
     );
-    assert_eq!(s.log_arities, vec![3, 3, 3, 3, 2]);
-    assert_eq!(s.num_opened(), 10 + 2 * 695 + 80);
+    assert_eq!(s.log_arities, vec![3, 3, 3, 3, 3]);
+    assert_eq!(s.num_opened(), 10 + 2 * 423 + 80);
     let v = Verifier::consolidate(&P100);
-    assert_eq!(v.constraints.len(), 2886);
-    assert_eq!(v.periodic.len(), 30);
+    assert_eq!(v.constraints.len(), 2902);
+    assert_eq!(v.periodic.len(), 34);
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn consolidate_swapped_statements_are_rejected_by_both() {
     );
 }
 
-/// The generated verifier's periodic evaluation (block columns at ζ^8 from 64 coefficients,
+/// The generated verifier's periodic evaluation (block columns at ζ^512 from 32 coefficients,
 /// full-length columns as sparse Lagrange sums) equals the flat verifier's (every column
-/// repeated to 8192 rows, interpolated at ζ).
+/// repeated to 16384 rows, interpolated at ζ).
 #[test]
 fn split_periodic_evaluation_equals_full_length() {
     use p3_field::BasedVectorSpace;
@@ -193,36 +193,36 @@ fn split_periodic_evaluation_equals_full_length() {
             plan.sparse.len(),
             plan.rows.len()
         ),
-        (4, 5, 25, 497)
+        (5, 9, 25, 497)
     );
     let full = Verifier::consolidate(&P100).periodic;
     let mut rng = StdRng::seed_from_u64(5);
     for _ in 0..3 {
         let z = EF::from_basis_coefficients_fn(|_| F::from_u32(rng.random::<u32>() % P));
         assert_eq!(
-            plan.eval(&periodic, 13, z),
-            constraints::periodic_at(&full, 13, z)
+            plan.eval(&periodic, 14, z),
+            constraints::periodic_at(&full, 14, z)
         );
     }
 }
 
 /// The fold the Solidity verifier runs (BLAKE3 prefix, then the compiled program,
-/// group by group) equals the Horner fold of the 2886 symbolic constraints.
+/// group by group) equals the Horner fold of the 2902 symbolic constraints.
 #[test]
 fn compiled_consolidate_fold_equals_symbolic_fold() {
     use p3_field::BasedVectorSpace;
     use rand::RngExt;
     let air = ConsolidateAir::<8, 1>::new();
     let cs = constraints::consolidate_constraints(&air);
-    assert_eq!(cs.len(), 2886);
-    let prefix = seal_air::constraints::blake3::num_constraints(690);
+    assert_eq!(cs.len(), 2902);
+    let prefix = seal_air::constraints::blake3::num_constraints(418);
     let prog = program::Program::compile(&cs[prefix..]);
     let mut rng = StdRng::seed_from_u64(99);
     let mut ef = || EF::from_basis_coefficients_fn(|_| F::from_u32(rng.random::<u32>() % P));
     for _ in 0..3 {
-        let local: Vec<EF> = (0..690).map(|_| ef()).collect();
-        let next: Vec<EF> = (0..690).map(|_| ef()).collect();
-        let per: Vec<EF> = (0..30).map(|_| ef()).collect();
+        let local: Vec<EF> = (0..418).map(|_| ef()).collect();
+        let next: Vec<EF> = (0..418).map(|_| ef()).collect();
+        let per: Vec<EF> = (0..34).map(|_| ef()).collect();
         let pv: Vec<F> = (0..173).map(|i| F::from_u32(i * 77 + 5)).collect();
         let (a, b, c, alpha) = (ef(), ef(), ef(), ef());
         let env = constraints::Env {

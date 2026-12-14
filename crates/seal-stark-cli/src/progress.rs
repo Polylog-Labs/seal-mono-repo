@@ -299,7 +299,7 @@ fn rows(slots: usize, real: usize, client_secs: f64) -> Vec<Row> {
     }
     for (label, note) in [
         ("K", "keccak-256 digest of the slot values"),
-        ("W", "Poseidon wrap"),
+        ("W", "BLAKE3 wrap"),
         ("R", "root proof, keccak config (EVM)"),
     ] {
         rows.push(Row {
@@ -586,7 +586,7 @@ mod tests {
                 "                    │",
                 "K      0/1          ·                    keccak-256 digest of the slot values",
                 "                    │",
-                "W      0/1          ·                    Poseidon wrap",
+                "W      0/1          ·                    BLAKE3 wrap",
                 "                    │",
                 "R      0/1          ·                    root proof, keccak config (EVM)",
             ]

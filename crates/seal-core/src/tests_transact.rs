@@ -5,11 +5,11 @@
 use p3_air::check_all_constraints;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_matrix::dense::RowMajorMatrix;
-use p3_poseidon1_air::generate_trace_rows;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use seal_air::params::DIGEST;
 use seal_air::params::TAG_NF;
-use seal_air::trace::poseidon::{self, HALF_FULL, P1W, PARTIAL};
+use seal_air::trace::blake3::{self, STEPS};
 use seal_air::transact::{ALO, C, CM_NONZERO, Layout, QUOTIENT_CHUNKS, R, S, TransactAir, WIDTH};
 
 use crate::F;
@@ -172,7 +172,7 @@ pub(crate) fn violations(trace: &RowMajorMatrix<F>, pv: &[F]) -> Vec<(usize, usi
     check_all_constraints(&air, trace, pv, None)
         .failures
         .iter()
-        .map(|f| (f.constraint, f.row))
+        .map(|f| (f.constraint, f.row / STEPS))
         .collect()
 }
 
@@ -204,14 +204,15 @@ fn enabled_zero_share_input_requires_a_nonzero_commitment_witness() {
     };
     let dummy = Input::Dummy {
         sk: world.alice,
-        rho: [F::ZERO; 8],
+        rho: [F::ZERO; DIGEST],
     };
     let outputs = core::array::from_fn(|_| world.to(pk(&world.alice), 0));
     let w = world.witness3([spend, dummy], outputs, 0);
     let (mut trace, pv) = trace_pv(&w);
     assert!(bad_rows(&trace, &pv).is_empty());
     let row = lay().inputs[0].cm;
-    trace.values[row * WIDTH + CM_NONZERO..(row + 1) * WIDTH].fill(F::ZERO);
+    let start = ((row + 1) * STEPS - 1) * WIDTH;
+    trace.values[start + CM_NONZERO..start + WIDTH].fill(F::ZERO);
     assert_eq!(bad_rows(&trace, &pv), vec![row]);
 }
 
@@ -219,31 +220,25 @@ fn lay() -> Layout {
     Layout::new(2, 3)
 }
 
-/// Recompute every row's permutation columns from its input lanes.
+/// The statement constraints read the final row of each BLAKE3 block.
+fn cell(t: &mut RowMajorMatrix<F>, block: usize, col: usize) -> &mut F {
+    &mut t.values[((block + 1) * STEPS - 1) * WIDTH + col]
+}
+
+fn output_of(t: &RowMajorMatrix<F>, block: usize) -> Digest {
+    let start = ((block + 1) * STEPS - 1) * WIDTH;
+    blake3::output(&t.values[start..start + WIDTH])
+}
+
+/// Rebuild all compression rows after changing a statement input.
 fn rebuild(t: &mut RowMajorMatrix<F>) {
-    let air = Air23::new();
-    let (full, partial) = air.constants();
-    let inputs: Vec<[F; 16]> = t
-        .values
-        .chunks_exact(WIDTH)
-        .map(|r| core::array::from_fn(|j| r[j]))
-        .collect();
-    let perms = generate_trace_rows::<F, 16, 3, 0, HALF_FULL, PARTIAL>(inputs, full, partial, 0);
-    for (row, perm) in t
-        .values
-        .chunks_exact_mut(WIDTH)
-        .zip(perms.values.chunks_exact(P1W))
-    {
-        row[..P1W].copy_from_slice(perm);
+    for rows in t.values.chunks_exact_mut(STEPS * WIDTH) {
+        let last = &rows[(STEPS - 1) * WIDTH..];
+        let input = blake3::input(last);
+        let aux = core::array::from_fn(|i| last[blake3::AUX + i]);
+        let extra = last[blake3::WIDTH..].to_vec();
+        blake3::write_block(rows, WIDTH, &input, &aux, &extra);
     }
-}
-
-fn cell(t: &mut RowMajorMatrix<F>, row: usize, col: usize) -> &mut F {
-    &mut t.values[row * WIDTH + col]
-}
-
-fn output_of(t: &RowMajorMatrix<F>, row: usize) -> [F; 8] {
-    poseidon::output(&t.values[row * WIDTH..(row + 1) * WIDTH])
 }
 
 /// Overwrite a note's limbs: its `CM` lanes, `R` (rotated along its range rows) and the range
@@ -251,7 +246,9 @@ fn output_of(t: &RowMajorMatrix<F>, row: usize) -> [F; 8] {
 /// permutations.
 fn set_limbs(t: &mut RowMajorMatrix<F>, cm: usize, range: usize, limbs: [F; 8]) {
     for m in 0..8 {
-        *cell(t, cm, 8 + m) = limbs[m];
+        let [lo, hi] = crate::hash::words(limbs[m]);
+        *cell(t, cm, DIGEST + 2 * m) = lo;
+        *cell(t, cm, DIGEST + 2 * m + 1) = hi;
     }
     for r in cm..range {
         for m in 0..8 {
@@ -278,12 +275,12 @@ fn regen_s(t: &mut RowMajorMatrix<F>) {
     let l = lay();
     let sigma = &l.periodic_columns()[l.per.sigma];
     let mut s = [F::ZERO; 8];
-    for r in 0..l.rows {
+    for r in 0..l.rows / STEPS {
         for m in 0..8 {
             *cell(t, r, S + m) = s[m];
         }
         for m in 0..8 {
-            s[m] += sigma[r] * t.values[r * WIDTH + R + m];
+            s[m] += sigma[r] * *cell(t, r, R + m);
         }
     }
 }
@@ -292,10 +289,10 @@ fn regen_s(t: &mut RowMajorMatrix<F>) {
 fn refresh_pv(t: &RowMajorMatrix<F>, pv: &mut [F]) {
     let l = lay();
     for (i, ir) in l.inputs.iter().enumerate() {
-        pv[l.pv.nf[i]..l.pv.nf[i] + 8].copy_from_slice(&output_of(t, ir.nf));
+        pv[l.pv.nf[i]..l.pv.nf[i] + DIGEST].copy_from_slice(&output_of(t, ir.nf));
     }
     for (j, or) in l.outputs.iter().enumerate() {
-        pv[l.pv.cm_out[j]..l.pv.cm_out[j] + 8].copy_from_slice(&output_of(t, or.cm));
+        pv[l.pv.cm_out[j]..l.pv.cm_out[j] + DIGEST].copy_from_slice(&output_of(t, or.cm));
     }
 }
 
@@ -489,7 +486,9 @@ fn each_tamper_class_is_rejected() {
     let (mut t, mut pv) = trace_pv(&world.transfer());
     let other = asset_id(&[0xb0; 20]);
     for m in 0..6 {
-        *cell(&mut t, o0.cm1, 9 + m) = other[m];
+        let [lo, hi] = crate::hash::words(other[m]);
+        *cell(&mut t, o0.cm1, 18 + 2 * m) = lo;
+        *cell(&mut t, o0.cm1, 19 + 2 * m) = hi;
     }
     rebuild(&mut t);
     refresh_pv(&t, &mut pv);
@@ -500,7 +499,9 @@ fn each_tamper_class_is_rejected() {
     let (mut t, mut pv) = trace_pv(&world.withdraw());
     let aave = position_id(&TOKEN, MODE_AAVE);
     for m in 0..6 {
-        *cell(&mut t, o0.cm1, 9 + m) = aave[m];
+        let [lo, hi] = crate::hash::words(aave[m]);
+        *cell(&mut t, o0.cm1, 18 + 2 * m) = lo;
+        *cell(&mut t, o0.cm1, 19 + 2 * m) = hi;
     }
     rebuild(&mut t);
     refresh_pv(&t, &mut pv);
@@ -531,21 +532,22 @@ fn each_tamper_class_is_rejected() {
 
     // A dummy dressed as note 0 (tag TAG_NF, key sk, index, X = cm) to reproduce its nullifier.
     let (mut t, mut pv) = trace_pv(&world.withdraw());
-    let real_nf = pv[l.pv.nf[0]..l.pv.nf[0] + 8].to_vec();
+    let real_nf = pv[l.pv.nf[0]..l.pv.nf[0] + DIGEST].to_vec();
     let cm0 = world.notes[0].commitment();
-    *cell(&mut t, i1.nk, 0) = F::from_u32(TAG_NF);
-    *cell(&mut t, i1.nk, 9) = F::from_u32(5);
-    *cell(&mut t, i1.nk, 0) = F::from_u32(TAG_NF);
-    for m in 0..8 {
+    let tag = crate::note::tagged(TAG_NF);
+    *cell(&mut t, i1.nk, 0) = tag[0];
+    *cell(&mut t, i1.nk, 1) = tag[1];
+    *cell(&mut t, i1.nk, 18) = F::from_u32(5);
+    for m in 0..DIGEST {
         *cell(&mut t, i1.nf, m) = cm0[m];
     }
     rebuild(&mut t);
     let nk = output_of(&t, i1.nk);
-    for m in 0..8 {
-        *cell(&mut t, i1.nf, 8 + m) = nk[m];
+    for m in 0..DIGEST {
+        *cell(&mut t, i1.nf, DIGEST + m) = nk[m];
     }
     for r in i1.nk..i1.range + 8 {
-        for m in 0..8 {
+        for m in 0..DIGEST {
             *cell(&mut t, r, C + m) = nk[m];
         }
         *cell(&mut t, r, ALO) = F::ZERO;
@@ -556,7 +558,7 @@ fn each_tamper_class_is_rejected() {
     rebuild(&mut t);
     refresh_pv(&t, &mut pv);
     assert_eq!(
-        &pv[l.pv.nf[1]..l.pv.nf[1] + 8],
+        &pv[l.pv.nf[1]..l.pv.nf[1] + DIGEST],
         &real_nf[..],
         "the forged dummy reproduces the nullifier"
     );
@@ -663,8 +665,8 @@ fn honest_proofs_verify() {
         );
         let l = lay();
         nfs.extend(
-            pv[l.pv.nf[0]..l.pv.nf[0] + 16]
-                .chunks(8)
+            pv[l.pv.nf[0]..l.pv.nf[0] + 2 * DIGEST]
+                .chunks(DIGEST)
                 .map(|c| c.to_vec()),
         );
         for i in [
@@ -740,14 +742,14 @@ fn transact_constraint_dag_is_pinned() {
     );
     assert_eq!(
         (c.len(), WIDTH, BaseAir::<F>::num_public_values(&air)),
-        (486, 207, 76)
+        (3064, 411, 124)
     );
     assert_eq!(
         h,
-        "c8211c313fa4f2f9b9688cf66107b455a36be6cb6dbc4bcfafc7d442fd300936"
+        "e7c939f2918a69c184eebee5137f0d13be1958597214345a7738073b0eed520b"
     );
     assert_eq!(
         hp,
-        "2e688b4d3c4c029f3462816d9f4ef925e75285b9e0afb02eead1477b1f81ff64"
+        "ebcfe46e6d55827883a746dadab7b37345bfec2c4570c50f1517af3f0b1cf8a0"
     );
 }

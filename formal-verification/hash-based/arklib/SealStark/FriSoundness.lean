@@ -26,11 +26,15 @@ structure Round where
   degree : ℕ
   threshold : ℕ
 
+/-- The three constructors identify operations. These thresholds use the BLAKE3
+trace heights and do not depend on the legacy opening-layout constants. -/
 def schedule : ClientOpenings.Profile → List Round
-  | .transactP100T => [⟨.eight,16,64,2162⟩, ⟨.eight,13,8,271⟩, ⟨.eight,10,1,34⟩]
-  | .consolidateP100T => [⟨.eight,17,128,4389⟩, ⟨.eight,14,16,549⟩,
-      ⟨.eight,11,2,69⟩, ⟨.two,10,1,35⟩]
-  | .transactP100 => [⟨.eight,15,64,1630⟩, ⟨.eight,12,8,204⟩, ⟨.eight,9,1,26⟩]
+  | .transactP100T => [⟨.eight,18,2048,24458⟩, ⟨.eight,15,256,3058⟩,
+      ⟨.eight,12,32,383⟩, ⟨.eight,9,4,48⟩, ⟨.four,7,1,12⟩]
+  | .consolidateP100T => [⟨.eight,19,4096,49652⟩, ⟨.eight,16,512,6207⟩,
+      ⟨.eight,13,64,776⟩, ⟨.eight,10,8,97⟩, ⟨.eight,7,1,13⟩]
+  | .transactP100 => [⟨.eight,17,2048,18432⟩, ⟨.eight,14,256,2304⟩,
+      ⟨.eight,11,32,288⟩, ⟨.eight,8,4,36⟩, ⟨.four,6,1,9⟩]
 
 noncomputable local instance : DecidableEq Ext5 := Classical.typeDecidableEq _
 
@@ -63,14 +67,13 @@ theorem constantBudget {bits n ℓ A : ℕ} (budget : ℓ*n.choose 2 * 2^bits �
 private theorem allBudgets (p : ClientOpenings.Profile) (r : Round) (hr : r ∈ schedule p) :
     CurveBudget 114 (2^r.height) r.degree (2^r.arity.log-1) r.threshold := by
   cases p <;> simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at hr
-  all_goals rcases hr with (rfl | rfl | h)
-  all_goals try rcases h with (rfl | rfl)
+  all_goals rcases hr with (rfl | rfl | rfl | rfl | rfl)
   all_goals dsimp only [Arity.log]
   all_goals solve
     | apply constantBudget; norm_num [Nat.choose_two_right]
-    | apply johnsonBudget (r := 1/32) (η := 1/576) (m := 9) <;> norm_num [johnsonRhoMinus]
-    | apply johnsonBudget (r := 1/32) (η := 1/448) (m := 7) <;> norm_num [johnsonRhoMinus]
-    | apply johnsonBudget (r := 181/4096) (η := (181/4096)/8) (m := 4) <;> norm_num [johnsonRhoMinus]
+    | apply johnsonBudget (r := 181/2048) (η := (181/2048)/18) (m := 9) <;> norm_num [johnsonRhoMinus]
+    | apply johnsonBudget (r := 181/2048) (η := (181/2048)/14) (m := 7) <;> norm_num [johnsonRhoMinus]
+    | apply johnsonBudget (r := 1/8) (η := 1/64) (m := 4) <;> norm_num [johnsonRhoMinus]
 
 noncomputable local instance : SampleableType Ext5 := SampleableType.ofFintype Ext5
 

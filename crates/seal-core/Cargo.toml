@@ -29,8 +29,6 @@ p3-koala-bear = { workspace = true, optional = true }
 # Proving, traces, keys and the generators (feature `prover`).
 p3-matrix = { workspace = true, optional = true }
 p3-monty-31 = { workspace = true, optional = true }
-p3-poseidon1 = { workspace = true, optional = true }
-p3-poseidon1-air = { workspace = true, optional = true }
 p3-security = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 postcard = { workspace = true, optional = true }
@@ -52,8 +50,6 @@ prover = [
   "hash",
   "dep:p3-matrix",
   "dep:p3-monty-31",
-  "dep:p3-poseidon1",
-  "dep:p3-poseidon1-air",
   "dep:p3-security",
   "dep:serde",
   "dep:postcard",

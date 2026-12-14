@@ -27,7 +27,7 @@ use p3_field::PrimeCharacteristicRing;
 use crate::F;
 use crate::constraints::blake3;
 use crate::constraints::{merkle, note, public, register, value};
-use crate::params::TAG_LIMBS;
+use crate::params::DOMAIN_LIMBS;
 use crate::params::{ASSET_LIMBS, DIGEST, SCOPE_LEN, SHARE_LIMBS};
 use crate::trace::blake3::{AUX, expand, input, output};
 pub use crate::trace::transact::*;
@@ -138,21 +138,21 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
                 &in_l,
                 &out_l,
                 k,
-                &in_n[TAG_LIMBS..TAG_LIMBS + DIGEST],
+                &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST],
             );
         }
         {
             let mut b = builder.when(per[ps.pre]);
             note::enforce_pre_row_kind(&mut b, &in_l, k);
-            note::enforce_chain(&mut b, &out_l, &in_n[TAG_LIMBS..TAG_LIMBS + DIGEST]);
+            note::enforce_chain(&mut b, &out_l, &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.nkp]);
             note::enforce_nkp_row(&mut b, &in_l, &out_l, k, (l[ALO], l[AHI]), &c_l, scope, l);
             note::enforce_chain(
                 &mut b,
-                &arr(&in_l, TAG_LIMBS),
-                &in_n[TAG_LIMBS..TAG_LIMBS + DIGEST],
+                &arr(&in_l, DOMAIN_LIMBS),
+                &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST],
             );
         }
         {
@@ -286,6 +286,6 @@ mod tests {
         let (count, degree) = shape(&TransactAir::<2, 3>::new());
         std::println!("TransactAir<2, 3>: {count} constraints, degree {degree}, width {WIDTH}");
         assert_eq!(degree, 4);
-        assert_eq!(count, 3048);
+        assert_eq!(count, 3064);
     }
 }

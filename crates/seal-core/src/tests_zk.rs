@@ -152,6 +152,11 @@ fn doc_parameters_match_the_live_configuration() {
     assert_eq!(d["consolidate_rows"], ConsolidateLayout::new(8, 1).rows);
     // Count the five field-sampling tapes in ProverCoins.prover, including
     // salts for every committed matrix, even when several share one leaf.
+    let batch = Profile {
+        log_blowup: d["batch_client_log_blowup"],
+        num_queries: d["batch_client_queries"],
+        ..P100
+    };
     for (label, profile, rows, width) in [
         (
             "transact_draws",
@@ -167,7 +172,7 @@ fn doc_parameters_match_the_live_configuration() {
         ),
         (
             "batch_client_draws",
-            P100,
+            batch,
             d["transact_rows"],
             seal_air::transact::WIDTH,
         ),
@@ -188,10 +193,10 @@ fn doc_parameters_match_the_live_configuration() {
         }
         let total = trace + quotient + randomizer + input_salts + fri_salts;
         assert_eq!(total, d[label]);
-        assert!(total <= 1 << 26, "ProverSampling.exhaustion budget");
+        assert!(total <= 1 << 28, "BLAKE3 draw budget, ZK §2");
     }
     // The batch client proof (P100, transact) is checked live by seal-agg's tests/zk.rs.
-    assert_conditions(&d, &P100, d["transact_rows"]);
+    assert_conditions(&d, &batch, d["transact_rows"]);
 
     let demo = transact_demo(&mut StdRng::seed_from_u64(45));
     let (proof, pv) = prove_transact(&P100T, &demo.transfer);
@@ -286,9 +291,9 @@ fn public_value_layout_matches_the_spec_tables() {
     assert_eq!(
         table,
         vec![
-            named(l.root, "root", 8),
-            named(l.nf[0], "nf", 16),
-            named(l.cm_out[0], "cmOut", 24),
+            named(l.root, "root", 16),
+            named(l.nf[0], "nf", 32),
+            named(l.cm_out[0], "cmOut", 48),
             named(l.pub_asset, "pubAsset", 6),
             named(l.public_out, "publicOut", 8),
             named(l.ctx, "ctx", 8),
@@ -307,9 +312,9 @@ fn public_value_layout_matches_the_spec_tables() {
     assert_eq!(
         table,
         vec![
-            named(l.root, "root", 8),
-            named(l.nf[0], "nf", 64),
-            named(l.cm_out[0], "cmOut", 8),
+            named(l.root, "root", 16),
+            named(l.nf[0], "nf", 128),
+            named(l.cm_out[0], "cmOut", 16),
             named(l.ctx, "ctx", 8),
             named(l.scope, "scope", 5),
         ]
@@ -324,17 +329,17 @@ fn public_value_layout_matches_the_spec_tables() {
 /// Named blocks `(name, offset, length)` of the transact public values: one per digest.
 fn transact_blocks() -> Vec<(String, usize, usize)> {
     let l = TransactLayout::new(2, 3).pv;
-    let mut b = vec![("root".to_string(), l.root, 8)];
+    let mut b = vec![("root".to_string(), l.root, 16)];
     b.extend(
         l.nf.iter()
             .enumerate()
-            .map(|(i, &o)| (format!("nf{i}"), o, 8)),
+            .map(|(i, &o)| (format!("nf{i}"), o, 16)),
     );
     b.extend(
         l.cm_out
             .iter()
             .enumerate()
-            .map(|(j, &o)| (format!("cmOut{j}"), o, 8)),
+            .map(|(j, &o)| (format!("cmOut{j}"), o, 16)),
     );
     b.extend([
         ("pubAsset".to_string(), l.pub_asset, 6),
@@ -348,17 +353,17 @@ fn transact_blocks() -> Vec<(String, usize, usize)> {
 
 fn consolidate_blocks() -> Vec<(String, usize, usize)> {
     let l = ConsolidateLayout::new(8, 1).pv;
-    let mut b = vec![("root".to_string(), l.root, 8)];
+    let mut b = vec![("root".to_string(), l.root, 16)];
     b.extend(
         l.nf.iter()
             .enumerate()
-            .map(|(i, &o)| (format!("nf{i}"), o, 8)),
+            .map(|(i, &o)| (format!("nf{i}"), o, 16)),
     );
     b.extend(
         l.cm_out
             .iter()
             .enumerate()
-            .map(|(j, &o)| (format!("cmOut{j}"), o, 8)),
+            .map(|(j, &o)| (format!("cmOut{j}"), o, 16)),
     );
     b.extend([
         ("ctx".to_string(), l.ctx, 8),
@@ -589,7 +594,7 @@ fn real_and_dummy_nullifiers_have_one_shape() {
 }
 
 /// KoalaBear's modulus.
-const P: f64 = 2_130_706_433.0;
+const DIGEST_RADIX: f64 = 65_536.0;
 
 /// Kolmogorov–Smirnov distance between two sorted samples.
 fn ks_two(a: &[u32], b: &[u32]) -> f64 {
@@ -613,7 +618,7 @@ fn ks_uniform(a: &[u32]) -> f64 {
     a.iter()
         .enumerate()
         .map(|(i, &v)| {
-            let f = v as f64 / P;
+            let f = v as f64 / DIGEST_RADIX;
             (f - i as f64 / n).abs().max(((i + 1) as f64 / n - f).abs())
         })
         .fold(0.0, f64::max)
@@ -644,7 +649,7 @@ fn real_and_dummy_nullifiers_are_statistically_alike() {
     let dummy: Vec<Digest> = (0..N)
         .map(|_| nullifier_dummy(&random_sk(&mut rng), &random_digest(&mut rng), 0, &sc))
         .collect();
-    let mut all: Vec<[u32; 8]> = real
+    let mut all: Vec<[u32; 16]> = real
         .iter()
         .chain(&dummy)
         .map(|d| d.map(|x| x.as_canonical_u32()))
@@ -655,7 +660,7 @@ fn real_and_dummy_nullifiers_are_statistically_alike() {
 
     let two = C * (2.0 / N as f64).sqrt();
     let one = C / (N as f64).sqrt();
-    for limb in 0..8 {
+    for limb in 0..16 {
         let sorted = |v: &[Digest]| {
             let mut s: Vec<u32> = v.iter().map(|d| d[limb].as_canonical_u32()).collect();
             s.sort_unstable();

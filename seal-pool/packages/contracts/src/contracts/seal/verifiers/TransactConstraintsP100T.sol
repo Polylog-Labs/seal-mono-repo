@@ -10,7 +10,7 @@ import { TransactP100TConstants } from "./generated/TransactP100TConstants.sol";
 ///  in the proof) ‖ α ‖ ζ (packed canonical) ‖ pv[NUM_PUBLIC] (canonical words). Returns three
 ///  packed extension words: the constraints folded at ζ, 1/Z_H(ζ) and the quotient at ζ.
 ///  The BLAKE3 loop precedes the 589 generated statement constraints.
-///  The complete stream contains 3048 assertions.
+///  The complete stream contains 3064 assertions.
 contract TransactConstraintsP100T is TransactP100TConstants {
     /// Data contract (runtime code = 0x00 ‖ tables), checked by the verifier's constructor.
     address internal immutable DATA;
@@ -28,18 +28,18 @@ contract TransactConstraintsP100T is TransactP100TConstants {
     uint256 internal constant M_ZTW = 0x620; // wide forms of ζ
     uint256 internal constant M_ZBW = 0x760; // wide forms of y^BABY
     uint256 internal constant M_PER = 0x8a0; // periodic columns at ζ
-    uint256 internal constant M_CH = 0xc20; // quotient chunk values
-    uint256 internal constant M_PVM = 0x1120; // public values
-    uint256 internal constant M_LD = 0x20a0; // ζ - g^r for the sparse periodic rows, then their inverses
-    uint256 internal constant M_SBC = 0x31e0; // ζ - 1, ζ - g^-1, their product
-    uint256 internal constant M_LP = 0x3240; // prefix products of the batch inversion
-    uint256 internal constant M_NAW = 0x4380; // wide forms of -α^k, k < KMAX
-    uint256 internal constant M_TMP = 0x58c0; // shared subexpressions of the constraint program
-    uint256 internal constant M_ZW = 0x6780; // y^k, k < BABY, y = ζ^(n/b), wide
-    uint256 internal constant M_LOC = 0x6b80; // trace row at ζ
-    uint256 internal constant M_NXT = 0xc0e0; // trace row at ζ·g (only the columns read)
-    uint256 internal constant M_DATA = 0x11640; // constraint tables
-    // Memory in use ends at 0x12680.
+    uint256 internal constant M_CH = 0xca0; // quotient chunk values
+    uint256 internal constant M_PVM = 0x11a0; // public values
+    uint256 internal constant M_LD = 0x2120; // ζ - g^r for the sparse periodic rows, then their inverses
+    uint256 internal constant M_SBC = 0x3260; // ζ - 1, ζ - g^-1, their product
+    uint256 internal constant M_LP = 0x32c0; // prefix products of the batch inversion
+    uint256 internal constant M_NAW = 0x4400; // wide forms of -α^k, k < KMAX
+    uint256 internal constant M_TMP = 0x5940; // shared subexpressions of the constraint program
+    uint256 internal constant M_ZW = 0x6800; // y^k, k < BABY, y = ζ^(n/b), wide
+    uint256 internal constant M_LOC = 0x6c00; // trace row at ζ
+    uint256 internal constant M_NXT = 0x9f60; // trace row at ζ·g (only the columns read)
+    uint256 internal constant M_DATA = 0xd2c0; // constraint tables
+    // Memory in use ends at 0xe640.
 
     constructor(address data) {
         DATA = data;
@@ -478,10 +478,10 @@ contract TransactConstraintsP100T is TransactP100TConstants {
                 eqv(out, xor16(a, b, mul(16, k), 0))
                 eqv(word(M_NXT, i), out)
             }
-            function rootG(q, mid, j) {
-                gate(selector(3))
-                let a := lane(mid, 1)
-                let c := lane(mid, 3)
+            function rootG(q, j) {
+                gate(selector(5))
+                let a := ptr(M_NXT, add(B3_STATE, mul(32, j)))
+                let c := ptr(a, 128)
                 bools(a, 32)
                 bools(c, 32)
                 for { let k := 0 } lt(k, 2) { k := add(k, 1) } {
@@ -493,478 +493,483 @@ contract TransactConstraintsP100T is TransactP100TConstants {
                 }
             }
             function blake3_constraints() {
-                gate(ef_sub(1, selector(4)))
+                gate(ef_sub(1, selector(8)))
                 for { let i := 0 } lt(i, 32) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
                 for { let i := B3_WIDTH } lt(i, TRACE_WIDTH) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
+                gate(ef_add(selector(6), selector(7)))
+                for { let i := B3_OUT } lt(i, add(B3_OUT, 16)) { i := add(i, 1) } { eqv(word(M_LOC, i), word(M_NXT, i)) }
+                let hold := ef_add(ef_add(selector(1), selector(2)), selector(3))
                 for { let i := 0 } lt(i, 32) { i := add(i, 1) } {
                     let w := word(M_LOC, i)
                     let sched := word(M_LOC, add(32, i))
                     let next := word(M_NXT, add(32, i))
                     gate(selector(0))
                     eqv(sched, w)
-                    gate(selector(1))
+                    gate(hold)
                     eqv(next, sched)
-                    gate(selector(2))
+                    gate(selector(4))
                     let j := add(mul(2, tab(D_PERMUTE, shr(1, i))), and(i, 1))
                     eqv(next, word(M_LOC, add(32, j)))
-                    gate(selector(4))
-                    let p := ptr(M_LOC, add(B3_STATE, shl(4, i)))
+                    gate(selector(add(7, shr(4, i))))
+                    let p := ptr(M_LOC, add(B3_STATE, shl(4, and(i, 15))))
                     bools(p, 16)
                     eqv(w, pack16(p))
                 }
                 for { let j := 0 } lt(j, 4) { j := add(j, 1) } {
                     let q := quarter(ptr(M_LOC, B3_STATE), j, 0)
-                    let mid := quarter(ptr(M_LOC, B3_MIDDLE), j, 0)
+                    let next := ptr(M_NXT, B3_STATE)
                     initG(q, j)
-                    rootG(q, mid, j)
+                    rootG(q, j)
                     let mword := ptr(M_LOC, add(32, mul(4, j)))
                     gate(selector(1))
-                    halfG(q, mid, mword, 16, 12)
-                    halfG(mid, quarter(ptr(M_NXT, B3_STATE), j, 3), add(mword, 64), 8, 7)
+                    halfG(q, quarter(next, j, 0), mword, 16, 12)
                     gate(selector(2))
-                    halfG(q, mid, add(mword, 512), 16, 12)
-                    halfG(mid, quarter(ptr(M_NXT, B3_STATE), j, 1), add(mword, 576), 8, 7)
+                    halfG(q, quarter(next, j, 3), add(mword, 64), 8, 7)
+                    gate(selector(3))
+                    halfG(q, quarter(next, j, 0), add(mword, 512), 16, 12)
+                    gate(selector(4))
+                    halfG(q, quarter(next, j, 1), add(mword, 576), 8, 7)
                 }
             }
 
             function c0() -> A, B {
-                mstore(0x58c0, ef_add(mload(0x6b80), 2130688435))
-                A, B := macw(mload(0x58c0), 0x5640, A, B)
-                A, B := macw(ef_red_wide(sub(add(mload(0x6ba0), 0x9ec00001400013d800002800027b00000500004f600000a0000a6affcbe5), mul(mload(0xb9e0), 20))), 0x5500, A, B)
-                A, B := macw(ef_sub(mload(0x6dc0), mload(0xb9a0)), 0x53c0, A, B)
-                A, B := macw(mload(0x6de0), 0x5280, A, B)
-                A, B := macw(ef_sub(mload(0x6e00), mload(0xb9c0)), 0x5140, A, B)
-                A, B := macw(mload(0x6e20), 0x5000, A, B)
+                mstore(0x5940, ef_add(mload(0x6c00), 2130688435))
+                A, B := macw(mload(0x5940), 0x56c0, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6c20), 0x9ec00001400013d800002800027b00000500004f600000a0000a6affcbe5), mul(mload(0x9860), 20))), 0x5580, A, B)
+                A, B := macw(ef_sub(mload(0x6e40), mload(0x9820)), 0x5440, A, B)
+                A, B := macw(mload(0x6e60), 0x5300, A, B)
+                A, B := macw(ef_sub(mload(0x6e80), mload(0x9840)), 0x51c0, A, B)
+                A, B := macw(mload(0x6ea0), 0x5080, A, B)
                 for { let u := 0 } lt(u, 96) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(mload(add(0x6e40, mul(u, 2))), add(mul(mload(add(0x6e60, mul(u, 2))), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x1fe0, u)))), sub(0x4ec0, mul(u, 30)), A, B)
-                    A, B := macw(mload(add(0xa540, mul(u, 32))), sub(0x4d80, mul(u, 30)), A, B)
-                    A, B := macw(mload(add(0xa560, mul(u, 32))), sub(0x4c40, mul(u, 30)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(mload(add(0x6ec0, mul(u, 2))), add(mul(mload(add(0x6ee0, mul(u, 2))), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x2060, u)))), sub(0x4f40, mul(u, 30)), A, B)
+                    A, B := macw(mload(add(0x85c0, mul(u, 32))), sub(0x4e00, mul(u, 30)), A, B)
+                    A, B := macw(mload(add(0x85e0, mul(u, 32))), sub(0x4cc0, mul(u, 30)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6f00), add(mul(mload(0x6f20), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x2040))), 0x4380, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6f80), add(mul(mload(0x6fa0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x20c0))), 0x4400, A, B)
             }
             function c1() -> A, B {
-                A, B := macw(mload(0xb140), 0x5640, A, B)
-                A, B := macw(mload(0xb160), 0x5500, A, B)
-                A, B := macw(ef_red_wide(sub(add(mload(0x6f40), add(mul(mload(0x6f60), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x2060))), 0x53c0, A, B)
-                A, B := macw(mload(0xb540), 0x5280, A, B)
-                A, B := macw(mload(0xb560), 0x5140, A, B)
-                mstore(0x58e0, ef_sub(1, mload(0xba00)))
+                A, B := macw(mload(0x91c0), 0x56c0, A, B)
+                A, B := macw(mload(0x91e0), 0x5580, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6fc0), add(mul(mload(0x6fe0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x20e0))), 0x5440, A, B)
+                A, B := macw(mload(0x95c0), 0x5300, A, B)
+                A, B := macw(mload(0x95e0), 0x51c0, A, B)
+                mstore(0x5960, ef_sub(1, mload(0x9880)))
                 for { let u := 0 } lt(u, 352) { u := add(u, 32) } {
-                    mstore(add(0x5900, u), ef_sub(mload(add(0xbc20, u)), mload(add(0x7380, u))))
-                    A, B := macw(ef_mul(mload(0x58e0), mload(add(0x5900, u))), sub(0x5000, mul(u, 10)), A, B)
+                    mstore(add(0x5980, u), ef_sub(mload(add(0x9aa0, u)), mload(add(0x7400, u))))
+                    A, B := macw(ef_mul(mload(0x5960), mload(add(0x5980, u))), sub(0x5080, mul(u, 10)), A, B)
                 }
             }
             function c2() -> A, B {
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    mstore(add(0x5a60, u), ef_sub(mload(add(0xbd80, u)), mload(add(0x74e0, u))))
-                    A, B := macw(ef_mul(mload(0x58e0), mload(add(0x5a60, u))), sub(0x5640, mul(u, 10)), A, B)
+                    mstore(add(0x5ae0, u), ef_sub(mload(add(0x9c00, u)), mload(add(0x7560, u))))
+                    A, B := macw(ef_mul(mload(0x5960), mload(add(0x5ae0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_mul(mload(0xb9e0), ef_add(mload(0xb9e0), 2130706432)), 0x5000, A, B)
-                A, B := macw(ef_mul(mload(0xba00), ef_add(mload(0xba00), 2130706432)), 0x4ec0, A, B)
-                A, B := macw(ef_mul(mload(0xb9e0), mload(0xba00)), 0x4d80, A, B)
+                A, B := macw(ef_mul(mload(0x9860), ef_add(mload(0x9860), 2130706432)), 0x5080, A, B)
+                A, B := macw(ef_mul(mload(0x9880), ef_add(mload(0x9880), 2130706432)), 0x4f40, A, B)
+                A, B := macw(ef_mul(mload(0x9860), mload(0x9880)), 0x4e00, A, B)
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    mstore(add(0x5b00, u), ef_sub(mload(add(0xc120, u)), mload(add(0x6bc0, u))))
-                    A, B := macw(mload(add(0x5b00, u)), sub(0x4c40, mul(u, 10)), A, B)
+                    mstore(add(0x5b80, u), ef_sub(mload(add(0x9fa0, u)), mload(add(0x6c40, u))))
+                    A, B := macw(mload(add(0x5b80, u)), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c3() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    mstore(add(0x5c00, u), ef_sub(mload(add(0xc220, u)), mload(add(0x6cc0, u))))
-                    A, B := macw(mload(add(0x5c00, u)), sub(0x4c40, mul(u, 10)), A, B)
+                    mstore(add(0x5c80, u), ef_sub(mload(add(0xa0a0, u)), mload(add(0x6d40, u))))
+                    A, B := macw(mload(add(0x5c80, u)), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c4() -> A, B {
-                A, B := macw(ef_add(mload(0x6b80), 2130687153), 0x5640, A, B)
-                A, B := macw(ef_add(mload(0x6ba0), 2130693073), 0x5500, A, B)
+                A, B := macw(ef_add(mload(0x6c00), 2130687153), 0x56c0, A, B)
+                A, B := macw(ef_add(mload(0x6c20), 2130693073), 0x5580, A, B)
                 for { let u := 0 } lt(u, 448) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x6dc0, u)), sub(0x53c0, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x6e40, u)), sub(0x5440, mul(u, 10)), A, B)
                 }
             }
             function c5() -> A, B {
-                mstore(0x5d00, ef_mulb(mload(0xba00), mload(0x2080)))
-                mstore(0x5d20, ef_sub(1, mload(0x5d00)))
+                mstore(0x5d80, ef_mulb(mload(0x9880), mload(0x2100)))
+                mstore(0x5da0, ef_sub(1, mload(0x5d80)))
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    mstore(add(0x5d40, u), ef_sub(mload(add(0xc0e0, u)), mload(add(0x7380, u))))
-                    A, B := macw(ef_mul(mload(0x5d20), mload(add(0x5d40, u))), sub(0x5640, mul(u, 20)), A, B)
-                    A, B := macw(ef_mul(mload(0x5d00), ef_sub(mload(add(0xc2e0, u)), mload(add(0x7380, u)))), sub(0x5500, mul(u, 20)), A, B)
+                    mstore(add(0x5dc0, u), ef_sub(mload(add(0x9f60, u)), mload(add(0x7400, u))))
+                    A, B := macw(ef_mul(mload(0x5da0), mload(add(0x5dc0, u))), sub(0x56c0, mul(u, 20)), A, B)
+                    A, B := macw(ef_mul(mload(0x5d80), ef_sub(mload(add(0xa160, u)), mload(add(0x7400, u)))), sub(0x5580, mul(u, 20)), A, B)
                 }
             }
             function c6() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    mstore(add(0x5e40, u), ef_sub(mload(add(0xc1e0, u)), mload(add(0x7480, u))))
-                    A, B := macw(ef_mul(mload(0x5d20), mload(add(0x5e40, u))), sub(0x5640, mul(u, 20)), A, B)
-                    A, B := macw(ef_mul(mload(0x5d00), ef_sub(mload(add(0xc3e0, u)), mload(add(0x7480, u)))), sub(0x5500, mul(u, 20)), A, B)
+                    mstore(add(0x5ec0, u), ef_sub(mload(add(0xa060, u)), mload(add(0x7500, u))))
+                    A, B := macw(ef_mul(mload(0x5da0), mload(add(0x5ec0, u))), sub(0x56c0, mul(u, 20)), A, B)
+                    A, B := macw(ef_mul(mload(0x5d80), ef_sub(mload(add(0xa260, u)), mload(add(0x7500, u)))), sub(0x5580, mul(u, 20)), A, B)
                 }
             }
             function c7() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(mload(add(0xc120, u)), 0xfe00000200001fc00000400003f800000800007f00000100000fe000002), add(mload(add(0x6b80, u)), ef_mul(mload(0xba00), ef_sub(mload(add(0x7380, u)), mload(add(0x6b80, u))))))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(mload(add(0x9fa0, u)), 0xfe00000200001fc00000400003f800000800007f00000100000fe000002), add(mload(add(0x6c00, u)), ef_mul(mload(0x9880), ef_sub(mload(add(0x7400, u)), mload(add(0x6c00, u))))))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c8() -> A, B {
-                A, B := macw(ef_red_wide(add(mload(0x6b80), add(mul(mload(0xba00), 3328), 0x7effadb1))), 0x5640, A, B)
-                A, B := macw(ef_red_wide(sub(add(mload(0x6ba0), 0x837700010900106ee0002120020ddc0004240041bb80008480083f5ffccc5), mul(mload(0xba00), 265))), 0x5500, A, B)
+                A, B := macw(ef_red_wide(add(mload(0x6c00), add(mul(mload(0x9880), 3328), 0x7effadb1))), 0x56c0, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6c20), 0x837700010900106ee0002120020ddc0004240041bb80008480083f5ffccc5), mul(mload(0x9880), 265))), 0x5580, A, B)
                 for { let u := 0 } lt(u, 448) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0xc120, u)), mload(add(0x7380, u))), sub(0x53c0, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x9fa0, u)), mload(add(0x7400, u))), sub(0x5440, mul(u, 10)), A, B)
                 }
             }
             function c9() -> A, B {
-                A, B := macw(ef_sub(mload(0xc2e0), mload(0x7540)), 0x44c0, A, B)
-                A, B := macw(ef_sub(mload(0xc300), mload(0x7560)), 0x4380, A, B)
+                A, B := macw(ef_sub(mload(0xa160), mload(0x75c0)), 0x4540, A, B)
+                A, B := macw(ef_sub(mload(0xa180), mload(0x75e0)), 0x4400, A, B)
             }
             function c10() -> A, B {
-                A, B := macw(mload(0x58c0), 0x5640, A, B)
-                A, B := macw(ef_add(mload(0x6ba0), 2130692785), 0x5500, A, B)
+                A, B := macw(mload(0x5940), 0x56c0, A, B)
+                A, B := macw(ef_add(mload(0x6c20), 2130692785), 0x5580, A, B)
                 for { let u := 0 } lt(u, 128) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(mload(add(0x6dc0, mul(u, 2))), add(mul(mload(add(0x6de0, mul(u, 2))), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x1fe0, u)))), sub(0x53c0, mul(u, 30)), A, B)
-                    A, B := macw(mload(add(0x9d40, mul(u, 32))), sub(0x5280, mul(u, 30)), A, B)
-                    A, B := macw(mload(add(0x9d60, mul(u, 32))), sub(0x5140, mul(u, 30)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(mload(add(0x6e40, mul(u, 2))), add(mul(mload(add(0x6e60, mul(u, 2))), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x2060, u)))), sub(0x5440, mul(u, 30)), A, B)
+                    A, B := macw(mload(add(0x7dc0, mul(u, 32))), sub(0x5300, mul(u, 30)), A, B)
+                    A, B := macw(mload(add(0x7de0, mul(u, 32))), sub(0x51c0, mul(u, 30)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6ec0), add(mul(mload(0x6ee0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x2060))), 0x44c0, A, B)
-                A, B := macw(mload(0xad40), 0x4380, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6f40), add(mul(mload(0x6f60), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x20e0))), 0x4540, A, B)
+                A, B := macw(mload(0x8dc0), 0x4400, A, B)
             }
             function c11() -> A, B {
-                A, B := macw(mload(0xad60), 0x5640, A, B)
-                A, B := macw(ef_sub(mload(0x6f00), mload(0xb9a0)), 0x5500, A, B)
-                A, B := macw(mload(0x6f20), 0x53c0, A, B)
-                A, B := macw(ef_sub(mload(0x6f40), mload(0xb9c0)), 0x5280, A, B)
-                A, B := macw(mload(0x6f60), 0x5140, A, B)
+                A, B := macw(mload(0x8de0), 0x56c0, A, B)
+                A, B := macw(ef_sub(mload(0x6f80), mload(0x9820)), 0x5580, A, B)
+                A, B := macw(mload(0x6fa0), 0x5440, A, B)
+                A, B := macw(ef_sub(mload(0x6fc0), mload(0x9840)), 0x5300, A, B)
+                A, B := macw(mload(0x6fe0), 0x51c0, A, B)
                 for { let u := 0 } lt(u, 352) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(0xba00), mload(add(0x5900, u))), sub(0x5000, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(0x9880), mload(add(0x5980, u))), sub(0x5080, mul(u, 10)), A, B)
                 }
             }
             function c12() -> A, B {
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(0xba00), mload(add(0x5a60, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(0x9880), mload(add(0x5ae0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
                 for { let u := 0 } lt(u, 352) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x5b00, u)), sub(0x5000, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x5b80, u)), sub(0x5080, mul(u, 10)), A, B)
                 }
             }
             function c13() -> A, B {
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x5c60, u)), sub(0x4880, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x5ce0, u)), sub(0x4900, mul(u, 10)), A, B)
                 }
             }
             function c14() -> A, B {
-                A, B := macw(ef_add(mload(0x6b80), 2130686131), 0x5640, A, B)
-                A, B := macw(ef_add(mload(0x6ba0), 2130693037), 0x5500, A, B)
-                A, B := macw(ef_red_wide(sub(add(mload(0x6dc0), add(mul(mload(0x6de0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbe20))), 0x53c0, A, B)
+                A, B := macw(ef_add(mload(0x6c00), 2130686131), 0x56c0, A, B)
+                A, B := macw(ef_add(mload(0x6c20), 2130693037), 0x5580, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6e40), add(mul(mload(0x6e60), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9ca0))), 0x5440, A, B)
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x9ce0, u)), sub(0x5280, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x7d60, u)), sub(0x5300, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6e00), add(mul(mload(0x6e20), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbe40))), 0x4c40, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6e80), add(mul(mload(0x6ea0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9cc0))), 0x4cc0, A, B)
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xa0e0, u)), sub(0x4b00, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x8160, u)), sub(0x4b80, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6e40), add(mul(mload(0x6e60), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbe60))), 0x44c0, A, B)
-                A, B := macw(mload(0xa4e0), 0x4380, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6ec0), add(mul(mload(0x6ee0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9ce0))), 0x4540, A, B)
+                A, B := macw(mload(0x8560), 0x4400, A, B)
             }
             function c15() -> A, B {
                 for { let u := 0 } lt(u, 128) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xa500, u)), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x8580, u)), sub(0x56c0, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6e80), add(mul(mload(0x6ea0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbe80))), 0x5140, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6f00), add(mul(mload(0x6f20), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9d00))), 0x51c0, A, B)
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xa8e0, u)), sub(0x5000, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x8960, u)), sub(0x5080, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0x6ec0), add(mul(mload(0x6ee0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbea0))), 0x49c0, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6f40), add(mul(mload(0x6f60), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9d20))), 0x4a40, A, B)
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xace0, u)), sub(0x4880, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x8d60, u)), sub(0x4900, mul(u, 10)), A, B)
                 }
             }
             function c16() -> A, B {
-                A, B := macw(ef_red_wide(sub(add(mload(0x6f00), add(mul(mload(0x6f20), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0xbec0))), 0x5640, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x6f80), add(mul(mload(0x6fa0), 65536), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(0x9d40))), 0x56c0, A, B)
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xb0e0, u)), sub(0x5500, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x9160, u)), sub(0x5580, mul(u, 10)), A, B)
                 }
-                A, B := macw(mload(0x6f40), 0x4ec0, A, B)
-                A, B := macw(mload(0x6f60), 0x4d80, A, B)
+                A, B := macw(mload(0x6fc0), 0x4f40, A, B)
+                A, B := macw(mload(0x6fe0), 0x4e00, A, B)
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x5d40, u)), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x5dc0, u)), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c17() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x5e40, u)), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x5ec0, u)), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c18() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x6d80, mul(u, 2))), mload(add(0xba20, u))), sub(0x5640, mul(u, 20)), A, B)
-                    A, B := macw(mload(add(0x6da0, mul(u, 2))), sub(0x5500, mul(u, 20)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x6e00, mul(u, 2))), mload(add(0x98a0, u))), sub(0x56c0, mul(u, 20)), A, B)
+                    A, B := macw(mload(add(0x6e20, mul(u, 2))), sub(0x5580, mul(u, 20)), A, B)
                 }
             }
             function c19() -> A, B {
-                mstore(0x5f40, ef_sub(1, mload(0xb9e0)))
+                mstore(0x5fc0, ef_sub(1, mload(0x9860)))
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(add(0x5d40, u)), mload(0x5f40)), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(add(0x5dc0, u)), mload(0x5fc0)), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c20() -> A, B {
-                A, B := macw(ef_red_wide(add(add(add(add(mload(0xb9e0), ef_mul(mload(0x7380), mload(0xbee0))), add(ef_mul(mload(0x73a0), mload(0xbf00)), ef_mul(mload(0x73c0), mload(0xbf20)))), add(add(ef_mul(mload(0x73e0), mload(0xbf40)), ef_mul(mload(0x7400), mload(0xbf60))), add(ef_mul(mload(0x7420), mload(0xbf80)), add(ef_mul(mload(0x7440), mload(0xbfa0)), ef_mul(mload(0x7460), mload(0xbfc0)))))), add(add(add(ef_mul(mload(0x7480), mload(0xbfe0)), ef_mul(mload(0x74a0), mload(0xc000))), add(ef_mul(mload(0x74c0), mload(0xc020)), ef_mul(mload(0x74e0), mload(0xc040)))), add(add(ef_mul(mload(0x7500), mload(0xc060)), ef_mul(mload(0x7520), mload(0xc080))), add(ef_mul(mload(0x7540), mload(0xc0a0)), add(ef_mul(mload(0x7560), mload(0xc0c0)), 0x7f000000)))))), 0x4d80, A, B)
+                A, B := macw(ef_red_wide(add(add(add(add(mload(0x9860), ef_mul(mload(0x7400), mload(0x9d60))), add(ef_mul(mload(0x7420), mload(0x9d80)), ef_mul(mload(0x7440), mload(0x9da0)))), add(add(ef_mul(mload(0x7460), mload(0x9dc0)), ef_mul(mload(0x7480), mload(0x9de0))), add(ef_mul(mload(0x74a0), mload(0x9e00)), add(ef_mul(mload(0x74c0), mload(0x9e20)), ef_mul(mload(0x74e0), mload(0x9e40)))))), add(add(add(ef_mul(mload(0x7500), mload(0x9e60)), ef_mul(mload(0x7520), mload(0x9e80))), add(ef_mul(mload(0x7540), mload(0x9ea0)), ef_mul(mload(0x7560), mload(0x9ec0)))), add(add(ef_mul(mload(0x7580), mload(0x9ee0)), ef_mul(mload(0x75a0), mload(0x9f00))), add(ef_mul(mload(0x75c0), mload(0x9f20)), add(ef_mul(mload(0x75e0), mload(0x9f40)), 0x7f000000)))))), 0x4e00, A, B)
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(0xb9e0), mload(add(0xba20, u))), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(0x9860), mload(add(0x98a0, u))), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c21() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    mstore(add(0x5f60, u), ef_sub(mload(add(0x6d80, u)), mload(add(0xbc20, u))))
-                    A, B := macw(mload(add(0x5f60, u)), sub(0x5640, mul(u, 10)), A, B)
+                    mstore(add(0x5fe0, u), ef_sub(mload(add(0x6e00, u)), mload(add(0x9aa0, u))))
+                    A, B := macw(mload(add(0x5fe0, u)), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c22() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x7380, u)), mload(add(0x1320, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x7400, u)), mload(add(0x13a0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c23() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    mstore(add(0x6160, mul(u, 2)), ef_mul(mload(0x10ee0), ef_sub(mload(add(0xc2e0, u)), mload(add(0xc0e0, u)))))
-                    mstore(add(0x6180, mul(u, 2)), ef_red_wide(sub(add(mload(add(0xc0e0, u)), add(mload(add(0x6160, mul(u, 2))), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x6b80, u)))))
-                    A, B := macw(mload(add(0x6180, mul(u, 2))), sub(0x5640, mul(u, 10)), A, B)
+                    mstore(add(0x61e0, mul(u, 2)), ef_mul(mload(0xcb60), ef_sub(mload(add(0xa160, u)), mload(add(0x9f60, u)))))
+                    mstore(add(0x6200, mul(u, 2)), ef_red_wide(sub(add(mload(add(0x9f60, u)), add(mload(add(0x61e0, mul(u, 2))), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x6c00, u)))))
+                    A, B := macw(mload(add(0x6200, mul(u, 2))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c24() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x5f60, u)), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x5fe0, u)), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c25() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x7380, u)), mload(add(0x1520, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x7400, u)), mload(add(0x15a0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c26() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x6180, mul(u, 2))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x6200, mul(u, 2))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c27() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(mload(add(0xc0e0, u)), add(mload(add(0x6160, mul(u, 2))), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x7380, u)))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(mload(add(0x9f60, u)), add(mload(add(0x61e0, mul(u, 2))), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001)), mload(add(0x7400, u)))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c28() -> A, B {
-                A, B := macw(ef_add(ef_mul(mload(0xa20), ef_sub(mload(0x10f00), mload(0xb9a0))), ef_mul(mload(0x10ee0), mload(0x9e0))), 0x5640, A, B)
-                A, B := macw(ef_add(ef_mul(mload(0xa20), ef_sub(mload(0x10f20), mload(0xb9c0))), ef_mul(mload(0x10ee0), mload(0xa00))), 0x5500, A, B)
+                A, B := macw(ef_add(ef_mul(mload(0xa20), ef_sub(mload(0xcb80), mload(0x9820))), ef_mul(mload(0xcb60), mload(0x9e0))), 0x56c0, A, B)
+                A, B := macw(ef_add(ef_mul(mload(0xa20), ef_sub(mload(0xcba0), mload(0x9840))), ef_mul(mload(0xcb60), mload(0xa00))), 0x5580, A, B)
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(mload(add(0x11080, u)), 0xfe00000200001fc00000400003f800000800007f00000100000fe000002), add(mload(add(0xbb20, u)), ef_mul(mload(0x960), mload(add(0xba20, u)))))), sub(0x53c0, mul(u, 10)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(mload(add(0xcd00, u)), 0xfe00000200001fc00000400003f800000800007f00000100000fe000002), add(mload(add(0x99a0, u)), ef_mul(mload(0x960), mload(add(0x98a0, u)))))), sub(0x5440, mul(u, 10)), A, B)
                 }
                 for { let u := 0 } lt(u, 192) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x11380, u)), mload(add(0xbe20, u))), sub(0x49c0, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0xd000, u)), mload(add(0x9ca0, u))), sub(0x4a40, mul(u, 10)), A, B)
                 }
             }
             function c29() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(0x5f40), ef_sub(mload(add(0x7380, u)), mload(add(0x1120, u)))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(0x5fc0), ef_sub(mload(add(0x7400, u)), mload(add(0x11a0, u)))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c30() -> A, B {
-                A, B := macw(mload(0xb9a0), 0x44c0, A, B)
-                A, B := macw(mload(0xb9c0), 0x4380, A, B)
+                A, B := macw(mload(0x9820), 0x4540, A, B)
+                A, B := macw(mload(0x9840), 0x4400, A, B)
             }
             function c31() -> A, B {
-                A, B := macw(ef_sub(mload(0x10f40), mload(0xb9e0)), 0x5640, A, B)
-                A, B := macw(ef_sub(mload(0x10f60), mload(0xba00)), 0x5500, A, B)
+                A, B := macw(ef_sub(mload(0xcbc0), mload(0x9860)), 0x56c0, A, B)
+                A, B := macw(ef_sub(mload(0xcbe0), mload(0x9880)), 0x5580, A, B)
                 for { let u := 0 } lt(u, 448) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x11180, u)), mload(add(0xbc20, u))), sub(0x53c0, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0xce00, u)), mload(add(0x9aa0, u))), sub(0x5440, mul(u, 10)), A, B)
                 }
             }
             function c32() -> A, B {
-                A, B := macw(ef_sub(mload(0x11340), mload(0xbde0)), 0x44c0, A, B)
-                A, B := macw(ef_sub(mload(0x11360), mload(0xbe00)), 0x4380, A, B)
+                A, B := macw(ef_sub(mload(0xcfc0), mload(0x9c60)), 0x4540, A, B)
+                A, B := macw(ef_sub(mload(0xcfe0), mload(0x9c80)), 0x4400, A, B)
             }
             function c33() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x10f80, u)), mload(add(0xba20, u))), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0xcc00, u)), mload(add(0x98a0, u))), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c34() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    mstore(add(0x6560, u), ef_mul(mload(add(0x6b80, u)), ef_add(mload(add(0x6b80, u)), 2130706432)))
-                    A, B := macw(mload(add(0x6560, u)), sub(0x5640, mul(u, 10)), A, B)
+                    mstore(add(0x65e0, u), ef_mul(mload(add(0x6c00, u)), ef_add(mload(add(0x6c00, u)), 2130706432)))
+                    A, B := macw(mload(add(0x65e0, u)), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c35() -> A, B {
-                A, B := macw(ef_red_wide(sub(add(add(add(add(mload(0x6b80), mul(mload(0x6ba0), 2)), add(mul(mload(0x6bc0), 4), mul(mload(0x6be0), 8))), add(add(mul(mload(0x6c00), 16), mul(mload(0x6c20), 32)), add(mul(mload(0x6c40), 64), mul(mload(0x6c60), 128)))), add(add(add(mul(mload(0x6c80), 256), mul(mload(0x6ca0), 512)), add(mul(mload(0x6cc0), 1024), mul(mload(0x6ce0), 2048))), add(add(mul(mload(0x6d00), 4096), mul(mload(0x6d20), 8192)), add(mul(mload(0x6d40), 16384), add(mul(mload(0x6d60), 32768), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001))))), mload(0xba20))), 0x4d80, A, B)
+                A, B := macw(ef_red_wide(sub(add(add(add(add(mload(0x6c00), mul(mload(0x6c20), 2)), add(mul(mload(0x6c40), 4), mul(mload(0x6c60), 8))), add(add(mul(mload(0x6c80), 16), mul(mload(0x6ca0), 32)), add(mul(mload(0x6cc0), 64), mul(mload(0x6ce0), 128)))), add(add(add(mul(mload(0x6d00), 256), mul(mload(0x6d20), 512)), add(mul(mload(0x6d40), 1024), mul(mload(0x6d60), 2048))), add(add(mul(mload(0x6d80), 4096), mul(mload(0x6da0), 8192)), add(mul(mload(0x6dc0), 16384), add(mul(mload(0x6de0), 32768), 0x7f00000100000fe00000200001fc00000400003f800000800007f000001))))), mload(0x98a0))), 0x4e00, A, B)
                 for { let u := 0 } lt(u, 224) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x10f80, u)), mload(add(0xba40, u))), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0xcc00, u)), mload(add(0x98c0, u))), sub(0x4cc0, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_sub(mload(0x11060), mload(0xba20)), 0x4380, A, B)
+                A, B := macw(ef_sub(mload(0xcce0), mload(0x98a0)), 0x4400, A, B)
             }
             function c36() -> A, B {
                 for { let u := 0 } lt(u, 256) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0xbb20, u)), sub(0x4c40, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x99a0, u)), sub(0x4cc0, mul(u, 10)), A, B)
                 }
             }
             function c37() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x7380, u)), mload(add(0x1720, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x7400, u)), mload(add(0x17a0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c38() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x7380, u)), mload(add(0x1920, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x7400, u)), mload(add(0x19a0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c39() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x7380, u)), mload(add(0x1b20, u))), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x7400, u)), mload(add(0x1ba0, u))), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c40() -> A, B {
                 for { let u := 0 } lt(u, 512) { u := add(u, 32) } {
-                    A, B := macw(mload(add(0x6560, u)), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(mload(add(0x65e0, u)), sub(0x56c0, mul(u, 10)), A, B)
                 }
             }
             function c41() -> A, B {
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(ef_mul(mload(add(0xc0e0, u)), ef_add(mload(add(0xc0e0, u)), 2130706432)), sub(0x5640, mul(u, 10)), A, B)
+                    A, B := macw(ef_mul(mload(add(0x9f60, u)), ef_add(mload(add(0x9f60, u)), 2130706432)), sub(0x56c0, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(mload(0xbb20), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f0a0001), add(add(mul(mload(0x6b80), 65536), mul(mload(0x6ba0), 131072)), add(mul(mload(0x6bc0), 262144), mload(0x1de0))))), 0x5000, A, B)
+                A, B := macw(ef_red_wide(sub(add(mload(0x99a0), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f0a0001), add(add(mul(mload(0x6c00), 65536), mul(mload(0x6c20), 131072)), add(mul(mload(0x6c40), 262144), mload(0x1e60))))), 0x5080, A, B)
                 for { let u := 0 } lt(u, 128) { u := add(u, 32) } {
-                    A, B := macw(ef_red_wide(sub(add(add(mload(add(0x6b80, mul(u, 3))), mul(mload(add(0x6ba0, mul(u, 3))), 2)), add(mul(mload(add(0x6bc0, mul(u, 3))), 4), add(mload(add(0xbb40, u)), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(add(0x6be0, mul(u, 3))), 65536), mul(mload(add(0x6c00, mul(u, 3))), 131072)), add(mul(mload(add(0x6c20, mul(u, 3))), 262144), mload(add(0x1e00, u)))))), sub(0x4ec0, mul(u, 10)), A, B)
+                    A, B := macw(ef_red_wide(sub(add(add(mload(add(0x6c00, mul(u, 3))), mul(mload(add(0x6c20, mul(u, 3))), 2)), add(mul(mload(add(0x6c40, mul(u, 3))), 4), add(mload(add(0x99c0, u)), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(add(0x6c60, mul(u, 3))), 65536), mul(mload(add(0x6c80, mul(u, 3))), 131072)), add(mul(mload(add(0x6ca0, mul(u, 3))), 262144), mload(add(0x1e80, u)))))), sub(0x4f40, mul(u, 10)), A, B)
                 }
-                A, B := macw(ef_red_wide(sub(add(add(mload(0x6d00), mul(mload(0x6d20), 2)), add(mul(mload(0x6d40), 4), add(mload(0xbbc0), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(0x6d60), 65536), mul(mload(0xc0e0), 131072)), add(mul(mload(0xc100), 262144), mload(0x1e80))))), 0x49c0, A, B)
-                A, B := macw(ef_red_wide(sub(add(add(mload(0x6d60), mul(mload(0xc0e0), 2)), add(mul(mload(0xc100), 4), add(mload(0xbbe0), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(0xc120), 65536), mul(mload(0xc140), 131072)), add(mul(mload(0xc160), 262144), mload(0x1ea0))))), 0x4880, A, B)
-                A, B := macw(ef_red_wide(sub(add(add(mload(0xc120), mul(mload(0xc140), 2)), add(mul(mload(0xc160), 4), add(mload(0xbc00), 0x7f00000100000fe00000200001fc00000400003f80000080000fdffffff))), mload(0x1ec0))), 0x4740, A, B)
-                A, B := macw(ef_sub(mload(0xba20), mload(0x1de0)), 0x4600, A, B)
-                A, B := macw(ef_sub(mload(0xba40), mload(0x1e00)), 0x44c0, A, B)
-                A, B := macw(ef_sub(mload(0xba60), mload(0x1e20)), 0x4380, A, B)
+                A, B := macw(ef_red_wide(sub(add(add(mload(0x6d80), mul(mload(0x6da0), 2)), add(mul(mload(0x6dc0), 4), add(mload(0x9a40), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(0x6de0), 65536), mul(mload(0x9f60), 131072)), add(mul(mload(0x9f80), 262144), mload(0x1f00))))), 0x4a40, A, B)
+                A, B := macw(ef_red_wide(sub(add(add(mload(0x6de0), mul(mload(0x9f60), 2)), add(mul(mload(0x9f80), 4), add(mload(0x9a60), 0x379007f0700016f200fe0e0002de401fc1c0005bc803f838000b79007f09fffe))), add(add(mul(mload(0x9fa0), 65536), mul(mload(0x9fc0), 131072)), add(mul(mload(0x9fe0), 262144), mload(0x1f20))))), 0x4900, A, B)
+                A, B := macw(ef_red_wide(sub(add(add(mload(0x9fa0), mul(mload(0x9fc0), 2)), add(mul(mload(0x9fe0), 4), add(mload(0x9a80), 0x7f00000100000fe00000200001fc00000400003f80000080000fdffffff))), mload(0x1f40))), 0x47c0, A, B)
+                A, B := macw(ef_sub(mload(0x98a0), mload(0x1e60)), 0x4680, A, B)
+                A, B := macw(ef_sub(mload(0x98c0), mload(0x1e80)), 0x4540, A, B)
+                A, B := macw(ef_sub(mload(0x98e0), mload(0x1ea0)), 0x4400, A, B)
             }
             function c42() -> A, B {
                 for { let u := 0 } lt(u, 160) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0xba80, u)), mload(add(0x1e40, u))), sub(0x4880, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x9900, u)), mload(add(0x1ec0, u))), sub(0x4900, mul(u, 10)), A, B)
                 }
             }
             function c43() -> A, B {
-                mstore(0x6760, ef_red_wide(add(add(add(mload(0x1de0), mload(0x1e00)), add(mload(0x1e20), mload(0x1e40))), add(add(mload(0x1e60), mload(0x1e80)), add(mload(0x1ea0), mload(0x1ec0))))))
-                A, B := macw(ef_mulb(ef_sub(1, mload(0xb740)), mload(0x6760)), 0x4c40, A, B)
-                A, B := macw(ef_sub(mload(0xb740), ef_mulb(mload(0xb760), mload(0x6760))), 0x4b00, A, B)
+                mstore(0x67e0, ef_red_wide(add(add(add(mload(0x1e60), mload(0x1e80)), add(mload(0x1ea0), mload(0x1ec0))), add(add(mload(0x1ee0), mload(0x1f00)), add(mload(0x1f20), mload(0x1f40))))))
+                A, B := macw(ef_mulb(ef_sub(1, mload(0x97c0)), mload(0x67e0)), 0x4cc0, A, B)
+                A, B := macw(ef_sub(mload(0x97c0), ef_mulb(mload(0x97e0), mload(0x67e0))), 0x4b80, A, B)
                 for { let u := 0 } lt(u, 192) { u := add(u, 32) } {
-                    A, B := macw(ef_sub(mload(add(0x1d20, u)), ef_mul(mload(add(0xbe20, u)), mload(0xb740))), sub(0x49c0, mul(u, 10)), A, B)
+                    A, B := macw(ef_sub(mload(add(0x1da0, u)), ef_mul(mload(add(0x9ca0, u)), mload(0x97c0))), sub(0x4a40, mul(u, 10)), A, B)
                 }
             }
             function air_constraints() {
                 let A := 0
                 let B := 0
                 // group 0: 1 constraint(s)
-                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0xb980), ef_add(mload(0xb980), 2130706432))))
+                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0x9800), ef_add(mload(0x9800), 2130706432))))
                 // group 1: 1 constraint(s)
-                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0x120), mulmod(mload(0x2080), ef_add(mload(0x2080), 2130706432), P))))
+                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0x120), mulmod(mload(0x2100), ef_add(mload(0x2100), 2130706432), P))))
                 // group 2: 56 constraint(s)
                 A, B := c0()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8a0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8a0), wide_red(A, B)))))
                 A, B := c1()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8a0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8a0), wide_red(A, B)))))
                 A, B := c2()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8a0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8a0), wide_red(A, B)))))
                 A, B := c3()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4d80), ef_mul(mload(0x8a0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4e00), ef_mul(mload(0x8a0), wide_red(A, B)))))
                 // group 3: 48 constraint(s)
                 A, B := c4()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8c0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8c0), wide_red(A, B)))))
                 A, B := c5()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8c0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8c0), wide_red(A, B)))))
                 A, B := c6()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8c0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8c0), wide_red(A, B)))))
                 // group 4: 16 constraint(s)
                 A, B := c7()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x8e0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x8e0), wide_red(A, B)))))
                 // group 5: 18 constraint(s)
                 A, B := c8()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x900), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x900), wide_red(A, B)))))
                 A, B := c9()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4600), ef_mul(mload(0x900), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4680), ef_mul(mload(0x900), wide_red(A, B)))))
                 // group 6: 53 constraint(s)
                 A, B := c10()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x920), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x920), wide_red(A, B)))))
                 A, B := c11()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x920), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x920), wide_red(A, B)))))
                 A, B := c12()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x920), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x920), wide_red(A, B)))))
                 A, B := c13()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x49c0), ef_mul(mload(0x920), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4a40), ef_mul(mload(0x920), wide_red(A, B)))))
                 // group 7: 56 constraint(s)
                 A, B := c14()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x940), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x940), wide_red(A, B)))))
                 A, B := c15()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x940), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x940), wide_red(A, B)))))
                 A, B := c16()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x940), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x940), wide_red(A, B)))))
                 A, B := c17()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4d80), ef_mul(mload(0x940), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4e00), ef_mul(mload(0x940), wide_red(A, B)))))
                 // group 8: 16 constraint(s)
                 A, B := c18()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x960), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x960), wide_red(A, B)))))
                 // group 9: 25 constraint(s)
                 A, B := c19()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x980), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x980), wide_red(A, B)))))
                 A, B := c20()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4ec0), ef_mul(mload(0x980), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4f40), ef_mul(mload(0x980), wide_red(A, B)))))
                 // group 10: 48 constraint(s)
                 A, B := c21()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xac0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xac0), wide_red(A, B)))))
                 A, B := c22()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xac0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xac0), wide_red(A, B)))))
                 A, B := c23()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xac0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xac0), wide_red(A, B)))))
                 // group 11: 48 constraint(s)
                 A, B := c24()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xae0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xae0), wide_red(A, B)))))
                 A, B := c25()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xae0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xae0), wide_red(A, B)))))
                 A, B := c26()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xae0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xae0), wide_red(A, B)))))
                 // group 12: 16 constraint(s)
                 A, B := c27()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(ef_mul(mload(0x160), mload(0x9a0)), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(ef_mul(mload(0x160), mload(0x9a0)), wide_red(A, B)))))
                 // group 13: 16 constraint(s)
                 A, B := c28()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x160), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x160), wide_red(A, B)))))
                 // group 14: 18 constraint(s)
                 A, B := c29()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0x9c0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0x9c0), wide_red(A, B)))))
                 A, B := c30()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4600), ef_mul(mload(0x9c0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4680), ef_mul(mload(0x9c0), wide_red(A, B)))))
                 // group 15: 18 constraint(s)
                 A, B := c31()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xa20), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xa20), wide_red(A, B)))))
                 A, B := c32()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4600), ef_mul(mload(0xa20), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4680), ef_mul(mload(0xa20), wide_red(A, B)))))
                 // group 16: 8 constraint(s)
                 A, B := c33()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4d80), ef_mul(mload(0xa40), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4e00), ef_mul(mload(0xa40), wide_red(A, B)))))
                 // group 17: 25 constraint(s)
                 A, B := c34()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xa60), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xa60), wide_red(A, B)))))
                 A, B := c35()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4ec0), ef_mul(mload(0xa60), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4f40), ef_mul(mload(0xa60), wide_red(A, B)))))
                 // group 18: 8 constraint(s)
                 A, B := c36()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4d80), ef_mul(mload(0x120), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4e00), ef_mul(mload(0x120), wide_red(A, B)))))
                 // group 19: 16 constraint(s)
                 A, B := c37()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xb00), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xb00), wide_red(A, B)))))
                 // group 20: 16 constraint(s)
                 A, B := c38()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xb20), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xb20), wide_red(A, B)))))
                 // group 21: 16 constraint(s)
                 A, B := c39()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xb40), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xb40), wide_red(A, B)))))
                 // group 22: 37 constraint(s)
                 A, B := c40()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xa80), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xa80), wide_red(A, B)))))
                 A, B := c41()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5780), ef_mul(mload(0xa80), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x5800), ef_mul(mload(0xa80), wide_red(A, B)))))
                 A, B := c42()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x49c0), ef_mul(mload(0xa80), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4a40), ef_mul(mload(0xa80), wide_red(A, B)))))
                 // group 23: 8 constraint(s)
                 A, B := c43()
-                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4d80), ef_mul(mload(0xaa0), wide_red(A, B)))))
+                mstore(M_ACC, ef_sub(0, ef_add(mulw(mload(M_ACC), 0x4e00), ef_mul(mload(0xaa0), wide_red(A, B)))))
                 // group 24: 1 constraint(s)
-                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0xb60), ef_red_wide(add(add(add(add(ef_mulb(mload(0xb580), ef_sub(mload(0x1320), mload(0x1520))), ef_mulb(mload(0xb5a0), ef_sub(mload(0x1340), mload(0x1540)))), add(ef_mulb(mload(0xb5c0), ef_sub(mload(0x1360), mload(0x1560))), ef_mulb(mload(0xb5e0), ef_sub(mload(0x1380), mload(0x1580))))), add(add(ef_mulb(mload(0xb600), ef_sub(mload(0x13a0), mload(0x15a0))), ef_mulb(mload(0xb620), ef_sub(mload(0x13c0), mload(0x15c0)))), add(ef_mulb(mload(0xb640), ef_sub(mload(0x13e0), mload(0x15e0))), ef_mulb(mload(0xb660), ef_sub(mload(0x1400), mload(0x1600)))))), add(add(add(ef_mulb(mload(0xb680), ef_sub(mload(0x1420), mload(0x1620))), ef_mulb(mload(0xb6a0), ef_sub(mload(0x1440), mload(0x1640)))), add(ef_mulb(mload(0xb6c0), ef_sub(mload(0x1460), mload(0x1660))), ef_mulb(mload(0xb6e0), ef_sub(mload(0x1480), mload(0x1680))))), add(add(ef_mulb(mload(0xb700), ef_sub(mload(0x14a0), mload(0x16a0))), ef_mulb(mload(0xb720), ef_sub(mload(0x14c0), mload(0x16c0)))), add(ef_mulb(mload(0xb740), ef_sub(mload(0x14e0), mload(0x16e0))), add(ef_mulb(mload(0xb760), ef_sub(mload(0x1500), mload(0x1700))), 0x7f000000)))))))))
+                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), ef_mul(mload(0xb60), ef_red_wide(add(add(add(add(ef_mulb(mload(0x9600), ef_sub(mload(0x13a0), mload(0x15a0))), ef_mulb(mload(0x9620), ef_sub(mload(0x13c0), mload(0x15c0)))), add(ef_mulb(mload(0x9640), ef_sub(mload(0x13e0), mload(0x15e0))), ef_mulb(mload(0x9660), ef_sub(mload(0x1400), mload(0x1600))))), add(add(ef_mulb(mload(0x9680), ef_sub(mload(0x1420), mload(0x1620))), ef_mulb(mload(0x96a0), ef_sub(mload(0x1440), mload(0x1640)))), add(ef_mulb(mload(0x96c0), ef_sub(mload(0x1460), mload(0x1660))), ef_mulb(mload(0x96e0), ef_sub(mload(0x1480), mload(0x1680)))))), add(add(add(ef_mulb(mload(0x9700), ef_sub(mload(0x14a0), mload(0x16a0))), ef_mulb(mload(0x9720), ef_sub(mload(0x14c0), mload(0x16c0)))), add(ef_mulb(mload(0x9740), ef_sub(mload(0x14e0), mload(0x16e0))), ef_mulb(mload(0x9760), ef_sub(mload(0x1500), mload(0x1700))))), add(add(ef_mulb(mload(0x9780), ef_sub(mload(0x1520), mload(0x1720))), ef_mulb(mload(0x97a0), ef_sub(mload(0x1540), mload(0x1740)))), add(ef_mulb(mload(0x97c0), ef_sub(mload(0x1560), mload(0x1760))), add(ef_mulb(mload(0x97e0), ef_sub(mload(0x1580), mload(0x1780))), 0x7f000000)))))))))
             }
 
             // A dense periodic column at y = ζ^(n/b) from its b coefficients (big-endian u32s at cp),
@@ -984,10 +989,14 @@ contract TransactConstraintsP100T is TransactP100TConstants {
             function periodic(zeta, zh) -> ia {
                 // Periodic columns: dense ones from their coefficients (degree < b).
                 mstore(0xb80, per_dense(add(M_DATA, 112)))
-                mstore(0xba0, per_dense(add(M_DATA, 176)))
-                mstore(0xbc0, per_dense(add(M_DATA, 240)))
-                mstore(0xbe0, per_dense(add(M_DATA, 304)))
-                mstore(0xc00, per_dense(add(M_DATA, 368)))
+                mstore(0xba0, per_dense(add(M_DATA, 240)))
+                mstore(0xbc0, per_dense(add(M_DATA, 368)))
+                mstore(0xbe0, per_dense(add(M_DATA, 496)))
+                mstore(0xc00, per_dense(add(M_DATA, 624)))
+                mstore(0xc20, per_dense(add(M_DATA, 752)))
+                mstore(0xc40, per_dense(add(M_DATA, 880)))
+                mstore(0xc60, per_dense(add(M_DATA, 1008)))
+                mstore(0xc80, per_dense(add(M_DATA, 1136)))
                 // One batch inversion: e_0 = Z_H·(ζ - 1)·(ζ - g^-1) (selectors), e_i = ζ - g^(r_i).
                 let sb := ef_subb(zeta, 1)
                 let sc := ef_subb(zeta, G_TRACE_INV)
@@ -996,7 +1005,7 @@ contract TransactConstraintsP100T is TransactP100TConstants {
                 mstore(add(M_SBC, 32), sc)
                 mstore(add(M_SBC, 64), bc)
                 let bq := ef_mul(zh, bc)
-                mstore(0x3240, bq)
+                mstore(0x32c0, bq)
                 for { let i := 1 } iszero(gt(i, NUM_ROWS)) { i := add(i, 1) } {
                     let d := add(M_LD, shl(5, i))
                     mstore(d, ef_subb(zeta, tab(D_LROW, sub(i, 1))))
@@ -1005,9 +1014,9 @@ contract TransactConstraintsP100T is TransactP100TConstants {
                 }
                 let iv := ef_inv(bq)
                 for { let i := 137 } i { i := sub(i, 1) } {
-                    let d := add(0x20a0, shl(5, i))
+                    let d := add(0x2120, shl(5, i))
                     let t := mload(d)
-                    mstore(d, ef_mul(iv, mload(add(0x3240, shl(5, sub(i, 1))))))
+                    mstore(d, ef_mul(iv, mload(add(0x32c0, shl(5, sub(i, 1))))))
                     iv := ef_mul(iv, t)
                 }
                 ia := iv
@@ -1099,7 +1108,7 @@ contract TransactConstraintsP100T is TransactP100TConstants {
                 for { let c := 0 } lt(c, TRACE_WIDTH) { c := add(c, 1) } {
                     mstore(add(M_LOC, shl(5, c)), rd_ef(mul(20, add(W_RANDOM, c))))
                 }
-                for { let c := 0 } lt(c, 683) { c := add(c, 1) } {
+                for { let c := 0 } lt(c, 411) { c := add(c, 1) } {
                     mstore(add(M_NXT, shl(5, c)), rd_ef(mul(20, add(OPEN_TRACE_NEXT, c))))
                 }
                 for { let i := 0 } lt(i, NUM_CHUNKS) { i := add(i, 1) } {

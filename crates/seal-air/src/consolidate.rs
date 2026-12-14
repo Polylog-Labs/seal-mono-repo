@@ -24,7 +24,7 @@ use p3_field::PrimeCharacteristicRing;
 use crate::F;
 use crate::constraints::blake3;
 use crate::constraints::{merkle, note, public, register, value};
-use crate::params::TAG_LIMBS;
+use crate::params::DOMAIN_LIMBS;
 use crate::params::{ASSET_LIMBS, DIGEST, SCOPE_LEN, SHARE_LIMBS, SK_WORDS};
 use crate::trace::blake3::{AUX, expand, input, output};
 pub use crate::trace::consolidate::*;
@@ -106,13 +106,13 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         {
             let mut b = builder.when(per[ps.pk]);
             note::enforce_pk_row(&mut b, &in_l);
-            note::enforce_chain(&mut b, &sk, &in_l[TAG_LIMBS..TAG_LIMBS + SK_WORDS]);
-            note::enforce_chain(&mut b, &out_l, &in_n[TAG_LIMBS..TAG_LIMBS + DIGEST]);
+            note::enforce_chain(&mut b, &sk, &in_l[DOMAIN_LIMBS..DOMAIN_LIMBS + SK_WORDS]);
+            note::enforce_chain(&mut b, &out_l, &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.pre]);
             note::enforce_pre_row(&mut b, &in_l);
-            note::enforce_chain(&mut b, &out_l, &in_n[TAG_LIMBS..TAG_LIMBS + DIGEST]);
+            note::enforce_chain(&mut b, &out_l, &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.cm1]);
@@ -234,8 +234,8 @@ mod tests {
         let (count, degree) = shape(&ConsolidateAir::<8, 1>::new());
         std::println!("ConsolidateAir<8, 1>: {count} constraints, degree {degree}, width {WIDTH}");
         assert_eq!(degree, 4);
-        assert_eq!(count, 2886);
+        assert_eq!(count, 2902);
         // Only the number of output bindings depends on the shape.
-        assert_eq!(shape(&ConsolidateAir::<4, 2>::new()), (2886 + 16, 4));
+        assert_eq!(shape(&ConsolidateAir::<4, 2>::new()), (2902 + 16, 4));
     }
 }

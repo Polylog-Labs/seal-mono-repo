@@ -102,12 +102,12 @@ fn check(verify: Verify, fixtures: &[Fixture], other: &Fixture, num_public: usiz
 
 #[test]
 fn transact_fixtures() {
-    check(verify_transact, &transacts(), &consolidates()[0], 76);
+    check(verify_transact, &transacts(), &consolidates()[0], 124);
 }
 
 #[test]
 fn consolidate_fixtures() {
-    check(verify_consolidate, &consolidates(), &transacts()[0], 93);
+    check(verify_consolidate, &consolidates(), &transacts()[0], 173);
 }
 
 /// `public_values` reads `abi.encode(uint256[N])` words: big-endian, at most 32 bits each.

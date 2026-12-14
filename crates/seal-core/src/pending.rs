@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 use p3_field::PrimeCharacteristicRing;
-use seal_air::params::{BLIND_LEN, SCOPE_WORDS, TAG_LIMBS, TAG_NF_PEND, TAG_PEND};
+use seal_air::params::{BLIND_LEN, DOMAIN_LIMBS, SCOPE_WORDS, TAG_NF_PEND, TAG_PEND};
 
 use crate::F;
 use crate::hash::{Block, DIGEST, Digest, compress, write_words};
@@ -26,9 +26,9 @@ pub const RHO_LEN: usize = BLIND_LEN;
 /// (§1.5). The AIR hashes it for every input; only a pending input's key uses its output.
 pub fn nk_pend_input(pre: &Digest, scope: &Scope, index: u32) -> Block {
     let mut block = tagged(TAG_NF_PEND);
-    block[TAG_LIMBS..][..DIGEST].copy_from_slice(pre);
-    write_words(&mut block[TAG_LIMBS + DIGEST..][..SCOPE_WORDS], scope);
-    block[TAG_LIMBS + DIGEST + SCOPE_WORDS..].copy_from_slice(&index_words(index));
+    block[DOMAIN_LIMBS..][..DIGEST].copy_from_slice(pre);
+    write_words(&mut block[DOMAIN_LIMBS + DIGEST..][..SCOPE_WORDS], scope);
+    block[DOMAIN_LIMBS + DIGEST + SCOPE_WORDS..].copy_from_slice(&index_words(index));
     block
 }
 
@@ -141,7 +141,7 @@ impl PoolModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note::{asset_id, index_words, owner_input, pk, random_digest, random_sk, tagged};
+    use crate::note::{asset_id, pk, random_digest, random_sk};
     use crate::statement::scope;
 
     struct World {
@@ -211,8 +211,8 @@ mod tests {
         );
         // The kind is in the precommitment's tag: a pending note is never an ordinary one.
         assert_ne!(
-            w.note.pre_input()[0],
-            F::from_u32(seal_air::params::TAG_PRE)
+            w.note.pre_input()[..DOMAIN_LIMBS],
+            tagged(seal_air::params::TAG_PRE)[..DOMAIN_LIMBS]
         );
         // Scoped: another pool gives another nullifier.
         assert_ne!(

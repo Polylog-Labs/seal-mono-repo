@@ -1,16 +1,16 @@
-//! A complete unkeyed BLAKE3 hash of two 32-byte values in sixteen rows.
+//! Standard unkeyed BLAKE3 on a single full 64-byte message.
 //!
-//! This is the standard 64-byte message case. One chunk, one full block, counter 0,
-//! CHUNK_START | CHUNK_END | ROOT. Four G calls run in parallel per row. The even rows
-//! run the columns and the odd rows the diagonals. Row 14 produces the first 32 bytes of
-//! root output. Row 15 range-checks the entire message and links the statement to it.
+//! A round takes four rows. Each row computes one half of four Gs in parallel.
+//! A block contains seven rounds, the final XOR, a row for the output bits and
+//! two rows to decompose the message. The last row links to the next statement.
+//! Counter zero, with CHUNK_START, CHUNK_END and ROOT, gives the full 32-byte hash.
 
 use crate::F;
 use alloc::vec;
 use alloc::vec::Vec;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 
-pub const STEPS: usize = 16;
+pub const STEPS: usize = 32;
 pub const WORDS: usize = 16;
 pub const LIMBS: usize = WORDS * 2;
 pub const MSG: usize = 0;
@@ -22,10 +22,10 @@ pub const B: usize = A + 4 * 2;
 pub const C: usize = B + 4 * 32;
 pub const D: usize = C + 4 * 2;
 pub const STATE_SIZE: usize = D + 4 * 32;
-pub const MIDDLE: usize = STATE + STATE_SIZE;
-pub const WIDTH: usize = MIDDLE + STATE_SIZE;
-/// On the linking row these 32 columns are free for inverse witnesses and carry bits.
-pub const AUX: usize = STATE + 512;
+pub const WIDTH: usize = STATE + STATE_SIZE;
+/// The linking row decomposes the second 32 bytes of the input. The last 16
+/// state columns hold auxiliary witnesses for the note constraints.
+pub const AUX: usize = STATE + 256;
 pub const PERMUTE: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 pub const IV: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -33,14 +33,15 @@ pub const IV: [u32; 8] = [
 pub const INITIAL_D: [u32; 4] = [0, 0, 64, 1 | 2 | 8];
 
 pub const FIRST: usize = 0;
-pub const COLUMN: usize = 1;
-pub const DIAGONAL: usize = 2;
-pub const ROOT: usize = 3;
-pub const LINK: usize = 4;
-pub const SELECTORS: usize = 5;
+pub const HALF: usize = 1;
+pub const ROOT: usize = HALF + 4;
+pub const BITS: usize = ROOT + 1;
+pub const MSG_LO: usize = BITS + 1;
+pub const LINK: usize = MSG_LO + 1;
+pub const SELECTORS: usize = LINK + 1;
 
 /// The statement's transition is always from the linking row to the start of the next block.
-/// Dense hash selectors repeat every 16 rows even when the statement's period is longer.
+/// Dense hash selectors repeat every 32 rows even when the statement's period is longer.
 pub fn expand(mut selectors: Vec<Vec<F>>) -> Vec<Vec<F>> {
     for col in &mut selectors {
         let mut expanded = vec![F::ZERO; col.len() * STEPS];
@@ -51,11 +52,12 @@ pub fn expand(mut selectors: Vec<Vec<F>>) -> Vec<Vec<F>> {
     }
     let mut hash = vec![vec![F::ZERO; STEPS]; SELECTORS];
     hash[FIRST][0] = F::ONE;
-    for i in 0..14 {
-        hash[COLUMN + i % 2][i] = F::ONE;
+    for i in 0..28 {
+        hash[HALF + i % 4][i] = F::ONE;
     }
-    hash[ROOT][14] = F::ONE;
-    hash[LINK][15] = F::ONE;
+    for i in 0..4 {
+        hash[ROOT + i][28 + i] = F::ONE;
+    }
     selectors.extend(hash);
     selectors
 }
@@ -103,46 +105,52 @@ pub fn write_block(rows: &mut [F], width: usize, input: &[F; LIMBS], aux: &[F; 1
     for (t, row) in rows.chunks_exact_mut(width).enumerate() {
         row[MSG..][..LIMBS].copy_from_slice(input);
         row[WIDTH..].copy_from_slice(extra);
-        if t == 15 {
+        if t < 28 {
             for i in 0..16 {
-                bits(
-                    row,
-                    STATE + 32 * i,
-                    input[i * 2].as_canonical_u32() | (input[2 * i + 1].as_canonical_u32() << 16),
-                );
+                row[SCHEDULE + 2 * i..][..2].copy_from_slice(&pair(m[i]));
             }
-            row[AUX..][..16].copy_from_slice(aux);
-        } else if t == 14 {
+            let old = state;
+            let step = t & 3;
+            let (r, s, rotate) = [(16, 12, 0), (8, 7, 3), (16, 12, 0), (8, 7, 1)][step];
+            for j in 0..4 {
+                write(row, STATE, j, old[j]);
+                let q = (step / 2) * 8 + 2 * j + step % 2;
+                let after = half(old[j], m[q], r, s);
+                for k in 0..4 {
+                    state[(j + rotate * k) % 4][k] = after[k];
+                }
+            }
+            if step == 3 {
+                m = PERMUTE.map(|i| m[i]);
+            }
+        } else if t == 28 {
             for i in 0..16 {
                 row[SCHEDULE + 2 * i..][..2].copy_from_slice(&pair(m[i]));
             }
             for (j, &[a, b, c, d]) in state.iter().enumerate() {
                 write(row, STATE, j, state[j]);
-                bits(row, MIDDLE + B + j * 32, a);
-                bits(row, MIDDLE + D + j * 32, c);
                 row[OUT + 2 * j..][..2].copy_from_slice(&pair(a ^ c));
                 row[OUT + 8 + 2 * j..][..2].copy_from_slice(&pair(b ^ d));
             }
+        } else if t == 29 {
+            for (j, &[a, _, c, _]) in state.iter().enumerate() {
+                bits(row, STATE + j * 32, a);
+                bits(row, STATE + 128 + j * 32, c);
+            }
         } else {
-            for i in 0..16 {
-                row[SCHEDULE + 2 * i..][..2].copy_from_slice(&pair(m[i]));
+            for i in 0..8 {
+                let start = (t - 30) * 16 + 2 * i;
+                let word =
+                    input[start].as_canonical_u32() | (input[start + 1].as_canonical_u32() << 16);
+                bits(row, STATE + 32 * i, word);
             }
-            let old = state;
-            for j in 0..4 {
-                write(row, STATE, j, old[j]);
-                let q = (t % 2) * 8 + 2 * j;
-                let mid = half(old[j], m[q], 16, 12);
-                write(row, MIDDLE, j, mid);
-                let output = half(mid, m[q + 1], 8, 7);
-                for k in 0..4 {
-                    state[(j + if t % 2 == 0 { 4 - k } else { k }) % 4][k] = output[k];
-                }
-            }
-            if t % 2 == 1 {
-                m = PERMUTE.map(|i| m[i]);
+            if t == STEPS - 1 {
+                row[AUX..][..16].copy_from_slice(aux);
             }
         }
     }
-    let first = 14 * width + OUT;
-    rows.copy_within(first..first + 16, first + width);
+    let first = 28 * width + OUT;
+    for delta in 1..4 {
+        rows.copy_within(first..first + 16, first + delta * width);
+    }
 }

@@ -1,7 +1,7 @@
 //! Native verification of the pool's direct proofs, for a relayer (docs/SPEC.md §5.7).
 //!
 //! The inputs are what `SealPool` receives: the proof bytes (SPEC §0.8) and the public values,
-//! 76 for a transact proof (§2.2) and 93 for a consolidation (§6.2). The check is the flat
+//! 124 for a transact proof (§2.2) and 173 for a consolidation (§6.2). The check is the flat
 //! verifier `evm::Verifier` at P100T, the executable specification of
 //! `TransactVerifierP100T` / `ConsolidateVerifierP100T` (§0.9, §5.2): a proof it accepts, the
 //! deployed verifier accepts, and a proof it rejects reverts there. The pool's own checks (a

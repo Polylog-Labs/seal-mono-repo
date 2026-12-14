@@ -769,7 +769,6 @@ pub fn generate(target: Target, profile: &Profile) -> VerifierSol {
     for (name, v) in [
         ("B3_WIDTH", b3::WIDTH),
         ("B3_STATE", b3::STATE),
-        ("B3_MIDDLE", b3::MIDDLE),
         ("B3_OUT", b3::OUT),
     ] {
         k(name, format!("{v}"));

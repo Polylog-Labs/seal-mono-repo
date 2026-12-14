@@ -7,7 +7,7 @@ import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 import { SealPoolBase } from "./SealPoolBase.sol";
 
 /// Compare the production insert and path-hasher loops with a bottom-up tree built
-/// solely from deposit commitments and individual two-child Poseidon calls.
+/// solely from deposit commitments and individual two-child BLAKE3 calls.
 contract SealPoolFrontierTest is SealPoolBase {
     using stdStorage for StdStorage;
 
