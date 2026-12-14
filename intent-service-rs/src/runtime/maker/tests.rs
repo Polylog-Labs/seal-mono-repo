@@ -42,7 +42,7 @@ struct FakeWallet {
     proving: Semaphore,
     fail_leg: AtomicBool,
     precommitments: AtomicUsize,
-    received: Mutex<Vec<Receipt>>,
+    wrong_payment: AtomicBool,
     legs: Mutex<Vec<LegRequest>>,
 }
 
@@ -53,7 +53,7 @@ impl Default for FakeWallet {
             proving: Semaphore::new(64),
             fail_leg: AtomicBool::new(false),
             precommitments: AtomicUsize::new(0),
-            received: Mutex::default(),
+            wrong_payment: AtomicBool::new(false),
             legs: Mutex::default(),
         }
     }
@@ -93,12 +93,14 @@ impl Wallet for FakeWallet {
         Ok(ProvedLeg {
             leg: leg(&venue, &terms, "maker", terms.taker_note, None),
             note: terms.taker_note,
+            receives: if self.wrong_payment.load(Ordering::SeqCst) {
+                B256::ZERO
+            } else {
+                let pay = &request.receive;
+                stark::note_commitment(pay.precommitment, pay.position, pay.shares.try_into()?)?
+            },
             spent: request.notes.clone(),
         })
-    }
-    async fn receive(&self, receipt: &Receipt) -> Result<()> {
-        self.received.lock().unwrap().push(receipt.clone());
-        Ok(())
     }
 }
 
@@ -337,16 +339,17 @@ async fn an_accepted_quote_is_proved_settled_and_its_note_received() {
     // taker's leg against the current, uncommitted root behind.
     assert_eq!(legs[0].taker_root, taker.values().unwrap().root());
     assert!(setup.idle());
-    // The next pass records the note the taker paid.
-    setup.desk.tick().await;
+    // No follow-up command is needed to record the payment.
     assert_eq!(
-        *setup.desk.wallet.received.lock().unwrap(),
-        vec![Receipt {
+        legs[0].receive,
+        ExpectedPayment {
             position: U256::from(SELL),
             shares: U256::from(1_000),
             precommitment: quote.maker_precommitment,
-        }]
+        }
     );
+    assert_eq!(setup.desk.status()["counters"]["received"], 1);
+    assert_eq!(setup.desk.status()["pendingReceipts"], 0);
     // A quote is accepted once.
     let again = setup.accept("alice", &quote, &taker).await.unwrap_err();
     assert_eq!(again.code, "unknown_quote");
@@ -466,8 +469,31 @@ async fn a_failed_settlement_frees_the_client_and_the_notes() {
     );
     assert!(trade.maker_leg.is_none());
     assert!(setup.idle());
+    // A transport error may hide an inclusion. The wallet has already prepared
+    // the note without reporting that we got paid.
+    let legs = setup.desk.wallet.legs.lock().unwrap();
+    assert_eq!(legs[0].receive.precommitment, quote.maker_precommitment);
+    assert_eq!(setup.desk.settler.sent.lock().unwrap().len(), 1);
     let state = setup.desk.lock();
-    assert!(state.spent.is_empty() && state.receipts.is_empty());
+    assert!(state.spent.is_empty());
+    assert!(!state.counters.contains_key("received"));
+}
+
+#[tokio::test]
+async fn a_different_saved_payment_stops_the_pair_before_submission() {
+    let setup = setup(false, |_| {}).await;
+    setup
+        .desk
+        .wallet
+        .wrong_payment
+        .store(true, Ordering::SeqCst);
+    let (quote, _, taker) = setup.quote("taker").await;
+    setup.accept("alice", &quote, &taker).await.unwrap();
+    let trade = setup.ended(quote.trade_hash).await;
+    assert_eq!(trade.state, rfq::State::Failed);
+    assert_eq!(trade.reason.as_deref(), Some("proving_failed"));
+    assert!(setup.desk.settler.sent.lock().unwrap().is_empty());
+    assert!(setup.idle());
 }
 
 #[tokio::test]

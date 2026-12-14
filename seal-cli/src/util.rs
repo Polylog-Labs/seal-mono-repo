@@ -50,6 +50,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(&temporary, path).with_context(|| format!("cannot write {}", path.display()))?;
+    // On the relayer host the wallet must survive a restart after a leg leaves the process.
+    // The file sync above covers the bytes. Sync the replacement directory entry too.
+    #[cfg(target_os = "linux")]
+    fs::File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .with_context(|| format!("cannot sync {}", directory.display()))?;
     Ok(())
 }
 

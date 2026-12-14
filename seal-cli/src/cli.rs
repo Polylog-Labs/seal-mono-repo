@@ -341,6 +341,9 @@ enum RfqCommand {
         /// taker's leg proved against the pool's current root is committed, not left behind
         #[arg(long)]
         counterparty_root: Option<B256>,
+        /// Save the expected payment with the leg. Use this account's RFQ precommitment.
+        #[arg(long, num_args = 3, value_names = ["POSITION", "SHARES", "PRECOMMITMENT"])]
+        receive: Vec<String>,
     },
     /// Record the note a settled trade paid to one of this account's precommitments
     Receive {
@@ -757,8 +760,18 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 deadline,
                 notes,
                 counterparty_root,
+                receive,
                 ..
             } => {
+                let payment = match receive.as_slice() {
+                    [] => None,
+                    [position, shares, pre] => Some(ops::RfqPayment {
+                        position: parse_position(position)?,
+                        shares: shares.parse().context("invalid receiving shares")?,
+                        precommitment: B256::from(crate::wallet::parse_uint(pre)?),
+                    }),
+                    _ => bail!("give --receive once with POSITION SHARES PRECOMMITMENT"),
+                };
                 w.rfq_leg(
                     parse_position(position)?,
                     *shares,
@@ -768,6 +781,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                     *deadline,
                     notes.as_deref(),
                     *counterparty_root,
+                    payment,
                 )
                 .await
             }
@@ -862,6 +876,9 @@ mod tests {
             "seal --json rfq leg --position 0x01 --shares 5 --to-precommitment 7 --salt 1 \
              --trade-hash 0x0000000000000000000000000000000000000000000000000000000000000001 \
              --adapter 0x0000000000000000000000000000000000000002 --deadline 9 --notes 1,2",
+            "seal --json rfq leg --position 0x01 --shares 5 --to-precommitment 7 \
+             --trade-hash 0x0000000000000000000000000000000000000000000000000000000000000001 \
+             --adapter 0x0000000000000000000000000000000000000002 --deadline 9 --receive eth 3 9",
             "seal --json rfq receive --position 0x01 --shares 5 --salt 3 --precommitment 7",
             "seal --json intent create 0x01 0x02 5 --start-amount 9 --floor-amount 8 --duration 60 --execute",
             "seal --json --raw-keys payment import --role fee ledger.json",

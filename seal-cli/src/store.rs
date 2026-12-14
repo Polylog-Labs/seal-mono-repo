@@ -200,7 +200,7 @@ pub struct LegRecord {
     pub trade_hash: B256,
     pub deadline: u64,
     pub nullifiers: Vec<B256>,
-    /// The note the counterparty pays this account, where known (the web app records it).
+    /// The note the counterparty pays this account, where known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receives: Option<B256>,
 }
