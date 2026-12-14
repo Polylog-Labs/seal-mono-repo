@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { RelayQuote } from "@seal-pool/sdk/stark";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -49,8 +50,7 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
   const status = await health.json();
   expect(status.ok).toBe(true);
   expect(source.release.sourceCommit).toMatch(/^[0-9a-f]{40}$/);
-  expect(status.commit).toMatch(/^[0-9a-f]{7,40}$/);
-  expect(source.release.sourceCommit.startsWith(status.commit)).toBe(true);
+  expect(status.commit).toBe(source.release.sourceCommit);
   expect(status.version).toEqual(expect.stringMatching(/\S/));
   expect(Number(status.chainId)).toBe(1);
   expect(getAddress(status.pool)).toBe(pool);
@@ -82,6 +82,11 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     expect(tx?.from).toBe(getAddress(sender));
     return {
       args: poolAbiReader.parseLog(logs[0])!.args,
+      committedRoot: tx!.logs.some(
+        (log) =>
+          log.address === pool &&
+          log.topics[0] === poolAbiReader.getEvent("RootCommitted")!.topicHash,
+      ),
       record: {
         hash: tx!.hash,
         block: tx!.blockNumber,
@@ -94,6 +99,52 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     };
   }
 
+  // Ignore preview quotes and unsuccessful admission attempts. Only the
+  // accepted submission tells us which quote a retry actually used.
+  async function confirmRelay(
+    page: Page,
+    operation: "transfer" | "withdraw",
+    review: string | RegExp,
+    confirm: string | RegExp,
+    complete: string | RegExp,
+  ) {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.url() ===
+            environment.relayerUrl.replace(/\/$/, "") + "/relay/submit" &&
+          r.request().method() === "POST" &&
+          r.ok(),
+        { timeout: 600_000 },
+      ),
+      confirmAndFinish(page, review, confirm, complete),
+    ]);
+    const quote: RelayQuote = response.request().postDataJSON().quote;
+    expect(quote.operation).toBe(operation);
+    expect(quote.route ?? "direct").toBe("direct");
+    expect(BigInt(quote.chainId)).toBe(1n);
+    expect(getAddress(quote.pool)).toBe(pool);
+    expect(getAddress(quote.relayer)).toBe(executor);
+    return quote;
+  }
+
+  async function checkSettlement(
+    { record, committedRoot }: Awaited<ReturnType<typeof receipt>>,
+    quote: RelayQuote,
+    position: bigint,
+  ) {
+    expect(BigInt(quote.feePosition)).toBe(position);
+    if (committedRoot) expect(quote.newRoot).toBe(true);
+    const transaction = await rpc.getTransaction(record.hash);
+    const call = poolAbiReader.parseTransaction({ data: transaction!.data });
+    expect(call?.name).toBe("transact");
+    expect(call!.args.relayer).toBe(executor);
+    expect(call!.args.expiry).toBe(BigInt(quote.deadline));
+    expect(call!.args.fee).toBe(
+      quote.operation === "withdraw" ? BigInt(quote.fee) : 0n,
+    );
+  }
+
   const alice = await person(browser);
   const bob = await person(browser);
   try {
@@ -104,13 +155,29 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     expect(deposit.args.shares).toBe(deposit.args.amount);
 
     await send(alice.page, "0.25", await addressOf(bob.page), "Direct");
-    await confirmAndFinish(
+    const transfer = await confirmRelay(
       alice.page,
+      "transfer",
       REVIEW,
       /^Confirm (transfer|payment)$/,
       /Payment sent|Transfer sent/,
     );
     const spend = await receipt("Transact", deposit.record.block, executor);
+    await checkSettlement(spend, transfer, deposit.args.positionId);
+    // The transfer fee is a private note in output 2. Compare its commitment
+    // without copying the note opening, quote or envelope into the evidence.
+    expect(transfer.feeNote?.pre).toBeDefined();
+    const feeCommitment: string = await new Contract(
+      pool,
+      poolAbi,
+      rpc,
+    ).noteCommitment(
+      transfer.feePosition,
+      transfer.fee,
+      transfer.feeNote!.pre,
+      { blockTag: spend.record.block },
+    );
+    expect(spend.args.cm2).toBe(feeCommitment);
     await nav(bob.page, "Overview");
     await expect(async () => {
       await bob.page.getByRole("button", { name: "Refresh balances" }).click();
@@ -129,13 +196,18 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
     await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
-    await confirmAndFinish(
+    const withdrawal = await confirmRelay(
       bob.page,
+      "withdraw",
       "Review withdrawal",
       "Confirm withdrawal",
       "Withdrawal complete",
     );
     const payout = await receipt("Payout", spend.record.block, executor);
+    await checkSettlement(payout, withdrawal, deposit.args.positionId);
+    expect(payout.args.positionId).toBe(deposit.args.positionId);
+    expect(payout.args.relayer).toBe(executor);
+    expect(payout.args.fee).toBe(BigInt(withdrawal.fee));
     const paid = (await rpc.getBalance(bob.wallet.address)) - balanceBefore;
     expect(payout.args.recipient).toBe(bob.wallet.address);
     expect(payout.args.assets).toBe(parseEther("0.1"));
@@ -221,10 +293,16 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
           },
           transfer: {
             ...spend.record,
+            quotedNewRoot: transfer.newRoot,
+            committedRoot: spend.committedRoot,
+            feeCommitmentVerified: true,
             receivedWei: parseEther("0.25").toString(),
           },
           withdrawal: {
             ...payout.record,
+            quotedNewRoot: withdrawal.newRoot,
+            committedRoot: payout.committedRoot,
+            quotedFeeWei: withdrawal.fee,
             grossWei: payout.args.assets.toString(),
             feeWei: payout.args.fee.toString(),
             receivedWei: paid.toString(),
