@@ -760,9 +760,16 @@ export async function finishPasskeyAccount(
   phrase?: string,
 ) {
   // Creation can return a PRF result even if the next sign-in will fail. Exercise
-  // the same verified assertion as a future unlock before creating any wallet.
-  registrationPrf?.fill(0);
-  const prf = await newPasskeyPrf({ credentialId, salt });
+  // the same verified assertion as a future unlock before creating any wallet. In the app,
+  // creating already was that unlock (seal_app_keychain::create reads the new secret back
+  // through Face ID or Touch ID, as every unlock does): a second prompt would prove nothing.
+  let prf: Uint8Array;
+  if (import.meta.env.VITE_SHELL === "app" && registrationPrf)
+    prf = registrationPrf;
+  else {
+    registrationPrf?.fill(0);
+    prf = await newPasskeyPrf({ credentialId, salt });
+  }
   let account: NewVault | undefined;
   try {
     account = await prepareVault(config, { name, phrase });

@@ -4998,5 +4998,9 @@
   "Try your passkey again or restore with your 24 recovery words.": "请重试通行密钥，或用 24 个助记词恢复账户。",
   "This passkey is the only way to unlock this account here.": "此通行密钥是在这里解锁此账户的唯一方式。",
   "Your device password will unlock this account.": "使用设备密码即可解锁此账户。",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL 按原样提供，不作任何担保。你可能会损失全部资金。SEAL 不会赔偿任何损失。"
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL 按原样提供，不作任何担保。你可能会损失全部资金。SEAL 不会赔偿任何损失。",
+  "Save, swap and send privately": "私密地储蓄、兑换和转账",
+  "Your account lives on this device, locked with {method}.": "你的账户保存在这台设备上，由 {method} 保护。",
+  "Import wallet": "导入钱包",
+  "{method} was cancelled. Tap Get started to try again.": "{method} 已取消。轻点“开始使用”重试。"
 }

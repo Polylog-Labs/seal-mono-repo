@@ -5099,5 +5099,9 @@
   "Try your passkey again or restore with your 24 recovery words.": "Geçiş anahtarınızı tekrar deneyin veya 24 kurtarma kelimenizle hesabınızı geri yükleyin.",
   "This passkey is the only way to unlock this account here.": "Burada bu hesabın kilidini yalnızca bu geçiş anahtarıyla açabilirsiniz.",
   "Your device password will unlock this account.": "Cihaz parolanız bu hesabın kilidini açacak.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL, herhangi bir garanti verilmeksizin olduğu gibi sunulur. Tüm fonlarınızı kaybedebilirsiniz. SEAL kayıplarınızı karşılamaz."
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL, herhangi bir garanti verilmeksizin olduğu gibi sunulur. Tüm fonlarınızı kaybedebilirsiniz. SEAL kayıplarınızı karşılamaz.",
+  "Save, swap and send privately": "Gizlice biriktirin, takas edin ve gönderin",
+  "Your account lives on this device, locked with {method}.": "Hesabınız bu cihazda durur, {method} ile kilitlidir.",
+  "Import wallet": "Cüzdanı içe aktar",
+  "{method} was cancelled. Tap Get started to try again.": "{method} iptal edildi. Tekrar denemek için Başla'ya dokunun."
 }

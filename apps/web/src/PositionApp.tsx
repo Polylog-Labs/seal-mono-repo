@@ -101,6 +101,22 @@ const AppWalletPanel =
     ? lazy(() => import("./components/AppWalletPanel"))
     : undefined;
 
+/**
+ * The SEAL app's setup screen on a phone, with no account yet (AppWelcome.tsx). The literal test
+ * keeps it out of the website's bundle.
+ */
+const AppWelcome =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() =>
+        import("./components/account/AppWelcome").then((module) => ({
+          default: module.AppWelcome,
+        })),
+      )
+    : undefined;
+/** The app on an iPhone or iPad: it opens on its setup screen while there is no account. */
+const appPhone =
+  appShell && /iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent ?? "");
+
 /** The wallet this network's account had connected last (wallet-connection.ts), if any. */
 function rememberedWalletId(config: Config): string | undefined {
   try {
@@ -10489,6 +10505,20 @@ export function PositionApp({
           />
         </Suspense>
       )}
+      {AppWelcome &&
+        appPhone &&
+        !access.session &&
+        access.state === "closed" &&
+        appCopies === 0 &&
+        !accountPanel && (
+          <Suspense fallback={null}>
+            <AppWelcome
+              config={config}
+              access={access}
+              openPanel={setAccountPanel}
+            />
+          </Suspense>
+        )}
       <AccountDock
         config={config}
         access={access}

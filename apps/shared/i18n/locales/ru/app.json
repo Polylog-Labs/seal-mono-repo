@@ -5302,5 +5302,9 @@
   "Try your passkey again or restore with your 24 recovery words.": "Попробуйте ключ доступа ещё раз или восстановите аккаунт с помощью 24 слов.",
   "This passkey is the only way to unlock this account here.": "Этот ключ доступа — единственный способ открыть аккаунт в этом браузере.",
   "Your device password will unlock this account.": "Этот аккаунт будет открываться с помощью пароля устройства.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "Сил предоставляется «как есть», без гарантий. Вы можете потерять все средства. Сил не возместит убытки."
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "Сил предоставляется «как есть», без гарантий. Вы можете потерять все средства. Сил не возместит убытки.",
+  "Save, swap and send privately": "Копите, меняйте и отправляйте приватно",
+  "Your account lives on this device, locked with {method}.": "Ваш аккаунт хранится на этом устройстве и защищён {method}.",
+  "Import wallet": "Импортировать кошелёк",
+  "{method} was cancelled. Tap Get started to try again.": "{method} отменён. Нажмите «Начать», чтобы попробовать снова."
 }

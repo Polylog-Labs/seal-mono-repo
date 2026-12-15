@@ -12,6 +12,8 @@
      sideways. */
   :root .side-dock:has(> .dock-panel:not([hidden])) {
     overflow-x: hidden;
+    /* It starts under the header, which in the app is taller by the status bar (--safe-top). */
+    top: calc(var(--nav-height) + var(--safe-top));
   }
 
   :root {

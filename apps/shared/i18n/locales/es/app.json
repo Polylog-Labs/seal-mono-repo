@@ -5200,5 +5200,9 @@
   "Try your passkey again or restore with your 24 recovery words.": "Vuelve a usar tu llave de acceso o restaura la cuenta con tus 24 palabras de recuperación.",
   "This passkey is the only way to unlock this account here.": "Esta llave de acceso es la única forma de desbloquear esta cuenta aquí.",
   "Your device password will unlock this account.": "La contraseña del dispositivo desbloqueará esta cuenta.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL se proporciona tal cual, sin garantías. Podrías perder todos tus fondos. SEAL no reembolsará las pérdidas."
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL se proporciona tal cual, sin garantías. Podrías perder todos tus fondos. SEAL no reembolsará las pérdidas.",
+  "Save, swap and send privately": "Ahorra, intercambia y envía en privado",
+  "Your account lives on this device, locked with {method}.": "Tu cuenta vive en este dispositivo, protegida con {method}.",
+  "Import wallet": "Importar billetera",
+  "{method} was cancelled. Tap Get started to try again.": "Se canceló {method}. Toca Empezar para intentarlo de nuevo."
 }
