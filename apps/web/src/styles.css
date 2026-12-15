@@ -1697,7 +1697,7 @@ input:not([type="checkbox"]):not([type="radio"]):not(.amount-input input):not(
     .limit-order-duration input
   ):not(.asset-yield-input input):not(.transfer-address):not(
     .token-search input
-  ),
+  ):not(.recovery-word-input input),
 textarea {
   border: 1px solid var(--border);
   border-radius: 8px;

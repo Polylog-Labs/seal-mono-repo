@@ -118,10 +118,7 @@ type RecoveryStepsProps = {
  * words are written down from the screen and some typed back (RecoveryWords.tsx).
  */
 export function RecoveryFileSteps(props: RecoveryStepsProps) {
-  if (appShell) {
-    const { config: _config, ...rest } = props;
-    return <RecoveryWordsSteps {...rest} />;
-  }
+  if (appShell) return <RecoveryWordsSteps {...props} />;
   return <RecoveryPdfSteps {...props} />;
 }
 
