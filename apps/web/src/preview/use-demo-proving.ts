@@ -5,6 +5,7 @@ import type { DemoTokenSymbol } from "./markets";
 import type { DemoOperation } from "./demo";
 import type { SubmissionControl, SubmissionState } from "../submission-control";
 import { intentDeadline } from "../intent-timeout";
+import { untilAborted } from "../until-aborted";
 
 type DemoProofOperation =
   | DemoOperation
@@ -68,12 +69,18 @@ export function useDemoProving() {
     try {
       // Every action proves a checkpoint; examples never submit to a chain.
       {
-        const { SubmissionControl } = await import("../submission-control");
+        const { SubmissionControl } = await untilAborted(
+          import("../submission-control"),
+          active.signal,
+        );
         active.signal.throwIfAborted();
         const control = new SubmissionControl(setSubmission);
         submissionControl.current = control;
         setSubmission(control.state);
-        const { runBenchmarkProof } = await import("../benchmark-proofs");
+        const { runBenchmarkProof } = await untilAborted(
+          import("../benchmark-proofs"),
+          active.signal,
+        );
         active.signal.throwIfAborted();
         const action =
           next.kind === "combine"

@@ -34,6 +34,7 @@ import { appleWebKit } from "./browser-support";
 import { proofEnded, proofRunning, proofStarted } from "./proof-activity";
 import { appShell } from "./platform/shell";
 import manifest from "../../../releases/prover/seal-wasm/manifest.json" with { type: "json" };
+import { untilAborted } from "./until-aborted";
 import type {
   BatchSlotResult,
   ConsolidateResult,
@@ -841,22 +842,6 @@ async function proveInApp<R>(
   }
 }
 
-/** `promise`, or `signal`'s reason as soon as it aborts. */
-function untilAborted<T>(
-  promise: Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  if (!signal) return promise;
-  signal.throwIfAborted();
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
-  });
-}
-
 /**
  * A batch slot of a transfer or withdraw witness, for a relayer's batch: `P100_BATCH`, bound to
  * `BATCH_TAG`, its proof the `ClientProof` bytes the relayer aggregates.
@@ -966,7 +951,7 @@ async function checkedRuntime(path: string): Promise<ArrayBuffer> {
 
 let helpers: Promise<StarkHelpers> | undefined;
 /** Loads the single-threaded runtime once; its functions are synchronous afterwards. */
-export function loadHelpers(): Promise<StarkHelpers> {
+export function loadHelpers(signal?: AbortSignal): Promise<StarkHelpers> {
   helpers ??= (async () => {
     const bytes = await checkedRuntime("pkg/seal_wasm_bg.wasm");
     // An absolute URL: Vite's development server leaves it to the browser.
@@ -994,5 +979,5 @@ export function loadHelpers(): Promise<StarkHelpers> {
   helpers.catch(() => {
     helpers = undefined;
   });
-  return helpers;
+  return untilAborted(helpers, signal);
 }
