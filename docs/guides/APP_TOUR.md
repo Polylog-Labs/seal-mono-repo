@@ -56,7 +56,9 @@ Status (`/?page=status`, linked in the footer and the phone menu) shows whether 
 - **Relayed actions · 24 h**: the outcomes of relayed actions over the last day;
 - **Mirrors and sites**: the Tor and IPFS mirrors and the app, landing and docs sites, as the intent service's server reaches them. A mirror that is turned off shows **Off**; one not checked yet shows **Checking…**.
 
-The page reads the intent service's public [status endpoints](../operations/SIMPLE_RELAYER.md#frontend-and-health), `/relay/health` and `/relay/checks`. When the service does not offer them, the page falls back to `/relay/info` and checks the chain RPC itself. It shows only public information about the services, never about an account.
+The browser checks the chain with the same RPC settings as the wallet. If a fallback RPC answers, the page shows **Running with warnings** and the latest block. If every eligible RPC fails, it shows **Service disruption**. A custom RPC stays private to your settings. The browser never switches from it to a public default.
+
+The page also reads the relayer's public [status endpoints](../operations/SIMPLE_RELAYER.md#frontend-and-health), `/relay/health` and `/relay/checks`, with `/relay/info` as a backup for health. **Pool history** shows how far the relayer has indexed finalized logs. **Delayed** means the index has encountered a problem, even if the latest block is available. A rate limit or fallback on the public IPFS gateway also raises a warning. **Not configured** means the operator has left a site check disabled. The page shows only public information about the services.
 
 ## Gas
 

@@ -54,6 +54,7 @@ pub struct PoolLog {
 
 #[derive(Default)]
 struct Kept {
+    delayed: bool,
     logs: Vec<PoolLog>,
     /// The last finalized block the logs reach, and its hash.
     through: Option<(u64, B256)>,
@@ -158,6 +159,22 @@ impl History {
             return Ok(());
         };
         let _reading = self.reading.lock().await;
+        let result = self.read_finalized(rpc, first).await;
+        self.kept.write().expect("pool history").delayed = result.is_err();
+        result
+    }
+
+    /// Only report the indexer's progress. RPC errors may contain private endpoint details.
+    pub fn status(&self) -> Option<Value> {
+        self.from?;
+        let kept = self.kept.read().expect("pool history");
+        Some(json!({
+            "through": kept.through.map(|(height, _)| height),
+            "delayed": kept.delayed || kept.logs.len() >= MAX_LOGS,
+        }))
+    }
+
+    async fn read_finalized(&self, rpc: &Rpc, first: u64) -> Result<()> {
         let (finalized, ..) = block(rpc, json!("finalized")).await?;
         loop {
             let (next, full) = {
@@ -378,7 +395,18 @@ mod tests {
         let history = History::new(config.pool, Some(10));
         assert!(history.refresh(&rpc).await.is_err());
         assert_eq!(history.page(0, 10).unwrap().through, None);
+        assert_eq!(
+            history.status(),
+            Some(json!({"through":null,"delayed":true}))
+        );
+        chain.payment_logs.lock().unwrap().clear();
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(
+            history.status(),
+            Some(json!({"through":50,"delayed":false}))
+        );
         let unknown = History::new(config.pool, None);
+        assert!(unknown.status().is_none());
         unknown.refresh(&rpc).await.unwrap();
         assert!(unknown.page(0, 10).is_none());
         server.abort();

@@ -46,6 +46,22 @@ export function accountRpc(config: Config): providers.JsonRpcProvider {
   return provider;
 }
 
+/** Start each status check at the primary without changing the wallet's selected RPC. */
+export async function statusBlock(config: Config) {
+  const provider = createAccountRpc(config);
+  try {
+    const { number, timestamp } = await latestBlock(provider);
+    return {
+      block: number,
+      ageSeconds: Math.max(0, Date.now() / 1000 - timestamp),
+      fallback:
+        provider instanceof GuardedRpcProvider && provider.usingFallback,
+    };
+  } finally {
+    provider.destroy();
+  }
+}
+
 function createAccountRpc(config: Config): providers.JsonRpcProvider {
   if (config.rpcPolicy)
     return new GuardedRpcProvider(

@@ -41,6 +41,8 @@ const SWEEP_STALE_SECONDS: u64 = 120;
 /// `name=url` pairs, separated by commas. Unset or empty checks no site: a relayer contacts a
 /// site only when its operator names it, so no domain's owner learns every relayer's address.
 const SITES: &str = "SEAL_STATUS_SITES";
+const IPFS_FALLBACK: &str = "SEAL_STATUS_IPFS_FALLBACK";
+const IPFS_PRIMARY: &str = "ipfs.dweb.link";
 const OFF: &str = "mirror not enabled";
 
 pub struct Checks {
@@ -48,6 +50,8 @@ pub struct Checks {
     results: Mutex<Results>,
     rounds: watch::Sender<u64>,
     client: reqwest::Client,
+    primary: Gateway,
+    fallback: Gateway,
 }
 
 #[derive(Default)]
@@ -62,6 +66,8 @@ impl Default for Checks {
         Self {
             reach: Mutex::default(),
             results: Mutex::default(),
+            primary: Gateway::default(),
+            fallback: Gateway::default(),
             rounds: watch::channel(0).0,
             client: reqwest::Client::builder()
                 .timeout(SITE_TIMEOUT)
@@ -80,9 +86,13 @@ impl Checks {
 }
 
 /// One check's outcome. `ok` is `None` when the thing checked is turned off.
+#[derive(Default)]
 struct Outcome {
     ok: Option<bool>,
     detail: String,
+    fallback: bool,
+    /// Time of the last 429 when the gateway was skipped this round.
+    cached_at: Option<u64>,
 }
 
 impl Outcome {
@@ -90,18 +100,21 @@ impl Outcome {
         Self {
             ok: Some(true),
             detail: detail.into(),
+            ..Self::default()
         }
     }
     fn down(detail: impl Into<String>) -> Self {
         Self {
             ok: Some(false),
             detail: detail.into(),
+            ..Self::default()
         }
     }
     fn off() -> Self {
         Self {
             ok: None,
             detail: OFF.into(),
+            ..Self::default()
         }
     }
 }
@@ -190,6 +203,7 @@ fn answer(api: &Api) -> Value {
         .collect();
     json!({
         "checks": checks,
+        "history": api.history.status(),
         "onionAddress": reach.onion.map(|host| format!("http://{host}")),
         "ipfsCid": reach.ipfs_cid,
         "refreshSeconds": REFRESH_SECONDS,
@@ -205,11 +219,15 @@ async fn refresh(api: Arc<Api>) {
         round.spawn(async move {
             let started = Instant::now();
             let outcome = run(&api, &check).await;
-            let latency = outcome
-                .ok
-                .is_some()
+            let latency = (outcome.ok.is_some() && outcome.cached_at.is_none())
                 .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-            let entry = json!({"name":name,"ok":outcome.ok,"latencyMs":latency,"checkedAt":now(),"detail":outcome.detail});
+            let mut entry = json!({
+                "name": name, "ok": outcome.ok, "latencyMs": latency,
+                "checkedAt": outcome.cached_at.unwrap_or_else(now), "detail": outcome.detail,
+            });
+            if outcome.fallback {
+                entry["fallback"] = json!(true);
+            }
             api.checks
                 .results
                 .lock()
@@ -256,8 +274,8 @@ async fn run(api: &Api, check: &Check) -> Outcome {
                 }
             }
             (Some(_), None) => Outcome {
-                ok: None,
                 detail: "onion published; self-check needs a shorter SEAL_ONION_DIR path".into(),
+                ..Outcome::off()
             },
             (None, _) => Outcome::off(),
         },
@@ -274,12 +292,15 @@ async fn run(api: &Api, check: &Check) -> Outcome {
         },
         Check::IpfsPublic => match reach.ipfs_cid {
             Some(cid) => {
-                http(
-                    &api.checks.client,
-                    &format!("https://{cid}.ipfs.dweb.link/"),
-                    SLOW_TIMEOUT,
-                )
-                .await
+                let fallback = env::var(IPFS_FALLBACK)
+                    .ok()
+                    .and_then(|host| fallback_url(&cid, host.trim()));
+                api.checks
+                    .public_ipfs(
+                        &format!("https://{cid}.{IPFS_PRIMARY}/"),
+                        fallback.as_deref(),
+                    )
+                    .await
             }
             None => Outcome::off(),
         },
@@ -332,8 +353,80 @@ async fn relayer(api: &Api) -> Outcome {
     Outcome::up("accepting actions")
 }
 
+/// A subdomain gateway gives each release its own origin. The operator names just the suffix.
+fn fallback_url(cid: &str, host: &str) -> Option<String> {
+    if host.eq_ignore_ascii_case(IPFS_PRIMARY)
+        || !host.contains('.')
+        || !host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return None;
+    }
+    Some(format!("https://{cid}.{host}/"))
+}
+
+#[derive(Default)]
+struct Gateway {
+    cooldown: Mutex<Option<(Instant, u64)>>,
+}
+
+impl Gateway {
+    async fn check(&self, client: &reqwest::Client, url: &str) -> Outcome {
+        if let Some((retry_at, checked_at)) = *self.cooldown.lock().unwrap()
+            && Instant::now() < retry_at
+        {
+            return Outcome {
+                cached_at: Some(checked_at),
+                ..Outcome::down("HTTP 429")
+            };
+        }
+        let result = client.get(url).timeout(SLOW_TIMEOUT).send().await;
+        if let Ok(response) = &result
+            && response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        {
+            let seconds = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+                .unwrap_or(300)
+                .clamp(REFRESH_SECONDS, 3600);
+            *self.cooldown.lock().unwrap() =
+                Some((Instant::now() + Duration::from_secs(seconds), now()));
+        }
+        http_outcome(result)
+    }
+}
+
+impl Checks {
+    async fn public_ipfs(&self, primary: &str, fallback: Option<&str>) -> Outcome {
+        let outcome = self.primary.check(&self.client, primary).await;
+        if outcome.ok == Some(false)
+            && let Some(url) = fallback
+        {
+            let alternate = self.fallback.check(&self.client, url).await;
+            if alternate.ok == Some(true) {
+                return Outcome {
+                    fallback: true,
+                    ..alternate
+                };
+            }
+        }
+        outcome
+    }
+}
+
 async fn http(client: &reqwest::Client, url: &str, timeout: Duration) -> Outcome {
-    match client.get(url).timeout(timeout).send().await {
+    http_outcome(client.get(url).timeout(timeout).send().await)
+}
+
+fn http_outcome(result: reqwest::Result<reqwest::Response>) -> Outcome {
+    match result {
         Ok(response) if response.status().is_success() => {
             Outcome::up(format!("HTTP {}", response.status().as_u16()))
         }
@@ -470,6 +563,72 @@ mod tests {
             "onion service not found"
         );
         assert!(fetch(0, b"SSH-2.0\r\n").await.is_err());
+    }
+
+    #[test]
+    fn fallback_uses_a_distinct_subdomain_gateway() {
+        assert_eq!(
+            fallback_url("bafy", "ipfs.example.org").unwrap(),
+            "https://bafy.ipfs.example.org/"
+        );
+        for host in [
+            "",
+            IPFS_PRIMARY,
+            "https://example.org",
+            "example.org/path",
+            "a@b.example",
+            "example..org",
+        ] {
+            assert!(fallback_url("bafy", host).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn rate_limited_gateway_waits_before_retrying_and_recovers() {
+        use axum::{Router, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary = format!("http://{}/", listener.local_addr().unwrap());
+        let fallback = format!("{primary}fallback");
+        let app = Router::new()
+            .route(
+                "/",
+                get(async move || {
+                    if counter.fetch_add(1, Ordering::Relaxed) == 0 {
+                        (
+                            axum::http::StatusCode::TOO_MANY_REQUESTS,
+                            [("retry-after", "900")],
+                        )
+                    } else {
+                        (axum::http::StatusCode::OK, [("retry-after", "0")])
+                    }
+                }),
+            )
+            .route("/fallback", get(async || "ok"));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let checks = Checks::default();
+        let before = Instant::now();
+        let answer = checks.public_ipfs(&primary, Some(&fallback)).await;
+        assert!(answer.fallback && answer.ok == Some(true));
+        assert!(
+            checks.primary.cooldown.lock().unwrap().unwrap().0 >= before + Duration::from_secs(900)
+        );
+        let limited = checks.public_ipfs(&primary, None).await;
+        assert!(limited.cached_at.is_some());
+        assert_eq!(
+            (limited.ok, limited.detail.as_str()),
+            (Some(false), "HTTP 429")
+        );
+        assert!(checks.public_ipfs(&primary, Some(&fallback)).await.fallback);
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        *checks.primary.cooldown.lock().unwrap() = Some((Instant::now(), now()));
+        let recovered = checks.public_ipfs(&primary, Some(&fallback)).await;
+        assert_eq!(recovered.ok, Some(true));
+        assert!(!recovered.fallback);
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        server.abort();
     }
 
     #[test]

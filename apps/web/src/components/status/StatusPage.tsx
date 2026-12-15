@@ -12,6 +12,8 @@ import {
   Wallet,
 } from "lucide-react";
 import { dateLocale, say, t } from "../../../../shared/i18n/core";
+import { statusBlock } from "../../rpc";
+import type { Config } from "../../types";
 import "./status.css";
 
 /** What the relayer reports at `/relay/health`; every field is optional until it ships. */
@@ -58,8 +60,27 @@ type Check = {
   /** null with detail "checking": the first round has not reached it yet. */
   checkedAt?: number | null;
   detail?: string | null;
+  fallback?: boolean;
 };
 type Tone = "good" | "warn" | "bad" | "unknown";
+
+function checkTone(check?: Check): Tone {
+  if (!check || check.ok === null || check.checkedAt == null) return "unknown";
+  if (check.fallback || check.detail === "HTTP 429") return "warn";
+  return check.ok ? "good" : "bad";
+}
+
+function checkLabel(check: Check | undefined, reported: boolean) {
+  if (!check) return reported ? t("Not configured") : t("Not reported yet");
+  if (check.checkedAt == null && check.detail === "checking")
+    return t("Checking…");
+  if (check.ok === null) return t("Off");
+  if (check.checkedAt == null) return t("Checking…");
+  if (check.fallback) return t("Fallback gateway");
+  if (check.detail === "HTTP 429") return t("Rate limited (HTTP 429)");
+  if (check.ok) return `${check.latencyMs ?? "—"} ms`;
+  return check.detail == null ? t("Down") : say(check.detail);
+}
 
 const POLL_MS = 15_000;
 const short = (value?: string) =>
@@ -116,11 +137,10 @@ async function timed<T>(request: () => Promise<T>) {
   return { value, latencyMs: Math.round(performance.now() - start) };
 }
 
-async function json(url: string, init?: RequestInit) {
+async function json(url: string, timeoutMs = 10_000) {
   const response = await fetch(url, {
-    ...init,
     cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`${response.status}`);
   return response.json();
@@ -131,113 +151,107 @@ async function json(url: string, init?: RequestInit) {
  * the chain RPC, and the mirrors the relayer checks for us (Tor and IPFS cannot be probed
  * from a browser). Everything is read-only and polled every 15 seconds.
  */
-export function StatusPage({
-  relayerUrl,
-  rpcUrl,
-  chainId,
-  pool,
-}: {
-  relayerUrl?: string;
-  rpcUrl?: string;
-  chainId: number;
-  pool: string;
-}) {
+export function StatusPage({ config }: { config: Config }) {
+  const { relayerUrl, chainId, pool } = config;
   const [health, setHealth] = useState<Health>();
   const [healthSource, setHealthSource] = useState<"health" | "info">();
   const [relayer, setRelayer] = useState<{ ok: boolean; latencyMs?: number }>();
-  const [checks, setChecks] = useState<Check[]>();
-  const [mirror, setMirror] = useState<{
+  const [report, setReport] = useState<{
+    checks: Check[];
     onionAddress?: string | null;
     ipfsCid?: string | null;
+    history?: { through: number | null; delayed: boolean } | null;
   }>();
   const [rpc, setRpc] = useState<{
     ok: boolean;
     latencyMs?: number;
     block?: number;
     ageSeconds?: number;
+    fallback?: boolean;
   }>();
   const [updatedAt, setUpdatedAt] = useState<number>();
   const [refreshing, setRefreshing] = useState(false);
-
-  async function refresh() {
-    setRefreshing(true);
-    await Promise.all([
-      (async () => {
-        if (!relayerUrl) return setRelayer({ ok: false });
-        try {
-          const { value, latencyMs } = await timed(() =>
-            json(`${relayerUrl}/relay/health`),
-          );
-          setHealth(value);
-          setHealthSource("health");
-          setRelayer({ ok: value.ok !== false, latencyMs });
-        } catch {
-          try {
-            const { value, latencyMs } = await timed(() =>
-              json(`${relayerUrl}/relay/info`),
-            );
-            setHealth({ ...value, executor: { address: value.executor } });
-            setHealthSource("info");
-            setRelayer({ ok: true, latencyMs });
-          } catch {
-            setHealth(undefined);
-            setRelayer({ ok: false });
-          }
-        }
-      })(),
-      (async () => {
-        if (!relayerUrl) return;
-        try {
-          const value = await json(`${relayerUrl}/relay/checks`);
-          setChecks(Array.isArray(value.checks) ? value.checks : undefined);
-          setMirror({
-            onionAddress: value.onionAddress,
-            ipfsCid: value.ipfsCid,
-          });
-        } catch {
-          setChecks(undefined);
-        }
-      })(),
-      (async () => {
-        if (!rpcUrl) return setRpc({ ok: false });
-        try {
-          const { value, latencyMs } = await timed(() =>
-            json(rpcUrl, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "eth_getBlockByNumber",
-                params: ["latest", false],
-              }),
-            }),
-          );
-          const block = value.result;
-          setRpc({
-            ok: Boolean(block),
-            latencyMs,
-            block: block ? Number(block.number) : undefined,
-            ageSeconds: block
-              ? Math.max(0, Date.now() / 1000 - Number(block.timestamp))
-              : undefined,
-          });
-        } catch {
-          setRpc({ ok: false });
-        }
-      })(),
-    ]);
-    setUpdatedAt(Date.now());
-    setRefreshing(false);
-  }
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    let running = false;
+
+    async function readHealth() {
+      if (!relayerUrl) return setRelayer({ ok: false });
+      try {
+        const { value, latencyMs } = await timed(() =>
+          json(`${relayerUrl}/relay/health`),
+        );
+        if (!active) return;
+        setHealth(value);
+        setHealthSource("health");
+        setRelayer({ ok: value.ok !== false, latencyMs });
+      } catch {
+        if (!active) return;
+        try {
+          const { value, latencyMs } = await timed(() =>
+            json(`${relayerUrl}/relay/info`),
+          );
+          if (!active) return;
+          setHealth({ ...value, executor: { address: value.executor } });
+          setHealthSource("info");
+          setRelayer({ ok: true, latencyMs });
+        } catch {
+          if (!active) return;
+          setHealth(undefined);
+          setRelayer({ ok: false });
+        }
+      }
+    }
+
+    async function readChecks() {
+      if (!relayerUrl) return;
+      try {
+        // The first round can wait ten seconds on the server before returning partial results.
+        const value = await json(`${relayerUrl}/relay/checks`, POLL_MS);
+        if (!active) return;
+        setReport(Array.isArray(value.checks) ? value : undefined);
+      } catch {
+        if (active) setReport(undefined);
+      }
+    }
+
+    async function readRpc() {
+      try {
+        const { value, latencyMs } = await timed(() => statusBlock(config));
+        if (active) setRpc({ ok: true, latencyMs, ...value });
+      } catch {
+        if (active) setRpc({ ok: false });
+      }
+    }
+
+    async function refresh() {
+      // Trying all configured RPCs can take longer than a polling interval.
+      if (running) return;
+      running = true;
+      setRefreshing(true);
+      await Promise.all([readHealth(), readChecks(), readRpc()]);
+      if (!active) return;
+      setUpdatedAt(Date.now());
+      setRefreshing(false);
+      running = false;
+    }
+
     void refresh();
     const timer = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [relayerUrl, rpcUrl]);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [config, relayerUrl, revision]);
 
+  const checks = report?.checks;
+  const history = report?.history;
+  const publicGateway = checks?.find((check) => check.name === "ipfs-public");
+  const gatewayDegraded =
+    publicGateway?.checkedAt != null &&
+    (publicGateway.ok === false || publicGateway.fallback);
   const samePool =
     !health?.pool || health.pool.toLowerCase() === pool.toLowerCase();
   const solverState = health?.solver?.state;
@@ -248,7 +262,7 @@ export function StatusPage({
         ? "bad"
         : !samePool
           ? "bad"
-          : health?.executor?.fundingRequired
+          : health?.executor?.fundingRequired || history?.delayed
             ? "warn"
             : "good";
   const solverTone: Tone = !solverState
@@ -261,18 +275,11 @@ export function StatusPage({
       ? "unknown"
       : !rpc.ok
         ? "bad"
-        : (rpc.ageSeconds ?? 0) > 120
+        : rpc.fallback || (rpc.ageSeconds ?? 0) > 120
           ? "warn"
           : "good";
-  const checkTone = (name: string): Tone => {
-    const check = checks?.find((entry) => entry.name === name);
-    return !check || check.ok === null || check.checkedAt == null
-      ? "unknown"
-      : check.ok
-        ? "good"
-        : "bad";
-  };
   const tones = [relayerTone, rpcTone, solverTone];
+  if (gatewayDegraded) tones.push("warn");
   const overall: Tone = tones.includes("bad")
     ? "bad"
     : tones.includes("warn")
@@ -318,7 +325,7 @@ export function StatusPage({
         <button
           type="button"
           className="button secondary status-refresh"
-          onClick={() => void refresh()}
+          onClick={() => setRevision((value) => value + 1)}
           disabled={refreshing}
         >
           <RefreshCw size={15} aria-hidden="true" />
@@ -361,6 +368,14 @@ export function StatusPage({
                 (healthSource === "info" ? t("Not reported") : "—"),
             ],
             [t("Uptime"), ago(health?.uptimeSeconds)],
+            history && [
+              t("Pool history"),
+              history.delayed
+                ? t("Delayed")
+                : history.through == null
+                  ? t("Checking…")
+                  : t("Block {block}", { block: String(history.through) }),
+            ],
             [t("Mode"), health?.mode ?? "—"],
             [
               t("Pool"),
@@ -456,12 +471,9 @@ export function StatusPage({
                 : "—",
             ],
             [t("Deferred actions"), health?.deferred?.count ?? "—"],
-            ...(health?.book?.lastError
-              ? ([[t("Last error"), say(health.book.lastError)]] as [
-                  string,
-                  string,
-                ][])
-              : []),
+            health?.book?.lastError
+              ? [t("Last error"), say(health.book.lastError)]
+              : null,
           ]}
         />
         <StatusCard
@@ -476,7 +488,11 @@ export function StatusPage({
                 : t("Checking")
           }
           rows={[
-            [t("Response"), rpc?.latencyMs ? `${rpc.latencyMs} ms` : "—"],
+            rpc?.fallback && [t("Connection"), t("Fallback RPC")],
+            [
+              t("Response"),
+              rpc?.latencyMs != null ? `${rpc.latencyMs} ms` : "—",
+            ],
             [t("Latest block age"), ago(rpc?.ageSeconds)],
             [t("Network"), chainId === 1 ? "Ethereum" : "Sepolia"],
           ]}
@@ -552,50 +568,44 @@ export function StatusPage({
             ["docs", "docs.sealpool.app", <Globe size={16} key="i" />],
           ].map(([name, label, icon]) => {
             const check = checks?.find((entry) => entry.name === name);
-            const tone = checkTone(name as string);
+            const tone = checkTone(check);
             return (
               <li key={name as string} className={`is-${tone}`}>
                 <span className="status-dot" />
                 {icon}
                 <span className="status-mirror-name">{label}</span>
                 <span className="status-mirror-detail">
-                  {!check
-                    ? t("Not reported yet")
-                    : check.ok === null
-                      ? t("Off")
-                      : check.checkedAt == null
-                        ? t("Checking…")
-                        : check.ok
-                          ? `${check.latencyMs ?? "—"} ms`
-                          : check.detail == null
-                            ? t("Down")
-                            : say(check.detail)}
+                  {checkLabel(check, !!report)}
                 </span>
               </li>
             );
           })}
         </ul>
-        {(mirror?.onionAddress || mirror?.ipfsCid) && (
+        {(report?.onionAddress || report?.ipfsCid) && (
           <dl className="status-mirror-addresses">
-            {mirror.onionAddress && (
+            {report.onionAddress && (
               <div>
                 <dt>{t("Onion address")}</dt>
                 <dd>
-                  <code>{mirror.onionAddress}</code>
+                  <code>{report.onionAddress}</code>
                 </dd>
               </div>
             )}
-            {mirror.ipfsCid && (
+            {report.ipfsCid && (
               <div>
                 <dt>{t("IPFS")}</dt>
                 <dd>
-                  <a
-                    href={`https://${mirror.ipfsCid}.ipfs.dweb.link/`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <code>{mirror.ipfsCid}</code>
-                  </a>
+                  {gatewayDegraded ? (
+                    <code>{report.ipfsCid}</code>
+                  ) : (
+                    <a
+                      href={`https://${report.ipfsCid}.ipfs.dweb.link/`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <code>{report.ipfsCid}</code>
+                    </a>
+                  )}
                 </dd>
               </div>
             )}
@@ -617,7 +627,7 @@ function StatusCard({
   title: string;
   tone: Tone;
   state: string;
-  rows: [string, React.ReactNode][];
+  rows: ([string, React.ReactNode] | null | false | undefined)[];
 }) {
   return (
     <article className={`panel status-card is-${tone}`}>
@@ -632,12 +642,14 @@ function StatusCard({
         </span>
       </header>
       <dl>
-        {rows.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
+        {rows
+          .filter((row) => !!row)
+          .map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
       </dl>
     </article>
   );
