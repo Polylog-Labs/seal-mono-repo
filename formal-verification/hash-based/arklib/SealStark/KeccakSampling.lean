@@ -219,7 +219,7 @@ private theorem query_bound {bits pow q cap security : ℕ} (hq : bits ≤ 32) (
   simpa [pow_succ] using
     (Nat.mul_le_mul_right (2^security) (Nat.mul_le_mul_right (2^(32-pow)) h)).trans budget
 
-/-- The three Keccak parameter sets. Threshold is the first disallowed
+/-- Keccak parameter sets. Threshold is the first disallowed
 cardinality of the query agreement set in the one-attempt bound. -/
 structure Queries where
   bits : ℕ
@@ -228,8 +228,12 @@ structure Queries where
   threshold : ℕ
   security : ℕ
 
+/-- Candidate for review. Keep the current root instance in the list. -/
+def reviewRoot : Queries := ⟨24, 24, 22, 1101005, 110⟩
+
 def queryProfiles : List Queries :=
-  [⟨19,22,17,17295,105⟩, ⟨20,22,17,35109,105⟩, ⟨24, VerifierMul.rootPowBits, VerifierMul.rootQueries, 1101005, 102⟩]
+  [⟨19,22,17,17295,105⟩, ⟨20,22,17,35109,105⟩,
+   ⟨24, VerifierMul.rootPowBits, VerifierMul.rootQueries, 1101005, 102⟩, reviewRoot]
 
 theorem deployedQueries (p : Queries) (valid : p ∈ queryProfiles)
     (S : Finset (Fin (2^p.bits))) (below : S.card < p.threshold) :
@@ -237,7 +241,7 @@ theorem deployedQueries (p : Queries) (valid : p ∈ queryProfiles)
       {w : Word // lowBits _ p.powBits w ∈ ({0} : Finset _)}) * 2^p.security ≤
       Fintype.card ((Fin p.count → Word) × Word) := by
   simp only [queryProfiles, List.mem_cons, List.not_mem_nil, or_false] at valid
-  rcases valid with rfl | rfl | rfl
+  rcases valid with rfl | rfl | rfl | rfl
   all_goals exact query_bound (by decide) (by decide) S (Nat.le_pred_of_lt below) (by decide)
 
 end SealStark.KeccakSampling

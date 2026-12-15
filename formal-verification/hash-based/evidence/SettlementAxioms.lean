@@ -1,4 +1,5 @@
-import SealStark.SettlementTree
+import SealStark.NonceSearch
+import SealStark.RecursiveExtraction
 
 open SealStark SealStark.PathSchedule.Schedule
 
@@ -15,3 +16,11 @@ open SealStark SealStark.PathSchedule.Schedule
 #print axioms BatchSettlementSoundness.Leaf.client
 #print axioms BatchSettlementSoundness.BatchRows.clients
 #print axioms BatchSettlementSoundness.sixteen_from_traces
+#print axioms RecursiveExtraction.occurrences
+#print axioms RecursiveExtraction.pair_step
+#print axioms RecursiveExtraction.children
+#print axioms RecursiveExtraction.assemble
+#print axioms RecursiveExtraction.packed
+#print axioms RecursiveExtraction.joint_bound
+#print axioms RecursiveExtraction.adaptive_bound
+#print axioms NonceSearch.root22

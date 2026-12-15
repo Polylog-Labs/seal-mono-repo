@@ -80,6 +80,7 @@ import SealStark.RootButterfly
 import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
 import SealStark.SettlementTree
+import SealStark.RecursiveExtraction
 import SealStark.SettlementEffects
 import SealStark.SettlementSnapshot
 import SealStark.DirectSettlement

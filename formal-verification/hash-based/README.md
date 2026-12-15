@@ -608,6 +608,23 @@ It pins ArkLib and its dependencies in its Lake manifest.
   client traces, recursive sponge and re-export checks, and K, W and R
   rows for the authenticated claims. Run
   `lake env lean ../evidence/SettlementAxioms.lean` from `arklib/`.
+* [RecursiveExtraction](arklib/SealStark/RecursiveExtraction.lean)
+  decomposes that premise into 34 local implications for a single
+  16-slot execution. `children` composes the ordered 8, 4, 2 and 1 pair
+  layers from the 16 client checks. `assemble` connects their published
+  digest to K's serialization and the W and R statement sinks. `packed`
+  retains the authentication, pool snapshot and collision premises.
+
+  `joint_bound` charges one shared exception plus the sum of the local
+  failure bounds on the same experiment. The events can be correlated.
+  `adaptive_bound` weights each trial by the probability of reaching it.
+  Its hypotheses require coverage of every local failure and a bound on
+  the joint event of reaching and failing each trial.
+  An actual Fiat–Shamir reduction must still produce the accepted
+  relations from the verifier, account for adaptive queries, retries
+  and grinding, and bound every failure event and the extractor cost.
+  Run `lake build SealStark.RecursiveExtraction` and
+  `lake env lean ../evidence/SettlementAxioms.lean` from `arklib/`.
 * [SettlementSnapshot](arklib/SealStark/SettlementSnapshot.lean) connects
   this result to one reachable pool state and a successful batch step.
   [BatchStates](SealPool/BatchStates.lean) reconstructs the state at
@@ -984,6 +1001,13 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `NonceSearch.fixed_prefix` allows repeated nonce inputs and arbitrary
   inspection of the refill table for one fixed prefix and candidate family.
   `NonceSearch.direct` connects that search to the direct polynomial checks.
+  `NonceSearch.root22` specializes the same experiment to 22 root queries
+  and 24 bits of grinding. For Q calls, L fixed agreement sets of at most
+  1,101,004 indices each in a domain of size 2²⁴ and a cache of s prior
+  inputs, its upper bound is `Q × (L / 2^110 + (2s + 1) / 2^256)`.
+  This term covers only the final search with those sets and that prefix
+  fixed before both random tables. A joint proof must derive those sets
+  and charge the choice of prefix and the earlier transcript as well.
   `FriSoundness.direct_keccak_fold` and `RootFri.keccak_fold` transfer the
   corresponding agreement bounds for each computed FRI fold.
   `KeccakChallenge.base_field` bounds the exceptional subfield draw for the
