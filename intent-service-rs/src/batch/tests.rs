@@ -189,7 +189,7 @@ fn candidates(n: usize, value: U256) -> Vec<Candidate> {
 fn route_gas_is_the_fixed_part_the_slots_their_payouts_and_one_root_commit() {
     let c = config();
     let root = c.root_commit_gas().0;
-    let fixed = c.batch_fixed_gas();
+    let fixed = c.batch_fixed_gas().0;
     assert_eq!(
         pricing::route_gas(&c, 16, 0),
         fixed + 16 * BATCH_SLOT_GAS + root
@@ -231,10 +231,19 @@ fn the_fixed_gas_is_the_measured_batch_less_its_rows_with_the_allowance() {
     });
     assert_eq!(
         c.batch_fixed_gas(),
-        crate::config::with_allowance(15_954_105 - 3 * BATCH_SLOT_GAS)
+        (
+            crate::config::with_allowance(15_954_105 - 3 * BATCH_SLOT_GAS),
+            crate::config::GasSource::Measured
+        )
     );
+    let fallback = (
+        crate::config::BATCH_FIXED_GAS,
+        crate::config::GasSource::Config,
+    );
+    c.measured_gas.as_mut().unwrap().batch = None;
+    assert_eq!(c.batch_fixed_gas(), fallback);
     c.measured_gas = None;
-    assert_eq!(c.batch_fixed_gas(), crate::config::BATCH_FIXED_GAS);
+    assert_eq!(c.batch_fixed_gas(), fallback);
 }
 
 #[test]

@@ -201,6 +201,10 @@ async fn each_action_is_priced_at_its_measured_gas_and_the_next_base_fee() {
         assert_eq!(cost.gas, Some(gas), "{operation}");
         assert_eq!(cost.claim_wei, Some(wei(claim_gas, 20)), "{operation}");
         assert_eq!(cost.gas_source.as_deref(), Some(source), "{operation}");
+        assert_eq!(
+            cost.gas_variant, None,
+            "{operation} uses the generic receipt"
+        );
         assert_eq!(cost.next_base_fee_wei, Some((19 * GWEI).to_string()));
         assert_eq!(cost.priority_fee_wei, Some(GWEI.to_string()));
         assert_eq!(cost.gas_price_wei, Some((20 * GWEI).to_string()));
@@ -216,6 +220,42 @@ async fn each_action_is_priced_at_its_measured_gas_and_the_next_base_fee() {
         // The signing cap over the price charged: 39 / 20.
         assert_eq!(cost.price_headroom_bps, 19500);
     }
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_position_measurement_is_named_only_when_it_prices_the_quote() {
+    let mut c = priced_config();
+    let mut receipts = rows();
+    for (mode, gas) in [("idle", 650_000), ("aave", 850_000)] {
+        receipts.push(row(
+            &format!("withdraw-2-relayed-{mode}"),
+            Some("withdraw"),
+            2,
+            true,
+            gas,
+        ));
+    }
+    c.measured_gas = Some(MeasuredGas::parse(&bytes(&file_with(receipts))).unwrap());
+    let (rpc, _, server) = chain(&c, 18, 19, 1).await;
+    let q = Quote::issue_priced(
+        &c,
+        &rpc,
+        &[7; 32],
+        &fee_key(),
+        "withdraw",
+        position(),
+        None,
+        false,
+        crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
+    )
+    .await
+    .unwrap();
+    q.authenticate(&c, &[7; 32]).unwrap();
+    assert_eq!(q.network_cost.gas_variant.as_deref(), Some("idle"));
+    assert_eq!(q.network_cost.gas, Some(with_allowance(650_000)));
+    assert_eq!(q.network_cost.gas_source.as_deref(), Some("measured"));
     server.abort();
 }
 

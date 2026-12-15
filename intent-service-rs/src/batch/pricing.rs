@@ -71,6 +71,7 @@ pub fn payout_gas(operation: &str, position: &PoolPosition) -> u64 {
 pub fn route_gas(config: &Config, n: u64, payouts: u64) -> u64 {
     config
         .batch_fixed_gas()
+        .0
         .saturating_add(BATCH_SLOT_GAS.saturating_mul(n))
         .saturating_add(payouts)
         .saturating_add(config.root_commit_gas().0)

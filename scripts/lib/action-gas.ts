@@ -3,11 +3,17 @@
 // headroom: `--check` fails once a measurement outgrows its budget, or the catalog is stale.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { assertCurrentGasSources } from "./measured-gas-sources.ts";
 
 const read = async (path: string) =>
   JSON.parse(await readFile(new URL(`../../${path}`, import.meta.url), "utf8"));
 const budgets = await read("config/gas-estimates.json");
 const measured = await read("config/measured-gas.json");
+await assertCurrentGasSources(
+  fileURLToPath(new URL("../../", import.meta.url)),
+  measured.sources,
+);
 assert.equal(budgets.proofScheme, "hash-based");
 assert.equal(
   budgets.basis.sourceDigest,

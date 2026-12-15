@@ -765,7 +765,7 @@ fn notice(event: &str, details: serde_json::Value) {
 pub enum GasSource {
     /// `config/measured-gas.json`.
     Measured,
-    /// `actionGas` or `feeClaimGas`.
+    /// A configured action, claim or batch budget.
     Config,
 }
 impl GasSource {
@@ -1083,26 +1083,17 @@ impl Config {
             },
         )
     }
-    /// `quoted_gas` for one form of the operation (`claim`, `split`, `idle`, `aave`), where it
-    /// was measured; the operation's own price otherwise.
-    pub fn quoted_gas_variant(
-        &self,
-        operation: &str,
-        variant: Option<&str>,
-    ) -> Option<(u64, GasSource)> {
+    /// Gas for this exact form only. A generic receipt must not be advertised as
+    /// an idle or Aave measurement.
+    pub fn measured_variant_gas(&self, operation: &str, variant: &str) -> Option<u64> {
         let budget = *self.action_gas.get(operation)?;
-        let measured = variant.and_then(|variant| {
-            self.measured_gas
-                .as_ref()?
-                .variants
-                .get(operation)?
-                .get(variant)
-                .copied()
-        });
-        match measured {
-            Some(gas) => Some((with_allowance(gas).min(budget), GasSource::Measured)),
-            None => self.quoted_gas(operation),
-        }
+        let gas = *self
+            .measured_gas
+            .as_ref()?
+            .variants
+            .get(operation)?
+            .get(variant)?;
+        Some(with_allowance(gas).min(budget))
     }
     /// Gas of one claim of eight fee notes: its measurement with the allowance, else
     /// `feeClaimGas` (no more than Ethereum mainnet's when this relayer quotes mainnet gas).
@@ -1135,14 +1126,17 @@ impl Config {
     }
     /// The batch route's fixed gas: the measured batch row's less its rows, with the measured
     /// allowance, else `BATCH_FIXED_GAS`.
-    pub fn batch_fixed_gas(&self) -> u64 {
+    pub fn batch_fixed_gas(&self) -> (u64, GasSource) {
         match self
             .measured_gas
             .as_ref()
             .and_then(|measured| measured.batch)
         {
-            Some((slots, gas)) => with_allowance(gas.saturating_sub(slots * BATCH_SLOT_GAS)),
-            None => BATCH_FIXED_GAS,
+            Some((slots, gas)) => (
+                with_allowance(gas.saturating_sub(slots * BATCH_SLOT_GAS)),
+                GasSource::Measured,
+            ),
+            None => (BATCH_FIXED_GAS, GasSource::Config),
         }
     }
     /// Fee notes one claim consolidates: the measured claim's, else eight.

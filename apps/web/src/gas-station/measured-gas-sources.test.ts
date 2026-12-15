@@ -5,7 +5,7 @@ import {
   STALE_GAS_MESSAGE,
   changedGasSources,
   measuredGasDigest,
-  measuredGasSourceFiles,
+  assertCurrentGasSources,
 } from "../../../../scripts/lib/measured-gas-sources.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -16,12 +16,7 @@ const measured = readJson("config/measured-gas.json");
 // config/measured-gas.json must describe the contracts in this tree. Any change to the SealPool, its
 // verifiers or adapters, or the pinned prover needs a new measurement.
 it("measured gas matches the current contract sources", async () => {
-  const current = await measuredGasSourceFiles(root);
-  const changed = changedGasSources(measured.sources.files, current);
-  if (measuredGasDigest(current) !== measured.sources.digest || changed.length)
-    throw new Error(
-      `${STALE_GAS_MESSAGE} (changed: ${changed.join(", ") || "digest"})`,
-    );
+  await assertCurrentGasSources(root, measured.sources);
   expect(measuredGasDigest(measured.sources.files)).toBe(
     measured.sources.digest,
   );
@@ -52,4 +47,14 @@ it("reports which sources changed", () => {
   expect(
     changedGasSources({ a: "1", b: "2" }, { a: "1", b: "3", c: "4" }),
   ).toEqual(["b", "c"]);
+});
+
+it("rejects stale files even when the planning and receipt digests agree", async () => {
+  const files = { ...measured.sources.files, "removed.sol": "obsolete" };
+  await expect(
+    assertCurrentGasSources(root, { files, digest: measuredGasDigest(files) }),
+  ).rejects.toThrow(`${STALE_GAS_MESSAGE} (changed: removed.sol)`);
+  await expect(
+    assertCurrentGasSources(root, { ...measured.sources, digest: "obsolete" }),
+  ).rejects.toThrow(`${STALE_GAS_MESSAGE} (changed: digest)`);
 });

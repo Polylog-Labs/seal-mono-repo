@@ -69,3 +69,16 @@ export function changedGasSources(
     .filter((path) => recorded[path] !== current[path])
     .sort();
 }
+
+/** Check both the receipt's file list and digest against the checkout being built. */
+export async function assertCurrentGasSources(
+  root: string,
+  recorded: { files: Record<string, string>; digest: string },
+) {
+  const current = await measuredGasSourceFiles(root);
+  const changed = changedGasSources(recorded.files, current);
+  if (changed.length || measuredGasDigest(current) !== recorded.digest)
+    throw new Error(
+      `${STALE_GAS_MESSAGE} (changed: ${changed.join(", ") || "digest"})`,
+    );
+}

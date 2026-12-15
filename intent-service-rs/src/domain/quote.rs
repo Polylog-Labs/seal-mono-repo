@@ -390,7 +390,7 @@ pub fn pricing_info(config: &Config) -> Value {
                 let forms = forms
                     .keys()
                     .filter_map(|form| {
-                        let (gas, _) = config.quoted_gas_variant(operation, Some(form))?;
+                        let gas = config.measured_variant_gas(operation, form)?;
                         Some((form.clone(), json!(gas)))
                     })
                     .collect::<serde_json::Map<_, _>>();
@@ -1000,7 +1000,11 @@ impl<'a> Terms<'a> {
         } = *self;
         let fee_position = position.id;
         let batch = route == Route::Batch;
-        let variant = Some(position.mode.as_str()).filter(|_| !batch);
+        let variant_gas = if batch {
+            None
+        } else {
+            config.measured_variant_gas(operation, &position.mode)
+        };
         let gas_price = fee_price.gas;
         let price = if batch {
             // A batch slot is priced at the price a batch must pay for itself at to start: one
@@ -1017,14 +1021,15 @@ impl<'a> Terms<'a> {
             .await?;
             (
                 gas,
-                GasSource::Measured,
+                config.batch_fixed_gas().1,
                 cost,
                 config.batch.margin_bps,
                 U256::ZERO,
             )
         } else {
-            let (gas, gas_source) = config
-                .quoted_gas_variant(operation, variant)
+            let (gas, gas_source) = variant_gas
+                .map(|gas| (gas, GasSource::Measured))
+                .or_else(|| config.quoted_gas(operation))
                 .ok_or_else(|| anyhow::anyhow!("Unsupported operation"))?;
             let cost = network_cost(config, rpc, head, price, operation, 1, gas).await?;
             (
@@ -1135,9 +1140,7 @@ impl<'a> Terms<'a> {
                 gas: Some(gas + root_gas),
                 claim_wei: Some(cost.claim_wei.to_string()),
                 gas_source: Some(gas_source.name().into()),
-                gas_variant: variant
-                    .filter(|_| gas_source == GasSource::Measured)
-                    .map(str::to_owned),
+                gas_variant: variant_gas.map(|_| position.mode.clone()),
                 gas_price_wei: Some(price.to_string()),
                 next_base_fee_wei: Some(gas_price.next_base_fee.to_string()),
                 priority_fee_wei: Some(gas_price.priority.to_string()),
