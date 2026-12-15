@@ -788,8 +788,7 @@ pub struct MeasuredGas {
     /// Gas one relayed action uses, by operation: its two-note variant where one was measured,
     /// and the dearest of its forms when a quote does not say which.
     pub actions: BTreeMap<String, u64>,
-    /// Gas of each measured form of an operation, by operation and form: a settlement's `claim`
-    /// (one new note) and `split` (two), a deposit into an `idle` or `aave` position.
+    /// Mode-specific receipts for direct operations, keyed by operation and position mode.
     pub variants: BTreeMap<String, BTreeMap<String, u64>>,
     /// Fee notes one claim consolidates.
     pub claim_batch: u64,
@@ -852,9 +851,7 @@ fn is_source_path(path: &str) -> bool {
             .all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
-/// The form of a relayed operation a measurement is, when a quote can name it: a settlement
-/// that claims a payment (one new note) or splits a note (two), and a deposit by its position's
-/// vault.
+/// A direct receipt may name the mode of the fee position.
 fn variant_of(operation: &str, m: &Measurement) -> Option<&'static str> {
     match operation {
         "withdraw" | "transfer" | "consolidate" if m.id.ends_with("-idle") => Some("idle"),

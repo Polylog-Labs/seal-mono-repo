@@ -295,6 +295,8 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
     )
     .await
     .unwrap();
+    assert_eq!(q.network_cost.gas_source.as_deref(), Some("config"));
+    assert_eq!(q.network_cost.gas_variant, None);
     assert_eq!(q.route, Route::Batch);
     assert_eq!(q.size_class, relay::CLASS_BYTES[1]);
     assert_eq!(q.network_cost.pricing, quote::BATCH_PRICING);
@@ -342,6 +344,35 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
         share + claim
     );
     q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+
+    let fresh = Quote::issue_priced(
+        &c,
+        &rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        "transfer",
+        support::position(),
+        None,
+        true,
+        Route::Batch,
+        relay::DEFAULT_BATCH_TIER,
+    )
+    .await
+    .unwrap();
+    fresh.authenticate(&c, &support::QUOTE_KEY).unwrap();
+    // The slot's ordinary share already includes the shared batch allowance.
+    // An immediate root for this member is priced separately, once.
+    let root = c.root_commit_gas().0;
+    assert_eq!(
+        fresh.network_cost.gas,
+        Some(q.network_cost.gas.unwrap() + root)
+    );
+    assert_eq!(fresh.network_cost.claim_wei, q.network_cost.claim_wei);
+    assert_eq!(
+        fresh.network_cost.total_wei,
+        (share + claim + U256::from(root) * price).to_string()
+    );
+    assert!(fresh.fee.parse::<u128>().unwrap() > q.fee.parse::<u128>().unwrap());
 }
 
 #[tokio::test]
