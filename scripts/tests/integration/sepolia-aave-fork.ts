@@ -3,11 +3,11 @@
  * `scripts/deploy/sepolia.ts --rehearse` itself, then the SDK's `PositionWallet` on it with real
  * proofs from the pinned Node prover. Before using the wallet, repeat the deployment with the
  * same journal, then roll back its local blocks and recover both journals on a new branch:
- *  1. Alice deposits USDC and DAI into their Aave positions on the mock Aave market.
+ *  1. Alice deposits every launch reserve into the mock Aave market.
  *  2. Each reserve reports its supply rate as the wallet reads it (`yield-rates.ts`), and
- *     Aave's Sepolia oracle prices it (`onchain-prices.ts`).
- *  3. After 30 days both positions are worth their deposit plus the rate's interest.
- *  4. Alice withdraws both, interest included, to fresh addresses.
+ *     the corresponding Sepolia oracle prices it (`onchain-prices.ts`).
+ *  3. After 30 days all positions are worth their deposit plus the rate's interest.
+ *  4. Alice withdraws each, interest included, to fresh addresses.
  * The run directory (`.local/sepolia-fork/run`) holds the connection files the deploy wrote,
  * which the relayer's `make run` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
  *
@@ -25,6 +25,7 @@ import {
   Interface,
   JsonRpcProvider,
   Wallet,
+  ZeroAddress,
   dataSlice,
   formatUnits,
   parseEther,
@@ -69,9 +70,12 @@ const profile: {
     address: string;
     symbol: string;
     decimals: number;
-    aprBps: number;
+    aprBps?: number;
+    testOracle?: boolean;
+    mint: string;
+    modes: string[];
   }[];
-  mockAave: { faucet: string };
+  mockAave: { faucet: string; priceWeth: string; testOracle: string };
 } = JSON.parse(
   await readFile(
     "seal-pool/packages/contracts/deployments/profiles/position-sepolia.json",
@@ -274,32 +278,42 @@ try {
       console.log(`   ${kind} proof: ${(proof.ms / 1000).toFixed(1)} s`),
   });
   const signer = await rpc.getSigner(alice);
-  // Only faucet-mintable tokens are listed on Sepolia: ETH is idle only, and no WETH.
-  const deposits = [
-    { symbol: "USDC", amount: parseUnits("1000", 6) },
-    { symbol: "DAI", amount: parseUnits("1000", 18) },
-  ].map(({ symbol, amount }) => {
-    const token = profile.assets.find((asset) => asset.symbol === symbol);
-    assert.ok(token, `Missing Sepolia asset ${symbol}`);
-    return {
-      id: positionId(token.address, "aave"),
-      symbol,
-      token: token.address,
-      decimals: token.decimals,
-      aprBps: token.aprBps,
-      amount,
-    };
-  });
+  // Verify the bootstrap mints, including idle-only WBTC and the WETH left after backing interest.
+  for (const token of profile.assets) {
+    const amount = parseUnits(token.mint, token.decimals);
+    assert.ok(
+      (await new Contract(token.address, ERC20, rpc).balanceOf(deployer)) >=
+        amount,
+      token.symbol,
+    );
+  }
+  const deposits = profile.assets
+    .filter((asset) => asset.modes.includes("aave"))
+    .map((token) => {
+      assert.ok(token.aprBps);
+      const native = token.symbol === "WETH";
+      return {
+        id: positionId(native ? ZeroAddress : token.address, "aave"),
+        symbol: native ? "ETH" : token.symbol,
+        token: token.address,
+        decimals: token.decimals,
+        aprBps: token.aprBps,
+        testOracle: token.testOracle,
+        native,
+        amount: parseUnits(token.mint, token.decimals),
+      };
+    });
 
-  console.log("\n== 1. deposits into Aave: 1,000 USDC and 1,000 DAI");
-  // Aave's Sepolia faucet mints to anyone.
-  const faucet = new Contract(
-    profile.mockAave.faucet,
-    ["function mint(address,address,uint256) returns (uint256)"],
-    signer,
-  );
-  for (const d of deposits)
-    await (await faucet.mint(d.token, alice, d.amount)).wait();
+  console.log("\n== 1. deposits into every Aave position");
+  for (const d of deposits) {
+    if (d.native) continue;
+    const token = new Contract(
+      d.token,
+      ["function transfer(address,uint256) returns(bool)"],
+      await rpc.getSigner(deployer),
+    );
+    await (await token.transfer(alice, d.amount)).wait();
+  }
   for (const d of deposits) {
     const out = await wallet.deposit(signer, d.id, d.amount, 1n);
     assert.ok(out.shares > 0n);
@@ -330,7 +344,15 @@ try {
     const apr = Number(BigInt(dataSlice(data, 64, 96))) / 1e27;
     const expected = d.aprBps / 10_000;
     assert.equal(apr, expected, `${d.symbol} supply rate`);
-    const price = Number(await oracle.getAssetPrice(asset)) / 1e8;
+    const prices = d.testOracle
+      ? new Contract(profile.mockAave.testOracle, oracle.interface, rpc)
+      : oracle;
+    const price =
+      Number(
+        await prices.getAssetPrice(
+          d.native ? profile.mockAave.priceWeth : asset,
+        ),
+      ) / 1e8;
     assert.ok(price > 0, `${d.symbol} has a price`);
     aprs.set(d.id, apr);
     console.log(
@@ -369,9 +391,9 @@ try {
   for (const d of deposits) {
     const to = Wallet.createRandom().address;
     await wallet.withdraw(signer, d.id, held.get(d.id)!, to, d.amount + 1n);
-    const received = (await new Contract(d.token, ERC20, rpc).balanceOf(
-      to,
-    )) as bigint;
+    const received = d.native
+      ? await rpc.getBalance(to)
+      : ((await new Contract(d.token, ERC20, rpc).balanceOf(to)) as bigint);
     assert.ok(received >= after.get(d.id)!, `${d.symbol} paid in full`);
     console.log(
       `   ${d.symbol}: ${formatUnits(received, d.decimals)} received for ${formatUnits(d.amount, d.decimals)} deposited`,

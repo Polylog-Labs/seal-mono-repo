@@ -1,10 +1,12 @@
 {
   "chainId": 11155111,
   "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
-  "weth": "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c",
+  "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
   "mockAave": {
     "addressesProvider": "0x012bAC54348C0E635dCAc9D5FB99f06F24136C9A",
-    "faucet": "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D"
+    "faucet": "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D",
+    "priceWeth": "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c",
+    "testOracle": "0xf0c9Ccbc0B2EE045B3852572741BE4AE514CEf58"
   },
   "solver": {
     "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
@@ -21,8 +23,9 @@
       "assets": [
         "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8",
         "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
-        "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
-        "0x29f2D40B0605204364af54EC677bD022dA425d03"
+        "0x29f2D40B0605204364af54EC677bD022dA425d03",
+        "0x9468dda60B134d973B65774e031AB154F0122C86",
+        "0x95cF5b68cFD1AF166987BD07f76d7811f6AF4f04"
       ]
     }
   },
@@ -31,38 +34,59 @@
       "symbol": "USDC",
       "address": "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8",
       "decimals": 6,
-      "stablecoin": true,
-      "modes": ["idle", "aave"],
-      "aprBps": 500
+      "modes": ["aave", "idle"],
+      "aprBps": 500,
+      "mint": "1000"
     },
     {
       "symbol": "USDT",
       "address": "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
       "decimals": 6,
-      "stablecoin": true,
-      "modes": ["idle", "aave"],
-      "aprBps": 500
+      "modes": ["aave", "idle"],
+      "aprBps": 500,
+      "mint": "1000"
     },
     {
-      "symbol": "DAI",
-      "address": "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
+      "symbol": "WETH",
+      "address": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
       "decimals": 18,
-      "stablecoin": true,
-      "modes": ["idle", "aave"],
-      "aprBps": 500
+      "modes": ["aave", "idle"],
+      "aprBps": 10,
+      "mint": "0.001",
+      "interestBuffer": "0.005"
     },
     {
       "symbol": "WBTC",
       "address": "0x29f2D40B0605204364af54EC677bD022dA425d03",
       "decimals": 8,
-      "stablecoin": false,
+      "modes": ["idle"],
+      "mint": "0.01"
+    },
+    {
+      "symbol": "wstETH",
+      "address": "0x9468dda60B134d973B65774e031AB154F0122C86",
+      "decimals": 18,
       "modes": ["idle", "aave"],
-      "aprBps": 100
+      "aprBps": 200,
+      "mint": "0.5",
+      "testOracle": true,
+      "interestBuffer": "10"
+    },
+    {
+      "symbol": "EURC",
+      "address": "0x95cF5b68cFD1AF166987BD07f76d7811f6AF4f04",
+      "decimals": 6,
+      "modes": ["idle", "aave"],
+      "aprBps": 500,
+      "mint": "1000",
+      "testOracle": true,
+      "interestBuffer": "10000"
     }
   ],
   "mockMarketPools": [
     "0x1B0Ef476b5aCD5ec4635228A7d7967961a0e3F33",
-    "0x3852DaD5e08a355dF96c6ebD67a3Ce005203540C",
-    "0xb7a68DA0A884E7cA82237EA370f529313e1b9B48"
+    "0xb7a68DA0A884E7cA82237EA370f529313e1b9B48",
+    "0x6766FeF2Ed47fE8dA8EaEB562BC82F6bccc8410f",
+    "0x90DAcB465CEd7D11b99338bEa69D32D5f83B419d"
   ]
 }

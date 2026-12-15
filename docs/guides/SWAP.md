@@ -131,6 +131,6 @@ Publishing the proof is free. A preparatory note split can incur a relay fee. A 
 
 A fill needs a solver and enough liquidity for its route. A limit order far from the market may never fill. Orders also depend on Aave capacity for lending assets, token behavior and SEAL contracts. Read [Risks & Security](RISKS_SECURITY.md).
 
-On Sepolia, Swap and Limit route test USDC, USDT, DAI and WBTC through funded mock pools. For ETH pairs, the solver uses Sepolia's Uniswap V3 pools when liquidity is available. It wraps ETH for routing. WETH is not a separate balance in the pool. The default Sepolia RFQ maker quotes test USDC and USDT.
+On Sepolia, Swap and Limit route test USDC, USDT, WBTC, wstETH and EURC through funded mock pools. Each pool charges 0.05%. Swaps between two non-USDC assets in this group use two pools. ETH and WETH pairs use Sepolia's Uniswap V3 pools when liquidity is available. The default Sepolia RFQ maker quotes test USDC and USDT.
 
 The sandbox shows demonstration swap tickets. Its fallback prices are labeled **Demo estimate** and do not establish an executable price.

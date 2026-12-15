@@ -401,6 +401,7 @@ export const unpublished = new Set([
   "operations/INCIDENTS.md",
   "operations/MULTISIGS.md",
   "operations/evidence/SEPOLIA_RUNTIME_AUDIT.md",
+  "operations/evidence/SEPOLIA_POSEIDON1.md",
 ]);
 export const tabById = new Map(tabs.map((tab) => [tab.id, tab]));
 export const pageById = new Map(pages.map((page) => [page.id, page]));

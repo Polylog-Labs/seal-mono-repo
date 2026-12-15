@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Contract, ZeroAddress, isError, type Provider } from "ethers";
 import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
+import sepolia from "../../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json";
 import { swapEstimateRpc } from "./rpc";
 import type { Config, TokenSymbol } from "./types";
 import {
@@ -118,8 +119,20 @@ export async function readOnchainQuotes(
   const feeds = chain === 1 ? ethereumFeeds() : {};
   let oracle: Promise<Contract> | undefined;
   const fromAave = async (address: string) => {
-    oracle ??= aaveOracle(provider, config.aavePool);
-    const price = Number(await (await oracle).getAssetPrice(address));
+    // On Sepolia the routing wrapper and Aave's WETH have different addresses.
+    // The two mintable SEAL tokens have their own test oracle.
+    const asset =
+      chain === sepolia.chainId
+        ? sepolia.assets.find(
+            (a) => a.address.toLowerCase() === address.toLowerCase(),
+          )
+        : undefined;
+    const source = asset?.testOracle
+      ? new Contract(sepolia.mockAave.testOracle, ORACLE_ABI, provider)
+      : await (oracle ??= aaveOracle(provider, config.aavePool));
+    const priced =
+      asset?.address === sepolia.weth ? sepolia.mockAave.priceWeth : address;
+    const price = Number(await source.getAssetPrice(priced));
     if (!(price > 0)) throw new Error("No Aave price.");
     return price / AAVE_BASE;
   };

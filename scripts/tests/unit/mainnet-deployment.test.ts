@@ -41,9 +41,8 @@ const fromFixture = async (file: string) =>
   JSON.parse(await readFile(new URL(file, configDir), "utf8"));
 const source = await fromFixture("deployment-receipts.json");
 const layout = (await fromFixture("testnet-config.json")).sealPool;
-const transactions = source.transactions.filter(
-  (tx: { step: string }) =>
-    !/^(Sepolia|Register |Aave reserve|RfqCalldata)/.test(tx.step),
+const transactions = source.transactions.filter((tx: { step: string }) =>
+  Object.hasOwn(ethereum.deployment.creationCodeHashes, tx.step),
 );
 const blocks = new Map(transactions.map((tx: any) => [tx.hash, tx]));
 const codes = new Map<string, string>();

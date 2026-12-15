@@ -7,6 +7,7 @@ import {
   type Provider,
 } from "ethers";
 import sepolia from "../test-support/sepolia-config.json";
+import profile from "../../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json";
 import manifest from "../../../seal-pool/packages/contracts/deployments/ethereum-assets.json";
 import {
   ethereumFeeds,
@@ -31,7 +32,10 @@ const oracle = "0x54586bE62E3c3580375aE3723C145253060Ca0C2";
 const mainnet = {
   ...sepolia,
   chainId: 1,
-  sealPool: { ...sepolia.sealPool, weth: manifest.tokens.find((token) => token.symbol === "WETH")!.address },
+  sealPool: {
+    ...sepolia.sealPool,
+    weth: manifest.tokens.find((token) => token.symbol === "WETH")!.address,
+  },
   aavePool,
   tokens: manifest.tokens.map((token) => ({
     ...token,
@@ -138,6 +142,38 @@ it("reads the deployment's Aave oracle on Sepolia mock markets", async () => {
   expect(
     calls.some((call) => call.endsWith(selector("latestRoundData()"))),
   ).toBe(false);
+});
+
+it("prices both Sepolia ETH forms and the mintable launch assets on their own oracles", async () => {
+  const wrapped = profile.assets.find((a) => a.symbol === "WETH")!;
+  const minted = profile.assets.filter((a) => a.testOracle);
+  const config = {
+    ...sepolia,
+    sealPool: { ...sepolia.sealPool, weth: wrapped.address },
+    tokens: [wrapped, ...minted, { symbol: "ETH", address: ZeroAddress }],
+  } as unknown as Config;
+  const { provider, calls } = chain(
+    {},
+    {
+      [profile.mockAave.priceWeth.toLowerCase()]: 4000_00000000n,
+      ...Object.fromEntries(
+        minted.map((a) => [
+          a.address.toLowerCase(),
+          a.symbol === "EURC" ? 111111111n : 5000_00000000n,
+        ]),
+      ),
+    },
+  );
+  const prices = await readOnchainPrices(config, provider, NOW);
+  expect(prices.ETH?.usd).toBe(4000);
+  expect(prices.WETH).toEqual(prices.ETH);
+  expect(prices.EURC?.usd).toBeCloseTo(1.11111111);
+  expect(prices.wstETH?.usd).toBe(5000);
+  expect(
+    calls.filter((call) =>
+      call.startsWith(profile.mockAave.testOracle.toLowerCase()),
+    ),
+  ).toHaveLength(2);
 });
 
 it.each([mainnet, sepolia as unknown as Config])(

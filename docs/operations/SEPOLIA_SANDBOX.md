@@ -2,11 +2,25 @@
 
 The [Sepolia configuration](../../config/sepolia/testnet-config.json) names the hash-based pool and its registered assets. The wallet and relayer read the same deployment. [Deployment receipts](../../config/sepolia/deployment-receipts.json) record the contracts, block numbers and transaction hashes.
 
-Build the wallet with `just install` and `just build-testnet`. Serve it with `VITE_CONFIG_URL=/testnet-config.json npx --no-install vite preview apps/web --host 127.0.0.1 --port 4173`. The solver routes trades between USDC, USDT, DAI and WBTC through the funded mock market. ETH pairs use Sepolia's Uniswap V3 pools when liquidity is available. The solver uses the router's WETH to wrap native ETH.
+Build the wallet with `just install` and `just build-testnet`. Serve it with `VITE_CONFIG_URL=/testnet-config.json npx --no-install vite preview apps/web --host 127.0.0.1 --port 4173`. The solver uses a funded USDC hub for swaps among USDC, USDT, WBTC, wstETH and EURC. ETH and WETH pairs use Sepolia's Uniswap V3 pools when liquidity is available.
 
-ETH has only an idle position. WETH is not a registered asset. The four test tokens each have idle and Earn positions. For Earn, the pool lends to a [mock Aave V3 market](../../seal-pool/packages/contracts/test/mocks/SepoliaAaveV3.sol) deployed with the pool. The [deployment profile](../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json) sets the fixed annual rates listed in [Assets and positions](../protocol/DEPLOYMENTS.md#assets-and-positions). The market uses Aave's Sepolia oracle for prices. If a withdrawal exceeds the underlying tokens held in reserve, the market mints the difference from Aave's test faucet.
+Sepolia mirrors the [Ethereum launch positions](../protocol/DEPLOYMENTS.md#assets-and-positions). The [mock Aave V3 market](../../seal-pool/packages/contracts/test/mocks/SepoliaAaveV3.sol) uses the fixed rates in the [profile](../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json). The wallet reads USDC, USDT and WBTC prices from Aave, uses Aave's WETH quote for both ETH forms and reads wstETH and EURC from the test oracle.
 
-An existing Sepolia executor can use `make check-config` and `make run`. The service takes the pinned deployment from `config/sepolia` and keeps its executor identity. Set `SEAL_TESTNET_RUN` in the launcher to select a different complete run. For private RFQ, the built-in maker uses test USDC and USDT held by the executor. It deposits the inventory into the selected pool before accepting quotes. The relayer publishes oversized RFQ calldata in small onchain pages, then settles both proofs atomically through the RFQ adapter. See [relayer setup](SIMPLE_RELAYER.md#running-on-a-fresh-host).
+Run `just check-sepolia-markets` to check liquidity without sending transactions. It quotes the equivalent of 1,000 USDC in both directions on each mock pair, compares the result with the reserves and fee, and requires the spot price to move by less than half a basis point per pool. Supply a block number to repeat a measurement. The 0.05% swap fee per pool still applies.
+
+## Switch an existing Sepolia relayer
+
+After pulling the release on the VPS, run just one command from the repository root.
+
+```sh
+make run
+```
+
+The launcher builds the binaries, reads the private environment, selects `config/sepolia` by default and preserves the executor identity. An explicit `SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN` selects another deployment. Keep the existing keys and database. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
+
+Verify that `/relay/health` reports the pulled commit, the new pool, the original executor and active signing. Confirm that `/relay/info` agrees on chain and pool before promoting the wallet. Old notes remain in the previous pool. Keep its wallet and proof files available for direct exits.
+
+For private RFQ, the built-in maker uses test USDC and USDT held by the executor. It deposits the inventory into the selected pool before accepting quotes. The relayer publishes oversized RFQ calldata in small onchain pages, then settles both proofs atomically through the RFQ adapter. See [relayer setup](SIMPLE_RELAYER.md#running-on-a-fresh-host).
 
 ## Batch settlement
 
@@ -42,15 +56,16 @@ Run `just test-sepolia-fork` from a clean checkout with the pinned tools and
 Python 3 on a Unix host. The upstream RPC supplies read-only data. The command
 starts Anvil on loopback, checks the Sepolia chain ID and fork block hash, and
 uses local test accounts. It defaults to the finalized block. Pass
-`--block 12337506` to replay that height with an archive RPC. Override the
+`--block 12342663` to replay that height with an archive RPC. Override the
 provider with `SEAL_SEPOLIA_RPC_URL` or `ETHEREUM_SEPOLIA_RPC`.
 
 The rehearsal deploys the stack and repeats the command with the two journals.
 The restart must preserve the deployer's nonce, wallet configuration, relayer
 pins and receipts. Then the test rolls back only the local deployment blocks.
 It recovers both journals and checks that every transaction hash returns in a
-different block. On the recovered pool it deposits USDC and DAI in the mock
-market, advances 30 days and withdraws both with interest.
+different block. It checks all six token balances after funding. On the recovered pool it
+deposits ETH, USDC, USDT, wstETH and EURC, advances 30 days and withdraws
+all five with interest using the pinned prover.
 
 Save the source commit, fork height and hash, prover manifest digest and test
 results. Keep `.local/sepolia-fork` private. A new test replaces its run files.
@@ -66,12 +81,16 @@ pool. A wallet or service update can use the same pool when the contracts and
 configuration still match. Preserve the previous complete release and keep
 withdrawals available for any older pool.
 
-Use `just build-contracts`, then load the private deployment environment with
-Node's `--env-file` and run `scripts/deploy/sepolia.ts` for a read-only
-preflight. Use `--broadcast` only for an approved deployment. The script
-deploys the mock market, its aTokens, the pool and the RFQ calldata contract.
-The solver's mock exchange stays across releases. The script checks the
-creation pins and saves each signed transaction before sending it.
+Run `just check-launch-freeze`, `just check-stark-prover` and `just build-contracts`.
+Load the private deployment environment with Node's `--env-file` and run
+`scripts/deploy/sepolia.ts` for a read-only preflight. It checks the Sepolia
+deployer, Ethereum position list, prices, funded swap pools, creation pins
+and spending cap. Use `--broadcast` only for an approved deployment.
+
+1. Reuse the pinned swap venues. Check the four funded USDC pairs before spending.
+2. Mint the profile's test balances to the deployer. Wrap 0.006 Sepolia ETH, keeping 0.001 WETH for testing.
+3. Deploy the Aave mock and its five reserves. Pre-fund interest with 0.005 WETH, 10 wstETH and 10,000 EURC. Monitor these balances against accrued claims and refill before exhaustion. Only USDC and USDT use the Aave faucet for shortfalls.
+4. Deploy the shared Poseidon1 stack and adapters, register the twelve positions and deploy the RFQ calldata helper. Each signed transaction is journaled before broadcast.
 
 Resume an interrupted deployment with the same build, deployer and private
 output directory (default `.local/sepolia-release`). The deployment uses
@@ -82,6 +101,9 @@ process, journals, pending transactions and nonce before clearing the old
 lock. Never remove a journal to retry a failed step. A new rehearsal needs
 a fresh directory and cannot continue a live deployment.
 
+Run `just check-sepolia-markets` after seeding the mock pools. Verify deployment
+receipts against finalized blocks. If a block hash changed, use the same journals
+and confirm the canonical transaction before updating the public record.
 Review `testnet-config.json`, `relayer-pins.json` and
 `deployment-receipts.json` before placing them in `config/sepolia`. Keep
 the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#candidate-manifest)

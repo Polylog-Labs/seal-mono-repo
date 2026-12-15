@@ -10,6 +10,14 @@ import {
   syntheticDeployment,
 } from "../support/testnet.ts";
 import { relayerConfig } from "../../relayer/prepare-relayer.ts";
+import { ethereumLaunchPositions } from "../../lib/ethereum-listings.ts";
+import {
+  type SealListing,
+  type SealPosition,
+  sealListings,
+  sealPositions,
+} from "../../lib/seal-deployment.ts";
+import sepolia from "../../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json" with { type: "json" };
 
 const keys = {
   executor: "0x" + "11".repeat(20),
@@ -247,7 +255,7 @@ test("a local deployment prices a test fee in every token", () => {
   });
 });
 
-test("the local launcher accepts the pinned Sepolia position list", () => {
+test("the wallet and launcher mirror the Ethereum launch positions on Sepolia", () => {
   const deployment = JSON.parse(
     readFileSync(
       new URL("../../../config/sepolia/testnet-config.json", import.meta.url),
@@ -256,7 +264,19 @@ test("the local launcher accepts the pinned Sepolia position list", () => {
   );
   const relay = relayerConfig(deployment, keys);
   assert.equal(relay.chainId, 11155111);
-  assert.equal(relay.positions.length, deployment.sealPool.positions.length);
+  const expected = sealPositions(
+    sealListings(sepolia.assets as SealListing[], sepolia.weth),
+  );
+  const shape = ({ symbol, decimals, mode }: SealPosition) => ({
+    symbol,
+    decimals,
+    mode,
+  });
+  assert.deepEqual(expected.map(shape), ethereumLaunchPositions().map(shape));
+  assert.equal(sepolia.weth, sepolia.solver.wrappedNative);
+  assert.equal(deployment.sealPool.weth, sepolia.weth);
+  assert.deepEqual(deployment.sealPool.positions, expected);
+  assert.deepEqual(relay.positions, expected);
   for (const position of relay.positions)
     assert.equal(
       relay.assets[position.token.toLowerCase()].decimals,

@@ -19,18 +19,27 @@ import {
   detectTarget,
   isLoopback,
   readChainRules,
+  readAtOrAfter,
   retry,
   sleep,
 } from "../lib/deploy-chain.ts";
-import { DeploymentJournal, lockDeploymentRun } from "../lib/deploy-journal.ts";
+import {
+  checkSavedDeployment,
+  DeploymentJournal,
+  lockDeploymentRun,
+} from "../lib/deploy-journal.ts";
 import { digestOf, sha256Hex } from "../lib/deploy-plan.ts";
+import { ethereumLaunchPositions } from "../lib/ethereum-listings.ts";
 import { readSealArtifact } from "../lib/seal-artifacts.ts";
 import {
   type SealJournalEntry,
+  type SealListing,
   deploySealPool,
   sealListings,
+  sealPositions,
   registerTestPositions,
 } from "../lib/seal-deployment.ts";
+import profile from "../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const profiles = resolve(
@@ -49,9 +58,6 @@ const directory = resolve(root, values.directory);
 const chainId = 11155111;
 const maxFeePerGas = parseUnits("0.1", "gwei");
 const priorityFeePerGas = parseUnits("0.005", "gwei");
-const profile = JSON.parse(
-  await readFile(resolve(profiles, "position-sepolia.json"), "utf8"),
-);
 const creationPins: Record<
   string,
   { creationSha256: string; gasLimit: number }
@@ -64,6 +70,12 @@ assert.ok(
   "Load SEAL_TESTNET_PRIVATE_KEY from the private deployment environment",
 );
 const wallet = new Wallet(key.startsWith("0x") ? key : `0x${key}`);
+if (!values.rehearse)
+  assert.equal(
+    wallet.address,
+    "0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6",
+    "Unexpected Sepolia deployer",
+  );
 const rpcUrl = process.env.SEAL_SEPOLIA_RPC_URL ?? profile.rpcUrl;
 if (values.rehearse)
   assert.ok(isLoopback(rpcUrl), "A rehearsal runs on a local Anvil fork");
@@ -107,24 +119,32 @@ try {
     block.baseFee + priorityFeePerGas <= maxFeePerGas,
     "Sepolia fees exceed the deployment fee cap",
   );
-  // The pool's wrapped-native token. No Sepolia position holds it: only faucet-mintable tokens
-  // are listed, and ETH is idle only, so the deployment never puts ETH or WETH anywhere.
   const weth = profile.weth;
-  assert.ok(
-    !profile.assets.some(
-      (asset) => asset.address.toLowerCase() === weth.toLowerCase(),
-    ),
-    "List only faucet-mintable tokens on Sepolia, never WETH",
+  assert.equal(weth, profile.solver.wrappedNative, "Match the routing wrapper");
+  const listings = sealListings(profile.assets as SealListing[], weth);
+  const shape = ({
+    symbol,
+    decimals,
+    mode,
+  }: ReturnType<typeof sealPositions>[number]) => ({ symbol, decimals, mode });
+  assert.deepEqual(
+    sealPositions(listings).map(shape),
+    ethereumLaunchPositions().map(shape),
+    "Sepolia must mirror the Ethereum launch positions",
   );
-  const listings = sealListings(profile.assets, weth);
+  const wrapper = profile.assets.find((a) => a.address === weth);
+  assert.ok(wrapper?.interestBuffer, "Missing WETH interest budget");
+  const wrapWei =
+    parseUnits(wrapper.mint, 18) + parseUnits(wrapper.interestBuffer, 18);
+  assert.equal(wrapWei, parseUnits("0.006", 18), "Unexpected test ETH funding");
   // Aave's own Sepolia reserves are over their supply caps or pay nothing, so the pool lends
   // to a mock market (test/mocks/SepoliaAaveV3.sol) that pays each reserve's `aprBps`.
-  const { addressesProvider, faucet } = profile.mockAave;
+  const { addressesProvider, faucet, priceWeth, testOracle } = profile.mockAave;
   const reserves = profile.assets.filter((asset) =>
     asset.modes.includes("aave"),
   );
   step = "preflight Aave mocks";
-  for (const address of [addressesProvider, faucet])
+  for (const address of [addressesProvider, faucet, testOracle])
     assert.ok((await rpc.getCode(address)) !== "0x", `${address} is missing`);
   const oracle = new Contract(
     await new Contract(
@@ -159,20 +179,29 @@ try {
     );
     if (asset.modes.includes("aave")) {
       assert.ok(
-        Number.isInteger(asset.aprBps) &&
+        asset.aprBps !== undefined &&
+          Number.isInteger(asset.aprBps) &&
           asset.aprBps > 0 &&
           asset.aprBps <= 10_000,
         `${asset.symbol} needs an aprBps`,
       );
-      // The wallet values every asset with Aave's Sepolia oracle.
-      assert.ok(
-        (await oracle.getAssetPrice(asset.address)) > 0n,
-        `Aave's Sepolia oracle has no ${asset.symbol} price`,
-      );
     }
+    const priceSource = asset.testOracle
+      ? new Contract(testOracle, oracle.interface, rpc)
+      : oracle;
+    assert.ok(
+      (await priceSource.getAssetPrice(
+        asset.address === weth ? priceWeth : asset.address,
+      )) > 0n,
+      `Missing Sepolia price for ${asset.symbol}`,
+    );
   }
   step = "preflight Uniswap V3";
   const { swapRouter, quoter, wrappedNative, mockMarket } = profile.solver;
+  assert.equal(
+    mockMarket.hub,
+    profile.assets.find((asset) => asset.symbol === "USDC")?.address,
+  );
   const venuePins: Record<string, string> = {};
   for (const address of [swapRouter, quoter]) {
     const code = await rpc.getCode(address);
@@ -199,6 +228,33 @@ try {
     const code = await rpc.getCode(address);
     assert.ok(code !== "0x", `Missing mock exchange contract ${address}`);
     venuePins[address] = keccak256(code);
+  }
+  const market = new Contract(
+    mockMarket.quoter,
+    ["function getPool(address,address,uint24) view returns(address)"],
+    rpc,
+  );
+  const spokes = mockMarket.assets.filter((token) => token !== mockMarket.hub);
+  assert.equal(spokes.length, profile.mockMarketPools.length);
+  for (const [index, token] of spokes.entries()) {
+    const address = await market.getPool(
+      mockMarket.hub,
+      token,
+      mockMarket.poolFee,
+    );
+    assert.equal(address, profile.mockMarketPools[index]);
+    const pool = new Contract(
+      address,
+      [
+        "function reserve0() view returns(uint112)",
+        "function reserve1() view returns(uint112)",
+      ],
+      rpc,
+    );
+    assert.ok(
+      (await pool.reserve0()) > 0n && (await pool.reserve1()) > 0n,
+      "Empty test market",
+    );
   }
   step = "preflight bytecode";
   for (const [name, pin] of Object.entries(creationPins)) {
@@ -231,24 +287,29 @@ try {
       "The Sepolia mocks have no build. Run just build-contracts.",
     );
   // Creations without a pin are estimated, within one transaction's cap each: the RFQ
-  // calldata transport, the mock market and its aTokens. The calls: registrations and the
-  // reserve listings.
+  // calldata transport, the mock market and its aTokens. Calls cover registrations,
+  // reserve listings, test balances and interest buffers.
   const gasBudget =
     Object.values(creationPins).reduce(
       (total, pin) => total + BigInt(pin.gasLimit),
       0n,
     ) +
-    BigInt(listings.flatMap((asset) => asset.modes).length + reserves.length) *
+    BigInt(
+      listings.flatMap((asset) => asset.modes).length +
+        reserves.length +
+        profile.assets.length +
+        reserves.filter((a) => a.interestBuffer).length,
+    ) *
       500_000n +
     BigInt(2 + reserves.length) * 16_777_216n;
-  const maximumWei = gasBudget * maxFeePerGas;
+  const maximumWei = gasBudget * maxFeePerGas + wrapWei;
   const balance = await rpc.getBalance(wallet.address);
   assert.ok(
     balance >= maximumWei,
     `The deployer must have at least ${formatEther(maximumWei)} Sepolia ETH`,
   );
   console.log(
-    `Sepolia preflight passed at block ${block.number}. Spend cap ${formatEther(maximumWei)} ETH, all of it gas.`,
+    `Sepolia preflight passed at block ${block.number}. Spend cap ${formatEther(maximumWei)} ETH including ${formatEther(wrapWei)} ETH to wrap.`,
   );
 
   if (values.broadcast) {
@@ -265,6 +326,7 @@ try {
       plan: digestOf({
         creationPins,
         listings,
+        funding: profile.assets,
         mockAave: {
           addressesProvider,
           faucet,
@@ -289,6 +351,16 @@ try {
       tx: TransactionRequest,
     ) => {
       step = name;
+      const saved = journal.find(name);
+      const confirmed = saved?.status === "confirmed";
+      if (saved)
+        checkSavedDeployment(
+          saved,
+          tx,
+          wallet.address,
+          BigInt(chainId),
+          maxFeePerGas,
+        );
       const receipt = await journal.submit(
         name,
         kind,
@@ -357,8 +429,58 @@ try {
         );
       }
       console.log(`${name}: ${receipt.hash} (${receipt.gasUsed} gas)`);
+      // Give the other public RPC nodes time to see this block before estimating
+      // or submitting a dependent transaction. Replays already have that state.
+      if (!values.rehearse && !confirmed) await sleep(3_000);
       return receipt;
     };
+    // Supply a test balance of every listed asset. Only WETH needs native Sepolia ETH.
+    const fund = async (
+      asset: (typeof profile.assets)[number],
+      recipient: string,
+      amount: bigint,
+      name: string,
+    ) => {
+      const token = new Contract(
+        asset.address,
+        [
+          "function mint(address,uint256)",
+          "function deposit() payable",
+          "function transfer(address,uint256) returns(bool)",
+        ],
+        rpc,
+      );
+      const tap = new Contract(
+        faucet,
+        ["function mint(address,address,uint256)"],
+        rpc,
+      );
+      let tx: TransactionRequest;
+      if (asset.address === weth) {
+        tx =
+          recipient === wallet.address
+            ? await token.deposit.populateTransaction({ value: wrapWei })
+            : await token.transfer.populateTransaction(recipient, amount);
+      } else if (asset.testOracle) {
+        tx = await token.mint.populateTransaction(recipient, amount);
+      } else {
+        assert.ok(amount <= mintLimit * 10n ** BigInt(asset.decimals));
+        tx = await tap.mint.populateTransaction(
+          asset.address,
+          recipient,
+          amount,
+        );
+      }
+      await submit(journal, name, "call", tx);
+    };
+    for (const asset of profile.assets) {
+      await fund(
+        asset,
+        wallet.address,
+        parseUnits(asset.mint, asset.decimals),
+        `Mint ${asset.symbol}`,
+      );
+    }
     // The mock market first: the pool names its Aave pool in its constructor.
     const signer = wallet.connect(rpc);
     const mocks: SealJournalEntry[] = [];
@@ -375,7 +497,13 @@ try {
       const tx = await factory.getDeployTransaction(...args);
       const receipt = await submit(journal, name, "deploy", tx);
       const address = receipt.contractAddress!;
-      const code = await rpc.getCode(address, receipt.blockNumber);
+      const code = await readAtOrAfter(
+        rpc,
+        receipt.blockNumber,
+        () => rpc.getCode(address),
+        (code) => code !== "0x",
+        name,
+      );
       assert.ok(code !== "0x", `Missing ${name}`);
       mocks.push({
         name,
@@ -401,6 +529,14 @@ try {
         interestToken,
         [aavePool, asset.address, asset.symbol],
       );
+      if (asset.interestBuffer) {
+        await fund(
+          asset,
+          await aToken.getAddress(),
+          parseUnits(asset.interestBuffer, asset.decimals),
+          `Fund ${asset.symbol} interest`,
+        );
+      }
       await submit(
         journal,
         `Aave reserve ${asset.symbol}`,
@@ -454,7 +590,13 @@ try {
     const tx = await factory.getDeployTransaction(config.rfqAdapter);
     const receipt = await submit(rfqJournal, "RfqCalldata", "deploy", tx);
     const rfqCalldata = receipt.contractAddress!;
-    const code = await rpc.getCode(rfqCalldata, receipt.blockNumber);
+    const code = await readAtOrAfter(
+      rpc,
+      receipt.blockNumber,
+      () => rpc.getCode(rfqCalldata),
+      (code) => code !== "0x",
+      "RfqCalldata",
+    );
     assert.ok(code !== "0x", "Missing RFQ calldata transport");
     const helper = factory.attach(rfqCalldata) as Contract;
     assert.equal(
@@ -488,10 +630,7 @@ try {
       solver: {
         contract: config.routeSolver,
         ...profile.solver,
-        via: [
-          wrappedNative,
-          profile.assets.find((asset) => asset.symbol === "USDC").address,
-        ],
+        via: [wrappedNative, mockMarket.hub],
       },
     };
     const web = {

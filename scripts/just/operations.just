@@ -8,14 +8,32 @@ release-version *args:
 compare-release-sources reviewed candidate:
     @{{node}} scripts/release/compare-sources.ts "$1" "$2"
 
+# Compare launch contracts and proof inputs with the reviewed Poseidon1 source.
+[group('release')]
+check-launch-freeze:
+    #!/bin/sh
+    set -eu
+    source_commit=5dabec6c4a7d3faabfde969382424448d9b930ff
+    contracts=seal-pool/packages/contracts
+    sdk=seal-pool/packages/sdk/src
+    set -- crates vendor releases/prover "$sdk/stark" "$sdk/xwing.ts" "$sdk/mnemonic.ts" \
+        "$contracts/src" "$contracts/lib" "$contracts/foundry.toml" "$contracts/remappings.txt" \
+        "$contracts/test/mocks" "$contracts/test/fixtures/seal/batch/root16.key"
+    git diff --stat --exit-code "$source_commit" -- "$@"
+    extra=$(git ls-files --others --exclude-standard -- "$@")
+    if [ -n "$extra" ]; then
+        printf 'Untracked files in frozen launch inputs\n%s\n' "$extra" >&2
+        exit 1
+    fi
+
 # Compare a public Ethereum deployment candidate against two finalized RPC views. No signer required.
 [group('release')]
-check-ethereum-candidate *args:
+check-ethereum-candidate *args: check-launch-freeze
     @{{node}} scripts/release/ethereum-candidate.ts "$@"
 
 # Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
 [group('release')]
-check-sepolia-release:
+check-sepolia-release: check-launch-freeze
     @just --quiet build-sdk >&2
     @just --quiet build-contracts >&2
     @{{node}} scripts/release/sepolia.ts
@@ -24,6 +42,11 @@ check-sepolia-release:
 [group('release')]
 check-sepolia-batches from_block to_block:
     @{{node}} scripts/release/sepolia-batches.ts "$@"
+
+# Check mock quotes in both directions at one Sepolia block. Defaults to the head.
+[group('release')]
+check-sepolia-markets *args:
+    @{{node}} scripts/release/sepolia-markets.ts "$@"
 
 # Check a finalized four-call batch against the Sepolia verifier and both configured providers.
 [group('release')]
