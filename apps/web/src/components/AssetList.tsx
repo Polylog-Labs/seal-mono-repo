@@ -125,22 +125,6 @@ export function AssetList({
             <span className="balance-skeleton history-value-skeleton" />
           </div>
         )}
-        {!loading &&
-          !unavailable &&
-          holdingsOnly &&
-          visibleAssets.length === 0 && (
-            <div className="empty-assets">
-              <p>{t("No assets deposited yet.")}</p>
-              <button
-                className="button secondary"
-                onClick={() =>
-                  onAction ? onAction("deposit", "USDC") : onSelect("USDC")
-                }
-              >
-                {t("Deposit an asset")}
-              </button>
-            </div>
-          )}
         {unavailable && <p className="empty-assets">{say(unavailableLabel)}</p>}
         {table && !loading && !unavailable && visibleAssets.length > 0 && (
           <table className="asset-table">

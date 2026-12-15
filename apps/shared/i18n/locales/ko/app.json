@@ -2077,7 +2077,6 @@
   "No activity in this statement.": "이 명세서에는 활동이 없어요.",
   "No approved swap path is available.": "사용할 수 있는 승인된 스왑 경로가 없어요.",
   "No assets deposited yet": "아직 입금한 자산이 없어요",
-  "No assets deposited yet.": "아직 입금한 자산이 없어요.",
   "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "백업 사본을 찾지 못했습니다. 다른 릴레이어를 사용했다면 설정에서 추가한 뒤 다시 복원하세요. 다른 사람이 보낸 결제의 경우 해당 결제 파일이 필요할 수 있습니다.",
   "No backup from this device yet.": "이 기기에서는 아직 백업하지 않았어요.",
   "No batch formed before its time ran out.": "시간이 다 되기 전에 배치가 만들어지지 않았어요.",

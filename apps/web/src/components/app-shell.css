@@ -52,6 +52,9 @@
       var(--bg) calc(100% - 20px),
       transparent 100%
     );
+    /* The site's mask fades from 60% down: here that is the middle of the logo row. */
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .topnav .brand > span {
     font-size: 20px;

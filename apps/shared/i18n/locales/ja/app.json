@@ -2077,7 +2077,6 @@
   "No activity in this statement.": "この明細書にアクティビティはありません。",
   "No approved swap path is available.": "利用できる承認済みのスワップ経路がありません。",
   "No assets deposited yet": "入金された資産はまだありません",
-  "No assets deposited yet.": "入金された資産はまだありません。",
   "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "バックアップが見つかりません。別のリレイヤーを使用した場合は、設定で追加してから再度復元してください。他の人から受け取った支払いには支払いファイルが必要な場合があります。",
   "No backup from this device yet.": "この端末からのバックアップはまだありません。",
   "No batch formed before its time ran out.": "時間切れまでにバッチがまとまりませんでした。",

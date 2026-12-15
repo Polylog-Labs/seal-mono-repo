@@ -2077,7 +2077,6 @@
   "No activity in this statement.": "此对账单中没有活动。",
   "No approved swap path is available.": "没有可用的已批准兑换路径。",
   "No assets deposited yet": "尚未存入资产",
-  "No assets deposited yet.": "尚未存入资产。",
   "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "未找到备份。如果使用过其他中继器，请在设置中添加，然后重新恢复。对于他人发给你的付款，可能需要相应的付款文件。",
   "No backup from this device yet.": "这台设备尚无备份。",
   "No batch formed before its time ran out.": "时间用完前未能组成批次。",

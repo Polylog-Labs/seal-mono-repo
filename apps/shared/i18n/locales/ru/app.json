@@ -2234,7 +2234,6 @@
   "No activity in this statement.": "В этой выписке нет операций.",
   "No approved swap path is available.": "Нет доступного одобренного пути свопа.",
   "No assets deposited yet": "Активы ещё не внесены",
-  "No assets deposited yet.": "Активы ещё не внесены.",
   "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.": "Резервные копии не найдены. Если вы использовали другой ретранслятор, добавьте его в настройках и повторите восстановление. Для входящих платежей могут понадобиться их файлы.",
   "No backup from this device yet.": "С этого устройства резервных копий ещё не было.",
   "No batch formed before its time ran out.": "Батч не собрался, пока не вышло время.",
