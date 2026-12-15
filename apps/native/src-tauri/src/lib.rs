@@ -367,6 +367,7 @@ fn downloaded(path: &std::path::Path) {
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(navigation_guard());
     if smoke_run() {
         builder = builder.plugin(

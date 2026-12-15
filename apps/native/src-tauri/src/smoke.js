@@ -119,6 +119,19 @@
       // An injected script has no base URL of its own: import by the page's absolute URL.
       // The receive panel's QR code (AddressQr.tsx): the same encoder, a frame as long as an
       // address part, drawn to a data URL and loaded as an image.
+      // Paste reads the clipboard natively. Only whether text came back is reported, never the text.
+      await check("clipboardRead", async () => {
+        const text = await invoke("plugin:clipboard-manager|read_text").catch(
+          (error) => {
+            // An empty or non-text clipboard is a plugin error, not a missing permission.
+            if (/not allowed|permission|not found/i.test(String(error)))
+              throw new Error(String(error));
+            return "";
+          },
+        );
+        if (typeof text !== "string") throw new Error("no text");
+        return "readable";
+      });
       await check("qrCode", async () => {
         const entry = Object.keys(manifest).find((key) =>
           key.endsWith("/qrcode/lib/browser.js"),

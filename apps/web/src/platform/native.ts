@@ -32,6 +32,14 @@ async function call<T>(command: string, args?: Record<string, unknown>) {
 }
 
 /**
+ * The clipboard's text, read by the app (the clipboard plugin, read only): the web view's own read
+ * asks for a second, system Paste click. Only a Paste button the person pressed calls it.
+ */
+export function readClipboardText() {
+  return call<string>("plugin:clipboard-manager|read_text");
+}
+
+/**
  * Proves a witness JSON text natively (seal_app_core::prove: the browser prover's own functions,
  * then the verifier the proof worker uses). Rejects rather than return a proof that fails it.
  */
