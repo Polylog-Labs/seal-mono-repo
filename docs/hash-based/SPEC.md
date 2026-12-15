@@ -1005,7 +1005,7 @@ Rules:
 * `seal-air` is `no_std` (with `alloc`).
 
 **Acceptance: byte-identical behaviour.** The Solidity verifiers and the Rust EVM mirror
-(`crates/seal-core/src/evm/structured.rs`) depend on the order and the exact expressions of the symbolic
+(`crates/seal-core/src/evm/constraints.rs`) depend on the order and the exact expressions of the symbolic
 constraints, not only on the relation. A refactor must keep them:
 * `just check-generated` shows no diff in the generated contracts or the test vectors, and the
   committed fixtures still verify under the flat verifier and on chain. A regenerated
@@ -2033,7 +2033,12 @@ calldata floor and EVM transaction gas for each completed operation. Random mask
 salts and query indices affect the zero count and multiproof length. The fixture
 sizes below use the deterministic CLI inputs.
 
-<!-- transact-fixture-table -->
+| Deterministic fixture | Transfer | Withdrawal |
+| --- | ---: | ---: |
+| Proof, bytes | 153,888 | 150,656 |
+| ABI calldata, bytes | 157,924 | 154,692 |
+| Zero bytes | 4,456 | 4,441 |
+| EIP-7623 floor, 21,000 + 10·tokens | 6,204,280 | 6,075,450 |
 
 ### 5.4 Optimisations applied
 
@@ -2249,7 +2254,12 @@ checks in `crates/seal-core/src/tests_consolidate.rs`.
 arity-eight folds, eight quotient chunks and 173 public values. The encoded size
 depends on the multiproof paths. These figures use the deterministic CLI fixtures.
 
-<!-- consolidation-fixture-table -->
+| Deterministic fixture | Eight inputs | Three inputs |
+| --- | ---: | ---: |
+| Proof, bytes | 157,560 | 156,952 |
+| ABI calldata, bytes | 163,172 | 162,564 |
+| Zero bytes | 5,913 | 5,926 |
+| EIP-7623 floor, 21,000 + 10·tokens | 6,370,490 | 6,345,780 |
 
 See the [benchmarks](../../benchmarks/blake3/PROOFS.md) for the measured costs.
 

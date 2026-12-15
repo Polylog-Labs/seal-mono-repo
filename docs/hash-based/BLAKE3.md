@@ -87,6 +87,55 @@ Bit draws mask the low bits of a fresh digest. The recursive circuit uses the
 same schedule. Long observations, openings and leaves use standard multi-block
 and multi-chunk BLAKE3, including the standard tree rules.
 
+## Recursive compression table
+
+[The D5 compression table](../../crates/seal-agg/src/blake3_table.rs)
+handles full BLAKE3 blocks with arbitrary chaining values, both words of
+the byte-hash chunk counter, the block length and the flags. Each operation
+uses 28 words of input and returns all 16 output words. The first 28 rows
+share half-round constraints with the note circuit. Each reads and range
+checks a different pair of input limbs. The remaining four rows send
+eight output limbs each. Tags and multiplicities use the original
+circuit wire map. The statement and final proof keep the existing Keccak
+byte encoding.
+
+| Compression table | Rows per call | Main columns | Preprocessed columns | Interactions per row |
+| --- | ---: | ---: | ---: | ---: |
+| Upstream single row | 1 | 9,256 | 121 | 88 |
+| SEAL multirow | 32 | 392 | 25 | 8 |
+
+For a table taller than one row, 20 queries, four bytes per base value
+and 20 bytes per extension value, the main and preprocessed openings
+alone use 937,700 bytes upstream. Here they use 49,540 bytes including
+the extra point for the main trace, a reduction of 94.72%. This accounts
+for `4 × 20 × (392 + 25) + 20 × (2 × 392 + 25)` bytes. It excludes
+permutation and quotient openings, authentication paths, the other
+tables and the effects of a taller trace. It is **not a batch proof
+size or a gas measurement**. The multirow main trace uses 12,544 values
+per call before padding, up 35.52% from 9,256.
+
+Run these checks from `crates/` with one Rayon thread on small machines.
+
+```sh
+cargo test --release -p seal-agg --lib multirow_compressions_match_all_native_output_words
+cargo test --release -p seal-agg --lib blake3_root_table_roundtrip
+cargo test --release -p seal-agg --test blake3 --test statement_keccak
+cargo test --release -p seal-agg --test recursive_blake3
+```
+
+The first test compares all 32 output limbs with Plonky3's compression,
+including nonzero high counter words. The second proves a two-block
+message and checks its 32-byte digest against the BLAKE3 crate, the
+native verifier and the Rust EVM model. These tests use small test
+parameters. The last runs a verifier circuit over an actual salted
+client proof and stops before proving that circuit.
+
+New root key files use `SEAL-ROOT-BLAKE3` followed by version byte
+`0x01` and the serialized key. The CLI and batch relayer reject old
+keys even though both suites expose the same number of Keccak limbs.
+A matching full batch key is a prerequisite for regenerating the
+root contracts. Historical keys and fixtures remain migration blockers.
+
 ## Deployment status
 
 This is an experiment. A matching source build, wallet, address and note

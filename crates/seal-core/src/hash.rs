@@ -4,6 +4,10 @@ use p3_field::{PrimeCharacteristicRing, PrimeField32};
 pub use seal_air::params::{BLOCK_LIMBS, DEPTH, DIGEST};
 use std::sync::LazyLock;
 
+/// On-disk root keys must not cross hash suites. The EVM statement remains
+/// sixteen Keccak limbs, so its width alone cannot identify a compatible key.
+pub const ROOT_KEY_HEADER: &[u8] = b"SEAL-ROOT-BLAKE3\x01";
+
 pub type Digest = [F; DIGEST];
 pub type Block = [F; BLOCK_LIMBS];
 

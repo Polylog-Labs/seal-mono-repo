@@ -81,14 +81,14 @@ where
 #[test]
 fn lazy_blake3_commitment_and_opening_match_dense() {
     let mmcs = PlainMmcs::new(Blake3, Blake3, 0);
-    let fri = fri_params(&P, PlainChMmcs::new(mmcs.clone()));
-    let dense = p3_fri::TwoAdicFriPcs::new(Dft::default(), mmcs.clone(), fri);
+    let fri = fri_params(&P, PlainChMmcs::new(mmcs));
+    let dense = p3_fri::TwoAdicFriPcs::new(Dft::default(), mmcs, fri);
     // Threshold 0: every matrix lazy. 4 KiB: all but the smallest. Pruning 0, 3 or more layers
     // than the trees have.
     for min_bytes in [0, 4096] {
         for prune in [0, 3, 40] {
-            let pruned = mmcs.clone().with_pruned_layers(prune);
-            let fri = fri_params(&P, PlainChMmcs::new(pruned.clone()));
+            let pruned = mmcs.with_pruned_layers(prune);
+            let fri = fri_params(&P, PlainChMmcs::new(pruned));
             let lazy =
                 p3_fri::TwoAdicFriPcs::new(Dft::default(), pruned, fri).with_lazy_lde(min_bytes);
             for seed in 0..3 {

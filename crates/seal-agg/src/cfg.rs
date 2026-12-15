@@ -294,6 +294,11 @@ impl FriRecursionConfig for InnerCfg {
     type RawOpeningProof = <InnerPcs as Pcs<EF, Chal>>::Proof;
     const DIGEST_ELEMS: usize = 16;
 
+    fn blake3_table() -> Option<p3_recursion::backend::fri::Blake3Table<Self>> {
+        use crate::blake3_table::CompressionTable;
+        Some((Box::new(CompressionTable), Box::new(CompressionTable)))
+    }
+
     fn native_fri_validation_params(&self) -> Option<NativeFriParams> {
         Some(self.native)
     }
@@ -344,7 +349,7 @@ impl FriRecursionConfig for InnerCfg {
     ) -> Result<Vec<EF>, &'static str> {
         let (h, c) = hash_compress();
         // Verification only: this instance never commits or draws randomness.
-        let hiding = HidingMmcs::new(h.clone(), c.clone(), 0, StdRng::seed_from_u64(0)); // audit-p3: verification only
+        let hiding = HidingMmcs::new(h, c, 0, StdRng::seed_from_u64(0)); // audit-p3: verification only
         let tree = PlainMmcs::new(h, c, 0);
         let fri = fri_params(&config.p, HidingChMmcs::new(hiding.clone()));
         let OpeningTranscript {
@@ -410,12 +415,9 @@ impl OuterCfg {
     fn with_lazy(p: FriP, lazy_lde: bool) -> Self {
         let (h, c) = hash_compress();
         let mmcs = PlainMmcs::new(h, c, 0);
-        let fri = fri_params(&p, PlainChMmcs::new(mmcs.clone()));
+        let fri = fri_params(&p, PlainChMmcs::new(mmcs));
         let native = NativeFriParams::try_from_native::<F, _>(&fri).expect("FRI params");
-        let pcs = lazy(
-            OuterPcs::new(Dft::default(), mmcs.clone(), fri.clone()),
-            lazy_lde,
-        );
+        let pcs = lazy(OuterPcs::new(Dft::default(), mmcs, fri.clone()), lazy_lde);
         let cfg = OuterStark::new(pcs, Chal::default());
         Self {
             cfg: Arc::new(cfg),
@@ -445,6 +447,11 @@ impl FriRecursionConfig for OuterCfg {
     type OpeningProof = OutOpening;
     type RawOpeningProof = <OuterPcs as Pcs<EF, Chal>>::Proof;
     const DIGEST_ELEMS: usize = 16;
+
+    fn blake3_table() -> Option<p3_recursion::backend::fri::Blake3Table<Self>> {
+        use crate::blake3_table::CompressionTable;
+        Some((Box::new(CompressionTable), Box::new(CompressionTable)))
+    }
 
     fn native_fri_validation_params(&self) -> Option<NativeFriParams> {
         Some(self.native)

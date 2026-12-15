@@ -28,6 +28,7 @@
 use std::time::Instant;
 
 use crate::blake3::Blake3;
+use crate::blake3_table::CompressionTable;
 use crate::cfg::{EF, F, FriP, InnerCfg, KeccakStark, OuterCfg, keccak_config};
 pub use crate::child::{Child, ClientProof, Transact};
 use crate::memory::usage;
@@ -36,9 +37,8 @@ use crate::shape::{Table, checked_lookup_width, tables};
 use p3_circuit::tables::Traces;
 use p3_circuit::{Circuit, CircuitBuilder, StatementExport, StatementSchema};
 use p3_circuit_prover::batch_stark_prover::{
-    AirVariant, Blake3CompressAirBuilder, Blake3CompressPreprocessor, Blake3CompressProver,
-    KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover, RecomposeAirBuilder,
-    RecomposeProver, recompose_preprocessor,
+    AirVariant, Blake3CompressPreprocessor, KeccakF1600AirBuilder, KeccakF1600Preprocessor,
+    KeccakF1600Prover, RecomposeAirBuilder, RecomposeProver, recompose_preprocessor,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{
@@ -250,14 +250,14 @@ macro_rules! prepare_with_statement {
                     ConstraintProfile::Standard => AirVariant::Baseline,
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
-            prover.register_table_prover(Box::new(Blake3CompressProver::<5>));
+            prover.register_table_prover(Box::new(CompressionTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let mut preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
                 Box::new(Blake3CompressPreprocessor),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$sc, 5>>> =
-                vec![Box::new(Blake3CompressAirBuilder::<5>)];
+                vec![Box::new(CompressionTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             if keccak {
                 prover.register_table_prover(Box::new(KeccakF1600Prover::<5>));
@@ -1259,6 +1259,65 @@ mod tests {
     use p3_matrix::Matrix;
     use p3_recursion::RecursionOutput;
     use p3_uni_stark::{StarkGenericConfig, Val};
+
+    /// A complete small proof at the EVM boundary with a two-block message.
+    /// This isolates the root table from building all aggregation levels.
+    #[test]
+    fn blake3_root_table_roundtrip() {
+        use crate::evm::{RootKey, Verifier, encode_root};
+        use seal_core::hash::from_bytes;
+
+        let mut b = CircuitBuilder::<EF>::new();
+        b.enable_blake3_compress::<F>();
+        let input = b.alloc_private_inputs(34, "message");
+        let two = b.define_const(EF::TWO);
+        for &v in &input {
+            let _claim = b.mul(v, two);
+        }
+        let digest = b.blake3_limbs::<F>(&input).unwrap();
+        let exports: Vec<_> = digest.into_iter().map(StatementExport::Base).collect();
+        b.set_statement_exports::<F>(&exports).unwrap();
+        let circuit = b.build().unwrap();
+        let cfg = keccak_config(&TEST_BATCH.root);
+        let params = ProveNextLayerParams {
+            table_packing: TablePacking::new(1, TEST_BATCH.root_alu_lanes),
+            constraint_profile: ProveNextLayerParams::default().constraint_profile,
+        };
+        let prover = prepare_keccak_with_statement(
+            &cfg,
+            &circuit,
+            &params,
+            circuit.statement_schema().unwrap(),
+            false,
+        )
+        .unwrap();
+        let message = core::array::from_fn::<_, 68, _>(|i| (i * 109 + 51) as u8);
+        let expected = from_bytes(blake3::hash(&message).as_bytes());
+        let private: Vec<_> = message
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|w| EF::from_u16(u16::from_le_bytes(*w)))
+            .collect();
+        let mut runner = circuit.runner();
+        runner.set_private_inputs(&private).unwrap();
+        let proof = prover.prove(&runner.run().unwrap()).unwrap();
+        let verifier = prover.verifier();
+        verifier.verify(&proof, &expected).unwrap();
+        let key = RootKey::new(&verifier, &TEST_BATCH.root);
+        let bytes = key.to_bytes();
+        let untagged = bytes
+            .strip_prefix(seal_core::hash::ROOT_KEY_HEADER)
+            .unwrap();
+        assert!(RootKey::from_bytes(untagged).is_err());
+        let key = RootKey::from_bytes(&bytes).unwrap();
+        let encoded = encode_root(&key, &proof);
+        eprintln!(
+            "two-block BLAKE3 root proof, {} calldata bytes",
+            encoded.len()
+        );
+        Verifier::new(key).verify(&encoded, &expected).unwrap();
+    }
 
     fn selected_witnesses(
         circuit: &Circuit<EF>,

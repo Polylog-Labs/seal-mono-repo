@@ -114,16 +114,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
 
         {
             let mut b = builder.when(per[ps.nk]);
-            note::enforce_nk_row(
-                &mut b,
-                &in_l,
-                &out_l,
-                (d, k),
-                (l[ALO], l[AHI]),
-                &c_l,
-                scope,
-                l,
-            );
+            note::enforce_nk_row(&mut b, &out_l, (d, k), (l[ALO], l[AHI]), &c_l, scope, l);
             note::enforce_same_sk(&mut b, &in_l, &in_n);
         }
         {
@@ -148,7 +139,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         }
         {
             let mut b = builder.when(per[ps.nkp]);
-            note::enforce_nkp_row(&mut b, &in_l, &out_l, k, (l[ALO], l[AHI]), &c_l, scope, l);
+            note::enforce_nkp_row(&mut b, &out_l, k, (l[ALO], l[AHI]), &c_l, scope, l);
             note::enforce_chain(
                 &mut b,
                 &arr(&in_l, DOMAIN_LIMBS),

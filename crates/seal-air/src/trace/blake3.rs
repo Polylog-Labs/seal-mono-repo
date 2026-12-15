@@ -71,12 +71,12 @@ pub fn output<T: Copy>(row: &[T]) -> [T; LIMBS / 2] {
 pub fn pair(word: u32) -> [F; 2] {
     [F::from_u16(word as u16), F::from_u16((word >> 16) as u16)]
 }
-fn bits(row: &mut [F], offset: usize, x: u32) {
+pub fn bits(row: &mut [F], offset: usize, x: u32) {
     for j in 0..32 {
         row[offset + j] = F::from_bool((x >> j) & 1 != 0);
     }
 }
-fn write(row: &mut [F], offset: usize, col: usize, [a, b, c, d]: [u32; 4]) {
+pub fn write(row: &mut [F], offset: usize, col: usize, [a, b, c, d]: [u32; 4]) {
     row[offset + A + 2 * col..][..2].copy_from_slice(&pair(a));
     row[offset + C + 2 * col..][..2].copy_from_slice(&pair(c));
     bits(row, offset + B + 32 * col, b);
@@ -88,6 +88,31 @@ fn half([a, b, c, d]: [u32; 4], x: u32, r: u32, s: u32) -> [u32; 4] {
     let c = c.wrapping_add(d);
     let b = (b ^ c).rotate_right(s);
     [a, b, c, d]
+}
+
+/// Record and advance one of the four steps of a BLAKE3 round.
+/// Both fixed messages and general compressions use this exact state layout.
+pub fn write_half_step(
+    row: &mut [F],
+    offset: usize,
+    state: &mut [[u32; 4]; 4],
+    m: &mut [u32; 16],
+    step: usize,
+) {
+    let old = *state;
+
+    let (r, s, rotate) = [(16, 12, 0), (8, 7, 3), (16, 12, 0), (8, 7, 1)][step];
+    for j in 0..4 {
+        write(row, offset, j, old[j]);
+        let q = (step / 2) * 8 + 2 * j + step % 2;
+        let after = half(old[j], m[q], r, s);
+        for k in 0..4 {
+            state[(j + rotate * k) % 4][k] = after[k];
+        }
+    }
+    if step == 3 {
+        *m = PERMUTE.map(|i| m[i]);
+    }
 }
 
 /// The native wallet hashes through the BLAKE3 crate. This separate trace writer
@@ -109,20 +134,7 @@ pub fn write_block(rows: &mut [F], width: usize, input: &[F; LIMBS], aux: &[F; 1
             for i in 0..16 {
                 row[SCHEDULE + 2 * i..][..2].copy_from_slice(&pair(m[i]));
             }
-            let old = state;
-            let step = t & 3;
-            let (r, s, rotate) = [(16, 12, 0), (8, 7, 3), (16, 12, 0), (8, 7, 1)][step];
-            for j in 0..4 {
-                write(row, STATE, j, old[j]);
-                let q = (step / 2) * 8 + 2 * j + step % 2;
-                let after = half(old[j], m[q], r, s);
-                for k in 0..4 {
-                    state[(j + rotate * k) % 4][k] = after[k];
-                }
-            }
-            if step == 3 {
-                m = PERMUTE.map(|i| m[i]);
-            }
+            write_half_step(row, STATE, &mut state, &mut m, t % 4);
         } else if t == 28 {
             for i in 0..16 {
                 row[SCHEDULE + 2 * i..][..2].copy_from_slice(&pair(m[i]));

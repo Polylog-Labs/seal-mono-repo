@@ -100,7 +100,12 @@ L1, pair and W Statement wiring with the child verifier targets.
 
 **Change 6 (BLAKE3, experimental).** The FRI config distinguishes permutations
 from byte-oriented BLAKE3. The latter uses the upstream BLAKE3 circuit operations
-and D5 compression table. `challenger/circuit.rs` reproduces the native challenger
+and a D5 prover/builder pair supplied together by the recursion config.
+SEAL uses the 32-row table in `crates/seal-agg/src/blake3_table.rs` for every
+recursive layer. The compression table checks each limb of each ordered pair,
+so sibling limbs need no second bit decomposition in the ALU. The MMCS gadget
+constrains the index bits, orders both inputs and hashes the full pair.
+`challenger/circuit.rs` reproduces the native challenger
 in `crates/seal-agg/src/blake3.rs`, including repeated draws without new observations.
 The leaf gadget hashes field serialization and the parent gadget concatenates two
 raw 32-byte digests. The FRI replay supplies sibling limbs as additional private

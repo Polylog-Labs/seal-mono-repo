@@ -149,9 +149,10 @@ where
     let mut siblings = Vec::with_capacity(levels);
     for _ in 0..levels {
         let digest = circuit.alloc_private_inputs(16, "BLAKE3 Merkle sibling");
-        for &limb in &digest {
-            circuit.decompose_to_bits::<F>(limb, 16)?;
-        }
+        // The MMCS gadget constrains the index bits to be Boolean. It feeds
+        // *both* ordered operands directly to the compression op, whose AIR
+        // packs every message limb from 16 Boolean bits. This also binds each
+        // sibling limb to that range, including when the operands are swapped.
         siblings.push(digest);
     }
     circuit.verify_byte_hash_mmcs_opening::<F>(

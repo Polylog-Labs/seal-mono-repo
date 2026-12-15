@@ -7,6 +7,7 @@
 
 pub mod batch;
 pub mod blake3;
+mod blake3_table;
 pub mod cfg;
 pub mod child;
 pub mod evm;

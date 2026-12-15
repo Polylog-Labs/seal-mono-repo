@@ -2,10 +2,11 @@
 //! (optionally with one private input corrupted), and prepare a prover for an output config
 //! that is not a `FriRecursionConfig` (the keccak final layer).
 
+use crate::blake3_table::CompressionTable;
 use p3_circuit::{Circuit, CircuitRunner, Traces};
 use p3_circuit_prover::batch_stark_prover::{
-    AirVariant, Blake3CompressAirBuilder, Blake3CompressPreprocessor, Blake3CompressProver,
-    RecomposeAirBuilder, RecomposeProver, recompose_preprocessor,
+    AirVariant, Blake3CompressPreprocessor, RecomposeAirBuilder, RecomposeProver,
+    recompose_preprocessor,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{BatchStarkProver, ConstraintProfile, PreparedCircuitProver};
@@ -63,14 +64,14 @@ macro_rules! prepare_fn {
                     ConstraintProfile::Standard => AirVariant::Baseline,
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
-            prover.register_table_prover(Box::new(Blake3CompressProver::<5>));
+            prover.register_table_prover(Box::new(CompressionTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
                 Box::new(Blake3CompressPreprocessor),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$SC, 5>>> =
-                vec![Box::new(Blake3CompressAirBuilder::<5>)];
+                vec![Box::new(CompressionTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             prover
                 .prepare_circuit::<EF, 5>(circuit, &preps, &builders, params.constraint_profile)

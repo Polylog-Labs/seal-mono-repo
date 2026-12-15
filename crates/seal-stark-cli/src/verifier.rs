@@ -48,7 +48,7 @@ const TRANSACT_PROOF_SEEDS: u64 = 31;
 /// Generate the zero table from the native note tree.
 pub fn gen_sol_hasher(a: &Args) -> Result<()> {
     let out = PathBuf::from(a.get("--out").unwrap_or(OUT_SOL));
-    write(out.join("generated/Blake3Zeros.sol"), &blake3_sol::zeros())?;
+    write(out.join("generated/Blake3Zeros.sol"), blake3_sol::zeros())?;
     println!("wrote generated/Blake3Zeros.sol to {}", out.display());
     Ok(())
 }
@@ -77,7 +77,11 @@ pub fn gen_sol_root(a: &Args) -> Result<()> {
     let key_path = a.get("--key").unwrap_or(ROOT_KEY);
     let out = PathBuf::from(a.get("--out").unwrap_or(OUT_SOL));
     let name = a.get("--name").unwrap_or(ROOT_NAME);
-    let key = RootKey::from_bytes(&read_bytes(key_path)?)?;
+    let bytes = read_bytes(key_path)?;
+    if !bytes.starts_with(seal_core::hash::ROOT_KEY_HEADER) {
+        bail!("expected a BLAKE3 root key at {key_path}, regenerate the batch fixture first");
+    }
+    let key = RootKey::from_bytes(&bytes)?;
     let art =
         root_sol::generate_with_paths(&key, name, a.num::<u8>("--paths", Some(ROOT_PATHS))? == 1);
     let vname = format!("RootVerifier{}", name.trim_start_matches("Root"));

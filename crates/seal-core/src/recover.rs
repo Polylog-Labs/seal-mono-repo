@@ -21,6 +21,8 @@ pub struct Log {
 
 /// The pool events a rebuild reads, with their hints (SPEC §4.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Keep decoded logs Copy for the replay pass. Each branch has fixed on-chain arity.
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// `Deposit`: a note of `shares` of `position` at `index`.
     Deposit {

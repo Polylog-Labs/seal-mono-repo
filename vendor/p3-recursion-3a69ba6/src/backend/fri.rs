@@ -68,6 +68,9 @@ use crate::verifier::{
 };
 use crate::{ChallengerPermConfig, Recursive, RecursivePcs};
 
+/// Matching prover and verifier builders for a D5 BLAKE3 compression table.
+pub type Blake3Table<SC> = (Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
+
 /// Config that uses FRI with Merkle-tree MMCS and fixed constants (WIDTH, RATE, DIGEST_ELEMS).
 /// Implement this for your StarkConfig to use [`FriRecursionBackend`].
 pub trait FriRecursionConfig: StarkGenericConfig + Sized
@@ -80,6 +83,16 @@ where
             <Self::Pcs as Pcs<Self::Challenge, Self::Challenger>>::Domain,
         >,
 {
+    /// Override both halves of the D5 BLAKE3 table together. The operation ID
+    /// and committed wire map are unchanged. Configs without a custom table
+    /// use the upstream single-row compression layout.
+    fn blake3_table() -> Option<Blake3Table<Self>>
+    where
+        Self: 'static,
+    {
+        None
+    }
+
     /// Checked scalar metadata copied from the native FRI parameters used by
     /// this config's opaque PCS. Custom configs may leave this unset and stay
     /// on the explicitly trusted legacy entrypoints.
@@ -2191,7 +2204,10 @@ where
                 (Some(c), _) => poseidon2_table_provers_d5(*c),
                 (_, Some(c)) => poseidon1_table_provers_d5(*c),
                 _ if self.0.challenger_perm_config.is_blake3() => {
-                    vec![Box::new(Blake3CompressProver::<5>) as Box<dyn TableProver<SC>>]
+                    vec![SC::blake3_table().map_or_else(
+                        || Box::new(Blake3CompressProver::<5>) as Box<dyn TableProver<SC>>,
+                        |(prover, _)| prover,
+                    )]
                 }
                 _ => Vec::new(),
             };
@@ -2226,7 +2242,10 @@ where
     fn non_primitive_air_builders(&self) -> Vec<Box<dyn NpoAirBuilder<SC, 5>>> {
         let mut builders: Vec<Box<dyn NpoAirBuilder<SC, 5>>> =
             if self.0.challenger_perm_config.is_blake3() {
-                vec![Box::new(Blake3CompressAirBuilder::<5>)]
+                vec![SC::blake3_table().map_or_else(
+                    || Box::new(Blake3CompressAirBuilder::<5>) as Box<dyn NpoAirBuilder<SC, 5>>,
+                    |(_, builder)| builder,
+                )]
             } else if self.0.challenger_perm_config.as_poseidon2().is_none()
                 && self.0.challenger_perm_config.as_poseidon1().is_some()
             {

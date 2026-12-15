@@ -65,7 +65,6 @@ pub fn bind_shares<AB: AirBuilder>(b: &mut AB, msg: &[AB::Var], limbs: &[AB::Var
 
 pub fn enforce_nk_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
-    input: &[AB::Var; BLOCK_LIMBS],
     out: &[AB::Var; DIGEST],
     (d, k): (AB::Var, AB::Var),
     index: (AB::Var, AB::Var),
@@ -73,6 +72,7 @@ pub fn enforce_nk_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     scope: &[S],
     row: &[AB::Var],
 ) {
+    let input = &crate::trace::blake3::input(row);
     tag(b, input, TAG_NF, TAG_NF_DUMMY, d.into());
     index_words(b, input, DOMAIN_LIMBS + SK_WORDS, index);
     bind_words(b, row, NK_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
@@ -134,7 +134,6 @@ pub fn enforce_pre_row_kind<AB: AirBuilder>(
 /// (`k·(c − out) = 0`). The `pre` lanes are chained in from the `PRE` row and on to the `CM1`
 pub fn enforce_nkp_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
-    input: &[AB::Var; BLOCK_LIMBS],
     out: &[AB::Var; DIGEST],
     k: AB::Var,
     index: (AB::Var, AB::Var),
@@ -142,6 +141,7 @@ pub fn enforce_nkp_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     scope: &[S],
     row: &[AB::Var],
 ) {
+    let input = &crate::trace::blake3::input(row);
     domain(b, input, TAG_NF_PEND);
     bind_words(b, row, NKP_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
     index_words(b, input, NKP_INDEX_LANE, index);
@@ -271,7 +271,6 @@ mod tests {
         let mut f = b.when_first_row();
         enforce_nk_row(
             &mut f,
-            &cols(&l, 0),
             &cols(&l, OUT),
             (l[D], l[K]),
             (l[LO], l[HI]),
@@ -369,7 +368,6 @@ mod tests {
         let l = b.main().current_slice().to_vec();
         enforce_nk_row(
             b,
-            &cols(&l, 0),
             &cols(&l, OUT),
             (l[D], l[K]),
             (l[LO], l[HI]),
@@ -394,7 +392,6 @@ mod tests {
         let l = b.main().current_slice().to_vec();
         enforce_nkp_row(
             b,
-            &cols(&l, 0),
             &cols(&l, OUT),
             l[K],
             (l[LO], l[HI]),

@@ -53,6 +53,24 @@ fn half<AB: AirBuilder>(
     xor_32_shift(b, to.c, from.b, to.b, s);
 }
 
+/// Constrain one lane of the compression step shared by both hashing tables.
+pub fn enforce_half_step<AB: AirBuilder>(
+    builder: &mut AB,
+    local: &[AB::Var],
+    next: &[AB::Var],
+    state: usize,
+    schedule: usize,
+    lane: usize,
+    step: usize,
+) {
+    let (rotation, offset, r, s) =
+        [(0, 0, 16, 12), (3, 2, 8, 7), (0, 16, 16, 12), (1, 18, 8, 7)][step];
+    let from = Quarter::new(local, state, lane, 0);
+    let to = Quarter::new(next, state, lane, rotation);
+    let word = &local[schedule + offset + 4 * lane..];
+    half(builder, &from, &to, word, r, s);
+}
+
 fn initialize<AB: AirBuilder>(b: &mut AB, v: &Quarter<AB::Var>, i: usize) {
     for j in 0..2 {
         let init = AB::Expr::from_u16((IV[i] >> (16 * j)) as u16);
@@ -130,16 +148,16 @@ pub fn enforce<AB: AirBuilder>(builder: &mut AB, statement_selectors: usize) {
         let v = Quarter::new(l, STATE, j, 0);
         initialize(&mut builder.when(per[FIRST]), &v, j);
         root(&mut builder.when(per[ROOT]), &v, j, l, n);
-        for (step, rotation, offset, r, s) in [
-            (0, 0, 0, 16, 12),
-            (1, 3, 2, 8, 7),
-            (2, 0, 16, 16, 12),
-            (3, 1, 18, 8, 7),
-        ] {
-            let next = Quarter::new(n, STATE, j, rotation);
-            let mut b = builder.when(per[HALF + step]);
-            let msg = &l[SCHEDULE + offset + 4 * j..];
-            half(&mut b, &v, &next, msg, r, s);
+        for step in 0..4 {
+            enforce_half_step(
+                &mut builder.when(per[HALF + step]),
+                l,
+                n,
+                STATE,
+                SCHEDULE,
+                j,
+                step,
+            );
         }
     }
 }

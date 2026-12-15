@@ -71,7 +71,14 @@ async fn batch_route_requires_the_release_key_before_consulting_the_chain() {
         );
     }
     std::fs::write(&path, key).unwrap();
-    assert_eq!(super::unavailable(&c, &rpc).await, None);
+    // A checkout can still contain the pre-migration release artifact.
+    // Even an exact byte match must leave that batch route unavailable.
+    let expected = if key.starts_with(seal_core::hash::ROOT_KEY_HEADER) {
+        None
+    } else {
+        Some("root_key_mismatch")
+    };
+    assert_eq!(super::unavailable(&c, &rpc).await, expected);
 
     // A file replaced after startup must fail before starting the prover.
     std::fs::write(&path, changed).unwrap();

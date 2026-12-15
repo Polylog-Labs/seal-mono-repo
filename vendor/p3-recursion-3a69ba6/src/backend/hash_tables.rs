@@ -64,16 +64,19 @@ where
     SymbolicExpressionExt<Val<SC>, SC::Challenge>:
         Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
 {
-    let is_hash =
-        |op: &NpoTypeId| *op == NpoTypeId::keccak_f1600() || *op == NpoTypeId::blake3_compress();
-    if !op_types.iter().any(is_hash) {
-        return provers;
-    }
-
     let backend_types: Vec<NpoTypeId> = provers
         .iter()
         .map(|p| TableProver::op_type(p.as_ref()))
         .collect();
+    // A D5 backend may already own a custom compression layout. Preserve its
+    // exact prover and ordering instead of adding the upstream layout again.
+    let is_hash = |op: &NpoTypeId| {
+        !backend_types.contains(op)
+            && (*op == NpoTypeId::keccak_f1600() || *op == NpoTypeId::blake3_compress())
+    };
+    if !op_types.iter().any(is_hash) {
+        return provers;
+    }
     let rest_matches = op_types
         .iter()
         .filter(|op| !is_hash(op))
