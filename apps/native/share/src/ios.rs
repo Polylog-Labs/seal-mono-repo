@@ -8,8 +8,8 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_ui_kit::{
-    UIActivityType, UIActivityViewController, UIApplication, UIPopoverArrowDirection,
-    UIViewController,
+    UIActivityType, UIActivityViewController, UIApplication, UIDevice, UIPopoverArrowDirection,
+    UIUserInterfaceIdiom, UIViewController,
 };
 
 /// Opens the share sheet on the file at `path`, over whatever the app is showing, and deletes
@@ -49,7 +49,11 @@ pub fn share_file(path: &Path) -> bool {
     // SAFETY: the block has the handler's signature, and the sheet copies it.
     unsafe { sheet.setCompletionWithItemsHandler(RcBlock::as_ptr(&closed)) };
     // On an iPad the sheet is a popover, which needs something to point at: the screen's middle.
-    if let (Some(popover), Some(view)) = (sheet.popoverPresentationController(), top.view()) {
+    // Not on an iPhone: given a point there, iOS 26 shows a small glass popover at it instead of
+    // the sheet that rises from the bottom.
+    if UIDevice::currentDevice(mtm).userInterfaceIdiom() == UIUserInterfaceIdiom::Pad
+        && let (Some(popover), Some(view)) = (sheet.popoverPresentationController(), top.view())
+    {
         let bounds = view.bounds();
         popover.setSourceView(Some(&view));
         popover.setSourceRect(CGRect::new(

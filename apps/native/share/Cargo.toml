@@ -19,6 +19,7 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
     "UIActivity",
     "UIActivityViewController",
     "UIApplication",
+    "UIDevice",
     "UIPopoverPresentationController",
     "UIPopoverSupport",
     "UIPresentationController",
