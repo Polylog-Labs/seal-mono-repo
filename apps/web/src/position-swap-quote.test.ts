@@ -157,14 +157,15 @@ describe("swap ticket quoter", () => {
   it("uses the funded mock markets only when both assets are in the Sepolia venue", () => {
     const { solver, pool, chainId } = sepolia;
     const deployment = config({ pool, chainId });
-    const [usdc, usdt, dai, wbtc] = solver.mockMarket.assets;
-    const quote = swapQuoter(deployment, dai.toLowerCase(), wbtc);
-    expect(quote).toEqual({
-      address: solver.mockMarket.quoter,
-      fees: [solver.mockMarket.poolFee],
-      via: [usdc],
-      wrappedNative: solver.wrappedNative,
-    });
+    const [usdc, usdt, wbtc, wsteth, eurc] = solver.mockMarket.assets;
+    for (const token of [wsteth, eurc]) {
+      expect(swapQuoter(deployment, token.toLowerCase(), wbtc)).toEqual({
+        address: solver.mockMarket.quoter,
+        fees: [solver.mockMarket.poolFee],
+        via: [usdc],
+        wrappedNative: solver.wrappedNative,
+      });
+    }
     expect(
       swapQuoter(
         deployment,

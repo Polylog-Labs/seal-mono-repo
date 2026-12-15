@@ -121,6 +121,8 @@ After the release owner approves activation, import the verified file into the c
 
 ## Candidate manifest
 
+The [Poseidon1 freeze and Sepolia rehearsal](evidence/SEPOLIA_POSEIDON1.md) cover the new candidate. The table below records the previous deployment.
+
 The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
 
 | Contract | Sepolia address | Runtime evidence |

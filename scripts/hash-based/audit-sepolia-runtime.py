@@ -135,6 +135,8 @@ def staging_immutables(journal, config, profile):
         immutables[f"{prefix}VerifierP100T"] = dict(DATA=data, OOD=ood)
         immutables[f"{prefix}ConstraintsP100T"] = dict(DATA=data)
     for asset in profile["assets"]:
+        if "aave" not in asset["modes"]:
+            continue
         immutables[f"SepoliaAToken {asset['symbol']}"] = dict(
             POOL=config["aavePool"], UNDERLYING_ASSET_ADDRESS=asset["address"], decimals=asset["decimals"],
         )
@@ -196,6 +198,8 @@ def configuration_calls(journal, config, profile, immutables):
     calls.append(("deposit domain separator", addresses["DepositAdapter"], "domainSeparator()", [],
                   immutables["DepositAdapter"]["cachedDomainSeparator"]))
     for asset in profile["assets"]:
+        if "aave" not in asset["modes"]:
+            continue
         name = f"SepoliaAToken {asset['symbol']}"
         calls.append((f"{name} pool reserve", pool, "aTokenOf(address)", [asset["address"]], addresses[name]))
     for position in config["positions"]:
