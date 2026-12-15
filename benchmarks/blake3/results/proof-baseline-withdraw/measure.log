@@ -1,0 +1,4 @@
+kind=withdraw rows=256 width=207 public=76 chunks=8 proof_head=42592 params=Security { proven_bits: 105, conjectured_bits: 126, num_quotient_chunks: 8, num_batched_functions: 514, num_constraints: 486 }
+prove_ms=12790 proof_bytes=79264 nonzero=78913 public_bytes=2432
+plonky3_verified_us=30537
+encoded_verify_mean_us=8441

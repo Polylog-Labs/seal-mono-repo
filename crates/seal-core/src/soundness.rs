@@ -37,9 +37,8 @@ pub enum Transcript {
     /// `SerializingChallenger32` over keccak256: indices and PoW bits are masked hash bytes,
     /// exactly uniform.
     Keccak,
-    /// `DuplexChallenger` over Poseidon1-16: indices and PoW bits are the low bits of a field
-    /// element, so a residue class is hit with probability at most (⌊(p−1)/2^w⌋ + 1)/p.
-    Poseidon1,
+    /// Low bits of the raw 256-bit BLAKE3 transcript digest.
+    Blake3,
 }
 
 /// The proximity-gap count used for batching and folding.
@@ -226,19 +225,12 @@ pub fn bound_at(
     }
 
     // Queries: a doomed final word agrees with the code on fewer than A of n0 positions.
-    let w = log_n0 as u32;
-    let (index_factor, pow_prob) = match fri.transcript {
-        Transcript::Keccak => (1.0, (-(fri.query_pow_bits as f64)).exp2()),
-        Transcript::Poseidon1 => {
-            let p = P as f64;
-            let class = |bits: u32| (((P - 1) >> bits) + 1) as f64 / p;
-            (
-                class(w) * (1u64 << w) as f64,
-                class(fri.query_pow_bits as u32),
-            )
+    // Both implementations mask a raw digest for indices and grinding.
+    let query = match fri.transcript {
+        Transcript::Keccak | Transcript::Blake3 => {
+            -(fri.num_queries as f64) * a.log2() + fri.query_pow_bits as f64
         }
     };
-    let query = -(fri.num_queries as f64) * (a * index_factor).log2() - pow_prob.log2();
 
     // LogUp: per candidate, a nonzero rational identity in (β, γ) of total degree at most
     // 2·N·(W + 1) after clearing denominators, N the fractions over all rows and tables.
@@ -338,18 +330,18 @@ mod tests {
         )
     }
 
-    /// The shapes are those of docs/SOUNDNESS.md §5: 514 and 512 batched functions.
+    /// The shapes are those of docs/SOUNDNESS.md §5: 922 and 936 batched functions.
     #[test]
     fn client_shapes() {
         let t = transact(&P100T);
         assert_eq!(
             (t.log_height, t.openings, t.degree, t.chunks),
-            (9, 514, 3, 8)
+            (14, 922, 4, 8)
         );
         let c = consolidate(&P100T);
         assert_eq!(
             (c.log_height, c.openings, c.degree, c.chunks),
-            (10, 512, 3, 8)
+            (15, 936, 4, 8)
         );
         eprintln!(
             "constraints: transact {}, consolidate {}",
@@ -383,11 +375,12 @@ mod tests {
             (
                 "transactP100",
                 Profile {
-                    num_queries: 22,
+                    log_blowup: 6,
+                    num_queries: 34,
                     ..P100
                 },
                 transact(&P100),
-                Transcript::Poseidon1,
+                Transcript::Blake3,
             ),
         ] {
             let fri = Fri::of(&p, transcript);
@@ -432,7 +425,7 @@ mod tests {
         }
     }
 
-    /// Direct proofs (keccak transcript, P100T) and batch client proofs (Poseidon1, P100):
+    /// Direct proofs (keccak transcript, P100T) and batch client proofs (BLAKE3, P100):
     /// docs/SOUNDNESS.md §5, table 1.
     #[test]
     fn client_bounds() {
@@ -455,15 +448,15 @@ mod tests {
                 "transact P100",
                 transact(&P100),
                 P100,
-                Transcript::Poseidon1,
-                105,
+                Transcript::Blake3,
+                107,
             ),
             (
                 "consolidate P100",
                 consolidate(&P100),
                 P100,
-                Transcript::Poseidon1,
-                104,
+                Transcript::Blake3,
+                106,
             ),
         ];
         for (name, t, p, tr, want) in cases {
@@ -482,9 +475,7 @@ mod tests {
         }
     }
 
-    /// With BCHKS25's count in place of DKT26's, every client bound still clears 100 bits: at
-    /// 17 queries the direct proofs' 100 bits do not rest on DKT26 Theorem 5.12
-    /// (OPEN_QUESTIONS.md Q14). At 16 queries they were 99.80 and 99.28.
+    /// Cross-check client shapes with the alternative BCHKS25 count.
     #[test]
     fn client_bounds_with_bchks25() {
         let cases = [
@@ -506,15 +497,15 @@ mod tests {
                 "transact P100",
                 transact(&P100),
                 P100,
-                Transcript::Poseidon1,
-                102,
+                Transcript::Blake3,
+                104,
             ),
             (
                 "consolidate P100",
                 consolidate(&P100),
                 P100,
-                Transcript::Poseidon1,
-                102,
+                Transcript::Blake3,
+                104,
             ),
         ];
         for (name, t, p, tr, want) in cases {
@@ -541,7 +532,7 @@ mod tests {
             let tr = if p == P100T {
                 Transcript::Keccak
             } else {
-                Transcript::Poseidon1
+                Transcript::Blake3
             };
             let bt = bound(&Fri::of(&p, tr), &[transact(&p)], 0, Count::Dkt26);
             let bc = bound(&Fri::of(&p, tr), &[consolidate(&p)], 0, Count::Dkt26);
@@ -559,8 +550,7 @@ mod tests {
         }
     }
 
-    /// The arithmetic of the binding terms for transact at P100T, by hand (docs/SOUNDNESS.md
-    /// §5): n = 2^19, k = 2^9, m = 9.
+    /// Independently check the transact calculation at n = 2^21, k = 2^14.
     #[test]
     fn transact_p100t_by_hand() {
         let b = bound(
@@ -570,23 +560,21 @@ mod tests {
             Count::Dkt26,
         );
         assert_eq!(b.m, 9);
-        let a = (1.0 + 1.0 / 18.0) / 32.0;
+        let a = (1.0 + 1.0 / 18.0) / 128.0f64.sqrt();
         assert!((b.agreement - a).abs() < 1e-15);
-        // Query: 17·(5 − log2(19/18)) + 22.
-        let q = 17.0 * (5.0 - (19.0f64 / 18.0).log2()) + 22.0;
+        let q = 24.0 * (3.5 - (19.0f64 / 18.0).log2()) + 24.0;
         assert!((b.query - q).abs() < 1e-9);
-        // Batching: 513 · (8/3) · 2^19 · t³ / ρ⁻ with ρ⁻ = 511/2^19 and DKT's m' at m = 9.
-        let rho = 511.0 / (1u64 << 19) as f64;
+        let rho = 16383.0 / (1u64 << 21) as f64;
         let eta = a - rho.sqrt();
         let m = ((rho.sqrt() / (2.0 * eta)).ceil() as usize).max(3);
         let t = m as f64 + 0.5;
-        let e = 513.0 * 8.0 / 3.0 * (1u64 << 19) as f64 * t.powi(3) / rho;
+        let e = 921.0 * 8.0 / 3.0 * (1u64 << 21) as f64 * t.powi(3) / rho;
         assert!((b.batching - (log2_field() - e.log2())).abs() < 1e-9);
         assert!(b.bits >= 105.0 && b.bits < 106.0);
     }
 
     /// The outer-layer envelope of docs/SOUNDNESS.md §8.3: every batched pair at the largest
-    /// LDE, Poseidon1 indices, outer FRI parameters (blowup 2^4, 48 queries, 16-bit PoW).
+    /// LDE, raw BLAKE3 indices, outer FRI parameters (blowup 2^4, 48 queries, 16-bit PoW).
     #[test]
     fn outer_envelope() {
         let fri = Fri {
@@ -595,7 +583,7 @@ mod tests {
             query_pow_bits: 16,
             max_log_arity: 3,
             log_final_poly_len: 0,
-            transcript: Transcript::Poseidon1,
+            transcript: Transcript::Blake3,
         };
         let at = |log_lde: usize, log_total: usize| {
             let t = Table {

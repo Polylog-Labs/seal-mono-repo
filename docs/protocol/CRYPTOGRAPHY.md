@@ -4,7 +4,7 @@ SealPool verifies client STARK proofs over KoalaBear. The transact and consolida
 
 ## Proof integrity
 
-The direct profiles use Keccak for the commitment transcript. The client profile for batching uses Poseidon1-16, and the outermost recursive verifier checks a Keccak-based proof. The soundness estimate depends on the trace, sampling parameters, the random-oracle analysis and the underlying hash functions. The [soundness analysis](../hash-based/SOUNDNESS.md) gives separate bounds and assumptions for each layer.
+The direct profiles use Keccak for the commitment transcript. The client profile for batching and the intermediate recursive layers use [BLAKE3](../hash-based/BLAKE3.md). The outermost recursive verifier checks a Keccak-based proof. The soundness estimate depends on the trace, sampling parameters, the random-oracle analysis and the underlying hash functions. The [soundness analysis](../hash-based/SOUNDNESS.md) distinguishes the new direct estimates from the earlier release analysis.
 
 ## Privacy
 

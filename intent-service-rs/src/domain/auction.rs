@@ -31,7 +31,7 @@ sol! {
     }
     /// `IntentAdapter.Intent`: the terms and the owner's transact proof with its public values.
     #[derive(Debug, PartialEq, Eq)]
-    struct Intent { IntentTerms terms; bytes proof; uint256[76] pv; bytes32 memoHash; bytes32 hint; }
+    struct Intent { IntentTerms terms; bytes proof; uint256[124] pv; bytes32 memoHash; bytes32 hint; }
     /// `IIntentSolver.IntentFill`.
     struct IntentFill {
         bytes32 id; address sellToken; uint256 sellAmount; address buyToken; uint256 buyAmount;
@@ -63,9 +63,9 @@ pub const MAX_LIFETIME_SECONDS: u64 = 30 * 86_400;
 /// An intent must still have this long to live when it is published. Shorter ones could not be
 /// filled in time anyway, and would let one note churn through the book's storage.
 pub const MIN_LIFETIME_SECONDS: u64 = 30;
-/// One intent as JSON: its proof (at most `MAX_PROOF_BYTES`, about 180 KB of hex), 76 public
+/// One intent as JSON: its proof (at most `MAX_PROOF_BYTES`, up to 340 KB of hex), 124 public
 /// values and its terms. This bounds one before it is parsed.
-pub const MAX_INTENT_BYTES: usize = 196_608;
+pub const MAX_INTENT_BYTES: usize = 393_216;
 
 /// The SDK's `WireIntent` (`seal-pool/packages/sdk/src/stark/intent.ts`): positions, the
 /// precommitment, the nonce, `memoHash` and `hint` as `bytes32` hex; amounts and times as
@@ -90,7 +90,7 @@ pub struct WireTerms {
 pub struct WireIntent {
     pub terms: WireTerms,
     pub proof: Bytes,
-    /// The proof's 76 public values, as decimal strings.
+    /// The proof's 124 public values, as decimal strings.
     pub pv: Vec<String>,
     pub memo_hash: B256,
     pub hint: B256,
@@ -190,7 +190,7 @@ impl WireIntent {
     fn values(&self) -> Result<TransactValues> {
         ensure!(
             self.pv.len() == TRANSACT_VALUES,
-            "An intent has 76 public values"
+            "An intent has 124 public values"
         );
         let values = self
             .pv
@@ -430,15 +430,15 @@ pub(crate) mod tests {
         name: u8,
     ) -> WireIntent {
         let mut pv = vec![0u32; TRANSACT_VALUES];
-        for (i, v) in pv.iter_mut().enumerate().take(24).skip(8) {
-            *v = (u32::from(name) << 16) | i as u32;
+        for (i, v) in pv.iter_mut().enumerate().take(48).skip(16) {
+            *v = (u32::from(name) << 8) | i as u32;
         }
         for m in 0..6 {
-            pv[48 + m] =
+            pv[96 + m] =
                 ((terms.sellPosition >> (27 * m)) & U256::from((1u32 << 27) - 1)).to::<u32>();
         }
         for k in 0..8 {
-            pv[54 + k] =
+            pv[102 + k] =
                 ((U256::from(terms.sellShares) >> (16 * k)) & U256::from(0xffffu32)).to::<u32>();
         }
         let ctx = Context {
@@ -450,8 +450,8 @@ pub(crate) mod tests {
             hint: B256::ZERO,
             expiry: terms.expiresAt,
         };
-        pv[62..70].copy_from_slice(&ctx.limbs(chain_id, pool).unwrap());
-        pv[70..75].copy_from_slice(&stark::scope(chain_id, pool));
+        pv[110..118].copy_from_slice(&ctx.limbs(chain_id, pool).unwrap());
+        pv[118..123].copy_from_slice(&stark::scope(chain_id, pool));
         WireIntent {
             terms: WireTerms::of(terms),
             proof: Bytes::from(vec![name; 64]),
@@ -557,7 +557,7 @@ pub(crate) mod tests {
             |i| i.terms.sell_shares = bump(&i.terms.sell_shares)
         ));
         // A changed public value or proof byte fails the native verifier.
-        assert!(rejected(|i| i.pv[8] = bump(&i.pv[8])));
+        assert!(rejected(|i| i.pv[16] = bump(&i.pv[16])));
         assert!(rejected(|i| {
             let mut proof = i.proof.to_vec();
             proof[100] ^= 1;

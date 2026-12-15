@@ -1,4 +1,57 @@
-use p3_circuit::ops::PermConfig;
+use p3_circuit::ops::{PermConfig, Poseidon1Config, Poseidon2Config};
+
+/// FRI commitment geometry. BLAKE3 carries all 32 bytes as 16 base-field limbs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FriHash {
+    Permutation(PermConfig),
+    Blake3,
+}
+
+impl From<PermConfig> for FriHash {
+    fn from(value: PermConfig) -> Self {
+        Self::Permutation(value)
+    }
+}
+
+impl From<Poseidon1Config> for FriHash {
+    fn from(value: Poseidon1Config) -> Self {
+        Self::Permutation(value.into())
+    }
+}
+
+impl From<Poseidon2Config> for FriHash {
+    fn from(value: Poseidon2Config) -> Self {
+        Self::Permutation(value.into())
+    }
+}
+
+impl FriHash {
+    #[cfg(test)]
+    const fn poseidon2(value: Poseidon2Config) -> Self {
+        Self::Permutation(PermConfig::poseidon2(value))
+    }
+    pub const fn d(self) -> usize {
+        match self {
+            Self::Blake3 => 1,
+            Self::Permutation(p) => p.d(),
+        }
+    }
+    pub const fn rate_ext(self) -> usize {
+        match self {
+            Self::Blake3 => 16,
+            Self::Permutation(p) => p.rate_ext(),
+        }
+    }
+    pub const fn capacity_ext(self) -> usize {
+        match self {
+            Self::Blake3 => 16,
+            Self::Permutation(p) => p.capacity_ext(),
+        }
+    }
+    pub const fn is_arity4_shape(self) -> bool {
+        matches!(self, Self::Permutation(p) if p.is_arity4_shape())
+    }
+}
 use p3_field::{PrimeField64, TwoAdicField};
 use p3_fri::FriParameters;
 use thiserror::Error;
@@ -269,7 +322,7 @@ pub struct FriVerifierParams {
     ///
     num_queries: usize,
     /// Mandatory permutation configuration for MMCS verification.
-    permutation_config: PermConfig,
+    permutation_config: FriHash,
 }
 
 impl FriVerifierParams {
@@ -285,7 +338,7 @@ impl FriVerifierParams {
         commit_pow_bits: usize,
         query_pow_bits: usize,
         num_queries: usize,
-        permutation_config: impl Into<PermConfig>,
+        permutation_config: impl Into<FriHash>,
     ) -> Result<Self, FriVerifierParamsError> {
         if num_queries == 0 {
             return Err(FriVerifierParamsError::ZeroQueries);
@@ -330,7 +383,7 @@ impl FriVerifierParams {
         commit_pow_bits: usize,
         query_pow_bits: usize,
         num_queries: usize,
-        permutation_config: impl Into<PermConfig>,
+        permutation_config: impl Into<FriHash>,
     ) -> Self {
         Self::try_with_mmcs(
             log_blowup,
@@ -362,7 +415,7 @@ impl FriVerifierParams {
     pub const fn num_queries(&self) -> usize {
         self.num_queries
     }
-    pub const fn permutation_config(&self) -> PermConfig {
+    pub const fn permutation_config(&self) -> FriHash {
         self.permutation_config
     }
 }
@@ -376,8 +429,8 @@ mod tests {
 
     use super::*;
 
-    fn p2() -> PermConfig {
-        PermConfig::poseidon2(Poseidon2Config::KOALA_BEAR_D4_W16)
+    fn p2() -> FriHash {
+        FriHash::poseidon2(Poseidon2Config::KOALA_BEAR_D4_W16)
     }
 
     /// The only safe constructor must always produce MMCS-enabled params, so a

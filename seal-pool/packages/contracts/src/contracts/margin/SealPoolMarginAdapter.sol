@@ -71,7 +71,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
     /// the relayer, fee, actionHash and expiry. The pool checks the entire proof context.
     struct Spend {
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         bytes32 memoHash;
         bytes32 hint;
     }

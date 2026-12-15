@@ -419,7 +419,7 @@ where
             let outside_height = checked_tree_height(outside_log)?;
             outside_cap_roots.push(C::validate_fri_cap(
                 cap,
-                permutation,
+                permutation.into(),
                 outside_log,
                 core::iter::once(outside_height),
             )?);
@@ -437,7 +437,7 @@ where
                 let tree_height = checked_tree_height(tree_log)?;
                 crate::pcs::fri::validate_merkle_cap_context::<F, EF, DIGEST_ELEMS, _>(
                     commitment,
-                    permutation,
+                    permutation.into(),
                     tree_log,
                     core::iter::once(tree_height),
                 )?;
@@ -494,7 +494,7 @@ where
             )?;
             outside_cap_roots.push(C::validate_fri_cap(
                 cap,
-                expected.permutation(),
+                expected.permutation().into(),
                 outside_log,
                 core::iter::once(checked_tree_height(outside_log)?),
             )?);
@@ -510,7 +510,7 @@ where
                 )?;
                 crate::pcs::fri::validate_merkle_cap_context::<F, EF, DIGEST_ELEMS, _>(
                     commitment,
-                    expected.permutation(),
+                    expected.permutation().into(),
                     tree_log,
                     core::iter::once(checked_tree_height(tree_log)?),
                 )?;

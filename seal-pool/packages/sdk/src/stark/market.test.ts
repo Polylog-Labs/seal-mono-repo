@@ -98,7 +98,7 @@ it("keeps the quoted amounts exact when building an auction", async () => {
   done();
 });
 
-it("round-trips the proof, terms and all 76 public values through the order book", async () => {
+it("round-trips the proof, terms and all 124 public values through the order book", async () => {
   const submit = exchange<WireIntent>("intent-submit");
   const book = exchange("intent-book");
   const filled = exchange("intent-status-filled");

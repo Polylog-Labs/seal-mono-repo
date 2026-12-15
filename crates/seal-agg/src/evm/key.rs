@@ -559,10 +559,19 @@ impl RootKey {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_allocvec(self).expect("serialize key")
+        let mut bytes = seal_core::hash::ROOT_KEY_HEADER.to_vec();
+        bytes.extend(postcard::to_allocvec(self).expect("serialize key"));
+        bytes
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Self, postcard::Error> {
-        postcard::from_bytes(b)
+        let payload = b
+            .strip_prefix(seal_core::hash::ROOT_KEY_HEADER)
+            .ok_or(postcard::Error::DeserializeBadEncoding)?;
+        let (key, rest) = postcard::take_from_bytes(payload)?;
+        if !rest.is_empty() {
+            return Err(postcard::Error::DeserializeBadEncoding);
+        }
+        Ok(key)
     }
 }

@@ -6,19 +6,19 @@
 //! Layers for `S` slots (a power of two, [`SLOTS`] in production), each pinned to its child's
 //! key:
 //! * L1: `S/2` × [`TrustedPreparedAggregation`] of two client proofs (uni-STARK, `InnerCfg`,
-//!   pinned AIR and config) into a Poseidon outer proof (`OuterCfg`);
+//!   pinned AIR and config) into a BLAKE3 outer proof (`OuterCfg`);
 //! * L2..L(log2 S): the same over two outer proofs, each pinned to the previous level's
 //!   retained verifier (`CircuitVerifier`, which carries its preprocessed commitment). Each
 //!   exports its children's statements in order, so the top statement is
 //!   `slot_0 ‖ … ‖ slot_{S-1}`, each the child's [`Child::SLOT_PV`] public values;
 //! * K ([`OneToOne`], `Export::Keccak`): verifies the top proof and exports
 //!   `keccak256(le32(statement))` as 16 little-endian 16-bit limbs;
-//! * W ([`TrustedPreparedLayer`]): Poseidon 1 → 1, re-exports the digest (absorbs K's wide
+//! * W ([`TrustedPreparedLayer`]): BLAKE3 1 → 1, re-exports the digest (absorbs K's wide
 //!   Keccak-f table, which the root could not verify within KoalaBear's two-adicity);
 //! * R ([`OneToOne`], `Export::Reexport`): the keccak-config root, re-exports the digest.
 //!
 //! The EVM verifies R against the 16 limbs; the pool hashes the calldata slot values with
-//! keccak and compares (no per-slot Poseidon on chain).
+//! keccak and compares (no per-slot BLAKE3 on chain).
 //!
 //! Padding: an empty slot holds a valid client proof whose root is never a pool root
 //! ([`Child::padding_witness`]: both inputs disabled, a random root), so the pool skips the
@@ -27,18 +27,19 @@
 
 use std::time::Instant;
 
-use crate::cfg::{EF, F, FriP, InnerCfg, KeccakStark, OuterCfg, PERM_CFG, keccak_config};
+use crate::blake3::Blake3;
+use crate::blake3_table::CompressionTable;
+use crate::cfg::{EF, F, FriP, InnerCfg, KeccakStark, OuterCfg, keccak_config};
 pub use crate::child::{Child, ClientProof, Transact};
 use crate::memory::usage;
 use crate::recair::RecAir;
+use crate::serialize::SerializeTable;
 use crate::shape::{Table, checked_lookup_width, tables};
-use p3_circuit::ops::Poseidon1Config;
 use p3_circuit::tables::Traces;
 use p3_circuit::{Circuit, CircuitBuilder, StatementExport, StatementSchema};
 use p3_circuit_prover::batch_stark_prover::{
-    AirVariant, KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover,
-    RecomposeAirBuilder, RecomposeProver, poseidon1_air_builders_d5, poseidon1_preprocessor,
-    poseidon1_table_provers_d5, recompose_preprocessor,
+    AirVariant, Blake3CompressPreprocessor, KeccakF1600AirBuilder, KeccakF1600Preprocessor,
+    KeccakF1600Prover, RecomposeAirBuilder, RecomposeProver, recompose_preprocessor,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{
@@ -63,14 +64,14 @@ pub const SLOTS: usize = 8;
 /// Root statement: the keccak-256 digest as little-endian 16-bit limbs.
 pub const DIGEST_LIMBS: usize = 16;
 
-pub type Backend = FriRecursionBackendD5<16, 8, Poseidon1Config>;
+pub type Backend = FriRecursionBackendD5<32, 16, Blake3>;
 
 /// FRI parameters of every layer.
 #[derive(Clone, Copy, Debug)]
 pub struct BatchParams {
-    /// Client proofs: P100 with 22 queries for the complete settlement tree.
+    /// Client proofs: 34 queries with a 64-fold extension for the complete settlement tree.
     pub inner: FriP,
-    /// Poseidon layers (L1.., K, W).
+    /// BLAKE3 layers (L1.., K, W).
     pub outer: FriP,
     /// Keccak root.
     pub root: FriP,
@@ -92,7 +93,7 @@ const fn fri(log_blowup: usize, num_queries: usize, max_log_arity: usize, pow: u
 /// Production parameters (docs/SPEC.md §A.3): ≥ 100 proven bits per layer by Plonky3's
 /// estimator (approximate for multi-table proofs; see `shape::proven_bits`).
 pub const P100_BATCH: BatchParams = BatchParams {
-    inner: fri(P100.log_blowup, 22, P100.max_log_arity, P100.query_pow_bits),
+    inner: fri(6, 34, P100.max_log_arity, P100.query_pow_bits),
     outer: fri(4, 48, 3, 16),
     root: fri(8, 20, 3, 24),
     root_alu_lanes: 2,
@@ -130,7 +131,7 @@ type Wrap = TrustedPreparedLayer<'static, OuterCfg, OuterCfg, BatchOnly, Backend
 pub type OuterProof = BatchStarkProof<OuterCfg>;
 pub type RootProof = BatchStarkProof<KeccakStark>;
 
-/// One node of the tree: a proof, its exported statement (the Poseidon digest of its slots,
+/// One node of the tree: a proof, its exported statement (the BLAKE3 digest of its slots,
 /// [`slots_digest`]) and the slot values under it, in slot order.
 struct Node {
     proof: OuterProof,
@@ -138,27 +139,27 @@ struct Node {
     slots: Vec<F>,
 }
 
-/// Elements of a level statement: a Poseidon1 digest.
-pub const NODE_DIGEST: usize = 8;
+/// All 256 bits of a BLAKE3 level statement.
+pub const NODE_DIGEST: usize = 16;
 
-/// The native Poseidon1-16 sponge the levels hash with in circuit
-/// (`p3_recursion::pcs::hash_base_targets`, vendor/PATCHES.md §4, change 4).
-fn sponge(values: &[F]) -> Vec<F> {
-    let h = crate::cfg::Hash::new(p3_koala_bear::default_koalabear_poseidon1_16());
-    let d: [F; NODE_DIGEST] = h.hash_iter(values.iter().copied());
-    d.to_vec()
+fn slot_leaf(values: &[F]) -> Vec<F> {
+    Blake3.hash_slice(values).to_vec()
 }
 
-/// The statement of a level node over two children: the sponge of the two child digests.
+/// Hash the raw bytes of the child digests, without field serialization.
 pub fn node_digest(left: &[F], right: &[F]) -> Vec<F> {
-    sponge(&[left, right].concat())
+    seal_core::hash::compress(
+        left.try_into().expect("left digest"),
+        right.try_into().expect("right digest"),
+    )
+    .to_vec()
 }
 
 /// The digest a level exports for the slot values under it (SPEC §A.4): a binary Merkle tree
-/// whose leaves are the sponges of the slots' public values, `slot_pv` each, and whose nodes are
+/// whose leaves are BLAKE3 hashes of the slots' public values, `slot_pv` each, and whose nodes are
 /// [`node_digest`]. `slots.len() / slot_pv` must be a power of two of at least 2.
 pub fn slots_digest(slots: &[F], slot_pv: usize) -> Vec<F> {
-    let mut level: Vec<Vec<F>> = slots.chunks(slot_pv).map(sponge).collect();
+    let mut level: Vec<Vec<F>> = slots.chunks(slot_pv).map(slot_leaf).collect();
     assert!(
         level.len() >= 2 && level.len().is_power_of_two() && slots.len().is_multiple_of(slot_pv)
     );
@@ -168,23 +169,23 @@ pub fn slots_digest(slots: &[F], slot_pv: usize) -> Vec<F> {
     level.pop().expect("one root")
 }
 
-/// In circuit: the sponge of base targets (D1 Poseidon1 lanes).
-fn sponge_targets(
+fn leaf_targets(
     b: &mut CircuitBuilder<EF>,
     values: &[p3_recursion::Target],
 ) -> Result<Vec<p3_recursion::Target>, VerificationError> {
-    let d = p3_recursion::pcs::hash_base_targets::<F, EF>(
-        b,
-        &p3_circuit::ops::PermConfig::from(PERM_CFG),
-        values,
-    )
-    .map_err(VerificationError::CircuitBuilder)?;
-    if d.len() != NODE_DIGEST {
-        return Err(VerificationError::InvalidProofShape(
-            "sponge digest width".into(),
-        ));
-    }
-    Ok(d)
+    let limbs = p3_recursion::pcs::fri::blake3::field_limbs(b, values)
+        .map_err(VerificationError::CircuitBuilder)?;
+    b.blake3_limbs::<F>(&limbs)
+        .map_err(VerificationError::CircuitBuilder)
+}
+
+fn parent_targets(
+    b: &mut CircuitBuilder<EF>,
+    left: &[p3_recursion::Target],
+    right: &[p3_recursion::Target],
+) -> Result<Vec<p3_recursion::Target>, VerificationError> {
+    b.blake3_compress_digests::<F>(left, right)
+        .map_err(VerificationError::CircuitBuilder)
 }
 
 /// The parent statement of a level: `node_digest` of the two child digests. At L1 each child's
@@ -192,7 +193,7 @@ fn sponge_targets(
 fn level_exports(leaves: bool) -> Box<p3_recursion::prepared::PairExports<'static, EF>> {
     Box::new(move |b, left, right| {
         let (l, r) = if leaves {
-            (sponge_targets(b, left)?, sponge_targets(b, right)?)
+            (leaf_targets(b, left)?, leaf_targets(b, right)?)
         } else {
             (left.to_vec(), right.to_vec())
         };
@@ -201,7 +202,7 @@ fn level_exports(leaves: bool) -> Box<p3_recursion::prepared::PairExports<'stati
                 "child digest width".into(),
             ));
         }
-        let node = sponge_targets(b, &[l, r].concat())?;
+        let node = parent_targets(b, &l, &r)?;
         Ok(node.into_iter().map(StatementExport::Base).collect())
     })
 }
@@ -252,16 +253,16 @@ macro_rules! prepare_with_statement {
                     ConstraintProfile::Standard => AirVariant::Baseline,
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
-            for p in poseidon1_table_provers_d5::<$sc>(PERM_CFG) {
-                prover.register_table_prover(p);
-            }
+            prover.register_table_prover(Box::new(CompressionTable));
+            prover.register_table_prover(Box::new(SerializeTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let mut preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
-                poseidon1_preprocessor::<F>(),
+                Box::new(Blake3CompressPreprocessor),
+                Box::new(SerializeTable),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$sc, 5>>> =
-                poseidon1_air_builders_d5::<$sc>();
+                vec![Box::new(CompressionTable), Box::new(SerializeTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             if keccak {
                 prover.register_table_prover(Box::new(KeccakF1600Prover::<5>));
@@ -370,7 +371,7 @@ impl OneToOne {
                         "child statement is not a slot digest".into(),
                     ));
                 }
-                // The slot values, private: their Poseidon tree must be the child's statement.
+                // The slot values, private: their BLAKE3 tree must be the child's statement.
                 let values = b.alloc_private_inputs(slots * slot_pv, "slot values");
                 // Each value is also an ALU operand, so that it has a creator on the
                 // WitnessChecks bus (as vendor/PATCHES.md §4, change 1, does for salts).
@@ -380,12 +381,12 @@ impl OneToOne {
                 }
                 let mut level = values
                     .chunks(slot_pv)
-                    .map(|slot| sponge_targets(&mut b, slot))
+                    .map(|slot| leaf_targets(&mut b, slot))
                     .collect::<Result<Vec<_>, _>>()?;
                 while level.len() > 1 {
                     level = level
                         .chunks(2)
-                        .map(|p| sponge_targets(&mut b, &[p[0].as_slice(), &p[1]].concat()))
+                        .map(|p| parent_targets(&mut b, &p[0], &p[1]))
                         .collect::<Result<Vec<_>, _>>()?;
                 }
                 for (root, child) in level[0].iter().zip(&targets) {
@@ -477,6 +478,9 @@ impl OneToOne {
         };
         let public = self.result.pack_public_inputs(&prev)?;
         let mut private = self.result.pack_private_inputs(&prev)?;
+        private.extend(TrustedPcsRecursionBackend::<OuterCfg, BatchOnly, 5>::trusted_additional_private_inputs(
+            tb, &self.child, proof, statement,
+        )?);
         private.extend(slots.iter().map(|&v| EF::from(v)));
         let mut runner = self.circuit.runner();
         runner
@@ -836,7 +840,7 @@ impl<C: Child> Aggregator<C> {
             outer: OuterCfg::new(params.outer),
             levels_outer: OuterCfg::for_levels(params.outer),
             kcfg: keccak_config(&params.root),
-            backend: FriRecursionBackend::<16, 8, _>::new_d5(PERM_CFG),
+            backend: FriRecursionBackend::<32, 16, _>::new_d5(Blake3),
             layer_params: ProveNextLayerParams::default(),
             root_params: ProveNextLayerParams {
                 table_packing: TablePacking::new(1, params.root_alu_lanes),
@@ -858,7 +862,7 @@ impl<C: Child> Aggregator<C> {
         &self.pad
     }
 
-    /// Shape and postcard size of every Poseidon layer (L1.., K, W), read off the padding batch.
+    /// Shape and postcard size of every BLAKE3 layer (L1.., K, W), read off the padding batch.
     pub fn layer_tables(&self) -> Vec<(String, Vec<Table>, usize)> {
         (1..=self.pad_tower.len())
             .map(|k| {
@@ -910,7 +914,7 @@ impl<C: Child> Aggregator<C> {
         )?;
         Ok(Node {
             proof: out.0,
-            statement: node_digest(&sponge(&l.pv), &sponge(&r.pv)),
+            statement: node_digest(&slot_leaf(&l.pv), &slot_leaf(&r.pv)),
             slots: [l.pv.as_slice(), r.pv.as_slice()].concat(),
         })
     }
@@ -1261,6 +1265,63 @@ mod tests {
     use p3_recursion::RecursionOutput;
     use p3_uni_stark::{StarkGenericConfig, Val};
 
+    /// A complete small proof at the EVM boundary with a two-block message.
+    /// This isolates the root table from building all aggregation levels.
+    #[test]
+    fn blake3_root_table_roundtrip() {
+        use crate::evm::{RootKey, Verifier, encode_root};
+        use seal_core::hash::from_bytes;
+
+        let mut b = CircuitBuilder::<EF>::new();
+        crate::cfg::enable_blake3(&mut b);
+        let input = b.alloc_private_inputs(17, "message");
+        let two = b.define_const(EF::TWO);
+        for &v in &input {
+            let _claim = b.mul(v, two);
+        }
+        let digest = leaf_targets(&mut b, &input).unwrap();
+        let exports: Vec<_> = digest.into_iter().map(StatementExport::Base).collect();
+        b.set_statement_exports::<F>(&exports).unwrap();
+        let circuit = b.build().unwrap();
+        let cfg = keccak_config(&TEST_BATCH.root);
+        let params = ProveNextLayerParams {
+            table_packing: TablePacking::new(1, TEST_BATCH.root_alu_lanes),
+            constraint_profile: ProveNextLayerParams::default().constraint_profile,
+        };
+        let prover = prepare_keccak_with_statement(
+            &cfg,
+            &circuit,
+            &params,
+            circuit.statement_schema().unwrap(),
+            false,
+        )
+        .unwrap();
+        let values = core::array::from_fn::<_, 17, _>(|i| {
+            F::from_u32(0xa25d_5de1u32.wrapping_mul(i as u32))
+        });
+        let message: Vec<u8> = F::into_byte_stream(values).into_iter().collect();
+        let expected = from_bytes(blake3::hash(&message).as_bytes());
+        let private = values.map(EF::from);
+        let mut runner = circuit.runner();
+        runner.set_private_inputs(&private).unwrap();
+        let proof = prover.prove(&runner.run().unwrap()).unwrap();
+        let verifier = prover.verifier();
+        verifier.verify(&proof, &expected).unwrap();
+        let key = RootKey::new(&verifier, &TEST_BATCH.root);
+        let bytes = key.to_bytes();
+        let untagged = bytes
+            .strip_prefix(seal_core::hash::ROOT_KEY_HEADER)
+            .unwrap();
+        assert!(RootKey::from_bytes(untagged).is_err());
+        let key = RootKey::from_bytes(&bytes).unwrap();
+        let encoded = encode_root(&key, &proof);
+        eprintln!(
+            "two-block BLAKE3 root proof, {} calldata bytes",
+            encoded.len()
+        );
+        Verifier::new(key).verify(&encoded, &expected).unwrap();
+    }
+
     fn selected_witnesses(
         circuit: &Circuit<EF>,
         targets: &[p3_recursion::Target],
@@ -1321,40 +1382,6 @@ mod tests {
         }
     }
 
-    fn check_sponge_selectors(matrix: &impl Matrix<F>, start: usize, addresses: &[F]) -> Vec<F> {
-        assert_eq!(matrix.width(), 62);
-        let chunks = addresses.chunks(8);
-        let rows = chunks.len();
-        let mut outputs = Vec::new();
-        for (offset, input) in chunks.enumerate() {
-            let row = matrix.row_slice(start + offset).unwrap();
-            assert_eq!(row[8..10], [F::ZERO, F::from_bool(offset != 0)]);
-            assert_eq!(row[18..26], [F::ZERO; 8]);
-            assert_eq!(row[34..42], [F::ZERO; 8]);
-            assert_eq!(
-                row[58..62],
-                [F::ZERO, F::ZERO, F::from_bool(offset == 0), F::ZERO]
-            );
-            for lane in 0..8 {
-                assert_eq!(row[lane], F::from_bool(lane < input.len()));
-                assert_eq!(
-                    row[10 + lane],
-                    F::from_bool(offset != 0 && lane >= input.len())
-                );
-            }
-            assert_eq!(&row[26..26 + input.len()], input);
-            let last = offset + 1 == rows;
-            assert_eq!(row[50..58], [F::from_bool(last); 8]);
-            if last {
-                outputs.extend_from_slice(&row[42..50]);
-            }
-        }
-        outputs
-    }
-
-    // These are the verifier target addresses selected by the child AIR. Walk
-    // the committed rows of the actual aggregation circuit up to its Statement
-    // sink. L1 hashes each public vector before the left-then-right pair.
     fn check_pair_statement_wiring(
         circuit: &Circuit<EF>,
         parent: &CircuitVerifier<OuterCfg>,
@@ -1368,11 +1395,11 @@ mod tests {
                 .map(|id| id.base_field_index::<F, 5>())
                 .collect::<Vec<_>>()
         };
-        let mut left = addresses(left);
-        let mut right = addresses(right);
+        let left = addresses(left);
+        let right = addresses(right);
         assert_eq!(left.len(), right.len());
         let tables = parent.relation().non_primitives();
-        let ty = NpoTypeId::poseidon1_perm(PERM_CFG);
+        let ty = NpoTypeId::blake3_compress();
         let index = tables
             .iter()
             .position(|table| table.op_type() == &ty)
@@ -1386,29 +1413,43 @@ mod tests {
         );
         let sink = committed_selectors(parent, data, statement);
         let exported = sink.row_slice(0).unwrap();
-        // The table metadata includes padding. Find the output row by the
-        // eight addresses that the active Statement selector actually reads.
+        // One BLAKE3 compression of the raw pair produces the statement.
+        // The selector layout is active, inputs, outputs, then read counts.
+        let offset = 1 + p3_circuit::ops::BLAKE3_INPUT_LIMBS;
         let writers: Vec<_> = (0..prep.height())
             .filter(|&i| {
                 let row = prep.row_slice(i).unwrap();
-                row[42..50] == exported[1..] && row[50..58] == [F::ONE; 8]
+                row[0] == F::ONE && row[offset..offset + NODE_DIGEST] == exported[1..]
             })
             .collect();
-        let [end_pair] = writers.as_slice() else {
+        let [pair] = writers.as_slice() else {
             panic!("expected one committed writer for the pair digest");
         };
-        let start_pair = end_pair - 1;
-        match left.len() {
+        let pair_row = prep.row_slice(*pair).unwrap();
+        let child_addresses = match left.len() {
             Transact::SLOT_PV => {
-                let rows = Transact::SLOT_PV.div_ceil(8);
-                left = check_sponge_selectors(&prep, start_pair - 2 * rows, &left);
-                right = check_sponge_selectors(&prep, start_pair - rows, &right);
+                // Each slot is shorter than one BLAKE3 chunk. Follow the
+                // two final leaf outputs into the parent in slot order.
+                let blocks = (Transact::SLOT_PV * 4).div_ceil(64);
+                assert!(blocks <= 16);
+                let mut digests = Vec::new();
+                for end in [pair - blocks - 1, pair - 1] {
+                    let row = prep.row_slice(end).unwrap();
+                    assert_eq!(row[0], F::ONE);
+                    digests.extend_from_slice(&row[offset..offset + NODE_DIGEST]);
+                    for i in end + 2 - blocks..=end {
+                        let before = prep.row_slice(i - 1).unwrap();
+                        let after = prep.row_slice(i).unwrap();
+                        assert_eq!(after[33..49], before[offset..offset + NODE_DIGEST]);
+                    }
+                }
+                digests
             }
-            NODE_DIGEST => {}
+            NODE_DIGEST => [left, right].concat(),
             width => panic!("unexpected child statement width {width}"),
-        }
-        let parent_digest = check_sponge_selectors(&prep, start_pair, &[left, right].concat());
-        check_statement_selectors(&sink, &parent_digest);
+        };
+        assert_eq!(pair_row[1..1 + 2 * NODE_DIGEST], child_addresses);
+        check_statement_selectors(&sink, &pair_row[offset..offset + NODE_DIGEST]);
     }
 
     fn check_reexport_wiring<SC>(
@@ -1606,7 +1647,7 @@ mod tests {
             let statement = trace
                 .non_primitive_trace::<StatementTrace<F>>(&NpoTypeId::statement())
                 .unwrap();
-            assert_eq!(keccak.operations.len(), 18 * (slots / 8));
+            assert_eq!(keccak.operations.len(), 1 + left.slots.len() * 4 / 136);
             assert_eq!(
                 statement.input_wids,
                 keccak.operations.last().unwrap().output_wids[..DIGEST_LIMBS]

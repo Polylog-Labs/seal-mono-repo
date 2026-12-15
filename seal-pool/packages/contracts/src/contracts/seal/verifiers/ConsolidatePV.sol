@@ -9,29 +9,29 @@ import {TransactPV} from "./TransactPV.sol";
 ///
 /// | Offset | Values     |                                     |
 /// |--------|------------|-------------------------------------|
-/// | 0      | root[8]    | one root for all inputs             |
-/// | 8      | nf[8][8]   |                                     |
-/// | 72     | cmOut[8]   |                                     |
-/// | 80     | ctx[8]     | 30-bit limbs of the context hash    |
-/// | 88     | scope[5]   | the pool's scope (SPEC §1.6, §6.2)  |
+/// | 0      | root[16]   | one root for all inputs             |
+/// | 16     | nf[8][16]  |                                     |
+/// | 144    | cmOut[16]  |                                     |
+/// | 160    | ctx[8]     | 30-bit limbs of the context hash    |
+/// | 168    | scope[5]   | the pool's scope (SPEC §1.6, §6.2)  |
 library ConsolidatePV {
     uint256 internal constant P = 2_130_706_433;
-    uint256 internal constant N = 93;
+    uint256 internal constant N = 173;
     uint256 internal constant N_IN = 8;
-    uint256 internal constant DIGEST = 8;
+    uint256 internal constant DIGEST = 16;
 
     uint256 internal constant ROOT = 0;
-    uint256 internal constant NF = 8;
-    uint256 internal constant CM_OUT = 72;
-    uint256 internal constant CTX = 80;
-    uint256 internal constant SCOPE = 88;
+    uint256 internal constant NF = 16;
+    uint256 internal constant CM_OUT = 144;
+    uint256 internal constant CTX = 160;
+    uint256 internal constant SCOPE = 168;
 
     error NonCanonicalValue(uint256 index);
 
-    /// Reverts unless every value is < P.
+    /// Check both the 16-bit digest limbs and the remaining field elements.
     function checkCanonical(uint256[N] calldata pv) internal pure {
         for (uint256 i = 0; i < N; ++i) {
-            if (pv[i] >= P) revert NonCanonicalValue(i);
+            if (pv[i] >= (i < CTX ? 0x10000 : P)) revert NonCanonicalValue(i);
         }
     }
 
@@ -87,7 +87,8 @@ library ConsolidatePV {
     function _digest(uint256[N] calldata pv, uint256 at) private pure returns (bytes32 d) {
         uint256 x;
         for (uint256 i = 0; i < DIGEST; ++i) {
-            x = (x << 32) | pv[at + i];
+            uint256 limb = pv[at + i];
+            x = (x << 16) | ((limb & 0xff) << 8) | (limb >> 8);
         }
         d = bytes32(x);
     }

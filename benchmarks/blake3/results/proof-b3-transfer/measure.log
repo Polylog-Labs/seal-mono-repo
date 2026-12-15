@@ -1,0 +1,4 @@
+kind=transfer rows=8192 width=411 public=124 chunks=8 proof_head=89376 params=Security { proven_bits: 105, conjectured_bits: 124, num_quotient_chunks: 8, num_batched_functions: 922, num_constraints: 3064 }
+prove_ms=361013 proof_bytes=151232 nonzero=150566 public_bytes=3968
+plonky3_verified_us=12963
+encoded_verify_mean_us=31736

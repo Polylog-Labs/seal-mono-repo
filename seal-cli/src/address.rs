@@ -2,7 +2,7 @@
 //! (`seal-pool/packages/sdk/src/paymentAddressFormat.ts`, `src/stark/address.ts`); both check
 //! `docs/public/spec/seal-address-vectors.json`.
 //!
-//! Bytes (1,226): suite `0x02` ‖ `pk` (32) ‖ packed X-Wing viewing key (1,189) ‖
+//! Bytes (1,226): suite `0x03` ‖ `pk` (32) ‖ packed X-Wing viewing key (1,189) ‖
 //! `keccak256("SEAL address" ‖ the 1,222 bytes before)[0..4]`.
 //!
 //! Text (1,758 characters): `SEAL_`, the bytes in base 52 (`A`–`Z`, `a`–`z`) as 175 blocks of
@@ -17,7 +17,7 @@ use std::fmt;
 use alloy::primitives::keccak256;
 use anyhow::{Result, anyhow};
 use seal_core::{
-    hash::{Digest, digest_word, word_digest},
+    hash::{Digest, digest_word, from_bytes},
     keys::PoolAccount,
 };
 
@@ -25,7 +25,7 @@ use crate::xwing::{EK_BYTES, PublicKey};
 
 pub const PREFIX: &str = "SEAL_";
 const ALPHABET: &[u8; 52] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-pub const SUITE: u8 = 0x02;
+pub const SUITE: u8 = 0x03;
 pub const BYTES: usize = 1226;
 const PACKED_KEY: usize = 1189;
 const BYTE_BLOCK: usize = 7;
@@ -54,7 +54,6 @@ pub enum Problem {
     Block,
     Suite,
     Checksum,
-    Field,
     Key,
 }
 
@@ -70,7 +69,6 @@ impl Problem {
             Problem::Block => "block",
             Problem::Suite => "suite",
             Problem::Checksum => "checksum",
-            Problem::Field => "field",
             Problem::Key => "key",
         }
     }
@@ -93,9 +91,6 @@ impl Problem {
             Problem::Suite => "This SEAL address is from a version this app does not support.",
             Problem::Checksum => {
                 "This SEAL address is damaged: its checksum does not match. Copy or scan the complete address again."
-            }
-            Problem::Field => {
-                "This SEAL address holds an invalid key. Copy or scan the complete address again."
             }
             Problem::Key => {
                 "This SEAL address holds an invalid viewing key. Copy or scan the complete address again."
@@ -293,7 +288,7 @@ pub fn encode(address: &SealAddress) -> String {
 }
 
 /// Reads a SEAL address: its text (prefix, length, letters, check letter, block ranges), then its
-/// bytes (suite, checksum, canonical `pk`, a valid X-Wing key).
+/// bytes (suite, checksum, BLAKE3 `pk`, a valid X-Wing key).
 pub fn decode(text: &str) -> Result<SealAddress, Problem> {
     let bytes = decode_bytes(text)?;
     if bytes[0] != SUITE {
@@ -303,7 +298,7 @@ pub fn decode(text: &str) -> Result<SealAddress, Problem> {
         return Err(Problem::Checksum);
     }
     let pk_word: [u8; 32] = bytes[PK..VIEWING_KEY].try_into().expect("32 bytes");
-    let pk = word_digest(&pk_word).ok_or(Problem::Field)?;
+    let pk = from_bytes(&pk_word);
     let key = unpack_key(&bytes[VIEWING_KEY..CHECKSUM]).ok_or(Problem::Key)?;
     let viewing_key = PublicKey::parse(key.as_slice()).map_err(|_| Problem::Key)?;
     Ok(SealAddress { pk, viewing_key })
@@ -411,7 +406,7 @@ mod tests {
             };
             let blind: [u32; 7] = serde_json::from_value(d["blind"].clone()).unwrap();
             let owner = Owner {
-                pk: word_digest(&word("recipientPk")).unwrap(),
+                pk: from_bytes(&word("recipientPk")),
                 blind: blind.map(F::new),
             };
             assert_eq!(

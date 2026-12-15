@@ -196,7 +196,7 @@ fn run(p: BatchParams, n: usize, slots: usize) {
         println!(
             "{name}: {bytes} bytes, layer soundness estimate ~{} bits, {} (docs/SOUNDNESS.md)",
             shape::proven_bits(&p.outer, &tabs, 3),
-            rigorous(&p.outer, &tabs, Transcript::Poseidon1)
+            rigorous(&p.outer, &tabs, Transcript::Blake3)
         );
         print_tables(&tabs);
     }

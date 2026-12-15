@@ -3,38 +3,38 @@ pragma solidity ^0.8.28;
 
 /// @title The public values of a TransactAir<2, 3> proof and its context (docs/SPEC.md §2.2)
 /// @notice The one place that knows the layout. SealPool (direct path) and the batch path read
-/// the 76 values only through this library, so a layout change is an edit here.
+/// the 124 values only through this library, so a layout change is an edit here.
 ///
 /// | Offset | Values         |                                              |
 /// |--------|----------------|----------------------------------------------|
-/// | 0      | root[8]        | one root for all inputs                      |
-/// | 8      | nf[2][8]       |                                              |
-/// | 24     | cmOut[3][8]    | payment, change, relayer fee note            |
-/// | 48     | pubAsset[6]    | asset if publicOut != 0, else 0 (27-bit)     |
-/// | 54     | publicOut[8]   | 16-bit limbs, shares leaving the pool        |
-/// | 62     | ctx[8]         | 30-bit limbs of the context hash             |
-/// | 70     | scope[5]       | 30-bit limbs of the pool's scope (§1.6)      |
-/// | 75     | refund         | 1: pending inputs are refunded (§1.7), 0/1   |
+/// | 0      | root[16]       | one root for all inputs                      |
+/// | 16     | nf[2][16]      |                                              |
+/// | 48     | cmOut[3][16]   | payment, change, relayer fee note            |
+/// | 96     | pubAsset[6]    | asset if publicOut != 0, else 0 (27-bit)     |
+/// | 102    | publicOut[8]   | 16-bit limbs, shares leaving the pool        |
+/// | 110    | ctx[8]         | 30-bit limbs of the context hash             |
+/// | 118    | scope[5]       | 30-bit limbs of the pool's scope (§1.6)      |
+/// | 123    | refund         | 1: pending inputs are refunded (§1.7), 0/1   |
 ///
-/// Digests (root, nf, cmOut) are 8 limbs; on chain a digest is a bytes32 with limb 0 in the
-/// top 32 bits (docs/SPEC.md §0.3). Every value is a canonical KoalaBear element (< P).
+/// Digests are the raw 32-byte BLAKE3 outputs. The public values carry sixteen
+/// little-endian 16-bit limbs in order. All other fields are canonical KoalaBear values.
 library TransactPV {
     uint256 internal constant P = 2_130_706_433;
-    uint256 internal constant N = 76;
+    uint256 internal constant N = 124;
 
     uint256 internal constant ROOT = 0;
-    uint256 internal constant NF = 8;
-    uint256 internal constant CM_OUT = 24;
-    uint256 internal constant PUB_ASSET = 48;
-    uint256 internal constant PUBLIC_OUT = 54;
-    uint256 internal constant CTX = 62;
-    uint256 internal constant SCOPE = 70;
-    uint256 internal constant REFUND = 75;
+    uint256 internal constant NF = 16;
+    uint256 internal constant CM_OUT = 48;
+    uint256 internal constant PUB_ASSET = 96;
+    uint256 internal constant PUBLIC_OUT = 102;
+    uint256 internal constant CTX = 110;
+    uint256 internal constant SCOPE = 118;
+    uint256 internal constant REFUND = 123;
 
     uint256 internal constant N_IN = 2;
     uint256 internal constant N_OUT = 3;
     uint256 internal constant SCOPE_LIMBS = 5;
-    uint256 internal constant DIGEST = 8;
+    uint256 internal constant DIGEST = 16;
     uint256 internal constant ASSET_LIMBS = 6;
     uint256 internal constant ASSET_LIMB_BITS = 27;
     uint256 internal constant SHARE_LIMBS = 8;
@@ -65,24 +65,23 @@ library TransactPV {
 
     // ---------------------------------------------------------------- decoding
 
-    /// Reverts unless every value is < P (the real verifier rejects them too; checked here so the
-    /// pool never inserts a non-canonical leaf, whatever the verifier).
+    /// Each pair of digest bytes has one public-value encoding.
     function checkCanonical(uint256[N] calldata pv) internal pure {
         for (uint256 i = 0; i < N; ++i) {
-            if (pv[i] >= P) revert NonCanonicalValue(i);
+            if (pv[i] >= (i < PUB_ASSET ? 0x10000 : P)) revert NonCanonicalValue(i);
         }
     }
 
     function root(uint256[N] calldata pv) internal pure returns (bytes32) {
-        return _digest(pv, ROOT);
+        return digestAt(pv, ROOT);
     }
 
     function nullifier(uint256[N] calldata pv, uint256 i) internal pure returns (bytes32) {
-        return _digest(pv, NF + DIGEST * i);
+        return digestAt(pv, NF + DIGEST * i);
     }
 
     function commitment(uint256[N] calldata pv, uint256 j) internal pure returns (bytes32) {
-        return _digest(pv, CM_OUT + DIGEST * j);
+        return digestAt(pv, CM_OUT + DIGEST * j);
     }
 
     /// `positionId = Σ pubAsset[m] << 27m` (0 when publicOut = 0). Reverts on a limb ≥ 2^27,
@@ -170,20 +169,22 @@ library TransactPV {
         }
     }
 
-    /// `shares[k] = (shares >> 16k) mod 2^16` as a digest word (limb 0 in the top 32 bits), the
-    /// second block of a note commitment (SPEC §1.3, §1.4). `shares` < 2^128.
+    /// Each of eight 16-bit share limbs is a little-endian u32 in the second hash block.
     function shareDigest(uint256 shares) internal pure returns (bytes32 d) {
         uint256 x;
-        for (uint256 k = 0; k < SHARE_LIMBS; ++k) {
-            x |= ((shares >> (SHARE_LIMB_BITS * k)) & 0xffff) << (32 * (DIGEST - 1 - k));
+        for (uint256 k; k < SHARE_LIMBS; ++k) {
+            x |= _swap16(shares >> (SHARE_LIMB_BITS * k)) << (240 - 32 * k);
         }
-        d = bytes32(x);
+        return bytes32(x);
     }
 
-    /// The 8 limbs of a digest word, limb 0 first.
+    function _swap16(uint256 x) private pure returns (uint256) {
+        return ((x & 0xff) << 8) | ((x >> 8) & 0xff);
+    }
+
     function digestLimbs(bytes32 d) internal pure returns (uint256[DIGEST] memory l) {
-        for (uint256 i = 0; i < DIGEST; ++i) {
-            l[i] = (uint256(d) >> (32 * (DIGEST - 1 - i))) & 0xffffffff;
+        for (uint256 i; i < DIGEST; ++i) {
+            l[i] = _swap16(uint256(d) >> (16 * (DIGEST - 1 - i)));
         }
     }
 
@@ -199,7 +200,7 @@ library TransactPV {
         bool refund;
     }
 
-    /// The 76 public values of `s` with the ctx of `c` and the scope of `pool` on this chain.
+    /// The 124 public values of `s` with the ctx of `c` and the scope of `pool` on this chain.
     function encode(Statement memory s, address pool, Ctx memory c) internal view returns (uint256[N] memory pv) {
         _put(pv, ROOT, s.root);
         for (uint256 i = 0; i < N_IN; ++i) {
@@ -228,10 +229,10 @@ library TransactPV {
 
     // ---------------------------------------------------------------- private
 
-    function _digest(uint256[N] calldata pv, uint256 at) private pure returns (bytes32 d) {
+    function digestAt(uint256[N] calldata pv, uint256 at) private pure returns (bytes32 d) {
         uint256 x;
         for (uint256 i = 0; i < DIGEST; ++i) {
-            x = (x << 32) | pv[at + i];
+            x = (x << 16) | _swap16(pv[at + i]);
         }
         d = bytes32(x);
     }

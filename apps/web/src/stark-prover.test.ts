@@ -9,7 +9,6 @@ type Message = {
   threads?: number;
   kind?: string;
   maxPages?: number;
-  compact?: boolean;
 };
 class FakeWorker {
   static created: FakeWorker[] = [];
@@ -145,7 +144,7 @@ it("a page without isolation proves on one thread, reports why and warns once", 
     expect(report).toMatchObject({
       kind: "transact",
       singleThreadReason: { code: "not-isolated" },
-      estimatedComputeMs: 12_000,
+      estimatedComputeMs: 300_000,
     });
   await proveTransact("{}");
   expect(warn).toHaveBeenCalledTimes(1);
@@ -171,7 +170,6 @@ it("a warm worker loads ahead and the next proof runs on it", async () => {
   );
   expect(FakeWorker.created).toHaveLength(1);
   expect(warm.messages.map(({ type }) => type)).toEqual(["load", "prove"]);
-  expect(warm.messages[1].compact).toBe(false);
   expect(warm.terminated).toBe(true);
   expect(proof).toMatchObject({ threads: 8, build: "pkg-threads" });
   expect(proof.singleThreadReason).toBeUndefined();
@@ -206,18 +204,18 @@ it("on iPhone consecutive proofs each use a compact worker, even across idle tim
     const worker = FakeWorker.created[count - 1];
     expect(worker.messages[0]).toMatchObject({
       type: "load",
-      maxPages: 8_192,
+      maxPages: 32_768,
     });
-    expect(worker.messages[1]).toMatchObject({ type: "prove", compact: true });
+    expect(worker.messages[1]).toMatchObject({ type: "prove" });
     expect(worker.terminated).toBe(true);
   }
   release();
-  expect(sharedMemoryPages("batch")).toBe(8_192);
-  expect(sharedMemoryPages("consolidate")).toBe(16_384);
+  expect(sharedMemoryPages("batch")).toBe(32_768);
+  expect(sharedMemoryPages("consolidate")).toBe(49_152);
   expect(stored.has("seal:prover-shared-memory")).toBe(false);
 });
 
-it("keeps compact mode on iPad when shared memory is unavailable", async () => {
+it("proves on one thread on iPad when shared memory is unavailable", async () => {
   page({ isolated: false });
   vi.stubGlobal("navigator", { platform: "MacIntel", maxTouchPoints: 5 });
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -225,7 +223,6 @@ it("keeps compact mode on iPad when shared memory is unavailable", async () => {
   await expect(proveTransact("{}")).resolves.toMatchObject({ threads: 1 });
   expect(FakeWorker.created[0].messages[1]).toMatchObject({
     type: "prove",
-    compact: true,
   });
 });
 
@@ -332,18 +329,18 @@ it("a threaded worker that does not start in time is replaced while warming", as
 
 it("paces proving from this device's last proof of the circuit on as many threads", async () => {
   const { estimatedProvingMs, proveConsolidate } = await prover();
-  expect(estimatedProvingMs("transact", 1)).toBe(12_000);
-  expect(estimatedProvingMs("consolidate", 1)).toBe(24_000);
-  expect(estimatedProvingMs("transact", 8)).toBe(2_000);
+  expect(estimatedProvingMs("transact", 1)).toBe(300_000);
+  expect(estimatedProvingMs("consolidate", 1)).toBe(600_000);
+  expect(estimatedProvingMs("transact", 8)).toBe(50_000);
   stored.set(
-    "seal:proof-timings",
+    "seal:proof-timings:blake3",
     JSON.stringify({ "transact:8": 1_400, "consolidate:8": 50 }),
   );
   expect(estimatedProvingMs("transact", 8)).toBe(1_400);
   // Out of range: the default.
-  expect(estimatedProvingMs("consolidate", 8)).toBe(4_000);
-  stored.set("seal:proof-timings", "{");
-  expect(estimatedProvingMs("transact", 8)).toBe(2_000);
+  expect(estimatedProvingMs("consolidate", 8)).toBe(100_000);
+  stored.set("seal:proof-timings:blake3", "{");
+  expect(estimatedProvingMs("transact", 8)).toBe(50_000);
   vi.stubGlobal("localStorage", {
     getItem: () => {
       throw new Error("blocked");
@@ -352,7 +349,7 @@ it("paces proving from this device's last proof of the circuit on as many thread
       throw new Error("blocked");
     },
   });
-  expect(estimatedProvingMs("transact", 8)).toBe(2_000);
+  expect(estimatedProvingMs("transact", 8)).toBe(50_000);
   // Storage that refuses does not fail the proof.
   await expect(proveConsolidate("{}")).resolves.toMatchObject({ threads: 8 });
   vi.stubGlobal("localStorage", {
@@ -361,9 +358,9 @@ it("paces proving from this device's last proof of the circuit on as many thread
   });
   stored.clear();
   await proveConsolidate("{}");
-  expect(Object.keys(JSON.parse(stored.get("seal:proof-timings")!))).toEqual([
-    "consolidate:8",
-  ]);
+  expect(
+    Object.keys(JSON.parse(stored.get("seal:proof-timings:blake3")!)),
+  ).toEqual(["consolidate:8"]);
 });
 
 it("a cancelled proof terminates its worker", async () => {
@@ -393,7 +390,7 @@ it("a threaded proof that times out while proving says it failed, not that it di
       : proves(worker, message);
   const { proveTransact, starkProverThreading } = await prover();
   const proof = proveTransact("{}");
-  await vi.advanceTimersByTimeAsync(60_200);
+  await vi.advanceTimersByTimeAsync(900_200);
   const reason = {
     code: "threads-error",
     message: "Proof generation timed out.",
@@ -475,19 +472,19 @@ const reservesAtMost =
         })
       : then(worker, message);
 
-it("asks for at most 2 GiB of shared memory, and 1 GiB for a transact where 2 GiB was refused", async () => {
+it("asks for at most 3 GiB of shared memory, and 2 GiB for a transact where 3 GiB was refused", async () => {
   const { proveConsolidate, proveTransact, sharedMemoryPages } = await prover();
-  expect(sharedMemoryPages("transact")).toBe(32_768);
-  expect(sharedMemoryPages("consolidate")).toBe(32_768);
+  expect(sharedMemoryPages("transact")).toBe(49_152);
+  expect(sharedMemoryPages("consolidate")).toBe(49_152);
   await proveTransact("{}");
   await proveConsolidate("{}");
   expect(
     FakeWorker.created.map((worker) => worker.messages[0].maxPages),
-  ).toEqual([32_768, 32_768]);
-  // A browser that refused 2 GiB: a transact still asks for 1 GiB, a consolidation can't.
-  stored.set("seal:prover-shared-memory", JSON.stringify({ pages: 32_768 }));
+  ).toEqual([49_152, 49_152]);
+  // A browser that refused 3 GiB: a transact still asks for 2 GiB, a consolidation can't.
+  stored.set("seal:prover-shared-memory", JSON.stringify({ pages: 49_152 }));
   const fresh = await prover();
-  expect(fresh.sharedMemoryPages("transact")).toBe(16_384);
+  expect(fresh.sharedMemoryPages("transact")).toBe(32_768);
   expect(fresh.sharedMemoryPages("consolidate")).toBeUndefined();
   expect(fresh.starkProverThreading("transact")).toEqual({ threads: 8 });
   expect(fresh.starkProverThreading("consolidate")).toEqual({
@@ -498,8 +495,8 @@ it("asks for at most 2 GiB of shared memory, and 1 GiB for a transact where 2 Gi
 
 it("a refused shared memory retries smaller, then on one thread, and is remembered", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  // A standard worker where the browser grants only 1 GiB.
-  FakeWorker.behave = reservesAtMost(16_384);
+  // A standard worker where the browser grants only 2 GiB.
+  FakeWorker.behave = reservesAtMost(32_768);
   const { proveConsolidate, proveTransact, starkProverThreading } =
     await prover();
   const transact = await proveTransact("{}");
@@ -510,13 +507,13 @@ it("a refused shared memory retries smaller, then on one thread, and is remember
       messages[0].maxPages,
     ]),
   ).toEqual([
+    [8, 49_152],
     [8, 32_768],
-    [8, 16_384],
   ]);
   expect(JSON.parse(stored.get("seal:prover-shared-memory")!)).toMatchObject({
-    pages: 32_768,
+    pages: 49_152,
   });
-  // A consolidation needs 2 GiB: one thread, straight away, and says why.
+  // A consolidation needs 3 GiB: one thread, straight away, and says why.
   const consolidate = await proveConsolidate("{}");
   expect(consolidate).toMatchObject({
     threads: 1,
@@ -538,14 +535,14 @@ it("a refused shared memory retries smaller, then on one thread, and is remember
       .slice(3)
       .map(({ messages }) => [messages[0].threads, messages[0].maxPages]),
   ).toEqual([
+    [8, 49_152],
     [8, 32_768],
-    [8, 16_384],
     [1, undefined],
   ]);
 });
 
 it("a warm worker whose memory is refused is replaced by a smaller one, which the next transact claims", async () => {
-  FakeWorker.behave = reservesAtMost(16_384);
+  FakeWorker.behave = reservesAtMost(32_768);
   const { proveTransact, warmStarkProver } = await prover();
   const release = warmStarkProver();
   await flush();
@@ -555,8 +552,8 @@ it("a warm worker whose memory is refused is replaced by a smaller one, which th
       terminated,
     ]),
   ).toEqual([
-    [32_768, true],
-    [16_384, false],
+    [49_152, true],
+    [32_768, false],
   ]);
   await proveTransact("{}");
   expect(FakeWorker.created).toHaveLength(2);

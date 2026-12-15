@@ -1,10 +1,10 @@
 //! seal-wasm: the transact and consolidate provers of `seal-core` in the browser (docs/SPEC.md
 //! §7). A thin layer over `seal_client`: it takes the JSON witness of `seal-stark transact
 //! --witness` / `seal-stark consolidate --witness` and returns the proof JSON of `--out`, plus the
-//! public values and the output note. Profile P100T, the profile of the deployed verifiers.
+//! public values and the output note. Profile P100T of the generated verifiers.
 //!
 //! `proveBatch` proves the same transact witness as a batch slot (docs/SPEC.md §A.1): a client
-//! proof of `seal_agg` under `P100_BATCH.inner` (Poseidon1, blowup 2^9, 22 queries, 16-bit proof
+//! proof of `seal_agg` under `P100_BATCH.inner` (BLAKE3, blowup 2^6, 34 queries, 16-bit proof
 //! of work) whose context binds `actionHash = BATCH_TAG`. Its `proof` is the postcard
 //! `ClientProof` bytes `seal-stark batch-prove` writes, which `seal-stark batch-check` and
 //! `seal-stark aggregate` read; `verifyBatch` is their native check.
@@ -52,22 +52,17 @@ pub use wasm_bindgen_rayon::init_thread_pool;
 #[wasm_bindgen(typescript_custom_section)]
 const TS_TYPES: &str = include_str!("../js/types.d.ts");
 
-/// The profile of the deployed verifiers (`TransactVerifierP100T`, `ConsolidateVerifierP100T`;
+/// The profile of the generated verifiers (`TransactVerifierP100T`, `ConsolidateVerifierP100T`;
 /// SPEC §5.1, §6.9).
 const PROFILE: Profile = P100T;
 
-// The browser worker opts into recomputation on memory-constrained devices. The choice is
-// per call, outside the witness, and never changes the statement or the verifier.
-fn proof_memory(compact: Option<bool>) -> ProofMemory {
-    if compact.unwrap_or(false) {
-        ProofMemory::Compact
-    } else {
-        ProofMemory::Standard
-    }
-}
+// The BLAKE3 traces require tiled extensions even on desktop wasm32. With an
+// 8,192-row transfer, two masked 2^21 × 411 extensions would exceed 4 GiB.
+// This trades recomputation for space without changing commitments or proof bytes.
+const MEMORY: ProofMemory = ProofMemory::Compact;
 
-fn direct_config(memory: ProofMemory) -> DirectConfig {
-    PROFILE.config_with_memory(rand::make_rng(), rand::make_rng(), memory)
+fn direct_config() -> DirectConfig {
+    PROFILE.config_with_memory(rand::make_rng(), rand::make_rng(), MEMORY)
 }
 
 /// `json` (a proof JSON of `seal-core`) with `publicValues` (the public values as numbers) and
@@ -91,13 +86,9 @@ fn result(json: &str, proved: &Proved, notes: &[(&str, &NoteFile)]) -> Result<St
 
 /// Proves a transfer or withdraw from a JSON witness.
 pub fn prove_transact_json(witness: &str) -> Result<String> {
-    prove_transact_with_memory(witness, ProofMemory::Standard)
-}
-
-fn prove_transact_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let req = TransactRequest::from_json(witness)?;
     let mut rng: StdRng = rand::make_rng();
-    let t = transact(&PROFILE, &direct_config(memory), &req, &mut rng)?;
+    let t = transact(&PROFILE, &direct_config(), &req, &mut rng)?;
     let mut notes = vec![("changeNote", &t.change)];
     notes.extend(t.payment.as_ref().map(|f| ("paymentNote", f)));
     notes.extend(t.link.as_ref().map(|f| ("linkNote", f)));
@@ -117,10 +108,6 @@ pub fn batch_tag() -> [u8; 32] {
 /// proof JSON of `prove_transact_json` without calldata, `method: "batch"`, and `proof` the
 /// postcard `ClientProof` bytes as 0x-hex.
 pub fn prove_batch_json(witness: &str) -> Result<String> {
-    prove_batch_with_memory(witness, ProofMemory::Standard)
-}
-
-fn prove_batch_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let mut req = TransactRequest::from_json(witness)?;
     let tag = batch_tag();
     if req.ctx.action_hash != [0; 32] && req.ctx.action_hash != tag {
@@ -130,7 +117,7 @@ fn prove_batch_with_memory(witness: &str, memory: ProofMemory) -> Result<String>
     let mut rng: StdRng = rand::make_rng();
     let prepared = prepare(&req, &mut rng)?;
     let config =
-        InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), memory);
+        InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), MEMORY);
     let slot = BatchSlot::prove(&config, &prepared.witness);
     if !BatchSlot::verify_client(&P100_BATCH, &slot) {
         bail!("the batch client proof does not verify (bad witness?)");
@@ -176,13 +163,9 @@ pub fn verifies_batch(proof: &str, public_values: &[u32]) -> Result<bool> {
 
 /// Proves a consolidation from a JSON witness.
 pub fn prove_consolidate_json(witness: &str) -> Result<String> {
-    prove_consolidate_with_memory(witness, ProofMemory::Standard)
-}
-
-fn prove_consolidate_with_memory(witness: &str, memory: ProofMemory) -> Result<String> {
     let req = ConsolidateRequest::from_json(witness)?;
     let mut rng: StdRng = rand::make_rng();
-    let c = consolidate(&PROFILE, &direct_config(memory), &req, &mut rng)?;
+    let c = consolidate(&PROFILE, &direct_config(), &req, &mut rng)?;
     let json = consolidated_json(&c, &c.ctx, &c.extra(), true)?;
     result(&json, &c.proved, &[("mergedNote", &c.merged)])
 }
@@ -205,39 +188,30 @@ fn to_js(r: Result<String>) -> Result<JsValue, JsError> {
     js_sys::JSON::parse(&s).map_err(|_| JsError::new("result is not JSON"))
 }
 
-/// `proveTransact(witnessJson, compact?)`: a transact proof (P100T) of a `TransactWitness` JSON text.
+/// `proveTransact(witnessJson)`: a transact proof (P100T) of a `TransactWitness` JSON text.
 #[wasm_bindgen(js_name = proveTransact, unchecked_return_type = "TransactResult")]
 pub fn prove_transact(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
-    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_transact_with_memory(
-        witness_json,
-        proof_memory(compact),
-    ))
+    to_js(prove_transact_json(witness_json))
 }
 
-/// `proveBatch(witnessJson, compact?)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
+/// `proveBatch(witnessJson)`: a batch slot (`P100_BATCH`, `actionHash = BATCH_TAG`) of a
 /// `TransactWitness` JSON text; `proof` is the postcard `ClientProof` the relayer aggregates.
 #[wasm_bindgen(js_name = proveBatch, unchecked_return_type = "BatchSlotResult")]
 pub fn prove_batch(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
-    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_batch_with_memory(witness_json, proof_memory(compact)))
+    to_js(prove_batch_json(witness_json))
 }
 
-/// `proveConsolidate(witnessJson, compact?)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
+/// `proveConsolidate(witnessJson)`: a consolidation proof (P100T) of a `ConsolidateWitness` JSON
 /// text.
 #[wasm_bindgen(js_name = proveConsolidate, unchecked_return_type = "ConsolidateResult")]
 pub fn prove_consolidate(
     #[wasm_bindgen(js_name = witnessJson)] witness_json: &str,
-    compact: Option<bool>,
 ) -> Result<JsValue, JsError> {
-    to_js(prove_consolidate_with_memory(
-        witness_json,
-        proof_memory(compact),
-    ))
+    to_js(prove_consolidate_json(witness_json))
 }
 
 /// `depositNote(words, chainId, pool)`: a precommitment for a deposit of the account of the 24
@@ -383,7 +357,7 @@ pub fn verifies(
 }
 
 /// `verifyTransact(proof, publicValues)`: whether `TransactVerifierP100T` accepts the proof
-/// (0x-hex) with its 76 public values; the relayer's native verifier (SPEC §5.7).
+/// (0x-hex) with its 124 public values; the relayer's native verifier (SPEC §5.7).
 #[wasm_bindgen(js_name = verifyTransact)]
 pub fn verify_transact_js(
     proof: &str,
@@ -395,7 +369,7 @@ pub fn verify_transact_js(
 }
 
 /// `verifyConsolidate(proof, publicValues)`: whether `ConsolidateVerifierP100T` accepts the
-/// proof (0x-hex) with its 93 public values (SPEC §5.7).
+/// proof (0x-hex) with its 173 public values (SPEC §5.7).
 #[wasm_bindgen(js_name = verifyConsolidate)]
 pub fn verify_consolidate_js(
     proof: &str,
@@ -407,7 +381,7 @@ pub fn verify_consolidate_js(
 }
 
 /// `verifyBatch(proof, publicValues)`: whether the batch client proof (0x-hex `ClientProof`
-/// bytes) proves exactly these 76 public values under `P100_BATCH`: the relayer's admission
+/// bytes) proves exactly these 124 public values under `P100_BATCH`: the relayer's admission
 /// check of the proof (`seal-stark batch-check`).
 #[wasm_bindgen(js_name = verifyBatch)]
 pub fn verify_batch_js(
@@ -493,7 +467,7 @@ mod tests {
             .iter()
             .map(|x| x.as_u64().unwrap() as u32)
             .collect();
-        assert_eq!(pv.len(), 76);
+        assert_eq!(pv.len(), 124);
         let slot = ClientProof::<BatchSlot>::from_bytes(&bytes).unwrap();
         assert!(BatchSlot::verify_client(&P100_BATCH, &slot));
         assert_eq!(

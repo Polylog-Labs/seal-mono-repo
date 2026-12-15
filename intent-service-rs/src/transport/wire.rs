@@ -14,10 +14,10 @@ use std::{
 
 /// The largest request body: a sealed submission of the larger size class (192 KiB, two proofs and
 /// their memos) as base64, its KEM ciphertext and its quote, with room to spare (288 KiB).
-pub const MAX_BODY: usize = 294_912;
+pub const MAX_BODY: usize = 589_824;
 /// The largest string is the largest submission envelope's ciphertext, in base64.
 const MAX_STRING: usize = (crate::domain::relay::CLASS_BYTES[1] + 16).div_ceil(3) * 4;
-/// The longest array: a consolidation proof's 93 public values.
+/// The longest array: a consolidation proof's 173 public values.
 const MAX_ARRAY: usize = crate::domain::stark::CONSOLIDATE_VALUES;
 struct Bounded(u8);
 impl<'de> DeserializeSeed<'de> for Bounded {
@@ -91,14 +91,20 @@ mod tests {
             r#"{"a":1,"a":2}"#.to_owned(),
             r#"{"execution":{"fee":"1","fee":"2"}}"#.to_owned(),
             format!("{}0{}", "[".repeat(10), "]".repeat(10)),
-            format!("[{}0]", "0,".repeat(93)),
+            format!("[{}0]", "0,".repeat(MAX_ARRAY)),
             "{} {}".into(),
             "1e99".into(),
         ] {
             assert!(parse::<Value>(input.as_bytes(), MAX_BODY).is_err());
         }
         assert!(parse::<Value>(br#"{"proof":{"signals":["0","1"]}}"#, MAX_BODY).is_ok());
-        assert!(parse::<Value>(format!("[{}0]", "0,".repeat(92)).as_bytes(), MAX_BODY).is_ok());
+        assert!(
+            parse::<Value>(
+                format!("[{}0]", "0,".repeat(MAX_ARRAY - 1)).as_bytes(),
+                MAX_BODY
+            )
+            .is_ok()
+        );
         assert!(parse::<Value>(b"{}", 1).is_err());
     }
 }

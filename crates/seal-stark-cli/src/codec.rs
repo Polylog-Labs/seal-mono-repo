@@ -119,11 +119,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seal-leaves-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("leaves.txt");
-        let a = digest_hex(&[F::ONE; 8]);
-        let b = digest_hex(&[F::TWO; 8]);
+        let a = digest_hex(&[F::ONE; 16]);
+        let b = digest_hex(&[F::TWO; 16]);
         std::fs::write(&f, format!("0x1 {b} {a}\n0 {a}\n")).unwrap();
         let l = read_leaves(f.to_str().unwrap()).unwrap();
-        assert_eq!(l, vec![[F::ONE; 8], [F::TWO; 8], [F::ONE; 8]]);
+        assert_eq!(l, vec![[F::ONE; 16], [F::TWO; 16], [F::ONE; 16]]);
         std::fs::write(&f, format!("1 {b}\n")).unwrap();
         assert!(read_leaves(f.to_str().unwrap()).is_err());
     }

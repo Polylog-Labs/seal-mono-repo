@@ -212,8 +212,6 @@
                 A := add(A, mul(c, mload(add(vp, 448))))
                 B := add(B, mul(c, mload(add(vp, 480))))
             }
-            // Partial rounds through their affine maps over the variables x_0..x_15 (state in
-            // M_ST) and the partial posts (see seal_core::evm::structured::partial_affine).
             // a·c for c given by its wide forms (c·X^i, i < 5) at wp; a packed canonical.
             function mulw(a, wp) -> r {
                 let v := and(a, 0x7ffffffffffff)

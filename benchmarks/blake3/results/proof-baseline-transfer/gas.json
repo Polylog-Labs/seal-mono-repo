@@ -1,0 +1,13 @@
+{
+  "implementation": "baseline",
+  "statement": "transfer",
+  "proof_bytes": 80608,
+  "calldata_bytes": 83108,
+  "gas": 4274710,
+  "creation": 8833638,
+  "data_creation": 4917478,
+  "verifier_bytes": 18115,
+  "constraints_bytes": 22364,
+  "data_bytes": 22257,
+  "floor": 3266840
+}

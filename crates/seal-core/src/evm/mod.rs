@@ -3,21 +3,21 @@
 //! `verify::Verifier` is the executable specification of the Solidity verifier; it is checked
 //! byte-for-byte (transcript) and verdict-for-verdict against `p3_uni_stark::verify`.
 
+#[cfg(feature = "prover")]
+pub mod blake3_sol;
 pub mod constraints;
 pub mod encode;
-#[cfg(feature = "prover")]
-pub mod poseidon_sol;
 #[cfg(feature = "prover")]
 pub mod program;
 pub mod shape;
 #[cfg(feature = "prover")]
 pub mod sol;
-#[cfg(feature = "prover")]
-pub mod structured;
 pub mod transcript;
 #[cfg(feature = "prover")]
 pub mod verifier_sol;
 pub mod verify;
+#[cfg(feature = "prover")]
+mod yul_runs;
 
 #[cfg(test)]
 mod tests;

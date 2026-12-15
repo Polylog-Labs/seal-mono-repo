@@ -272,7 +272,11 @@ impl Verifier {
     pub fn transact(profile: &Profile) -> Self {
         let air = TransactAir::<2, 3>::new();
         let constraints = constraints::transact_constraints(&air);
-        let periodic = air.periodic_columns().into_owned();
+        let periodic = air
+            .periodic_columns()
+            .iter()
+            .map(|c| (0..air.layout.rows).map(|r| c[r % c.len()]).collect())
+            .collect();
         Self {
             shape: Shape::transact(profile),
             constraints,
@@ -280,8 +284,8 @@ impl Verifier {
         }
     }
 
-    /// The `ConsolidateAir<8, 1>` verifier. The AIR declares 15 of its periodic columns with
-    /// period 64; here every column is repeated to the trace height (the same polynomial).
+    /// The `ConsolidateAir<8, 1>` verifier. The AIR declares statement selectors and BLAKE3 selectors with
+    /// different periods; here every column is repeated to the trace height (the same polynomial).
     pub fn consolidate(profile: &Profile) -> Self {
         let air = ConsolidateAir::<8, 1>::new();
         let constraints = constraints::consolidate_constraints(&air);

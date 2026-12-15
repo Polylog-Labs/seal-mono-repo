@@ -67,13 +67,13 @@ fn refuse(error: AdmissionError) -> anyhow::Error {
     error.into()
 }
 
-/// The public values a postcard `ClientProof` ends with: a length of 76, then each value as four
+/// The public values a postcard `ClientProof` ends with: a length of 124, then each value as four
 /// little-endian bytes in Montgomery form. They are what the aggregate proves, so a slot whose
 /// sent values differ from its proof's would fail the batch.
 pub fn proof_values(proof: &[u8]) -> Option<Vec<u32>> {
-    let tail = 1 + 76 * 4;
+    let tail = 1 + 124 * 4;
     let start = proof.len().checked_sub(tail)?;
-    (proof[start] == 76).then(|| {
+    (proof[start] == 124).then(|| {
         proof[start + 1..]
             .chunks_exact(4)
             .map(|chunk| {

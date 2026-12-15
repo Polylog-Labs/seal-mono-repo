@@ -12,7 +12,7 @@ use anyhow::{Result, bail, ensure};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use seal_core::{
     F,
-    hash::{Digest, digest_word, word_digest},
+    hash::{Digest, digest_word, from_bytes},
     note::{self, Owner, Sk},
     statement::{self, TransactCtx},
     verify,
@@ -20,12 +20,12 @@ use seal_core::{
 use sha2::{Digest as _, Sha256};
 
 /// Public values of a transact proof (SPEC §2.2) and of a consolidation proof (§6.2).
-pub const TRANSACT_VALUES: usize = 76;
-pub const CONSOLIDATE_VALUES: usize = 93;
+pub const TRANSACT_VALUES: usize = 124;
+pub const CONSOLIDATE_VALUES: usize = 173;
 /// The KoalaBear prime: every public value is below it.
 pub const P: u32 = 0x7f00_0001;
 
-const DIGEST: usize = 8;
+const DIGEST: usize = 16;
 const ASSET_LIMBS: usize = 6;
 const ASSET_LIMB_BITS: usize = 27;
 const SHARE_LIMBS: usize = 8;
@@ -73,40 +73,44 @@ pub fn scope(chain_id: u64, pool: Address) -> [u32; SCOPE_LIMBS] {
     statement::scope(chain_id, &pool.into_array()).map(|limb| limb.as_canonical_u32())
 }
 
-/// A digest's `bytes32`: eight big-endian 32-bit limbs, limb 0 first (SPEC §0.3), as the pool
+/// A digest's `bytes32`: sixteen little-endian 16-bit limbs, limb 0 first (SPEC §0.3), as the pool
 /// reads roots, nullifiers and commitments from the public values.
 fn word(limbs: &[u32]) -> B256 {
     let mut word = [0u8; 32];
     for (i, limb) in limbs.iter().take(DIGEST).enumerate() {
-        word[4 * i..4 * i + 4].copy_from_slice(&limb.to_be_bytes());
+        word[2 * i..2 * i + 2].copy_from_slice(&(*limb as u16).to_le_bytes());
     }
     B256::from(word)
 }
 
 /// Public values, each checked canonical (`< p`), as the verifiers require.
-fn canonical(values: &[u32], count: usize) -> Result<()> {
+fn canonical(values: &[u32], count: usize, digest_end: usize) -> Result<()> {
     ensure!(values.len() == count, "Wrong number of public values");
-    ensure!(values.iter().all(|v| *v < P), "Noncanonical public value");
+    ensure!(
+        values[..digest_end].iter().all(|&x| x <= u16::MAX as u32)
+            && values[digest_end..].iter().all(|v| *v < P),
+        "Noncanonical public value"
+    );
     Ok(())
 }
 
-/// The 76 public values of a transact proof (SPEC §2.2).
+/// The 124 public values of a transact proof (SPEC §2.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransactValues(Vec<u32>);
 
 impl TransactValues {
-    const NF: usize = 8;
-    const CM_OUT: usize = 24;
-    const PUB_ASSET: usize = 48;
-    const PUBLIC_OUT: usize = 54;
-    const CTX: usize = 62;
-    const SCOPE: usize = 70;
-    const REFUND: usize = 75;
+    const NF: usize = 16;
+    const CM_OUT: usize = 48;
+    const PUB_ASSET: usize = 96;
+    const PUBLIC_OUT: usize = 102;
+    const CTX: usize = 110;
+    const SCOPE: usize = 118;
+    const REFUND: usize = 123;
 
     /// Public values with the limb ranges `SealPool` enforces: canonical values, 27-bit asset
     /// limbs, 16-bit share limbs and a boolean `refund`.
     pub fn new(values: Vec<u32>) -> Result<Self> {
-        canonical(&values, TRANSACT_VALUES)?;
+        canonical(&values, TRANSACT_VALUES, Self::PUB_ASSET)?;
         ensure!(
             values[Self::PUB_ASSET..Self::PUB_ASSET + ASSET_LIMBS]
                 .iter()
@@ -186,20 +190,20 @@ impl TransactValues {
     }
 }
 
-/// The 93 public values of a consolidation proof (SPEC §6.2).
+/// The 173 public values of a consolidation proof (SPEC §6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsolidateValues(Vec<u32>);
 
 impl ConsolidateValues {
-    const NF: usize = 8;
+    const NF: usize = 16;
     const INPUTS: usize = 8;
     #[allow(dead_code)]
-    const CM_OUT: usize = 72;
-    const CTX: usize = 80;
-    const SCOPE: usize = 88;
+    const CM_OUT: usize = 144;
+    const CTX: usize = 160;
+    const SCOPE: usize = 168;
 
     pub fn new(values: Vec<u32>) -> Result<Self> {
-        canonical(&values, CONSOLIDATE_VALUES)?;
+        canonical(&values, CONSOLIDATE_VALUES, Self::CTX)?;
         Ok(Self(values))
     }
     pub fn values(&self) -> &[u32] {
@@ -277,7 +281,7 @@ pub fn position_parts(position: U256) -> Result<(Address, u8)> {
 /// paid to precommitment `pre` commits to.
 pub fn note_commitment(pre: B256, position: U256, shares: u128) -> Result<B256> {
     let (token, mode) = position_parts(position)?;
-    let pre = word_digest(&pre.0).ok_or_else(|| anyhow::anyhow!("Noncanonical precommitment"))?;
+    let pre = from_bytes(&pre.0);
     let cm = note::commitment(&pre, &note::position_id(&token.into_array(), mode), shares);
     Ok(B256::from(digest_word(&cm)))
 }

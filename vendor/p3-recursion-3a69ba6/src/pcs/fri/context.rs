@@ -10,11 +10,11 @@ use p3_commit::{Mmcs, OpenedValues};
 use p3_field::{ExtensionField, PrimeField64, TwoAdicField};
 use p3_fri::{BatchMultiOpening, FriProof};
 
+use super::FriHash;
 use super::{FriVerifierParams, NativeFriParams};
 use crate::Target;
 use crate::input_contract::FriOpeningLayout;
 use crate::input_contract::stark_layout::NativeStarkLayout;
-use crate::ops::PermConfig;
 use crate::pcs::fri::targets::{FriPrivateAdvice, InputProofTargets, MerkleCapTargets};
 use crate::traits::{CheckedRecursive, RecursiveExtensionMmcs, RecursiveMmcs};
 use crate::verifier::{InputResourceUsage, VerificationError, VerifierLimits};
@@ -58,7 +58,7 @@ pub struct ValidatedFriContext {
     native: NativeFriParams,
     recursive: FriVerifierParams,
     layout: NativeStarkLayout<'static>,
-    permutation: PermConfig,
+    permutation: FriHash,
     native_query_count: usize,
     log_arities: Vec<usize>,
     input_matrix_counts: Vec<usize>,
@@ -112,7 +112,7 @@ pub trait CheckedFriCommitment<EF: p3_field::Field>: CheckedRecursive<EF> {
 
     fn validate_fri_cap<I>(
         input: &Self::Input,
-        permutation: PermConfig,
+        permutation: FriHash,
         index_bit_len: usize,
         heights: I,
     ) -> Result<usize, VerificationError>
@@ -179,7 +179,7 @@ where
 
     fn validate_fri_cap<I>(
         input: &Self::Input,
-        permutation: PermConfig,
+        permutation: FriHash,
         index_bit_len: usize,
         heights: I,
     ) -> Result<usize, VerificationError>
@@ -617,7 +617,7 @@ pub(crate) fn validate_fri_context_core<F, EF, IM, FM, W>(
     native: &NativeFriParams,
     recursive: &FriVerifierParams,
     layout: FriOpeningLayout<'_>,
-    perm: PermConfig,
+    perm: FriHash,
     hiding_tails: Option<&OpenedValues<EF>>,
 ) -> Result<FriContextShape, VerificationError>
 where
@@ -664,7 +664,7 @@ fn validate_fri_borrowed<F, EF, IM, FM, W>(
     native: &NativeFriParams,
     recursive: &FriVerifierParams,
     layout: FriOpeningLayout<'_>,
-    perm: PermConfig,
+    perm: FriHash,
     hiding_tails: Option<&OpenedValues<EF>>,
     input_salt_elems: Option<usize>,
     phase_salt_elems: Option<usize>,

@@ -89,14 +89,14 @@ async fn each_nullifier_is_spent_once_and_a_repeated_one_is_refused() {
     // Two of the payment's and eight of the consolidation's, all distinct.
     assert_eq!(checked(&|_| {}), Ok(10));
     let payment_nf = |actions: &Vec<Action>| match &actions[0] {
-        Action::Transact(action) => action.pv[8..16].to_vec(),
+        Action::Transact(action) => action.pv[16..32].to_vec(),
         _ => unreachable!(),
     };
     assert_eq!(
         checked(&|actions| {
             let nf = payment_nf(actions);
             if let Action::Transact(action) = &mut actions[0] {
-                action.pv[16..24].copy_from_slice(&nf);
+                action.pv[32..48].copy_from_slice(&nf);
             }
         }),
         Err("Duplicate nullifier".into())
@@ -105,7 +105,7 @@ async fn each_nullifier_is_spent_once_and_a_repeated_one_is_refused() {
         checked(&|actions| {
             let nf = payment_nf(actions);
             if let Action::Consolidate(action) = &mut actions[1] {
-                action.pv[8..16].copy_from_slice(&nf);
+                action.pv[16..32].copy_from_slice(&nf);
             }
         }),
         Err("Duplicate nullifier".into())

@@ -142,7 +142,7 @@ describe("the relayer's wire contract", () => {
     const frame = frameRelaySubmission(built.submission, built.attachments);
     expect(toHex(await openTestFrame(quote, envelope))).toBe(toHex(frame));
     const fresh = relayEnqueue(quote, items(plain));
-    expect(fresh.envelope).toMatchObject({ version: 4, suite: 2 });
+    expect(fresh.envelope).toMatchObject({ version: 5, suite: 2 });
     expect(toHex(await openTestFrame(quote, fresh.envelope))).toBe(
       toHex(frame),
     );

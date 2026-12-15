@@ -55,12 +55,12 @@ export async function checkHolderWithdrawal(
 
   const before = { blockTag: receipt.blockNumber - 1 };
   const after = { blockTag: receipt.blockNumber };
-  // TransactPV uses big-endian digest words, then little-endian asset and share limbs.
+  // TransactPV uses sixteen little-endian limbs per digest, then little-endian asset and share limbs.
   const pv: bigint[] = [...args.pv];
-  assert.equal(pv.length, 76);
+  assert.equal(pv.length, 124);
   const selectedRoot = pvDigest(pv, 0);
-  const nullifiers = [pvDigest(pv, 8), pvDigest(pv, 16)];
-  const commitments = [24, 32, 40].map((offset) => pvDigest(pv, offset));
+  const nullifiers = [pvDigest(pv, 16), pvDigest(pv, 32)];
+  const commitments = [48, 64, 80].map((offset) => pvDigest(pv, offset));
   assert.notEqual(nullifiers[0], nullifiers[1]);
   assert.deepEqual(nullifiers, [spend.nf0, spend.nf1]);
   assert.deepEqual(commitments, [spend.cm0, spend.cm1, spend.cm2]);
@@ -71,8 +71,8 @@ export async function checkHolderWithdrawal(
       { length: count },
       (_, i) => (n >> (width * BigInt(i))) & ((1n << width) - 1n),
     );
-  assert.deepEqual(pv.slice(48, 54), limbs(BigInt(position), 6, 27n));
-  assert.deepEqual(pv.slice(54, 62), limbs(burned, 8, 16n));
+  assert.deepEqual(pv.slice(96, 102), limbs(BigInt(position), 6, 27n));
+  assert.deepEqual(pv.slice(102, 110), limbs(burned, 8, 16n));
   const context = await pool.transactCtx(
     recipient,
     ZeroAddress,
@@ -83,9 +83,9 @@ export async function checkHolderWithdrawal(
     args.expiry,
     before,
   );
-  assert.deepEqual(pv.slice(62, 70), [...context]);
-  assert.deepEqual(pv.slice(70, 75), Array.from(expected.scope, BigInt));
-  assert.equal(pv[75], 0n, "expected an ordinary withdrawal");
+  assert.deepEqual(pv.slice(110, 118), [...context]);
+  assert.deepEqual(pv.slice(118, 123), Array.from(expected.scope, BigInt));
+  assert.equal(pv[123], 0n, "expected an ordinary withdrawal");
 
   const rootBefore: bigint = await pool.rootTime(selectedRoot, before);
   const rootAfter: bigint = await pool.rootTime(selectedRoot, after);

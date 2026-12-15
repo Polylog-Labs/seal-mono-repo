@@ -4,7 +4,7 @@ import { Contract, getAddress, type ContractRunner } from "ethers";
 // The public immutables linking the pool to its direct and recursive verification programs.
 const links = {
   SealPool: {
-    hasher: "Poseidon1KB16",
+    hasher: "Blake3Path",
     verifier: "TransactVerifierP100T",
     consolidateVerifier: "ConsolidateVerifierP100T",
     rootVerifier: "BatchSettlement",

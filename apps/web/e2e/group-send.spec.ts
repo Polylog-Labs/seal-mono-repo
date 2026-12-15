@@ -132,7 +132,7 @@ async function relayer(
           newRoot: Boolean(body.newRoot),
           fee: (tier ? TIER_FEE[tier] : DIRECT_FEE).toString(),
           deadline: String(nowS() + (window ?? 600)),
-          ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+          ...(tier ? { route: "batch", tier, sizeClass: 393_216 } : {}),
         };
       };
       // The batch route answers every tier at every wait at once.

@@ -3,7 +3,7 @@
 //!
 //! Features: `prover` (proving, traces, keys, generators) and `verifier` (`verify`: the native
 //! verifier of the direct proofs, SPEC §5.7), both default, and `hash` (`hash`, `note`,
-//! `pending`, `statement`: Poseidon1 and the note functions, SPEC §0.2, §1.4–§1.7), which
+//! `pending`, `statement`: BLAKE3 and the note functions, SPEC §0.2, §1.4–§1.7), which
 //! `prover` includes. A relayer takes `default-features = false, features = ["verifier"]` to
 //! verify, and adds `"hash"` to recompute a commitment or a nullifier.
 

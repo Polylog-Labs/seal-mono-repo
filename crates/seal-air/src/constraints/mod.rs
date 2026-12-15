@@ -2,9 +2,9 @@
 //! constraints it emits and their degree (the symbolic degree multiple, before any row
 //! selector the caller applies); the unit tests check both.
 
+pub mod blake3;
 pub mod merkle;
 pub mod note;
-pub mod poseidon;
 pub mod public;
 pub mod register;
 pub mod value;

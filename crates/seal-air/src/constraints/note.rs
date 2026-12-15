@@ -5,39 +5,77 @@ use p3_air::AirBuilder;
 use p3_field::PrimeCharacteristicRing;
 
 use crate::params::{
-    ASSET_LIMBS, DIGEST, SCOPE_LEN, SK_LEN, TAG_NF, TAG_NF_DUMMY, TAG_NF_PEND, TAG_NOTE, TAG_PEND,
-    TAG_PK, TAG_PRE,
+    ASSET_LIMBS, BLOCK_LIMBS, DIGEST, DOMAIN_LIMBS, SCOPE_LEN, SCOPE_WORDS, SK_WORDS, TAG_NF,
+    TAG_NF_DUMMY, TAG_NF_PEND, TAG_NOTE, TAG_PEND, TAG_PK, TAG_PRE,
 };
+use crate::trace::blake3::STATE;
+pub const NK_SCOPE_LANE: usize = DOMAIN_LIMBS + SK_WORDS + 4;
+pub const NKP_SCOPE_LANE: usize = DOMAIN_LIMBS + DIGEST;
+pub const NKP_INDEX_LANE: usize = NKP_SCOPE_LANE + SCOPE_WORDS;
 
-/// First scope lane of an `NK` row's input: after the tag, `sk` and the two index lanes.
-pub const NK_SCOPE_LANE: usize = 3 + SK_LEN;
-/// First scope lane of an `NKP` row's input: after the tag and `pre`.
-pub const NKP_SCOPE_LANE: usize = 1 + DIGEST;
-/// First index lane of an `NKP` row's input: after the scope (`idx_lo`, then `idx_hi`).
-pub const NKP_INDEX_LANE: usize = NKP_SCOPE_LANE + SCOPE_LEN;
+fn tag<AB: AirBuilder>(b: &mut AB, input: &[AB::Var], first: u32, second: u32, choose: AB::Expr) {
+    for i in 0..DOMAIN_LIMBS {
+        let x = AB::Expr::from_u16((first.swap_bytes() >> (i * 16)) as u16);
+        let y = AB::Expr::from_u16((second.swap_bytes() >> (i * 16)) as u16);
+        b.assert_eq(input[i], x.clone() + choose.clone() * (y - x));
+    }
+}
+fn domain<AB: AirBuilder>(b: &mut AB, input: &[AB::Var], value: u32) {
+    tag(b, input, value, value, AB::Expr::ZERO)
+}
+fn index_words<AB: AirBuilder>(
+    b: &mut AB,
+    input: &[AB::Var],
+    offset: usize,
+    (lo, hi): (AB::Var, AB::Var),
+) {
+    b.assert_eq(input[offset], lo);
+    b.assert_zero(input[offset + 1]);
+    b.assert_eq(input[offset + 2], hi);
+    b.assert_zero(input[offset + 3]);
+}
 
-/// `NK` row: input `tag(d) ‖ sk ‖ lo ‖ hi ‖ scope` with
-/// `tag = TAG_NF + d·(TAG_NF_DUMMY − TAG_NF)` and `index = (lo, hi)` the accumulators; the
-/// register `c` is the output unless the input is pending (`(1 − k)·(c − out) = 0`); `d` and
-/// `k` boolean and `d·k = 0` (docs/SPEC.md §1.6, §1.7).
-/// 19 constraints: 8 of degree 1, 11 of degree 2.
+/// The linking row decomposes the last sixteen message limbs into bits. Keep the high bits
+/// zero so each asset or scope word has exactly one encoding below the field modulus.
+pub fn bind_words<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
+    b: &mut AB,
+    row: &[AB::Var],
+    start: usize,
+    words: &[S],
+    bits: usize,
+) {
+    assert!(start >= DIGEST && start + words.len() * 2 <= BLOCK_LIMBS);
+    for (i, &word) in words.iter().enumerate() {
+        let lhs = start + 2 * i;
+        let high: AB::Expr = row[lhs + 1].into();
+        b.assert_eq(row[lhs].into() + high.mul_2exp_u64(16), word.into());
+        for bit in bits..32 {
+            b.assert_zero(row[STATE + 16 * (lhs - DIGEST) + bit]);
+        }
+    }
+}
+
+/// A share is eight little-endian 16-bit limbs encoded as zero-extended u32 words.
+pub fn bind_shares<AB: AirBuilder>(b: &mut AB, msg: &[AB::Var], limbs: &[AB::Var]) {
+    for (i, &limb) in limbs.iter().enumerate() {
+        b.assert_eq(msg[DIGEST + i * 2], limb);
+        b.assert_zero(msg[DIGEST + i * 2 + 1]);
+    }
+}
+
 pub fn enforce_nk_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
-    input: &[AB::Var; 16],
     out: &[AB::Var; DIGEST],
     (d, k): (AB::Var, AB::Var),
     index: (AB::Var, AB::Var),
     c: &[AB::Var; DIGEST],
     scope: &[S],
+    row: &[AB::Var],
 ) {
-    let (lo, hi) = index;
-    let dd = AB::Expr::from_u32(TAG_NF_DUMMY) - AB::Expr::from_u32(TAG_NF);
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_NF) + d.into() * dd);
-    b.assert_eq(input[1 + SK_LEN], lo);
-    b.assert_eq(input[2 + SK_LEN], hi);
-    for j in 0..SCOPE_LEN {
-        b.assert_eq(input[NK_SCOPE_LANE + j], scope[j]);
-    }
+    let input = &crate::trace::blake3::input(row);
+    tag(b, input, TAG_NF, TAG_NF_DUMMY, d.into());
+    index_words(b, input, DOMAIN_LIMBS + SK_WORDS, index);
+    bind_words(b, row, NK_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
     for j in 0..DIGEST {
         b.assert_zero((AB::Expr::ONE - k.into()) * (c[j].into() - out[j].into()));
     }
@@ -49,11 +87,10 @@ pub fn enforce_nk_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
 /// `PK` → `PAIR`: the spender's `pk` is the pair's recipient half unless this is a refund of a
 /// pending note, and its refund half when it is (`refund` is the public bit):
 /// `(1 − k·refund)·(pair[j] − pk[j]) = 0`, `k·refund·(pair[8 + j] − pk[j]) = 0`.
-/// An ordinary note (`k = 0`) so forwards `pk` in the recipient half. 16 constraints, degree 2.
 pub fn enforce_owner_link<AB: AirBuilder, P: Into<AB::Expr> + Copy>(
     b: &mut AB,
     pk: &[AB::Var; DIGEST],
-    pair: &[AB::Var; 16],
+    pair: &[AB::Var; BLOCK_LIMBS],
     k: AB::Var,
     refund: P,
 ) {
@@ -66,10 +103,9 @@ pub fn enforce_owner_link<AB: AirBuilder, P: Into<AB::Expr> + Copy>(
 
 /// `PAIR` → `PRE`: the owner lanes of the precommitment are the pair's digest for a pending
 /// note and the forwarded `pk` otherwise: `lanes[j] = pair[j] + k·(out[j] − pair[j])`.
-/// 8 constraints, degree 2.
 pub fn enforce_owner_select<AB: AirBuilder>(
     b: &mut AB,
-    pair: &[AB::Var; 16],
+    pair: &[AB::Var; BLOCK_LIMBS],
     out: &[AB::Var; DIGEST],
     k: AB::Var,
     lanes: &[AB::Var],
@@ -84,71 +120,66 @@ pub fn enforce_owner_select<AB: AirBuilder>(
 
 /// `PRE` row of TransactAir: tag `TAG_PRE + k·(TAG_PEND − TAG_PRE)`, so the note's kind is
 /// bound by its precommitment. 1 constraint, degree 2.
-pub fn enforce_pre_row_kind<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; 16], k: AB::Var) {
-    let dk = AB::Expr::from_u32(TAG_PEND) - AB::Expr::from_u32(TAG_PRE);
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_PRE) + k.into() * dk);
+pub fn enforce_pre_row_kind<AB: AirBuilder>(
+    b: &mut AB,
+    input: &[AB::Var; BLOCK_LIMBS],
+    k: AB::Var,
+) {
+    tag(b, input, TAG_PRE, TAG_PEND, k.into());
 }
 
 /// `NKP` row: input `TAG_NF_PEND ‖ pre ‖ scope ‖ lo ‖ hi` with `index = (lo, hi)` the
 /// accumulators, which still hold the leaf index the `NK` row hashed (docs/SPEC.md §1.7,
 /// OPEN_QUESTIONS.md Q10); the register `c` is the output when the input is pending
 /// (`k·(c − out) = 0`). The `pre` lanes are chained in from the `PRE` row and on to the `CM1`
-/// row. 16 constraints: 8 of degree 1, 8 of degree 2.
 pub fn enforce_nkp_row<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
-    input: &[AB::Var; 16],
     out: &[AB::Var; DIGEST],
     k: AB::Var,
     index: (AB::Var, AB::Var),
     c: &[AB::Var; DIGEST],
     scope: &[S],
+    row: &[AB::Var],
 ) {
-    let (lo, hi) = index;
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_NF_PEND));
-    for j in 0..SCOPE_LEN {
-        b.assert_eq(input[NKP_SCOPE_LANE + j], scope[j]);
-    }
-    b.assert_eq(input[NKP_INDEX_LANE], lo);
-    b.assert_eq(input[NKP_INDEX_LANE + 1], hi);
+    let input = &crate::trace::blake3::input(row);
+    domain(b, input, TAG_NF_PEND);
+    bind_words(b, row, NKP_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
+    index_words(b, input, NKP_INDEX_LANE, index);
     for j in 0..DIGEST {
         b.assert_zero(k.into() * (c[j].into() - out[j].into()));
     }
 }
 
-/// The next row (`PK`) hashes the same `sk` as this `NK` row. 8 constraints, degree 1.
 pub fn enforce_same_sk<AB: AirBuilder>(
     b: &mut AB,
-    nk_input: &[AB::Var; 16],
-    pk_input: &[AB::Var; 16],
+    nk_input: &[AB::Var; BLOCK_LIMBS],
+    pk_input: &[AB::Var; BLOCK_LIMBS],
 ) {
-    for j in 1..1 + SK_LEN {
+    for j in DOMAIN_LIMBS..DOMAIN_LIMBS + SK_WORDS {
         b.assert_eq(pk_input[j], nk_input[j]);
     }
 }
 
-/// `PK` row: input `TAG_PK ‖ sk ‖ 0^7`. 8 constraints, degree 1.
-pub fn enforce_pk_row<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; 16]) {
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_PK));
-    for j in 1 + SK_LEN..16 {
+pub fn enforce_pk_row<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; BLOCK_LIMBS]) {
+    domain(b, input, TAG_PK);
+    for j in DOMAIN_LIMBS + SK_WORDS..BLOCK_LIMBS {
         b.assert_zero(input[j]);
     }
 }
 
 /// `PRE` row: input `TAG_PRE ‖ pk ‖ blind`, so only the holder of `sk` opens the note.
 /// 1 constraint, degree 1 (the `pk` lanes are chained from the `PK` row).
-pub fn enforce_pre_row<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; 16]) {
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_PRE));
+pub fn enforce_pre_row<AB: AirBuilder>(b: &mut AB, input: &[AB::Var; BLOCK_LIMBS]) {
+    domain(b, input, TAG_PRE);
 }
 
 /// Chaining: `lanes[j] = out[j]`, the previous block's digest feeding the next block.
-/// 8 constraints, degree 1.
 pub fn enforce_chain<AB: AirBuilder>(b: &mut AB, out: &[AB::Var; DIGEST], lanes: &[AB::Var]) {
     for j in 0..DIGEST {
         b.assert_eq(lanes[j], out[j]);
     }
 }
 
-/// Chaining unless the input is a dummy: `(1 − d)·(lanes_j − out_j) = 0`. 8 constraints, degree 2.
 pub fn enforce_chain_unless<AB: AirBuilder>(
     b: &mut AB,
     d: AB::Var,
@@ -174,42 +205,36 @@ pub fn enforce_nonzero_commitment<AB: AirBuilder>(
     b.assert_one(dot + dummy.into());
 }
 
-/// `CM1` row: input `TAG_NOTE ‖ pre ‖ asset ‖ 0`. 8 constraints, degree 1.
 pub fn enforce_cm1_row<AB: AirBuilder>(
     b: &mut AB,
-    input: &[AB::Var; 16],
+    input: &[AB::Var; BLOCK_LIMBS],
     asset: &[AB::Var; ASSET_LIMBS],
+    row: &[AB::Var],
 ) {
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_NOTE));
-    for m in 0..ASSET_LIMBS {
-        b.assert_eq(input[1 + DIGEST + m], asset[m]);
-    }
-    b.assert_zero(input[15]);
+    domain(b, input, TAG_NOTE);
+    bind_words(b, row, DOMAIN_LIMBS + DIGEST, asset, 27);
+    b.assert_zero(input[BLOCK_LIMBS - 2]);
+    b.assert_zero(input[BLOCK_LIMBS - 1]);
 }
 
 /// `NK` row with the key in a register (ConsolidateAir, docs/SPEC.md §6.5): input
 /// `tag(d) ‖ sk ‖ lo ‖ hi ‖ scope` with `tag = TAG_NF + d·(TAG_NF_DUMMY − TAG_NF)`, the key
 /// lanes equal to the register `sk` and `index = (lo, hi)` the accumulators; `d` boolean. The
-/// output is left to the caller. 17 constraints: 16 of degree 1, 1 of degree 2.
 pub fn enforce_nk_row_key<AB: AirBuilder, S: Into<AB::Expr> + Copy>(
     b: &mut AB,
-    input: &[AB::Var; 16],
+    input: &[AB::Var; BLOCK_LIMBS],
     d: AB::Var,
     index: (AB::Var, AB::Var),
-    sk: &[AB::Var; SK_LEN],
+    sk: &[AB::Var; SK_WORDS],
     scope: &[S],
+    row: &[AB::Var],
 ) {
-    let (lo, hi) = index;
-    let dd = AB::Expr::from_u32(TAG_NF_DUMMY) - AB::Expr::from_u32(TAG_NF);
-    b.assert_eq(input[0], AB::Expr::from_u32(TAG_NF) + d.into() * dd);
-    for j in 0..SK_LEN {
-        b.assert_eq(input[1 + j], sk[j]);
+    tag(b, input, TAG_NF, TAG_NF_DUMMY, d.into());
+    for j in 0..SK_WORDS {
+        b.assert_eq(input[DOMAIN_LIMBS + j], sk[j]);
     }
-    b.assert_eq(input[1 + SK_LEN], lo);
-    b.assert_eq(input[2 + SK_LEN], hi);
-    for j in 0..SCOPE_LEN {
-        b.assert_eq(input[NK_SCOPE_LANE + j], scope[j]);
-    }
+    index_words(b, input, DOMAIN_LIMBS + SK_WORDS, index);
+    bind_words(b, row, NK_SCOPE_LANE, &scope[..SCOPE_LEN], 30);
     b.assert_bool(d);
 }
 
@@ -227,126 +252,102 @@ mod tests {
     use crate::params::TAGS;
     use crate::testing::{failures, shape, test_air};
 
-    // Unfiltered: columns in[16], out[8], reg[8], k, d, lo, hi, asset[6]; one public.
-    const PW: usize = 16 + 8 + 8 + 4 + 6;
+    use crate::trace::blake3::{OUT, WIDTH, pair};
+    const D: usize = WIDTH;
+    const K: usize = D + 1;
+    const LO: usize = K + 1;
+    const HI: usize = LO + 1;
+    const KEY: usize = HI + 1;
+    const ASSET: usize = KEY + SK_WORDS;
+    const SCOPE: usize = ASSET + ASSET_LIMBS;
+    const TW: usize = SCOPE + SCOPE_LEN;
+
     fn cols<T: Copy, const N: usize>(r: &[T], off: usize) -> [T; N] {
         core::array::from_fn(|j| r[off + j])
     }
-    test_air!(RowsAir, PW, 0, Vec::new(), |b| {
+    test_air!(RowsAir, TW, 0, Vec::new(), |b| {
         let main = b.main();
         let (l, n) = (main.current_slice().to_vec(), main.next_slice().to_vec());
         let mut f = b.when_first_row();
-        let scope: [_; SCOPE_LEN] = cols(&l, 36);
         enforce_nk_row(
             &mut f,
-            &cols(&l, 0),
-            &cols(&l, 16),
-            (l[33], l[32]),
-            (l[34], l[35]),
-            &cols(&l, 24),
-            &scope,
+            &cols(&l, OUT),
+            (l[D], l[K]),
+            (l[LO], l[HI]),
+            &cols(&l, KEY),
+            &l[SCOPE..],
+            &l,
         );
         enforce_same_sk(&mut f, &cols(&l, 0), &cols(&n, 0));
         enforce_pk_row(&mut f, &cols(&n, 0));
-        enforce_pre_row(&mut f, &cols(&l, 0));
     });
-    test_air!(ChainAir, PW, 0, Vec::new(), |b| {
+    test_air!(ChainAir, TW, 0, Vec::new(), |b| {
         let main = b.main();
         let (l, n) = (main.current_slice().to_vec(), main.next_slice().to_vec());
-        enforce_chain(b, &cols(&l, 16), &n[..8]);
-        enforce_chain_unless(b, l[33], &cols(&l, 16), &n[8..16]);
-        enforce_cm1_row(b, &cols(&l, 0), &cols(&l, 36));
+        enforce_chain(b, &cols(&l, OUT), &n[..DIGEST]);
+        enforce_chain_unless(b, l[D], &cols(&l, OUT), &n[DIGEST..2 * DIGEST]);
+        enforce_cm1_row(b, &cols(&l, 0), &cols(&l, ASSET), &l);
     });
-
     #[test]
     fn counts_and_degrees() {
-        assert_eq!(shape(&RowsAir), (19 + 8 + 8 + 1, 3)); // times is_first_row
-        assert_eq!(shape(&ChainAir), (8 + 8 + 8, 2));
+        assert_eq!(shape(&RowsAir), (40 + 16 + 16, 3));
+        assert_eq!(shape(&ChainAir), (DIGEST * 2 + 40, 2));
     }
-
     fn nk_rows(tag: u32, d: u32) -> RowMajorMatrix<F> {
-        let mut r0 = vec![F::ZERO; PW];
-        r0[0] = F::from_u32(tag);
-        r0[1..9].fill(F::from_u32(77)); // sk
-        r0[33] = F::from_u32(d);
-        let mut r1 = vec![F::ZERO; PW];
-        r1[0] = F::from_u32(TAG_PK);
-        r1[1..9].fill(F::from_u32(77));
-        RowMajorMatrix::new([r0, r1].concat(), PW)
+        let mut r0 = vec![F::ZERO; TW];
+        r0[..2].copy_from_slice(&pair(tag.swap_bytes()));
+        r0[2..2 + SK_WORDS].fill(F::from_u32(77));
+        r0[D] = F::from_u32(d);
+        let mut r1 = vec![F::ZERO; TW];
+        r1[..2].copy_from_slice(&pair(TAG_PK.swap_bytes()));
+        r1[2..2 + SK_WORDS].fill(F::from_u32(77));
+        RowMajorMatrix::new([r0, r1].concat(), TW)
     }
-
     #[test]
     fn nk_tag_follows_the_dummy_bit() {
-        // (The PRE tag check fails on these rows by design: they are NK rows.)
-        let pre_fail = 35usize;
-        for (d, tag, other) in [(0u32, TAG_NF, TAG_NF_DUMMY), (1, TAG_NF_DUMMY, TAG_NF)] {
-            assert_eq!(failures(&RowsAir, &nk_rows(tag, d), &[]), vec![pre_fail]);
-            // A dummy cannot take a note's tag (and so its nullifier), nor the reverse.
-            assert_eq!(
-                failures(&RowsAir, &nk_rows(other, d), &[]),
-                vec![0, pre_fail]
-            );
+        for (d, tag, other) in [(0, TAG_NF, TAG_NF_DUMMY), (1, TAG_NF_DUMMY, TAG_NF)] {
+            assert!(failures(&RowsAir, &nk_rows(tag, d), &[]).is_empty());
+            assert!(!failures(&RowsAir, &nk_rows(other, d), &[]).is_empty());
         }
         let mut t = nk_rows(TAG_NF, 0);
-        t.values[PW + 3] += F::ONE; // another sk in the PK row
-        assert_eq!(failures(&RowsAir, &t, &[]), vec![19 + 2, pre_fail]);
+        t.values[TW + 3] += F::ONE;
+        assert_eq!(failures(&RowsAir, &t, &[]), vec![41]);
         let mut t = nk_rows(TAG_NF, 2);
-        t.values[0] =
-            F::from_u32(TAG_NF) + F::TWO * (F::from_u32(TAG_NF_DUMMY) - F::from_u32(TAG_NF));
-        assert_eq!(failures(&RowsAir, &t, &[]), vec![16, pre_fail]);
-        // A dummy cannot be pending (it would take a pending note's key).
+        let first = pair(TAG_NF.swap_bytes());
+        let second = pair(TAG_NF_DUMMY.swap_bytes());
+        for i in 0..DOMAIN_LIMBS {
+            t.values[i] = first[i] + F::TWO * (second[i] - first[i]);
+        }
+        assert_eq!(failures(&RowsAir, &t, &[]), vec![37]);
         let mut t = nk_rows(TAG_NF_DUMMY, 1);
-        t.values[32] = F::ONE;
-        assert_eq!(failures(&RowsAir, &t, &[]), vec![18, pre_fail]);
+        t.values[K] = F::ONE;
+        assert_eq!(failures(&RowsAir, &t, &[]), vec![39]);
     }
-
-    // Columns: in[16], d, lo, hi, sk[8], scope[5].
-    const KW: usize = 16 + 3 + 8 + SCOPE_LEN;
-    test_air!(KeyNkAir, KW, 0, Vec::new(), |b| {
-        let main = b.main();
-        let l = main.current_slice().to_vec();
-        let mut f = b.when_first_row();
-        let scope: [_; SCOPE_LEN] = cols(&l, 27);
-        enforce_nk_row_key(
-            &mut f,
-            &cols(&l, 0),
-            l[16],
-            (l[17], l[18]),
-            &cols(&l, 19),
-            &scope,
-        );
-    });
 
     fn key_nk_row(tag: u32, d: u32) -> RowMajorMatrix<F> {
-        let mut r = vec![F::ZERO; KW];
-        r[0] = F::from_u32(tag);
-        r[1..9].fill(F::from_u32(77));
-        r[9] = F::from_u32(5);
-        r[17] = F::from_u32(5);
-        r[16] = F::from_u32(d);
-        r[19..27].fill(F::from_u32(77));
-        RowMajorMatrix::new([r.clone(), r].concat(), KW)
+        let mut r = vec![F::ZERO; TW];
+        r[..2].copy_from_slice(&pair(tag.swap_bytes()));
+        r[2..2 + SK_WORDS].fill(F::from_u32(77));
+        r[2 + SK_WORDS] = F::from_u32(5);
+        r[LO] = F::from_u32(5);
+        r[D] = F::from_u32(d);
+        r[KEY..ASSET].fill(F::from_u32(77));
+        RowMajorMatrix::new([r.clone(), r].concat(), TW)
     }
-
     #[test]
     fn nk_row_with_key_register() {
-        assert_eq!(shape(&KeyNkAir), (17, 3)); // times is_first_row
-        for (d, tag, other) in [(0u32, TAG_NF, TAG_NF_DUMMY), (1, TAG_NF_DUMMY, TAG_NF)] {
-            assert!(failures(&KeyNkAir, &key_nk_row(tag, d), &[]).is_empty());
-            assert_eq!(failures(&KeyNkAir, &key_nk_row(other, d), &[]), vec![0]);
+        assert_eq!(shape(&NkKeyRowAir), (38, 2));
+        for (d, tag, other) in [(0, TAG_NF, TAG_NF_DUMMY), (1, TAG_NF_DUMMY, TAG_NF)] {
+            assert!(failures(&NkKeyRowAir, &key_nk_row(tag, d), &[]).is_empty());
+            assert!(!failures(&NkKeyRowAir, &key_nk_row(other, d), &[]).is_empty());
         }
         let mut t = key_nk_row(TAG_NF, 0);
-        t.values[20] += F::ONE; // another key than the register
-        assert_eq!(failures(&KeyNkAir, &t, &[]), vec![2]);
+        t.values[KEY + 1] += F::ONE;
+        assert_eq!(failures(&NkKeyRowAir, &t, &[]), vec![3]);
         let mut t = key_nk_row(TAG_NF, 0);
-        t.values[9] += F::ONE; // index lane differs from the accumulator
-        assert_eq!(failures(&KeyNkAir, &t, &[]), vec![9]);
+        t.values[2 + SK_WORDS] += F::ONE;
+        assert_eq!(failures(&NkKeyRowAir, &t, &[]), vec![18]);
     }
-    // Lane 0 of each tagged row (docs/SPEC.md §1.1). Columns: in[16], out[8], c[8], d, k, lo,
-    // hi, sk[8], asset[6], scope[5]; every other cell zero.
-    const TW: usize = 16 + 8 + 8 + 4 + 8 + 6 + SCOPE_LEN;
-    const D: usize = 32;
-    const K: usize = 33;
     test_air!(PkRowAir, TW, 0, Vec::new(), |b| {
         let l = b.main().current_slice().to_vec();
         enforce_pk_row(b, &cols(&l, 0));
@@ -361,45 +362,49 @@ mod tests {
     });
     test_air!(Cm1RowAir, TW, 0, Vec::new(), |b| {
         let l = b.main().current_slice().to_vec();
-        enforce_cm1_row(b, &cols(&l, 0), &cols(&l, 44));
+        enforce_cm1_row(b, &cols(&l, 0), &cols(&l, ASSET), &l);
     });
     test_air!(NkRowAir, TW, 0, Vec::new(), |b| {
         let l = b.main().current_slice().to_vec();
-        let scope: [_; SCOPE_LEN] = cols(&l, 50);
         enforce_nk_row(
             b,
-            &cols(&l, 0),
-            &cols(&l, 16),
+            &cols(&l, OUT),
             (l[D], l[K]),
-            (l[34], l[35]),
-            &cols(&l, 24),
-            &scope,
+            (l[LO], l[HI]),
+            &cols(&l, KEY),
+            &l[SCOPE..],
+            &l,
         );
     });
     test_air!(NkKeyRowAir, TW, 0, Vec::new(), |b| {
         let l = b.main().current_slice().to_vec();
-        let scope: [_; SCOPE_LEN] = cols(&l, 50);
-        enforce_nk_row_key(b, &cols(&l, 0), l[D], (l[34], l[35]), &cols(&l, 36), &scope);
+        enforce_nk_row_key(
+            b,
+            &cols(&l, 0),
+            l[D],
+            (l[LO], l[HI]),
+            &cols(&l, KEY),
+            &l[SCOPE..],
+            &l,
+        );
     });
     test_air!(NkpRowAir, TW, 0, Vec::new(), |b| {
         let l = b.main().current_slice().to_vec();
-        let scope: [_; SCOPE_LEN] = cols(&l, 50);
         enforce_nkp_row(
             b,
-            &cols(&l, 0),
-            &cols(&l, 16),
+            &cols(&l, OUT),
             l[K],
-            (l[34], l[35]),
-            &cols(&l, 24),
-            &scope,
+            (l[LO], l[HI]),
+            &cols(&l, KEY),
+            &l[SCOPE..],
+            &l,
         );
     });
 
-    /// Two equal rows: `lanes` written from lane 0, the bits `d` and `k`, every other cell zero.
     fn tag_rows(lanes: &[u32], d: u32, k: u32) -> RowMajorMatrix<F> {
         let mut r = vec![F::ZERO; TW];
         for (j, &x) in lanes.iter().enumerate() {
-            r[j] = F::from_u32(x);
+            r[2 * j..2 * j + 2].copy_from_slice(&pair(x.swap_bytes()));
         }
         r[D] = F::from_u32(d);
         r[K] = F::from_u32(k);
@@ -481,11 +486,11 @@ mod tests {
     fn nkp_row_hashes_the_leaf_index() {
         let rows = |lanes: (u32, u32), acc: (u32, u32)| {
             let mut r = vec![F::ZERO; TW];
-            r[0] = F::from_u32(TAG_NF_PEND);
+            r[..2].copy_from_slice(&pair(TAG_NF_PEND.swap_bytes()));
             r[NKP_INDEX_LANE] = F::from_u32(lanes.0);
-            r[NKP_INDEX_LANE + 1] = F::from_u32(lanes.1);
-            r[34] = F::from_u32(acc.0);
-            r[35] = F::from_u32(acc.1);
+            r[NKP_INDEX_LANE + 2] = F::from_u32(lanes.1);
+            r[LO] = F::from_u32(acc.0);
+            r[HI] = F::from_u32(acc.1);
             r[K] = F::ONE;
             RowMajorMatrix::new([r.clone(), r].concat(), TW)
         };

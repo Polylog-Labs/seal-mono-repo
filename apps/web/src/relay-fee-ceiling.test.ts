@@ -388,7 +388,7 @@ it.each(["direct", "batch"] as const)(
         ),
         route,
         transport: "private-queue",
-        sizeClass: batch ? 196608 : 98304,
+        sizeClass: batch ? 393_216 : 196_608,
       };
       return Response.json(batch ? { quotes: [{ quote, window }] } : quote);
     });

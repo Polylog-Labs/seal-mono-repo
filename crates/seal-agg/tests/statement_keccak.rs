@@ -10,7 +10,7 @@ use seal_agg::child::{Child, Transact};
 
 #[test]
 fn k_keccak_absorbs_the_ordered_montgomery_bytes() {
-    for (slots, blocks) in [(8, 18), (16, 36)] {
+    for (slots, blocks) in [(8, 30), (16, 59)] {
         let width = slots * Transact::SLOT_PV;
         let mut builder = CircuitBuilder::<EF>::new();
         // Use the private inputs, ALU claims and Base exports that K uses.
@@ -52,7 +52,7 @@ fn k_keccak_absorbs_the_ordered_montgomery_bytes() {
         let mut padded: Vec<u8> = F::into_byte_stream(values.iter().copied())
             .into_iter()
             .collect();
-        assert_eq!(padded.len(), slots * 304);
+        assert_eq!(padded.len(), slots * 496);
         padded.push(1);
         padded.resize(blocks * KECCAK256_RATE_BYTES, 0);
         *padded.last_mut().unwrap() |= 0x80;

@@ -2,17 +2,19 @@
 //! (optionally with one private input corrupted), and prepare a prover for an output config
 //! that is not a `FriRecursionConfig` (the keccak final layer).
 
+use crate::blake3_table::CompressionTable;
+use crate::serialize::SerializeTable;
 use p3_circuit::{Circuit, CircuitRunner, Traces};
 use p3_circuit_prover::batch_stark_prover::{
-    AirVariant, RecomposeAirBuilder, RecomposeProver, poseidon1_air_builders_d5,
-    poseidon1_preprocessor, poseidon1_table_provers_d5, recompose_preprocessor,
+    AirVariant, Blake3CompressPreprocessor, RecomposeAirBuilder, RecomposeProver,
+    recompose_preprocessor,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{BatchStarkProver, ConstraintProfile, PreparedCircuitProver};
 use p3_field::PrimeCharacteristicRing;
 use p3_recursion::ProveNextLayerParams;
 
-use crate::cfg::{EF, F, KeccakStark, OuterCfg, PERM_CFG};
+use crate::cfg::{EF, F, KeccakStark, OuterCfg};
 
 /// Public and private input vectors of one verified input, as `prove_next_layer` packs them.
 #[macro_export]
@@ -48,7 +50,7 @@ pub fn run(
     runner.run().map_err(|e| format!("{e:?}"))
 }
 
-/// The prover the D5 Poseidon1 backend would build (`FriRecursionBackendD5::non_primitive_*`,
+/// The prover the D5 BLAKE3 backend would build (`FriRecursionBackendD5::non_primitive_*`,
 /// `recursion::build_layer_prover`), for a concrete output config.
 macro_rules! prepare_fn {
     ($name:ident, $SC:ty) => {
@@ -63,16 +65,16 @@ macro_rules! prepare_fn {
                     ConstraintProfile::Standard => AirVariant::Baseline,
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
-            for p in poseidon1_table_provers_d5::<$SC>(PERM_CFG) {
-                prover.register_table_prover(p);
-            }
+            prover.register_table_prover(Box::new(CompressionTable));
+            prover.register_table_prover(Box::new(SerializeTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
-                poseidon1_preprocessor::<F>(),
+                Box::new(Blake3CompressPreprocessor),
+                Box::new(SerializeTable),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$SC, 5>>> =
-                poseidon1_air_builders_d5::<$SC>();
+                vec![Box::new(CompressionTable), Box::new(SerializeTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             prover
                 .prepare_circuit::<EF, 5>(circuit, &preps, &builders, params.constraint_profile)

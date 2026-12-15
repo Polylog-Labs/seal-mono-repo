@@ -692,7 +692,7 @@ where
         let lifted = commitment.to_observation_targets();
         let cap: Vec<Vec<Target>> = crate::pcs::fri::commitment_cap_rows_from_lifted::<BF, EF>(
             circuit,
-            params.permutation_config(),
+            params.permutation_config().into(),
             &lifted,
         );
 

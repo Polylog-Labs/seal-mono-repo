@@ -1,61 +1,55 @@
-//! Poseidon1-16 over KoalaBear and the statement's hash functions (docs/SPEC.md §0.2).
-
+//! Full unkeyed BLAKE3. Every digest is exactly 32 bytes, including the high bits.
+use crate::F;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
+pub use seal_air::params::{BLOCK_LIMBS, DEPTH, DIGEST};
 use std::sync::LazyLock;
 
-use p3_field::{PrimeCharacteristicRing, PrimeField32};
-use p3_koala_bear::{Poseidon1KoalaBear, default_koalabear_poseidon1_16};
-use p3_symmetric::Permutation;
-
-use crate::F;
-
-pub use seal_air::params::{DEPTH, DIGEST};
+/// On-disk root keys must not cross hash suites. The EVM statement remains
+/// sixteen Keccak limbs, so its width alone cannot identify a compatible key.
+pub const ROOT_KEY_HEADER: &[u8] = b"SEAL-ROOT-BLAKE3\x01";
 
 pub type Digest = [F; DIGEST];
+pub type Block = [F; BLOCK_LIMBS];
 
-static PERM: LazyLock<Poseidon1KoalaBear<16>> = LazyLock::new(default_koalabear_poseidon1_16);
-
-/// The Poseidon1-16 permutation with Plonky3's KoalaBear constants (8 full + 20 partial rounds).
-pub fn permute(state: [F; 16]) -> [F; 16] {
-    PERM.permute(state)
+/// Split a canonical field element before using it in a byte string or public input.
+pub fn words(x: F) -> [F; 2] {
+    seal_air::trace::blake3::pair(x.as_canonical_u32())
+}
+pub fn write_words(dst: &mut [F], src: &[F]) {
+    assert_eq!(dst.len(), src.len() * 2);
+    for (pair, word) in dst.chunks_exact_mut(2).zip(src) {
+        pair.copy_from_slice(&words(*word));
+    }
 }
 
-/// Truncated permutation: `H(l ‖ r)[0..8]`. Merkle node compression.
-pub fn compress(l: &Digest, r: &Digest) -> Digest {
-    let mut s = [F::ZERO; 16];
-    s[..DIGEST].copy_from_slice(l);
-    s[DIGEST..].copy_from_slice(r);
-    truncate(&permute(s))
-}
-
-/// The `bytes32` encoding of a digest: eight big-endian 32-bit limbs, limb 0 first
-/// (docs/SPEC.md §0.3).
 pub fn digest_word(d: &Digest) -> [u8; 32] {
-    let mut w = [0u8; 32];
-    for (i, x) in d.iter().enumerate() {
-        w[4 * i..4 * i + 4].copy_from_slice(&x.as_canonical_u32().to_be_bytes());
+    let mut result = [0; 32];
+    for (bytes, limb) in result.chunks_exact_mut(2).zip(d) {
+        let x = u16::try_from(limb.as_canonical_u32()).expect("digest limb must fit in 16 bits");
+        bytes.copy_from_slice(&x.to_le_bytes());
     }
-    w
+    result
 }
 
-/// The digest of a `bytes32` (the inverse of [`digest_word`]), or `None` when a limb is not
-/// canonical (≥ p).
-pub fn word_digest(w: &[u8; 32]) -> Option<Digest> {
-    let mut d = [F::ZERO; DIGEST];
-    for (i, x) in d.iter_mut().enumerate() {
-        let v = u32::from_be_bytes(w[4 * i..4 * i + 4].try_into().expect("4 bytes"));
-        if v >= F::ORDER_U32 {
-            return None;
-        }
-        *x = F::new(v);
+pub fn from_bytes(w: &[u8; 32]) -> Digest {
+    core::array::from_fn(|i| F::from_u16(u16::from_le_bytes([w[2 * i], w[2 * i + 1]])))
+}
+
+pub fn hash_block(input: &Block) -> Digest {
+    let mut bytes = [0; 64];
+    for (b, half) in bytes.chunks_exact_mut(32).zip(input.chunks_exact(DIGEST)) {
+        b.copy_from_slice(&digest_word(half.try_into().unwrap()));
     }
-    Some(d)
+    from_bytes(blake3::hash(&bytes).as_bytes())
 }
 
-pub fn truncate(state: &[F; 16]) -> Digest {
-    state[..DIGEST].try_into().unwrap()
+pub fn compress(l: &Digest, r: &Digest) -> Digest {
+    let mut block = [F::ZERO; BLOCK_LIMBS];
+    block[..DIGEST].copy_from_slice(l);
+    block[DIGEST..].copy_from_slice(r);
+    hash_block(&block)
 }
 
-/// `zeros[0]` is the empty leaf (eight zeros); `zeros[i + 1] = compress(zeros[i], zeros[i])`.
 pub static ZEROS: LazyLock<[Digest; DEPTH + 1]> = LazyLock::new(|| {
     let mut z = [[F::ZERO; DIGEST]; DEPTH + 1];
     for i in 0..DEPTH {

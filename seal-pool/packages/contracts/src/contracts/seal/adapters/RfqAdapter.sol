@@ -71,7 +71,7 @@ contract RfqAdapter {
     /// One party's leg: its proof and the ctx fields not fixed by the trade.
     struct Leg {
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         address relayer;
         uint256 fee;
         bytes32 memoHash;
@@ -147,7 +147,7 @@ contract RfqAdapter {
 
     /// Every nullifier of the pair unspent and named once, so a pair one party already spent
     /// elsewhere fails on storage reads, before any proof is verified. The pool checks again.
-    function _unspent(uint256[76] calldata a, uint256[76] calldata b) private view {
+    function _unspent(uint256[124] calldata a, uint256[124] calldata b) private view {
         bytes32[4] memory nf = [
             TransactPV.nullifier(a, 0),
             TransactPV.nullifier(a, 1),

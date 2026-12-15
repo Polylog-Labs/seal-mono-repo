@@ -1,7 +1,7 @@
 //! The child relation of a batch: the AIR its client proofs are for, the statement size per
 //! slot, witness → proof, and the padding witness. The aggregator, its layers and the root key
 //! depend on the child only through [`Child`]. The one child is [`Transact`]
-//! (`TransactAir<2, 3>`, 76 public values per slot; docs/SPEC.md §2, §7, §B).
+//! (`TransactAir<2, 3>`, 124 public values per slot; docs/SPEC.md §2, §7, §B).
 //!
 //! The root statement is always the 16-limb keccak digest of the slots' public values
 //! (§B.5), whatever [`Child::SLOT_PV`] is, so the root verifier's statement does not change
@@ -89,8 +89,8 @@ impl<C: Child> ClientProof<C> {
     }
 }
 
-/// The transact relation, `TransactAir<2, 3>` (docs/SPEC.md §2.2): 76 public values per
-/// slot, `root[8] ‖ nf[2][8] ‖ cmOut[3][8] ‖ pubAsset[6] ‖ publicOut[8] ‖ ctx[8] ‖ scope[5] ‖
+/// The transact relation, `TransactAir<2, 3>` (docs/SPEC.md §2.2): 124 public values per
+/// slot, `root[16] ‖ nf[2][16] ‖ cmOut[3][16] ‖ pubAsset[6] ‖ publicOut[8] ‖ ctx[8] ‖ scope[5] ‖
 /// refund`.
 pub struct Transact;
 
@@ -102,7 +102,7 @@ static TRANSACT_AIR: LazyLock<RecAir<TransactAir>> = LazyLock::new(|| RecAir(Tra
 impl Child for Transact {
     type Air = TransactAir;
     type Witness = TransactWitness;
-    const SLOT_PV: usize = 76;
+    const SLOT_PV: usize = 124;
 
     fn rec_air() -> &'static RecAir<TransactAir> {
         &TRANSACT_AIR

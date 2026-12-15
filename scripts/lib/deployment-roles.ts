@@ -8,7 +8,7 @@ export function verifyDeploymentRoles(
 ) {
   const roles = {
     pool: "SealPool",
-    hasher: "Poseidon1KB16",
+    hasher: "Blake3Path",
     transactVerifier: "TransactVerifierP100T",
     transactStage: "TransactConstraintsP100T",
     consolidateVerifier: "ConsolidateVerifierP100T",

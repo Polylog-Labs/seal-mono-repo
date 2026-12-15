@@ -1,5 +1,14 @@
 # Specification: the multi-asset transact pool
 
+## Research branch
+
+This branch evaluates a full BLAKE3 replacement. Existing deployments use a different
+statement, tree, address suite and verifier. **Do not send funds to an address
+created with this branch.** The [migration notes](BLAKE3.md) describe the new byte
+encodings and supersede the historical layout, cost and deployment information below.
+Published WASM pins, batch keys, proofs and formal coverage for the prior protocol do
+not qualify a new deployment. Rebuild and validate them together before release.
+
 This specification defines the proof statements, verifier inputs and pool transitions
 for SealPool. Paths start at the repository root. Run `just` commands from that directory.
 
@@ -51,7 +60,7 @@ transaction gas rules are separate settings.
 | Calldata encoding of a direct proof | `crates/seal-core/src/evm/encode.rs` |
 | Flat reference verifier (mirrors the Solidity verifiers step by step) | `crates/seal-core/src/evm/verify.rs` |
 | Direct verifier generator | `crates/seal-core/src/evm/verifier_sol.rs`, templates in `crates/seal-core/src/evm/templates/` (§5.1, §6.9) |
-| Hasher generator | `crates/seal-core/src/evm/poseidon_sol.rs` (§0.5) |
+| Hasher generator | `crates/seal-core/src/evm/blake3_sol.rs` (§0.5) |
 | Aggregator, root verifier reference and generator | `crates/seal-agg` (§A) |
 | Client layer: note files, JSON witnesses, proving with calldata | `crates/seal-client` (§7) |
 | CLI | `crates/seal-stark-cli` (`seal-stark`) |
@@ -65,42 +74,30 @@ transaction gas rules are separate settings.
 
 **Field.** KoalaBear, p = 2^31 − 2^24 + 1 = 0x7f000001.
 
-**Hash.**
-* `perm` (`hash::permute`) is Poseidon1 of width 16, with Plonky3's KoalaBear constants
-  (`default_koalabear_poseidon1_16`): x^3, 8 full rounds and 20 partial rounds.
-* A digest is 8 elements (about 248 bits, about 124 bits of collision resistance).
-* `out(x) = perm(x)[0..8]`, and `compress(l, r) = out(l ‖ r)`.
+**Hash.** The note and tree hash is standard, unkeyed [BLAKE3](https://c2sp.org/BLAKE3).
+Each call hashes one 64-byte message and takes the first 32 output bytes. The compression
+uses the IV, chunk counter 0, block length 64, flags 11 (CHUNK_START, CHUNK_END and ROOT)
+and all seven rounds. The final XOR is part of the digest.
 
-**Why Poseidon1.** Poseidon2-16 has the same AIR width and constraint count and the same
-verification calldata; it is cheaper only in the on-chain hasher (about 0.3M gas per deposit
-at depth 32, an estimate). Poseidon2's margin has been eroded (ePrint 2026/306,
-`OPEN_QUESTIONS.md` Q2), Poseidon1 keeps an MDS matrix in every round, and the pool is
-immutable, so the hash cannot change after deployment.
-
-**Notation.** `‖` is concatenation of field elements, `0^n` n zeros. Every hash in §1–§6 is
-fixed-length. Every hash of a first block (`out(TAG ‖ …)`) starts with a domain tag in lane 0
-of its permutation. Four 16 → 8 compressions of two digests carry no tag: tree nodes (§0.3),
-the second block of `cm` (§1.4), `nf` (§1.5, §1.7) and `pair` (§1.7); §1.1 lists them. A hash of
-more than 16 elements is a two-block Merkle–Damgård chain over the truncated permutation:
-`compress(out(block₀), block₁)`, where `block₀` carries the tag. This is the same 16 → 8
-compression as the tree nodes, so it rests on the same assumption (the truncated permutation
-is collision resistant, about 124 bits).
+**Notation.** `‖` concatenates bytes. A tag is four ASCII bytes. A digest is the raw
+32 bytes. Other inputs in the note formulas are canonical little-endian u32 words,
+including all zero padding words. `out(m)` hashes exactly 64 bytes. `compress(l, r)`
+is `out(l ‖ r)`. The two calls in a note commitment are separate BLAKE3 invocations.
+The second call hashes the full first digest followed by eight zero-extended share
+limbs. See the [input table](BLAKE3.md#hash-inputs) for the remaining messages.
 
 ### 0.3 The tree
 
 * Depth 32 (`OPEN_QUESTIONS.md` Q5). A leaf is a note commitment (§1.4).
 * `node = compress(left, right)`.
-* The empty leaf is eight zeros, and `zero(l + 1) = compress(zero(l), zero(l))`. The 33 zero
-  subtrees are generated as `Poseidon1Zeros`.
-* Inner nodes and the second block of a note commitment use the same untagged
-  compression. A matching first lane alone says nothing about the other 15
-  elements. The path constraints distinguish leaves from internal nodes by
-  their fixed depth. See §1.1 and `OPEN_QUESTIONS.md` Q9 for the binding
-  assumption and the other uses of this compression.
+* The empty leaf is 32 zero bytes. `zero(l + 1) = compress(zero(l), zero(l))`.
+  The 33 zero subtrees are generated in `Blake3Zeros`.
+* Tree nodes, commitment second blocks, pending-key pairs and nullifier final blocks
+  use the same untagged concatenation. Paths have exactly 32 levels.
 
-**On-chain encoding of a digest.** A `bytes32` of eight big-endian 32-bit limbs, limb 0 in
-the top bits. Every limb must be < p, and the hasher reverts otherwise. So each digest has
-exactly one encoding.
+**On-chain encoding of a digest.** Every `bytes32` is a valid digest encoding. For
+public inputs, limb `i` holds `byte[2i] + 256 * byte[2i + 1]`. The pool and client
+check all sixteen limbs fit in 16 bits. Digests are never reduced modulo the field.
 
 ### 0.4 The tree on chain
 
@@ -128,47 +125,18 @@ user's anonymity set, and no "root too old" race exists.
 The constructor checks that the hasher computes `compress(zero(0), zero(0)) = zero(1)`, and
 marks the empty tree's root known.
 
-### 0.5 Hasher (`Poseidon1KB16`)
+### 0.5 Hasher (`Blake3Path`)
 
-The hasher is generated straight-line assembly with all constants inline
-(`crates/seal-core/src/evm/poseidon_sol.rs`, `just generate-verifiers`). It is built with the legacy pipeline, because via-IR
-runs out of stack on it. It has a raw calldata interface:
+The pool sends raw calldata to `Blake3Path.sol`.
 
 | Calldata | Result |
 |---|---|
-| 64 bytes `(l, r)` | `compress(l, r)` |
-| 1088 bytes `(leaf, index, siblings[32])` (`path`) | the 32 nodes from the leaf up to the root |
-| 512 bytes (16 words) | the permutation |
+| 64 bytes `(l, r)` | BLAKE3 of all 64 bytes |
+| 1,088 bytes `(leaf, index, siblings[32])` | 32 successive 32-byte path nodes |
 
-Inputs must be canonical. The pool uses the first for inserts, the second for
-`currentRoot`, and the third for the first block of a note commitment (§1.4).
-
-**Full rounds.**
-* The state is held as four words of 64-bit lanes.
-* Each lane gets `mulmod` cubes, and the result is written twice in a row as 8-byte slots.
-* The circulant MDS (entries < 2^7) becomes 16 multiply-adds per output word, over
-  unaligned `mload`s.
-
-**Partial rounds.**
-* These use Plonky3's sparse form, with the state held as eight words of two 128-bit lanes.
-* A dot product with a packed constant leaves Σ s_j·k_j in the top lane.
-* Nothing is reduced until the last full rounds. The lane bounds are argued in
-  `poseidon_sol.rs`, and the all-(p−1) test vector exercises them.
-
-**Measured.**
-
-| Item | Value |
-|---|---|
-| `compress` (one call, call overhead included) | 35.4k gas |
-| Per compression inside a 32-level `path` call | 30.2k gas |
-| Runtime size | 16,822 bytes |
-
-Rejected designs: 32 separate calls per `path` with constants read from memory (40.6k per
-compression); merging the partial rounds' dot product and update into one pass (32.0k under
-the legacy code generator).
-
-**Tests.** Permutation, compression, zero-ladder and path vectors from Rust
-(`seal-stark vectors`), and canonicity.
+The first form also hashes the canonical 64-byte first message of a note commitment.
+The old permutation entry point has been removed. The tree uses the same hash inside
+the proof and on chain.
 
 ### 0.6 Proof system and profiles
 
@@ -180,38 +148,40 @@ the legacy code generator).
 **Field and commitments.**
 * Quintic extension `X^5 = 1 − X^2`, 155 bits. The quartic would need 84–125 queries for
   a 100-bit interactive round bound.
-* Merkle trees and Fiat–Shamir use keccak256, so that the EVM opens them cheaply (with
-  Poseidon on chain, a proof's ~1,200 Merkle hashes would cost tens of millions of gas):
+* Direct proof commitments and Fiat–Shamir use Ethereum Keccak-256.
+
   * leaf = keccak256(row ‖ salt), as LE u32 words;
   * node = keccak256(l ‖ r);
   * challenger = `SerializingChallenger32<HashChallenger<u8, Keccak256, 32>>`, empty seed.
 
-**Profiles.** Direct proofs use P100T and Keccak. The base P100 profile has 20 queries.
-The batch client uses its 22-query variant, `P100_BATCH.inner`, with Poseidon1 (§A.1).
-Only transact proofs enter a batch. All the profiles here have maximum FRI arity 8,
-a final polynomial of length 1 and zero commit and batch PoW.
+**Profiles.** Both direct relations use P100T. Only transact proofs enter a batch.
+The maximum FRI arity is 8. The final polynomial has length 1. Commit and batch
+grinding are disabled. These are research parameters for the new trace.
 
-| Circuit and profile | log₂ blowup | Queries | Query PoW | Query + PoW bits | Weakest round bits | Sum bits | BCHKS25 weakest round bits |
+| Profile | log₂ blowup | Queries | Query PoW | Commitments and challenges |
+|---|---:|---:|---:|---|
+| Direct P100T | 7 | 24 | 24 | Keccak-256 |
+| P100 | 7 | 27 | 16 | Keccak-256 when used directly |
+| Batch client | 6 | 34 | 16 | BLAKE3 |
+| Recursive layer | 4 | 48 | 16 | BLAKE3 |
+| EVM-facing batch root | 8 | 20 | 24 | Keccak-256 |
+
+The profiles below are the inputs to the client comparison. The last column
+uses the earlier BCHKS25 count. The other estimates use DKT26. P100 is a
+comparison profile. The inner profile is the client configuration for aggregation.
+See the [per-term results](SOUNDNESS.md#blake3-branch) for the scope of these numbers.
+
+| Relation and profile | log₂ blowup | Queries | Query PoW | Query bits | Minimum | Sum bound | BCHKS25 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Transact P100T | 10 | 17 | 22 | 105.67 | 105.67 | 104.72 | 103.22 |
-| Consolidation P100T | 10 | 17 | 22 | 105.31 | 105.31 | 104.54 | 102.49 |
-| Transact P100 | 9 | 20 | 16 | 105.16 | 105.13 | 104.15 | 102.72 |
-| Consolidation P100 | 9 | 20 | 16 | 104.98 | 104.96 | 103.97 | 102.59 |
-| Transact P100_BATCH inner | 9 | 22 | 16 | 111.26 | 111.01 | 110.13 | 105.98 |
+| Transact P100T | 7 | 24 | 24 | 106.13 | 105.94 | 105.03 | 103.33 |
+| Consolidation P100T | 7 | 24 | 24 | 105.61 | 105.61 | 104.77 | 102.66 |
+| Transact P100 | 7 | 27 | 16 | 107.38 | 107.38 | 106.48 | 104.50 |
+| Consolidation P100 | 7 | 27 | 16 | 106.79 | 106.79 | 106.01 | 104.12 |
+| Transact P100_BATCH inner | 6 | 34 | 16 | 112.22 | 111.17 | 110.60 | 107.64 |
 
-**How to read the estimates.** [SOUNDNESS §5](SOUNDNESS.md#5-numbers) uses the
-DKT26 proximity-gap count except in the last column, which repeats the optimization
-with BCHKS25. The query term includes grinding. The weakest round is the smallest
-bit estimate over all terms. Batching binds in both base P100 examples. The sum
-is −log₂ of the sum of the round error probabilities of one interactive proof.
-§A.7 counts proof occurrences across the entire tree.
-
-Plonky3's separate estimator (`Profile::security_of`) gives 105 bits for each direct
-AIR. The seventeenth query keeps both direct round estimates above 100 bits with
-the older count too (`OPEN_QUESTIONS.md` Q14). Keccak256 uses 32-byte nodes.
-`config::PROFILES` also contains C100 (log₂ blowup 4, 22 queries, 16-bit query PoW),
-a proving comparison below the target with no generated verifier.
-`TEST_BATCH` is for tests only.
+The [benchmark](../../benchmarks/blake3/PROOFS.md) distinguishes the first measurement
+using the original parameters from the new configuration. Round estimates for an
+individual statement do not establish end-to-end protocol soundness.
 
 ### 0.7 Zero knowledge
 
@@ -234,7 +204,7 @@ Each committed row uses five base-field salt elements. The Merkle analysis in
 `docs/hash-based/ZK.md` §7 gives separate bounds for the direct shared-oracle experiments.
 Production client privacy still requires a joint simulator for the salted commitments,
 transcript challenges and serialized openings, with a reduction from the deployed
-mask and salt generators to the ideal tapes. The batch client uses a Poseidon1
+mask and salt generators to the ideal tapes. The batch client uses a BLAKE3
 transcript. The public aggregation layers receive client proofs and public slot values.
 
 The live proof configurations seed their mask and salt generators from system entropy,
@@ -250,7 +220,7 @@ records the upstream hiding mode as unaudited.
 trace_commit[32] quotient_commit[32] random_commit[32]
 opened values: random@ζ, trace@ζ, trace@ζg, chunk_0..7@ζ   (EF each, values ‖ hiding values)
 fri_commit[32] × rounds, final polynomial (1 EF), query PoW witness (u32)
-per query (17): leaf preimages of batches 0 (random), 1 (trace), 2 (quotient chunks), each
+per query (24): leaf preimages of batches 0 (random), 1 (trace), 2 (quotient chunks), each
                row ‖ salt; then per FRI round the arity − 1 sibling values (EF) ‖ salt
 Merkle siblings (32 bytes each): batches 0, 1, 2 interleaved (b0[k], b1[k], b2[k]), then the
                FRI rounds in order; each list in the order of a pruned multiproof walk over
@@ -265,20 +235,20 @@ as a little-endian u32. This is the byte form that Plonky3 hashes and observes
 hashing needs no conversion. Challenges sampled from the transcript are canonical. The
 verifier converts with `RINV`.
 
-**Shapes** (`evm::Shape`, at P100T): TransactAir⟨2, 3⟩ has log n = 8, log LDE = 19 and FRI
-arities 8, 8, 8 (§5.1); ConsolidateAir⟨8, 1⟩ has log n = 9, log LDE = 20 and arities 8, 8, 8, 2
-(§6.9). Both have 8 quotient chunks.
+**Direct proof shapes.** Both profiles use five FRI rounds and eight quotient chunks.
 
-**Size.** The proof bytes alone in the two transact fixtures are 79,264
-and 79,456. The consolidation fixtures use 86,428 and 83,740 bytes. Calling
-`verify` adds ABI encoding and public values (§5.3, §6.9). The sizes vary
-with query collisions in the pruned paths. The verifier requires exact
-consumption of the sibling stream.
+| AIR | log n | log LDE | FRI arities | Opened extension values | Fixed bytes before multiproof siblings |
+|---|---:|---:|---|---:|---:|
+| Transact | 13 | 21 | 8, 8, 8, 8, 4 | 922 | 89,376 |
+| Consolidation | 14 | 22 | 8, 8, 8, 8, 8 | 936 | 92,248 |
+
+The remaining bytes depend on the query indices. The verifier consumes the entire sibling
+stream. Calling `verify` also encodes public values and the ABI (§5.3, §6.9).
 
 ### 0.9 Direct verifier design
 
-`TransactVerifierP100T.verify(bytes proof, uint256[76] pv)` (§5) and
-`ConsolidateVerifierP100T.verify(bytes proof, uint256[93] pv)` (§6.9) are generated from one
+`TransactVerifierP100T.verify(bytes proof, uint256[124] pv)` (§5) and
+`ConsolidateVerifierP100T.verify(bytes proof, uint256[173] pv)` (§6.9) are generated from one
 design. Each returns true, or reverts with `VerifyFailed(code)`:
 
 | Code | Failure |
@@ -306,9 +276,10 @@ design. Each returns true, or reverts with `VerifyFailed(code)`:
 3. The constraint stage (`TransactConstraintsP100T` / `ConsolidateConstraintsP100T`, one
    STATICCALL, §5.1) folds the constraints at ζ, reading its constants from the data
    contract's constraint section:
-   * the Poseidon columns: full rounds as Σ_j cube_j·V_j against α-power vectors, partial
-     rounds through 36-variable affine maps computed offline;
-   * every other constraint: the compiled constraint program (§5.1);
+   * the BLAKE3 constraints in `crates/seal-core/src/evm/templates/blake3.yul` in the
+     same order as the AIR, including the bit and word checks,
+   * the compiled statement constraints (§5.1),
+
    * periodic columns and selectors, with one batched inversion.
 
    It returns `(folded, 1/Z_H(ζ), quotient(ζ))`, the quotient recombined from the 8 chunks.
@@ -316,7 +287,7 @@ design. Each returns true, or reverts with `VerifyFailed(code)`:
 4. DEEP:
    * Pre-sum the opened values against α_pcs powers, once.
    * Each query then needs three unrolled dot products over its leaf rows.
-   * One batched inversion covers all 17 × 2 denominators.
+   * One batched inversion covers all 24 × 2 denominators.
 5. FRI:
    * Each fold of arity 2^k runs as k radix-2 steps, in the Montgomery domain, because
      folding is linear.
@@ -346,17 +317,16 @@ Agreement for all inputs remains a proof obligation.
 ### 1.1 Domain tags and domains
 
 Every first-block hash of the protocol is told apart from the others by a constant in a fixed
-place: a Poseidon1 tag in lane 0 of its first permutation, or word 0 of a keccak256 preimage.
+place: four ASCII bytes in the first word of the BLAKE3 input, or word 0 of a keccak256 preimage.
 The untagged hashes, listed after the tables, are told apart by where they sit. The tables
 are generated from `seal_core::domains` by `seal-stark gen-domains` (part of `just generate-verifiers`), and the tests
 below fail if the code defines a tag or domain they lack, or if they are stale.
 
 <!-- domains: generated by `seal-stark gen-domains` from seal_core::domains; do not edit -->
 
-**Poseidon1 tags.** ASCII, read as a big-endian u32 (each < p), in lane 0 of the first
-permutation of their hash:
+**BLAKE3 tags.** Each input starts with four literal ASCII bytes.
 
-| Tag | Value | Input, lane 0 first | Hashes | |
+| Tag | Value | Input, tag first | Hashes | |
 |---|---|---|---|---|
 | `TAG_PK` | `0x504b3034` "PK04" | `TAG_PK ‖ sk ‖ 0^7` | public key | §1.2 |
 | `TAG_PRE` | `0x50524534` "PRE4" | `TAG_PRE ‖ pk ‖ blind[7]` | precommitment | §1.4 |
@@ -415,19 +385,17 @@ verifyingContract))`:
 
 **Untagged hashes.** They hash no domain constant, by design (`OPEN_QUESTIONS.md` Q9,
 decided); each is told apart by where it sits or by its length.
-* Poseidon1 `compress(l, r)` of two digests: tree nodes (§0.3), the second block of `cm`
-  (§1.4), `nf = compress(X, nk)` (§1.5, §1.7) and `pair = compress(recipientPk, refundPk)`
-  (§1.7). Each sits at a fixed row of the AIR, whose inputs are a tagged hash's output or
-  digests from fixed columns. No relation reads the output of one as the output of another:
-  nullifiers are never leaves, a `pair` is only an input of the tagged `PEND` block, and a leaf
-  is found at the fixed depth of 32. Two of them on the same input are the same function on the
-  same input, not a collision, so the binding of each rests on the collision resistance of the
-  truncated permutation (§0.2), as the tree's does.
+* BLAKE3 of 64 bytes. Tree nodes, final nullifiers and pending key pairs concatenate
+  two 32-byte digests. The final hash of a note commitment concatenates a 32-byte
+  digest and eight zero-extended share limbs encoded as little-endian u32 words.
+  The AIR fixes the position of each call. Equal messages give equal hashes across
+  these uses. See the [input encodings](BLAKE3.md#hash-inputs).
+
 * keccak256, on chain:
   * `memoHash = keccak256(memo)`: 1,502 bytes, not a whole number of words;
   * the EIP-712 digest `keccak256(0x1901 ‖ domainSeparator ‖ structHash)`: 66 bytes;
-  * the release batch statement (§A.5) has 1,216 values of four bytes each,
-    or 152 words of 32 bytes. The eight-slot example has 608 values, or 76 words.
+  * the release batch statement (§A.5) has 1,984 values of four bytes each,
+    or 248 words of 32 bytes. The eight-slot example has 992 values, or 124 words.
 * keccak256, client side (§4.13): the envelope's `scope = keccak256(chainId ‖ pool)` (2 words)
   and the hint's `keccak256(cmOut words)` (3 words, used only inside an HKDF info string).
 * The STARK transcripts start from seeds that are part of each verifier key, pinned in the
@@ -435,8 +403,8 @@ decided); each is told apart by where it sits or by its length.
 
 **Checks.**
 * `seal_core::domains` (`cargo test --locked --manifest-path crates/Cargo.toml -p seal-core domains`):
-  * the Poseidon1 tags are pairwise distinct, below p and ASCII, and every native input puts its
-    tag in lane 0;
+  * the BLAKE3 tags are distinct ASCII strings of four bytes. Each tagged input begins
+    with the literal bytes in the table.
   * the keccak domains are pairwise distinct in word 0. Two preimages of one length therefore
     differ in word 0, and preimages of different lengths are different inputs;
   * the EIP-712 names are distinct, and the KDF salts and infos are prefix-free on their fixed
@@ -459,7 +427,7 @@ decided); each is told apart by where it sits or by its length.
   * `ctx` (§2.2): the preimage is injective `abi.encode`, the limbs are exactly its hash's bits
     0..240, and the Rust limbs equal the Solidity ones on a shared vector
     (`seal_core::statement` tests, `TransactPV.t.sol::test_ctx_matches_rust`);
-  * `bytes32 ↔ 8 limbs` (§0.3): a canonical digest round-trips, and a word decodes exactly when
+  * `bytes32 ↔ 16 limbs` (§0.3): a canonical digest round-trips, and a word decodes exactly when
     every limb is < p (`seal_client::codec::digest_word_round_trips`,
     `Domains.t.sol::test_digest_limbs_round_trip`);
   * `positionId → 6 × 27-bit` (§1.3) and shares → 8 × 16-bit: every limb below its width, and
@@ -622,7 +590,7 @@ and its deposit and action hints, byte for byte.
 
 ```
 pre = out(TAG_PRE ‖ pk ‖ blind[7])
-cm  = compress(out(TAG_NOTE ‖ pre ‖ asset ‖ 0), shares)
+cm  = out(out(TAG_NOTE ‖ pre ‖ asset ‖ 0) ‖ le32(shares[0]) ‖ … ‖ le32(shares[7]))
 ```
 * `blind` is 7 uniform elements (about 217 bits) that hide `pk` behind `pre`. A wallet derives
   it from its recovery words (`deposit.rho`, `output.rho`, `credit.rho` or `request.rho`, §1.2);
@@ -658,7 +626,7 @@ A pending note's nullifier key is different (§1.7).
   contract stores it like any other.
 * **Domain separation.** The two keys differ in lane 0 of the permutation input, and the
   AIR ties that tag to the private dummy bit `d`. So a dummy nullifier equals a note's only
-  through a Poseidon1 collision: a dummy cannot reproduce, and so cannot block, a real note's
+  through a BLAKE3 collision: a dummy cannot reproduce, and so cannot block, a real note's
   nullifier.
 * **Same nullifier in both circuits.** TransactAir and ConsolidateAir derive `nk` from the
   same lanes, so a note has one nullifier whichever circuit spends it.
@@ -777,18 +745,18 @@ note (output 2).
   opening through the memo, §4.13); the circuit and the pool do not single it out.
 * The public fee (`fee` in `ctx`, paid from `publicOut`) remains for withdrawals.
 
-### 2.2 Public values (76)
+### 2.2 Public values (124)
 
-| Offset | Values | |
+| Offset | Values | Interpretation |
 |---|---|---|
-| 0 | `root[8]` | one root for all inputs |
-| 8 | `nf[2][8]` | |
-| 24 | `cmOut[3][8]` | payment, change, relayer fee note |
-| 48 | `pubAsset[6]` | `asset` if `publicOut ≠ 0`, else 0 |
-| 54 | `publicOut[8]` | 16-bit limbs, shares leaving the pool |
-| 62 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
-| 70 | `scope[5]` | 30-bit limbs of the pool's scope (§1.6) |
-| 75 | `refund` | boolean: pending inputs are refunded, not claimed (§1.7) |
+| 0 | `root[16]` | one root for all inputs |
+| 16 | `nf[2][16]` | two nullifiers |
+| 48 | `cmOut[3][16]` | payment, change, relayer fee note |
+| 96 | `pubAsset[6]` | `asset` if `publicOut ≠ 0`, otherwise zero |
+| 102 | `publicOut[8]` | 16-bit limbs, shares leaving the pool |
+| 110 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
+| 118 | `scope[5]` | 30-bit limbs of the pool's scope (§1.6) |
+| 123 | `refund` | one for a refund, zero for a claim |
 
 **Private asset.** `asset` itself is private. It binds every input and output commitment,
 so conservation is per position, but the chain learns it only when value leaves the pool:
@@ -867,68 +835,53 @@ depends on `d` or `k`.
 with `publicOut = 0`, or publicly with `publicOut = fee`; a self-submitted one has
 `publicOut = 0`.
 
-### 2.4 Columns (207)
+### 2.4 Columns (411)
 
-| Columns | Name | Contents |
-|---|---|---|
-| 0..164 | Poseidon1 | one permutation per row (`crates/seal-air/src/trace/poseidon.rs`) |
-| 164 | `bit` | path direction |
-| 165, 166 | `alo`, `ahi` | index accumulators |
-| 167 | `d` | dummy bit of the current input |
-| 168 | `k` | kind bit of the current input (0 ordinary, 1 pending) |
-| 169..177 | `R[8]` | the current note's share limbs (rotated on range rows) |
-| 177..185 | `S[8]` | running `Σ in − Σ out`, per limb |
-| 185..193 | `C[8]` | the current input's nullifier key (`nk` or `nkPend`) |
-| 193..199 | `asset[6]` | constant over the trace |
-| 199..207 | `cmNonzero[8]` | inverse witness for the input commitment on its `CM` row |
+Column ranges below are half open. The first 352 columns are shared with consolidation.
+[The hash trace](BLAKE3.md#proof-implementation) defines the operation within each block.
 
-### 2.5 Row schedule (256 rows, 138 used)
-
-Each input segment has 48 rows, each output segment 10:
-
-| Rows (input i at base 48 i) | Permutation input | Output | Checks |
-|---|---|---|---|
-| `NK` +0 | `tag(d) ‖ sk ‖ alo ‖ ahi ‖ scope` | `nk` | `d`, `k` boolean, `d·k = 0`; `(1 − k)·(C − out) = 0`; `sk` equals the next row's |
-| `PK` +1 | `TAG_PK ‖ sk ‖ 0^7` | `pk` | `(1 − k·refund)·(lanes'[0..8] − pk) = 0`, `k·refund·(lanes'[8..16] − pk) = 0` |
-| `PAIR` +2 | `recipientPk ‖ refundPk` (ordinary: `pk ‖ free`) | `pair` | next row's lanes 1..9 `= k·out + (1 − k)·lanes[0..8]` |
-| `PRE` +3 | `TAG_PRE + k·(TAG_PEND − TAG_PRE) ‖ owner ‖ blind or rho` | `pre` | chained into the next row's lanes 1..9 |
-| `NKP` +4 | `TAG_NF_PEND ‖ pre ‖ scope ‖ alo ‖ ahi` | `nkPend` | `k·(C − out) = 0`; lanes 14, 15 = `alo`, `ahi` (the `NK` row's index); lanes 1..9 → next row's lanes 1..9 |
-| `CM1` +5 | `TAG_NOTE ‖ pre ‖ asset ‖ 0` | `c1` | chained into the next row's lanes 0..8 |
-| `CM` +6 | `c1 ‖ R` | `cm` | `S += R`; `d·R = 0`; `cm` → next row's lanes 0..8 unless `d`; `Σ_j cmNonzero_j·cm_j = 1 − d` |
-| `NF` +7 | `X ‖ C` | `nf_i` (public) | path level 0: the leaf is `X` |
-| `PATH` +8..+39 | `(cur, sib)` or `(sib, cur)` | level node | accumulators; at +39, `(1 − d)·(out − root) = 0` and `alo = ahi = 0` |
-| `RANGE` +40..+47 | 16 bits of limb t | | `Σ 2^b·bit_b = R[0]`; rotate `R` |
-
-| Rows (output j at base 96 + 10 j) | Permutation input | Output | Checks |
-|---|---|---|---|
-| `CM1` +0 | `TAG_NOTE ‖ pre_j ‖ asset ‖ 0` | `c1` | |
-| `CM` +1 | `c1 ‖ R` | `cmOut_j` (public) | `S −= R` |
-| `RANGE` +2..+9 | | | as above |
-
-| Rows | Contents |
+| Columns | Contents |
 |---|---|
-| 126 `GAP` | idle: the last output's eighth rotation lands here, so the next row's `R` is free |
-| 127..134 `RANGE` | `publicOut` limbs, rotated through `R` |
-| 135 `CONS` | lanes 0..15: carry bits; `R = publicOut` |
-| 136 `CONS2` | lanes 0..4: carry bits; lane 14: `z`; lane 15: `inv` |
-| 137 `NEQ` | lanes 0..7: witness `w` with `Σ_j w_j·(nf0_j − nf1_j) = 1` |
-| 138..255 | padding |
+| 0..32 | 64-byte message as 32 little-endian 16-bit limbs |
+| 32..64 | Scheduled words for the current round, each split in two |
+| 64..80 | Digest as 16 little-endian 16-bit limbs |
+| 80..352 | Working state and bit decompositions. On the last row, 336..352 hold auxiliary witnesses |
+| 352..357 | Direction bit, low and high index accumulators, dummy bit and pending bit |
+| 357..365 | Eight share limbs `R` |
+| 365..373 | Eight running balance limbs `S` |
+| 373..389 | Selected nullifier key `C` |
+| 389..395 | Six position limbs |
+| 395..411 | Nonzero commitment witness |
 
-Every row computes a permutation. On `RANGE`, `GAP`, `CONS`, `CONS2`, `NEQ` and padding rows
-the input lanes are free cells and the output is unused. `C` is kept from `NK` to `NF`
-(`KEEP_IN`): `nk` for an ordinary input, `nkPend` for a pending one.
+### 2.5 Row schedule (8,192 rows)
 
-Registers are kept by transition constraints only where they are needed:
-* `KEEP_IN` (every transition inside an input segment) keeps `d`, `k` and `C`, and drives the
-  accumulators (`KEEP_IN·(acc' − acc) + W·bit' = 0`, so they also reset between inputs).
-* `KEEP_R` (from a `CM` row to its first range row) keeps `R`.
-* `asset` is kept on every transition; `S` changes only on `CM` rows (`S' = S + σ·R`), and
-  starts at 0.
+A logical step `i` occupies rows `32i` through `32i + 31`. The message and statement
+registers persist across the block. The statement selectors activate on row `32i + 31`,
+which links the digest and registers to the next step. The schedule uses 23 statement
+selectors and nine hash selectors. See `crates/seal-air/src/trace/transact.rs`.
 
-Selectors are 23 periodic columns of length 256 (`Layout::periodic_columns`): row types (`NK`,
-`PK`, `PAIR`, `PRE`, `NKP`, `CM1`, `σ`, `CMI`, …), keeps, `RANGE`, `CONS`, per input `NF_i`,
-per output `CMO_j`, per input pair `NEQ`. They are sparse, which the generated verifier
-exploits by evaluating them as sums over their nonzero rows (§5.1).
+| Logical steps | Action |
+|---|---|
+| 0..47 and 48..95 inclusive | One input each, as described below |
+| 96..105, 106..115 and 116..125 inclusive | One output each. First commitment hash, second commitment hash and eight share range checks |
+| 126 | Gap after the last rotation |
+| 127..134 inclusive | Public output range checks |
+| 135 and 136 | Conservation and public asset selection |
+| 137 | Check that the two nullifiers differ |
+| 138..255 inclusive | Padding |
+
+Each input occupies 48 steps. The first eight are `NK`, `PK`, `PAIR`, `PRE`, `NKP`, `CM1`,
+`CM`, `NF`. Their messages are listed in [the hash table](BLAKE3.md#hash-inputs). The
+pending and refund flags select the key and nullifier derived in §1.7. The next 32
+steps consume the path and its index. The last eight rotate the share limbs through
+range checks. Unused digest outputs at non-hash steps have no statement role.
+
+The asset persists across the trace. The balance starts at zero, increments on input
+commitments and decrements on output commitments. Input registers carry the dummy bit,
+kind bit and selected nullifier key. A nonzero commitment witness on the input commitment
+step has inner product one with a real commitment, zero for a dummy. The distinctness
+step uses a separate 16-element witness with inner product one against the nullifier
+difference.
 
 ### 2.6 Value checks
 
@@ -972,29 +925,23 @@ the number of shares.
 
 ### 2.7 Constraints
 
-486 constraints, maximum degree 3, so 8 quotient chunks with ZK. They come from the modules
-of `crates/seal-air/src/constraints` (`poseidon`, `merkle`, `note`, `value`, `register`,
-`public`); the permutation is 148 of them, on every row. Each `enforce_*` function states its
-count and degree, and a unit test checks both. The emission order is listed in
-`seal_air::transact`, and `transact_constraint_dag_is_pinned` pins it (§3).
+The AIR emits 3,064 constraints of maximum degree four, with eight quotient chunks.
+The hash constraints precede the statement checks in `crates/seal-air/src/transact.rs`.
+The constraint digest test pins the emission order, selectors and layout.
 
 ### 2.8 Proof system and measurements (P100T)
 
-Profile P100T (§0.6): ZK uni-STARK (`HidingFriPcs`, salted MMCS, OS randomness), blowup 2^10,
-17 queries, arity 8, 22-bit query PoW, keccak Merkle trees and transcript.
+The [P100T profile](#06-proof-system-and-profiles) uses Keccak-256 commitments and transcript.
+Each BLAKE3 operation occupies 32 rows. A statement selector fires on the last row of a block.
 
 | | TransactAir⟨2, 3⟩ |
 |---|---|
-| Trace | 256 × 207 (138 rows used) |
-| Constraints (max degree) | 486 (3) |
-| Public values | 76 |
-| Interactive round estimate (Plonky3, `Profile::security_of`) | **105 bits** (`p100t_security_of_transact_air`); 105.67 recomputed term by term, 103.22 with BCHKS25's count (`docs/hash-based/SOUNDNESS.md`) |
-| Prove (native, multi-threaded, M4 Pro) | about 0.1–0.5 s; 0.31–0.67 s per proof in `seal-stark demo-transact` on a shared machine |
-| Peak RSS of `seal-stark demo-transact` (two proofs) | 875–884 MB |
-| Proof calldata (flat EVM encoding, §0.8) | 79,264–79,456 bytes (committed fixtures) |
-| Prove in a browser (WASM, §7.5) | 1.2–1.8 s with threads, 5.9–12.0 s on one thread |
+| Trace | 8192 × 411 |
+| Constraints (max degree) | 3064 (4) |
+| Public values | 124 |
+| Interactive round estimate | 105 bits |
 
-The proof size varies with query collisions in the pruned Merkle paths.
+The [direct measurements](../../benchmarks/blake3/PROOFS.md) include proof size, time and memory.
 
 ### 2.9 Tests
 
@@ -1023,14 +970,8 @@ tests:
 
 ### 2.10 Open points
 
-* **Gas.** 207 columns and the periodic columns make the direct verifier heavy (about 2.94M
-  execution, §5.3). The register `C` and the separate `asset` columns are the first
-  candidates if size matters: they could move into permutation lanes with a denser schedule
-  (§5.5).
-* **Wider shapes.** The 3-bit carries cover `N_IN + N_OUT ≤ 8`, the payout being the ninth
-  term (`Layout::new` asserts it).
-* **Dummy nullifiers** are published like real ones, so the contract's nullifier set grows
-  by `N_IN` per proof whatever the number of real inputs.
+Verifier calldata and browser memory remain limiting factors for this circuit. See the
+[measured results](../../benchmarks/blake3/PROOFS.md) and §7.5.
 
 ## 3. AIR crate layout
 
@@ -1040,8 +981,8 @@ layout and constraints apart from trace generation (the "processor") and from th
 | Path | Role |
 |---|---|
 | `crates/seal-air/src/params.rs` | Statement parameters: digest size, tree depth, domain tags |
-| `crates/seal-air/src/trace/poseidon.rs` | The Poseidon1-16 column block (164 columns) and its named offsets |
-| `crates/seal-air/src/constraints/poseidon.rs` | The permutation sub-AIR, on every row |
+| `crates/seal-air/src/trace/blake3.rs` | The BLAKE3 block (352 columns), selectors and named offsets |
+| `crates/seal-air/src/constraints/blake3.rs` | The permutation sub-AIR, on every row |
 | `crates/seal-air/src/constraints/merkle.rs` | Path bits, path chaining, index accumulators |
 | `crates/seal-air/src/constraints/note.rs` | Note and nullifier input shapes and row links |
 | `crates/seal-air/src/constraints/public.rs` | Binding of trace cells to public values |
@@ -1064,7 +1005,7 @@ Rules:
 * `seal-air` is `no_std` (with `alloc`).
 
 **Acceptance: byte-identical behaviour.** The Solidity verifiers and the Rust EVM mirror
-(`crates/seal-core/src/evm/structured.rs`) depend on the order and the exact expressions of the symbolic
+(`crates/seal-core/src/evm/constraints.rs`) depend on the order and the exact expressions of the symbolic
 constraints, not only on the relation. A refactor must keep them:
 * `just check-generated` shows no diff in the generated contracts or the test vectors, and the
   committed fixtures still verify under the flat verifier and on chain. A regenerated
@@ -1072,8 +1013,8 @@ constraints, not only on the relation. A refactor must keep them:
   witness, and with it the query indices: the grinding search is parallel and returns any
   valid witness.
 * **Pinned DAG.** `transact_constraint_dag_is_pinned` (core, `tests_transact.rs`) pins the
-  keccak of the Debug rendering of TransactAir⟨2, 3⟩'s 486 constraints, of its 23 periodic
-  columns, and its width (207) and public-value count (76). Shared modules only gain
+  keccak of the Debug rendering of TransactAir⟨2, 3⟩'s 3,064 constraints, of its 32 periodic
+  columns, and its width (411) and public-value count (124). Shared modules only gain
   functions; an existing function never changes.
 
 ## 4. Contract adapters
@@ -1149,7 +1090,7 @@ struct IntentTerms {
 struct Intent {
     IntentTerms terms;
     bytes proof;
-    uint256[76] pv;
+    uint256[124] pv;
     bytes32 memoHash;
     bytes32 hint;
 }
@@ -1175,7 +1116,7 @@ intentHash    = keccak256(abi.encode(INTENT_DOMAIN, chainId, adapter, terms))
 ```
 
 **What the proof binds.** The owner's `proof` authorizes a withdrawal to the adapter.
-Its 76 public values (`pv`, §2.2) include `pubAsset = sellPosition` and `publicOut = sellShares`.
+Its 124 public values (`pv`, §2.2) include `pubAsset = sellPosition` and `publicOut = sellShares`.
 Values `pv[62]` through `pv[69]` must match the eight limbs returned by the pool for
 this chain and the following arguments.
 
@@ -1316,9 +1257,11 @@ The fill fee reveals nothing new: the fill's buy token and amount are already pu
 
 ### 4.6 Gas (mock verifier)
 
+> **Earlier release.** These are old pool execution costs. A BLAKE3 transfer has a different trace and call size.
+
 Measured by `seal-pool/packages/contracts/test/seal/AdapterGas.t.sol`: adapter and pool logic only, so it **excludes** each
 proof's verification (one per intent, two per RFQ trade) and calldata. Each figure is the mean
-of 8 warm runs, because a leaf insert costs one Poseidon compression per subtree it completes.
+of 8 warm runs, because a leaf insert costs one BLAKE3 hash per subtree it completes.
 The mock Aave pool stands in for the real one.
 
 | Flow | Gas |
@@ -1353,6 +1296,8 @@ The `SealPoolGas` steady-state fixture measures **110,801 gas** in idle ETH depo
 with Forge 1.5.1.
 
 ### 4.7 Gas with the real verifier
+
+> **Earlier release.** The measured verifier-only results for the new profile are in [PROOFS.md](../../benchmarks/blake3/PROOFS.md).
 
 SealPool over TransactVerifierP100T and ConsolidateVerifierP100T (§5, §6.9) with real ZK
 proofs at P100T: total transaction gas (intrinsic, calldata and execution, verification
@@ -1935,7 +1880,7 @@ account record can provide it. See the [account format and restore procedure](..
 7. **Refunds.** A refund needs the opening, the refund key and a committed root
    containing the note that is at least seven days old (§1.7).
 
-* **Cost.** One HKDF per action and per deposit, then a few Poseidon1 hashes per candidate
+* **Cost.** One HKDF per action and per deposit, then a few BLAKE3 hashes per candidate
   position for the hints that open. Measured: `seal-stark recover` over 100,000 other accounts'
   `Transact` events (a 56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4
   Pro, most of it parsing the JSON.
@@ -2045,46 +1990,19 @@ screening disabled. It displays the file’s answers without querying the list.
 
 ### 5.1 Contracts
 
-All four are generated by `seal-stark gen-sol-transact` (`seal_core::evm::verifier_sol` with
-`Target::Transact`, templates in `crates/seal-core/src/evm/templates/`). `just generate-verifiers` regenerates
-them and `just check-generated` diffs them.
+`seal-stark gen-sol-transact` generates the verifier, embedded constraint stage,
+constants and data contract. The verifier checks the code hash of the data contract.
+The main section holds seeds and roots of unity. The constraint section supplies
+BLAKE3 constants, periodic coefficients and quotient constants. The verifier invokes
+the embedded stage with a static call.
 
-| Contract | Runtime bytes | Role |
-|---|---|---|
-| `TransactVerifierP100T` | 18,115 | `verify(bytes, uint256[76])`: Fiat-Shamir transcript, DEEP, FRI, Merkle. The direct verifier of §0.9 for this shape (8 quotient chunks, FRI arities 8/8/8) |
-| `TransactConstraintsP100T` | 22,364 | The constraint check at ζ, a fixed function `opened ‖ α ‖ ζ ‖ pv → (folded, 1/Z_H(ζ), quotient(ζ))`. The verifier's constructor deploys it (`new`), so its code is fixed; called by STATICCALL right after α_pcs |
-| `TransactP100TData` | 22,257 (blob) | `0x00 ‖ main section` (seeds, 2^19 root-of-unity tables) `‖ constraint section` (Poseidon round constants and affine maps, periodic coefficients and sparse-row tables, quotient constants). Both contracts check its codehash |
-| `TransactP100TConstants` | — | Abstract contract of constants, inherited by both, so the names never clash with other generated file-level constants |
-
-The verifier's initcode includes its embedded constraint stage and one
-address argument. It occupies 40,925 bytes. The data contract uses 26,635
-bytes of initcode. The verifier and stage compile together at 500 optimizer
-runs (`seal-pool/packages/contracts/foundry.toml`).
-
-The sizes here and in §6.9 and §A.9 refer to the release artifacts selected by
-`scripts/lib/seal-artifacts.ts`. Initcode counts constructor arguments. The
-[Sepolia deployment record](../../config/sepolia/deployment-receipts.json)
-lists the corresponding sizes. Remeasure after changing the compiler,
-generator or verifier key.
-
-The 486 constraints at ζ are evaluated as follows:
-* **The 164 Poseidon columns (148 constraints):** the structured fold. Full rounds use the V_j
-  weights; the 20 partial rounds use offline affine maps (§0.9).
-* **The other 338 constraints:** straight-line Yul from a compiled constraint program
-  (`crates/seal-core/src/evm/program.rs`):
-  * a hash-consed DAG;
-  * linear nodes evaluated lane-parallel with one reduction;
-  * selector factors peeled into gates, with consecutive constraints under one gate folded
-    together (runs of at most 16);
-  * shared subexpressions kept in memory.
-* **Duplication:** `program.rs` reimplements the idea of `seal_agg::evm::compile`, the root
-  verifier's interpreter compiler, which stays untouched.
-* **Periodic columns** (`PeriodicPlan`, shared with §6.9):
-  * sparse columns are Lagrange sums over their nonzero rows at ζ, with one batch inversion
-    shared with the selectors. Up to `UNROLL_ROWS = 16` distinct rows the sums are unrolled;
-    above, as here, they run as loops over (column, row, `v·g^r`) tables in the data contract,
-    which keeps the stage under EIP-170;
-  * dense columns are evaluated from their coefficients, baby-step giant-step (16 baby steps).
+The constraint stage evaluates the BLAKE3 gates in the order of
+`crates/seal-air/src/constraints/blake3.rs`. The program in
+`crates/seal-core/src/evm/program.rs` compiles the remaining symbolic constraints
+and groups gated terms. The direct Solidity generators use
+`crates/seal-core/src/evm/verifier_sol.rs`. The [benchmark](../../benchmarks/blake3/PROOFS.md)
+records compilation settings, deployment gas and direct calls, with byte lengths in
+the raw data.
 
 ### 5.2 Verifier comparisons
 
@@ -2100,7 +2018,7 @@ The 486 constraints at ζ are evaluated as follows:
   * the transcript challenges (α, ζ, α_pcs, β_0);
   * the folded constraints and the quotient at ζ;
   * acceptance of both fixtures;
-  * rejection of: each of the 76 public values changed, swapped statements, `pv ≥ p`, a
+  * rejection of: each of the 124 public values changed, swapped statements, `pv ≥ p`, a
     fuzzed byte change anywhere in the proof (256 runs), length changes, non-canonical opened
     values, a wrong data contract, and a bad stage input.
 * **Fresh proofs.** `just demo-transact` (`scripts/hash-based/demo-transact.sh`):
@@ -2110,126 +2028,34 @@ The 486 constraints at ζ are evaluated as follows:
 
 ### 5.3 Gas (P100T)
 
-These measurements and the consolidation figures in §6.9 use the fixtures
-and contracts at [5c880e4](https://github.com/Polylog-Labs/seal-mono-repo/commit/5c880e467713221eb34f828277e382d5a4101ab4).
-Run `just test-contracts -vv --match-test 'test_verify_|test_profile_stages'`
-with Foundry 1.5.1 to see the call measurements. The Forge meter includes
-the cost of calling the verifier from the test. The receipt row instead uses
-a signed transaction directly to `verify`, with no pool or adapter. Anvil
-1.5.1 and Geth 1.17.11 agreed under Osaka rules.
+The [direct measurements](../../benchmarks/blake3/PROOFS.md) include the ABI,
+calldata floor and EVM transaction gas for each completed operation. Random masks,
+salts and query indices affect the zero count and multiproof length. The fixture
+sizes below use the deterministic CLI inputs.
 
-| Measurement | Transfer fixture | Withdrawal fixture |
-|---|---:|---:|
-| Forge execution, including call overhead | 2,954,698 | 2,956,340 |
-| ABI calldata, bytes | 81,764 | 81,956 |
-| Zero bytes | 2,580 | 2,549 |
-| 21,000 + 4·tokens + Forge execution | 4,252,962 | 4,258,048 |
-| EIP-7623 floor, 21,000 + 10·tokens | 3,214,160 | 3,222,770 |
-| Signed transaction gas used | 4,247,872 | 4,252,958 |
-
-A zero byte contributes one token and any other byte contributes four.
-Proof size varies with the FRI queries. See §4.7 for full pool operations.
-
-Cumulative gas in `TransactVerifierP100TProfile.test_profile_stages` for the
-transfer fixture follows. The separate calls in this test share warm accounts.
-
-| Stage | Gas |
-|---|---:|
-| Transcript | 116,500 |
-| Constraint stage | 1,340,541 |
-| DEEP setup (opened sums, weights) | 1,769,653 |
-| 17 queries, including DEEP, FRI folds and Merkle checks | 2,945,056 |
+| Deterministic fixture | Transfer | Withdrawal |
+| --- | ---: | ---: |
+| Proof, bytes | 153,888 | 150,656 |
+| ABI calldata, bytes | 157,924 | 154,692 |
+| Zero bytes | 4,456 | 4,441 |
+| EIP-7623 floor, 21,000 + 10·tokens | 6,204,280 | 6,075,450 |
 
 ### 5.4 Optimisations applied
 
-* Two contracts: the constraint stage is a STATICCALL, with its input built in place behind
-  the opened values (needed for EIP-170).
-* Sparse-Lagrange periodic selectors.
-* Lazy folds: the full-round posts and each constraint group accumulate by macw against wide
-  −α^k, one reduction per group, instead of a Horner multiplication per constraint.
-* Lane-parallel linear combinations, selector gates, base-field multiplications by `mulmod` /
-  `ef_mulb`.
-* The direct and root generators share `ef_mul.yul`. It packs the even and odd coefficients
-  of each quintic into separate base-2⁶⁴ words. Four EVM multiplications give the even,
-  odd and cross products. A fifth recovers the top coefficient lost to EVM word truncation.
-  Each packed lane sums at most four products before extraction, and 4(p−1)² < 2⁶⁴.
-* Constraint-stage setup: dense periodic columns by baby-step giant-step; gated groups folded
-  in runs of at most 16 under their gate, so few wide −α^k are built, in the same loop as α^k;
-  V_j as one unrolled lane-parallel dot product per j over a transposed MDS table;
-  `store_wide5` unrolled.
+The 32-row BLAKE3 layout reduces the number of columns opened at each query.
+A compact direct prover recomputes large extensions and prunes the lowest three
+Merkle layers. Direct verifier commitments and challenges still use Keccak.
 
-Tried and dropped:
-* Folding the groups in a memory loop (call overhead).
-* Horner per group with lazy full rounds only.
-* More optimizer runs: 833 runs makes the stage too large; 10,000 runs needs about 52 KB of
-  code.
-* A third contract so the large contracts compile at 10,000 runs: with the stage deployed by
-  `new`, the verifier's initcode must embed both, past the 49,152-byte limit. 1,500 and 5,000
-  runs are slower than 500.
-* `ef_mul` as Σ_j b_j·(a·X^j) over unrolled wide forms (10 multiplications, one reduction):
-  stack shuffling under via-IR made this slower than schoolbook multiplication. The S-box cube stays
-  `ef_sqr` then `ef_mul`.
+### 5.5 Remaining ideas
 
-### 5.5 Remaining ideas (not done, not measured)
-
-**Verifier side:**
-* DEEP weights generated directly in the two-word wide form, instead of a ladder of
-  `mulw` + `store_wide`.
-
-**Circuit side.** Each trace column costs a DEEP weight, one dot-product term per query, its
-decoding, and its opened and leaf bytes in calldata. A slimmer layout changes the batch child,
-so it needs a new root key and aggregation (§A.3). The options:
-* **`C[8]` (the nullifier key) into `R`: −8 columns.**
-  * No Poseidon lane is free on the `PK`, `PAIR`, `PRE`, `NKP`, `CM1` and `CM` rows. Their
-    inputs are full, and the zero padding is part of the hash domain. But `R` is idle from `NK`
-    to `CM1`.
-  * The key rows would write the key into the next row's `R`; `KEEP_R` would hold it through
-    `CM`; on the `CM → NF` transition the `NF` lanes 8..16 would take `R`.
-  * The new constraints would be new functions in `crates/seal-air/src/constraints/`, since the existing ones
-    are shared with ConsolidateAir.
-* **`asset[6]` stays.** It must be constant across all `CM1` rows and `CONS`. No register or
-  lane is free on the path and range rows between them, and packing it into `S` would break
-  the carry bounds of §2.6.
-* **Dense periodic columns** could become sparse columns, or committed columns driven by
-  sparse boundary selectors.
-* **Constraint degree 2 instead of 3** would halve the quotient chunks (8 to 4: 40 fewer
-  opened values), but needs about 36 more committed columns for the S-box squares.
-
-Execution and calldata both scale with the query count, which is a cryptographic parameter
-(§5.6).
+Reducing the encoded opening size is necessary for gas parity at the observed
+transfer size. Any new encoding needs matching prover, Rust and EVM comparisons.
 
 ### 5.6 Profile choice for the 100-bit round target
 
-**Accounting.** Plonky3's estimator (`Profile::security_of`, the better of the unique- and
-list-decoding regimes) on the AIR with ZK and 8 quotient chunks.
-* **The FRI query term binds.** Each query buys about log_blowup / 2 bits, and the query PoW
-  adds its bits one for one: ⌈q·log_blowup/2 + pow⌉ − 1. P100: 20·4.5 + 16 − 1 = 105. At P100T
-  the query term is 17·5 + 22 − 1 = 106, and the estimator's batching term binds at **105**.
-* **The term-by-term bound** (`docs/hash-based/SOUNDNESS.md`) has the query term and the batching term
-  (DKT26 Theorem 5.12) within 0.2 bits of each other at the best agreement parameter: 105.67
-  bits for TransactAir⟨2, 3⟩ at P100T. With BCHKS25's count it is 103.22.
-* **Settings that leave the round estimate unchanged.** arity 8 or 16, a final polynomial of 1, 4 or 8
-  coefficients, and an 8-bit commit PoW.
-* **blowup 2^8** needs 20 queries even at 22-bit PoW, so it gains nothing.
-* **blowup 2^11** puts the transact LDE at 2^20 and the consolidation LDE at 2^21; not
-  measured.
-
-**P100T** (`config::P100T`: blowup 2^10, 17 queries, 22-bit query PoW) is the profile of direct
-proofs.
-* **Security.** The estimator gives 105 bits for TransactAir⟨2, 3⟩ and ConsolidateAir⟨8, 1⟩
-  (`p100t_security_of_transact_air`, `p100t_security_of_consolidate_air` assert ≥ 100).
-* **Why 17 queries.** At 16 queries (101 bits) the 100 bits rested on DKT26 Theorem 5.12; with
-  BCHKS25's count they fell to 99.80 and 99.28. The 17th query puts both direct proofs above 102
-  bits under either count (`OPEN_QUESTIONS.md` Q14).
-* **Cost.** Execution and calldata scale with the 17 queries (§5.3).
-* **Prover.** No PoW tail at 22 bits; the LDE at blowup 2^10 sets the prover's memory (about
-  0.9 GB peak for two transact proofs, §2.8).
-* **Not measured on TransactAir⟨2, 3⟩:** 17 queries with 24-bit PoW at blowup 2^9, and 15
-  queries with 26-bit PoW at 2^10 (a 1–3 s PoW tail).
-
-**Batch client proofs** use `P100_BATCH.inner`, the 22-query variant of
-P100 (§A.1, §A.3). The client profile is part of the root key. The measurements
-use P100T only for direct proofs.
+The [profile table](#06-proof-system-and-profiles) compares the estimates for the
+current trace dimensions. These estimates have a limited scope as described in
+[SOUNDNESS.md](SOUNDNESS.md#blake3-branch).
 
 ### 5.7 Native verification (relayer)
 
@@ -2253,7 +2079,7 @@ prover's crates: no `seal-client`, `seal-agg` or Plonky3-recursion, no wasm-bind
 no KDF crates (`sha2`, `hkdf`, `pbkdf2`, `unicode-normalization`) and no `postcard`.
 `scripts/hash-based/audit.sh` checks the dependency tree.
 
-**Hashes.** Feature `hash` (alone or beside `verifier`) adds Poseidon1 and the note functions,
+**Hashes.** Feature `hash` (alone or beside `verifier`) adds BLAKE3 and the note functions,
 with no prover crate either: `seal_core::hash` (`word_digest`, `digest_word`),
 `note::{commitment, nullifier, position_id}`, `pending::pending_nullifier` and
 `statement::scope`. A relayer recomputes its fee note's commitment, `cmOut[2] =
@@ -2308,15 +2134,15 @@ deployment; ⟨2, 1⟩ and ⟨4, 2⟩ are exercised by trace tests.
 * **Ordinary notes only.** A pending note is claimed by a transact first (§1.7), so there is no
   kind bit and no `refund`.
 
-### 6.2 Public values (93)
+### 6.2 Public values (173)
 
-| Offset | Values | |
+| Offset | Values | Interpretation |
 |---|---|---|
-| 0 | `root[8]` | one root for all inputs |
-| 8 | `nf[8][8]` | |
-| 72 | `cmOut[8]` | |
-| 80 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
-| 88 | `scope[5]` | the pool's scope (§1.6), in the `NK` rows' five free lanes |
+| 0 | `root[16]` | one root for all inputs |
+| 16 | `nf[8][16]` | eight nullifiers |
+| 144 | `cmOut[16]` | consolidated note |
+| 160 | `ctx[8]` | 30-bit limbs, bound by the transcript only |
+| 168 | `scope[5]` | the pool's scope (§1.6) |
 
 **Context and submission.** Consolidation uses the same ten ABI words as §2.2.
 The pool fixes `recipient = 0`, `fee = 0` and `actionHash = 0`. It checks the
@@ -2351,63 +2177,36 @@ For the output: `cmOut = cm(out(TAG_PRE ‖ pk(sk) ‖ blind), asset, shares)`. 
 6. Conservation: `Σ_i shares_i = shares_out` as integers.
 7. `nf_i ≠ nf_i'` for every pair i < i' (28 pairs).
 
-### 6.4 Columns (206)
+### 6.4 Columns (418)
 
-| Columns | Name | Contents |
-|---|---|---|
-| 0..164 | Poseidon1 | one permutation per row |
-| 164 | `bit` | path direction |
-| 165, 166 | `alo`, `ahi` | index accumulators |
-| 167 | `d` | dummy bit of the current input |
-| 168..176 | `R[8]` | the current note's share limbs (rotated on range rows); on `NK` rows, `X` |
-| 176..184 | `S[8]` | running `Σ in − Σ out`, per limb |
-| 184..192 | `SK[8]` | the spending key, constant over the trace |
-| 192..198 | `asset[6]` | constant over the trace |
-| 198..206 | `cmNonzero[8]` | inverse witness for the input commitment on its `CM` row |
+The first 352 columns match §2.4. The rest are as follows, with half-open ranges.
 
-TransactAir's `C` register (which carries `nk` five rows down
-to the `NF` row) is replaced by `SK`: with the key in a register, the `NK` row sits right
-before the `NF` row, and `cm` reaches the `NF` row through `R`, which is free once the `CM`
-row has hashed the limbs.
+| Columns | Contents |
+|---|---|
+| 352..356 | Direction, low and high index accumulators, dummy bit |
+| 356..372 | Share register `R`. The nullifier key step uses all sixteen limbs for the note commitment or dummy value |
+| 372..380 | Running balance `S` |
+| 380..396 | Eight spending key words split into 16 halves |
+| 396..402 | Six position limbs |
+| 402..418 | Nonzero commitment witness |
 
-### 6.5 Row schedule (512 rows: 8 blocks of 64)
+### 6.5 Row schedule (16,384 rows)
 
-Block b holds input b, then an output segment, then four `NEQ` rows. Every row type has the
-same offset in every block, so most selectors have period 64.
+Each of eight input blocks occupies 64 logical steps of 32 rows each. The range endpoints
+below are inclusive. See `crates/seal-air/src/trace/consolidate.rs`.
 
-| Offset | Row | Permutation input | Checks |
-|---|---|---|---|
-| +0..+7 | `RANGE` | 16 bits of limb t | `Σ 2^b·bit_b = R[0]`; rotate `R` |
-| +8 | `PK` | `TAG_PK ‖ SK ‖ 0^7` | `pk` → next row's lanes 1..9 |
-| +9 | `PRE` | `TAG_PRE ‖ pk ‖ blind` | `pre` → next row's lanes 1..9 |
-| +10 | `CM1` | `TAG_NOTE ‖ pre ‖ asset ‖ 0` | `c1` → next row's lanes 0..8 |
-| +11 | `CM` | `c1 ‖ R` | `S += R`; `d·R = 0`; `(1 − d)·(R' − cm) = 0` |
-| +12 | `NK` | `tag(d) ‖ SK ‖ alo ‖ ahi ‖ scope` | `d` boolean; next row's lanes = `R ‖ nk` |
-| +13 | `NF` | `X ‖ nk` | `nf_b` public; path level 0: the leaf is `X` |
-| +14..+45 | `PATH` | `(cur, sib)` or `(sib, cur)` | accumulators; at +45, `(1 − d)·(out − root) = 0`, `alo = ahi = 0` |
-| +46..+53 | `RANGE` | output limbs | as above |
-| +54..+57 | `PK`, `PRE`, `CM1`, `CM` | as +8..+11, with the output's blind | block 0: `cmOut` public, `S −= R` |
-| +58..+61 | `NEQ` | lanes 0..7: `w` | `Σ_j w_j·(nf_i − nf_i')_j = 1` for this row's pair |
-| +62, +63 | `CONS` (block 7 only) | lanes: 21 carry bits over the two rows | conservation (§6.6) |
+| Step within a block | Action |
+|---|---|
+| 0..7 | Input share range checks |
+| 8..13 | Input `PK`, `PRE`, `CM1`, `CM`, `NK`, `NF` |
+| 14..45 | The path from the leaf to the root |
+| 46..53 | Output share range checks |
+| 54..57 | Output `PK`, `PRE`, `CM1`, `CM` |
+| 58..61 | Nullifier distinctness checks |
+| 62..63 | Conservation in the last block |
 
-* **Phantom outputs.** In blocks 1..7 the output segment is a phantom: the same rows and
-  constraints (a chain of `pk(sk)` under `asset`), but not published and outside the balance
-  (σ = 0). The prover fills a zero-share note. Phantoms keep the output rows periodic.
-* **Pairs.** 32 `NEQ` rows check the 28 pairs in lexicographic order, then repeat the first
-  four.
-* **Registers.** `KEEP_IN` (+11..+44) keeps `d` and drives the accumulators, `KEEP_R` keeps
-  `R` from `PK` to `CM`; `SK ‖ asset` is kept on every transition; `S` starts at 0 and
-  changes only on published `CM` rows: `S' = S + (CMI − CMO)·R`.
-
-**Selectors: 25 periodic columns.**
-* Period 64 (15): `RANGE`, `PK`, `PRE`, `CM1`, `CM`, `CMI`, `NK`, `NF`, `T`, `ROOT`, `WLO`,
-  `WHI`, `KEEP_IN`, `KEEP_R`, `NEQ`; 135 nonzero entries per 64 rows.
-* Period 512 (10): `CMO` (the output's `CM` row), `CONS`, and `α_0..α_7`. `α_i` is 1 on input
-  i's `NF` row, and +1 / −1 on the `NEQ` rows of pairs (i, ·) / (·, i). One constraint family
-  then binds every `NF` row to its own nullifier,
-  `NF·(out_j − Σ_i α_i·nf_i[j]) = 0`, and one constraint checks every pair,
-  `NEQ·(Σ_j w_j·Σ_i α_i·nf_i[j] − 1) = 0`, instead of 8 + 28 selectors. 74 nonzero entries
-  on 42 distinct rows.
+The first block has the single published output. The other output segments are phantoms.
+The selectors assign the 28 pairs of nullifiers to the distinctness checks.
 
 ### 6.6 Value checks
 
@@ -2428,127 +2227,49 @@ c_k = Σ_{b<3} 2^b · bit_{3(k−1)+b} − offset   (bits boolean; 21 of them)
 * **Soundness.** `|S[k]| < 2^19` and `|c_k| ≤ 7`, so every equation holds over the integers,
   and they telescope to `Σ in − out = 2^128·c_8 − c_0 = 0`.
 
-### 6.7 Constraints (394, maximum degree 3, 8 quotient chunks)
+### 6.7 Constraints
 
-| Module | Constraints |
-|---|---|
-| `poseidon` | 148 |
-| `merkle` | 21: `bit` boolean (1), path level 0 from `NF` (8), levels 1..31 (8), accumulator carries (2), consumed at the root (2) |
-| `note` | 99: `PK` shape (8), `PK` key = `SK` (8), `PK → PRE` (8), `PRE` tag (1), `PRE → CM1` (8), `CM1` shape (8), `CM1 → CM` (8), `CM` lanes = `R` (8), `CM → R` unless dummy (8), `CM` nonzero unless dummy (1), `NK` shape with `SK` and `d` (17), `NK`: `R → NF` (8), `nk → NF` (8) |
-| `value` | 78: dummy shares zero (8), balance (8), balance starts at 0 (8), range rows (25), conservation (29) |
-| `register` | 23: `SK ‖ asset` (14), `KEEP_IN` (1), `KEEP_R` (8) |
-| `public` | 25: `nf` via `α` (8), root unless dummy (8), `cmOut` (8), distinct pairs (1) |
-
-Module functions specific to ConsolidateAir: `note::enforce_nk_row_key`,
-`public::enforce_digest_selected`, `public::enforce_distinct_selected`,
-`value::enforce_accumulate_by`, `value::enforce_conservation_bits` and `value::carry_bits`.
-The emission order is listed in `seal_air::consolidate`.
+The AIR emits 2,902 constraints of maximum degree four with eight quotient chunks.
+`crates/seal-air/src/consolidate.rs` gives the emission order.
 
 ### 6.8 Proof system, measurements and tests
 
-P100T, as for transact (§0.6, §2.8): ZK uni-STARK, blowup 2^10, 17 queries, arity 8, 22-bit
-query PoW, keccak trees and transcript.
+The same direct P100T profile applies to consolidation. The eight input blocks support
+a mix of real and dummy inputs. Each BLAKE3 operation occupies 32 rows.
 
 | | ConsolidateAir⟨8, 1⟩ |
 |---|---|
-| Trace | 512 × 206 |
-| Constraints (max degree) | 394 (3) |
-| Public values | 93 |
-| Periodic columns | 25 (15 of period 64) |
-| Interactive round estimate (`Profile::security_of`) | 105 bits (`p100t_security_of_consolidate_air` asserts ≥ 100); 105.31 recomputed, 102.49 with BCHKS25's count |
-| FRI folding (log₂ arities) | 3, 3, 3, 1 |
-| Prove (native, `seal-stark demo-consolidate`, M4 Pro, shared machine) | 0.65–0.85 s per proof |
-| Peak RSS of `seal-stark demo-consolidate` (two proofs) | 1.72–1.73 GB |
-| Proof calldata (flat EVM encoding) | 83,740–86,428 bytes (committed fixtures) |
-| Prove in a browser (WASM, §7.5) | 2.0–3.5 s with threads |
+| Trace | 16384 × 418 |
+| Constraints (max degree) | 2902 (4) |
+| Public values | 173 |
+| Interactive round estimate | 105 bits |
 
-**Tests** (`tests_consolidate.rs`, plus the module unit tests):
-* Honest **proofs** (OS randomness): 8 → 1, and 3 real + 5 dummies (interleaved) → 1. Each
-  rejects a changed root, nullifier (first, middle, last), `cmOut` or `ctx`. Notes spent in
-  both proofs publish the same nullifier; all others are distinct.
-* Honest **traces**: all inputs disabled; one real input; eight notes summing to
-  `2^128 − 1` (every boundary carries); ⟨2, 1⟩ and ⟨4, 2⟩.
-* **One pool with TransactAir**: a note's nullifier equals TransactAir's; the merged note is
-  spent by a TransactAir⟨2, 3⟩ withdrawal.
-* **Rejected**, each at the expected rows: wrong root; inflation by one share (and deflation
-  at the 128-bit edge); another token's note, or the Aave position, among idle notes; the
-  output under another position; the same note twice (its pair's `NEQ` row), and two
-  dummies with one `rho`; a note of another key, and a proof under another key; a dummy
-  with shares; a dummy forged to reproduce a real note's nullifier; a public nullifier or
-  `cmOut` not the trace's, and two nullifiers swapped between slots.
-* **Flat EVM mirror** (`flat_evm_mirror_verifies`): `evm::Verifier`, unchanged, accepts the
-  proof and rejects a changed `ctx` (§6.9).
+See [proof measurements](../../benchmarks/blake3/PROOFS.md) and the consolidation
+checks in `crates/seal-core/src/tests_consolidate.rs`.
 
 ### 6.9 ConsolidateVerifierP100T
 
-`seal-stark gen-sol-consolidate` (`crates/seal-core/src/evm/verifier_sol.rs` with `Target::Consolidate`, the templates
-shared with the transact verifier; `just generate-verifiers`, `just check-generated`) writes the verifier from the
-flat mirror's shape: `Shape::consolidate(&P100T)`: log n = 9, log LDE = 20, FRI log arities 3,
-3, 3, 1; 93 public values; 8 quotient chunks. The flat mirror (`Verifier::consolidate`) is the
-transact mirror's code (§5.2), with the periodic columns repeated to 512 rows (same polynomial; the
-transcript seeds come from the AIR as declared).
+`seal-stark gen-sol-consolidate` uses the same templates as §5.1 with
+`Shape::consolidate(&P100T)`. The shape has log trace 14, log LDE 22, five
+arity-eight folds, eight quotient chunks and 173 public values. The encoded size
+depends on the multiproof paths. These figures use the deterministic CLI fixtures.
 
-One generator serves both AIRs, parameterised by the AIR and its shape:
-* **FRI rounds:** the log-arity switch and stage 1's output length (α, ζ, α_pcs and one β per
-  round) come from the shape; four rounds here, three for transact.
-* **Root-of-unity tables:** split at ⌈log LDE / 2⌉ bits (10 for both AIRs).
-* **Periodic columns** (`PeriodicPlan`; §6.4, 25 here):
-  * dense columns share one period b and are evaluated at `y = ζ^(n/b)` from their b
-    coefficients, baby-step giant-step (16 baby steps): here the 15 period-64 columns,
-    `q(ζ^8)` with `deg q < 64` (960 coefficients in all, against 12,800 for 512-row columns);
-  * full-length columns are sparse Lagrange sums over their nonzero rows, in one batch
-    inversion with the selectors. Up to `UNROLL_ROWS = 16` distinct rows the sums and the
-    inversion are unrolled; above, they run as loops over tables of (column, row, `v·g^r`)
-    terms in the data contract, which keeps the constraint contract under EIP-170 (here: 10
-    columns, 42 rows, 74 terms; transact loops too, §5.1).
-* **Shared gas work:** the constraint program (`crates/seal-core/src/evm/program.rs`) folded in runs of at most 16
-  constraints per gate, the unrolled `V_j` dot products (`vdot`), the unrolled wide forms of
-  `e·X^i` (`field.yul`) and the Poseidon structured fold.
+| Deterministic fixture | Eight inputs | Three inputs |
+| --- | ---: | ---: |
+| Proof, bytes | 157,560 | 156,952 |
+| ABI calldata, bytes | 163,172 | 162,564 |
+| Zero bytes | 5,913 | 5,926 |
+| EIP-7623 floor, 21,000 + 10·tokens | 6,370,490 | 6,345,780 |
 
-| Contract | Runtime bytes | Initcode bytes |
-|---|---|---|
-| `ConsolidateVerifierP100T` (embeds the stage) | 18,427 | 40,238 |
-| `ConsolidateConstraintsP100T` (500 optimizer runs) | 21,365 | deployed by the verifier |
-| `ConsolidateP100TData` | 20,653 (blob) | 24,543 |
-
-**Verifier comparisons.**
-* **Rust mirror and Plonky3** (`crates/seal-core/src/evm/tests_consolidate.rs`, seeded 8 → 1 and 3 + 5 dummies →
-  1 proofs):
-  * identical transcripts;
-  * both reject every changed public value, calldata mutations and swapped statements;
-  * the split periodic evaluation equals the full-length one;
-  * the compiled fold equals the symbolic fold.
-* **Solidity and the mirror** (`seal-stark fixture-consolidate`, `seal-pool/packages/contracts/test/seal/ConsolidateVerifierP100T.t.sol`):
-  * the transcript challenges (α, ζ, α_pcs, β_0..β_3) and the folded constraints and quotient
-    at ζ equal the mirror's;
-  * both fixtures verify;
-  * rejected: each of the 93 public values changed, swapped statements, `pv ≥ p`, a fuzzed
-    byte change (256 runs), tampering at fixed positions, length changes, a non-canonical
-    opened value, a wrong data contract, and a bad stage input.
-
-**Gas.** The measurements use P100T and the procedure in §5.3.
-
-| Measurement | 8 → 1 | 3 + 5 dummies → 1 |
-|---|---:|---:|
-| Forge execution, including call overhead | 2,943,866 | 2,926,194 |
-| ABI calldata, bytes | 89,476 | 86,788 |
-| Zero bytes | 3,043 | 3,050 |
-| 21,000 + 4·tokens + Forge execution | 4,359,966 | 4,299,202 |
-| EIP-7623 floor, 21,000 + 10·tokens | 3,508,750 | 3,401,020 |
-| Signed transaction gas used | 4,354,850 | 4,294,086 |
-
-In `ConsolidateVerifierP100TProfile.test_profile_stages` the eight-input
-fixture used 122,113 gas through the transcript, 1,238,162 through the
-constraint stage, 1,667,773 through DEEP setup and 2,934,261 through the 17
-queries and four FRI folds.
+See the [benchmarks](../../benchmarks/blake3/PROOFS.md) for the measured costs.
 
 ### 6.10 SealPool.consolidate
 
 ```
-consolidate(bytes proof, uint256[93] pv, address relayer, bytes32 memoHash, bytes32 hint, uint256 expiry)
+consolidate(bytes proof, uint256[173] pv, address relayer, bytes32 memoHash, bytes32 hint, uint256 expiry)
 ```
 `consolidateVerifier` is SealPool's sixth constructor argument, immutable; zero disables the
-function (`ConsolidateDisabled`). `ConsolidatePV` reads the 93 public values. In order:
+function (`ConsolidateDisabled`). `ConsolidatePV` reads the 173 public values. In order:
 * `block.timestamp ≤ expiry`;
 * every public value `< p`;
 * `ctx` recomputed from `(chainId, this, recipient = 0, relayer, fee = 0, actionHash = 0,
@@ -2645,8 +2366,8 @@ strings, `chainId` a `bigint`:
 | `nullifier(sk, cm, index, scope)` | an ordinary note's nullifier (§1.5) |
 | `pendingNullifier(pendPre, cm, index, scope)` | the nullifier of a pending note at leaf `index` (§1.7) |
 | `scope(chainId, pool)` | the pool's five scope elements (§1.6) |
-| `verifyTransact(proof, publicValues)`, `verifyConsolidate(proof, publicValues)` | whether `TransactVerifierP100T` (76 public values) or `ConsolidateVerifierP100T` (93) accepts the proof, by the native verifier (§5.7): a client checks a proof before it submits it. A proof that is not hex is an error |
-| `verifyBatch(proof, publicValues)` | whether a batch slot's `ClientProof` bytes prove exactly these 76 public values under `P100_BATCH` (§A.1), the check `seal-stark batch-check` makes on admission. A proof that is not hex is an error |
+| `verifyTransact(proof, publicValues)`, `verifyConsolidate(proof, publicValues)` | whether `TransactVerifierP100T` (124 public values) or `ConsolidateVerifierP100T` (93) accepts the proof, by the native verifier (§5.7): a client checks a proof before it submits it. A proof that is not hex is an error |
+| `verifyBatch(proof, publicValues)` | whether a batch slot's `ClientProof` bytes prove exactly these 124 public values under `P100_BATCH` (§A.1), the check `seal-stark batch-check` makes on admission. A proof that is not hex is an error |
 
 The action hint (§4.13) is `clients/memo`'s `actionHint` / `openActionHint`; a deposit's hint
 comes with `depositNote`. `crates/seal-core/testdata/sdk-vectors.json` (`seal-stark gen-sdk-vectors`,
@@ -2730,7 +2451,7 @@ a note file) and `unopened` (`index`, `cm`, `position`, `shares`: pending paymen
 account's key, §4.14).
 
 `calldata` is the full `SealPool.transact` / `transactForAction` / `consolidate` call;
-`(proof, publicValues)` (76 / 93 values) is the argument pair of
+`(proof, publicValues)` (124 / 173 values) is the argument pair of
 `TransactVerifierP100T.verify` / `ConsolidateVerifierP100T.verify`.
 
 ### 7.4 Randomness and zero knowledge
@@ -2753,53 +2474,16 @@ account's key, §4.14).
 
 ### 7.5 Threads and measurements
 
-* The `threads` feature runs Plonky3's `parallel` code on a `wasm-bindgen-rayon`
-  pool of Web Workers sharing one WASM memory.
-* The example worker (`crates/seal-wasm/js/worker.js`) uses the browser's
-  `navigator.hardwareConcurrency` on a cross-origin isolated page. The wallet
-  (`apps/web/src/stark-prover.ts`) leaves two logical cores available to the
-  browser and caps the worker pool at eight. It uses one thread if isolation,
-  shared memory or sufficient cores are unavailable, or if threaded startup fails.
-* The threaded package needs `SharedArrayBuffer`. The wallet serves the page
-  with `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp` for isolation.
-* Both packages prove the same statement with the same randomness source (§7.4).
-  The WASM exports `proveTransact`, `proveBatch` and `proveConsolidate` take an optional
-  second argument, `compact`, which defaults to false. The wallet enables it on iPhones
-  and iPads, including on one thread. This mode recomputes large masked tables and the
-  lowest three Merkle layers during opening (vendor/PATCHES.md §5). It preserves the
-  witness format, proof parameters and verification rules. For threaded proofs the
-  wallet requests a shared maximum of 512 MiB for a transfer, swap or batch slot and
-  1 GiB for a consolidation on these devices.
+Every wasm32 proof uses blockwise extensions and a pruned Merkle tree. The API accepts a
+single witness JSON argument. The two pinned builds are single-threaded and threaded.
+A browser needs cross-origin isolation to try the latter. A worker is discarded after one proof.
 
-Baseline measurements before compact mode on an Apple M4 Pro, headless (Playwright 1.65.2),
-proving in the page's Web Worker
-(`scripts/hash-based/e2e-browser.sh`), two runs on a machine shared with other builds. Peak memory is the
-WASM linear memory after the proof (it never shrinks; all threads share it).
-
-| Browser | Transact ⟨2, 3⟩, threads | Consolidate ⟨8, 1⟩, threads | Transact, 1 thread | Consolidate, 1 thread |
-|---|---|---|---|---|
-| Chromium 159 (12 threads) | 1.2–1.4 s, 842 MiB | 2.0–2.1 s, 1674 MiB | 6.2–7.0 s, 818 MiB | 14.1 s, 1630 MiB |
-| Firefox 159 (12 threads) | 1.7–1.8 s, 842 MiB | 2.5–3.5 s, 1674 MiB | 9.6–12.0 s, 818 MiB | 17.0 s, 1630 MiB |
-| WebKit 27.2 (8 threads; Playwright's, not Safari) | 1.2–1.3 s, 834 MiB | 2.0–2.4 s, 1667 MiB | 5.9–7.6 s, 818 MiB | 13.4 s, 1630 MiB |
-| Node 22 (`scripts/hash-based/test-wasm.sh`) | – | – | 9.1 s, 818 MiB | 13.1 s, 1630 MiB |
-
-The baseline modules occupied 1.3 MB on one thread and 1.6 MB with threads.
-The [prover manifest](../../releases/prover/seal-wasm/manifest.json) pins the
-compiler host, source hashes and bytes served to the wallet. Use
-`just compare-stark-prover` on the recorded compiler host to compare a rebuild
-with the release. Matching source hashes alone cannot establish a byte match.
-Native multi-threaded proving took 0.1–0.5 s and about 0.9 s (§2.8, §6.8).
-In this benchmark Forge measured 2.90M gas for transfer verification and 2.89M
-for consolidation verification. On Anvil, `SealPool.transact` used 4.26–4.39M gas
-and `consolidate` used 4.39–4.44M.
-
-With compact mode, the pinned WASM files are 2.54 MB on one thread and 2.99 MB with
-threads. In Playwright 1.63 WebKit on an Apple M2 Pro with an iPhone Home Screen profile,
-consecutive transfers and swaps used about 326 MiB of WASM memory each on four threads,
-down from 858 MiB on the preceding release. A single-threaded transfer used 304 MiB.
-These measurements cover the proof heap. Total memory use and the point at which iOS
-restarts a page depend on the device and the rest of the app.
+The experimental shared memory reservations are 2 GiB for transfers and batch slots,
+3 GiB for consolidation. A warm worker asks for the larger budget except on iOS,
+where the page uses a fresh worker sized for the current proof. A refused reservation
+can lead to a smaller reservation or the single-threaded build. These are budgets.
+Device support and real timing require matching WASM measurements. The web app stores
+measured times for this circuit separately from previous profiles.
 
 ### 7.6 Tests
 
@@ -2832,14 +2516,14 @@ Run these commands at the repository root with the pinned toolchain.
 Aggregator: `crates/seal-agg` (`batch.rs`, `child.rs`, `layer.rs`, `cfg.rs`). EVM verifier
 reference, calldata and generator: `crates/seal-agg/src/evm`. On chain:
 `RootVerifierTransact16P100` (§A.9), `BatchSettlement` and `SealPool.settleVerified` (§B.4).
-The aggregator is generic over the child AIR (§B.1). The release uses
-`P100_BATCH` with 16 transact slots of 76 public values and four pair levels.
+The aggregator is generic over the child AIR (§B.1). The research profile uses
+`P100_BATCH` with 16 transact slots of 124 public values and four pair levels.
 The eight-slot comparison uses a different key and three pair levels.
-Both trees have the same root proof shape.
+The new key shapes must be measured independently.
 
 ### A.1 Client proof
 
-* **Statement.** `TransactAir<2, 3>`, with the same witness and the same 76 public values as
+* **Statement.** `TransactAir<2, 3>`, with the same witness and the same 124 public values as
   the direct path (§2.2).
 * **How it is made.** `seal-stark batch-prove` (`Child::prove_client`) builds the witness as the
   direct path does and writes the proof to a file.
@@ -2847,15 +2531,11 @@ Both trees have the same root proof shape.
   `MerkleTreeHidingMmcs` with 5 salt elements. Masks and salts come from OS randomness
   (`InnerCfg::new_os`). Both `Child::prove_client` and `Child::padding_proof` draw fresh coins
   internally. The seeded fixture command supplies its low-level configuration explicitly.
-* **Hash.** Batch clients use Poseidon1 in place of the direct proof’s Keccak:
-  * Poseidon1-16 MMCS: `PaddingFreeSponge<16, 8, 8>` leaves and `TruncatedPermutation`
-    nodes;
-  * a Poseidon1 `DuplexChallenger<16, 8>` instead of keccak, so that a circuit can verify the
-    proof.
-
-  So a batch client proof and a direct proof of the same statement are not interchangeable.
-* **FRI.** As P100 with two more queries: blowup 2^9, 22 queries, arity 8, 16-bit query PoW
-  (`P100_BATCH.inner`). 111.01 bits by the round bound of `docs/hash-based/SOUNDNESS.md` §8.2.
+* **Hash.** Leaves use BLAKE3 of complete Montgomery word streams, including their salt.
+  Parents hash two raw digests. The challenger absorbs the previous full state and all
+  pending observations using the [BLAKE3 transcript](BLAKE3.md#proof-implementation).
+* **FRI.** `P100_BATCH.inner` uses log blowup 6, 34 queries, maximum arity 8 and 16 bits
+  of query grinding. The direct and client proof formats are different.
 
 ### A.2 Slots and padding
 
@@ -2876,100 +2556,26 @@ Both trees have the same root proof shape.
 
 ### A.3 Layers
 
-All layers after the client use the D5 Poseidon1 recursion backend
-(`FriRecursionBackendD5<16, 8, Poseidon1Config::KOALA_BEAR_D1_W16>`). For S slots there are
-log₂ S pair levels. The release key uses S = 16.
+Each pair level combines two proofs. The first level verifies client proofs. Later levels
+verify the previous pair level. For 16 slots there are four pair levels. The digest layer
+recomputes their statement tree and the Keccak digest over the slot values. The wrap
+and root layers pass that Keccak digest through. The final proof uses Keccak commitments
+and transcript. The BLAKE3 layers use log blowup 4, 48 queries and 16 bits of query grinding.
+The root profile requests log blowup 8, 20 queries and 24 bits of query grinding.
 
-| Layer | Owner | Children (pinned key) | Output config | Exports |
-|---|---|---|---|---|
-| L1 | `TrustedPreparedAggregation::new_with_exports` | 2 × client: `InnerCfg`, `TransactAir<2, 3>`, no preprocessing | outer | `H(H(pv(left)) ‖ H(pv(right)))` (8, §A.4) |
-| L2 through L(log₂ S) | `TrustedPreparedAggregation::new_with_exports` | 2 × previous level's `CircuitVerifier` | outer | `H(left ‖ right)` (8) |
-| K | `OneToOne`, `Export::Keccak` | last pair level's `CircuitVerifier` and the slot values as private inputs | outer | 16 digest limbs (§A.5) |
-| W | `TrustedPreparedLayer` | K's `CircuitVerifier` | outer | the 16 limbs |
-| R | `OneToOne`, `Export::Reexport` | W's `CircuitVerifier` | keccak (root) | the 16 limbs |
-
-**Parameters** (`P100_BATCH`).
-* Inner (client): P100 (§A.1) with 22 queries.
-* Outer config: non-hiding `TwoAdicFriPcs`, Poseidon1-16 MMCS and challenger as in §A.1.
-  Blowup 2^4, 48 queries, arity 8, 16-bit query PoW.
-* Root: §A.6. Blowup 2^8, 20 queries, arity 8, 24-bit query PoW, 2 ALU lanes.
-* KoalaBear's two-adicity (2^24) bounds the root: log₂(ALU height) + log₂(blowup) ≤ 24. Fewer
-  ALU lanes open fewer columns, so they are cheaper on chain, but make the ALU table taller
-  and so force a smaller root blowup and more queries. 2^8 with 20 queries and 2 lanes is the
-  cheapest root transaction among the modelled shapes that fit; 2^9 with 20 queries exceeds
-  the two-adicity. The measured root verifier is in §A.10.
-* `TEST_BATCH` (blowup 2^3, 8 queries, arity 2, no PoW, 4 lanes) is for tests only.
-
-**Prover lifetime.** For a single CLI batch, each owner pins its
-child verifier, then proves that layer's real nodes before it is released. L1
-prepares from a padding client proof. Later layers use a proof produced by the previous
-owner and pin that owner's independently prepared verifier. A subtree's padding proof
-is built only if some part of the remaining tree is empty. Only the verifier handle and
-proofs the next layer needs carry forward. The retained-owner API prepares from the
-padding tower and amortizes setup across batches. Both paths pin the same circuit keys,
-use the same parameters and export the same statements in slot order.
-
-**Pinning.** Each owner builds its verifier circuit once.
-* Its child verifier key is fixed at that point: the config, the AIR set, the table heights and
-  the preprocessed commitment, constrained to constants (`constrain_trusted_preprocessing`).
-* A proof under any other key is rejected, either by the owner's input checks or by the
-  circuit (a client proof with one more query does not aggregate).
-* The root key is therefore a function of the parameters alone: two aggregators derive the
-  same key.
-
-**`OneToOne`.** This is upstream's trusted 1 → 1 circuit, built from the public
-`TrustedPcsRecursionBackend` methods in `TrustedPreparedLayer::new`'s order:
-1. `preflight_trusted_batch`;
-2. `build_trusted_batch_verifier_circuit`;
-3. `constrain_trusted_preprocessing`;
-4. `verified_statement_targets`.
-
-Its prover is upstream's `prepare_prover_with_statement`, rebuilt from public parts: the
-Poseidon1, recompose and (for K) Keccak-f tables, plus the built-in Statement table. Two
-reasons it is needed:
-* R's output config is not a `FriRecursionConfig`;
-* K checks its private slot values against the child's digest and hashes them
-  (`vendor/PATCHES.md` §4, changes 2 to 4).
-
-**Why digests, K and W.** Upstream's trusted path exports a statement only through the built-in
-Statement AIR: one row, one column and one LogUp column per value, about 7 opened base
-columns per value.
-* Concatenated statements grow with the tree: 1,216 values at L4 for S = 16. Each parent
-  opens about 7 columns per value at every query of its child, so the statement was most of
-  L3, L4 and K. Each level therefore exports an 8-element Poseidon digest, and every level
-  above L1 has the same shape whatever S is.
-* With hundreds of values in the root (608 at S = 8), the root circuit (blowup 2^8) would
-  need ALU height × blowup above 2^24, KoalaBear's two-adicity, and the proof would be several
-  hundred KB.
-* K exports instead the 16-limb keccak digest of the slot values, the form the pool
-  recomputes from calldata.
-* K's Keccak-f table is 2,633 columns wide. W verifies it at blowup 2^4 and re-exports, so
-  that R verifies a narrow proof, whose shape does not depend on the child or on S.
-
-**Upstream patch** (`vendor/PATCHES.md` §4): one discarded ALU row per salt element, so that
-every hiding-MMCS salt has a creator on the `WitnessChecks` bus (the hashed value is
-unchanged); two visibility-only constructors; a read-only accessor for the verified
-statement targets; a pair aggregation whose export is computed from the children's
-statements (`new_with_exports`). The periodic-column gap in preflight is worked around in our code
-(`recair.rs`), with no upstream change.
+`crates/seal-agg/src/batch.rs` registers BLAKE3 compression operations for the recursive
+circuit. Each verifier uses 32-byte commitments represented by 16 limbs. Individual
+proofs carry the sibling digests as private inputs reconstructed in transcript order.
+A batch needs a new verifier key and a corresponding root proof before any of the
+previous EVM totals can be compared.
 
 ### A.4 Statements and order
 
-`H` is Poseidon1-16 as a padding-free sponge (width 16, rate 8, 8 output elements:
-`seal_agg::cfg::Hash`, the MMCS leaf hash) over base elements, absorbed in order. Every input
-length below is fixed by the layer.
-
-* **L1.** Exports `H(H(pv(left)) ‖ H(pv(right)))`, each `pv` the 76 public values of §2.2.
-* **Each higher level.** Exports `H(left ‖ right)`. The last pair level
-  exports the root of the Merkle tree over `H(slot_i)` in slot order
-  (`seal_agg::batch::slots_digest`). This is L4 for 16 slots and L3 for eight.
-* **K.** Takes all S · 76 values as private inputs, recomputes the tree and
-  constrains the result to equal the verified root from the last pair level.
-  It exports the Keccak digest of those same values (§A.5).
-* **Binding.** Each level verifies its children's statements as public values
-  of their Statement tables. Two distinct ordered lists with the same root
-  would give a collision in one of the fixed-length Poseidon1 hashes above.
-  See [the hash assumptions](SOUNDNESS.md#9-premises).
+For each client, hash the concatenated Montgomery LE32 encoding of all 124 public values
+with BLAKE3. At each level hash the left 32-byte digest followed by the right 32-byte
+digest. The result at each level is the full 32-byte output. Neither reversal of slot
+order nor permutation of rows is part of this encoding. The digest layer takes the slot
+values in that same order for §A.5.
 
 ### A.5 Root statement (public values)
 
@@ -2991,16 +2597,15 @@ limb_j = digest[2j] | (digest[2j+1] << 8)             j = 0..15
   reconstructs the complete statement (§B.4), hashes the bytes directly and
   checks the certificate or proof. It then checks that each word of every real
   row is below p and converts it back with the inverse Montgomery factor.
-  The contract does not recompute the Poseidon1 statement tree. The pool
+  The contract does not recompute the BLAKE3 statement tree. The pool
   still performs its usual hashes when inserting outputs.
-* **Release example.** The [fixture](../../seal-pool/packages/contracts/test/fixtures/seal/batch/batch.json)
-  has eight real rows and eight copies of one padding row. The caller supplies
-  9 × 304 = 2,736 bytes. The 16-row digest covers 4,864 bytes and equals
-  `0x356fce024818236205389ead5cd361e7f2926a4a0418f6a9fb777eda3fa0888b`.
-  Its first limb is `0x6f35`. The check in `scripts/tests/unit/specification.test.ts`
-  reconstructs the bytes, digest and all 16 limbs.
+* **Size.** Eight real rows and one supplied padding row take 9 × 496 = 4,464 bytes.
+  The 16-row digest covers 7,936 bytes. The historical root proof and digest file
+  belong to the previous key. The BLAKE3 branch needs a new matching batch fixture.
 
 ### A.6 Root proof format
+
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
 
 **Configuration.**
 * `p3-batch-stark 0.9.0-rc.2`, not hiding.
@@ -3111,6 +2716,8 @@ the forge tests' reference values.
 
 ### A.7 Security
 
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
+
 For each proof the two numbers are the weakest round and the sum over rounds,
 both in bits (§0.6). The eight-slot tree ends at L3. The sixteen-slot tree includes L4.
 
@@ -3153,6 +2760,8 @@ elements (124 bits), keccak (128).
 
 ### A.8 Zero knowledge
 
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
+
 * Only the client prover receives the private note witness. Its privacy assumptions and remaining proof obligations are in §0.7 and §A.1.
 * The aggregation layers are not ZK, per the user decision that recursion need not be
   (`OPEN_QUESTIONS.md` Q3).
@@ -3162,6 +2771,8 @@ elements (124 bits), keccak (128).
   algorithm, so any distinguisher for it is one for the client proofs (`docs/hash-based/ZK.md` §8).
 
 ### A.9 Root verifier (`RootVerifierTransact16P100`)
+
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
 
 **Generated.** `just generate-verifiers` runs the following command from `crates/`
 using the release CLI. The key, contract name and split path setting are also the
@@ -3276,6 +2887,8 @@ Instructions are 8 bytes, `op | dst | a | b`:
 
 ### A.10 Measurements
 
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
+
 Apple M4 Pro, 24 GB. The batch transaction and aggregation are in §B.5.
 
 **Root verifier gas by stage** (Forge, the eight-slot verifier and its compact fixture before the sixteen-slot route replaced it, cumulative execution in brackets):
@@ -3338,10 +2951,10 @@ padding witness. `Aggregator<C>`, `ClientProof<C>` and `Batch` (`slot_pv`, `slot
 
 | Child | AIR | `SLOT_PV` | Padding witness |
 |---|---|---|---|
-| `Transact` | `TransactAir<2, 3>` | 76 | both inputs disabled, a random unconstrained `root` (§2.3), zero-share outputs, `publicOut = 0`, `ctx = 0` |
+| `Transact` | `TransactAir<2, 3>` | 124 | both inputs disabled, a random unconstrained `root` (§2.3), zero-share outputs, `publicOut = 0`, `ctx = 0` |
 
 * **Layers.** L1…L(log₂ S), K, W and R as §A.3. The root statement is the 16 limbs of
-  `keccak256` over the slot values in Montgomery LE32 form (§A.5), `S × 76` values: the pool
+  `keccak256` over the slot values in Montgomery LE32 form (§A.5), `S × 124` values: the pool
   hashes `304·S` bytes.
 * **One root key per (child, S).** Every layer pins its child's key, so a transact batch of 8
   and one of 16 have different root keys and each its own generated `RootVerifier` (same
@@ -3353,6 +2966,8 @@ padding witness. `Aggregator<C>`, `ClientProof<C>` and `Batch` (`slot_pv`, `slot
   matches, a changed output commitment does not aggregate.
 
 ### B.2 Cost model and slot count
+
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
 
 For the split route, sum the four transaction receipts. Check each transaction
 against its own gas limit. Divide the total by the number of actions that actually
@@ -3391,10 +3006,10 @@ ordinary direct proof still settles a single action. A batch client proof fixes
 transact context, whatever the number of slots in its batch; the fee, payee and deadline are in
 that context, so changing any of them changes it.
 
-The recursive circuit hashes sixteen ordered 76-element rows. The caller sends the n active
+The recursive circuit hashes sixteen ordered 124-element rows. The caller sends the n active
 rows (1 ≤ n ≤ 16) and, when n is below sixteen, one copy of the repeated padding row. The
 padding row's final 28 field elements must be zero, covering public asset, public output,
-context, scope and refund. `BatchSettlement` rebuilds the complete 4,864-byte Montgomery
+context, scope and refund. `BatchSettlement` rebuilds the complete 7,936-byte Montgomery
 encoding and hashes it, decodes the active prefix and passes it to the pool. Each row is
 checked statically (a failure reverts the whole batch) and then either settles or is skipped
 on chain state that can change after the relayer admitted it (§B.4).
@@ -3404,6 +3019,8 @@ on chain state that can change after the relayer admitted it (§B.4).
 The final call may verify the prefix and settle atomically or certify first and settle later. Pool eligibility, fees and deadlines are checked at settlement in both cases. The client proof and recursive relation are the same for both submission routes. This adds an implementation and deployment assumption around the immutable verifier/router pairing; the split verification path has not undergone an independent cryptographic audit.
 
 ### B.3 Alternative design for proving output appends inside a batch
+
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
 
 For the existing slot-value statement, `seal-stark aggregate --slots 16 --params p100
 --out DIR --out-key DIR/root.key FILE...` verifies the native proof and its compact encoding.
@@ -3558,7 +3175,7 @@ BatchSettlement(IRootVerifier aggregate)
 authenticateCompact(bool fri, bytes packet)
 certify(bytes proof, bytes32 digest)
 settle(SealPool pool, bytes proof, bytes packed, BatchSlot[] slots)
-SealPool.settleVerified(bytes32 digest, uint256[76][] rows, BatchSlot[] slots)
+SealPool.settleVerified(bytes32 digest, uint256[124][] rows, BatchSlot[] slots)
 BatchSlot = (address recipient, address relayer, uint256 fee, bytes32 memoHash, bytes32 hint, uint256 expiry)
 ```
 
@@ -3582,12 +3199,12 @@ Any account can send each transaction. Each public fee goes to that slot's bound
   and settles in one call. A complete proof includes its paths and can be verified
   without the two earlier calls, if the transaction fits. Only settlement can
   change pool balances or spend nullifiers.
-* **Statement.** `packed` holds the n real rows (Montgomery little-endian u32 words, 304 bytes
+* **Statement.** `packed` holds the n real rows (Montgomery little-endian u32 words, 496 bytes
   per row, in the layout of §2.2 and slot order: the leaf order of §A.4's tree, whose top pair
   level is L4 at 16 slots), then exactly one padding row when n < 16 (`InvalidBatch`
   otherwise, or for n = 0 or n > 16). The padding row's bytes from 192 on (public asset,
   public output, ctx, scope, refund) must be zero. `settle` repeats it to 16 rows, hashes the
-  4,864 bytes (§A.5), decodes the real rows (a value ≥ p reverts `InvalidBatch`) and calls
+  7,936 bytes (§A.5), decodes the real rows (a value ≥ p reverts `InvalidBatch`) and calls
   `settleVerified`, which reverts `InvalidProof` unless the caller is the pool's
   `rootVerifier` and the row and slot counts agree.
 * **Static checks.** A failure reverts the whole batch. The pool checks
@@ -3654,6 +3271,8 @@ The pool limits the gas it forwards to payees.
   route handles one withdrawal per transaction.
 
 ### B.5 Measurements
+
+> **Earlier release.** This section records the prior key, implementation and experiments. It does not describe a qualified BLAKE3 certificate.
 
 **Release fixture.** The committed 16-slot proof covers eight real rows
 (seven with a public payout and one private transfer) and eight padding rows.

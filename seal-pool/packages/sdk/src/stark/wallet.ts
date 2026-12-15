@@ -33,7 +33,7 @@
  *   eight first, as many times as needed (`planner.ts`). Notes a committed root already holds go
  *   first when they are enough, so a spend pays no commit.
  *
- * No Poseidon1 or KoalaBear arithmetic happens here: every key, secret, precommitment, commitment
+ * No BLAKE3 or KoalaBear arithmetic happens here: every key, secret, precommitment, commitment
  * and nullifier comes from the prover's helpers.
  */
 import {

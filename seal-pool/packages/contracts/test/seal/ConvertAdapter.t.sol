@@ -18,7 +18,7 @@ contract ConvertAdapterTest is SealPoolBase {
     uint256 internal eAave;
 
     struct Call {
-        uint256[76] pv;
+        uint256[124] pv;
         address relayer;
         uint256 fee;
         uint256 to;
@@ -270,7 +270,7 @@ contract ConvertAdapterTest is SealPoolBase {
 
 /// Nullifier `k` of in-memory public values (TransactPV reads calldata only).
 library TransactPVMem {
-    function nf(uint256[76] memory pv, uint256 k) internal pure returns (bytes32) {
+    function nf(uint256[124] memory pv, uint256 k) internal pure returns (bytes32) {
         uint256 x;
         for (uint256 i = 0; i < 8; ++i) {
             x = (x << 32) | pv[8 + 8 * k + i];

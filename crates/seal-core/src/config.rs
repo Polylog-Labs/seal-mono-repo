@@ -53,6 +53,13 @@ pub enum ProofMemory {
 }
 
 impl ProofMemory {
+    // A single full 2^22 × 418 extension takes over 6 GiB for consolidation.
+    // The CLIs and browser link the tiled PCS. A verifier-only build can use upstream.
+    #[cfg(feature = "compact-prover")]
+    const DIRECT: Self = Self::Compact;
+    #[cfg(not(feature = "compact-prover"))]
+    const DIRECT: Self = Self::Standard;
+
     /// Recompute the lowest three layers from the salted leaves on a compact worker.
     pub const fn pruned_layers(self) -> usize {
         match self {
@@ -70,7 +77,7 @@ impl ProofMemory {
         match self {
             Self::Standard => pcs,
             #[cfg(feature = "compact-prover")]
-            Self::Compact => pcs.with_lazy_lde(8 << 20),
+            Self::Compact => pcs.with_lazy_lde(8 << 20).with_lazy_quotients(true),
         }
     }
 }
@@ -102,8 +109,8 @@ pub struct Profile {
 /// >= 100 proven bits (Plonky3's estimator, `security`), the default.
 pub const P100: Profile = Profile {
     name: "P100",
-    log_blowup: 9,
-    num_queries: 20,
+    log_blowup: 7,
+    num_queries: 27,
     max_log_arity: 3,
     log_final_poly_len: 0,
     commit_pow_bits: 0,
@@ -123,18 +130,16 @@ pub const C100: Profile = Profile {
     batch_pow_bits: 0,
 };
 
-/// The profile of direct proofs (SPEC §0.6, §5.6): blowup 2^10, 17
-/// queries, 22-bit query PoW, at least 100 proven bits under BCHKS25's proximity-gap count
-/// alone (docs/SOUNDNESS.md, OPEN_QUESTIONS.md Q14). Less gas per direct transaction than P100,
-/// for twice the prover's LDE memory.
+/// Direct BLAKE3 proofs (SPEC §0.6). Use fewer LDE rows and more queries
+/// to account for the wider trace in both client batching estimates.
 pub const P100T: Profile = Profile {
     name: "P100T",
-    log_blowup: 10,
-    num_queries: 17,
+    log_blowup: 7,
+    num_queries: 24,
     max_log_arity: 3,
     log_final_poly_len: 0,
     commit_pow_bits: 0,
-    query_pow_bits: 22,
+    query_pow_bits: 24,
     batch_pow_bits: 0,
 };
 
@@ -163,7 +168,7 @@ impl Profile {
     /// The direct configuration. `mask_rng` and `salt_rng` supply masks and salts; they
     /// must come from OS randomness except in tests (`direct_config`).
     pub fn config_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> DirectConfig {
-        self.config_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+        self.config_with_memory(mask_rng, salt_rng, ProofMemory::DIRECT)
     }
 
     /// As `config_with_rngs`, with a choice of working memory for the prover.
@@ -181,13 +186,13 @@ impl Profile {
 
     /// The hiding PCS of this profile (Merkle cap height 0: one root per commitment).
     pub fn pcs_with_rngs(&self, mask_rng: StdRng, salt_rng: StdRng) -> Pcs {
-        self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::Standard)
+        self.pcs_with_memory(mask_rng, salt_rng, ProofMemory::DIRECT)
     }
 
     fn pcs_with_memory(&self, mask_rng: StdRng, salt_rng: StdRng, memory: ProofMemory) -> Pcs {
         let hash = ByteHash {};
         let val_mmcs = ValMmcs::new(FieldHash::new(hash), Compress::new(hash), 0, salt_rng);
-        // The standalone CLI and relayer use upstream Plonky3 without the memory options.
+        // The relayer uses upstream Plonky3 without the prover memory options.
         #[cfg(feature = "compact-prover")]
         let val_mmcs = val_mmcs.with_pruned_layers(memory.pruned_layers());
         let challenge_mmcs = ChallengeMmcs::new(val_mmcs.clone());

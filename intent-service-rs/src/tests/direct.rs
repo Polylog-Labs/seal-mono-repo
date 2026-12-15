@@ -193,7 +193,7 @@ async fn sponsored_direct_execution_preserves_admission_checks_and_exact_signed_
                         &mut plain.submission.request.actions[0]
                     {
                         // The first limb of the scope (`TransactValues::SCOPE`).
-                        action.pv[70] ^= 1;
+                        action.pv[118] ^= 1;
                     }
                 });
             }

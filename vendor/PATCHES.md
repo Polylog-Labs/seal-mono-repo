@@ -98,6 +98,30 @@ from its children's statements, instead of their concatenation.
 and verifier results retained by trusted layers. SEAL compares the committed
 L1, pair and W Statement wiring with the child verifier targets.
 
+**Change 6 (BLAKE3, experimental).** The FRI config distinguishes permutations
+from byte-oriented BLAKE3. The latter uses the upstream BLAKE3 circuit operations
+and a D5 prover/builder pair supplied together by the recursion config.
+SEAL uses the 32-row table in `crates/seal-agg/src/blake3_table.rs` for every
+recursive layer. The compression table checks each limb of each ordered pair,
+so sibling limbs need no second bit decomposition in the ALU. The MMCS gadget
+constrains the index bits, orders both inputs and hashes the full pair.
+`challenger/circuit.rs` reproduces the native challenger
+in `crates/seal-agg/src/blake3.rs`, including repeated draws without new observations.
+The leaf gadget uses the config's field encoding operation in
+`pcs/fri/blake3.rs`. It hashes the same four little-endian bytes per input
+as the native MMCS. The table in `crates/seal-agg/src/serialize.rs` constrains
+the unique Montgomery word and its two 16-bit limbs. The parent gadget
+concatenates two raw 32-byte digests. The FRI replay supplies sibling limbs as additional private
+inputs, after ordinary witness packing. Both the single-child and trusted multi-child
+builders follow this order. Keccak remains the root PCS and the batch statement hash.
+Other upstream configurations still use their original dispatch. The historical
+Poseidon wiring described in change 1 is inactive in SEAL.
+
+To reproduce the patch from the repository root, copy the upstream `recursion/src`
+at `3a69ba6` to a temporary directory under the name `src`. Run
+`patch --fuzz=0 -p2 -d "$tmp" < vendor/p3-recursion-3a69ba6.diff` and
+`diff -rq "$tmp/src" vendor/p3-recursion-3a69ba6/src`.
+
 ## 5. `vendor/p3-fri-0.9.0-rc.2/` and `vendor/p3-merkle-tree-0.9.0-rc.2/` (prover memory)
 
 `[patch.crates-io]` in `crates/Cargo.toml` replaces both crates for every crate of the
@@ -152,6 +176,12 @@ browser proofs opt in. With every option off, the code paths compute what upstre
   it returns (a live matrix, so the record is stale). Neither call reads the records unless
   the PCS has both options set. R's dense quotient LDEs are 0.86 GB; recomputing them costs
   about 0.8 s at four workers, so `seal_agg::cfg` sets it only in the low-memory modes.
+* **Direct hiding quotient chunks (`p3-fri`, compact prover).** The larger BLAKE3
+  trace would allocate eight full quotient extensions at once. Both dense and compact
+  proving now use the same coefficient preparation, including the last dependent mask,
+  domain scaling and coset shift. With lazy quotients enabled, the direct PCS constructs
+  each extension on demand from those coefficients with unit shift. This keeps the same
+  RNG draw order, hiding budget checks, opening format and Keccak transcript.
 * **Chunked opening reduction (`p3-fri`, with a lazy LDE).** `open` reduces the matrices of
   each height in runs of `2^12` rows, computing `1/(z - x)` and each matrix's compressed rows
   for the run only, instead of holding `1/(z - x)` for every point over the tallest domain and

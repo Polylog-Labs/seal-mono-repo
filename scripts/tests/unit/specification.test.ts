@@ -150,15 +150,15 @@ test("§A.5 reproduces the release digest from the real rows and one padding row
   assert.equal(slotValues.length, slots);
   assert.ok(0 < real && real < slots);
   const padding = slotValues[real];
-  assert.ok(padding.slice(48).every((v) => v === 0));
+  assert.ok(padding.slice(96).every((v) => v === 0));
   const rows = slotValues.slice(0, real);
   while (rows.length < slots) rows.push(padding);
   assert.deepEqual(rows, slotValues);
 
-  const encoded = Buffer.alloc(4864);
+  const encoded = Buffer.alloc(7936);
   let offset = 0;
   for (const row of rows) {
-    assert.equal(row.length, 76);
+    assert.equal(row.length, 124);
     for (const v of row) {
       assert.ok(Number.isInteger(v) && 0 <= v && v < p);
       offset = encoded.writeUInt32LE(Number((BigInt(v) << 32n) % p), offset);

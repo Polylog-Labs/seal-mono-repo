@@ -41,7 +41,7 @@ x25519-dalek = { version = "3", features = ["static_secrets"] }
 x-wing = { version = "=0.1.1", features = ["zeroize", "hazmat"] }
 ml-kem = { version = "=0.3.4", default-features = false, features = ["zeroize"] }
 # The hash-based pool (crates/, docs/hash-based/SPEC.md §5.7): the native verifiers of transact and
-# consolidation proofs, and Poseidon1 with the note functions to check the relayer's fee note.
+# consolidation proofs, and BLAKE3 with the note functions to check the relayer's fee note.
 # No prover crate: `default-features = false` leaves out seal-client, seal-agg and the KDFs.
 seal-core = { path = "../crates/seal-core", default-features = false, features = ["verifier", "hash"] }
 p3-field = "=0.9.0-rc.2"

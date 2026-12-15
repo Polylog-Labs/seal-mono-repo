@@ -13,23 +13,23 @@ use p3_field::PrimeCharacteristicRing;
 
 use crate::F;
 use crate::constraints::merkle::level_weights;
-use crate::params::{ASSET_LIMBS, DEPTH, DIGEST, SCOPE_LEN, SHARE_LIMBS, SK_LEN};
-use crate::trace::poseidon::P1W;
+use crate::params::{ASSET_LIMBS, DEPTH, DIGEST, SCOPE_LEN, SHARE_LIMBS, SK_WORDS};
+use crate::trace::blake3::{STEPS, WIDTH as HASH_WIDTH};
 
-pub const BIT: usize = P1W;
-pub const ALO: usize = P1W + 1;
-pub const AHI: usize = P1W + 2;
+pub const BIT: usize = HASH_WIDTH;
+pub const ALO: usize = HASH_WIDTH + 1;
+pub const AHI: usize = HASH_WIDTH + 2;
 /// Dummy bit of the current input.
-pub const D: usize = P1W + 3;
+pub const D: usize = HASH_WIDTH + 3;
 /// Share limbs of the current note (rotated on range rows); on an input's `NK` row, `X` (the
 /// note commitment, or `rho` for a dummy).
-pub const R: usize = P1W + 4;
+pub const R: usize = HASH_WIDTH + 4;
 /// Running `Σ in − Σ out` per limb.
-pub const S: usize = R + SHARE_LIMBS;
+pub const S: usize = R + DIGEST;
 /// The spending key, constant over the trace.
 pub const SK: usize = S + SHARE_LIMBS;
 /// The private asset id, constant over the trace.
-pub const ASSET: usize = SK + SK_LEN;
+pub const ASSET: usize = SK + SK_WORDS;
 /// Nonzero commitment witness on the input commitment row.
 pub const CM_NONZERO: usize = ASSET + ASSET_LIMBS;
 pub const WIDTH: usize = CM_NONZERO + DIGEST;
@@ -149,7 +149,7 @@ impl Layout {
             matches!(n_in, 2 | 4 | 8) && n_out >= 1 && n_out <= n_in && n_in + n_out <= 9,
             "ConsolidateAir supports N_IN in {{2, 4, 8}}, 1 <= N_OUT <= N_IN, N_IN + N_OUT <= 9"
         );
-        let rows = n_in * BLOCK;
+        let rows = n_in * BLOCK * STEPS;
         let pairs: Vec<(usize, usize)> = (0..n_in)
             .flat_map(|i| (i + 1..n_in).map(move |i2| (i, i2)))
             .collect();
@@ -237,7 +237,7 @@ impl Layout {
             cols[c] = vec![F::ZERO; BLOCK];
         }
         for &c in p.cmo.iter().chain(p.alpha.iter()).chain([&p.cons]) {
-            cols[c] = vec![F::ZERO; self.rows];
+            cols[c] = vec![F::ZERO; self.rows / STEPS];
         }
         let mut set = |c: usize, r: usize, v: F| cols[c][r] = v;
         use row::*;
@@ -297,16 +297,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn eight_by_one_fits_512_rows() {
+    fn eight_by_one_fits_16384_rows() {
         assert_eq!(row::ROOT, 45);
         assert_eq!(row::OUT_CM, 57);
         assert_eq!(row::CONS + 1, BLOCK - 1);
-        assert_eq!(WIDTH, 206);
+        assert_eq!(WIDTH, 418);
         let l = Layout::new(8, 1);
-        assert_eq!(l.rows, 512);
+        assert_eq!(l.rows, 16384);
         assert_eq!(l.cons, 7 * 64 + 62);
-        assert_eq!(l.pv.len, 93);
-        assert_eq!((l.pv.nf[7], l.pv.cm_out[0], l.pv.ctx), (64, 72, 80));
+        assert_eq!(l.pv.len, 173);
+        assert_eq!((l.pv.nf[7], l.pv.cm_out[0], l.pv.ctx), (128, 144, 160));
         assert_eq!(l.per.len, 15 + 1 + 1 + 8);
         // Every pair of the 28 is checked; the last 4 NEQ rows repeat the first pairs.
         assert_eq!(l.neq_pairs.len(), 32);
@@ -334,11 +334,11 @@ mod tests {
         let l = Layout::new(2, 1);
         assert_eq!(
             (l.rows, l.pv.len, l.neq_pairs.len()),
-            (128, 8 + 16 + 8 + 8 + 5, 8)
+            (4096, 16 + 32 + 16 + 8 + 5, 8)
         );
         assert!(l.neq_pairs.iter().all(|&p| p == (0, 1)));
         let l = Layout::new(4, 4);
-        assert_eq!((l.rows, l.pv.len), (256, 8 + 32 + 32 + 8 + 5));
+        assert_eq!((l.rows, l.pv.len), (8192, 16 + 64 + 64 + 8 + 5));
     }
 
     #[test]

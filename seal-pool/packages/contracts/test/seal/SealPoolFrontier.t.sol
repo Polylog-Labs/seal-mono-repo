@@ -7,7 +7,7 @@ import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 import { SealPoolBase } from "./SealPoolBase.sol";
 
 /// Compare the production insert and path-hasher loops with a bottom-up tree built
-/// solely from deposit commitments and individual two-child Poseidon calls.
+/// solely from deposit commitments and individual two-child BLAKE3 calls.
 contract SealPoolFrontierTest is SealPoolBase {
     using stdStorage for StdStorage;
 
@@ -119,7 +119,7 @@ contract SealPoolFrontierTest is SealPoolBase {
         seedRepeated(start);
         TransactPV.Statement memory s = stmt(0, 1);
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[124] memory pv = pvOf(s, c);
         bytes32 first = pool.branch(0);
         bytes32 second = pool.branch(1);
         vm.expectRevert(SealPool.TreeFull.selector);

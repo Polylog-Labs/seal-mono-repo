@@ -138,37 +138,37 @@ mod tests {
 
     #[test]
     fn count_and_degree() {
-        assert_eq!(shape(&DigestAir), (16, 2));
+        assert_eq!(shape(&DigestAir), (2 * DIGEST, 2));
         assert_eq!(shape(&PubAssetAir), (8 + 1, 2));
     }
 
-    // Columns: z, inv, asset[6], w[8]. Public: publicOut[8], pubAsset[6], x[8], y[8].
-    test_air!(PubAssetAir, 16, 30, Vec::new(), |b| {
+    // Columns: z, inv, asset[6], w[16]. Public: publicOut[8], pubAsset[6], x[16], y[16].
+    test_air!(PubAssetAir, 8 + DIGEST, 14 + 2 * DIGEST, Vec::new(), |b| {
         let main = b.main();
         let l = main.current_slice().to_vec();
         let pv = b.public_values().to_vec();
         let asset: [AB::Var; ASSET_LIMBS] = core::array::from_fn(|m| l[2 + m]);
         enforce_pub_asset(b, &pv[..8], l[0], l[1], &asset, &pv[8..14]);
-        enforce_distinct(b, &l[8..16], &pv[14..22], &pv[22..30]);
+        enforce_distinct(b, &l[8..], &pv[14..14 + DIGEST], &pv[14 + DIGEST..]);
     });
 
     #[test]
     fn pub_asset_is_the_asset_iff_value_leaves() {
         use p3_field::Field;
         let asset: Vec<F> = (0..6).map(|m| F::from_u32(1000 + m)).collect();
-        let x: Vec<F> = (0..8).map(F::from_u32).collect();
+        let x: Vec<F> = (0..DIGEST).map(F::from_usize).collect();
         let mut y = x.clone();
         y[2] += F::ONE;
         let check = |out: u32, pub_asset: &[F], z: F, inv: F| {
             let mut row = vec![z, inv];
             row.extend_from_slice(&asset);
-            row.extend((0..8).map(|j| if j == 2 { -F::ONE } else { F::ZERO }));
+            row.extend((0..DIGEST as u32).map(|j| if j == 2 { -F::ONE } else { F::ZERO }));
             let mut pv = vec![F::ZERO; 8];
             pv[1] = F::from_u32(out);
             pv.extend_from_slice(pub_asset);
             pv.extend_from_slice(&x);
             pv.extend_from_slice(&y);
-            failures(&PubAssetAir, &RowMajorMatrix::new(row, 16), &pv)
+            failures(&PubAssetAir, &RowMajorMatrix::new(row, 8 + DIGEST), &pv)
         };
         let zero = vec![F::ZERO; 6];
         assert!(check(0, &zero, F::ZERO, F::ZERO).is_empty());
@@ -185,8 +185,8 @@ mod tests {
 
     #[test]
     fn binds_on_the_selected_rows_only() {
-        let a: Vec<F> = (0..8).map(|j| F::from_u32(j + 1)).collect();
-        let c: Vec<F> = (0..8).map(|j| F::from_u32(j + 50)).collect();
+        let a: Vec<F> = (0..DIGEST as u32).map(|j| F::from_u32(j + 1)).collect();
+        let c: Vec<F> = (0..DIGEST as u32).map(|j| F::from_u32(j + 50)).collect();
         let t = RowMajorMatrix::new([a.clone(), c.clone()].concat(), DIGEST);
         let pv = [a, c].concat();
         assert!(failures(&DigestAir, &t, &pv).is_empty());
@@ -194,11 +194,11 @@ mod tests {
         bad[3] += F::ONE;
         assert_eq!(failures(&DigestAir, &t, &bad), vec![3]);
         let mut bad = pv;
-        bad[DIGEST + 7] += F::ONE;
-        assert_eq!(failures(&DigestAir, &t, &bad), vec![15]);
+        bad[2 * DIGEST - 1] += F::ONE;
+        assert_eq!(failures(&DigestAir, &t, &bad), vec![2 * DIGEST - 1]);
     }
 
-    // Columns: x[8]. Public: three digests. Periodic: alpha[3] and the NEQ selector, over
+    // Columns: x[16]. Public: three digests. Periodic: alpha[3] and the NEQ selector, over
     // rows (NF of input 1, NEQ of the pair (0, 2)).
     test_air!(
         SelectedAir,
@@ -230,13 +230,17 @@ mod tests {
     #[test]
     fn selected_digests_and_pairs() {
         use p3_field::Field;
-        assert_eq!(shape(&SelectedAir), (8 + 1, 3));
+        assert_eq!(shape(&SelectedAir), (DIGEST + 1, 3));
         let d: Vec<Vec<F>> = (0..3)
-            .map(|i| (0..8).map(|j| F::from_u32(100 * i + j)).collect())
+            .map(|i| {
+                (0..DIGEST as u32)
+                    .map(|j| F::from_u32(100 * i + j))
+                    .collect()
+            })
             .collect();
         let mut pv = [d[0].clone(), d[1].clone(), d[2].clone()].concat();
         // Row 0 is input 1's NF row; row 1 holds w for nf0 − nf2 (they differ in every lane).
-        let mut w = vec![F::ZERO; 8];
+        let mut w = vec![F::ZERO; DIGEST];
         w[3] = (d[0][3] - d[2][3]).inverse();
         let t = RowMajorMatrix::new([d[1].clone(), w].concat(), DIGEST);
         assert!(failures(&SelectedAir, &t, &pv).is_empty());
@@ -245,8 +249,8 @@ mod tests {
         assert_eq!(failures(&SelectedAir, &t, &pv), vec![2]);
         // Equal digests: no witness w exists.
         let mut pv = [d[0].clone(), d[1].clone(), d[0].clone()].concat();
-        assert_eq!(failures(&SelectedAir, &t, &pv), vec![8]);
+        assert_eq!(failures(&SelectedAir, &t, &pv), vec![DIGEST]);
         pv[2 * DIGEST] += F::ONE; // differ in lane 0 only, w still on lane 3
-        assert_eq!(failures(&SelectedAir, &t, &pv), vec![8]);
+        assert_eq!(failures(&SelectedAir, &t, &pv), vec![DIGEST]);
     }
 }

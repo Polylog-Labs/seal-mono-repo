@@ -3,8 +3,8 @@ use alloc::vec::Vec;
 use alloc::{format, vec};
 use core::marker::PhantomData;
 
+use super::FriHash;
 use p3_challenger::{CanObserve, GrindingChallenger};
-use p3_circuit::ops::PermConfig;
 use p3_circuit::symbolic::RowSelectorsTargets;
 use p3_circuit::{CircuitBuilder, CircuitBuilderError, NonPrimitiveOpId};
 use p3_commit::{BatchOpening, ExtensionMmcs, Mmcs, OpenedValues, PolynomialSpace};
@@ -940,7 +940,7 @@ type ValMmcsCommitment<F, const DIGEST_ELEMS: usize> =
 #[allow(dead_code, clippy::needless_pass_by_value)]
 pub(crate) fn validate_merkle_cap_context<F, EF, const DIGEST_ELEMS: usize, I>(
     cap: &ValMmcsCommitment<F, DIGEST_ELEMS>,
-    permutation_config: PermConfig,
+    permutation_config: FriHash,
     index_bit_len: usize,
     heights: I,
 ) -> Result<(), VerificationError>
@@ -3066,7 +3066,7 @@ mod prepared_shape_tests {
     #[test]
     fn borrowed_cap_context_checks_binary_packing_and_height() {
         let one_root_cap = cap(1);
-        let perm = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
+        let perm = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
         assert!(
             validate_merkle_cap_context::<F, Challenge, DIGEST_ELEMS, _>(
                 &one_root_cap,
@@ -3117,7 +3117,7 @@ mod prepared_shape_tests {
             .is_err()
         );
 
-        let arity4 = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
+        let arity4 = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
         let arity4_cap = cap(1);
         assert!(
             validate_merkle_cap_context::<F, Challenge, DIGEST_ELEMS, _>(
@@ -3142,7 +3142,7 @@ mod prepared_shape_tests {
 
     #[test]
     fn cap_packing_covers_d2_d4_and_lifted_d5_lanes() {
-        let d4_binary = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
+        let d4_binary = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
         assert!(
             validate_cap_packing::<DIGEST_ELEMS>(
                 1,
@@ -3155,7 +3155,7 @@ mod prepared_shape_tests {
             .is_ok()
         );
 
-        let d4_arity4 = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
+        let d4_arity4 = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
         assert!(
             validate_cap_packing::<DIGEST_ELEMS>(
                 1,
@@ -4683,7 +4683,7 @@ mod prepared_shape_tests {
                 &native,
                 &recursive,
                 layout.opening_view(),
-                PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+                FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
                 None,
             )
             .is_ok()
@@ -4697,7 +4697,7 @@ mod prepared_shape_tests {
                 &native,
                 &recursive,
                 layout.opening_view(),
-                PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+                FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
                 None,
             )
             .is_err()
@@ -4759,7 +4759,7 @@ mod prepared_shape_tests {
             &native,
             &recursive,
             layout.opening_view(),
-            PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+            FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
             None,
         )
         .expect_err("tiny malformed rows must reject before quotient traversal");

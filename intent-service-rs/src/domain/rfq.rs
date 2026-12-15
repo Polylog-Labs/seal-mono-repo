@@ -166,7 +166,7 @@ pub fn settle_call(maker: &Leg, taker: &Leg, terms: &Terms) -> Result<Vec<u8>> {
 /// Why a taker's leg is refused, as the `reason` the trade reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegError {
-    /// Not 76 canonical public values, or an oversized proof.
+    /// Not 124 canonical public values, or an oversized proof.
     Malformed,
     /// Output 0 is not `makerNote`.
     WrongNote,
@@ -507,21 +507,15 @@ pub(crate) mod tests {
         }
     }
 
-    /// Eight canonical limbs: a digest as the public values carry it.
+    /// Decompose a raw BLAKE3 digest exactly as TransactPV does.
     pub(crate) fn limbs(word: B256) -> Vec<u32> {
         word.0
-            .chunks_exact(4)
-            .map(|c| u32::from_be_bytes(c.try_into().unwrap()))
+            .chunks_exact(2)
+            .map(|c| u32::from(u16::from_le_bytes(c.try_into().unwrap())))
             .collect()
     }
-    /// A word whose eight limbs are canonical.
     pub(crate) fn canonical(name: &str) -> B256 {
-        let mut word = keccak256(name).0;
-        for chunk in word.chunks_exact_mut(4) {
-            let limb = u32::from_be_bytes(chunk.try_into().unwrap()) % stark::P;
-            chunk.copy_from_slice(&limb.to_be_bytes());
-        }
-        B256::from(word)
+        keccak256(name)
     }
 
     /// A leg whose public values bind `terms` on `venue`, paying `pays` at output 0, with
@@ -700,7 +694,7 @@ pub(crate) mod tests {
         );
         // Another pool's scope.
         let mut changed = good.clone();
-        changed.pv[70] = ((changed.pv[70].parse::<u32>().unwrap() + 1) % stark::P).to_string();
+        changed.pv[118] = ((changed.pv[118].parse::<u32>().unwrap() + 1) % stark::P).to_string();
         assert_eq!(
             check_taker_leg(&venue, &terms, &changed).unwrap_err(),
             LegError::WrongScope

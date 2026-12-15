@@ -1,11 +1,11 @@
-//! Domain separation (docs/SPEC.md §1.1): every Poseidon1 tag, keccak256 domain, EIP-712 domain
+//! Domain separation (docs/SPEC.md §1.1): every BLAKE3 tag, keccak256 domain, EIP-712 domain
 //! and key-derivation label of the protocol, in one inventory.
 //!
 //! `seal-stark gen-domains` renders the tables of docs/SPEC.md §1.1 and the forge vectors
 //! `contracts/testdata/domains.json` from it. The tests check that:
 //! * the code (Rust, the hand-written Solidity, the memo client) defines no tag, domain or
 //!   key-derivation label the inventory lacks, and the inventory none the code lacks;
-//! * the entries of each kind are pairwise distinct, and the Poseidon tags sit in lane 0;
+//! * the entries of each kind are pairwise distinct, and the BLAKE3 tags occupy the first four bytes;
 //! * the Rust constants are the inventory's (`Domains.t.sol` checks the Solidity ones against
 //!   the vectors);
 //! * the SPEC tables and the vectors are the rendered ones.
@@ -369,7 +369,7 @@ impl KeccakDomain {
     }
 }
 
-/// The ASCII of a Poseidon tag, as the SPEC quotes it.
+/// The ASCII of a BLAKE3 tag, as the SPEC quotes it.
 pub fn tag_ascii(value: u32) -> String {
     value.to_be_bytes().iter().map(|&b| b as char).collect()
 }
@@ -404,11 +404,10 @@ pub fn spec_tables() -> String {
     let _ = writeln!(s);
     let _ = writeln!(
         s,
-        "**Poseidon1 tags.** ASCII, read as a big-endian u32 (each < p), in lane 0 of the first\n\
-         permutation of their hash:"
+        "**BLAKE3 tags.** Each input starts with four literal ASCII bytes."
     );
     let _ = writeln!(s);
-    let _ = writeln!(s, "| Tag | Value | Input, lane 0 first | Hashes | |");
+    let _ = writeln!(s, "| Tag | Value | Input, tag first | Hashes | |");
     let _ = writeln!(s, "|---|---|---|---|---|");
     for t in TAGS {
         let _ = writeln!(
@@ -649,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn poseidon_tags_are_distinct_canonical_ascii() {
+    fn blake3_tags_are_distinct_ascii() {
         let names: HashSet<_> = TAGS.iter().map(|t| t.name).collect();
         assert_eq!(names.len(), TAGS.len());
         assert_eq!(tag_values().len(), TAGS.len(), "two tags share a value");
@@ -660,10 +659,10 @@ mod tests {
         }
     }
 
-    /// The native permutation inputs carry each tag in lane 0 (the AIR's rows are checked in
+    /// The native hash inputs start with the four tag bytes (the AIR's rows are checked in
     /// `seal_air::constraints::note`).
     #[test]
-    fn native_inputs_put_the_tag_in_lane_0() {
+    fn native_inputs_begin_with_the_four_tag_bytes() {
         let d = [F::ONE; DIGEST];
         let scope = [F::TWO; SCOPE_LEN];
         let pend = PendingNote {
@@ -677,19 +676,24 @@ mod tests {
             pk: d,
             blind: [F::ONE; 7],
         };
-        let lane0 = [
-            (pk_input(&d)[0], TAG_PK),
-            (owner.pre_input()[0], TAG_PRE),
-            (cm1_input(&d, &pend.asset)[0], TAG_NOTE),
-            (nk_input(TAG_NF, &d, 3, &scope)[0], TAG_NF),
-            (nk_input(TAG_NF_DUMMY, &d, 3, &scope)[0], TAG_NF_DUMMY),
-            (pend.pre_input()[0], TAG_PEND),
-            (nk_pend_input(&d, &scope, 3)[0], TAG_NF_PEND),
+        let key = [F::ONE; 8];
+        let inputs = [
+            (pk_input(&key), TAG_PK),
+            (owner.pre_input(), TAG_PRE),
+            (cm1_input(&d, &pend.asset), TAG_NOTE),
+            (nk_input(TAG_NF, &key, 3, &scope), TAG_NF),
+            (nk_input(TAG_NF_DUMMY, &key, 3, &scope), TAG_NF_DUMMY),
+            (pend.pre_input(), TAG_PEND),
+            (nk_pend_input(&d, &scope, 3), TAG_NF_PEND),
         ];
-        let covered: BTreeSet<u32> = lane0.iter().map(|(_, t)| *t).collect();
+        let covered: BTreeSet<u32> = inputs.iter().map(|(_, t)| *t).collect();
         assert_eq!(covered, tag_values(), "a tag with no native input");
-        for (x, t) in lane0 {
-            assert_eq!(x, F::from_u32(t));
+        for (x, t) in inputs {
+            let bytes = x[..2]
+                .iter()
+                .flat_map(|x| (x.as_canonical_u32() as u16).to_le_bytes())
+                .collect::<Vec<_>>();
+            assert_eq!(bytes, t.to_be_bytes());
         }
     }
 

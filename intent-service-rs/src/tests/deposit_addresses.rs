@@ -109,8 +109,6 @@ fn terms_the_factory_would_refuse_or_that_pay_no_fee_are_refused() {
     };
     for change in [
         (|t: &mut Terms| t.precommitment = B256::ZERO) as fn(&mut Terms),
-        // A limb at or above the KoalaBear modulus is not canonical (SPEC §1.4).
-        |t| t.precommitment = B256::left_padding_from(&0x7f00_0001u32.to_be_bytes()),
         |t| t.max_fee_bps = MAX_FEE_BPS + 1,
         |t| t.rescuer = Address::ZERO,
         // Bits above the mode.
@@ -126,7 +124,7 @@ fn terms_the_factory_would_refuse_or_that_pay_no_fee_are_refused() {
     assert_eq!(refused(|t| t.max_fee_bps = 0), Refusal::NoFee);
     let mut top = terms();
     top.max_fee_bps = MAX_FEE_BPS;
-    top.precommitment = B256::from_slice(&0x7f00_0000u32.to_be_bytes().repeat(8));
+    top.precommitment = B256::repeat_byte(0xff);
     // An ETH position and any hint are terms the factory takes.
     top.position = B256::ZERO;
     top.hint = B256::ZERO;

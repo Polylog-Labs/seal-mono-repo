@@ -1,32 +1,29 @@
 //! The Solidity generators and the verifiers' forge fixtures (docs/SPEC.md §0.5, §0.9, §5, §6.9,
 //! §A.9):
 //!
-//! * `seal-stark gen-sol-hasher [--out DIR]`: `Poseidon1KB16.sol` and its zero subtrees.
+//! * `seal-stark gen-sol-hasher [--out DIR]`: zero subtrees for `Blake3Path.sol`.
 //! * `seal-stark gen-sol-transact|gen-sol-consolidate [--profile P100T] [--out DIR]`: a direct
 //!   verifier (`<T>VerifierP100.sol`, its constraint stage, constants and data contract).
 //! * `seal-stark gen-sol-root [--key FILE] [--out DIR] [--name N]`: the root verifier of a batch key.
-//! * `seal-stark vectors [--out FILE]`: reference vectors for `Poseidon1KB16.sol`.
+//! * `seal-stark vectors [--out FILE]`: reference vectors for `Blake3Path.sol`.
 //! * `seal-stark fixture-transact|fixture-consolidate [--seed N] [--out DIR]`: seeded proofs of
 //!   `TransactAir<2, 3>` (transfer, withdraw) or `ConsolidateAir<8, 1>` (8 → 1, 3 + 5 dummies →
 //!   1) with the flat verifier's intermediate values.
 
-use std::array;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
-use p3_field::{PrimeCharacteristicRing, PrimeField32};
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 use seal_agg::evm::RootKey;
 use seal_agg::evm::sol as root_sol;
-use seal_client::codec::{digest_hex, fe_list, hex};
+use seal_client::codec::{fe_list, hex};
 use seal_core::F;
 use seal_core::config::Profile;
 use seal_core::demo::{consolidate_demo, transact_demo};
 use seal_core::evm::verifier_sol::{self, Target};
-use seal_core::evm::{Trace, Verifier, encode_proof, poseidon_sol};
-use seal_core::hash::{DEPTH, Digest, ZEROS, compress, permute};
+use seal_core::evm::{Trace, Verifier, blake3_sol, encode_proof};
 use seal_core::prove::{
     prove_consolidate_with_config, prove_transact_with_config, verify_consolidate, verify_transact,
 };
@@ -38,32 +35,21 @@ use crate::fixture::{proof_seed, seeded_proof_config};
 /// Default outputs (run from `seal/`).
 const OUT_SOL: &str = "../seal-pool/packages/contracts/src/contracts/seal/verifiers";
 const OUT_FIXTURES: &str = "../seal-pool/packages/contracts/test/fixtures/seal";
-const OUT_VECTORS: &str = "../seal-pool/packages/contracts/test/fixtures/seal/poseidon1.json";
+const OUT_VECTORS: &str = "../seal-pool/packages/contracts/test/fixtures/seal/blake3.json";
 /// The deployed batch root verifier: the 16-slot key, with split paths.
 const ROOT_KEY: &str = "../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key";
 const ROOT_NAME: &str = "RootTransact16P100";
 const ROOT_PATHS: &str = "1";
-/// Seeds: the vectors', and the verifier fixtures' default. Proof k of the transact fixture
+/// The verifier fixtures' default seed. Proof k of the transact fixture
 /// seeded `s` uses `s·TRANSACT_PROOF_SEEDS + k`; the consolidation fixture's, `fixture::proof_seed`.
-const VECTORS_SEED: u64 = 0x9051;
 const FIXTURE_SEED: &str = "1";
 const TRANSACT_PROOF_SEEDS: u64 = 31;
 
-/// `seal-stark gen-sol-hasher`: `Poseidon1KB16.sol` in `--out`, its zero subtrees in
-/// `--out/generated` (docs/SPEC.md §0.5).
+/// Generate the zero table from the native note tree.
 pub fn gen_sol_hasher(a: &Args) -> Result<()> {
     let out = PathBuf::from(a.get("--out").unwrap_or(OUT_SOL));
-    let ps = poseidon_sol::generate();
-    write(out.join("Poseidon1KB16.sol"), &ps.source)?;
-    write(
-        out.join("generated").join("Poseidon1Zeros.sol"),
-        &ps.zeros_source,
-    )?;
-    println!(
-        "wrote Poseidon1KB16.sol ({} data bytes) and generated/Poseidon1Zeros.sol to {}",
-        ps.data_bytes,
-        out.display()
-    );
+    write(out.join("generated/Blake3Zeros.sol"), blake3_sol::zeros())?;
+    println!("wrote generated/Blake3Zeros.sol to {}", out.display());
     Ok(())
 }
 
@@ -91,7 +77,11 @@ pub fn gen_sol_root(a: &Args) -> Result<()> {
     let key_path = a.get("--key").unwrap_or(ROOT_KEY);
     let out = PathBuf::from(a.get("--out").unwrap_or(OUT_SOL));
     let name = a.get("--name").unwrap_or(ROOT_NAME);
-    let key = RootKey::from_bytes(&read_bytes(key_path)?)?;
+    let bytes = read_bytes(key_path)?;
+    if !bytes.starts_with(seal_core::hash::ROOT_KEY_HEADER) {
+        bail!("expected a BLAKE3 root key at {key_path}, regenerate the batch fixture first");
+    }
+    let key = RootKey::from_bytes(&bytes)?;
     let art =
         root_sol::generate_with_paths(&key, name, a.num::<u8>("--paths", Some(ROOT_PATHS))? == 1);
     let vname = format!("RootVerifier{}", name.trim_start_matches("Root"));
@@ -113,70 +103,11 @@ pub fn gen_sol_root(a: &Args) -> Result<()> {
     Ok(())
 }
 
-/// `seal-stark vectors`: reference vectors for Poseidon1KB16.sol: permutations, compressions, zero
+/// `seal-stark vectors`: reference vectors for Blake3Path.sol: compressions, zero
 /// subtrees, a path (docs/SPEC.md §0.2, §0.3).
 pub fn vectors(a: &Args) -> Result<()> {
     let out = a.get("--out").unwrap_or(OUT_VECTORS);
-    let mut rng = StdRng::seed_from_u64(VECTORS_SEED);
-    let rand_f = |rng: &mut StdRng| F::new(rng.random_range(0..F::ORDER_U32));
-    let rand_digest = |rng: &mut StdRng| -> Digest { array::from_fn(|_| rand_f(rng)) };
-    let mut j = String::from("{\n");
-    let mut perms = Vec::new();
-    for k in 0..4 {
-        let x: [F; 16] = match k {
-            0 => [F::ZERO; 16],
-            1 => [F::NEG_ONE; 16],
-            _ => array::from_fn(|_| rand_f(&mut rng)),
-        };
-        let y = permute(x);
-        perms.push(format!(
-            "{{\"input\": [{}], \"output\": [{}]}}",
-            fe_list(&x),
-            fe_list(&y)
-        ));
-    }
-    let _ = writeln!(j, "  \"perms\": [{}],", perms.join(", "));
-    let mut comps = Vec::new();
-    for _ in 0..4 {
-        let (l, r) = (rand_digest(&mut rng), rand_digest(&mut rng));
-        comps.push(format!(
-            "{{\"l\": \"{}\", \"r\": \"{}\", \"h\": \"{}\"}}",
-            digest_hex(&l),
-            digest_hex(&r),
-            digest_hex(&compress(&l, &r))
-        ));
-    }
-    let _ = writeln!(j, "  \"compress\": [{}],", comps.join(", "));
-    let zs: Vec<String> = ZEROS
-        .iter()
-        .map(|z| format!("\"{}\"", digest_hex(z)))
-        .collect();
-    let _ = writeln!(j, "  \"zeros\": [{}],", zs.join(", "));
-    // A path: random leaf, index and siblings.
-    let leaf = rand_digest(&mut rng);
-    let index: u32 = rng.random();
-    let sibs: Vec<Digest> = (0..DEPTH).map(|_| rand_digest(&mut rng)).collect();
-    let mut h = leaf;
-    let mut nodes = Vec::new();
-    for (i, sib) in sibs.iter().enumerate() {
-        h = if (index >> i) & 1 == 0 {
-            compress(&h, sib)
-        } else {
-            compress(sib, &h)
-        };
-        nodes.push(format!("\"{}\"", digest_hex(&h)));
-    }
-    let sh: Vec<String> = sibs
-        .iter()
-        .map(|d| format!("\"{}\"", digest_hex(d)))
-        .collect();
-    let _ = writeln!(
-        j,
-        "  \"path\": {{\"leaf\": \"{}\", \"index\": {index}, \"siblings\": [{}], \"nodes\": [{}]}}\n}}",
-        digest_hex(&leaf),
-        sh.join(", "),
-        nodes.join(", ")
-    );
+    let j = blake3_sol::vectors();
     write(out, j)?;
     println!("wrote {out}");
     Ok(())

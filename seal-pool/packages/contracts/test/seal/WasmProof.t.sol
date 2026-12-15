@@ -39,9 +39,9 @@ contract WasmProofTest is Test {
     function test_verify_wasm_transact() public {
         (bool ok, bytes memory proof, uint256[] memory a) = result("SEAL_WASM_TRANSACT_PROOF");
         if (!ok) return;
-        require(a.length == 76, "pv length");
-        uint256[76] memory pv;
-        for (uint256 i = 0; i < 76; i++) {
+        require(a.length == 124, "pv length");
+        uint256[124] memory pv;
+        for (uint256 i = 0; i < 124; i++) {
             pv[i] = a[i];
         }
         uint256 g = gasleft();
@@ -55,9 +55,9 @@ contract WasmProofTest is Test {
     function test_verify_wasm_consolidate() public {
         (bool ok, bytes memory proof, uint256[] memory a) = result("SEAL_WASM_CONSOLIDATE_PROOF");
         if (!ok) return;
-        require(a.length == 93, "pv length");
-        uint256[93] memory pv;
-        for (uint256 i = 0; i < 93; i++) {
+        require(a.length == 173, "pv length");
+        uint256[173] memory pv;
+        for (uint256 i = 0; i < 173; i++) {
             pv[i] = a[i];
         }
         uint256 g = gasleft();

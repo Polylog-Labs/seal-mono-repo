@@ -1,0 +1,13 @@
+{
+  "implementation": "b3",
+  "statement": "transfer",
+  "proof_bytes": 153432,
+  "calldata_bytes": 157476,
+  "gas": 13614500,
+  "creation": 7704289,
+  "data_creation": 1701546,
+  "verifier_bytes": 14234,
+  "constraints_bytes": 21024,
+  "data_bytes": 7565,
+  "floor": 6184830
+}

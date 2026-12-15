@@ -71,7 +71,7 @@ abstract contract AdapterBase is SealPoolBase {
     }
 
     /// Nullifier `k` of in-memory public values (TransactPV reads calldata only).
-    function nfOf(uint256[76] memory pv, uint256 k) internal pure returns (bytes32 d) {
+    function nfOf(uint256[124] memory pv, uint256 k) internal pure returns (bytes32 d) {
         uint256 x;
         for (uint256 i = 0; i < 8; ++i) {
             x = (x << 32) | pv[8 + 8 * k + i];

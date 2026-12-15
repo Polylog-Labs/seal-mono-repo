@@ -3,7 +3,7 @@
  * docs/hash-based/SPEC.md §7). These are the prover's wire shapes, by its names: a witness is the
  * JSON of `seal transact --witness` / `seal consolidate --witness`, a result the proof JSON.
  *
- * The SDK computes no Poseidon1 or KoalaBear value of its own. Every key, note secret,
+ * The SDK computes no BLAKE3 or KoalaBear value of its own. Every key, note secret,
  * precommitment, commitment, nullifier and scope comes from the prover's synchronous helpers
  * (`StarkHelpers`), injected by the caller:
  * - a page passes `await loadHelpers()` (`@seal-pool/prover`, or the app's pinned loader);
@@ -213,7 +213,7 @@ export interface StarkHelpers {
   ): Rebuilt;
   verifyTransact(proof: string, publicValues: number[]): boolean;
   verifyConsolidate(proof: string, publicValues: number[]): boolean;
-  /** Whether a batch slot's `ClientProof` bytes prove exactly these 76 public values. */
+  /** Whether a batch slot's `ClientProof` bytes prove exactly these 124 public values. */
   verifyBatch(proof: string, publicValues: number[]): boolean;
 }
 

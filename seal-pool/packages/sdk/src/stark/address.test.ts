@@ -89,8 +89,6 @@ function rejections(address: string): [string, SealAddressProblem, string][] {
     swapAt++;
   const changedChecksum = Uint8Array.from(bytes);
   changedChecksum[SEAL_ADDRESS_BYTES - 1] ^= 1;
-  const pkLimb = Uint8Array.from(bytes);
-  pkLimb.set([0x7f, 0, 0, 1], 1);
   const badPoly = Uint8Array.from(bytes);
   badPoly.fill(0xff, 33, 33 + 375);
   const topBit = Uint8Array.from(bytes);
@@ -133,9 +131,8 @@ function rejections(address: string): [string, SealAddressProblem, string][] {
       "block",
       relettered(`${address.slice(0, -3)}zzA`),
     ],
-    ["suite 0x03", "suite", withChecksum(edit(0, 3))],
+    ["suite 0x02", "suite", withChecksum(edit(0, 2))],
     ["checksum changed", "checksum", encodeAddressBytes(changedChecksum)],
-    ["pk limb equal to p", "field", withChecksum(pkLimb)],
     ["packed ML-KEM polynomial out of range", "key", withChecksum(badPoly)],
     ["X25519 key with its top bit set", "key", withChecksum(topBit)],
     ["low-order X25519 key", "key", withChecksum(lowOrder)],
@@ -207,9 +204,9 @@ function rejectedDirect() {
 
 function vectors() {
   const accounts = PHRASES.map(account);
-  // The largest canonical limbs are well-formed.
+  // A BLAKE3 public key can use every bit of its 32 bytes.
   const edge = {
-    pk: `0x${"7f000000".repeat(8)}`,
+    pk: `0x${"ff".repeat(32)}`,
     viewingKey: accounts[1].viewingKey,
   };
   const edgeAddress = encodeSealAddress({

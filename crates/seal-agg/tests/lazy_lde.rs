@@ -1,5 +1,5 @@
 //! The lazy low-degree extension and pruned Merkle digest layers (vendor/PATCHES.md §5) commit
-//! and open exactly as upstream: same commitments, opened values and proof bytes, for Poseidon
+//! and open exactly as upstream: same commitments, opened values and proof bytes, for BLAKE3
 //! and Keccak trees, on natural and shifted domains, for matrices of several heights in one
 //! commitment (so pruned layers include injected matrices), for quotient chunks that are
 //! extended only when committed (also after a proof abandoned its chunks), and for an LDE tall
@@ -9,13 +9,13 @@ use p3_challenger::FieldChallenger;
 use p3_commit::{OpeningRequest, Pcs, UnivariateStarkPcs};
 use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_field::{Field, PrimeCharacteristicRing, TwoAdicField};
-use p3_koala_bear::default_koalabear_poseidon1_16;
 use p3_matrix::dense::RowMajorMatrix;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use seal_agg::blake3::Blake3;
 use seal_agg::cfg::{
-    Chal, Compress, Dft, EF, F, FriP, Hash, KChMmcs, KChal, KCompress, KHash, KMmcs, PlainChMmcs,
-    PlainMmcs, fri_params,
+    Chal, Dft, EF, F, FriP, KChMmcs, KChal, KCompress, KHash, KMmcs, PlainChMmcs, PlainMmcs,
+    fri_params,
 };
 
 const P: FriP = FriP {
@@ -79,22 +79,21 @@ where
 }
 
 #[test]
-fn lazy_poseidon_commitment_and_opening_match_dense() {
-    let perm = default_koalabear_poseidon1_16();
-    let mmcs = PlainMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), 0);
-    let fri = fri_params(&P, PlainChMmcs::new(mmcs.clone()));
-    let dense = p3_fri::TwoAdicFriPcs::new(Dft::default(), mmcs.clone(), fri);
+fn lazy_blake3_commitment_and_opening_match_dense() {
+    let mmcs = PlainMmcs::new(Blake3, Blake3, 0);
+    let fri = fri_params(&P, PlainChMmcs::new(mmcs));
+    let dense = p3_fri::TwoAdicFriPcs::new(Dft::default(), mmcs, fri);
     // Threshold 0: every matrix lazy. 4 KiB: all but the smallest. Pruning 0, 3 or more layers
     // than the trees have.
     for min_bytes in [0, 4096] {
         for prune in [0, 3, 40] {
-            let pruned = mmcs.clone().with_pruned_layers(prune);
-            let fri = fri_params(&P, PlainChMmcs::new(pruned.clone()));
+            let pruned = mmcs.with_pruned_layers(prune);
+            let fri = fri_params(&P, PlainChMmcs::new(pruned));
             let lazy =
                 p3_fri::TwoAdicFriPcs::new(Dft::default(), pruned, fri).with_lazy_lde(min_bytes);
             for seed in 0..3 {
-                let a = run(&dense, Chal::new(perm.clone()), seed);
-                let b = run(&lazy, Chal::new(perm.clone()), seed);
+                let a = run(&dense, Chal::default(), seed);
+                let b = run(&lazy, Chal::default(), seed);
                 assert_eq!(a, b, "seed {seed}, threshold {min_bytes}, prune {prune}");
             }
         }
@@ -122,9 +121,7 @@ fn lazy_keccak_commitment_and_opening_match_dense() {
 #[test]
 fn pruned_trees_drop_their_bottom_layers() {
     use p3_commit::Mmcs;
-    let perm = default_koalabear_poseidon1_16();
-    let mmcs =
-        PlainMmcs::new(Hash::new(perm.clone()), Compress::new(perm), 0).with_pruned_layers(3);
+    let mmcs = PlainMmcs::new(Blake3, Blake3, 0).with_pruned_layers(3);
     let mut rng = StdRng::seed_from_u64(9);
     let m = |h: usize, w: usize, rng: &mut StdRng| {
         RowMajorMatrix::new((0..h * w).map(|_| rng.random::<F>()).collect(), w)

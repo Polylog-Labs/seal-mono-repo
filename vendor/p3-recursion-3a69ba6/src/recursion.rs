@@ -227,6 +227,15 @@ where
         circuit: &mut CircuitBuilder<SC::Challenge>,
     ) -> Result<Self::VerifierResult, VerificationError>;
 
+    /// Additional scalar witnesses allocated by the PCS after its proof targets.
+    fn additional_private_inputs(
+        &self,
+        _config: &SC,
+        _prev: &RecursionInput<'_, SC, A>,
+    ) -> Result<Vec<SC::Challenge>, VerificationError> {
+        Ok(Vec::new())
+    }
+
     /// Set PCS-specific private data (e.g. FRI Merkle paths) on the runner.
     fn set_private_data(
         &self,
@@ -442,7 +451,8 @@ where
 {
     let traces = {
         let public_inputs = verifier_result.pack_public_inputs(prev)?;
-        let private_inputs = verifier_result.pack_private_inputs(prev)?;
+        let mut private_inputs = verifier_result.pack_private_inputs(prev)?;
+        private_inputs.extend(backend.additional_private_inputs(config, prev)?);
         let mut runner = verification_circuit.runner();
         runner
             .set_public_inputs(&public_inputs)
@@ -588,7 +598,13 @@ where
     public_inputs.extend(right_result.pack_public_inputs(right)?);
 
     let mut private_inputs = left_result.pack_private_inputs(left)?;
+    private_inputs.extend(
+        <B as PcsRecursionBackend<SC, A1, D>>::additional_private_inputs(backend, config, left)?,
+    );
     private_inputs.extend(right_result.pack_private_inputs(right)?);
+    private_inputs.extend(
+        <B as PcsRecursionBackend<SC, A2, D>>::additional_private_inputs(backend, config, right)?,
+    );
 
     let mut runner = verification_circuit.runner();
     runner

@@ -6,7 +6,7 @@ import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 
 /// Decodes through calldata, as the pool does.
 contract PVReader {
-    function read(uint256[76] calldata pv)
+    function read(uint256[124] calldata pv)
         external
         pure
         returns (
@@ -63,12 +63,12 @@ contract TransactPVTest is Test {
     }
 
     function test_layout() public pure {
-        assertEq(TransactPV.N, 76);
-        assertEq(TransactPV.NF, 8);
-        assertEq(TransactPV.CM_OUT, 24);
-        assertEq(TransactPV.PUB_ASSET, 48);
-        assertEq(TransactPV.PUBLIC_OUT, 54);
-        assertEq(TransactPV.CTX, 62);
+        assertEq(TransactPV.N, 124);
+        assertEq(TransactPV.NF, 16);
+        assertEq(TransactPV.CM_OUT, 48);
+        assertEq(TransactPV.PUB_ASSET, 96);
+        assertEq(TransactPV.PUBLIC_OUT, 102);
+        assertEq(TransactPV.CTX, 110);
         assertEq(TransactPV.SCOPE, TransactPV.CTX + TransactPV.CTX_LIMBS);
         assertEq(TransactPV.REFUND, TransactPV.SCOPE + TransactPV.SCOPE_LIMBS);
         assertEq(TransactPV.REFUND + 1, TransactPV.N);
@@ -90,9 +90,9 @@ contract TransactPVTest is Test {
         TransactPV.Ctx memory c = TransactPV.Ctx(
             address(1), address(2), 3, bytes32(0), bytes32(uint256(4)), bytes32(0), 5
         );
-        uint256[76] memory pv = TransactPV.encode(s, address(this), c);
+        uint256[124] memory pv = TransactPV.encode(s, address(this), c);
         for (uint256 m = 0; m < 6; ++m) {
-            assertLt(pv[40 + m], 1 << 27);
+            assertLt(pv[TransactPV.PUB_ASSET + m], 1 << 27);
         }
         (
             bytes32 root,
@@ -113,26 +113,30 @@ contract TransactPVTest is Test {
     }
 
     function test_limb_bounds() public {
-        uint256[76] memory pv;
-        pv[54 + 7] = 1 << 16;
-        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 61));
+        uint256[124] memory pv;
+        pv[TransactPV.CM_OUT] = 1 << 16;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, TransactPV.CM_OUT));
         r.read(pv);
-        pv[54 + 7] = 0;
-        pv[48 + 5] = 1 << 27;
-        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 53));
+        pv[TransactPV.CM_OUT] = 0;
+        pv[102 + 7] = 1 << 16;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 109));
         r.read(pv);
-        pv[48 + 5] = 0;
-        pv[75] = TransactPV.P;
-        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, 75));
+        pv[102 + 7] = 0;
+        pv[96 + 5] = 1 << 27;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 101));
+        r.read(pv);
+        pv[96 + 5] = 0;
+        pv[123] = TransactPV.P;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, 123));
         r.read(pv);
     }
 
     function test_share_digest() public pure {
         // limb k = bits 16k..16k+16, limb 0 in the top 32 bits of the word.
-        assertEq(TransactPV.shareDigest(0x00010002), bytes32(uint256(0x0000000200000001) << 192));
+        assertEq(TransactPV.shareDigest(0x00010002), bytes32(uint256(0x0200000001000000) << 192));
         assertEq(
             TransactPV.shareDigest(type(uint128).max),
-            0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff
+            0xffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000
         );
     }
 

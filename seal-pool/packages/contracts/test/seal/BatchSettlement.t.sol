@@ -102,9 +102,9 @@ contract BatchSettlementTest is SealPoolBase {
     /// the batch tag.
     function build(Row[] memory rows)
         internal
-        returns (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots)
+        returns (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots)
     {
-        pvs = new uint256[76][](rows.length);
+        pvs = new uint256[124][](rows.length);
         slots = new SealPool.BatchSlot[](rows.length);
         for (uint256 i; i < rows.length; ++i) {
             Row memory r = rows[i];
@@ -123,46 +123,46 @@ contract BatchSettlementTest is SealPoolBase {
     }
 
     /// Recomputes a row's ctx limbs after its side data changed.
-    function rebind(uint256[76] memory pv, SealPool.BatchSlot memory m) internal view {
+    function rebind(uint256[124] memory pv, SealPool.BatchSlot memory m) internal view {
         uint256[8] memory c = TransactPV.ctx(
             address(pool), TransactPV.Ctx(m.recipient, m.relayer, m.fee, TAG, m.memoHash, m.hint, m.expiry)
         );
         for (uint256 k; k < 8; ++k) {
-            pv[62 + k] = c[k];
+            pv[110 + k] = c[k];
         }
     }
 
     /// The settlement calldata of `pvs`: Montgomery LE32 rows, then one padding row standing for
     /// the remaining slots; the stand-in proof is the statement digest.
-    function pack(uint256[76][] memory pvs) internal pure returns (bytes memory packed, bytes memory proof) {
+    function pack(uint256[124][] memory pvs) internal pure returns (bytes memory packed, bytes memory proof) {
         uint256 n = pvs.length;
-        bytes memory full = new bytes(16 * 304);
+        bytes memory full = new bytes(16 * 496);
         for (uint256 i; i < n; ++i) {
-            for (uint256 j; j < 76; ++j) {
+            for (uint256 j; j < 124; ++j) {
                 uint256 m = mulmod(pvs[i][j], 33_554_430, 2_130_706_433);
                 for (uint256 k; k < 4; ++k) {
-                    full[i * 304 + 4 * j + k] = bytes32(m)[31 - k];
+                    full[i * 496 + 4 * j + k] = bytes32(m)[31 - k];
                 }
             }
         }
         // Distinguish replication of this row from implicit zero padding.
         for (uint256 i = n; i < 16; ++i) {
-            full[i * 304] = 0x01;
+            full[i * 496] = 0x01;
         }
         proof = abi.encodePacked(keccak256(full));
         packed = full;
-        uint256 len = (n == 16 ? n : n + 1) * 304;
+        uint256 len = (n == 16 ? n : n + 1) * 496;
         assembly ("memory-safe") { mstore(packed, len) }
     }
 
-    function settle(uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) internal returns (uint256 g) {
+    function settle(uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) internal returns (uint256 g) {
         (bytes memory packed, bytes memory proof) = pack(pvs);
         uint256 g0 = gasleft();
         settlement.settle(pool, proof, packed, slots);
         g = g0 - gasleft();
     }
 
-    function expectRevert(uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots, bytes memory err)
+    function expectRevert(uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots, bytes memory err)
         internal
     {
         (bytes memory packed, bytes memory proof) = pack(pvs);
@@ -170,10 +170,11 @@ contract BatchSettlementTest is SealPoolBase {
         settlement.settle(pool, proof, packed, slots);
     }
 
-    function nf(uint256[76] memory pv, uint256 i) internal pure returns (bytes32 d) {
+    function nf(uint256[124] memory pv, uint256 i) internal pure returns (bytes32 d) {
         uint256 x;
-        for (uint256 k; k < 8; ++k) {
-            x = x << 32 | pv[8 + 8 * i + k];
+        for (uint256 k; k < 16; ++k) {
+            uint256 limb = pv[16 + 16 * i + k];
+            x = x << 16 | (limb & 255) << 8 | (limb >> 8);
         }
         d = bytes32(x);
     }
@@ -184,7 +185,7 @@ contract BatchSettlementTest is SealPoolBase {
             for (uint256 i; i < n; ++i) {
                 rows[i] = withdrawal(100 * n + i);
             }
-            (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+            (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
             uint256 fees = relayer.balance;
             (bytes memory packed, bytes memory proof) = pack(pvs);
             vm.expectEmit(true, false, false, true, address(pool));
@@ -211,7 +212,7 @@ contract BatchSettlementTest is SealPoolBase {
         for (uint256 i; i < 3; ++i) {
             rows[i] = withdrawal(i);
         }
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
         (bytes memory v, bytes memory p) = pack(pvs);
         vm.expectRevert(BatchSettlement.InvalidProof.selector);
         settlement.settle(pool, "", v, slots);
@@ -230,12 +231,12 @@ contract BatchSettlementTest is SealPoolBase {
         Row[] memory rows = new Row[](2);
         rows[0] = withdrawal(0);
         rows[1] = withdrawal(1);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
         (bytes memory v, bytes memory p) = pack(pvs);
-        v[2 * 304 + 62 * 4] = 0x01;
+        v[2 * 496 + 110 * 4] = 0x01;
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
         settlement.settle(pool, p, v, slots);
-        v[2 * 304 + 62 * 4] = 0x00;
+        v[2 * 496 + 110 * 4] = 0x00;
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
         settlement.settle(pool, p, v, new SealPool.BatchSlot[](0));
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
@@ -246,7 +247,7 @@ contract BatchSettlementTest is SealPoolBase {
         pool.settleVerified(abi.decode(p, (bytes32)), pvs, slots);
         vm.prank(address(settlement));
         vm.expectRevert(SealPool.InvalidProof.selector);
-        pool.settleVerified(abi.decode(p, (bytes32)), new uint256[76][](1), slots);
+        pool.settleVerified(abi.decode(p, (bytes32)), new uint256[124][](1), slots);
         vm.expectRevert(BatchSettlement.InvalidProof.selector);
         new BatchSettlement(IRootVerifier(address(0xbeef)));
     }
@@ -269,8 +270,8 @@ contract BatchSettlementTest is SealPoolBase {
             rows[i] = withdrawal(i);
             if (expired & (1 << i) == 0) ++live;
         }
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-        uint256[76][] memory kept = new uint256[76][](live);
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        uint256[124][] memory kept = new uint256[124][](live);
         SealPool.BatchSlot[] memory sides = new SealPool.BatchSlot[](live);
         uint256 next;
         for (uint256 i; i < rows.length; ++i) {
@@ -317,7 +318,7 @@ contract BatchSettlementTest is SealPoolBase {
         }
         rows[5] = row(aaveToken, AAVE_SHARES, fresh(5), fresh(50), 1e15);
         rows[6] = row(eth, E / 10, fresh(6), fresh(60), E / 1000);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
         // 0: a root this pool never committed (another tree's, or padding's).
         pvs[0][0] ^= 1;
         // 1: expired.
@@ -329,13 +330,13 @@ contract BatchSettlementTest is SealPoolBase {
         spend.nf[1] = nf(pvs[2], 1);
         send(TransactPV.encode(spend, address(pool), direct), direct);
         // 3 settles; 4 spends 3's second nullifier again: spent by an earlier row of the batch.
-        for (uint256 k; k < 8; ++k) {
-            pvs[4][8 + k] = pvs[3][16 + k];
+        for (uint256 k; k < 16; ++k) {
+            pvs[4][16 + k] = pvs[3][32 + k];
         }
         // 5: Aave cannot pay.
         aave.setPaused(true);
         // 6: a refund against a root younger than REFUND_DELAY.
-        pvs[6][75] = 1;
+        pvs[6][123] = 1;
         uint256[7] memory reasons = [
             pool.SKIP_UNKNOWN_ROOT(),
             pool.SKIP_EXPIRED(),
@@ -369,7 +370,7 @@ contract BatchSettlementTest is SealPoolBase {
     /// A skipped Aave withdrawal settles in a later batch once Aave pays again.
     function test_aave_skip_settles_later() public {
         uint256 assets = pool.previewRedeem(aaveToken, AAVE_SHARES);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) =
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) =
             build(one(row(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 1e15)));
         aave.setPaused(true);
         settle(pvs, slots);
@@ -385,7 +386,7 @@ contract BatchSettlementTest is SealPoolBase {
     function test_static_reverts() public {
         // A direct proof's context (actionHash 0) is not a batch slot's.
         Row memory r = withdrawal(0);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(one(r));
+        (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(one(r));
         TransactPV.Ctx memory c = ctxOf(r.recipient, r.relayer, r.fee);
         pvs[0] = TransactPV.encode(stmt(r.id, r.publicOut), address(pool), c);
         slots[0] = SealPool.BatchSlot(c.recipient, c.relayer, c.fee, c.memoHash, c.hint, c.expiry);
@@ -393,8 +394,8 @@ contract BatchSettlementTest is SealPoolBase {
 
         (pvs, slots) = build(one(withdrawal(0)));
         pvs[0][0] ^= 1; // an unknown root as well: the revert comes first
-        for (uint256 k; k < 8; ++k) {
-            pvs[0][16 + k] = pvs[0][8 + k];
+        for (uint256 k; k < 16; ++k) {
+            pvs[0][32 + k] = pvs[0][16 + k];
         }
         expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.BatchDuplicateNullifier.selector, 0));
 
@@ -414,7 +415,7 @@ contract BatchSettlementTest is SealPoolBase {
         expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
 
         (pvs, slots) = build(one(transfer()));
-        pvs[0][48] = 1; // a public asset without a public output
+        pvs[0][96] = 1; // a public asset without a public output
         expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.PublicAssetWithoutOutput.selector));
 
         (pvs, slots) = build(one(row(idOf(address(token), 2), 1, fresh(0), relayer, 0)));
@@ -458,7 +459,7 @@ contract BatchSettlementTest is SealPoolBase {
                 else if (s < 2) rows[s] = row(aaveToken, AAVE_SHARES, r, rel, 0);
                 else rows[s] = row(eth, E / 100, r, rel, E / 1000);
             }
-            (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+            (uint256[124][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
             uint256 g = settle(pvs, slots);
             if (c == 0) base = g;
             console.log(names[c], g, (g - base) / 16);

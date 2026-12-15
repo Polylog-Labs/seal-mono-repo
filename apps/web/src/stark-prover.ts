@@ -8,10 +8,8 @@
  *   threaded worker cannot run, the proof runs in a single-threaded worker, and says why
  *   (`SingleThreadReason`); a threaded failure is remembered until the page reloads.
  * - The threaded build's memory is shared, and a browser reserves a shared memory's whole maximum
- *   up front. On iOS, compact proofs recompute large tables in blocks, including on one thread.
- *   They request 512 MiB for transfers, swaps and batch slots, 1 GiB for consolidations.
- *   Elsewhere a warm worker asks for 2 GiB to
- *   fit either kind and can fall back to 1 GiB where the browser refuses 2 GiB. A size
+ *   up front. Every proof recomputes large tables in blocks. A warm worker asks for
+ *   3 GiB to fit either kind. On iOS we ask only for the current proof's budget. A size
  *   the browser refuses is remembered on this device (`seal:prover-shared-memory`). A
  *   threaded proof that runs out of memory is retried once on one thread; a proof that doesn't
  *   fit on one thread either fails with `ProofOutOfMemory`'s plain message.
@@ -139,21 +137,13 @@ const OUT_OF_MEMORY = en(
   "This device ran out of memory while making the private proof. Nothing was sent and your funds are safe. Close other apps and try again, or use SEAL in Safari or on a desktop browser.",
 );
 
-/**
- * The shared memory a threaded proof asks for, in 64 KiB pages: its peak heap with room to spare
- * for the selected proving mode.
- */
+/** Experimental wasm32 budgets in 64 KiB pages. A refused size can fall back to one thread. */
 export const SHARED_MEMORY_PAGES: Record<StarkProofKind, number> = {
-  transact: 16_384,
-  batch: 16_384,
-  consolidate: 32_768,
+  transact: 32_768,
+  batch: 32_768,
+  consolidate: 49_152,
 };
-const COMPACT_MEMORY_PAGES: Record<StarkProofKind, number> = {
-  transact: 8_192,
-  batch: 8_192,
-  consolidate: 16_384,
-};
-const SHARED_MEMORY_SIZES = [32_768, 16_384];
+const SHARED_MEMORY_SIZES = [49_152, 32_768];
 const SHARED_MEMORY_KEY = "seal:prover-shared-memory";
 /** The smallest shared maximum this browser refused (`SHARED_MEMORY_KEY`), if any. */
 let refused: number | undefined | null = null;
@@ -197,10 +187,9 @@ function mobileWebKit() {
 export function sharedMemoryPages(
   kind: StarkProofKind = "transact",
 ): number | undefined {
-  const compact = mobileWebKit();
-  const need = compact ? COMPACT_MEMORY_PAGES[kind] : SHARED_MEMORY_PAGES[kind];
+  const need = SHARED_MEMORY_PAGES[kind];
   const limit = refusedPages();
-  const sizes = compact ? [need] : SHARED_MEMORY_SIZES;
+  const sizes = mobileWebKit() ? [need] : SHARED_MEMORY_SIZES;
   return sizes.find(
     (pages) => pages >= need && (limit === undefined || pages < limit),
   );
@@ -263,7 +252,7 @@ function rememberThreadsFailed(
 }
 
 /** Proving times measured on this device, by circuit and threads (`estimatedProvingMs`). */
-const TIMINGS_KEY = "seal:proof-timings";
+const TIMINGS_KEY = "seal:proof-timings:blake3";
 
 /**
  * How long proving and its local check take on this device: the last proof (or benchmark) of
@@ -277,14 +266,14 @@ export function estimatedProvingMs(
     const saved = JSON.parse(localStorage.getItem(TIMINGS_KEY) ?? "{}")?.[
       `${kind}:${threads}`
     ];
-    if (Number.isFinite(saved) && saved >= 100 && saved <= 600_000)
+    if (Number.isFinite(saved) && saved >= 100 && saved <= 3_600_000)
       return saved;
   } catch {
     // No storage, or something else in it: the default.
   }
-  // A batch slot takes about 3.5 times a direct transact (Poseidon1 Merkle trees, blowup 2^9).
+  // Initial estimates for the new circuits. Replace with a local measurement after the first proof.
   const single =
-    kind === "consolidate" ? 24_000 : kind === "batch" ? 42_000 : 12_000;
+    kind === "consolidate" ? 600_000 : kind === "batch" ? 180_000 : 300_000;
   return threads > 1 ? single / (0.75 * threads) : single;
 }
 
@@ -473,15 +462,13 @@ class ProverWorker {
         reject,
       };
       // Synchronous WASM can stop responding too.
-      const provingTimeout =
-        kind === "batch" ? 210_000 : kind === "consolidate" ? 120_000 : 60_000;
+      const provingTimeout = kind === "consolidate" ? 1_800_000 : 900_000;
       this.timeout(this.threads > 1 ? provingTimeout : provingTimeout * 2);
       try {
         this.worker.postMessage({
           type: "prove",
           kind,
           witness,
-          compact: mobileWebKit(),
         });
       } catch (error) {
         this.close(error);
@@ -842,11 +829,11 @@ export interface StarkHelpers {
     pool: string,
     logsJson: string,
   ): Rebuilt;
-  /** Whether `TransactVerifierP100T` accepts the proof with its 76 public values (§5.7). */
+  /** Whether `TransactVerifierP100T` accepts the proof with its 124 public values (§5.7). */
   verifyTransact(proof: string, publicValues: number[]): boolean;
-  /** Whether `ConsolidateVerifierP100T` accepts the proof with its 93 public values (§5.7). */
+  /** Whether `ConsolidateVerifierP100T` accepts the proof with its 173 public values (§5.7). */
   verifyConsolidate(proof: string, publicValues: number[]): boolean;
-  /** Whether a batch slot's `ClientProof` bytes prove exactly its 76 public values (§A.1). */
+  /** Whether a batch slot's `ClientProof` bytes prove exactly its 124 public values (§A.1). */
   verifyBatch(proof: string, publicValues: number[]): boolean;
 }
 

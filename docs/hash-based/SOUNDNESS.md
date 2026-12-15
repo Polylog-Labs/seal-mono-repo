@@ -1,5 +1,48 @@
 # Soundness of the proofs
 
+## BLAKE3 branch
+
+The figures in this section apply to the [BLAKE3 layout](BLAKE3.md).
+Recompute them with `cargo test --release --locked -p seal-core --features compact-prover --lib soundness::tests -- --nocapture` in `crates/`.
+The entries are bits under each model. The two independent counts use the
+minimum term, followed by the negative log of the sum of the error terms in parentheses.
+
+| Direct proof | Plonky3 | DKT26 | BCHKS25 |
+|---|---:|---:|---:|
+| Transact | 105 | 105.94 (105.03) | 103.33 (102.60) |
+| Consolidate | 105 | 105.61 (104.77) | 102.66 (102.21) |
+
+The following table also gives the P100 comparison profiles (27 queries)
+and the BLAKE3 batch client (34 queries). The latter covers only the client,
+which is the first proof in the recursive pipeline.
+
+| Term | Transact P100T | Consolidation P100T | Transact P100 | Consolidation P100 | Transact P100_BATCH inner |
+|---|---|---|---|---|---|
+| ALI | 136.8 | 137.2 | 137.4 | 137.7 | 138.5 |
+| DEEP | 130.3 | 129.6 | 130.8 | 130.0 | 131.8 |
+| Batching | 105.94 | 105.94 | 107.58 | 107.28 | 111.17 |
+| Folding (weakest round) | 116.0 | 116.0 | 117.6 | 117.3 | 121.2 |
+| Query + PoW | 106.13 | 105.61 | 107.38 | 106.79 | 112.22 |
+| **Bound (smallest)** | 105.94 | 105.61 | 107.38 | 106.79 | 111.17 |
+| Sum of all terms | 105.03 | 104.77 | 106.48 | 106.01 | 110.60 |
+| With BCHKS25's count instead | 103.33 (m = 4) | 102.66 (m = 3) | 104.50 (m = 3) | 104.12 (m = 3) | 107.64 (m = 3) |
+
+Both direct P100T relations use 24 queries, 24 query grinding bits, log blowup 7 and eight quotient
+chunks. Transact batches 922 functions and consolidation batches 936.
+The [FRI schedules](../../formal-verification/hash-based/arklib/SealStark/FriSoundness.lean)
+and the [independent-word counts](../../formal-verification/hash-based/arklib/SealStark/KeccakSampling.lean)
+cover individual steps. The original three-digest refill result assumes at most
+23 queries. It does not cover these 24-query direct proofs. The intermediate
+BLAKE3 transcript and all recursive layers need a separate analysis.
+No whole-protocol or quantum bound follows from this table.
+
+## Reference for the earlier protocol
+
+Everything below describes the earlier Poseidon1 deployment, including its
+parameters, assumption inventory and formal artifacts. Use the corresponding
+[baseline sources](https://github.com/Polylog-Labs/seal-mono-repo/tree/64827ac5d7a8d528ac2e086a8aa31c9701b52cda)
+to reproduce those numbers.
+
 This document computes interactive soundness terms for the STARK profiles used by the pool.
 It records the published theorems, parameter checks and protocol assumptions behind each term. [SPEC](SPEC.md) §0.6, §5.6, §A.3, §A.6 and §A.7 are the normative context; this file is
 linked from §0.6 and §A.7. The arithmetic is recomputed in code
@@ -497,16 +540,7 @@ candidates of all tables, and ALI, DEEP and LogUp sum their per-table degrees un
 `cargo test -p seal-core --lib soundness -- --nocapture` prints every term
 (`soundness::tests::client_bounds`). Bits per term at the best m:
 
-| Term | Transact P100T | Consolidation P100T | Transact P100 | Consolidation P100 | Transact P100_BATCH inner |
-|---|---|---|---|---|---|
-| ALI | 137.9 | 138.5 | 137.5 | 138.1 | 139.5 |
-| DEEP | 133.4 | 132.7 | 133.4 | 132.6 | 134.8 |
-| Batching | 105.78 | 105.81 | **105.13** | **104.96** | **111.01** |
-| Folding (weakest round) | 115.4 | 115.0 | 115.1 | 114.4 | 120.2 |
-| Query + PoW | **105.67** | **105.31** | 105.16 | 104.98 | 111.26 |
-| **Bound (smallest)** | **105.67** | **105.31** | **105.13** | **104.96** | **111.01** |
-| Sum of all terms | 104.72 | 104.54 | 104.15 | 103.97 | 110.13 |
-| With BCHKS25's count instead | 103.22 (m = 3) | 102.49 (m = 3) | 102.72 (m = 5) | 102.59 (m = 4) | 105.98 (m = 3) |
+The comparison table for that deployment is in the [baseline document](https://github.com/Polylog-Labs/seal-mono-repo/blob/64827ac5d7a8d528ac2e086a8aa31c9701b52cda/docs/hash-based/SOUNDNESS.md).
 
 The two P100 comparison columns use the Poseidon1 transcript with 20 queries.
 The production batch client uses 22 (§8.2). The last row gives the weakest

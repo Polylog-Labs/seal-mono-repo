@@ -3,13 +3,15 @@
 
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
-use p3_poseidon1_air::generate_trace_rows;
+
+use crate::hash::{BLOCK_LIMBS, Block};
+use crate::note::share_block;
 use seal_air::consolidate::{
     AHI, ALO, ASSET, BIT, CARRY_BITS, CM_NONZERO, ConsolidateAir, D, Layout, R, S, SK, WIDTH, row,
 };
 use seal_air::constraints::value::carry_bits;
 use seal_air::params::{BLIND_LEN, DEPTH, DIGEST, LIMB_BITS, SHARE_LIMBS, TAG_NF, TAG_NF_DUMMY};
-use seal_air::trace::poseidon::{HALF_FULL, P1W, PARTIAL};
+use seal_air::trace::blake3::{STEPS, WIDTH as HASH_WIDTH, write_block};
 
 use crate::F;
 use crate::hash::{Digest, ZEROS, compress};
@@ -71,9 +73,9 @@ impl Output {
 /// Per-input values the trace needs.
 struct InputData {
     d: bool,
-    pre_input: [F; 16],
+    pre_input: Block,
     shares: u128,
-    nk_input: [F; 16],
+    nk_input: Block,
     x: Digest,
     index: u32,
     path: [Digest; DEPTH],
@@ -138,22 +140,23 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
     extra_capacity_bits: usize,
 ) -> RowMajorMatrix<F> {
     let lay: &Layout = &air.layout;
-    let n = lay.rows;
-    const EXT: usize = WIDTH - P1W;
-    let mut inputs = vec![[F::ZERO; 16]; n];
+    let n = lay.rows / STEPS;
+    let mut aux = vec![[F::ZERO; 16]; n];
+    const EXT: usize = WIDTH - HASH_WIDTH;
+    let mut inputs = vec![[F::ZERO; BLOCK_LIMBS]; n];
     let mut ext = vec![[F::ZERO; EXT]; n];
-    let col = |c: usize| c - P1W;
+    let col = |c: usize| c - HASH_WIDTH;
     let (asset, sk) = (w.asset, w.sk);
     for e in ext.iter_mut() {
-        e[col(SK)..col(SK) + DIGEST].copy_from_slice(&sk);
+        crate::hash::write_words(&mut e[col(SK)..col(SK) + DIGEST], &sk);
         e[col(ASSET)..col(ASSET) + 6].copy_from_slice(&asset);
     }
     // A note segment from its first range row: the bits of limb t and `R` rotated t times on
     // range row t, then `R` held up to the `CM` row; `PK`, `PRE`, `CM1`, `CM` inputs.
-    let note_rows = |inputs: &mut Vec<[F; 16]>,
+    let note_rows = |inputs: &mut Vec<Block>,
                      ext: &mut Vec<[F; EXT]>,
                      first: usize,
-                     pre_input: [F; 16],
+                     pre_input: Block,
                      shares: u128| {
         let limbs = share_limbs(shares);
         for t in 0..SHARE_LIMBS {
@@ -175,7 +178,7 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
         let cm1 = cm1_input(&out(pre_input), &asset);
         inputs[pk_r + 2] = cm1;
         inputs[cm_r][..DIGEST].copy_from_slice(&out(cm1));
-        inputs[cm_r][DIGEST..].copy_from_slice(&limbs);
+        inputs[cm_r][DIGEST..].copy_from_slice(&share_block(shares));
     };
 
     let mut nfs = Vec::new();
@@ -270,16 +273,15 @@ pub fn generate_trace<const N_IN: usize, const N_OUT: usize>(
     // NEQ rows: 1 / (nf_i − nf_i') at the first differing lane.
     for (q, &(i, i2)) in lay.neq_pairs.iter().enumerate() {
         if let Some(j) = (0..DIGEST).find(|&j| nfs[i][j] != nfs[i2][j]) {
-            inputs[Layout::neq_row(q)][j] = (nfs[i][j] - nfs[i2][j]).inverse();
+            aux[Layout::neq_row(q)][j] = (nfs[i][j] - nfs[i2][j]).inverse();
         }
     }
 
-    let (full, partial) = air.constants();
-    let perms = generate_trace_rows::<F, 16, 3, 0, HALF_FULL, PARTIAL>(inputs, full, partial, 0);
-    let mut values = Vec::with_capacity((n * WIDTH) << extra_capacity_bits);
-    for (r, perm) in perms.values.chunks_exact(P1W).enumerate() {
-        values.extend_from_slice(perm);
-        values.extend_from_slice(&ext[r]);
+    // Compact proving grows only the masked rows. Never reserve a dense LDE here.
+    let _ = extra_capacity_bits;
+    let mut values = vec![F::ZERO; lay.rows * WIDTH];
+    for (r, rows) in values.chunks_exact_mut(STEPS * WIDTH).enumerate() {
+        write_block(rows, WIDTH, &inputs[r], &aux[r], &ext[r]);
     }
     RowMajorMatrix::new(values, WIDTH)
 }

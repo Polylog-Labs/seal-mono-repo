@@ -980,6 +980,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1291,6 +1304,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-xid",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -2825,8 +2847,6 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5375c6915178b6651823e9cd44dbea947a5c1029fd13d83c9904b54056d1a560"
 dependencies = [
  "itertools 0.15.0",
  "p3-challenger",
@@ -2911,8 +2931,6 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76c3255f4483fff346c8d6cd390b3ce585af080acdd14ed550462cd34c59e836"
 dependencies = [
  "itertools 0.15.0",
  "p3-commit",
@@ -2961,22 +2979,6 @@ dependencies = [
  "p3-mds",
  "p3-symmetric",
  "rand 0.10.4",
-]
-
-[[package]]
-name = "p3-poseidon1-air"
-version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b36f16f53deaf5b8d60a4fbbaf470d02b6d9c1c7e17f2c9002e72034ea70953"
-dependencies = [
- "p3-air",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-mds",
- "p3-poseidon1",
- "rand 0.10.4",
- "tracing",
 ]
 
 [[package]]
@@ -3795,9 +3797,6 @@ dependencies = [
  "p3-air",
  "p3-field",
  "p3-koala-bear",
- "p3-monty-31",
- "p3-poseidon1",
- "p3-poseidon1-air",
  "p3-uni-stark",
 ]
 
@@ -3851,6 +3850,7 @@ dependencies = [
 name = "seal-core"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "hkdf",
  "p3-air",
  "p3-challenger",
@@ -3863,8 +3863,6 @@ dependencies = [
  "p3-matrix",
  "p3-merkle-tree",
  "p3-monty-31",
- "p3-poseidon1",
- "p3-poseidon1-air",
  "p3-security",
  "p3-symmetric",
  "p3-uni-stark",

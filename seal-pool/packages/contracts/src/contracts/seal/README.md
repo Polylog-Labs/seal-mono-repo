@@ -3,8 +3,8 @@
 | File | Role |
 |---|---|
 | `SealPool.sol` | The pool: the pool manager's add-only `registerPosition`, deposits into listed positions (ETH, any ERC-20; idle or Aave, ETH through WETH), `transact`, `transactForAction`, `consolidate`, `settleVerified` (batches of 1–16 rows, called by `BatchSettlement`), payouts, the tree |
-| `TransactPV.sol` | The 76 public values of a transact proof, the `ctx` encoding and the pool `scope` (docs/SPEC.md §1.6, §2.2) |
-| `ConsolidatePV.sol` | The 93 public values of a consolidation proof (docs/SPEC.md §6.2) |
+| `TransactPV.sol` | The 124 public values of a transact proof, the `ctx` encoding and the pool `scope` (docs/SPEC.md §1.6, §2.2) |
+| `ConsolidatePV.sol` | The 173 public values of a consolidation proof (docs/SPEC.md §6.2) |
 | `ConsolidateVerifierP100T.sol`, `ConsolidateConstraintsP100T.sol` | GENERATED (`seal-stark gen-sol-consolidate`): the direct verifier of `ConsolidateAir<8, 1>` at P100T (docs/SPEC.md §6.9) |
 | `ITransactVerifier.sol` | The direct transact verifier's interface |
 | `TransactVerifierP100T.sol` | GENERATED (`seal-stark gen-sol-transact`): the direct verifier of `TransactAir<2, 3>` at P100T: transcript, DEEP, FRI, Merkle (docs/SPEC.md §5) |
@@ -22,5 +22,5 @@
 | `ConvertAdapter.sol` | Private idle ↔ Aave conversion of one token's value for an owner's precommitment (docs/SPEC.md §4.11) |
 | `SealDepositAddressFactory.sol`, `SealDepositAddress.sol` | Deposit addresses: CREATE2 clones swept into the pool's `deposit` for a capped fee; the rescuer's EIP-712 rescue (an ECDSA exception, allowlisted in `scripts/hash-based/audit.sh`; docs/SPEC.md §4.12) |
 
-The pool uses `verifiers/Poseidon1KB16.sol` (hasher) and `verifiers/generated/Poseidon1Zeros.sol`.
+The pool uses `verifiers/Blake3Path.sol` (hasher) and `verifiers/generated/Blake3Zeros.sol`.
 Tests and mocks: `test` (the adapters run against the mock verifier).

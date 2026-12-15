@@ -2,34 +2,20 @@
 pragma solidity ^0.8.24;
 
 import { Test, console } from "forge-std/Test.sol";
-import { Poseidon1KB16 } from "../../src/contracts/seal/verifiers/Poseidon1KB16.sol";
+import { Blake3Path } from "../../src/contracts/seal/verifiers/Blake3Path.sol";
 
-/// Poseidon1KB16 against seal_core::hash (vectors from `seal-stark vectors`).
-contract Poseidon1KB16Test is Test {
+/// Blake3Path against seal_core::hash (vectors from `seal-stark vectors`).
+contract Blake3PathTest is Test {
     address h;
     string json;
 
     function setUp() public {
-        h = address(new Poseidon1KB16());
-        json = vm.readFile("test/fixtures/seal/poseidon1.json");
+        h = address(new Blake3Path());
+        json = vm.readFile("test/fixtures/seal/blake3.json");
     }
 
     function call(bytes memory input) internal view returns (bool ok, bytes memory out) {
         (ok, out) = h.staticcall(input);
-    }
-
-    function test_permutation_vectors() public view {
-        for (uint256 k = 0; k < 4; k++) {
-            string memory key = string.concat(".perms[", vm.toString(k), "]");
-            uint256[] memory x = vm.parseJsonUintArray(json, string.concat(key, ".input"));
-            uint256[] memory y = vm.parseJsonUintArray(json, string.concat(key, ".output"));
-            (bool ok, bytes memory out) = call(abi.encodePacked(x));
-            assertTrue(ok, "permute reverted");
-            uint256[16] memory got = abi.decode(out, (uint256[16]));
-            for (uint256 i = 0; i < 16; i++) {
-                assertEq(got[i], y[i], "permutation lane");
-            }
-        }
     }
 
     function test_compress_vectors() public view {
@@ -71,11 +57,12 @@ contract Poseidon1KB16Test is Test {
         }
     }
 
-    function test_rejects_non_canonical_and_bad_lengths() public view {
-        (bool ok,) = call(abi.encode(bytes32(uint256(2130706433)), bytes32(0)));
-        assertFalse(ok, "limb = P accepted");
-        (ok,) = call(abi.encode(bytes32(uint256(2130706433) << 224), bytes32(0)));
-        assertFalse(ok, "top limb = P accepted");
+    function test_full_width_inputs_and_bad_lengths() public view {
+        (bool ok, bytes memory digest) = call(abi.encode(bytes32(type(uint256).max), bytes32(0)));
+        assertTrue(ok);
+        assertEq(digest.length,32);
+        (ok,) = call(new bytes(512));
+        assertFalse(ok);
         (ok,) = call(new bytes(63));
         assertFalse(ok);
         (ok,) = call(new bytes(0));

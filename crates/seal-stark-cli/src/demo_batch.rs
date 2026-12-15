@@ -295,7 +295,7 @@ fn header(d: &Demo) {
         Transact::SLOT_PV
     );
     println!(
-        "  Layers   L1..L{depth} pairwise and K, W (Poseidon; {})",
+        "  Layers   L1..L{depth} pairwise and K, W (BLAKE3; {})",
         f(&d.params.outer)
     );
     println!("           R root (keccak; {})", f(&d.params.root));

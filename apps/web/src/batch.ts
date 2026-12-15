@@ -16,7 +16,7 @@ export interface RelayQuote {
   feeAsset: string;
   fee: string;
   deadline: string;
-  /** The relayer's fee precommitment `Poseidon(Poseidon(5, s), Poseidon(12, s))` (decimal): a
+  /** The relayer's fee precommitment (decimal). A
    * fee note paid in shares is built from it and a salt the payer picks. Required (and checked)
    * wherever a fee note is paid: transfers, direct payments, settlements and collections. */
   feePrecommitment?: string;
@@ -155,7 +155,8 @@ export function savedShareDisplayValue(
   state: TokenState,
   shares: bigint,
 ): bigint {
-  if (shares < 0n || shares > state.shares) throw new RangeError("Invalid display shares");
+  if (shares < 0n || shares > state.shares)
+    throw new RangeError("Invalid display shares");
   if (state.shares <= 0n || state.balance < 0n)
     throw new RangeError("Missing saved balance valuation");
   return (state.balance * shares) / state.shares;

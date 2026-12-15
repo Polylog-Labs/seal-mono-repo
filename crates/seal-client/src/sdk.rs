@@ -546,8 +546,9 @@ mod tests {
         assert!(precommitment(&pk, &[F::ORDER_U32; 7]).is_err());
         assert!(note_commitment(POSITIONS[1], "-1", NF0).is_err());
         assert!(note_commitment(&format!("0x02{}", &POSITIONS[1][4..]), "1", NF0).is_err());
-        let not_canonical = format!("0x7f000001{}", &NF0[10..]);
-        assert!(nullifier(&[0; 8], &not_canonical, 0, &[0; 5]).is_err());
+        let high = format!("0x{}", "ff".repeat(32));
+        assert!(nullifier(&[0; 8], &high, 0, &[0; 5]).is_ok());
+        assert!(nullifier(&[0; 8], &high[..64], 0, &[0; 5]).is_err());
         assert!(scope(1, "0x1234").is_err());
     }
 }

@@ -48,7 +48,7 @@ fn client(p: Profile, consolidation: bool, count: Count) -> Bound {
     let tr = if p == P100T {
         Transcript::Keccak
     } else {
-        Transcript::Poseidon1
+        Transcript::Blake3
     };
     bound(&Fri::of(&p, tr), &[table], 0, count)
 }
@@ -194,7 +194,7 @@ fn settlement_profiles() {
             .chain([("K".to_owned(), 1), ("W".to_owned(), 1)]);
         for ((layer, tables, _), (expected, copies)) in layers.into_iter().zip(counts) {
             assert_eq!(layer, expected);
-            let b = rigorous_bits(&p.outer, &tables, Transcript::Poseidon1);
+            let b = rigorous_bits(&p.outer, &tables, Transcript::Blake3);
             check(
                 match layer.as_str() {
                     "L2" | "L3" | "L4" => "L2–L4",

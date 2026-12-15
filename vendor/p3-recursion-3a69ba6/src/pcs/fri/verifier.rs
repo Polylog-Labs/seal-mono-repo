@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use alloc::{format, vec};
 use core::iter;
 
+use super::FriHash;
 use hashbrown::HashMap;
-use p3_circuit::ops::PermConfig;
 use p3_circuit::{CircuitBuilder, NonPrimitiveOpId};
 use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_field::{BasedVectorSpace, ExtensionField, Field, PrimeField64, TwoAdicField};
@@ -85,7 +85,7 @@ where
 /// absorbs one base element per slot (lifted scalars); cap rows must **not** be packed.
 pub(crate) fn commitment_cap_rows_from_lifted<F, EF>(
     builder: &mut CircuitBuilder<EF>,
-    perm_config: PermConfig,
+    perm_config: FriHash,
     lifted: &[Target],
 ) -> Vec<Vec<Target>>
 where
@@ -108,6 +108,47 @@ where
         let packed = pack_lifted_to_ext::<F, EF>(builder, lifted);
         packed.chunks(chunk_ext).map(|c| c.to_vec()).collect()
     }
+}
+
+/// Use the byte-hash MMCS gadget for both base and extension rows. Siblings
+/// are ordinary private inputs, allocated in native path order, bottom up.
+fn verify_blake3_batch<F, EF>(
+    circuit: &mut CircuitBuilder<EF>,
+    cap: &[Vec<Target>],
+    dimensions: &[Dimensions],
+    index_bits: &[Target],
+    opened: &[Vec<Target>],
+    salts: Option<&[Vec<Target>]>,
+    extension_rows: bool,
+) -> Result<Vec<NonPrimitiveOpId>, p3_circuit::CircuitBuilderError>
+where
+    F: PrimeField64,
+    EF: ExtensionField<F>,
+{
+    let heights: Vec<_> = dimensions.iter().map(|d| d.height).collect();
+    let mut rows = Vec::with_capacity(opened.len());
+    for (i, values) in opened.iter().enumerate() {
+        let mut row = Vec::new();
+        if extension_rows {
+            for &value in values {
+                row.extend(
+                    circuit.decompose_ext_to_base_coeffs_fresh_with_coeff_lookups::<F>(value)?,
+                );
+            }
+        } else {
+            row.extend_from_slice(values);
+        }
+        if let Some(salts) = salts {
+            row.extend_from_slice(&salts[i]);
+        }
+        rows.push(row);
+    }
+    let siblings: Vec<_> = index_bits
+        .iter()
+        .map(|_| circuit.alloc_private_inputs(16, "BLAKE3 Merkle sibling"))
+        .collect();
+    super::blake3::opening::<F, EF>(circuit, &rows, &heights, index_bits, &siblings, cap)?;
+    Ok(Vec::new())
 }
 
 /// Optimized one-hot computation for 2 bits.
@@ -876,7 +917,7 @@ fn open_input<F, EF, Comm>(
     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
     batch_opened_values: &[Vec<Vec<Target>>], // Per batch -> per matrix -> per column
     batch_salts: &[Vec<Vec<Target>>],         // Per batch -> per matrix -> salt (hiding MMCS)
-    permutation_config: PermConfig,
+    permutation_config: FriHash,
     pre_packed_input_caps: &[Vec<Vec<Target>>],
 ) -> Result<(Vec<(usize, Target)>, Vec<NonPrimitiveOpId>), VerificationError>
 where
@@ -973,24 +1014,36 @@ where
                 _ => None,
             };
 
-            let op_ids = if permutation_config.is_arity4_shape() {
-                verify_batch_circuit_arity4::<F, EF>(
-                    builder,
-                    permutation_config,
-                    &commitment_cap,
-                    &dimensions,
-                    batch_index_bits,
-                    batch_openings,
-                )
+            let op_ids = if let FriHash::Permutation(permutation_config) = permutation_config {
+                if permutation_config.is_arity4_shape() {
+                    verify_batch_circuit_arity4::<F, EF>(
+                        builder,
+                        permutation_config,
+                        &commitment_cap,
+                        &dimensions,
+                        batch_index_bits,
+                        batch_openings,
+                    )
+                } else {
+                    verify_batch_circuit::<F, EF>(
+                        builder,
+                        permutation_config,
+                        &commitment_cap,
+                        &dimensions,
+                        batch_index_bits,
+                        batch_openings,
+                        salts_for_batch,
+                    )
+                }
             } else {
-                verify_batch_circuit::<F, EF>(
+                verify_blake3_batch::<F, EF>(
                     builder,
-                    permutation_config,
                     &commitment_cap,
                     &dimensions,
                     batch_index_bits,
                     batch_openings,
                     salts_for_batch,
+                    false,
                 )
             }
             .map_err(|e| {
@@ -1206,7 +1259,7 @@ fn verify_fri_circuit_engine<F, EF, RecMmcs, Inner, Witness, Comm>(
     index_bits_per_query: &[Vec<Target>],
     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
     log_blowup: usize,
-    permutation_config: PermConfig,
+    permutation_config: FriHash,
 ) -> Result<Vec<NonPrimitiveOpId>, VerificationError>
 where
     F: Field + TwoAdicField + PrimeField64,
@@ -1587,7 +1640,8 @@ where
                     Some(phase_salts)
                 };
 
-                let commit_phase_ops = if permutation_config.is_arity4_shape() {
+                let commit_phase_ops = if let FriHash::Permutation(permutation_config) = permutation_config {
+                    if permutation_config.is_arity4_shape() {
                     verify_batch_circuit_from_extension_opened_arity4::<F, EF>(
                         builder,
                         permutation_config,
@@ -1605,6 +1659,11 @@ where
                         &parent_index_bits,
                         core::slice::from_ref(&evals),
                         salts_for_phase,
+                    )
+                }
+                } else {
+                    verify_blake3_batch::<F, EF>(
+                        builder, &commitment_cap, &dimensions, &parent_index_bits, core::slice::from_ref(&evals), salts_for_phase, true,
                     )
                 }
                 .map_err(|e| {
@@ -1667,7 +1726,7 @@ pub fn verify_fri_circuit<F, EF, RecMmcs, Inner, Witness, Comm>(
     index_bits_per_query: &[Vec<Target>],
     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
     log_blowup: usize,
-    permutation_config: PermConfig,
+    permutation_config: FriHash,
 ) -> Result<Vec<NonPrimitiveOpId>, VerificationError>
 where
     F: Field + TwoAdicField + PrimeField64,

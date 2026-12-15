@@ -1,5 +1,7 @@
 # Zero knowledge of the client proofs
 
+> The [BLAKE3 experiment](BLAKE3.md) changes trace dimensions, query counts and the batch hash. The tables below give its arithmetic. The linked formal artifacts for the previous version do not certify this branch.
+
 This document argues that the proofs a wallet makes are zero-knowledge. It is written for an
 outside reviewer. It states what is randomised, which published result the argument rests
 on, where the implementation differs from that result's protocol, and how each condition
@@ -10,9 +12,9 @@ normative context; this file is linked from §0.7.
 
 | Proof | AIR | Rows N | Profile | Hash of MMCS and transcript |
 |---|---|---|---|---|
-| Direct transact | `TransactAir<2, 3>`, 207 columns | 256 | P100T | keccak256 |
-| Direct consolidation | `ConsolidateAir<8, 1>`, 206 columns | 512 | P100T | keccak256 |
-| Batch client proof | `TransactAir<2, 3>` | 256 | P100 (`P100_BATCH.inner`) | Poseidon1-16 |
+| Direct transact | `TransactAir<2, 3>`, 411 columns | 8192 | P100T | keccak256 |
+| Direct consolidation | `ConsolidateAir<8, 1>`, 418 columns | 16384 | P100T | keccak256 |
+| Batch client proof | `TransactAir<2, 3>` | 8192 | `P100_BATCH.inner` | BLAKE3 |
 
 The aggregation layers are not ZK (§8, `OPEN_QUESTIONS.md` Q3).
 
@@ -170,10 +172,10 @@ For k required elements, `outputs_count` gives every successful tuple the
 same number of preimages under a finite word budget. With 24k words,
 `exhaustion` bounds the chance of running short by k / 2^168. This budget
 is used only in the proof. The implementation retries until it succeeds.
-The Rust profile test counts 26,676,992 field draws for direct transact,
-53,358,592 for direct consolidation and 13,382,912 for a batch client.
-Each total is below 2^26, giving a joint ideal-prefix exhaustion bound of
-2^-142 per proof after adding the five tape bounds. For an observer that
+The Rust profile test counts 110,869,632 field draws for direct transact,
+221,853,312 for direct consolidation and 57,691,712 for a batch client.
+Each total is below 2^28, giving a joint ideal-prefix exhaustion bound of
+2^-140 per proof after adding the five tape bounds. For an observer that
 can be run on these prefixes, `ProverCoins.uncapped_bound` brackets its
 decision by returning false or true when a prefix runs out. The comparison
 then adds the ideal exhaustion term to the larger of the two finite-prefix
@@ -230,7 +232,7 @@ view in the IOP; Merkle leaves are handled in §7.
   values at all conjugates of ζ; it is D functionals, the residue of p modulo the minimal
   polynomial m_ζ.
 * For ζ outside the base field, ζ and g·ζ are never conjugate: g·η = σ^k(η) with k ≠ 0 would give
-  g = σ^k(η)/η, whose norm is 1, while N(g) = g^5 ≠ 1 because g has order N = 2^8 or 2^9.
+  g = σ^k(η)/η, whose norm is 1, while N(g) = g^5 ≠ 1 because g has order N = 2^13 or 2^14.
 
 So m_ζ and m_{gζ} are coprime whenever ζ ∉ F.
 
@@ -356,7 +358,7 @@ freshness at the actual challenge sites and account for the salted commitments.
 **L5. The rest.**
 * The random-codeword columns are uniform and independent of the witness, so S samples them.
 * The proof-of-work witness is a function of the public transcript, so S grinds it
-  (2^22 work at P100T) or programs the oracle.
+  (2^24 work at P100T) or programs the oracle.
 * The commitments are handled by §7.
 
 **Exceptional coins.** L1–L4 use five independent base-field coordinates at ζ and
@@ -370,20 +372,20 @@ bound applies even if some exceptional challenges admit a separate simulation.
 
 | | Transact P100T | Consolidation P100T | Batch transact P100 |
 |---|---|---|---|
-| N (trace rows) | 256 | 512 | 256 |
-| q (queries) | 17 | 17 | 22 |
-| log blowup b | 10 | 10 | 9 |
-| LDE height | 2^19 | 2^20 | 2^18 |
-| FRI arities | 8, 8, 8 | 8, 8, 8, 2 | 8, 8, 8 |
-| Rows opened per query | 3 input + 3 FRI | 3 input + 4 FRI | 3 input + 3 FRI |
-| C1: 2D + 2q ≤ N | 44 ≤ 256 | 44 ≤ 512 | 54 ≤ 256 |
-| Plonky3's own trace budget 2(q + 2D) ≤ N | 54 ≤ 256 | 54 ≤ 512 | 64 ≤ 256 |
-| C2: D + q ≤ N | 22 ≤ 256 | 22 ≤ 512 | 27 ≤ 256 |
-| Plonky3's own chunk budget 2(q + D) ≤ N | 44 ≤ 256 | 44 ≤ 512 | 54 ≤ 256 |
-| C3: q + D < 2N | 22 < 512 | 22 < 1024 | 27 < 512 |
-| Minimum residual dimension at maximum distinct queries, 2N − D − q | 490 | 1002 | 485 |
+| N (trace rows) | 8192 | 16384 | 8192 |
+| q (queries) | 24 | 24 | 34 |
+| log blowup b | 7 | 7 | 6 |
+| LDE height | 2^21 | 2^22 | 2^20 |
+| FRI arities | 8, 8, 8, 8, 4 | 8, 8, 8, 8, 8 | 8, 8, 8, 8, 4 |
+| Rows opened per query | 3 input + 5 FRI | 3 input + 5 FRI | 3 input + 5 FRI |
+| C1, 2D + 2q ≤ N | 58 ≤ 8192 | 58 ≤ 16384 | 78 ≤ 8192 |
+| Plonky3's own trace budget 2(q + 2D) ≤ N | 68 ≤ 8192 | 68 ≤ 16384 | 88 ≤ 8192 |
+| C2, D + q ≤ N | 29 ≤ 8192 | 29 ≤ 16384 | 39 ≤ 8192 |
+| Plonky3's own chunk budget 2(q + D) ≤ N | 58 ≤ 8192 | 58 ≤ 16384 | 78 ≤ 8192 |
+| C3, q + D < 2N | 29 < 16384 | 29 < 32768 | 39 < 16384 |
+| Minimum residual dimension at maximum distinct queries, 2N − D − q | 16355 | 32739 | 16345 |
 | Salt entropy 5·log₂ p | 154.94 bits | 154.94 bits | 154.94 bits |
-| Digest | keccak256, 256 bits | keccak256, 256 bits | Poseidon1, 8 elements, ~248 bits |
+| Digest | keccak256, 256 bits | keccak256, 256 bits | BLAKE3, 256 bits |
 
 Plonky3 checks its own budget `N ≥ 2·(q + D·points)` at commit, open and verify
 (`HidingBudgetExceeded`), counting each opening point twice. It is stricter than C1 and C2,
@@ -421,23 +423,24 @@ randomizer_columns = 10
 salt_elements = 5
 quotient_chunks = 8
 trace_points = 2
-transact_rows = 256
-consolidate_rows = 512
-P100T.log_blowup = 10
-P100T.queries = 17
-P100.log_blowup = 9
-P100.queries = 20
-batch_client_queries = 22
-transact_draws = 26676992
-consolidate_draws = 53358592
-batch_client_draws = 13382912
+transact_rows = 8192
+consolidate_rows = 16384
+P100T.log_blowup = 7
+P100T.queries = 24
+P100.log_blowup = 7
+P100.queries = 27
+batch_client_queries = 34
+batch_client_log_blowup = 6
+transact_draws = 110869632
+consolidate_draws = 221853312
+batch_client_draws = 57691712
 ```
 
 ## 7. Commitments: hiding of the salted Merkle trees
 
 An unopened row reaches the verifier only as a leaf digest on some authentication path,
 H(row ‖ salt), with a fresh uniform salt of 5 elements (154.94 bits). The condition s ≤ 2λ
-holds: 155 ≤ 512 for keccak, and 155 ≤ 496 for the Poseidon digest.
+holds: 155 ≤ 512 for keccak, and 155 ≤ 512 for the BLAKE3 digest.
 
 **Targeted salt guesses.** In a reference interaction independent of the hidden salts,
 fix the other coins, oracle table and initial state. Suppose the real interaction can

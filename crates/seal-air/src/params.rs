@@ -1,7 +1,12 @@
 //! Statement parameters shared by the AIRs and the native hash functions (`seal_core::hash`).
 
-/// Number of field elements in a digest (8 × 31 bits, about 124 bits of collision resistance).
-pub const DIGEST: usize = 8;
+/// A BLAKE3 digest, losslessly encoded as consecutive little-endian u16 limbs.
+pub const DIGEST: usize = 16;
+pub const BLOCK_LIMBS: usize = 2 * DIGEST;
+pub const DOMAIN_LIMBS: usize = 2;
+pub const ASSET_WORDS: usize = ASSET_LIMBS * 2;
+pub const SCOPE_WORDS: usize = SCOPE_LEN * 2;
+pub const SK_WORDS: usize = SK_LEN * 2;
 
 /// Tree depth: 2^32 leaves.
 pub const DEPTH: usize = 32;
@@ -21,7 +26,7 @@ pub const TAG_PEND: u32 = 0x5045_4e35;
 /// "NFP5": nullifier key of a pending note (docs/SPEC.md §1.7).
 pub const TAG_NF_PEND: u32 = 0x4e46_5035;
 
-/// A Poseidon1 domain tag: an ASCII word read as a big-endian u32 (< p), placed in lane 0 of the
+/// A BLAKE3 domain tag is a four-byte ASCII word at the start of the
 /// first permutation of one hash (docs/SPEC.md §0.2, §1.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tag {
@@ -36,9 +41,9 @@ pub struct Tag {
     pub spec: &'static str,
 }
 
-/// Every Poseidon1 domain tag of the statement. `seal_core::domains` checks that the code defines
+/// Every BLAKE3 domain tag of the statement. `seal_core::domains` checks that the code defines
 /// no other, renders docs/SPEC.md §1.1 from this list, and checks the tags pairwise distinct;
-/// the AIR tests check that each row accepts exactly its own tag in lane 0.
+/// the AIR tests check that each row accepts exactly its own four-byte tag.
 pub const TAGS: [Tag; 7] = [
     Tag {
         name: "TAG_PK",

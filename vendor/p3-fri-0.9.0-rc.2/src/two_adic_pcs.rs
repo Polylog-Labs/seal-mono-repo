@@ -240,13 +240,22 @@ where
     /// The lazy LDE of `evals`, given on the coset `shift·H`: the interpolant's coefficients,
     /// evaluated on `g·K` block by block when read (`coset_ldes` computes the same values).
     fn lazy_lde(&self, evals: RowMajorMatrix<Val>, shift: Val) -> CommittedLde<Val> {
+        let coeffs = self.dft.coset_idft_batch(evals, shift);
+        self.lazy_from_coeffs(coeffs, Val::GENERATOR)
+    }
+
+    /// `shift` is one when the coefficients already include the coset adjustment.
+    pub(crate) fn lazy_from_coeffs(
+        &self,
+        coeffs: RowMajorMatrix<Val>,
+        shift: Val,
+    ) -> CommittedLde<Val> {
         use alloc::sync::Arc;
         let log_blowup = self.fri.log_blowup;
-        let log_height = log2_strict_usize(evals.height()) + log_blowup;
-        let coeffs = self.dft.coset_idft_batch(evals, shift);
+        let log_height = log2_strict_usize(coeffs.height()) + log_blowup;
         let omega = Val::two_adic_generator(log_height);
         let shifts = (0..1usize << log_blowup)
-            .map(|b| Val::GENERATOR * omega.exp_u64(reverse_bits_len(b, log_blowup) as u64))
+            .map(|b| shift * omega.exp_u64(reverse_bits_len(b, log_blowup) as u64))
             .collect();
         let dft = self.dft.clone();
         let eval: crate::lde::CosetDft<Val> = Arc::new(move |m, shift| {

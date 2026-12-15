@@ -4,6 +4,7 @@ use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use seal_air::F;
 use seal_air::consolidate::{self, ConsolidateAir};
 use seal_air::params::{LIMB_BITS, SHARE_LIMBS};
+use seal_air::trace::blake3::{STEPS, expand};
 use seal_air::transact::{self, TransactAir};
 
 struct Layout {
@@ -17,6 +18,19 @@ struct Layout {
 
 fn at(column: &[F], row: usize) -> F {
     column[row % column.len()]
+}
+
+// Lean counts logical rows. A statement transition occurs only on the last
+// physical row of each BLAKE3 hash, with the other rows holding its registers.
+fn check_expansion(columns: &[Vec<F>]) {
+    let expanded = expand(columns.to_vec());
+    for (short, full) in columns.iter().zip(&expanded) {
+        assert_eq!(full.len(), STEPS * short.len());
+        for (value, block) in short.iter().zip(full.chunks_exact(STEPS)) {
+            assert!(block[..STEPS - 1].iter().all(|&x| x == F::ZERO));
+            assert_eq!(*value, block[STEPS - 1]);
+        }
+    }
 }
 
 impl Layout {
@@ -67,6 +81,7 @@ fn deployed_amount_rows_match_the_lean_model() {
     assert_eq!((transact::CARRY_BITS, consolidate::CARRY_BITS), (3, 3));
     let tx = transact::Layout::new(2, 3);
     let tc = tx.periodic_columns();
+    check_expansion(&tc);
     let tp = &tx.per;
     let direct = Layout {
         name: "transact",
@@ -77,7 +92,7 @@ fn deployed_amount_rows_match_the_lean_model() {
         public_range: Some(tx.pub_range),
     };
     direct.check(
-        tx.rows,
+        tx.rows / STEPS,
         |i| at(&tc[tp.sigma], i),
         &tc[tp.cons],
         &tc[tp.range],
@@ -86,6 +101,7 @@ fn deployed_amount_rows_match_the_lean_model() {
 
     let c = consolidate::Layout::new(8, 1);
     let cc = c.periodic_columns();
+    check_expansion(&cc);
     let cp = &c.per;
     let positions = |count, cm, range| {
         (0..count)
@@ -110,7 +126,7 @@ fn deployed_amount_rows_match_the_lean_model() {
         public_range: None,
     };
     merged.check(
-        c.rows,
+        c.rows / STEPS,
         |i| at(&cc[cp.cmi], i) - cp.cmo.iter().map(|&j| at(&cc[j], i)).sum::<F>(),
         &cc[cp.cons],
         &cc[cp.range],

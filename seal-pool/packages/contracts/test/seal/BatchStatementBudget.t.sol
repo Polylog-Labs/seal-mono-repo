@@ -6,13 +6,13 @@ import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 
 /// Meters only the public-value prefix of the sixteen-slot statement (§B.3).
 contract BatchStatementBudget {
-    uint256 internal constant COUNT = 16 * 76;
+    uint256 internal constant COUNT = 16 * 124;
     uint256 internal constant P = 2_130_706_433;
     uint256 internal constant R_MONTY = 33_554_430;
 
     error WrongLength();
 
-    function words(uint256[1216] calldata values) external pure returns (bytes32) {
+    function words(uint256[1984] calldata values) external pure returns (bytes32) {
         uint256 offset;
         assembly ("memory-safe") { offset := values }
         return digest(offset, 32);
@@ -88,17 +88,17 @@ contract BatchStatementBudgetTest is Test {
 
     function test_statement_budget() public view {
         string memory json = vm.readFile("test/fixtures/seal/batch/batch.json");
-        uint256[1216] memory words;
+        uint256[1984] memory words;
         bytes memory packed = new bytes(4 * words.length);
         bytes memory monty = new bytes(packed.length);
         for (uint256 s; s < 16; ++s) {
             uint256[] memory row =
                 vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(s), "]"));
-            assertEq(row.length, 76);
+            assertEq(row.length, 124);
             for (uint256 k; k < row.length; ++k) {
                 uint256 x = row[k];
                 uint256 m = mulmod(x, 33_554_430, 2_130_706_433);
-                uint256 j = s * 76 + k;
+                uint256 j = s * 124 + k;
                 words[j] = x;
                 for (uint256 b; b < 4; ++b) {
                     packed[4 * j + b] = bytes32(x)[28 + b];
@@ -129,16 +129,16 @@ contract BatchStatementBudgetTest is Test {
     }
 
     function test_rejects_noncanonical_last_value() public {
-        bytes memory packed = new bytes(4864);
-        packed[4860] = 0x7f;
-        packed[4863] = 0x01;
-        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, 1215));
+        bytes memory packed = new bytes(7936);
+        packed[7932] = 0x7f;
+        packed[7935] = 0x01;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, 1983));
         meter.packed(packed);
     }
 
     function test_montgomery_boundaries_at_every_lane() public {
-        bytes memory data = new bytes(4864);
-        for (uint256 i = 1208; i < 1216; ++i) {
+        bytes memory data = new bytes(7936);
+        for (uint256 i = 1976; i < 1984; ++i) {
             data[4 * i + 3] = 0x7f; // p - 1
             assertEq(meter.montgomery(data), keccak256(data));
             data[4 * i] = 0x01; // p
@@ -154,6 +154,6 @@ contract BatchStatementBudgetTest is Test {
 
     function test_rejects_short_packed_statement() public {
         vm.expectRevert(BatchStatementBudget.WrongLength.selector);
-        meter.packed(new bytes(4863));
+        meter.packed(new bytes(7935));
     }
 }

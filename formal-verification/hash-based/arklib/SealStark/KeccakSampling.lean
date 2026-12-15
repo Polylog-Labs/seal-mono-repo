@@ -240,4 +240,19 @@ theorem deployedQueries (p : Queries) (valid : p ∈ queryProfiles)
   rcases valid with rfl | rfl | rfl
   all_goals exact query_bound (by decide) (by decide) S (Nat.le_pred_of_lt below) (by decide)
 
+/-- Direct proofs with a BLAKE3 note circuit still use Keccak for queries.
+This counts independent draws only. The previous refill theorems for at
+most 23 queries do not cover the new 24-query schedule. -/
+def blake3DirectProfiles : List Queries :=
+  [⟨21,24,24,195662,106⟩, ⟨22,24,24,397209,105⟩]
+
+theorem blake3DirectQueries (p : Queries) (valid : p ∈ blake3DirectProfiles)
+    (S : Finset (Fin (2^p.bits))) (below : S.card < p.threshold) :
+    Fintype.card ((Fin p.count → {w : Word // lowBits _ p.bits w ∈ S}) ×
+      {w : Word // lowBits _ p.powBits w ∈ ({0} : Finset _)}) * 2^p.security ≤
+      Fintype.card ((Fin p.count → Word) × Word) := by
+  simp only [blake3DirectProfiles, List.mem_cons, List.not_mem_nil, or_false] at valid
+  rcases valid with rfl | rfl
+  all_goals exact query_bound (by decide) (by decide) S (Nat.le_pred_of_lt below) (by decide)
+
 end SealStark.KeccakSampling

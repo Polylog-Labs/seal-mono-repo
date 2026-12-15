@@ -4,8 +4,9 @@ SealPool holds ETH and tokens in idle and Aave positions. A wallet proves
 that it can spend a note and that value is conserved. The pool checks the
 proof, records spent nullifiers and appends the new commitments.
 
-> The protocol has not completed independent review. Do not deposit real funds.
-> The [release checklist](../operations/MAINNET_RELEASE.md) lists the remaining decisions.
+> **Research branch.** Use only synthetic notes and local chains. The [BLAKE3 circuit](BLAKE3.md)
+> needs a fresh deployment. See the [direct proof comparison](../../benchmarks/blake3/PROOFS.md)
+> for performance changes and the [release checklist](../operations/MAINNET_RELEASE.md) for outstanding work.
 
 ## What you can do
 
@@ -25,23 +26,22 @@ note data still matter for exit. See §4.9 and the [direct exit conditions](../.
 
 ## Try it
 
-Run from the monorepo root. The terminal demo defaults to eight wallet proofs in the 16-slot tree.
-It marks padding and verifies the aggregate against the committed key. Proving times and proof
-sizes come from the run. The gas table comes from a separate four-transaction Geth replay.
+To measure a proof from a complete checkout, follow the [benchmark instructions](../../benchmarks/blake3/PROOFS.md#run-locally).
+The direct comparison uses synthetic witnesses, a local EVM and both native verifiers.
+For a quick arithmetic check without proving again, run the following from the repository root.
 
 ```sh
-make demo
-make demo DEMO_ARGS="--count 5"
-just demo-batch --count 16
-just test-seal-fork
+cd benchmarks/blake3
+python3 report.py results transfer
+python3 report.py results eight
 ```
 
-Demo outputs go to `.local/hash-based/demo-batch`.
-The relayer accepts batch client proofs made with `crates/target/release/seal-stark` or the
-browser prover, queues them and settles them in batches of up to sixteen:
-[the batch route](../../intent-service-rs/README.md#batch-route).
+The previous batch demo and historical data below use an incompatible key. A matching
+root key, aggregate, contract set and gas measurements are required for this branch.
 
 ## Numbers
+
+The following figures are for the previous release. Use the [BLAKE3 measurements](../../benchmarks/blake3/PROOFS.md) for this branch.
 
 The pool has no overall deposit cap. Aave's reserve limits apply to Aave deposits.
 
@@ -85,11 +85,11 @@ tag. The recursive proof authenticates the ordered rows. Certification alone
 does not spend a note. During [settlement](SPEC.md#b4-batch-settlement-normative)
 the pool checks each real row against its current state.
 
-The proof system uses the KoalaBear field and a quintic extension. Poseidon1
-hashes notes, nullifiers and the depth-32 tree. The direct and root proofs use
-Keccak in the transcript. The batch client uses Poseidon1. The
-[profile table](SPEC.md#06-proof-system-and-profiles) and [settlement key analysis](SOUNDNESS.md#84-settlement-keys)
-explain the interactive bounds and the assumptions needed to combine them.
+The proof system uses the KoalaBear field and a quintic extension. Standard BLAKE3
+hashes notes, nullifiers, the depth-32 tree, batch client proofs and intermediate
+recursive commitments and transcripts. Direct commitments and transcripts, the final
+statement and the EVM-facing root stay on Ethereum Keccak. See the
+[profile table](SPEC.md#06-proof-system-and-profiles) and [limits of the estimates](SOUNDNESS.md#blake3-branch).
 
 ## Layout
 
@@ -112,6 +112,7 @@ The [specification](SPEC.md) gives the current parameters.
 
 ### Prover memory
 
-See [§B.5](SPEC.md#b5-measurements) for scratch space, memory and elapsed time
-by machine, number of workers and batch size. Test the chosen settings under
-the launch operator's actual storage and memory limits.
+The command line and browser use blockwise extensions for direct proofs. See the
+[benchmark logs](../../benchmarks/blake3/results) for native peak resident memory.
+The [browser budgets](SPEC.md#75-threads-and-measurements) need validation on each
+target. Historical operator measurements do not predict recursive memory on this branch.

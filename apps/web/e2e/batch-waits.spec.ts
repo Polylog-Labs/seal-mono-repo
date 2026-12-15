@@ -156,7 +156,7 @@ async function relayer(page: Page) {
           feePosition: body.feePosition,
           fee: (tier ? TIER_FEE[tier] : DIRECT_FEE).toString(),
           deadline: String(Math.floor(Date.now() / 1000) + (window ?? 600)),
-          ...(tier ? { route: "batch", tier, sizeClass: 196608 } : {}),
+          ...(tier ? { route: "batch", tier, sizeClass: 393_216 } : {}),
         };
       };
       // The batch route answers every tier at every wait at once.

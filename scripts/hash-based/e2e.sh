@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of SealPool with the real TransactVerifierP100T and ConsolidateVerifierP100T on a local Anvil chain
 # (docs/SPEC.md). Every key, blinding, mask and salt comes from OS randomness.
-#   deploy TransactP100TData, TransactVerifierP100T, ConsolidateP100TData, ConsolidateVerifierP100T, Poseidon1KB16, a mock Aave pool, WETH,
+#   deploy TransactP100TData, TransactVerifierP100T, ConsolidateP100TData, ConsolidateVerifierP100T, Blake3Path, a mock Aave pool, WETH,
 #     two mock ERC-20s, SealPool, IntentAdapter, RfqAdapter (EIP-170 enforced)
 #   pool manager: lists the positions used (add-only); a deposit into an unlisted one reverts
 #   deposits: Alice ETH idle, ERC-20 idle, ERC-20 Aave; Carol ERC-20 (tokenB) idle
@@ -109,7 +109,7 @@ ge() { python3 -c "import sys; sys.exit(0 if int('$1') >= int('$2') else 1)" || 
 log "deploy"
 DATA=$(create src/contracts/seal/verifiers/generated/TransactP100TData.sol:TransactP100TData)
 VERIFIER=$(create src/contracts/seal/verifiers/TransactVerifierP100T.sol:TransactVerifierP100T "$DATA")
-HASHER=$(create src/contracts/seal/verifiers/Poseidon1KB16.sol:Poseidon1KB16)
+HASHER=$(create src/contracts/seal/verifiers/Blake3Path.sol:Blake3Path)
 AAVE=$(create test/seal/mocks/MockAave.sol:MockAavePool)
 WETH=$(create test/seal/mocks/MockERC20.sol:MockWETH)
 TOKA=$(create test/seal/mocks/MockERC20.sol:MockERC20)
@@ -393,7 +393,7 @@ sync
 prove "$WORK/intent.json" --in "$WORK/alice-a-change3.json" --public-out "400$E18" --recipient "$INTENTS" \
   --action-hash "$IH" --expiry "$EXPIRY" --change-out "$WORK/alice-a-change4.json"
 python3 -c "import json; t='$TUPLE'[1:-1].split(','); print(','.join(hex(int(x,16)) if x.startswith('0x') else hex(int(x)) for x in t))" >"$WORK/terms.txt"
-FILL_SEL=$(cast sig 'fill(((uint256,uint128,uint256,uint128,uint128,uint64,uint64,uint64,bytes32,bytes32),bytes,uint256[76],bytes32,bytes32)[],bytes)')
+FILL_SEL=$(cast sig 'fill(((uint256,uint128,uint256,uint128,uint128,uint64,uint64,uint64,bytes32,bytes32),bytes,uint256[124],bytes32,bytes32)[],bytes)')
 $CD fill "$FILL_SEL" "$WORK/intent.json" "$(cat "$WORK/terms.txt")" >"$WORK/fill.hex"
 # Halfway through the auction: 0.3 -> 0.2 ETH, so a credit of 0.25 ETH; the solver pays
 # 0.25025 ETH (10 bps fee, kept by the adapter) and sends 0.26 ETH: 0.00975 ETH is refunded.
@@ -431,7 +431,7 @@ prove "$WORK/maker.json" --in "$WORK/alice-eth.json" --to-pre "$CAROL_RECV" --to
   --recipient "$RFQ" --action-hash "$TH" --expiry "$EXPIRY"
 prove "$WORK/taker.json" --in "$WORK/carol-b.json" --to-pre "$ALICE_RECV" --to-shares "800$E18" \
   --recipient "$RFQ" --action-hash "$TH" --expiry "$EXPIRY"
-SETTLE_SEL=$(cast sig 'settle((bytes,uint256[76],address,uint256,bytes32,bytes32),(bytes,uint256[76],address,uint256,bytes32,bytes32),(bytes32,bytes32,uint256,bytes32))')
+SETTLE_SEL=$(cast sig 'settle((bytes,uint256[124],address,uint256,bytes32,bytes32),(bytes,uint256[124],address,uint256,bytes32,bytes32),(bytes32,bytes32,uint256,bytes32))')
 $CD settle "$SETTLE_SEL" "$WORK/maker.json" "$WORK/taker.json" "$MAKER_NOTE" "$TAKER_NOTE" "$EXPIRY" "$RNONCE" >"$WORK/settle.hex"
 POOL_ETH=$(cast balance --rpc-url "$RPC" "$POOL")
 must_succeed "RFQ settle (2 proofs)" "$(send_data "$CAROL" "$RFQ" 0 "$WORK/settle.hex")"

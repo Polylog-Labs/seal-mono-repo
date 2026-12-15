@@ -50,7 +50,7 @@ contract SealPoolRealTest is Test {
     /// A proof and the arguments its ctx binds.
     struct Step {
         bytes proof;
-        uint256[76] pv;
+        uint256[124] pv;
         address recipient;
         address relayer;
         uint256 fee;
@@ -74,7 +74,7 @@ contract SealPoolRealTest is Test {
 
         data = address(new TransactP100TData());
         verifier = new TransactVerifierP100T(data);
-        hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
+        hasher = deployCode("Blake3Path.sol:Blake3Path");
         aave = new MockAavePool();
         weth = new MockWETH();
         deployCodeTo("test/seal/mocks/MockERC20.sol:MockERC20", vm.parseJsonAddress(json, ".token"));
@@ -131,8 +131,8 @@ contract SealPoolRealTest is Test {
         string memory k = string.concat(".", name, ".");
         s.proof = vm.parseJsonBytes(json, string.concat(k, "proof"));
         uint256[] memory a = vm.parseJsonUintArray(json, string.concat(k, "pv"));
-        require(a.length == 76, "pv length");
-        for (uint256 i = 0; i < 76; ++i) {
+        require(a.length == 124, "pv length");
+        for (uint256 i = 0; i < 124; ++i) {
             s.pv[i] = a[i];
         }
         s.recipient = vm.parseJsonAddress(json, string.concat(k, "recipient"));
@@ -510,7 +510,7 @@ contract SealPoolRealTest is Test {
             w.expiry
         );
         // A changed public value fails the proof.
-        uint256[76] memory bad = w.pv;
+        uint256[124] memory bad = w.pv;
         bad[46] += 1; // publicOut limb 0
         vm.expectRevert();
         pool.transact(

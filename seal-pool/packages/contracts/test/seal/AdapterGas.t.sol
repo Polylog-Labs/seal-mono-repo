@@ -9,7 +9,7 @@ import { RfqAdapter } from "../../src/contracts/seal/adapters/RfqAdapter.sol";
 /// Gas per adapter flow with the mock verifier: adapter and pool logic only, so each proof's
 /// verification (one per intent, two per RFQ trade) is excluded, as is calldata. Warm state:
 /// positions, tree and payees exist; the mock Aave pool stands in for the real one. A leaf
-/// insert costs one Poseidon compression per subtree it completes, so each figure is the mean
+/// insert costs one BLAKE3 compression per subtree it completes, so each figure is the mean
 /// of `RUNS` consecutive runs.
 contract AdapterGasTest is AdapterBase {
     uint256 internal constant RUNS = 8;

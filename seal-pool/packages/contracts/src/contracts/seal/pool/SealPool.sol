@@ -50,7 +50,7 @@ import {ConsolidatePV} from "../verifiers/ConsolidatePV.sol";
 import {IAaveV3, IAaveAToken} from "./IAaveV3.sol";
 import {IConsolidateVerifier} from "../verifiers/IConsolidateVerifier.sol";
 import {ITransactVerifier} from "../verifiers/ITransactVerifier.sol";
-import {Poseidon1Zeros} from "../verifiers/generated/Poseidon1Zeros.sol";
+import {Blake3Zeros} from "../verifiers/generated/Blake3Zeros.sol";
 import {TransactPV} from "../verifiers/TransactPV.sol";
 
 interface IERC20Min {
@@ -66,7 +66,7 @@ interface IWETH {
 /// @notice Notes hold pool shares of one position, `positionId = token | mode << 160`
 /// (ETH is token 0, supplied to Aave as WETH; mode 0 idle, mode 1 Aave V3). Deposits finish the
 /// note commitment on chain
-/// and append it to a depth-32 Poseidon1-16 tree (eth2 frontier, lazily committed roots;
+/// and append it to a depth-32 BLAKE3 tree (eth2 frontier, lazily committed roots;
 /// docs/SPEC.md §0.4). A `transact` proof spends two notes (nullifiers), creates two (output
 /// commitments), and may take `publicOut` shares out of the pool, paid to a recipient and a
 /// relayer. Adapters (intents, RFQ) run proofs bound to an action with `transactForAction`.
@@ -84,7 +84,6 @@ contract SealPool {
     uint256 public constant VIRTUAL_SHARES = 1e6;
     /// "NOT4": lane 0 of a note commitment's first block (SPEC §1.1).
     uint256 public constant TAG_NOTE = 0x4e4f5434;
-    uint256 private constant P = 2_130_706_433;
     uint256 private constant MAX_SHARES = type(uint128).max;
     /// Rows of a batch: the slot capacity of the batch root key (docs/SPEC.md §B).
     uint256 public constant BATCH_SLOTS = 16;
@@ -106,7 +105,7 @@ contract SealPool {
     uint256 public constant SKIP_UNKNOWN_ROOT = 5;
 
     ITransactVerifier public immutable verifier;
-    /// Poseidon1KB16 (src/p3): compress and permute over raw calldata.
+    /// Blake3Path hashes raw 64-byte inputs and depth-32 paths.
     address public immutable hasher;
     /// The Aave V3 Pool; zero disables mode 1.
     IAaveV3 public immutable aavePool;
@@ -186,7 +185,6 @@ contract SealPool {
     error AmountTooLarge();
     error ZeroShares();
     error ZeroPrecommitment();
-    error NonCanonicalPrecommitment();
     error InexactTransfer();
     error TokenCallFailed();
     error TreeFull();
@@ -225,7 +223,7 @@ contract SealPool {
         locked = false;
     }
 
-    /// @param verifier_ TransactVerifier. @param hasher_ Poseidon1KB16.
+    /// @param verifier_ TransactVerifier. @param hasher_ Blake3Path.
     /// @param aavePool_ Aave V3 Pool, or zero to disable Aave positions.
     /// @param weth_ WETH, or zero to disable ETH's Aave position.
     /// @param rootVerifier_ BatchSettlement, the only caller of `settleVerified`, or zero.
@@ -262,11 +260,11 @@ contract SealPool {
         aavePool = aavePool_;
         weth = weth_;
         // Guard against a wrong hasher: compress(zero(0), zero(0)) must be zero(1).
-        (bool ok, bytes memory out) = hasher_.staticcall(abi.encode(Poseidon1Zeros.zero(0), Poseidon1Zeros.zero(0)));
-        if (!ok || out.length != 32 || abi.decode(out, (bytes32)) != Poseidon1Zeros.zero(1)) {
+        (bool ok, bytes memory out) = hasher_.staticcall(abi.encode(Blake3Zeros.zero(0), Blake3Zeros.zero(0)));
+        if (!ok || out.length != 32 || abi.decode(out, (bytes32)) != Blake3Zeros.zero(1)) {
             revert HasherSelfTestFailed();
         }
-        rootTime[Poseidon1Zeros.zero(TREE_DEPTH)] = block.timestamp;
+        rootTime[Blake3Zeros.zero(TREE_DEPTH)] = block.timestamp;
     }
 
     /// @notice Whether `root` was committed: proofs against it are accepted.
@@ -306,7 +304,7 @@ contract SealPool {
     /// (`registerPosition`). Shares: `amount` when idle; at the position's current rate for Aave.
     /// Fee-on-transfer tokens are rejected. ETH in mode 1 is wrapped and supplied as WETH; WETH
     /// itself has no mode 1 position (it would share aWETH).
-    /// @param pre The note's precommitment (8 canonical limbs, SPEC §1.4); it hides the owner.
+    /// @param pre The note's precommitment (32 bytes, SPEC §1.4); it hides the owner.
     function deposit(
         address token,
         uint256 amount,
@@ -317,7 +315,6 @@ contract SealPool {
         if (amount == 0) revert ZeroAmount();
         if (amount > MAX_SHARES) revert AmountTooLarge();
         if (pre == bytes32(0)) revert ZeroPrecommitment();
-        if (!_isCanonical(pre)) revert NonCanonicalPrecommitment();
         uint256 id = positionId(token, mode);
         if (!registered[id]) revert PositionNotRegistered();
         if (token == address(0)) {
@@ -419,7 +416,7 @@ contract SealPool {
     /// @notice The root of the current tree (32 hashes; free in an eth_call).
     function currentRoot() public view returns (bytes32 root) {
         uint256 count = nextIndex;
-        bytes memory zeros = Poseidon1Zeros.ZEROS;
+        bytes memory zeros = Blake3Zeros.ZEROS;
         bytes memory input = new bytes(1088);
         assembly ("memory-safe") {
             let p := add(input, 32)
@@ -449,7 +446,7 @@ contract SealPool {
 
     // ----------------------------------------------------------------- transact
 
-    /// @notice Spend two notes and create three, as proved by `proof` over the 76 public values
+    /// @notice Spend two notes and create three, as proved by `proof` over the 124 public values
     /// `pv` (SPEC §2.2). If `publicOut` > 0, its shares leave the pool: `assets - fee` to
     /// `recipient` and `fee` (token units) to `relayer`, or to msg.sender when `relayer` is 0.
     /// The context binds this chain, this pool and every other argument, so anyone may submit;
@@ -457,7 +454,7 @@ contract SealPool {
     /// needs a root committed at least REFUND_DELAY ago (SPEC §1.7).
     function transact(
         bytes calldata proof,
-        uint256[76] calldata pv,
+        uint256[124] calldata pv,
         address recipient,
         address relayer,
         uint256 fee,
@@ -477,7 +474,7 @@ contract SealPool {
     /// `relayer` (the caller when 0).
     function transactForAction(
         bytes calldata proof,
-        uint256[76] calldata pv,
+        uint256[124] calldata pv,
         address relayer,
         uint256 fee,
         bytes32 actionHash,
@@ -493,7 +490,7 @@ contract SealPool {
     // solhint-disable-next-line function-max-lines
     function _transact(
         bytes calldata proof,
-        uint256[76] calldata pv,
+        uint256[124] calldata pv,
         address recipient,
         address relayer,
         uint256 fee,
@@ -548,7 +545,7 @@ contract SealPool {
     }
 
     /// Appends the three output commitments; returns the first one's index.
-    function _insertOutputs(uint256[76] calldata pv) private returns (uint256 first) {
+    function _insertOutputs(uint256[124] calldata pv) private returns (uint256 first) {
         first = _insert(TransactPV.commitment(pv, 0));
         _insert(TransactPV.commitment(pv, 1));
         _insert(TransactPV.commitment(pv, 2));
@@ -557,14 +554,14 @@ contract SealPool {
     // -------------------------------------------------------------- consolidate
 
     /// @notice Merge up to eight notes of one owner and one position into one note of that
-    /// owner, as proved by `proof` over the 93 public values `pv` (SPEC §6.2, §6.10). Every
+    /// owner, as proved by `proof` over the 173 public values `pv` (SPEC §6.2, §6.10). Every
     /// one of the 8 nullifiers, dummy or real, is checked unspent and stored, so the chain cannot
     /// tell how many inputs were real. Nothing leaves the pool. The ctx binds this chain, this
     /// pool, `relayer`, `memoHash`, `hint` and `expiry`, with recipient, fee and actionHash 0.
     /// Anyone may submit the proof.
     function consolidate(
         bytes calldata proof,
-        uint256[93] calldata pv,
+        uint256[173] calldata pv,
         address relayer,
         bytes32 memoHash,
         bytes32 hint,
@@ -679,7 +676,7 @@ contract SealPool {
 
     /// @notice Settle the rows of a verified batch (docs/SPEC.md §B.4). Only the batch
     /// settlement contract (`rootVerifier`) calls this, after it verified the root proof over
-    /// the rows and their padding. Row `s` holds the 76 public values of slot `s` (layout:
+    /// the rows and their padding. Row `s` holds the 124 public values of slot `s` (layout:
     /// TransactPV), with side data `slots[s]`; 1..BATCH_SLOTS rows. For each row, in order:
     /// * reverts, functions of the calldata alone (the relayer checks them before it admits a
     ///   slot): ctx must match `slots[s]` with `actionHash = BATCH_TAG` and the scope this pool's
@@ -702,10 +699,11 @@ contract SealPool {
     /// Then `BatchSubmitted(digest, settled, skipped)`.
     // Keep the batch's checks and atomic writes together.
     // solhint-disable-next-line function-max-lines
-    function settleVerified(bytes32 digest, uint256[76][] calldata rows, BatchSlot[] calldata slots)
-        external
-        nonReentrant
-    {
+    function settleVerified(
+        bytes32 digest,
+        uint256[124][] calldata rows,
+        BatchSlot[] calldata slots
+    ) external nonReentrant {
         if (msg.sender != rootVerifier) revert InvalidProof();
         uint256 n = slots.length;
         if (n == 0 || n > BATCH_SLOTS || n != rows.length) revert InvalidProof();
@@ -715,7 +713,8 @@ contract SealPool {
         address feeToken;
         uint256 feeDue;
         for (uint256 s = 0; s < n; ++s) {
-            uint256[76] calldata pv = rows[s];
+            uint256[124] calldata pv = rows[s];
+            TransactPV.checkCanonical(pv);
             BatchSlot calldata m = slots[s];
             address relayer = m.relayer;
             uint256 fee = m.fee;
@@ -932,7 +931,6 @@ contract SealPool {
 
     /// @notice `cm = compress(out(TAG_NOTE ‖ pre ‖ asset ‖ 0), shares)` (SPEC §1.4).
     function noteCommitment(uint256 id, uint256 shares, bytes32 pre) external view returns (bytes32) {
-        if (!_isCanonical(pre)) revert NonCanonicalPrecommitment();
         if (shares > MAX_SHARES) revert AmountTooLarge();
         return _noteCommitment(id, shares, pre);
     }
@@ -945,36 +943,20 @@ contract SealPool {
 
     // ------------------------------------------------------------------ hashing
 
-    /// SPEC §1.4: block₀ = `TAG_NOTE ‖ pre[0..8] ‖ asset[0..6] ‖ 0` (one permutation, first
-    /// 8 lanes kept), then `compress(c1, shares[0..8])`. `pre` canonical, `shares` < 2^128.
-    function _noteCommitment(uint256 id, uint256 shares, bytes32 pre) internal view returns (bytes32 cm) {
-        uint256[16] memory b;
-        b[0] = TAG_NOTE;
-        uint256[8] memory p = TransactPV.digestLimbs(pre);
-        for (uint256 i = 0; i < 8; ++i) {
-            b[1 + i] = p[i];
+    /// Hash the four tag bytes, precommitment, six little-endian asset words and
+    /// four zero bytes, then hash this full digest with the eight share words.
+    function _noteCommitment(uint256 id, uint256 shares, bytes32 pre) internal view returns (bytes32) {
+        uint256[6] memory asset = TransactPV.assetLimbs(id);
+        uint256 packed;
+        for (uint256 i; i < asset.length; ++i) {
+            uint256 x = asset[i];
+            uint256 le = (x & 0xff) << 24 | (x & 0xff00) << 8 | (x & 0xff0000) >> 8 | (x >> 24);
+            packed = (packed << 32) | le;
         }
-        uint256[6] memory a = TransactPV.assetLimbs(id);
-        for (uint256 m = 0; m < 6; ++m) {
-            b[9 + m] = a[m];
-        }
-        address hs = hasher;
-        bytes32 c1;
-        assembly ("memory-safe") {
-            // 512 bytes in, 16 words out (the permutation); keep lanes 0..7 as a digest word.
-            let m := mload(0x40)
-            let ok := staticcall(gas(), hs, b, 512, m, 512)
-            if iszero(and(ok, eq(returndatasize(), 512))) {
-                mstore(0, 0x832d9905) // HashFailed()
-                revert(28, 4)
-            }
-            let x := 0
-            for { let i := 0 } lt(i, 8) { i := add(i, 1) } {
-                x := or(shl(32, x), mload(add(m, shl(5, i))))
-            }
-            c1 := x
-        }
-        cm = _compress(c1, TransactPV.shareDigest(shares));
+        bytes memory first = abi.encodePacked(bytes4(uint32(TAG_NOTE)), pre, bytes24(uint192(packed)), bytes4(0));
+        (bool ok, bytes memory result) = hasher.staticcall(first);
+        if (!ok || result.length != 32) revert HashFailed();
+        return _compress(abi.decode(result, (bytes32)), TransactPV.shareDigest(shares));
     }
 
     function _compress(bytes32 l, bytes32 r) private view returns (bytes32 h) {
@@ -989,14 +971,6 @@ contract SealPool {
                 revert(28, 4)
             }
             h := mload(m)
-        }
-    }
-
-    /// Eight 32-bit limbs, each < P.
-    function _isCanonical(bytes32 d) private pure returns (bool ok) {
-        ok = true;
-        for (uint256 i = 0; i < 8; ++i) {
-            if ((uint256(d) >> (32 * i)) & 0xffffffff >= P) ok = false;
         }
     }
 }

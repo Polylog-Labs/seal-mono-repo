@@ -2,7 +2,7 @@
 //! from the constraint modules. Layout and schedule: [`crate::trace::consolidate`].
 //!
 //! Emission order (the order a generated verifier will follow):
-//! 1. permutation (148), every row;
+//! 1. BLAKE3, every sixteen rows;
 //! 2. `bit` boolean;
 //! 3. `PK` rows: shape, key lanes = `SK`, chain `pk` into the `PRE` row;
 //! 4. `PRE` rows: tag, chain `pre` into the `CM1` row;
@@ -22,22 +22,18 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 
 use crate::F;
-use crate::constraints::poseidon::{
-    self, FullRoundConstants, P1Air, PartialRoundConstants, poseidon1_constants,
-};
+use crate::constraints::blake3;
 use crate::constraints::{merkle, note, public, register, value};
-use crate::params::{ASSET_LIMBS, DIGEST, SCOPE_LEN, SHARE_LIMBS, SK_LEN};
+use crate::params::DOMAIN_LIMBS;
+use crate::params::{ASSET_LIMBS, DIGEST, SCOPE_LEN, SHARE_LIMBS, SK_WORDS};
+use crate::trace::blake3::{AUX, expand, input, output};
 pub use crate::trace::consolidate::*;
-use crate::trace::poseidon::{input, output};
 
-/// Quotient chunks of a ZK proof (degree-3 constraints, doubled by hiding).
+/// Quotient chunks of a ZK proof (degree-4 constraints, doubled by hiding).
 pub const QUOTIENT_CHUNKS: usize = 8;
 
 #[derive(Clone)]
 pub struct ConsolidateAir<const N_IN: usize, const N_OUT: usize> {
-    pub p1: P1Air,
-    full: FullRoundConstants,
-    partial: PartialRoundConstants,
     pub layout: Layout,
     periodic: Vec<Vec<F>>,
 }
@@ -50,22 +46,9 @@ impl<const N_IN: usize, const N_OUT: usize> Default for ConsolidateAir<N_IN, N_O
 
 impl<const N_IN: usize, const N_OUT: usize> ConsolidateAir<N_IN, N_OUT> {
     pub fn new() -> Self {
-        let (full, partial) = poseidon1_constants();
-        let p1 = P1Air::new(full.clone(), partial.clone());
         let layout = Layout::new(N_IN, N_OUT);
-        let periodic = layout.periodic_columns();
-        Self {
-            p1,
-            full,
-            partial,
-            layout,
-            periodic,
-        }
-    }
-
-    /// The permutation constants, for trace generation.
-    pub fn constants(&self) -> (&FullRoundConstants, &PartialRoundConstants) {
-        (&self.full, &self.partial)
+        let periodic = expand(layout.periodic_columns());
+        Self { layout, periodic }
     }
 
     /// Carry offset: honest carries lie in `[−(N_OUT − 1), N_IN − 1]` (docs/SPEC.md §6.6).
@@ -98,7 +81,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
     for ConsolidateAir<N_IN, N_OUT>
 {
     fn eval(&self, builder: &mut AB) {
-        poseidon::enforce(builder, &self.p1);
+        blake3::enforce(builder, self.layout.per.len);
 
         let lay = &self.layout;
         let (ps, pvl) = (&lay.per, &lay.pv);
@@ -113,7 +96,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         let (r_l, r_n) = (&l[R..R + SHARE_LIMBS], &n[R..R + SHARE_LIMBS]);
         let (s_l, s_n) = (&l[S..S + SHARE_LIMBS], &n[S..S + SHARE_LIMBS]);
         let r_arr: [AB::Var; DIGEST] = arr(l, R);
-        let sk: [AB::Var; SK_LEN] = arr(l, SK);
+        let sk: [AB::Var; SK_WORDS] = arr(l, SK);
         let asset: [AB::Var; ASSET_LIMBS] = arr(l, ASSET);
         let alpha: Vec<AB::PeriodicVar> = ps.alpha.iter().map(|&c| per[c]).collect();
         let nf_pv: Vec<&[AB::PublicVar]> = pvl.nf.iter().map(|&o| &pv[o..o + DIGEST]).collect();
@@ -123,33 +106,33 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         {
             let mut b = builder.when(per[ps.pk]);
             note::enforce_pk_row(&mut b, &in_l);
-            note::enforce_chain(&mut b, &sk, &in_l[1..1 + SK_LEN]);
-            note::enforce_chain(&mut b, &out_l, &in_n[1..1 + DIGEST]);
+            note::enforce_chain(&mut b, &sk, &in_l[DOMAIN_LIMBS..DOMAIN_LIMBS + SK_WORDS]);
+            note::enforce_chain(&mut b, &out_l, &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.pre]);
             note::enforce_pre_row(&mut b, &in_l);
-            note::enforce_chain(&mut b, &out_l, &in_n[1..1 + DIGEST]);
+            note::enforce_chain(&mut b, &out_l, &in_n[DOMAIN_LIMBS..DOMAIN_LIMBS + DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.cm1]);
-            note::enforce_cm1_row(&mut b, &in_l, &asset);
+            note::enforce_cm1_row(&mut b, &in_l, &asset, l);
             note::enforce_chain(&mut b, &out_l, &in_n[..DIGEST]);
         }
         {
             let mut b = builder.when(per[ps.cm]);
-            note::enforce_chain(&mut b, &r_arr, &in_l[DIGEST..]);
+            note::bind_shares(&mut b, &in_l, r_l);
         }
         {
             let mut b = builder.when(per[ps.cmi]);
-            note::enforce_chain_unless(&mut b, d, &out_l, r_n);
+            note::enforce_chain_unless(&mut b, d, &out_l, &n[R..R + DIGEST]);
             note::enforce_nonzero_commitment(&mut b, d, &out_l, &arr(l, CM_NONZERO));
             value::enforce_zero_when(&mut b, d, r_l);
         }
         {
             let mut b = builder.when(per[ps.nk]);
             let scope = &pv[pvl.scope..pvl.scope + SCOPE_LEN];
-            note::enforce_nk_row_key(&mut b, &in_l, d, (l[ALO], l[AHI]), &sk, scope);
+            note::enforce_nk_row_key(&mut b, &in_l, d, (l[ALO], l[AHI]), &sk, scope, l);
             note::enforce_chain(&mut b, &r_arr, &in_n[..DIGEST]);
             note::enforce_chain(&mut b, &out_l, &in_n[DIGEST..]);
         }
@@ -204,7 +187,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         }
         {
             let mut b = builder.when(per[ps.range]);
-            value::enforce_range_row(&mut b, &in_l, r_l, r_n);
+            value::enforce_range_row(&mut b, &arr(&in_l, 0), r_l, r_n);
         }
         {
             let mut b = builder.when_first_row();
@@ -218,7 +201,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         }
         {
             // Carry bits: this row's 16 lanes, then the next row's.
-            let bits: Vec<AB::Var> = in_l
+            let bits: Vec<AB::Var> = in_l[..16]
                 .iter()
                 .chain(in_n.iter())
                 .copied()
@@ -236,7 +219,7 @@ impl<AB: AirBuilder<F = F>, const N_IN: usize, const N_OUT: usize> Air<AB>
         }
         {
             let mut b = builder.when(per[ps.neq]);
-            public::enforce_distinct_selected(&mut b, &in_l[..DIGEST], &alpha, &nf_pv);
+            public::enforce_distinct_selected(&mut b, &l[AUX..AUX + DIGEST], &alpha, &nf_pv);
         }
     }
 }
@@ -250,9 +233,9 @@ mod tests {
     fn count_and_degree() {
         let (count, degree) = shape(&ConsolidateAir::<8, 1>::new());
         std::println!("ConsolidateAir<8, 1>: {count} constraints, degree {degree}, width {WIDTH}");
-        assert_eq!(degree, 3);
-        assert_eq!(count, 394);
+        assert_eq!(degree, 4);
+        assert_eq!(count, 2902);
         // Only the number of output bindings depends on the shape.
-        assert_eq!(shape(&ConsolidateAir::<4, 2>::new()), (394 + 8, 3));
+        assert_eq!(shape(&ConsolidateAir::<4, 2>::new()), (2902 + 16, 4));
     }
 }

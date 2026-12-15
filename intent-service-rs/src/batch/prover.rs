@@ -206,7 +206,7 @@ pub(super) fn checked_root_key(config: &Config) -> Result<std::path::PathBuf, &'
     file.take((EXPECTED.len() + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| "root_key_unreadable")?;
-    if bytes != EXPECTED {
+    if bytes != EXPECTED || !bytes.starts_with(seal_core::hash::ROOT_KEY_HEADER) {
         return Err("root_key_mismatch");
     }
     Ok(path)

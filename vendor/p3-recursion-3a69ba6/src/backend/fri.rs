@@ -13,6 +13,9 @@ use p3_circuit_prover::batch_stark_prover::{
     poseidon2_air_builders_for_configs, poseidon2_preprocessor, poseidon2_table_provers_d5,
     recompose_preprocessor,
 };
+use p3_circuit_prover::batch_stark_prover::{
+    Blake3CompressAirBuilder, Blake3CompressPreprocessor, Blake3CompressProver,
+};
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::config::StarkField;
 use p3_circuit_prover::field_params::ExtractBinomialW;
@@ -65,6 +68,12 @@ use crate::verifier::{
 };
 use crate::{ChallengerPermConfig, Recursive, RecursivePcs};
 
+/// Matching prover and verifier builders for a D5 BLAKE3 compression table.
+pub type Blake3Table<SC> = (Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
+
+/// Table for the LE32 field serialization used by BLAKE3.
+pub type FieldEncoding<SC> = (Box<dyn NpoPreprocessor<Val<SC>>>, Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
+
 /// Config that uses FRI with Merkle-tree MMCS and fixed constants (WIDTH, RATE, DIGEST_ELEMS).
 /// Implement this for your StarkConfig to use [`FriRecursionBackend`].
 pub trait FriRecursionConfig: StarkGenericConfig + Sized
@@ -77,6 +86,24 @@ where
             <Self::Pcs as Pcs<Self::Challenge, Self::Challenger>>::Domain,
         >,
 {
+    /// Override both halves of the D5 BLAKE3 table together. The operation ID
+    /// and committed wire map are unchanged. Configs without a custom table
+    /// use the upstream single-row compression layout.
+    fn blake3_table() -> Option<Blake3Table<Self>>
+    where
+        Self: 'static,
+    {
+        None
+    }
+
+    /// A BLAKE3 circuit registers the wire operation in its builder and
+    /// supplies all three components of the field table in the same order.
+    fn field_encoding() -> Option<FieldEncoding<Self>>
+    where Self: 'static, Val<Self>: StarkField + PrimeField64,
+    {
+        None
+    }
+
     /// Checked scalar metadata copied from the native FRI parameters used by
     /// this config's opaque PCS. Custom configs may leave this unset and stay
     /// on the explicitly trusted legacy entrypoints.
@@ -106,6 +133,15 @@ where
 
     /// Number of field elements in a single Merkle digest (e.g. 8 for BabyBear with Poseidon2).
     const DIGEST_ELEMS: usize;
+
+    /// BLAKE3 uses ordinary private input wires for the full Merkle paths.
+    fn fri_path_inputs(
+        _config: &Self,
+        _opening_proof: &Self::RawOpeningProof,
+        _transcript: OpeningTranscript<Self>,
+    ) -> Result<Vec<Self::Challenge>, &'static str> {
+        Ok(Vec::new())
+    }
 
     /// Invoke a closure with the FRI opening proof extracted from the recursion input.
     fn with_fri_opening_proof<'a, A, R>(
@@ -1955,6 +1991,7 @@ where
     Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
     Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
     RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
+    Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
     SC::Challenge: BasedVectorSpace<Val<SC>>
         + From<Val<SC>>
         + ExtensionField<Val<SC>>
@@ -2040,6 +2077,38 @@ where
         build_verifier_circuit_impl(&self.0, prev, config, circuit, &provers)
     }
 
+    fn additional_private_inputs(
+        &self,
+        config: &SC,
+        prev: &RecursionInput<'_, SC, A>,
+    ) -> Result<Vec<SC::Challenge>, VerificationError> {
+        if !self.0.challenger_perm_config.is_blake3() {
+            return Ok(Vec::new());
+        }
+        preflight_fri_input(config, &self.0.limits, prev)?;
+        // The same plugin list `build_verifier_circuit` used, so the transcript is replayed
+        // against the AIRs the circuit was built for.
+        let provers = match prev {
+            RecursionInput::BatchStark { proof, .. } => {
+                PcsRecursionBackend::<SC, A, 5>::input_table_provers(
+                    self,
+                    proof.ext_degree,
+                    &proof
+                        .non_primitives
+                        .iter()
+                        .map(|entry| entry.op_type.clone())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            _ => Vec::new(),
+        };
+        let transcript = replay_recursion_input_transcript(config, prev, &provers)?;
+        SC::with_fri_opening_proof(prev, move |opening_proof| {
+            SC::fri_path_inputs(config, opening_proof, transcript)
+        })
+        .map_err(|message| VerificationError::InvalidProofShape(message.into()))
+    }
+
     fn set_private_data(
         &self,
         config: &SC,
@@ -2049,6 +2118,13 @@ where
     ) -> Result<(), &'static str> {
         preflight_fri_input(config, &self.0.limits, prev)
             .map_err(|_| "FRI input exceeds verifier resource limits")?;
+        if self.0.challenger_perm_config.is_blake3() {
+            return if op_ids.is_empty() {
+                Ok(())
+            } else {
+                Err("unexpected BLAKE3 path operation IDs")
+            };
+        }
         // The same plugin list `build_verifier_circuit` used, so the transcript is replayed
         // against the AIRs the circuit was built for.
         let provers = match prev {
@@ -2097,30 +2173,38 @@ where
     }
 
     fn non_primitive_preprocessors(&self) -> Vec<Box<dyn NpoPreprocessor<Val<SC>>>> {
-        let perm_prep = if self.0.challenger_perm_config.as_poseidon2().is_none()
-            && self.0.challenger_perm_config.as_poseidon1().is_some()
-        {
-            poseidon1_preprocessor::<Val<SC>>()
-        } else {
-            let configs: Vec<Poseidon2Config> = self
-                .0
-                .challenger_perm_config
-                .as_poseidon2()
-                .map(|config| {
-                    self.0
-                        .poseidon2_challenger_shape_configs(*config)
-                        .into_iter()
-                        .filter(|config| config.is_shared())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if configs.is_empty() {
-                poseidon2_preprocessor::<Val<SC>>()
+        let perm_prep: Box<dyn NpoPreprocessor<Val<SC>>> =
+            if self.0.challenger_perm_config.is_blake3() {
+                Box::new(Blake3CompressPreprocessor)
+            } else if self.0.challenger_perm_config.as_poseidon2().is_none()
+                && self.0.challenger_perm_config.as_poseidon1().is_some()
+            {
+                poseidon1_preprocessor::<Val<SC>>()
             } else {
-                Box::new(Poseidon2SharedPreprocessor::new(configs))
-            }
-        };
-        vec![perm_prep, recompose_preprocessor::<Val<SC>>(true)]
+                let configs: Vec<Poseidon2Config> = self
+                    .0
+                    .challenger_perm_config
+                    .as_poseidon2()
+                    .map(|config| {
+                        self.0
+                            .poseidon2_challenger_shape_configs(*config)
+                            .into_iter()
+                            .filter(|config| config.is_shared())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if configs.is_empty() {
+                    poseidon2_preprocessor::<Val<SC>>()
+                } else {
+                    Box::new(Poseidon2SharedPreprocessor::new(configs))
+                }
+            };
+        let mut preps = vec![perm_prep];
+        if let Some((prep, _, _)) = SC::field_encoding() {
+            preps.push(prep);
+        }
+        preps.push(recompose_preprocessor::<Val<SC>>(true));
+        preps
     }
 
     fn non_primitive_provers(&self, ext_degree: usize) -> Vec<Box<dyn TableProver<SC>>> {
@@ -2135,10 +2219,19 @@ where
             ) {
                 (Some(c), _) => poseidon2_table_provers_d5(*c),
                 (_, Some(c)) => poseidon1_table_provers_d5(*c),
+                _ if self.0.challenger_perm_config.is_blake3() => {
+                    vec![SC::blake3_table().map_or_else(
+                        || Box::new(Blake3CompressProver::<5>) as Box<dyn TableProver<SC>>,
+                        |(prover, _)| prover,
+                    )]
+                }
                 _ => Vec::new(),
             };
             for config in self.0.extra_poseidon2_table_configs_for_degree(1) {
                 provers.extend(poseidon2_table_provers_d5::<SC>(config));
+            }
+            if let Some((_, prover, _)) = SC::field_encoding() {
+                provers.push(prover);
             }
             provers.push(Box::new(RecomposeProver::<5>::new(
                 self.0.recompose_lanes,
@@ -2166,19 +2259,30 @@ where
     }
 
     fn non_primitive_air_builders(&self) -> Vec<Box<dyn NpoAirBuilder<SC, 5>>> {
-        let mut builders = if self.0.challenger_perm_config.as_poseidon2().is_none()
-            && self.0.challenger_perm_config.as_poseidon1().is_some()
-        {
-            poseidon1_air_builders_d5()
-        } else if self
-            .0
-            .extra_poseidon2_table_configs_for_degree(1)
-            .is_empty()
-        {
-            poseidon2_air_builders_d5()
-        } else {
-            poseidon2_air_builders_for_configs::<SC, 5>(self.0.poseidon2_air_configs_for_degree(1))
-        };
+        let mut builders: Vec<Box<dyn NpoAirBuilder<SC, 5>>> =
+            if self.0.challenger_perm_config.is_blake3() {
+                vec![SC::blake3_table().map_or_else(
+                    || Box::new(Blake3CompressAirBuilder::<5>) as Box<dyn NpoAirBuilder<SC, 5>>,
+                    |(_, builder)| builder,
+                )]
+            } else if self.0.challenger_perm_config.as_poseidon2().is_none()
+                && self.0.challenger_perm_config.as_poseidon1().is_some()
+            {
+                poseidon1_air_builders_d5()
+            } else if self
+                .0
+                .extra_poseidon2_table_configs_for_degree(1)
+                .is_empty()
+            {
+                poseidon2_air_builders_d5()
+            } else {
+                poseidon2_air_builders_for_configs::<SC, 5>(
+                    self.0.poseidon2_air_configs_for_degree(1),
+                )
+            };
+        if let Some((_, _, builder)) = SC::field_encoding() {
+            builders.push(builder);
+        }
         builders.push(Box::new(RecomposeAirBuilder::<5>::new(
             self.0.recompose_lanes,
             true,
@@ -2201,6 +2305,7 @@ macro_rules! impl_prepared_fri_backend {
             Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
             Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
             RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
+            Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
             SC::Challenge: BasedVectorSpace<Val<SC>>
                 + From<Val<SC>>
                 + ExtensionField<Val<SC>>
@@ -2289,6 +2394,7 @@ macro_rules! impl_prepared_fri_backend {
             Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
             Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
             RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
+            Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
             SC::Challenge: BasedVectorSpace<Val<SC>>
                 + From<Val<SC>>
                 + ExtensionField<Val<SC>>
@@ -2446,6 +2552,52 @@ macro_rules! impl_prepared_fri_backend {
                 ))
             }
 
+            fn trusted_additional_private_inputs(
+                &self,
+                verifier: &CircuitVerifier<SC>,
+                proof: &BatchStarkProof<SC>,
+                statement: &[Val<SC>],
+            ) -> Result<Vec<SC::Challenge>, VerificationError> {
+                if !self.0.challenger_perm_config.is_blake3() {
+                    return Ok(Vec::new());
+                }
+                <Self as TrustedPcsRecursionBackend<SC, A, $d>>::preflight_trusted_batch(
+                    self, verifier, proof,
+                )?;
+                let (transcript, table_public_inputs) = match verifier.relation().ext_degree() {
+                    1 => (
+                        replay_trusted_batch_layer_transcript::<SC, 1>(verifier, proof, statement)?,
+                        trusted_batch_tables::<SC, 1>(verifier, statement)?.public_values,
+                    ),
+                    2 => (
+                        replay_trusted_batch_layer_transcript::<SC, 2>(verifier, proof, statement)?,
+                        trusted_batch_tables::<SC, 2>(verifier, statement)?.public_values,
+                    ),
+                    4 => (
+                        replay_trusted_batch_layer_transcript::<SC, 4>(verifier, proof, statement)?,
+                        trusted_batch_tables::<SC, 4>(verifier, statement)?.public_values,
+                    ),
+                    5 => (
+                        replay_trusted_batch_layer_transcript::<SC, 5>(verifier, proof, statement)?,
+                        trusted_batch_tables::<SC, 5>(verifier, statement)?.public_values,
+                    ),
+                    degree => {
+                        return Err(VerificationError::InvalidProofShape(format!(
+                            "unsupported trusted batch verifier ext_degree {degree}"
+                        )));
+                    }
+                };
+                let prev: RecursionInput<'_, SC, A> = RecursionInput::BatchStark {
+                    proof,
+                    common_data: verifier.common_data(),
+                    table_public_inputs,
+                };
+                SC::with_fri_opening_proof(&prev, |opening_proof| {
+                    SC::fri_path_inputs(verifier.config(), opening_proof, transcript)
+                })
+                .map_err(|message| VerificationError::InvalidProofShape(message.into()))
+            }
+
             fn set_private_data_for_trusted_batch(
                 &self,
                 verifier: &CircuitVerifier<SC>,
@@ -2454,6 +2606,14 @@ macro_rules! impl_prepared_fri_backend {
                 runner: &mut CircuitRunner<'_, SC::Challenge>,
                 op_ids: &[NonPrimitiveOpId],
             ) -> Result<(), VerificationError> {
+                if self.0.challenger_perm_config.is_blake3() {
+                    if !op_ids.is_empty() {
+                        return Err(VerificationError::InvalidProofShape(
+                            "unexpected BLAKE3 path operation IDs".into(),
+                        ));
+                    }
+                    return Ok(());
+                }
                 <Self as TrustedPcsRecursionBackend<SC, A, $d>>::preflight_trusted_batch(
                     self, verifier, proof,
                 )?;

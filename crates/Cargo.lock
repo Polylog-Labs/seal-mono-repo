@@ -1475,6 +1475,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "seal-agg"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "libproc",
  "p3-air",
  "p3-batch-stark",
@@ -1512,9 +1513,6 @@ dependencies = [
  "p3-field",
  "p3-koala-bear",
  "p3-matrix",
- "p3-monty-31",
- "p3-poseidon1",
- "p3-poseidon1-air",
  "p3-uni-stark",
 ]
 
@@ -1536,6 +1534,7 @@ dependencies = [
 name = "seal-core"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "hkdf",
  "p3-air",
  "p3-challenger",
@@ -1548,8 +1547,6 @@ dependencies = [
  "p3-matrix",
  "p3-merkle-tree",
  "p3-monty-31",
- "p3-poseidon1",
- "p3-poseidon1-air",
  "p3-security",
  "p3-symmetric",
  "p3-uni-stark",

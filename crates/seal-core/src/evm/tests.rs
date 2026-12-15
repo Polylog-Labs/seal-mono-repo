@@ -76,7 +76,11 @@ fn norm_inversion_and_periodic_coefficients() {
         assert_eq!(sol::inverse_via_norm(a), a.inverse());
     }
     let air = TransactAir::<2, 3>::new();
-    let cols = air.periodic_columns().into_owned();
+    let cols: Vec<Vec<F>> = air
+        .periodic_columns()
+        .iter()
+        .map(|c| c.repeat(air.layout.rows / c.len()))
+        .collect();
     let log_n = air.layout.rows.ilog2() as usize;
     let coeffs = sol::periodic_coefficients(&cols, log_n);
     let z = EF::from_basis_coefficients_fn(|i| F::from_u32(1000 + i as u32));

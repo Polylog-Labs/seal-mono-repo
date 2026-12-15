@@ -418,7 +418,7 @@ pub fn check(a: &Args) -> Result<()> {
 
 pub fn check_direct(a: &Args) -> Result<()> {
     let file = read(a.req("--proof")?)?;
-    let pv = json_elems::<76>(&file, "pv")?.to_vec();
+    let pv = json_elems::<124>(&file, "pv")?.to_vec();
     let proof = seal_client::codec::unhex(json_req(&file, "proof")?)?;
     let (ctx, _) = ctx_and_memo(a, true, None)?;
     seal_core::evm::Verifier::transact(&seal_core::config::P100T)

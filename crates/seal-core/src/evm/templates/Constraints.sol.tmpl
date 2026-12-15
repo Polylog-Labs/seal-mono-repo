@@ -9,11 +9,8 @@ import { {{CONSTS}} } from "./generated/{{CONSTS}}.sol";
 ///  the claimed openings (NUM_OPENED extension elements in Montgomery little-endian, exactly as
 ///  in the proof) ‖ α ‖ ζ (packed canonical) ‖ pv[NUM_PUBLIC] (canonical words). Returns three
 ///  packed extension words: the constraints folded at ζ, 1/Z_H(ζ) and the quotient at ζ.
-///  Executable specification: seal_core::evm::program (constraint program) and
-///  seal_core::evm::structured (Poseidon fold); checked against Plonky3 by `cargo test`.
-/// @dev Constraint order ({{NUM_CONSTRAINTS}}): Poseidon1-16 (148, structured fold),
-///  then {{NUM_PROGRAM}} constraints compiled to straight-line code in {{NUM_GROUPS}} groups of equal
-///  gate: G = Horner_α(bodies), acc ← acc·α^m + gate·G.
+///  The BLAKE3 loop precedes the {{NUM_PROGRAM}} generated statement constraints.
+///  The complete stream contains {{NUM_CONSTRAINTS}} assertions.
 contract {{NAME}} is {{CONSTS}} {
     /// Data contract (runtime code = 0x00 ‖ tables), checked by the verifier's constructor.
     address internal immutable DATA;
@@ -33,60 +30,8 @@ contract {{NAME}} is {{CONSTS}} {
             function push(c) {
                 mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), c))
             }
-            function loc(c) -> v {
-                v := mload(add(M_LOC, shl(5, c)))
-            }
-            // Round r's 16 constraints c_i = (M·cube)_i - post_i enter the Horner fold as
-            // acc·α^16 + Σ_j cube_j·V_j - Σ_i α^(15-i)·post_i, V_j = Σ_i M_ij·α^(15-i).
-            function full_round(r, pcol) {
-                let A := 0
-                let B := 0
-                for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
-                    let c := ef_cube(ef_addb(mload(add(M_ST, shl(5, j))), tab(D_RC_FULL, add(shl(4, r), j))))
-                    A, B := macw(c, add(M_VW, mul(320, j)), A, B)
-                }
-                for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
-                    let post := loc(add(pcol, i))
-                    A, B := macw(post, add(M_NAW, mul(320, sub(15, i))), A, B)
-                    mstore(add(M_ST, shl(5, i)), post)
-                }
-                mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_AL16W), wide_red(A, B)))
-            }
-            // Partial rounds through their affine maps over the variables x_0..x_15 (state in
-            // M_ST) and the partial posts (see seal_core::evm::structured::partial_affine).
-            function partial_rounds() {
-                for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
-                    store_wide(add(M_PV, shl(6, j)), mload(add(M_ST, shl(5, j))))
-                }
-                // Rows are zero-padded to multiples of 8: padded reads past the defined variables
-                // meet zero coefficients.
-                let cp := add(M_DATA, D_PIN)
-                for { let r := 0 } lt(r, 20) { r := add(r, 1) } {
-                    let A := 0
-                    let B := 0
-                    let n := add(16, r)
-                    for { let vp := M_PV } lt(vp, add(M_PV, shl(6, n))) { vp := add(vp, 512) } {
-                        A, B := mac8(cp, vp, A, B)
-                        cp := add(cp, 32)
-                    }
-                    let post := loc(add(80, r))
-                    push(ef_sub(ef_cube(ef_addb(wide_red(A, B), tab(D_PINC, r))), post))
-                    store_wide(add(M_PV, shl(6, n)), post)
-                }
-                cp := add(M_DATA, D_POUT)
-                for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
-                    let A := 0
-                    let B := 0
-                    for { let vp := M_PV } lt(vp, add(M_PV, 2304)) { vp := add(vp, 512) } {
-                        A, B := mac8(cp, vp, A, B)
-                        cp := add(cp, 32)
-                    }
-                    mstore(add(M_ST, shl(5, i)), ef_addb(wide_red(A, B), tab(D_POUTC, i)))
-                }
-            }
+{{BLAKE3}}
 
-            // The {{NUM_PROGRAM}} constraints after the permutation (generated from the
-            // symbolic constraints by seal_core::evm::program; shared subexpressions in M_TMP).
 {{PROGRAM_FNS}}
             function air_constraints() {
                 let A := 0
@@ -111,28 +56,6 @@ contract {{NAME}} is {{CONSTS}} {
             function periodic(zeta, zh) -> ia {
 {{PERIODIC}}
             }
-            // V_j = Σ_k α^k·MDS[15 - k][j] lane-parallel (MDS entries < 2^7, so lanes stay < 2^42): the
-            // 16 coefficients are big-endian u32s at cp (two words), α^k packed at M_CU.
-            function vdot(cp) -> v {
-                let w := mload(cp)
-                v := mul(mload(M_CU), shr(224, w))
-                v := add(v, mul(mload(add(M_CU, 32)), and(shr(192, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 64)), and(shr(160, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 96)), and(shr(128, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 128)), and(shr(96, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 160)), and(shr(64, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 192)), and(shr(32, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 224)), and(w, 0xffffffff)))
-                w := mload(add(cp, 32))
-                v := add(v, mul(mload(add(M_CU, 256)), shr(224, w)))
-                v := add(v, mul(mload(add(M_CU, 288)), and(shr(192, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 320)), and(shr(160, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 352)), and(shr(128, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 384)), and(shr(96, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 416)), and(shr(64, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 448)), and(shr(32, w), 0xffffffff)))
-                v := add(v, mul(mload(add(M_CU, 480)), and(w, 0xffffffff)))
-            }
             function ood() {
                 let zeta := mload(M_ZETA)
                 // y = ζ^(n/b) (b the dense periodic period); y^k, k < BABY (wide), Z = y^BABY (wide);
@@ -154,28 +77,17 @@ contract {{NAME}} is {{CONSTS}} {
                 mstore(add(M_SEL, 32), ef_mul(zz, sb)) // is_last = a/c
                 mstore(add(M_SEL, 64), sc) // is_transition
                 mstore(M_IZH, izh)
-                // Fold weights: α^k (k < KMAX) packed at M_CU and as wide forms of -α^k at M_NAW (the
-                // lazy weights of a group of at most KMAX - 1 constraints, and the step acc·α^m),
-                // α^16 wide, and V_j (wide).
+                // Wide forms of the statement fold weights.
                 let alpha := mload(M_ALPHA)
                 store_wide5(M_ALW, alpha)
                 let pw := 1
                 for { let k := 0 } lt(k, KMAX) { k := add(k, 1) } {
-                    mstore(add(M_CU, shl(5, k)), pw)
                     store_wide5(add(M_NAW, mul(320, k)), ef_sub(0, pw))
                     pw := mulw(pw, M_ALW)
                 }
-                store_wide5(M_AL16W, mload(add(M_CU, 512)))
-                for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
-                    store_wide5(add(M_VW, mul(320, j)), ef_red_wide(vdot(add(add(M_DATA, D_VT), shl(6, j)))))
-                }
 
-                // Fold all constraints.
                 mstore(M_ACC, 0)
-                for { let i := 0 } lt(i, 16) { i := add(i, 1) } { mstore(add(M_ST, shl(5, i)), loc(i)) }
-                for { let r := 0 } lt(r, 4) { r := add(r, 1) } { full_round(r, add(16, shl(4, r))) }
-                partial_rounds()
-                for { let r := 0 } lt(r, 4) { r := add(r, 1) } { full_round(add(4, r), add(100, shl(4, r))) }
+                blake3_constraints()
                 air_constraints()
 
                 // Quotient from its chunks: Σ_i QC_i·Π_{j≠i} u_j · chunk_i, u_j = ζ^n·QS_j - 1.

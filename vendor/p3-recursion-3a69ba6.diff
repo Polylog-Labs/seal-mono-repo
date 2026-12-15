@@ -1,7 +1,343 @@
 diff -ru upstream/recursion/src/backend/fri.rs vendor/p3-recursion-3a69ba6/src/backend/fri.rs
 --- upstream/recursion/src/backend/fri.rs	2026-12-10 01:29:12
 +++ vendor/p3-recursion-3a69ba6/src/backend/fri.rs	2026-12-10 01:29:12
-@@ -2514,6 +2514,22 @@
+@@ -13,6 +13,9 @@
+     poseidon2_air_builders_for_configs, poseidon2_preprocessor, poseidon2_table_provers_d5,
+     recompose_preprocessor,
+ };
++use p3_circuit_prover::batch_stark_prover::{
++    Blake3CompressAirBuilder, Blake3CompressPreprocessor, Blake3CompressProver,
++};
+ use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
+ use p3_circuit_prover::config::StarkField;
+ use p3_circuit_prover::field_params::ExtractBinomialW;
+@@ -65,6 +68,12 @@
+ };
+ use crate::{ChallengerPermConfig, Recursive, RecursivePcs};
+ 
++/// Matching prover and verifier builders for a D5 BLAKE3 compression table.
++pub type Blake3Table<SC> = (Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
++
++/// Table for the LE32 field serialization used by BLAKE3.
++pub type FieldEncoding<SC> = (Box<dyn NpoPreprocessor<Val<SC>>>, Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
++
+ /// Config that uses FRI with Merkle-tree MMCS and fixed constants (WIDTH, RATE, DIGEST_ELEMS).
+ /// Implement this for your StarkConfig to use [`FriRecursionBackend`].
+ pub trait FriRecursionConfig: StarkGenericConfig + Sized
+@@ -77,6 +86,24 @@
+             <Self::Pcs as Pcs<Self::Challenge, Self::Challenger>>::Domain,
+         >,
+ {
++    /// Override both halves of the D5 BLAKE3 table together. The operation ID
++    /// and committed wire map are unchanged. Configs without a custom table
++    /// use the upstream single-row compression layout.
++    fn blake3_table() -> Option<Blake3Table<Self>>
++    where
++        Self: 'static,
++    {
++        None
++    }
++
++    /// A BLAKE3 circuit registers the wire operation in its builder and
++    /// supplies all three components of the field table in the same order.
++    fn field_encoding() -> Option<FieldEncoding<Self>>
++    where Self: 'static, Val<Self>: StarkField + PrimeField64,
++    {
++        None
++    }
++
+     /// Checked scalar metadata copied from the native FRI parameters used by
+     /// this config's opaque PCS. Custom configs may leave this unset and stay
+     /// on the explicitly trusted legacy entrypoints.
+@@ -107,6 +134,15 @@
+     /// Number of field elements in a single Merkle digest (e.g. 8 for BabyBear with Poseidon2).
+     const DIGEST_ELEMS: usize;
+ 
++    /// BLAKE3 uses ordinary private input wires for the full Merkle paths.
++    fn fri_path_inputs(
++        _config: &Self,
++        _opening_proof: &Self::RawOpeningProof,
++        _transcript: OpeningTranscript<Self>,
++    ) -> Result<Vec<Self::Challenge>, &'static str> {
++        Ok(Vec::new())
++    }
++
+     /// Invoke a closure with the FRI opening proof extracted from the recursion input.
+     fn with_fri_opening_proof<'a, A, R>(
+         prev: &RecursionInput<'a, Self, A>,
+@@ -1955,6 +1991,7 @@
+     Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
+     Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
+     RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
++    Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
+     SC::Challenge: BasedVectorSpace<Val<SC>>
+         + From<Val<SC>>
+         + ExtensionField<Val<SC>>
+@@ -2040,6 +2077,38 @@
+         build_verifier_circuit_impl(&self.0, prev, config, circuit, &provers)
+     }
+ 
++    fn additional_private_inputs(
++        &self,
++        config: &SC,
++        prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<Vec<SC::Challenge>, VerificationError> {
++        if !self.0.challenger_perm_config.is_blake3() {
++            return Ok(Vec::new());
++        }
++        preflight_fri_input(config, &self.0.limits, prev)?;
++        // The same plugin list `build_verifier_circuit` used, so the transcript is replayed
++        // against the AIRs the circuit was built for.
++        let provers = match prev {
++            RecursionInput::BatchStark { proof, .. } => {
++                PcsRecursionBackend::<SC, A, 5>::input_table_provers(
++                    self,
++                    proof.ext_degree,
++                    &proof
++                        .non_primitives
++                        .iter()
++                        .map(|entry| entry.op_type.clone())
++                        .collect::<Vec<_>>(),
++                )
++            }
++            _ => Vec::new(),
++        };
++        let transcript = replay_recursion_input_transcript(config, prev, &provers)?;
++        SC::with_fri_opening_proof(prev, move |opening_proof| {
++            SC::fri_path_inputs(config, opening_proof, transcript)
++        })
++        .map_err(|message| VerificationError::InvalidProofShape(message.into()))
++    }
++
+     fn set_private_data(
+         &self,
+         config: &SC,
+@@ -2049,6 +2118,13 @@
+     ) -> Result<(), &'static str> {
+         preflight_fri_input(config, &self.0.limits, prev)
+             .map_err(|_| "FRI input exceeds verifier resource limits")?;
++        if self.0.challenger_perm_config.is_blake3() {
++            return if op_ids.is_empty() {
++                Ok(())
++            } else {
++                Err("unexpected BLAKE3 path operation IDs")
++            };
++        }
+         // The same plugin list `build_verifier_circuit` used, so the transcript is replayed
+         // against the AIRs the circuit was built for.
+         let provers = match prev {
+@@ -2097,30 +2173,38 @@
+     }
+ 
+     fn non_primitive_preprocessors(&self) -> Vec<Box<dyn NpoPreprocessor<Val<SC>>>> {
+-        let perm_prep = if self.0.challenger_perm_config.as_poseidon2().is_none()
+-            && self.0.challenger_perm_config.as_poseidon1().is_some()
+-        {
+-            poseidon1_preprocessor::<Val<SC>>()
+-        } else {
+-            let configs: Vec<Poseidon2Config> = self
+-                .0
+-                .challenger_perm_config
+-                .as_poseidon2()
+-                .map(|config| {
+-                    self.0
+-                        .poseidon2_challenger_shape_configs(*config)
+-                        .into_iter()
+-                        .filter(|config| config.is_shared())
+-                        .collect()
+-                })
+-                .unwrap_or_default();
+-            if configs.is_empty() {
+-                poseidon2_preprocessor::<Val<SC>>()
++        let perm_prep: Box<dyn NpoPreprocessor<Val<SC>>> =
++            if self.0.challenger_perm_config.is_blake3() {
++                Box::new(Blake3CompressPreprocessor)
++            } else if self.0.challenger_perm_config.as_poseidon2().is_none()
++                && self.0.challenger_perm_config.as_poseidon1().is_some()
++            {
++                poseidon1_preprocessor::<Val<SC>>()
+             } else {
+-                Box::new(Poseidon2SharedPreprocessor::new(configs))
+-            }
+-        };
+-        vec![perm_prep, recompose_preprocessor::<Val<SC>>(true)]
++                let configs: Vec<Poseidon2Config> = self
++                    .0
++                    .challenger_perm_config
++                    .as_poseidon2()
++                    .map(|config| {
++                        self.0
++                            .poseidon2_challenger_shape_configs(*config)
++                            .into_iter()
++                            .filter(|config| config.is_shared())
++                            .collect()
++                    })
++                    .unwrap_or_default();
++                if configs.is_empty() {
++                    poseidon2_preprocessor::<Val<SC>>()
++                } else {
++                    Box::new(Poseidon2SharedPreprocessor::new(configs))
++                }
++            };
++        let mut preps = vec![perm_prep];
++        if let Some((prep, _, _)) = SC::field_encoding() {
++            preps.push(prep);
++        }
++        preps.push(recompose_preprocessor::<Val<SC>>(true));
++        preps
+     }
+ 
+     fn non_primitive_provers(&self, ext_degree: usize) -> Vec<Box<dyn TableProver<SC>>> {
+@@ -2135,11 +2219,20 @@
+             ) {
+                 (Some(c), _) => poseidon2_table_provers_d5(*c),
+                 (_, Some(c)) => poseidon1_table_provers_d5(*c),
++                _ if self.0.challenger_perm_config.is_blake3() => {
++                    vec![SC::blake3_table().map_or_else(
++                        || Box::new(Blake3CompressProver::<5>) as Box<dyn TableProver<SC>>,
++                        |(prover, _)| prover,
++                    )]
++                }
+                 _ => Vec::new(),
+             };
+             for config in self.0.extra_poseidon2_table_configs_for_degree(1) {
+                 provers.extend(poseidon2_table_provers_d5::<SC>(config));
+             }
++            if let Some((_, prover, _)) = SC::field_encoding() {
++                provers.push(prover);
++            }
+             provers.push(Box::new(RecomposeProver::<5>::new(
+                 self.0.recompose_lanes,
+                 true,
+@@ -2166,19 +2259,30 @@
+     }
+ 
+     fn non_primitive_air_builders(&self) -> Vec<Box<dyn NpoAirBuilder<SC, 5>>> {
+-        let mut builders = if self.0.challenger_perm_config.as_poseidon2().is_none()
+-            && self.0.challenger_perm_config.as_poseidon1().is_some()
+-        {
+-            poseidon1_air_builders_d5()
+-        } else if self
+-            .0
+-            .extra_poseidon2_table_configs_for_degree(1)
+-            .is_empty()
+-        {
+-            poseidon2_air_builders_d5()
+-        } else {
+-            poseidon2_air_builders_for_configs::<SC, 5>(self.0.poseidon2_air_configs_for_degree(1))
+-        };
++        let mut builders: Vec<Box<dyn NpoAirBuilder<SC, 5>>> =
++            if self.0.challenger_perm_config.is_blake3() {
++                vec![SC::blake3_table().map_or_else(
++                    || Box::new(Blake3CompressAirBuilder::<5>) as Box<dyn NpoAirBuilder<SC, 5>>,
++                    |(_, builder)| builder,
++                )]
++            } else if self.0.challenger_perm_config.as_poseidon2().is_none()
++                && self.0.challenger_perm_config.as_poseidon1().is_some()
++            {
++                poseidon1_air_builders_d5()
++            } else if self
++                .0
++                .extra_poseidon2_table_configs_for_degree(1)
++                .is_empty()
++            {
++                poseidon2_air_builders_d5()
++            } else {
++                poseidon2_air_builders_for_configs::<SC, 5>(
++                    self.0.poseidon2_air_configs_for_degree(1),
++                )
++            };
++        if let Some((_, _, builder)) = SC::field_encoding() {
++            builders.push(builder);
++        }
+         builders.push(Box::new(RecomposeAirBuilder::<5>::new(
+             self.0.recompose_lanes,
+             true,
+@@ -2201,6 +2305,7 @@
+             Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
+             Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
+             RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
++            Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
+             SC::Challenge: BasedVectorSpace<Val<SC>>
+                 + From<Val<SC>>
+                 + ExtensionField<Val<SC>>
+@@ -2289,6 +2394,7 @@
+             Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
+             Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
+             RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
++            Blake3CompressPreprocessor: NpoPreprocessor<Val<SC>>,
+             SC::Challenge: BasedVectorSpace<Val<SC>>
+                 + From<Val<SC>>
+                 + ExtensionField<Val<SC>>
+@@ -2446,6 +2552,52 @@
+                 ))
+             }
+ 
++            fn trusted_additional_private_inputs(
++                &self,
++                verifier: &CircuitVerifier<SC>,
++                proof: &BatchStarkProof<SC>,
++                statement: &[Val<SC>],
++            ) -> Result<Vec<SC::Challenge>, VerificationError> {
++                if !self.0.challenger_perm_config.is_blake3() {
++                    return Ok(Vec::new());
++                }
++                <Self as TrustedPcsRecursionBackend<SC, A, $d>>::preflight_trusted_batch(
++                    self, verifier, proof,
++                )?;
++                let (transcript, table_public_inputs) = match verifier.relation().ext_degree() {
++                    1 => (
++                        replay_trusted_batch_layer_transcript::<SC, 1>(verifier, proof, statement)?,
++                        trusted_batch_tables::<SC, 1>(verifier, statement)?.public_values,
++                    ),
++                    2 => (
++                        replay_trusted_batch_layer_transcript::<SC, 2>(verifier, proof, statement)?,
++                        trusted_batch_tables::<SC, 2>(verifier, statement)?.public_values,
++                    ),
++                    4 => (
++                        replay_trusted_batch_layer_transcript::<SC, 4>(verifier, proof, statement)?,
++                        trusted_batch_tables::<SC, 4>(verifier, statement)?.public_values,
++                    ),
++                    5 => (
++                        replay_trusted_batch_layer_transcript::<SC, 5>(verifier, proof, statement)?,
++                        trusted_batch_tables::<SC, 5>(verifier, statement)?.public_values,
++                    ),
++                    degree => {
++                        return Err(VerificationError::InvalidProofShape(format!(
++                            "unsupported trusted batch verifier ext_degree {degree}"
++                        )));
++                    }
++                };
++                let prev: RecursionInput<'_, SC, A> = RecursionInput::BatchStark {
++                    proof,
++                    common_data: verifier.common_data(),
++                    table_public_inputs,
++                };
++                SC::with_fri_opening_proof(&prev, |opening_proof| {
++                    SC::fri_path_inputs(verifier.config(), opening_proof, transcript)
++                })
++                .map_err(|message| VerificationError::InvalidProofShape(message.into()))
++            }
++
+             fn set_private_data_for_trusted_batch(
+                 &self,
+                 verifier: &CircuitVerifier<SC>,
+@@ -2454,6 +2606,14 @@
+                 runner: &mut CircuitRunner<'_, SC::Challenge>,
+                 op_ids: &[NonPrimitiveOpId],
+             ) -> Result<(), VerificationError> {
++                if self.0.challenger_perm_config.is_blake3() {
++                    if !op_ids.is_empty() {
++                        return Err(VerificationError::InvalidProofShape(
++                            "unexpected BLAKE3 path operation IDs".into(),
++                        ));
++                    }
++                    return Ok(());
++                }
+                 <Self as TrustedPcsRecursionBackend<SC, A, $d>>::preflight_trusted_batch(
+                     self, verifier, proof,
+                 )?;
+@@ -2514,6 +2674,22 @@
                  checked_statement_targets(consumed, source, builder)
              }
  
@@ -24,6 +360,35 @@ diff -ru upstream/recursion/src/backend/fri.rs vendor/p3-recursion-3a69ba6/src/b
              fn constrain_trusted_preprocessing(
                  &self,
                  circuit: &mut CircuitBuilder<SC::Challenge>,
+diff -ru upstream/recursion/src/backend/hash_tables.rs vendor/p3-recursion-3a69ba6/src/backend/hash_tables.rs
+--- upstream/recursion/src/backend/hash_tables.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/backend/hash_tables.rs	2026-12-10 01:29:12
+@@ -64,16 +64,19 @@
+     SymbolicExpressionExt<Val<SC>, SC::Challenge>:
+         Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
+ {
+-    let is_hash =
+-        |op: &NpoTypeId| *op == NpoTypeId::keccak_f1600() || *op == NpoTypeId::blake3_compress();
+-    if !op_types.iter().any(is_hash) {
+-        return provers;
+-    }
+-
+     let backend_types: Vec<NpoTypeId> = provers
+         .iter()
+         .map(|p| TableProver::op_type(p.as_ref()))
+         .collect();
++    // A D5 backend may already own a custom compression layout. Preserve its
++    // exact prover and ordering instead of adding the upstream layout again.
++    let is_hash = |op: &NpoTypeId| {
++        !backend_types.contains(op)
++            && (*op == NpoTypeId::keccak_f1600() || *op == NpoTypeId::blake3_compress())
++    };
++    if !op_types.iter().any(is_hash) {
++        return provers;
++    }
+     let rest_matches = op_types
+         .iter()
+         .filter(|op| !is_hash(op))
 diff -ru upstream/recursion/src/backend/mod.rs vendor/p3-recursion-3a69ba6/src/backend/mod.rs
 --- upstream/recursion/src/backend/mod.rs	2026-12-10 01:29:12
 +++ vendor/p3-recursion-3a69ba6/src/backend/mod.rs	2026-12-10 01:29:12
@@ -43,6 +408,645 @@ diff -ru upstream/recursion/src/backend/mod.rs vendor/p3-recursion-3a69ba6/src/b
  impl<R, C, F> CheckedVerifierResult<R, C, F> {
      pub(crate) const fn new(
          inner: R,
+diff -ru upstream/recursion/src/challenger/circuit.rs vendor/p3-recursion-3a69ba6/src/challenger/circuit.rs
+--- upstream/recursion/src/challenger/circuit.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/challenger/circuit.rs	2026-12-10 01:29:12
+@@ -172,6 +172,32 @@
+         self.initialized = true;
+     }
+ 
++    /// Mirror the native BLAKE3 challenger. Each draw chains the complete
++    /// previous 32-byte digest. The fixed tag distinguishes transcripts from trees.
++    fn blake3_draw<BF, EF>(&mut self, circuit: &mut CircuitBuilder<EF>) -> Vec<Target>
++    where
++        BF: PrimeField64,
++        EF: ExtensionField<BF>,
++    {
++        self.init::<BF, EF>(circuit);
++        let mut message = Vec::with_capacity(20 + 2 * self.input_buffer.len());
++        for pair in b"SEAL-FS1".chunks_exact(2) {
++            message
++                .push(circuit.define_const(EF::from_u16(u16::from_le_bytes([pair[0], pair[1]]))));
++        }
++        message.extend_from_slice(&self.state[..16]);
++        message.extend(
++            crate::pcs::fri::blake3::field_limbs(circuit, &self.input_buffer)
++                .expect("serialize challenger observations"),
++        );
++        let digest = circuit
++            .blake3_limbs::<BF>(&message)
++            .expect("BLAKE3 challenger requires the BLAKE3 compression table");
++        self.state[..16].copy_from_slice(&digest);
++        self.input_buffer.clear();
++        digest
++    }
++
+     /// Perform duplexing: absorb inputs, permute, fill output buffer.
+     ///
+     /// Matches native `DuplexChallenger::duplexing()` exactly.
+@@ -451,7 +477,7 @@
+ 
+         self.input_buffer.push(value);
+ 
+-        if self.input_buffer.len() == RATE {
++        if !self.config.is_blake3() && self.input_buffer.len() == RATE {
+             self.duplexing::<BF, EF>(circuit);
+         }
+     }
+@@ -460,6 +486,15 @@
+         // Ensure initialized
+         self.init::<BF, EF>(circuit);
+ 
++        if self.config.is_blake3() {
++            let radix = circuit.define_const(EF::from_u32(1 << 16));
++            let zero = circuit.define_const(EF::ZERO);
++            return self
++                .blake3_draw::<BF, EF>(circuit)
++                .into_iter()
++                .rev()
++                .fold(zero, |v, limb| circuit.mul_add(v, radix, limb));
++        }
+         // If we have buffered inputs or ran out of outputs, duplex
+         // (matches native DuplexChallenger::sample behavior)
+         if !self.input_buffer.is_empty() || self.output_len == 0 {
+@@ -505,6 +540,18 @@
+                 n_bits: num_bits,
+             });
+         }
++        if self.config.is_blake3() {
++            let mut bits = Vec::with_capacity(num_bits);
++            for limb in self
++                .blake3_draw::<BF, EF>(circuit)
++                .into_iter()
++                .take(num_bits.div_ceil(16))
++            {
++                bits.extend(circuit.decompose_to_bits::<BF>(limb, 16)?);
++            }
++            bits.truncate(num_bits);
++            return Ok(bits);
++        }
+         let base_sample = self.sample(circuit);
+         // Decompose base field element to bits
+         // We decompose the full base field bit width to ensure correct reconstruction
+diff -ru upstream/recursion/src/challenger_perm.rs vendor/p3-recursion-3a69ba6/src/challenger_perm.rs
+--- upstream/recursion/src/challenger_perm.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/challenger_perm.rs	2026-12-10 01:29:12
+@@ -17,6 +17,11 @@
+     /// width-16 Poseidon2 with `d() == 1` can pair with a quartic or quintic challenge).
+     fn extension_degree(&self) -> usize;
+ 
++    /// True for the byte-oriented BLAKE3 transcript, which has no sponge rate.
++    fn is_blake3(&self) -> bool {
++        false
++    }
++
+     /// Poseidon2 config if this is a Poseidon2 permutation; `None` otherwise.
+     fn as_poseidon2(&self) -> Option<&Poseidon2Config> {
+         None
+diff -ru /dev/null vendor/p3-recursion-3a69ba6/src/pcs/fri/blake3.rs
+--- /dev/null
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/blake3.rs	2026-12-10 01:29:12
+@@ -0,0 +1,98 @@
++//! Byte-oriented D5 FRI commitments. The circuit config supplies a table
++//! for the unique LE32 serialization of each field value, and a table
++//! for standard BLAKE3 compression. Only binary trees with one root and
++//! power-of-two matrix heights are used by these configurations.
++use alloc::{vec, vec::Vec};
++
++use p3_circuit::{CircuitBuilder, CircuitBuilderError, NpoTypeId};
++use p3_field::{ExtensionField, Field, PrimeField64};
++
++use crate::Target;
++
++/// Table identity shared by the relation, its executor and the builder.
++pub fn serialization_op() -> NpoTypeId {
++    NpoTypeId::new("seal/koala-bear-le32")
++}
++
++/// Serialize base-field inputs, two little-endian limbs per field element.
++/// A registered D5 operation must constrain each input and both outputs.
++pub fn field_limbs<EF: Field>(
++    circuit: &mut CircuitBuilder<EF>,
++    values: &[Target],
++) -> Result<Vec<Target>, CircuitBuilderError> {
++    let mut limbs = Vec::with_capacity(2 * values.len());
++    for &value in values {
++        let (_, _, pair) = circuit.push_non_primitive_op_with_outputs(
++            serialization_op(),
++            vec![vec![value]],
++            vec![Some("word_low"), Some("word_high")],
++            None,
++            "field_to_le32",
++        );
++        for limb in pair {
++            limbs.push(limb.ok_or(CircuitBuilderError::MissingOutput)?);
++        }
++    }
++    circuit.check_construction_limits()?;
++    Ok(limbs)
++}
++
++/// Hash matrices tied at the same height together. Their order is the
++/// commitment order, including the salt already appended to each row.
++pub(crate) fn opening<F: PrimeField64, EF: ExtensionField<F>>(
++    circuit: &mut CircuitBuilder<EF>,
++    rows: &[Vec<Target>],
++    heights: &[usize],
++    index_bits: &[Target],
++    siblings: &[Vec<Target>],
++    cap: &[Vec<Target>],
++) -> Result<(), CircuitBuilderError> {
++    let error = || CircuitBuilderError::NonPrimitiveOpArity {
++        op: "Blake3Opening",
++        expected: "one 16-limb root, power-of-two heights and one digest per index bit".into(),
++        got: siblings.len(),
++    };
++    if rows.is_empty()
++        || rows.len() != heights.len()
++        || index_bits.len() >= usize::BITS as usize
++        || heights.iter().any(|height| !height.is_power_of_two())
++        || heights.iter().copied().max() != Some(1 << index_bits.len())
++        || cap.len() != 1
++        || cap[0].len() != 16
++        || siblings.len() != index_bits.len()
++        || siblings.iter().any(|s| s.len() != 16)
++    {
++        return Err(error());
++    }
++    let leaf = |circuit: &mut CircuitBuilder<EF>, height| {
++        let mut limbs = Vec::new();
++        for (row, &h) in rows.iter().zip(heights) {
++            if h == height {
++                limbs.extend(field_limbs(circuit, row)?);
++            }
++        }
++        circuit.blake3_limbs::<F>(&limbs)
++    };
++    let mut height = 1usize << index_bits.len();
++    let mut node = leaf(circuit, height)?;
++    for (&bit, sibling) in index_bits.iter().zip(siblings) {
++        circuit.assert_bool(bit);
++        let mut pair = [Vec::with_capacity(16), Vec::with_capacity(16)];
++        for (&a, &b) in node.iter().zip(sibling) {
++            pair[0].push(circuit.select(bit, b, a));
++            pair[1].push(circuit.select(bit, a, b));
++        }
++        // Both ordered operands enter the compression table. Its limb
++        // constraints therefore range-check every sibling for either bit.
++        node = circuit.blake3_compress_digests::<F>(&pair[0], &pair[1])?;
++        height >>= 1;
++        if heights.contains(&height) {
++            let shorter = leaf(circuit, height)?;
++            node = circuit.blake3_compress_digests::<F>(&node, &shorter)?;
++        }
++    }
++    for (&value, &expected) in node.iter().zip(&cap[0]) {
++        circuit.connect(value, expected);
++    }
++    circuit.check_construction_limits()
++}
+diff -ru upstream/recursion/src/pcs/fri/context.rs vendor/p3-recursion-3a69ba6/src/pcs/fri/context.rs
+--- upstream/recursion/src/pcs/fri/context.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/context.rs	2026-12-10 01:29:12
+@@ -10,11 +10,11 @@
+ use p3_field::{ExtensionField, PrimeField64, TwoAdicField};
+ use p3_fri::{BatchMultiOpening, FriProof};
+ 
++use super::FriHash;
+ use super::{FriVerifierParams, NativeFriParams};
+ use crate::Target;
+ use crate::input_contract::FriOpeningLayout;
+ use crate::input_contract::stark_layout::NativeStarkLayout;
+-use crate::ops::PermConfig;
+ use crate::pcs::fri::targets::{FriPrivateAdvice, InputProofTargets, MerkleCapTargets};
+ use crate::traits::{CheckedRecursive, RecursiveExtensionMmcs, RecursiveMmcs};
+ use crate::verifier::{InputResourceUsage, VerificationError, VerifierLimits};
+@@ -58,7 +58,7 @@
+     native: NativeFriParams,
+     recursive: FriVerifierParams,
+     layout: NativeStarkLayout<'static>,
+-    permutation: PermConfig,
++    permutation: FriHash,
+     native_query_count: usize,
+     log_arities: Vec<usize>,
+     input_matrix_counts: Vec<usize>,
+@@ -112,7 +112,7 @@
+ 
+     fn validate_fri_cap<I>(
+         input: &Self::Input,
+-        permutation: PermConfig,
++        permutation: FriHash,
+         index_bit_len: usize,
+         heights: I,
+     ) -> Result<usize, VerificationError>
+@@ -179,7 +179,7 @@
+ 
+     fn validate_fri_cap<I>(
+         input: &Self::Input,
+-        permutation: PermConfig,
++        permutation: FriHash,
+         index_bit_len: usize,
+         heights: I,
+     ) -> Result<usize, VerificationError>
+@@ -617,7 +617,7 @@
+     native: &NativeFriParams,
+     recursive: &FriVerifierParams,
+     layout: FriOpeningLayout<'_>,
+-    perm: PermConfig,
++    perm: FriHash,
+     hiding_tails: Option<&OpenedValues<EF>>,
+ ) -> Result<FriContextShape, VerificationError>
+ where
+@@ -664,7 +664,7 @@
+     native: &NativeFriParams,
+     recursive: &FriVerifierParams,
+     layout: FriOpeningLayout<'_>,
+-    perm: PermConfig,
++    perm: FriHash,
+     hiding_tails: Option<&OpenedValues<EF>>,
+     input_salt_elems: Option<usize>,
+     phase_salt_elems: Option<usize>,
+diff -ru upstream/recursion/src/pcs/fri/mod.rs vendor/p3-recursion-3a69ba6/src/pcs/fri/mod.rs
+--- upstream/recursion/src/pcs/fri/mod.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/mod.rs	2026-12-10 01:29:12
+@@ -1,12 +1,15 @@
+ //! FRI for recursive verification.
+ 
++pub mod blake3;
+ mod context;
+ mod params;
+ mod targets;
+ mod verifier;
+ 
+ pub use context::{CheckedFriCommitment, CheckedFriOpening, ValidatedFriContext};
+-pub use params::{FriInputError, FriVerifierParams, FriVerifierParamsError, NativeFriParams};
++pub use params::{
++    FriHash, FriInputError, FriVerifierParams, FriVerifierParamsError, NativeFriParams,
++};
+ #[cfg(test)]
+ pub(crate) use targets::fri_pcs_transcript_seed;
+ pub(crate) use targets::validate_merkle_cap_context;
+diff -ru upstream/recursion/src/pcs/fri/params.rs vendor/p3-recursion-3a69ba6/src/pcs/fri/params.rs
+--- upstream/recursion/src/pcs/fri/params.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/params.rs	2026-12-10 01:29:12
+@@ -1,4 +1,57 @@
+-use p3_circuit::ops::PermConfig;
++use p3_circuit::ops::{PermConfig, Poseidon1Config, Poseidon2Config};
++
++/// FRI commitment geometry. BLAKE3 carries all 32 bytes as 16 base-field limbs.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum FriHash {
++    Permutation(PermConfig),
++    Blake3,
++}
++
++impl From<PermConfig> for FriHash {
++    fn from(value: PermConfig) -> Self {
++        Self::Permutation(value)
++    }
++}
++
++impl From<Poseidon1Config> for FriHash {
++    fn from(value: Poseidon1Config) -> Self {
++        Self::Permutation(value.into())
++    }
++}
++
++impl From<Poseidon2Config> for FriHash {
++    fn from(value: Poseidon2Config) -> Self {
++        Self::Permutation(value.into())
++    }
++}
++
++impl FriHash {
++    #[cfg(test)]
++    const fn poseidon2(value: Poseidon2Config) -> Self {
++        Self::Permutation(PermConfig::poseidon2(value))
++    }
++    pub const fn d(self) -> usize {
++        match self {
++            Self::Blake3 => 1,
++            Self::Permutation(p) => p.d(),
++        }
++    }
++    pub const fn rate_ext(self) -> usize {
++        match self {
++            Self::Blake3 => 16,
++            Self::Permutation(p) => p.rate_ext(),
++        }
++    }
++    pub const fn capacity_ext(self) -> usize {
++        match self {
++            Self::Blake3 => 16,
++            Self::Permutation(p) => p.capacity_ext(),
++        }
++    }
++    pub const fn is_arity4_shape(self) -> bool {
++        matches!(self, Self::Permutation(p) if p.is_arity4_shape())
++    }
++}
+ use p3_field::{PrimeField64, TwoAdicField};
+ use p3_fri::FriParameters;
+ use thiserror::Error;
+@@ -269,7 +322,7 @@
+     ///
+     num_queries: usize,
+     /// Mandatory permutation configuration for MMCS verification.
+-    permutation_config: PermConfig,
++    permutation_config: FriHash,
+ }
+ 
+ impl FriVerifierParams {
+@@ -285,7 +338,7 @@
+         commit_pow_bits: usize,
+         query_pow_bits: usize,
+         num_queries: usize,
+-        permutation_config: impl Into<PermConfig>,
++        permutation_config: impl Into<FriHash>,
+     ) -> Result<Self, FriVerifierParamsError> {
+         if num_queries == 0 {
+             return Err(FriVerifierParamsError::ZeroQueries);
+@@ -330,7 +383,7 @@
+         commit_pow_bits: usize,
+         query_pow_bits: usize,
+         num_queries: usize,
+-        permutation_config: impl Into<PermConfig>,
++        permutation_config: impl Into<FriHash>,
+     ) -> Self {
+         Self::try_with_mmcs(
+             log_blowup,
+@@ -362,7 +415,7 @@
+     pub const fn num_queries(&self) -> usize {
+         self.num_queries
+     }
+-    pub const fn permutation_config(&self) -> PermConfig {
++    pub const fn permutation_config(&self) -> FriHash {
+         self.permutation_config
+     }
+ }
+@@ -376,8 +429,8 @@
+ 
+     use super::*;
+ 
+-    fn p2() -> PermConfig {
+-        PermConfig::poseidon2(Poseidon2Config::KOALA_BEAR_D4_W16)
++    fn p2() -> FriHash {
++        FriHash::poseidon2(Poseidon2Config::KOALA_BEAR_D4_W16)
+     }
+ 
+     /// The only safe constructor must always produce MMCS-enabled params, so a
+diff -ru upstream/recursion/src/pcs/fri/targets.rs vendor/p3-recursion-3a69ba6/src/pcs/fri/targets.rs
+--- upstream/recursion/src/pcs/fri/targets.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/targets.rs	2026-12-10 01:29:12
+@@ -3,8 +3,8 @@
+ use alloc::{format, vec};
+ use core::marker::PhantomData;
+ 
++use super::FriHash;
+ use p3_challenger::{CanObserve, GrindingChallenger};
+-use p3_circuit::ops::PermConfig;
+ use p3_circuit::symbolic::RowSelectorsTargets;
+ use p3_circuit::{CircuitBuilder, CircuitBuilderError, NonPrimitiveOpId};
+ use p3_commit::{BatchOpening, ExtensionMmcs, Mmcs, OpenedValues, PolynomialSpace};
+@@ -940,7 +940,7 @@
+ #[allow(dead_code, clippy::needless_pass_by_value)]
+ pub(crate) fn validate_merkle_cap_context<F, EF, const DIGEST_ELEMS: usize, I>(
+     cap: &ValMmcsCommitment<F, DIGEST_ELEMS>,
+-    permutation_config: PermConfig,
++    permutation_config: FriHash,
+     index_bit_len: usize,
+     heights: I,
+ ) -> Result<(), VerificationError>
+@@ -3066,7 +3066,7 @@
+     #[test]
+     fn borrowed_cap_context_checks_binary_packing_and_height() {
+         let one_root_cap = cap(1);
+-        let perm = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
++        let perm = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
+         assert!(
+             validate_merkle_cap_context::<F, Challenge, DIGEST_ELEMS, _>(
+                 &one_root_cap,
+@@ -3117,7 +3117,7 @@
+             .is_err()
+         );
+ 
+-        let arity4 = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
++        let arity4 = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
+         let arity4_cap = cap(1);
+         assert!(
+             validate_merkle_cap_context::<F, Challenge, DIGEST_ELEMS, _>(
+@@ -3142,7 +3142,7 @@
+ 
+     #[test]
+     fn cap_packing_covers_d2_d4_and_lifted_d5_lanes() {
+-        let d4_binary = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
++        let d4_binary = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16);
+         assert!(
+             validate_cap_packing::<DIGEST_ELEMS>(
+                 1,
+@@ -3155,7 +3155,7 @@
+             .is_ok()
+         );
+ 
+-        let d4_arity4 = PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
++        let d4_arity4 = FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W32);
+         assert!(
+             validate_cap_packing::<DIGEST_ELEMS>(
+                 1,
+@@ -4683,7 +4683,7 @@
+                 &native,
+                 &recursive,
+                 layout.opening_view(),
+-                PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
++                FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+                 None,
+             )
+             .is_ok()
+@@ -4697,7 +4697,7 @@
+                 &native,
+                 &recursive,
+                 layout.opening_view(),
+-                PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
++                FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+                 None,
+             )
+             .is_err()
+@@ -4759,7 +4759,7 @@
+             &native,
+             &recursive,
+             layout.opening_view(),
+-            PermConfig::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
++            FriHash::poseidon2(crate::ops::Poseidon2Config::KOALA_BEAR_D4_W16),
+             None,
+         )
+         .expect_err("tiny malformed rows must reject before quotient traversal");
+diff -ru upstream/recursion/src/pcs/fri/verifier.rs vendor/p3-recursion-3a69ba6/src/pcs/fri/verifier.rs
+--- upstream/recursion/src/pcs/fri/verifier.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/fri/verifier.rs	2026-12-10 01:29:12
+@@ -7,8 +7,8 @@
+ use alloc::{format, vec};
+ use core::iter;
+ 
++use super::FriHash;
+ use hashbrown::HashMap;
+-use p3_circuit::ops::PermConfig;
+ use p3_circuit::{CircuitBuilder, NonPrimitiveOpId};
+ use p3_field::coset::TwoAdicMultiplicativeCoset;
+ use p3_field::{BasedVectorSpace, ExtensionField, Field, PrimeField64, TwoAdicField};
+@@ -85,7 +85,7 @@
+ /// absorbs one base element per slot (lifted scalars); cap rows must **not** be packed.
+ pub(crate) fn commitment_cap_rows_from_lifted<F, EF>(
+     builder: &mut CircuitBuilder<EF>,
+-    perm_config: PermConfig,
++    perm_config: FriHash,
+     lifted: &[Target],
+ ) -> Vec<Vec<Target>>
+ where
+@@ -110,6 +110,47 @@
+     }
+ }
+ 
++/// Use the byte-hash MMCS gadget for both base and extension rows. Siblings
++/// are ordinary private inputs, allocated in native path order, bottom up.
++fn verify_blake3_batch<F, EF>(
++    circuit: &mut CircuitBuilder<EF>,
++    cap: &[Vec<Target>],
++    dimensions: &[Dimensions],
++    index_bits: &[Target],
++    opened: &[Vec<Target>],
++    salts: Option<&[Vec<Target>]>,
++    extension_rows: bool,
++) -> Result<Vec<NonPrimitiveOpId>, p3_circuit::CircuitBuilderError>
++where
++    F: PrimeField64,
++    EF: ExtensionField<F>,
++{
++    let heights: Vec<_> = dimensions.iter().map(|d| d.height).collect();
++    let mut rows = Vec::with_capacity(opened.len());
++    for (i, values) in opened.iter().enumerate() {
++        let mut row = Vec::new();
++        if extension_rows {
++            for &value in values {
++                row.extend(
++                    circuit.decompose_ext_to_base_coeffs_fresh_with_coeff_lookups::<F>(value)?,
++                );
++            }
++        } else {
++            row.extend_from_slice(values);
++        }
++        if let Some(salts) = salts {
++            row.extend_from_slice(&salts[i]);
++        }
++        rows.push(row);
++    }
++    let siblings: Vec<_> = index_bits
++        .iter()
++        .map(|_| circuit.alloc_private_inputs(16, "BLAKE3 Merkle sibling"))
++        .collect();
++    super::blake3::opening::<F, EF>(circuit, &rows, &heights, index_bits, &siblings, cap)?;
++    Ok(Vec::new())
++}
++
+ /// Optimized one-hot computation for 2 bits.
+ fn one_hot_from_two_bits<EF: Field>(
+     builder: &mut CircuitBuilder<EF>,
+@@ -876,7 +917,7 @@
+     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
+     batch_opened_values: &[Vec<Vec<Target>>], // Per batch -> per matrix -> per column
+     batch_salts: &[Vec<Vec<Target>>],         // Per batch -> per matrix -> salt (hiding MMCS)
+-    permutation_config: PermConfig,
++    permutation_config: FriHash,
+     pre_packed_input_caps: &[Vec<Vec<Target>>],
+ ) -> Result<(Vec<(usize, Target)>, Vec<NonPrimitiveOpId>), VerificationError>
+ where
+@@ -973,24 +1014,36 @@
+                 _ => None,
+             };
+ 
+-            let op_ids = if permutation_config.is_arity4_shape() {
+-                verify_batch_circuit_arity4::<F, EF>(
+-                    builder,
+-                    permutation_config,
+-                    &commitment_cap,
+-                    &dimensions,
+-                    batch_index_bits,
+-                    batch_openings,
+-                )
++            let op_ids = if let FriHash::Permutation(permutation_config) = permutation_config {
++                if permutation_config.is_arity4_shape() {
++                    verify_batch_circuit_arity4::<F, EF>(
++                        builder,
++                        permutation_config,
++                        &commitment_cap,
++                        &dimensions,
++                        batch_index_bits,
++                        batch_openings,
++                    )
++                } else {
++                    verify_batch_circuit::<F, EF>(
++                        builder,
++                        permutation_config,
++                        &commitment_cap,
++                        &dimensions,
++                        batch_index_bits,
++                        batch_openings,
++                        salts_for_batch,
++                    )
++                }
+             } else {
+-                verify_batch_circuit::<F, EF>(
++                verify_blake3_batch::<F, EF>(
+                     builder,
+-                    permutation_config,
+                     &commitment_cap,
+                     &dimensions,
+                     batch_index_bits,
+                     batch_openings,
+                     salts_for_batch,
++                    false,
+                 )
+             }
+             .map_err(|e| {
+@@ -1206,7 +1259,7 @@
+     index_bits_per_query: &[Vec<Target>],
+     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
+     log_blowup: usize,
+-    permutation_config: PermConfig,
++    permutation_config: FriHash,
+ ) -> Result<Vec<NonPrimitiveOpId>, VerificationError>
+ where
+     F: Field + TwoAdicField + PrimeField64,
+@@ -1587,7 +1640,8 @@
+                     Some(phase_salts)
+                 };
+ 
+-                let commit_phase_ops = if permutation_config.is_arity4_shape() {
++                let commit_phase_ops = if let FriHash::Permutation(permutation_config) = permutation_config {
++                    if permutation_config.is_arity4_shape() {
+                     verify_batch_circuit_from_extension_opened_arity4::<F, EF>(
+                         builder,
+                         permutation_config,
+@@ -1607,6 +1661,11 @@
+                         salts_for_phase,
+                     )
+                 }
++                } else {
++                    verify_blake3_batch::<F, EF>(
++                        builder, &commitment_cap, &dimensions, &parent_index_bits, core::slice::from_ref(&evals), salts_for_phase, true,
++                    )
++                }
+                 .map_err(|e| {
+                     VerificationError::InvalidProofShape(format!(
+                         "Commit-phase MMCS verification failed for query {q}, phase {phase_idx}: {e:?}"
+@@ -1667,7 +1726,7 @@
+     index_bits_per_query: &[Vec<Target>],
+     commitments_with_opening_points: &ComsWithOpeningsTargets<Comm, TwoAdicMultiplicativeCoset<F>>,
+     log_blowup: usize,
+-    permutation_config: PermConfig,
++    permutation_config: FriHash,
+ ) -> Result<Vec<NonPrimitiveOpId>, VerificationError>
+ where
+     F: Field + TwoAdicField + PrimeField64,
 diff -ru upstream/recursion/src/pcs/mmcs.rs vendor/p3-recursion-3a69ba6/src/pcs/mmcs.rs
 --- upstream/recursion/src/pcs/mmcs.rs	2026-12-10 01:29:12
 +++ vendor/p3-recursion-3a69ba6/src/pcs/mmcs.rs	2026-12-10 01:29:12
@@ -161,19 +1165,87 @@ diff -ru upstream/recursion/src/pcs/mod.rs vendor/p3-recursion-3a69ba6/src/pcs/m
      restore_fri_query_paths, restore_hiding_fri_query_paths, restore_whir_query_paths,
      set_fri_mmcs_private_data, set_fri_mmcs_private_data_arity4, set_whir_mmcs_private_data,
      verify_batch_circuit, verify_batch_circuit_arity4, verify_batch_circuit_from_extension_opened,
+diff -ru upstream/recursion/src/pcs/whir/uni/circuit.rs vendor/p3-recursion-3a69ba6/src/pcs/whir/uni/circuit.rs
+--- upstream/recursion/src/pcs/whir/uni/circuit.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/whir/uni/circuit.rs	2026-12-10 01:29:12
+@@ -692,7 +692,7 @@
+         let lifted = commitment.to_observation_targets();
+         let cap: Vec<Vec<Target>> = crate::pcs::fri::commitment_cap_rows_from_lifted::<BF, EF>(
+             circuit,
+-            params.permutation_config(),
++            params.permutation_config().into(),
+             &lifted,
+         );
+ 
+diff -ru upstream/recursion/src/pcs/whir/uni/targets.rs vendor/p3-recursion-3a69ba6/src/pcs/whir/uni/targets.rs
+--- upstream/recursion/src/pcs/whir/uni/targets.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/pcs/whir/uni/targets.rs	2026-12-10 01:29:12
+@@ -419,7 +419,7 @@
+             let outside_height = checked_tree_height(outside_log)?;
+             outside_cap_roots.push(C::validate_fri_cap(
+                 cap,
+-                permutation,
++                permutation.into(),
+                 outside_log,
+                 core::iter::once(outside_height),
+             )?);
+@@ -437,7 +437,7 @@
+                 let tree_height = checked_tree_height(tree_log)?;
+                 crate::pcs::fri::validate_merkle_cap_context::<F, EF, DIGEST_ELEMS, _>(
+                     commitment,
+-                    permutation,
++                    permutation.into(),
+                     tree_log,
+                     core::iter::once(tree_height),
+                 )?;
+@@ -494,7 +494,7 @@
+             )?;
+             outside_cap_roots.push(C::validate_fri_cap(
+                 cap,
+-                expected.permutation(),
++                expected.permutation().into(),
+                 outside_log,
+                 core::iter::once(checked_tree_height(outside_log)?),
+             )?);
+@@ -510,7 +510,7 @@
+                 )?;
+                 crate::pcs::fri::validate_merkle_cap_context::<F, EF, DIGEST_ELEMS, _>(
+                     commitment,
+-                    expected.permutation(),
++                    expected.permutation().into(),
+                     tree_log,
+                     core::iter::once(checked_tree_height(tree_log)?),
+                 )?;
+diff -ru upstream/recursion/src/prepared/layer.rs vendor/p3-recursion-3a69ba6/src/prepared/layer.rs
+--- upstream/recursion/src/prepared/layer.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/prepared/layer.rs	2026-12-10 01:29:12
+@@ -264,7 +264,11 @@
+         self.check_input(&input)?;
+         let prev = legacy_input(self.air, &input)?;
+         let public = self.verifier_result.pack_public_inputs(&prev)?;
+-        let private = self.verifier_result.pack_private_inputs(&prev)?;
++        let mut private = self.verifier_result.pack_private_inputs(&prev)?;
++        private.extend(
++            self.backend
++                .additional_private_inputs(&self.config, &prev)?,
++        );
+         let mut runner = self.circuit.runner();
+         runner
+             .set_public_inputs(&public)
 diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/prepared/mod.rs
 --- upstream/recursion/src/prepared/mod.rs	2026-12-10 01:29:12
 +++ vendor/p3-recursion-3a69ba6/src/prepared/mod.rs	2026-12-10 01:29:12
-@@ -54,7 +54,7 @@
+@@ -54,7 +54,8 @@
  use p3_lookup::logup::LogUpGadget;
  use p3_uni_stark::{StarkGenericConfig, Val};
  pub use trusted::{
 -    TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource,
-+    PairExports, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource,
++    PairExports, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer,
++    TrustedPreparedSource,
  };
  
  use crate::recursion::{PcsRecursionBackend, RecursionInput};
-@@ -78,7 +78,7 @@
+@@ -78,7 +79,7 @@
  }
  
  impl TrustedChildStatementLayout {
@@ -182,7 +1254,7 @@ diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/
          public_values_len: usize,
          schema: StatementSchema,
      ) -> Result<Self, VerificationError> {
-@@ -101,7 +101,7 @@
+@@ -101,7 +102,7 @@
          })
      }
  
@@ -191,7 +1263,7 @@ diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/
          Self {
              kind: TrustedChildStatementKind::Batch,
              schema: layout.schema().clone(),
-@@ -137,6 +137,22 @@
+@@ -137,6 +138,22 @@
      source: &TrustedChildStatementLayout,
      builder: &CircuitBuilder<F>,
  ) -> Result<VerifiedStatementTargets<F>, VerificationError> {
@@ -214,7 +1286,7 @@ diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/
      let targets = match (consumed, source.kind) {
          (ConsumedStatementTargets::Uni(targets), TrustedChildStatementKind::Uni) => targets,
          (ConsumedStatementTargets::Batch(_), TrustedChildStatementKind::Uni)
-@@ -166,12 +182,7 @@
+@@ -166,12 +183,7 @@
              targets.len()
          )));
      }
@@ -228,11 +1300,27 @@ diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/
  }
  
  /// Explicit opt-in for recursive commitment targets whose complete native identity can be
-@@ -333,6 +344,19 @@
-         source: &TrustedChildStatementLayout,
+@@ -314,6 +326,16 @@
+         circuit: &mut CircuitBuilder<SC::Challenge>,
+     ) -> Result<Self::VerifierResult, VerificationError>;
+ 
++    /// Additional scalar witnesses for a batch child replayed under its retained descriptor.
++    fn trusted_additional_private_inputs(
++        &self,
++        _verifier: &CircuitVerifier<SC>,
++        _proof: &BatchStarkProof<SC>,
++        _statement: &[Val<SC>],
++    ) -> Result<Vec<SC::Challenge>, VerificationError> {
++        Ok(Vec::new())
++    }
++
+     /// Populate backend-private witness data using transcript replay under the retained child
+     /// verifier descriptor/common data.
+     fn set_private_data_for_trusted_batch(
+@@ -334,6 +356,19 @@
          builder: &CircuitBuilder<SC::Challenge>,
      ) -> Result<VerifiedStatementTargets<SC::Challenge>, VerificationError>;
-+
+ 
 +    /// PATCH(seal, vendor/PATCHES.md §4, change 4): the same checked targets as
 +    /// [`Self::verified_statement_targets`], for a parent that exports a function of them
 +    /// (`TrustedPreparedAggregation::new_with_exports`) instead of installing them unchanged.
@@ -245,13 +1333,21 @@ diff -ru upstream/recursion/src/prepared/mod.rs vendor/p3-recursion-3a69ba6/src/
 +            "this backend does not expose verified statement targets".into(),
 +        ))
 +    }
- 
++
      /// Constrain the preprocessing commitment allocated by `result` to `expected`, including
      /// enforcing equal presence and the complete commitment's exact root/limb cardinality.
+     fn constrain_trusted_preprocessing(
 diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/src/prepared/trusted.rs
 --- upstream/recursion/src/prepared/trusted.rs	2026-12-10 01:29:12
 +++ vendor/p3-recursion-3a69ba6/src/prepared/trusted.rs	2026-12-10 01:29:12
-@@ -27,6 +27,15 @@
+@@ -1,5 +1,6 @@
+ use alloc::string::ToString;
+ use alloc::vec;
++use alloc::vec::Vec;
+ 
+ use p3_air::{SymbolicExpression, SymbolicExpressionExt};
+ use p3_circuit::{
+@@ -27,6 +28,15 @@
  use crate::traits::RecursiveAir;
  use crate::verifier::VerificationError;
  
@@ -267,23 +1363,47 @@ diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/
  /// Trusted construction source for a child relation fixed inside a recursive verifier circuit.
  ///
  /// The configuration and preprocessing commitment are owned by the source. A batch source owns
-@@ -377,0 +387,8 @@
+@@ -375,6 +385,17 @@
+         })
+     }
+ 
 +    /// PATCH(seal, vendor/PATCHES.md §4, change 5): inspect the compiled circuit and
 +    /// the child verifier result together to audit the Statement wiring.
 +    pub const fn compiled_verifier(
 +        &self,
-+    ) -> (&Circuit<InSC::Challenge>, &<B as PcsRecursionBackend<InSC, A, D>>::VerifierResult) {
++    ) -> (
++        &Circuit<InSC::Challenge>,
++        &<B as PcsRecursionBackend<InSC, A, D>>::VerifierResult,
++    ) {
 +        (&self.circuit, &self.result)
 +    }
 +
-@@ -513,9 +530,23 @@
+     pub fn check_input(
+         &self,
+         input: &TrustedPreparedInput<'_, InSC>,
+@@ -398,7 +419,13 @@
+         self.check_input(&input)?;
+         let prev = self.child.recursion_input(&input)?;
+         let public = self.result.pack_public_inputs(&prev)?;
+-        let private = self.result.pack_private_inputs(&prev)?;
++        let mut private = self.result.pack_private_inputs(&prev)?;
++        private.extend(child_scalars::<InSC, A, B, D>(
++            &self.backend,
++            &self.child,
++            &input,
++            &prev,
++        )?);
+         let mut runner = self.circuit.runner();
+         runner
+             .set_public_inputs(&public)
+@@ -513,7 +540,29 @@
          backend: B,
          params: ProveNextLayerParams,
      ) -> Result<Self, VerificationError> {
 -        Self::new_with_composition(left, right, output_config, backend, params, None)
 +        Self::new_with_composition(left, right, output_config, backend, params, None, None)
-     }
- 
++    }
++
 +    /// PATCH(seal, vendor/PATCHES.md §4, change 4): a trusted merger whose statement is
 +    /// `exports(left targets, right targets)`, built in this circuit, instead of the ordered
 +    /// concatenation. The targets are the ones `verified_statement_targets` selects.
@@ -295,22 +1415,36 @@ diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/
 +        params: ProveNextLayerParams,
 +        exports: alloc::boxed::Box<PairExports<'_, InSC::Challenge>>,
 +    ) -> Result<Self, VerificationError> {
-+        Self::new_with_composition(left, right, output_config, backend, params, None, Some(exports))
-+    }
-+
++        Self::new_with_composition(
++            left,
++            right,
++            output_config,
++            backend,
++            params,
++            None,
++            Some(exports),
++        )
+     }
+ 
      /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
-     /// The child relation determines the meaning of its count; this constructor compiles
-     /// coefficientwise continuity and integer-safe count addition into the parent relation.
-@@ -527,7 +558,7 @@
+@@ -527,7 +576,15 @@
          params: ProveNextLayerParams,
          layout: StateTransitionLayout,
      ) -> Result<Self, VerificationError> {
 -        Self::new_with_composition(left, right, output_config, backend, params, Some(layout))
-+        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None)
++        Self::new_with_composition(
++            left,
++            right,
++            output_config,
++            backend,
++            params,
++            Some(layout),
++            None,
++        )
      }
  
      #[allow(
-@@ -541,6 +572,7 @@
+@@ -541,6 +598,7 @@
          backend: B,
          params: ProveNextLayerParams,
          state_transition_layout: Option<StateTransitionLayout>,
@@ -318,7 +1452,7 @@ diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/
      ) -> Result<Self, VerificationError> {
          preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
          preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
-@@ -630,7 +662,25 @@
+@@ -630,7 +688,25 @@
                  &right_statement,
                  &builder,
              )?;
@@ -345,7 +1479,7 @@ diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/
              VerifiedStatementTargets::install_state_transition::<Val<InSC>>(
                  left_targets,
                  right_targets,
-@@ -671,6 +721,18 @@
+@@ -671,6 +747,18 @@
          })
      }
  
@@ -364,3 +1498,99 @@ diff -ru upstream/recursion/src/prepared/trusted.rs vendor/p3-recursion-3a69ba6/
      /// Validate both witness-only inputs before either result packs witness values.
      pub fn check_inputs(
          &self,
+@@ -712,7 +800,19 @@
+         let mut public = self.left_result.pack_public_inputs(&left_prev)?;
+         public.extend(self.right_result.pack_public_inputs(&right_prev)?);
+         let mut private = self.left_result.pack_private_inputs(&left_prev)?;
++        private.extend(child_scalars::<InSC, A1, B, D>(
++            &self.backend,
++            &self.left,
++            &left,
++            &left_prev,
++        )?);
+         private.extend(self.right_result.pack_private_inputs(&right_prev)?);
++        private.extend(child_scalars::<InSC, A2, B, D>(
++            &self.backend,
++            &self.right,
++            &right,
++            &right_prev,
++        )?);
+         let mut runner = self.circuit.runner();
+         runner
+             .set_public_inputs(&public)
+@@ -958,6 +1058,32 @@
+         _ => unreachable!(),
+     }
+ }
++
++fn child_scalars<'air, 'p, SC, A, B, const D: usize>(
++    backend: &B,
++    authority: &TrustedChildAuthority<'air, SC, A>,
++    input: &TrustedPreparedInput<'p, SC>,
++    prev: &RecursionInput<'_, SC, A>,
++) -> Result<Vec<SC::Challenge>, VerificationError>
++where
++    SC: StarkGenericConfig + 'static,
++    A: RecursiveAir<Val<SC>, SC::Challenge, LogUpGadget>,
++    B: TrustedPcsRecursionBackend<SC, A, D>,
++    Val<SC>: PrimeField64 + StarkField,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++{
++    match (authority, input) {
++        (TrustedChildAuthority::Uni { .. }, TrustedPreparedInput::UniStark { .. }) => {
++            backend.additional_private_inputs(authority.config(), prev)
++        }
++        (
++            TrustedChildAuthority::Batch { verifier, .. },
++            TrustedPreparedInput::BatchStark { proof, statement },
++        ) => backend.trusted_additional_private_inputs(verifier, proof, statement),
++        _ => unreachable!(),
++    }
++}
+ 
+ fn set_trusted_child_private<'air, 'p, SC, A, B, const D: usize>(
+     backend: &B,
+diff -ru upstream/recursion/src/recursion.rs vendor/p3-recursion-3a69ba6/src/recursion.rs
+--- upstream/recursion/src/recursion.rs	2026-12-10 01:29:12
++++ vendor/p3-recursion-3a69ba6/src/recursion.rs	2026-12-10 01:29:12
+@@ -227,6 +227,15 @@
+         circuit: &mut CircuitBuilder<SC::Challenge>,
+     ) -> Result<Self::VerifierResult, VerificationError>;
+ 
++    /// Additional scalar witnesses allocated by the PCS after its proof targets.
++    fn additional_private_inputs(
++        &self,
++        _config: &SC,
++        _prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<Vec<SC::Challenge>, VerificationError> {
++        Ok(Vec::new())
++    }
++
+     /// Set PCS-specific private data (e.g. FRI Merkle paths) on the runner.
+     fn set_private_data(
+         &self,
+@@ -442,7 +451,8 @@
+ {
+     let traces = {
+         let public_inputs = verifier_result.pack_public_inputs(prev)?;
+-        let private_inputs = verifier_result.pack_private_inputs(prev)?;
++        let mut private_inputs = verifier_result.pack_private_inputs(prev)?;
++        private_inputs.extend(backend.additional_private_inputs(config, prev)?);
+         let mut runner = verification_circuit.runner();
+         runner
+             .set_public_inputs(&public_inputs)
+@@ -588,7 +598,13 @@
+     public_inputs.extend(right_result.pack_public_inputs(right)?);
+ 
+     let mut private_inputs = left_result.pack_private_inputs(left)?;
++    private_inputs.extend(
++        <B as PcsRecursionBackend<SC, A1, D>>::additional_private_inputs(backend, config, left)?,
++    );
+     private_inputs.extend(right_result.pack_private_inputs(right)?);
++    private_inputs.extend(
++        <B as PcsRecursionBackend<SC, A2, D>>::additional_private_inputs(backend, config, right)?,
++    );
+ 
+     let mut runner = verification_circuit.runner();
+     runner

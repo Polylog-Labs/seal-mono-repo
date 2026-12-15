@@ -13,7 +13,7 @@ import { PVReader } from "./TransactPV.t.sol";
 
 /// The contracts' domains and shared parameters against Rust's inventory
 /// (`contracts/testdata/domains.json`, `seal-stark gen-domains`, docs/SPEC.md §1.1), and the public
-/// value encodings as properties: `bytes32 ↔ 8 limbs`, `positionId → 6 × 27-bit` and the
+/// value encodings as properties: `bytes32 ↔ 16 limbs`, `positionId → 6 × 27-bit` and the
 /// canonicity check.
 contract DomainsTest is SealPoolBase {
     string internal json;
@@ -98,18 +98,18 @@ contract DomainsTest is SealPoolBase {
 
     // ---------------------------------------------------------------- encodings
 
-    /// `bytes32 ↔ 8 limbs` over the whole canonical range: limbs → word → limbs, and the word
+    /// `bytes32 ↔ 16 limbs` over the whole canonical range: limbs → word → limbs, and the word
     /// read from the public values is the word (docs/SPEC.md §0.3).
-    function test_digest_limbs_round_trip(uint32[8] memory raw) public view {
-        uint256[76] memory pv;
+    function test_digest_limbs_round_trip(uint16[16] memory raw) public view {
+        uint256[124] memory pv;
         uint256 w;
-        for (uint256 i = 0; i < 8; ++i) {
-            uint256 l = uint256(raw[i]) % TransactPV.P;
+        for (uint256 i = 0; i < 16; ++i) {
+            uint256 l = raw[i];
             pv[TransactPV.ROOT + i] = l;
-            w |= l << (32 * (7 - i));
+            w |= ((l >> 8) | ((l & 255) << 8)) << (16 * (15 - i));
         }
-        uint256[8] memory back = TransactPV.digestLimbs(bytes32(w));
-        for (uint256 i = 0; i < 8; ++i) {
+        uint256[16] memory back = TransactPV.digestLimbs(bytes32(w));
+        for (uint256 i = 0; i < 16; ++i) {
             assertEq(back[i], pv[TransactPV.ROOT + i]);
         }
         (bytes32 root,,,,,,) = reader.read(pv);
@@ -133,7 +133,7 @@ contract DomainsTest is SealPoolBase {
     function test_non_canonical_value_reverts(uint8 at, uint256 v) public {
         uint256 i = bound(at, 0, TransactPV.N - 1);
         v = bound(v, TransactPV.P, type(uint256).max);
-        uint256[76] memory pv;
+        uint256[124] memory pv;
         pv[i] = v;
         vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, i));
         reader.read(pv);

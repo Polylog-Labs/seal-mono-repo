@@ -23,7 +23,14 @@ import {
   planSpend,
 } from "./planner.js";
 import { reservedByInFlight, type InFlightRecord } from "./inFlight.js";
-import { isEth, otherMode, positionHex, positionId, positionOf, samePosition } from "./position.js";
+import {
+  isEth,
+  otherMode,
+  positionHex,
+  positionId,
+  positionOf,
+  samePosition,
+} from "./position.js";
 import {
   checkRfqLeg,
   legPays,
@@ -256,7 +263,7 @@ describe("adapter hashes", () => {
     const intent = {
       terms,
       proof: "0x01",
-      pv: Array(76).fill(1n),
+      pv: Array(124).fill(1n),
       memoHash: ZeroHash,
       hint: ZeroHash,
     };
@@ -285,7 +292,7 @@ describe("adapter hashes", () => {
     const intent = {
       terms,
       proof: "0x0102",
-      pv: Array.from({ length: 76 }, (_, i) => BigInt(i)),
+      pv: Array.from({ length: 124 }, (_, i) => BigInt(i)),
       memoHash: cm(7),
       hint: cm(6),
     };
@@ -296,19 +303,19 @@ describe("adapter hashes", () => {
       intent.memoHash,
       intent.hint,
     ]);
-    for (const pv of [intent.pv.slice(1), [...intent.pv, 76n]]) {
+    for (const pv of [intent.pv.slice(1), [...intent.pv, 124n]]) {
       const shortOrLong = { ...intent, pv };
-      expect(() => intentTuple(shortOrLong)).toThrow(/76 public values/);
+      expect(() => intentTuple(shortOrLong)).toThrow(/124 public values/);
       expect(() => intentFromWire(intentToWire(shortOrLong))).toThrow(
-        /76 public values/,
+        /124 public values/,
       );
     }
   });
 
   it("checks the RFQ payee and relayer before encoding a leg for settlement", () => {
     const relayer = "0x00000000000000000000000000000000000000a1";
-    const pv: bigint[] = Array(76).fill(0n);
-    pv[31] = 42n;
+    const pv: bigint[] = Array(124).fill(0n);
+    pv[63] = 42n << 8n;
     const leg = {
       proof: "0xabcd",
       pv,
@@ -326,15 +333,15 @@ describe("adapter hashes", () => {
     );
     expect(rfqLegData(leg)).toBe(
       coder.encode(
-        ["tuple(bytes,uint256[76],address,uint256,bytes32,bytes32)"],
+        ["tuple(bytes,uint256[124],address,uint256,bytes32,bytes32)"],
         [["0xabcd", pv, relayer, 9n, cm(2), cm(3)]],
       ),
     );
     const short = { ...leg, pv: pv.slice(1) };
     expect(() => checkRfqLeg(short, { pays, relayer })).toThrow(
-      /76 public values/,
+      /124 public values/,
     );
-    expect(() => rfqLegData(short)).toThrow(/76 public values/);
+    expect(() => rfqLegData(short)).toThrow(/124 public values/);
   });
 
   it("trade and convert hashes", () => {
@@ -377,12 +384,16 @@ describe("adapter hashes", () => {
       ),
     );
   });
-  it("reads digests out of public values, limb 0 on top", () => {
-    const pv = Array.from({ length: 76 }, (_, i) => i);
+  it("reads digests in little-endian byte pairs from public values", () => {
+    const pv = Array.from({ length: 124 }, (_, i) => i);
     expect(pvNullifier(pv, 0)).toBe(
-      `0x${[8, 9, 10, 11, 12, 13, 14, 15].map((x) => x.toString(16).padStart(8, "0")).join("")}`,
+      "0x10001100120013001400150016001700180019001a001b001c001d001e001f00",
     );
-    expect(legPays(pv).startsWith("0x00000018")).toBe(true);
+    expect(legPays(pv).startsWith("0x30003100")).toBe(true);
+    pv[32] = 0x10000;
+    expect(() => pvNullifier(pv, 1)).toThrow(/digest limb/);
+    pv[48] = -1;
+    expect(() => legPays(pv)).toThrow(/digest limb/);
   });
 });
 

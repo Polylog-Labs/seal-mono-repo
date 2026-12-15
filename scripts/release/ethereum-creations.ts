@@ -44,7 +44,7 @@ const children = {
 export function constructors(address: (name: string) => string) {
   const pool = address("SealPool");
   return {
-    Poseidon1KB16: [],
+    Blake3Path: [],
     TransactP100TData: [],
     TransactVerifierP100T: [address("TransactP100TData")],
     ConsolidateP100TData: [],
@@ -58,7 +58,7 @@ export function constructors(address: (name: string) => string) {
     BatchSettlement: [address("RootVerifierTransact16P100")],
     SealPool: [
       address("TransactVerifierP100T"),
-      address("Poseidon1KB16"),
+      address("Blake3Path"),
       ethereum.aavePool,
       ethereumWeth,
       address("BatchSettlement"),
