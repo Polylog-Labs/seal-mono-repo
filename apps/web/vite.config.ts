@@ -11,6 +11,7 @@ import marketHandler from "./server/market.ts";
 import sepoliaRpc from "./server/sepolia-rpc.ts";
 import type { Connect, Plugin } from "vite";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { cpSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 const marketMiddleware =
@@ -68,6 +69,7 @@ const siteAssets = new Set([
 const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
   const included = (name: string) =>
     siteAssets.has(name) || (name === configName && !testnetConfig);
+  const source = sourceCommit();
   let publicDir = "";
   return {
     name: "seal-build-identity",
@@ -119,12 +121,60 @@ const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
             },
             injectTo: "head-prepend",
           },
+          // After the hash: the commit names the source, not the build's files.
+          ...(source
+            ? [
+                {
+                  tag: "meta",
+                  attrs: {
+                    name: "seal-source",
+                    content: source.commit,
+                    "data-date": source.date,
+                    ...(source.modified ? { "data-modified": "true" } : {}),
+                  },
+                  injectTo: "head-prepend" as const,
+                },
+              ]
+            : []),
         ];
       },
     },
   };
 };
 const appRoot = fileURLToPath(new URL("./", import.meta.url));
+
+/**
+ * The commit a build was made from, for Settings' "About SEAL" (`<meta name="seal-source">`):
+ * `SEAL_SOURCE_COMMIT` when set (a build from a source archive), else git's HEAD, with its commit
+ * date, and "modified" when tracked files differ from it. Deploys build a clean worktree of the
+ * pushed commit (scripts/git-hooks/pre-push). Not in `seal-build`: a commit that changes no code
+ * keeps its build's identity.
+ */
+function sourceCommit() {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: appRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  const given = process.env.SEAL_SOURCE_COMMIT?.trim().toLowerCase();
+  try {
+    const commit = given || git("rev-parse", "HEAD");
+    if (!/^[0-9a-f]{40}$/.test(commit)) return undefined;
+    let date = "";
+    let modified = false;
+    try {
+      date = git("show", "-s", "--format=%cs", commit);
+      modified =
+        !given && git("status", "--porcelain", "--untracked-files=no") !== "";
+    } catch {
+      /* A commit git doesn't have here: named, undated. */
+    }
+    return { commit, date, modified };
+  } catch {
+    return undefined;
+  }
+}
 export default defineConfig(({ command, mode, isPreview }) => {
   const env = { ...loadEnv(mode, appRoot, "VITE_"), ...process.env };
   const shell = env.VITE_SHELL === "app" ? "app" : "web";

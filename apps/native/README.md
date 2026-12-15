@@ -31,6 +31,12 @@ made natively instead of in WebAssembly.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
   backup relayer, go to Restore, which keeps their history.
+- **Its own wallet.** The app has no browser extensions, so Connect wallet uses a wallet inside
+  the app (`apps/web/src/app-wallet.ts`): made from the account's recovery words at the standard
+  path m/44'/60'/0'/0/n (nothing stored; the words restore it, and other wallets that import them
+  show the same address), or imported from a seed phrase or a private key (encrypted with the
+  account's at-rest key, on this device only, never in the account file or a backup). Its keys
+  are in memory only while the account is unlocked.
 - **Locked at launch.** With an account saved, the app opens on the locked overview, never on
   the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
   payment link, needs the account).
@@ -83,8 +89,7 @@ Face ID and Touch ID themselves need a person at the sensor. `cargo run -p seal-
 
 ## Known gaps
 
-- No browser wallet connection (apps have no extensions). Fund an account through its deposit
-  address.
+- The app's wallet sends what SEAL's own review shows, with no second confirmation of its own.
 - An unsigned macOS build has no Keychain entitlement, so the data protection keychain refuses
   it. Its secret goes to the login keychain, and the app asks for Touch ID before reading it,
   rather than the Keychain enforcing that. Signed builds and every iPhone build use the

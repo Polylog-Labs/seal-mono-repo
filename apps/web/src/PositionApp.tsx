@@ -75,8 +75,11 @@ import { ProtocolFeesPanel } from "./components/ProtocolFeesPanel";
 import { PriceSettings } from "./components/PriceSettings";
 import { RpcSettings } from "./components/RpcSettings";
 import { SettingsPage } from "./components/SettingsPage";
+import { AboutPanel } from "./components/AboutPanel";
 import { playPaymentSound, usePaymentSounds } from "./payment-sounds";
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -84,6 +87,33 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { AppWallet } from "./app-wallet";
+import { WALLET_CONNECTION_KEY } from "./wallet-cache";
+
+/**
+ * The SEAL app's own wallets (app-wallet.ts): "Connect wallet" there has no extension to reach.
+ * The literal test keeps the panel out of the website's bundle (platform/shell.ts).
+ */
+const AppWalletPanel =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() => import("./components/AppWalletPanel"))
+    : undefined;
+
+/** The wallet this network's account had connected last (wallet-connection.ts), if any. */
+function rememberedWalletId(config: Config): string | undefined {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(WALLET_CONNECTION_KEY) || "null",
+    );
+    return saved?.chainId === config.chainId &&
+      saved?.deploymentId === config.deploymentId &&
+      typeof saved.providerId === "string"
+      ? saved.providerId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 import {
   PositionFundsEntry,
   fundsActionTitles,
@@ -872,6 +902,11 @@ export function PositionApp({
     config,
   );
   const [connection, setConnection] = useState<ConnectedWallet>();
+  /** The SEAL app's wallets, open while the account is unlocked, and their panel. */
+  const [appWallets, setAppWallets] = useState<AppWallet[]>([]);
+  const [appWalletPanel, setAppWalletPanel] = useState(false);
+  const connectionNow = useRef(connection);
+  connectionNow.current = connection;
   // Public pool activity for Shield and Activity, independent of an open account.
   // This account's own deposits and actions, known locally: SealEth deposits and ETH exits name
   // the application in pool logs, not the user.
@@ -920,6 +955,62 @@ export function PositionApp({
       live = false;
     };
   }, [savedCount]);
+  /**
+   * The SEAL app's wallets open with the account and close when it locks (app-wallet.ts); the
+   * one connected before connects again. A closed one's connection drops, and is remembered.
+   */
+  const walletSession =
+    access.session?.vault.access && !access.session.locked
+      ? access.session
+      : undefined;
+  const walletSessionNow = useRef(walletSession);
+  walletSessionNow.current = walletSession;
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    const session = walletSessionNow.current;
+    if (!session) return;
+    let live = true;
+    let opened: AppWallet[] = [];
+    void Promise.all([import("./app-wallet"), import("./private-account")])
+      .then(([wallets, account]) =>
+        wallets.openWallets(
+          {
+            account: session.address,
+            encryptionKey: session.encryptionKey,
+            words: () => account.recoveryPhrase(session),
+          },
+          config.chainId,
+          () => accountRpc(config),
+        ),
+      )
+      .then((list) => {
+        opened = list;
+        if (!live) {
+          for (const wallet of list) wallet.injected.provider.close();
+          return;
+        }
+        setAppWallets(list);
+        const again = list.find(
+          (wallet) => wallet.injected.id === rememberedWalletId(config),
+        );
+        if (again && !connectionNow.current) connectWallet(again.injected);
+      })
+      .catch(() => {
+        /* No wallets until the next unlock. */
+      });
+    return () => {
+      live = false;
+      for (const wallet of opened) wallet.injected.provider.close();
+      setAppWallets([]);
+    };
+    // The account's identity and key, not each new session object a sync makes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletSession?.address, walletSession?.encryptionKey, config]);
+  useEffect(() => {
+    if (!appShell || !connection?.providerId?.startsWith("app:")) return;
+    if (!appWallets.some((wallet) => wallet.injected.id === connection.providerId))
+      setConnection(undefined);
+  }, [appWallets, connection]);
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
@@ -1740,6 +1831,11 @@ export function PositionApp({
    */
   function connectWallet(chosen?: InjectedWallet) {
     if (walletConnecting) return;
+    // The app has no extensions: its own wallets are chosen, made or imported in their panel.
+    if (appShell && !chosen) {
+      setAppWalletPanel(true);
+      return;
+    }
     const wallet =
       chosen ??
       selectedInjectedWallet(
@@ -10041,6 +10137,7 @@ export function PositionApp({
               <RelayerSettings config={config} locked={busy} />
               <GasStationRpcSettings config={config} />
             </AdvancedProofBenchmarks>
+            <AboutPanel />
           </SettingsPage>
         )}
       </>
@@ -10249,6 +10346,43 @@ export function PositionApp({
             setClaim(undefined);
           }}
         />
+      )}
+      {AppWalletPanel && appWalletPanel && (
+        <Suspense fallback={null}>
+          <AppWalletPanel
+            config={config}
+            session={walletSession}
+            hasAccount={access.accounts.length > 0 || !!appCopies}
+            wallets={appWallets}
+            connectedId={connection?.providerId}
+            onAdded={(wallet) => {
+              for (const old of appWallets)
+                if (old.address === wallet.address) old.injected.provider.close();
+              setAppWallets((list) => [
+                ...list.filter((old) => old.address !== wallet.address),
+                wallet,
+              ]);
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onConnect={(wallet) => {
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onRemoved={(wallet) => {
+              wallet.injected.provider.close();
+              setAppWallets((list) => list.filter((old) => old !== wallet));
+              if (connection?.providerId === wallet.injected.id)
+                void disconnect();
+            }}
+            openAccount={() => {
+              setAppWalletPanel(false);
+              if (access.accounts.length > 0 || appCopies) unlock();
+              else setAccountPanel("create");
+            }}
+            close={() => setAppWalletPanel(false)}
+          />
+        </Suspense>
       )}
       <AccountDock
         config={config}

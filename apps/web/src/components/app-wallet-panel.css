@@ -1,0 +1,90 @@
+.app-wallet-panel .wallet-options {
+  margin-top: 4px;
+}
+.app-wallet-locked {
+  display: grid;
+  gap: 14px;
+}
+.app-wallet-locked p {
+  margin: 0;
+  color: var(--muted);
+}
+.app-wallet-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.app-wallet-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.app-wallet-list li > svg {
+  flex: none;
+  color: var(--blue);
+}
+.app-wallet-name {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.app-wallet-name strong {
+  font-size: 13px;
+}
+.app-wallet-name small {
+  color: var(--muted);
+  font: 12px/1.2 var(--mono);
+}
+.app-wallet-actions,
+.app-wallet-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.app-wallet-connected {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green, #4ade80);
+  font-size: 12px;
+  font-weight: 600;
+}
+.app-wallet-form {
+  display: grid;
+  gap: 12px;
+}
+.app-wallet-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.app-wallet-form textarea {
+  font: 500 14px/1.5 var(--sans);
+}
+.app-wallet-number input {
+  max-width: 120px;
+}
+.app-wallet-form .field-note {
+  margin: -4px 0 0;
+}
+.app-wallet-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  font: 13px/1.3 var(--mono);
+  overflow-wrap: anywhere;
+}
+.about-build {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
