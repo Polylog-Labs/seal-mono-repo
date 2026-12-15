@@ -42,8 +42,13 @@ type Picker = (options: {
 const picker = () =>
   (globalThis as { showDirectoryPicker?: Picker }).showDirectoryPicker;
 
-/** Only browsers with the File System Access API, in a top-level secure page. */
+/**
+ * Only browsers with the File System Access API, in a top-level secure page; and the SEAL app,
+ * which keeps every account's copies in its own data folder (platform/native.ts `appFolder`):
+ * always on, nothing to choose or download.
+ */
 export function folderBackupSupported() {
+  if (import.meta.env.VITE_SHELL === "app") return true;
   try {
     return (
       typeof picker() === "function" &&
@@ -86,7 +91,20 @@ async function run<T>(
 }
 const key = (id: string) => id.toLowerCase();
 
+/** This install's name in the app's copies: one writer per install, as one per chosen folder. */
+const APP_WRITER = "seal:app-copy-writer:v1";
+async function appBackupFolder(): Promise<FolderRecord> {
+  const { appFolder } = await import("./platform/native");
+  let writer = localStorage.getItem(APP_WRITER);
+  if (!writer) {
+    writer = crypto.randomUUID();
+    localStorage.setItem(APP_WRITER, writer);
+  }
+  return { handle: appFolder, name: appFolder.name, chosenAt: 0, writer };
+}
+
 export async function backupFolder(id: string): Promise<FolderRecord | null> {
+  if (import.meta.env.VITE_SHELL === "app") return appBackupFolder();
   try {
     const record = await run<FolderRecord | undefined>("readwrite", (store) => {
       const request: IDBRequest<FolderRecord | undefined> = store.get(key(id));
@@ -117,7 +135,13 @@ export async function rememberBackupFolder(
   await run("readwrite", (store) => store.put(record, key(id)));
   return record;
 }
+/**
+ * Stops saving `id` to its folder. In the SEAL app, whose copies are in the app's own storage,
+ * it deletes them instead: this is called when the account is removed from the device.
+ */
 export async function forgetBackupFolder(id: string) {
+  if (import.meta.env.VITE_SHELL === "app")
+    return (await import("./platform/native")).forgetAccountCopies(id);
   await run("readwrite", (store) => store.delete(key(id)));
 }
 

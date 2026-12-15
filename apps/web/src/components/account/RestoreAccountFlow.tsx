@@ -51,6 +51,8 @@ interface Found {
   phrase: string;
   id: string;
   backups: { text: string; storedAt: number }[];
+  /** The SEAL app's own copies of the account (platform/native.ts), newest first. */
+  appCopies: string[];
   backupNote?: string;
   retry: boolean;
 }
@@ -163,7 +165,15 @@ export function RestoreAccountFlow({
                   backupNote = en(
                     "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
                   );
-                setFound({ phrase, id, backups, backupNote, retry });
+                // The SEAL app's own copies of this account, if it kept any (a restore after its
+                // storage was cleared): merged like any backup copy.
+                const appCopies =
+                  import.meta.env.VITE_SHELL === "app"
+                    ? await (await import("../../platform/native"))
+                        .readAccountCopies(id)
+                        .catch(() => [])
+                    : [];
+                setFound({ phrase, id, backups, appCopies, backupNote, retry });
                 setTyped("");
                 setStep(1);
               },
@@ -240,7 +250,11 @@ export function RestoreAccountFlow({
           onSubmit={(event) => {
             event.preventDefault();
             void act(en("Restoring your account…"), async () => {
-              const files = found.backups.map((b) => b.text);
+              // App copies after the relayers' ones: `skippedCopies` indexes `found.backups`.
+              const files = [
+                ...found.backups.map((b) => b.text),
+                ...found.appCopies,
+              ];
               const chosenFile = extra && (await readChosenFile(extra));
               const result = await restorePrivateAccount(
                 config,

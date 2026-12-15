@@ -1,0 +1,210 @@
+/**
+ * The SEAL app's native commands (apps/native/src-tauri/src/lib.rs). Only an app build imports
+ * this module (`appShell`, platform/shell.ts); the website never loads it.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type { StarkProofKind } from "../stark-prover";
+
+/** A natively proved and checked proof: the browser prover's result, its time and threads. */
+export interface NativeProof<R> {
+  result: R;
+  ms: number;
+  threads: number;
+}
+
+/** The native side: its cores and platform. */
+export interface NativeInfo {
+  threads: number;
+  os: string;
+  arch: string;
+  version: string;
+}
+
+/** A command's error arrives as its message; give the page an `Error`, as a worker's would. */
+async function call<T>(command: string, args?: Record<string, unknown>) {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw error instanceof Error
+      ? error
+      : new Error(typeof error === "string" ? error : String(error));
+  }
+}
+
+/**
+ * Proves a witness JSON text natively (seal_app_core::prove: the browser prover's own functions,
+ * then the verifier the proof worker uses). Rejects rather than return a proof that fails it.
+ */
+export function proveNatively<R>(
+  kind: StarkProofKind,
+  witness: string,
+): Promise<NativeProof<R>> {
+  return call<NativeProof<R>>("prove", { kind, witness });
+}
+
+export function nativeInfo(): Promise<NativeInfo> {
+  return call<NativeInfo>("native_info");
+}
+
+/** Opens an http(s) URL in the system browser (tauri-plugin-opener; the capability allows https). */
+export function openOutside(url: string): Promise<void> {
+  return call<void>("plugin:opener|open_url", { url });
+}
+
+const external = (href: string) => {
+  const url = new URL(href, location.href);
+  return /^https?:$/.test(url.protocol) && url.origin !== location.origin
+    ? url
+    : undefined;
+};
+
+/**
+ * Links to other sites open in the system browser, never in the app's window: a click on one
+ * (after the page's own handlers), and `window.open`. The shell's navigation guard
+ * (src-tauri/src/lib.rs) refuses every other way off the app's own pages.
+ */
+export function openLinksOutside(doc: Document = document) {
+  doc.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const anchor = (event.target as Element | null)?.closest?.("a[href]");
+    if (
+      !(anchor instanceof HTMLAnchorElement) ||
+      anchor.hasAttribute("download")
+    )
+      return;
+    const url = external(anchor.href);
+    if (!url) return;
+    event.preventDefault();
+    void openOutside(url.href).catch(() => {});
+  });
+  window.open = ((target?: string | URL) => {
+    const url = target === undefined ? undefined : external(String(target));
+    if (url) void openOutside(url.href).catch(() => {});
+    return null;
+  }) as typeof window.open;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Face ID and Touch ID (apps/native/keychain): a Keychain secret only biometrics release.
+
+export interface NativeBiometrics {
+  /** "Face ID", "Touch ID" or "Optic ID"; null without the hardware. */
+  method: "Face ID" | "Touch ID" | "Optic ID" | null;
+  /** Enrolled and usable now. */
+  ready: boolean;
+}
+
+let biometrics: NativeBiometrics | undefined;
+/** What this device offers. Asked once per launch; `fresh` asks again (Settings changed). */
+export async function biometricStatus(fresh = false) {
+  if (!biometrics || fresh)
+    biometrics = await call<NativeBiometrics>("biometric_status");
+  return biometrics;
+}
+/** The last answer, for labels drawn before it is known again. */
+export const knownBiometrics = () => biometrics;
+
+/** Why a biometric command failed, from its error's first word (seal_app_keychain::Error). */
+export type BiometricFailure =
+  | "cancelled"
+  | "missing"
+  | "unavailable"
+  | "failed";
+export function biometricFailure(error: unknown): BiometricFailure {
+  const word = (error instanceof Error ? error.message : "").split(/[: ]/)[0];
+  return word === "cancelled" || word === "missing" || word === "unavailable"
+    ? word
+    : "failed";
+}
+
+/** Makes the unlock secret `id` (one Face ID or Touch ID). Its output on `salt`. */
+export async function biometricCreate(
+  id: string,
+  salt: Uint8Array,
+  reason: string,
+) {
+  const out = await call<number[]>("biometric_create", {
+    id,
+    salt: Array.from(salt),
+    reason,
+  });
+  return new Uint8Array(out);
+}
+
+/** After Face ID or Touch ID: the unlock secret's output on `salt`. */
+export async function biometricUnlock(
+  id: string,
+  salt: Uint8Array,
+  reason: string,
+) {
+  const out = await call<number[]>("biometric_unlock", {
+    id,
+    salt: Array.from(salt),
+    reason,
+  });
+  return new Uint8Array(out);
+}
+
+export function biometricForget(id: string) {
+  return call<void>("biometric_forget", { id });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The account copies the app keeps in its own data folder (account-folder-backup.ts).
+
+/** The names of the account copies the app holds, newest first. */
+export function accountCopies() {
+  return call<string[]>("account_copies");
+}
+
+/**
+ * The app's data folder as a folder-backup handle: `writeFolderBackup` saves each generation of
+ * an account's encrypted file there, as it does to a folder chosen on the website.
+ */
+export const appFolder = {
+  kind: "directory" as const,
+  name: "SEAL",
+  async getFileHandle(name: string) {
+    return {
+      async getFile() {
+        const text = await call<string | null>("account_copy_read", { name });
+        return { text: async () => text ?? "" };
+      },
+      async createWritable() {
+        let data = "";
+        return {
+          async write(text: string) {
+            data += text;
+          },
+          async close() {
+            await call<void>("account_copy_write", { name, text: data });
+          },
+          async abort() {
+            data = "";
+          },
+        };
+      },
+    };
+  },
+};
+
+/** Deletes one account's copies (`id`, its 0x address), or every account's. */
+export function forgetAccountCopies(id?: string) {
+  return call<void>("account_copies_forget", {
+    account: id ? id.slice(2, 10).toLowerCase() : null,
+  });
+}
+
+/** The newest `limit` copies of one account (`id`, its 0x address), as text, for a restore. */
+export async function readAccountCopies(id: string, limit = 3) {
+  const prefix = `seal-account-${id.slice(2, 10).toLowerCase()}-`;
+  const names = (await accountCopies())
+    .filter((name) => name.toLowerCase().startsWith(prefix))
+    .slice(0, limit);
+  const texts: string[] = [];
+  for (const name of names) {
+    const text = await call<string | null>("account_copy_read", { name });
+    if (text) texts.push(text);
+  }
+  return texts;
+}

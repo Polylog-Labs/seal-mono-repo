@@ -45,6 +45,8 @@ import {
   type NewPassword,
 } from "./PasswordFields";
 import type { DeviceKey } from "../../account-session";
+import { appShell } from "../../platform/shell";
+import { RecoveryWordsSteps } from "./RecoveryWords";
 import { noteDevicePassword } from "../../weak-device-password";
 import { accountError, readRecoveryBytes } from "./account-actions";
 import {
@@ -101,18 +103,7 @@ export async function recordRecoverySaved(session: Session, savedAt: number) {
   }
 }
 
-/**
- * Optional after creation. The code lets people check their download without selecting a file
- * or entering any recovery words. Previously issued sheets still work through the file picker.
- */
-export function RecoveryFileSteps({
-  config,
-  session,
-  onBusy,
-  done,
-  later,
-  start = 0,
-}: {
+type RecoveryStepsProps = {
   config: Config;
   session: Session;
   onBusy: (busy: boolean) => void;
@@ -120,7 +111,32 @@ export function RecoveryFileSteps({
   /** Leave setup now; the deposit gate asks again. */
   later?: () => void;
   start?: 0 | 1;
-}) {
+};
+
+/**
+ * Saving the recovery words. The SEAL app keeps the account itself, so it downloads nothing: the
+ * words are written down from the screen and some typed back (RecoveryWords.tsx).
+ */
+export function RecoveryFileSteps(props: RecoveryStepsProps) {
+  if (appShell) {
+    const { config: _config, ...rest } = props;
+    return <RecoveryWordsSteps {...rest} />;
+  }
+  return <RecoveryPdfSteps {...props} />;
+}
+
+/**
+ * Optional after creation. The code lets people check their download without selecting a file
+ * or entering any recovery words. Previously issued sheets still work through the file picker.
+ */
+function RecoveryPdfSteps({
+  config,
+  session,
+  onBusy,
+  done,
+  later,
+  start = 0,
+}: RecoveryStepsProps) {
   /** 2: the check passed; print the file and delete the download. */
   const [step, setStep] = useState<0 | 1 | 2>(start);
   const [working, setWorking] = useState("");
@@ -470,7 +486,11 @@ export function CreateAccountFlow({
   useEffect(() => abandonPending, []);
   async function createWithPasskey() {
     if (working) return;
-    setWorking(en("Waiting for your passkey…"));
+    setWorking(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+    );
     setError("");
     onBusy(true);
     let made = waiting.current;
@@ -495,12 +515,14 @@ export function CreateAccountFlow({
         if (made) void forgetPasskeyCredential(made.credentialId);
         setPending(undefined);
         setError(
-          failure instanceof PasskeyUnsupportedError ||
-            failure instanceof PasskeyMismatchError
-            ? en(
-                "This passkey can’t unlock a wallet here. Use a device password instead.",
-              )
-            : accountError(failure),
+          appShell
+            ? accountError(failure)
+            : failure instanceof PasskeyUnsupportedError ||
+                failure instanceof PasskeyMismatchError
+              ? en(
+                  "This passkey can’t unlock a wallet here. Use a device password instead.",
+                )
+              : accountError(failure),
         );
       }
     } finally {
@@ -522,9 +544,14 @@ export function CreateAccountFlow({
           <p className="account-lede">
             {pending
               ? t("One more check: confirm the new passkey.")
-              : t(
-                  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                )}
+              : appShell
+                ? t(
+                    "{method} unlocks SEAL on this device. Your 24 recovery words restore your account on another one.",
+                    { method: method ?? "Face ID" },
+                  )
+                : t(
+                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                  )}
           </p>
           <button
             type="button"
@@ -545,7 +572,7 @@ export function CreateAccountFlow({
               setError("");
             }}
           >
-            {t("Use device password")}
+            {appShell ? t("Use a password instead") : t("Use device password")}
           </button>
         </div>
       )}

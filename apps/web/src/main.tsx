@@ -7,6 +7,7 @@ import {
   reloadOnStaleRelease,
 } from "./stale-release";
 import { forgetRetiredKeys } from "./account-clear";
+import { appShell } from "./platform/shell";
 import {
   followLanguage,
   showLanguage,
@@ -33,7 +34,12 @@ forgetRetiredKeys();
 // A tab left open across a deploy reloads instead of silently failing to open panels.
 reloadOnStaleRelease();
 // A Home Screen app resumed after a while reloads into the live release (iOS keeps old pages).
-reloadOnResumeIntoNewRelease();
+// The SEAL app has no live release: it changes only when the app is updated.
+if (!appShell) reloadOnResumeIntoNewRelease();
+// In the SEAL app, links to other sites open in the system browser.
+// (The build-time comparison itself, so a website build drops the app's code.)
+if (import.meta.env.VITE_SHELL === "app")
+  void import("./platform/native").then((native) => native.openLinksOutside());
 // /verify checks an account statement without an account (docs/guides/STATEMENTS.md).
 const VerifyStatementPage = React.lazy(
   () => import("./components/VerifyStatementPage"),

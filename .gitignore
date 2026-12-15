@@ -4,6 +4,9 @@ node_modules
 **/.lake/
 .local/
 **/dist/
+# The SEAL app's copy of the site (build-web.ts --shell app) and Tauri's generated schemas.
+apps/web/dist-app/
+apps/native/src-tauri/gen/schemas/
 **/test-results/
 **/playwright-report/
 apps/web/public/proofs/

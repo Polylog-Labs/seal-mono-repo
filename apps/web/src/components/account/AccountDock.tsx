@@ -6,6 +6,7 @@ import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
 import { nextAccountName } from "../../account-names";
 import { touchDevice } from "./AccountFlowParts";
+import { appShell } from "../../platform/shell";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
 import { RestoreAccountFlow } from "./RestoreAccountFlow";
 import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
@@ -142,11 +143,13 @@ export function AccountDock({
   );
   const openName = accountLabel(access.accounts, switching);
   const mobileUnlock = phone && panel === "open" && unlockable.length > 0;
-  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop.
+  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop. The
+  // SEAL app, on a Mac too, leads with Face ID or Touch ID; a password is the person's choice.
   const mobileSignup =
     panel === "create" &&
-    touchDevice() &&
-    /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent);
+    (appShell ||
+      (touchDevice() &&
+        /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent)));
   const passkeyOnly = unlockable.some((account) => account.passkeyOnly);
   const [title, subtitle] =
     panel === "open" && !unlockable.length

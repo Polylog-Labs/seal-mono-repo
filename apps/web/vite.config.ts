@@ -127,7 +127,9 @@ const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
 const appRoot = fileURLToPath(new URL("./", import.meta.url));
 export default defineConfig(({ command, mode, isPreview }) => {
   const env = { ...loadEnv(mode, appRoot, "VITE_"), ...process.env };
-  const screening = depositScreeningEnabled(env);
+  const shell = env.VITE_SHELL === "app" ? "app" : "web";
+  // The app reaches no Vercel function, so it screens no deposits (as the mirrors).
+  const screening = shell === "web" && depositScreeningEnabled(env);
   const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
   const testnetConfig =
     configName === "mainnet-config.json"
@@ -147,6 +149,9 @@ export default defineConfig(({ command, mode, isPreview }) => {
       "import.meta.env.VITE_DEPOSIT_SCREENING": JSON.stringify(
         screening ? "true" : "false",
       ),
+      // The website ("web") or the SEAL app ("app", apps/native): src/platform/shell.ts. A
+      // constant, so the website's bundle drops the app's code.
+      "import.meta.env.VITE_SHELL": JSON.stringify(shell),
     },
     plugins: [
       react(),
@@ -179,6 +184,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
     build: {
       copyPublicDir: false,
       manifest: true,
+      // The app's copy of the site, beside the website's (apps/native/src-tauri/tauri.conf.json).
+      outDir: shell === "app" ? "dist-app" : "dist",
     },
     server: {
       fs: { allow: [fileURLToPath(new URL("../../", import.meta.url))] },

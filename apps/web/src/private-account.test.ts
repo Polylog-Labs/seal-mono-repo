@@ -30,6 +30,7 @@ import {
   unlockWithWords,
   verifyRecoveryFile,
   verifyRecoveryCode,
+  verifyRecoveryWords,
   checkedDeviceKey,
   disablePasskeyUnlock,
   openPrivateAccount,
@@ -292,6 +293,36 @@ it("prints offline backup hints without links, credentials or changes to the att
   expect(
     recoveryFilePdf(phrase, { ...account, backupRelayers: [] }, 123456),
   ).toEqual(original);
+});
+
+it("the app's check takes four distinct words at their positions, and nothing less", async () => {
+  const { session, phrase } = await create();
+  const words = phrase.split(" ");
+  const pick = (index: number, word = words[index]) => ({ index, word });
+  await expect(
+    verifyRecoveryWords(session, [pick(0), pick(5), pick(11)]),
+  ).rejects.toThrow("don’t match");
+  await expect(
+    verifyRecoveryWords(session, [pick(0), pick(0), pick(5), pick(11)]),
+  ).rejects.toThrow("don’t match");
+  await expect(
+    verifyRecoveryWords(session, [
+      pick(0),
+      pick(5),
+      pick(11),
+      pick(23, words[22] === words[23] ? "zoo" : words[22]),
+    ]),
+  ).rejects.toThrow("don’t match");
+  expect(session.vault.recoveryVerifiedAt).toBeUndefined();
+  expect(depositGate(session.vault)).toBeDefined();
+  await verifyRecoveryWords(session, [
+    pick(0, ` ${words[0].toUpperCase()} `),
+    pick(5),
+    pick(11),
+    pick(23),
+  ]);
+  expect(session.vault.recoveryVerifiedAt).toBeGreaterThan(0);
+  expect(depositGate(session.vault)).toBeUndefined();
 });
 
 it("the recovery file is a static PDF that holds the words, and checks locally", async () => {

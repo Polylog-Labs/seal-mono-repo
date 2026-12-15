@@ -423,6 +423,7 @@ import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
+import { appShell } from "./platform/shell";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -900,6 +901,38 @@ export function PositionApp({
   );
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
+  /**
+   * The SEAL app: how many account copies it keeps (account-folder-backup.ts). A copy with no
+   * saved account (the app's web storage was cleared) still counts as an account here.
+   */
+  const [appCopies, setAppCopies] = useState<number>();
+  const savedCount = access.accounts.length;
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    let live = true;
+    void import("./platform/native")
+      .then((native) => native.accountCopies())
+      .then(
+        (names) => live && setAppCopies(names.length),
+        () => live && setAppCopies(0),
+      );
+    return () => {
+      live = false;
+    };
+  }, [savedCount]);
+  // The SEAL app opens on its unlock screen when an account is saved, never on the welcome page:
+  // once per launch, as soon as the saved accounts are read (and asks for Face ID or Touch ID).
+  // With only the app's copies left, it opens on the restore steps, which read them.
+  const unlockShownAtLaunch = useRef(false);
+  useEffect(() => {
+    if (!appShell || unlockShownAtLaunch.current) return;
+    if (access.state === "opening-local" || appCopies === undefined) return;
+    unlockShownAtLaunch.current = true;
+    if (access.session) return;
+    if (access.state === "locked") setAccountPanel((panel) => panel ?? "open");
+    else if (!savedCount && appCopies > 0)
+      setAccountPanel((panel) => panel ?? "restore");
+  }, [access.state, access.session, savedCount, appCopies]);
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
@@ -7446,10 +7479,14 @@ export function PositionApp({
    * A saved account is still opening (page load): show its loading state, not
    * the signed-out invitation, so the page doesn't flash before the overview.
    */
-  const accountOpening = !access.session && access.state === "opening-local";
+  const accountOpening =
+    !access.session &&
+    (access.state === "opening-local" || (appShell && appCopies === undefined));
   /** An account is saved here but locked: the overview keeps its layout. */
   const savedLocked =
-    !access.session && !accountOpening && access.accounts.length > 0;
+    !access.session &&
+    !accountOpening &&
+    (access.accounts.length > 0 || (appShell && !!appCopies));
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });

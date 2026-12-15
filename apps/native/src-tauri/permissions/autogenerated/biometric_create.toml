@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-biometric-create"
+description = "Enables the biometric_create command without any pre-configured scope."
+commands.allow = ["biometric_create"]
+
+[[permission]]
+identifier = "deny-biometric-create"
+description = "Denies the biometric_create command without any pre-configured scope."
+commands.deny = ["biometric_create"]

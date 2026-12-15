@@ -1,6 +1,7 @@
 import { readNetworkGas } from "../../server/network-gas";
 import { loadSandboxConfig } from "../config";
 import { isMirrorHost } from "../mirror-host";
+import { appShell } from "../platform/shell";
 import type { PublicGas } from "../public-gas";
 import { readPublicRates, type PublicRate } from "../public-rates";
 import { normalizeRpcUrl, rpcPreferenceKey } from "../rpc-preferences";
@@ -25,7 +26,8 @@ export async function readPublicMarket(
   } catch {
     // Read-only mirrors also work without local storage.
   }
-  if (!custom && !isMirrorHost()) {
+  // Mirrors and the app have no market API of their own: they read the chain, as below.
+  if (!custom && !isMirrorHost() && !appShell) {
     const network =
       kind === "gas" || chainId !== 1 ? `&chainId=${chainId}` : "";
     const response = await fetch(`/api/market?kind=${kind}${network}`, {

@@ -19,6 +19,7 @@ import {
   folderPermission,
   forgetBackupFolder,
 } from "../../account-folder-backup";
+import { appShell } from "../../platform/shell";
 import { accountError } from "./account-actions";
 import type { AccountPanel } from "./AccountDock";
 import type { Session } from "../../types";
@@ -217,7 +218,27 @@ export function AutoBackupSettings({
           )}
         </div>
       </div>
-      {folderBackupSupported() && (
+      {appShell && (
+        // The app keeps its own copies (account-folder-backup.ts): always on, nothing to choose.
+        <div className="setting-row">
+          <div>
+            <strong>{t("Saved in this app")}</strong>
+            <p aria-live="polite">
+              {folderStatus.state === "retrying"
+                ? say(folderStatus.message)
+                : folder.kind === "current"
+                  ? t(
+                      "An encrypted copy of your account, kept by the app on this device · updated {age}.",
+                      { age: age(folder) },
+                    )
+                  : t(
+                      "An encrypted copy of your account, kept by the app on this device · the next update is on its way.",
+                    )}
+            </p>
+          </div>
+        </div>
+      )}
+      {!appShell && folderBackupSupported() && (
         <div className="setting-row">
           <div>
             <strong>{t("Save to a folder")}</strong>

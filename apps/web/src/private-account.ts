@@ -668,6 +668,27 @@ export async function verifyRecoveryFile(
   await recordRecoveryCheck(session);
 }
 
+/**
+ * The SEAL app's check, which saves no file: the words at a few positions, typed back from the
+ * copy the person wrote down. Every position must match.
+ */
+export async function verifyRecoveryWords(
+  session: Session,
+  picks: readonly { index: number; word: string }[],
+) {
+  assertUnlocked(session);
+  const words = (await recoveryPhrase(session)).split(" ");
+  if (
+    picks.length < 4 ||
+    new Set(picks.map((pick) => pick.index)).size !== picks.length ||
+    picks.some((pick) => words[pick.index] !== pick.word.trim().toLowerCase())
+  )
+    throw new Error(
+      "Those words don’t match. Check the words you wrote down, in order, and try again.",
+    );
+  await recordRecoveryCheck(session);
+}
+
 /** The recovery words of an unlocked account, for saving its recovery file again. */
 export async function recoveryPhrase(session: Session) {
   assertUnlocked(session);

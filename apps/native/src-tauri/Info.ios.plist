@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID unlocks your SEAL account on this iPhone. Your face never leaves the device, and SEAL never sees it.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>SEAL uses the camera only to scan a QR code, such as an address or a payment link. Nothing it sees leaves this device.</string>
+	<!-- Downloads (the account file, statements) go to the app's Documents folder, shown in the
+	     Files app as On My iPhone, SEAL, where the backup check's file picker finds them. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+</dict>
+</plist>

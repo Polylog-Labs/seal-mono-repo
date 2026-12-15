@@ -18,8 +18,13 @@ const { values } = parseArgs({
     rehearsal: { type: "string" },
     "fork-evidence": { type: "boolean" },
     binary: { type: "string", multiple: true },
+    // "app": the copy of the site the SEAL app ships inside itself (apps/native), in
+    // apps/web/dist-app. It proves natively and never loads the website.
+    shell: { type: "string" },
   },
 });
+const shell = values.shell ?? "web";
+assert.ok(["web", "app"].includes(shell), "Select the web or app shell.");
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
   target === "mainnet"
@@ -42,6 +47,11 @@ if (process.env.VERCEL_ENV === "production") {
     }
   }
 }
+assert.ok(
+  !(process.env.VERCEL_ENV && shell === "app"),
+  "The app's site is built locally, never by a hosted deployment.",
+);
+if (shell === "app") process.env.VITE_SHELL = "app";
 if (process.env.VERCEL_ENV === "production" && target === "preview") {
   throw new Error(
     "A reviewed SealPool deployment is required for a production site.",
@@ -114,7 +124,10 @@ function buildWorkspace(workspace: string) {
   if (child.status !== 0) throw new Error(`Build failed for ${workspace}`);
 }
 buildWorkspace("@seal-pool/sdk");
-const output = resolve(root, "apps/web/dist");
+const output = resolve(
+  root,
+  shell === "app" ? "apps/web/dist-app" : "apps/web/dist",
+);
 buildWorkspace("@seal/web");
 await cleanHostedOutput(output, configUrl.slice(1));
 if (verified) {
