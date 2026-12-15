@@ -5093,5 +5093,6 @@
   "Keep your 24 recovery words. You’ll need them if you lose this device.": "24 kurtarma kelimenizi saklayın. Bu cihazı kaybederseniz onlara ihtiyacınız olacak.",
   "Try your passkey again or restore with your 24 recovery words.": "Geçiş anahtarınızı tekrar deneyin veya 24 kurtarma kelimenizle hesabınızı geri yükleyin.",
   "This passkey is the only way to unlock this account here.": "Burada bu hesabın kilidini yalnızca bu geçiş anahtarıyla açabilirsiniz.",
-  "Your device password will unlock this account.": "Cihaz parolanız bu hesabın kilidini açacak."
+  "Your device password will unlock this account.": "Cihaz parolanız bu hesabın kilidini açacak.",
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL, herhangi bir garanti verilmeksizin olduğu gibi sunulur. Tüm fonlarınızı kaybedebilirsiniz. SEAL kayıplarınızı karşılamaz."
 }

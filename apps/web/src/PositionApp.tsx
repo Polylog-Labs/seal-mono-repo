@@ -1,3 +1,4 @@
+import { depositRiskNotice } from "./deposit-risk";
 import {
   DepositFromExchange,
   depositAddressPosition,
@@ -2732,6 +2733,7 @@ export function PositionApp({
             en("Deposit terms"),
             en("Sign and deposit"),
           ),
+          noticeBeforeConfirm: depositRiskNotice(config),
           relayed: true,
           details: [
             {
@@ -2827,6 +2829,7 @@ export function PositionApp({
           en("Deposit terms"),
           en("Confirm deposit"),
         ),
+        noticeBeforeConfirm: depositRiskNotice(config),
         details: [
           {
             label: en("From"),
@@ -3870,7 +3873,7 @@ export function PositionApp({
               { label: en("To"), value: fromWallet(address) },
             ],
             note: WITHDRAWAL_PUBLIC,
-            privacyNotice: WITHDRAWAL_HISTORY_NOTICE,
+            noticeBeforeConfirm: WITHDRAWAL_HISTORY_NOTICE,
             // The contract check asks the funding wallet's own node, never the app's RPC.
             recipientCheck: await recipientCheck(
               session,

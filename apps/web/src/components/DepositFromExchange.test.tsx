@@ -216,6 +216,22 @@ it("says what to send and on which network", () => {
   );
 });
 
+it.each([1, 8453])("shows the loss notice before a mainnet QR code on chain %i", (chainId) => {
+  const text = renderAddress({ ...testnet, chainId });
+  expect(text).toContain(
+    "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses. Preparing the QR code",
+  );
+});
+
+it.each([
+  { chainId: 84532 },
+  { chainId: 1, local: true },
+  { chainId: 8453, preview: true },
+  { chainId: 1, fork: { blockNumber: 1, blockHash: "0x01" } },
+])("omits the mainnet notice for simulated and test deposits %j", (network) => {
+  expect(renderAddress({ ...testnet, ...network })).not.toContain("without warranty");
+});
+
 it("speaks of exchange withdrawals only when Ethereum mainnet enables them", () => {
   const mainnet = { ...testnet, chainId: 1 };
   expect(renderAddress(mainnet)).toContain(

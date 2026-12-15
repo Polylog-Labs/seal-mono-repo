@@ -4992,5 +4992,6 @@
   "Keep your 24 recovery words. You’ll need them if you lose this device.": "请保存 24 个助记词。如果设备丢失，你会需要它们。",
   "Try your passkey again or restore with your 24 recovery words.": "请重试通行密钥，或用 24 个助记词恢复账户。",
   "This passkey is the only way to unlock this account here.": "此通行密钥是在这里解锁此账户的唯一方式。",
-  "Your device password will unlock this account.": "使用设备密码即可解锁此账户。"
+  "Your device password will unlock this account.": "使用设备密码即可解锁此账户。",
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL 按原样提供，不作任何担保。你可能会损失全部资金。SEAL 不会赔偿任何损失。"
 }
