@@ -62,6 +62,30 @@ review coverage. Independently verify build inputs, prover and verifier
 bytes, deployed configuration and enabled routes. See the
 [release decision](../../docs/operations/MAINNET_RELEASE.md).
 
+### Reproduce the recursive verifier dependency
+
+From the candidate checkout, run `(cd crates && cargo fetch --locked)` once
+to fill the Cargo cache. Then run `just check-recursion-vendor` offline. The
+check follows the native CLI dependency graph to the local `p3-recursion`
+and checks the five circuit packages against the full upstream commit.
+It replays the [source patch](../../vendor/p3-recursion-3a69ba6.diff) in a
+temporary checkout, compares every source and both licenses byte for byte
+and checks the standalone manifest separately. One hunk has no context.
+Use `git apply --unidiff-zero` when reproducing it manually. A successful
+exit from plain `git apply` can leave `compiled_verifier` at the end of the file.
+
+Record the printed patch and lockfile hashes with the reviewed commit.
+The [upstream production notice](https://github.com/Plonky3/Plonky3-recursion/blob/3a69ba61f713c8400b14eb3d8f0e52caa13512c7/README.md#production-use)
+calls this revision unaudited and discourages production use. Source
+reproduction leaves the following work for an independent reviewer.
+
+| Review area | Code to follow |
+| --- | --- |
+| Salt ownership and lifted hash inputs | Both salted leaf paths in `src/pcs/mmcs.rs` and the Poseidon circuit input checks |
+| Statement selection and exports | `src/backend`, `src/prepared` and `src/pcs/mod.rs` through `level_exports` and the K digest in [batch.rs](../../crates/seal-agg/src/batch.rs) |
+| Preprocessing and root wiring | `OneToOne::new`, the W and R statement selectors and [RecAir](../../crates/seal-agg/src/recair.rs) |
+| Dependency scope | The [standalone manifest](../../vendor/p3-recursion-3a69ba6/Cargo.toml), upstream implementations, feature selection and the separate FRI and Merkle [patches](../../vendor/PATCHES.md) |
+
 ## The manifest
 
 [`manifest.ts`](manifest.ts) writes one JSON document:
