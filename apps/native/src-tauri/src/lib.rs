@@ -196,7 +196,10 @@ async fn account_copy_write(
 /// every account: removing an account from this device, or erasing SEAL's data here, removes
 /// what the app kept of it too. Its 24 words (and any relayer backup) still restore it.
 #[tauri::command]
-async fn account_copies_forget(app: tauri::AppHandle, account: Option<String>) -> Result<(), String> {
+async fn account_copies_forget(
+    app: tauri::AppHandle,
+    account: Option<String>,
+) -> Result<(), String> {
     let prefix = match &account {
         Some(hex) if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
             format!("seal-account-{}-", hex.to_ascii_lowercase())
@@ -271,6 +274,8 @@ fn smoke_run() -> bool {
 }
 
 /// Prints the smoke report as one line (`SEAL_SMOKE {...}`) and exits: 0 if every check passed.
+/// On a phone it also writes the report to the app's tmp folder (`seal-smoke.json`), since a
+/// simulator run's printed output is hard to catch.
 #[tauri::command]
 fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), String> {
     if !smoke_run() {
@@ -278,6 +283,11 @@ fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), 
     }
     let ok = report.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
     println!("SEAL_SMOKE {report}");
+    #[cfg(mobile)]
+    let _ = std::fs::write(
+        std::env::temp_dir().join("seal-smoke.json"),
+        report.to_string(),
+    );
     app.exit(if ok { 0 } else { 1 });
     Ok(())
 }

@@ -93,6 +93,27 @@ page's own benchmark code. That code builds witnesses with the WASM helpers, pro
 verifies with the WASM verifier. The app prints one `SEAL_SMOKE {...}` line and exits. The run
 uses synthetic inputs only: it opens no account and reads no chain.
 
+### In the iPhone simulator
+
+The simulator needs Xcode's iOS simulator runtime (Xcode, Settings, Components). Tauri refuses
+to build when no installed runtime matches the version of Xcode's iOS SDK, so update the runtime
+with Xcode. No development team is needed for the simulator.
+
+```sh
+cd apps/native
+npm run build:ui
+npx tauri ios build --target aarch64-sim --debug     # gen/apple/build/arm64-sim/SEAL.app
+xcrun simctl boot "iPhone 18 Pro"
+xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/SEAL.app
+SIMCTL_CHILD_SEAL_APP_SMOKE=1 xcrun simctl launch booted app.sealpool.wallet
+cat "$(xcrun simctl get_app_container booted app.sealpool.wallet data)/tmp/seal-smoke.json"
+```
+
+On a phone the report is also written to the app's `tmp/seal-smoke.json`, because the
+simulator's printed output is hard to catch. The file appears when the run ends, after a few
+minutes. The simulator proves on the Mac's own cores, so its proof times say little about a
+real iPhone.
+
 Face ID and Touch ID themselves need a person at the sensor. `cargo run -p seal-app-keychain
 --example status` shows what the device offers and which keychain the build's secrets go to.
 

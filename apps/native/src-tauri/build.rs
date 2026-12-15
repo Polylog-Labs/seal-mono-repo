@@ -13,7 +13,7 @@ fn main() {
             "account_copy_read",
             "account_copy_write",
             "account_copies",
-                "account_copies_forget",
+            "account_copies_forget",
             "smoke_report",
         ]),
     ))
