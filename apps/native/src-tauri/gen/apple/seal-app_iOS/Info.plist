@@ -40,5 +40,13 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>SEAL uses the camera only to scan QR codes: an address, a payment link, or your account shown by SEAL on another device. Nothing it sees leaves this device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID unlocks your SEAL account on this iPhone. Your face never leaves the device, and SEAL never sees it.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>
