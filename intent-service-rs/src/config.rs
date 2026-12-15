@@ -765,7 +765,7 @@ fn notice(event: &str, details: serde_json::Value) {
 pub enum GasSource {
     /// `config/measured-gas.json`.
     Measured,
-    /// `actionGas` or `feeClaimGas`.
+    /// A configured action, claim or batch budget.
     Config,
 }
 impl GasSource {
@@ -788,8 +788,7 @@ pub struct MeasuredGas {
     /// Gas one relayed action uses, by operation: its two-note variant where one was measured,
     /// and the dearest of its forms when a quote does not say which.
     pub actions: BTreeMap<String, u64>,
-    /// Gas of each measured form of an operation, by operation and form: a settlement's `claim`
-    /// (one new note) and `split` (two), a deposit into an `idle` or `aave` position.
+    /// Mode-specific receipts for direct operations, keyed by operation and position mode.
     pub variants: BTreeMap<String, BTreeMap<String, u64>>,
     /// Fee notes one claim consolidates.
     pub claim_batch: u64,
@@ -852,9 +851,7 @@ fn is_source_path(path: &str) -> bool {
             .all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
-/// The form of a relayed operation a measurement is, when a quote can name it: a settlement
-/// that claims a payment (one new note) or splits a note (two), and a deposit by its position's
-/// vault.
+/// A direct receipt may name the mode of the fee position.
 fn variant_of(operation: &str, m: &Measurement) -> Option<&'static str> {
     match operation {
         "withdraw" | "transfer" | "consolidate" if m.id.ends_with("-idle") => Some("idle"),
@@ -1083,26 +1080,17 @@ impl Config {
             },
         )
     }
-    /// `quoted_gas` for one form of the operation (`claim`, `split`, `idle`, `aave`), where it
-    /// was measured; the operation's own price otherwise.
-    pub fn quoted_gas_variant(
-        &self,
-        operation: &str,
-        variant: Option<&str>,
-    ) -> Option<(u64, GasSource)> {
+    /// Gas for this exact form only. A generic receipt must not be advertised as
+    /// an idle or Aave measurement.
+    pub fn measured_variant_gas(&self, operation: &str, variant: &str) -> Option<u64> {
         let budget = *self.action_gas.get(operation)?;
-        let measured = variant.and_then(|variant| {
-            self.measured_gas
-                .as_ref()?
-                .variants
-                .get(operation)?
-                .get(variant)
-                .copied()
-        });
-        match measured {
-            Some(gas) => Some((with_allowance(gas).min(budget), GasSource::Measured)),
-            None => self.quoted_gas(operation),
-        }
+        let gas = *self
+            .measured_gas
+            .as_ref()?
+            .variants
+            .get(operation)?
+            .get(variant)?;
+        Some(with_allowance(gas).min(budget))
     }
     /// Gas of one claim of eight fee notes: its measurement with the allowance, else
     /// `feeClaimGas` (no more than Ethereum mainnet's when this relayer quotes mainnet gas).
@@ -1135,14 +1123,17 @@ impl Config {
     }
     /// The batch route's fixed gas: the measured batch row's less its rows, with the measured
     /// allowance, else `BATCH_FIXED_GAS`.
-    pub fn batch_fixed_gas(&self) -> u64 {
+    pub fn batch_fixed_gas(&self) -> (u64, GasSource) {
         match self
             .measured_gas
             .as_ref()
             .and_then(|measured| measured.batch)
         {
-            Some((slots, gas)) => with_allowance(gas.saturating_sub(slots * BATCH_SLOT_GAS)),
-            None => BATCH_FIXED_GAS,
+            Some((slots, gas)) => (
+                with_allowance(gas.saturating_sub(slots * BATCH_SLOT_GAS)),
+                GasSource::Measured,
+            ),
+            None => (BATCH_FIXED_GAS, GasSource::Config),
         }
     }
     /// Fee notes one claim consolidates: the measured claim's, else eight.

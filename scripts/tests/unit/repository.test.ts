@@ -245,30 +245,32 @@ test("the UI's gas budgets cover the hash-based pool's measured receipts", () =>
   );
 });
 
-// The archived forks predate three NatSpec edits. Keep the original receipts
-// intact and reconstruct their exact source digest from the bytecode comparison.
-// Any other change, including a further edit to one of those files, must fail.
-function checkBatchSources(receiptDigest: string) {
-  const { sources } = JSON.parse(
-    readFileSync(resolve(root, "config/measured-gas.json"), "utf8"),
-  );
-  assert.equal(measuredGasDigest(sources.files), sources.digest);
-  if (receiptDigest === sources.digest) return;
-  const { changes } = JSON.parse(
-    readFileSync(
-      resolve(root, "docs/operations/evidence/ethereum-batch-natspec.json"),
-      "utf8",
-    ),
-  );
-  const original = { ...sources.files };
-  for (const { file, beforeSha256, afterSha256 } of changes) {
-    assert.equal(original[file], afterSha256, file);
-    original[file] = beforeSha256;
+// The mixed and expiry runs used the pre-#142 verifier. Keep them tied to the
+// archived source list even as the live pricing catalog gets new receipts.
+// This also works in a shallow checkout without fetching the older commit.
+function checkArchivedBatchSources(receiptDigest: string) {
+  const read = (name: string) =>
+    JSON.parse(
+      readFileSync(resolve(root, "docs/operations/evidence", name), "utf8"),
+    );
+  const source = read("ethereum-batch-sources.json");
+  const comparison = read("ethereum-batch-natspec.json");
+  assert.equal(source.commit, comparison.baselineCommit);
+  assert.equal(measuredGasDigest(source.files), source.digest);
+  assert.equal(source.digest, receiptDigest);
+  const after = { ...source.files };
+  for (const { file, beforeSha256, afterSha256 } of comparison.changes) {
+    assert.equal(after[file], beforeSha256, file);
+    after[file] = afterSha256;
   }
-  assert.equal(measuredGasDigest(original), receiptDigest);
+  // The last catalog covered by the NatSpec-only comparison, at c898215.
+  assert.equal(
+    measuredGasDigest(after),
+    "e602ab5603d9cce9afb8ea5a7d2996c55ceff81be85b96f0254a39cfef37d194",
+  );
 }
 
-test("mixed withdrawal receipts reconcile with the pinned prover and the relayer's gas allowance", () => {
+test("archived mixed withdrawals reconcile with their prover and quoted gas allowance", () => {
   const json = (file: string) =>
     JSON.parse(readFileSync(resolve(root, file), "utf8"));
   const report = json(
@@ -277,7 +279,7 @@ test("mixed withdrawal receipts reconcile with the pinned prover and the relayer
   assert.equal(report.chainId, 31337);
   assert.equal(report.fork.chainId, 1);
   assert.match(report.fork.blockHash, /^0x[0-9a-f]{64}$/);
-  checkBatchSources(report.sourceDigest);
+  checkArchivedBatchSources(report.sourceDigest);
   const recipients = new Set<string>();
   const nullifiers = new Set<string>();
   const transactions = new Set<string>();
@@ -346,7 +348,7 @@ test("mixed withdrawal receipts reconcile with the pinned prover and the relayer
   assert.deepEqual(tiers, [4, 8, 16]);
 });
 
-test("one expired batch slot keeps its funds and pays no executor fee", () => {
+test("the archived expired slot kept its funds and paid no executor fee", () => {
   const json = (file: string) =>
     JSON.parse(readFileSync(resolve(root, file), "utf8"));
   const report = json(
@@ -354,7 +356,7 @@ test("one expired batch slot keeps its funds and pays no executor fee", () => {
   );
   assert.equal(report.chainId, 31337);
   assert.equal(report.fork.chainId, 1);
-  checkBatchSources(report.sourceDigest);
+  checkArchivedBatchSources(report.sourceDigest);
   const hash = /^0x[0-9a-f]{64}$/;
   assert.match(report.fork.blockHash, hash);
   assert.equal(report.batches.length, 1);

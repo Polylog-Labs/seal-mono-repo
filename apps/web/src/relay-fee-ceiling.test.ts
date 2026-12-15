@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { FeeData, Interface, JsonRpcProvider, ZeroAddress } from "ethers";
 import { isBatchTier } from "@seal-pool/sdk/stark";
 import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
+import receipts from "../../../config/measured-gas.json";
 import mixed from "../../../docs/operations/evidence/ethereum-mixed-batches-fork.json";
 import {
   checkMainnetFee,
@@ -155,13 +156,17 @@ it("covers the actual per-position gas quotes from all 28 mixed fork withdrawals
 it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
   const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
   vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  // The cohort benchmarks are fixed. The commitment receipt changes when a
+  // release is remeasured. Compute the exact boundary independently of the app.
+  const root = receipts.measurements.find((row) => row.id === "commit-root");
+  if (!root || root.gas <= 0) throw new Error("Missing root measurement");
   const measured = [
     [4, 16_269_321n],
     [8, 17_260_801n],
     [16, 19_608_000n],
   ] as const;
   const quotes = measured.map(([tier, routeGas]) => {
-    const common = ((routeGas + 1_028_479n) * 12n + 9n) / 10n;
+    const common = ((routeGas + BigInt(root.gas)) * 12n + 9n) / 10n;
     const slot = (common + BigInt(tier) - 1n) / BigInt(tier);
     const cap = (slot * 12n * 130n + 99n) / 100n;
     return { tier, fee: String(cap) };

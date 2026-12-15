@@ -79,8 +79,11 @@ of its own is for a batch slot over the current root, whose own transaction come
 commits that root at once, before another note can change it
 ([Batch settlement](RELAYER.md#batch-settlement)). A client whose notes are newer than every committed root asks its quote with
 `"newRoot": true`; the quote's one `fee` (and `networkCost.gas`) then also covers `commitRoot`'s
-gas, measured with the 15% allowance (1,182,751 for the [current receipt](COSTS.md#measured-receipts), at most 1,500,000), at the quote's own
-gas price, markup and conversion. The signed quote says `newRoot`. A current-root proof under a
+gas, measured with the 15% allowance (1,182,802 for the [current receipt](COSTS.md#measured-receipts), at most 1,500,000), at the quote's own
+gas price, markup and conversion. The signed quote includes the root in `networkCost.executionWei`,
+`totalWei` and the converted amounts. The relayer applies the markup to the combined cost,
+charges the profit floor once and rounds the combined token fee once. A quote using a fixed test
+fee without a price feed scales it in proportion to the extra cost. A current-root proof under a
 quote without it is refused (`root_fee_unpaid`). A root that is neither committed nor current
 (a leaf landed between the proof and the submission) is refused as the pool would refuse it,
 `422 {"error": "simulation_failed", "reason": "UnknownRoot"}`, and the client proves again
@@ -390,8 +393,8 @@ its median tip jumps a thousandfold between blocks, so a fee at that price says 
 mainnet. The relayer reads mainnet's price as it does on Ethereum: the next block's base fee
 plus the median tip of the last ten blocks, from `eth_feeHistory`. It prices that against
 mainnet's gas: the measurements in `config/measured-gas.json` with their allowance, else
-Ethereum's `actionGas` budgets (6 million for a transfer, withdrawal or conversion, 12 million
-for a consolidation, 6 million for the fee claim). This applies to relayed action quotes,
+Ethereum's `actionGas` budgets (6 million for a transfer or withdrawal, 6.25 million for a
+conversion, 12 million for a consolidation and 6 million for the fee claim). This applies to relayed action quotes,
 sponsored deposit quotes, their `maxFee` and charge, and the market swap quote's network
 cost. The relayer still signs and pays Sepolia's own gas, with Sepolia's tip, within the
 Sepolia `actionGas` budgets. It sponsors the difference. If `config/measured-gas.json` cannot

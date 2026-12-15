@@ -189,7 +189,7 @@ fn candidates(n: usize, value: U256) -> Vec<Candidate> {
 fn route_gas_is_the_fixed_part_the_slots_their_payouts_and_one_root_commit() {
     let c = config();
     let root = c.root_commit_gas().0;
-    let fixed = c.batch_fixed_gas();
+    let fixed = c.batch_fixed_gas().0;
     assert_eq!(
         pricing::route_gas(&c, 16, 0),
         fixed + 16 * BATCH_SLOT_GAS + root
@@ -231,10 +231,19 @@ fn the_fixed_gas_is_the_measured_batch_less_its_rows_with_the_allowance() {
     });
     assert_eq!(
         c.batch_fixed_gas(),
-        crate::config::with_allowance(15_954_105 - 3 * BATCH_SLOT_GAS)
+        (
+            crate::config::with_allowance(15_954_105 - 3 * BATCH_SLOT_GAS),
+            crate::config::GasSource::Measured
+        )
     );
+    let fallback = (
+        crate::config::BATCH_FIXED_GAS,
+        crate::config::GasSource::Config,
+    );
+    c.measured_gas.as_mut().unwrap().batch = None;
+    assert_eq!(c.batch_fixed_gas(), fallback);
     c.measured_gas = None;
-    assert_eq!(c.batch_fixed_gas(), crate::config::BATCH_FIXED_GAS);
+    assert_eq!(c.batch_fixed_gas(), fallback);
 }
 
 #[test]
@@ -286,6 +295,8 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
     )
     .await
     .unwrap();
+    assert_eq!(q.network_cost.gas_source.as_deref(), Some("config"));
+    assert_eq!(q.network_cost.gas_variant, None);
     assert_eq!(q.route, Route::Batch);
     assert_eq!(q.size_class, relay::CLASS_BYTES[1]);
     assert_eq!(q.network_cost.pricing, quote::BATCH_PRICING);
@@ -333,6 +344,35 @@ async fn a_batch_quote_charges_its_share_of_a_batch_of_its_tier_with_the_margin(
         share + claim
     );
     q.authenticate(&c, &support::QUOTE_KEY).unwrap();
+
+    let fresh = Quote::issue_priced(
+        &c,
+        &rpc,
+        &support::QUOTE_KEY,
+        &support::fee_key(),
+        "transfer",
+        support::position(),
+        None,
+        true,
+        Route::Batch,
+        relay::DEFAULT_BATCH_TIER,
+    )
+    .await
+    .unwrap();
+    fresh.authenticate(&c, &support::QUOTE_KEY).unwrap();
+    // The slot's ordinary share already includes the shared batch allowance.
+    // An immediate root for this member is priced separately, once.
+    let root = c.root_commit_gas().0;
+    assert_eq!(
+        fresh.network_cost.gas,
+        Some(q.network_cost.gas.unwrap() + root)
+    );
+    assert_eq!(fresh.network_cost.claim_wei, q.network_cost.claim_wei);
+    assert_eq!(
+        fresh.network_cost.total_wei,
+        (share + claim + U256::from(root) * price).to_string()
+    );
+    assert!(fresh.fee.parse::<u128>().unwrap() > q.fee.parse::<u128>().unwrap());
 }
 
 #[tokio::test]

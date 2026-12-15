@@ -6,9 +6,7 @@ use super::super::{
 };
 use super::market::{self, Conversion};
 use alloy::primitives::U256;
-#[cfg(test)]
-use anyhow::Context;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,8 +49,7 @@ pub struct NetworkCost {
     /// `measured` or `config`: where `gas` came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gas_source: Option<String>,
-    /// The measured form `gas` prices: `claim` or `split` for a settlement that named its new
-    /// notes, `idle` or `aave` for a deposit.
+    /// The fee position's mode, only when a direct quote used a receipt for that mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gas_variant: Option<String>,
     /// The price per gas charged: the next block's base fee plus the priority fee.
@@ -390,7 +387,7 @@ pub fn pricing_info(config: &Config) -> Value {
                 let forms = forms
                     .keys()
                     .filter_map(|form| {
-                        let (gas, _) = config.quoted_gas_variant(operation, Some(form))?;
+                        let gas = config.measured_variant_gas(operation, form)?;
                         Some((form.clone(), json!(gas)))
                     })
                     .collect::<serde_json::Map<_, _>>();
@@ -448,18 +445,6 @@ pub const DEFAULT_INTENT_SECONDS: u64 = MAX_RELAYED_SECONDS;
 pub const NO_TIMEOUT_DEADLINE: u64 = (1u64 << 53) - 1;
 /// The unsigned size a `commitRoot` transaction's L1 data fee is priced at (Base): a 4-byte call.
 pub const ROOT_COMMIT_BYTES: u64 = 200;
-
-/// The root commit's amount in the fee asset: `root_needed` wei at the rate `needed` wei were
-/// `amount`, rounded up, at least one unit. Proportional, so it is the fee's own conversion (a
-/// price feed, a native token, or a test fee scaled by gas).
-pub fn root_amount(amount: U256, needed: U256, root_needed: U256) -> Result<U256> {
-    let scaled = if needed.is_zero() {
-        root_needed
-    } else {
-        muldiv(amount, root_needed, needed, true)?
-    };
-    Ok(scaled.max(U256::from(1)))
-}
 
 /// `amount` of the fee asset in the quote's fee unit: token units for an operation paid out of
 /// its payout, else shares of the fee position, with one extra share covering rounding.
@@ -866,7 +851,7 @@ impl Quote {
     ///
     /// With `new_root` the action proves against the pool's current root and its transaction
     /// commits it inline: the fee also covers `commitRoot`'s gas (`Config::root_commit_gas`) at the
-    /// same price and markup, and `networkCost.gas` includes it. Without, it prices no commit.
+    /// same price and markup. The full network cost includes it. Without, it prices no commit.
     ///
     /// On the batch `route` a slot's fee is its share of a batch of `tier` slots
     /// (`batch::pricing`): `ceil(cost(tier) / tier)`, its own payout and the fee note's claim
@@ -1000,7 +985,11 @@ impl<'a> Terms<'a> {
         } = *self;
         let fee_position = position.id;
         let batch = route == Route::Batch;
-        let variant = Some(position.mode.as_str()).filter(|_| !batch);
+        let variant_gas = if batch {
+            None
+        } else {
+            config.measured_variant_gas(operation, &position.mode)
+        };
         let gas_price = fee_price.gas;
         let price = if batch {
             // A batch slot is priced at the price a batch must pay for itself at to start: one
@@ -1010,21 +999,22 @@ impl<'a> Terms<'a> {
             fee_price.price()?
         };
         let price_headroom_bps = fee_price.headroom_bps()?;
-        let (gas, gas_source, cost, markup, floor) = if batch {
+        let (mut gas, gas_source, mut cost, markup, floor) = if batch {
             let (gas, cost) = crate::batch::pricing::slot_cost(
                 config, rpc, head, price, operation, position, tier,
             )
             .await?;
             (
                 gas,
-                GasSource::Measured,
+                config.batch_fixed_gas().1,
                 cost,
                 config.batch.margin_bps,
                 U256::ZERO,
             )
         } else {
-            let (gas, gas_source) = config
-                .quoted_gas_variant(operation, variant)
+            let (gas, gas_source) = variant_gas
+                .map(|gas| (gas, GasSource::Measured))
+                .or_else(|| config.quoted_gas(operation))
                 .ok_or_else(|| anyhow::anyhow!("Unsupported operation"))?;
             let cost = network_cost(config, rpc, head, price, operation, 1, gas).await?;
             (
@@ -1035,6 +1025,24 @@ impl<'a> Terms<'a> {
                 uint(&config.minimum_profit_wei)?,
             )
         };
+        // The signed breakdown and the fee use the same cost. Apply the markup, profit
+        // floor and token rounding once, including any requested root commitment.
+        let mut test_fee_basis = None;
+        if new_root {
+            // Only a fixed test fee has no exchange rate. Scale it from the price
+            // without the commit, preserving the test network's subsidy.
+            if conversion.is_none() && config.mode != "profitable" {
+                test_fee_basis = Some(marked_up(cost.total()?, markup, floor)?.1);
+            }
+            let root_gas = config.root_commit_gas().0;
+            let (execution, l1, operator) = rpc
+                .costs_at(config, head, price, root_gas, ROOT_COMMIT_BYTES)
+                .await?;
+            gas = gas.checked_add(root_gas).context("Root gas overflow")?;
+            cost.execution = add(cost.execution, execution)?;
+            cost.l1 = add(cost.l1, l1)?;
+            cost.operator = add(cost.operator, operator)?;
+        }
         let total = cost.total()?;
         let (service, needed) = marked_up(total, markup, floor)?;
         let converted = conversion
@@ -1043,46 +1051,38 @@ impl<'a> Terms<'a> {
         let estimated_usdc = conversion
             .map(|c| market::convert(total, c, asset.decimals).map(|(u, _)| u.to_string()))
             .transpose()?;
-        let amount =
-            if let Some((_, amount)) = converted {
-                amount
-            } else if config.mode != "profitable" {
-                uint(asset.test_fee.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("An explicit simulated/test fee is required")
-                })?)?
-            } else if asset.native_wrapped || position.token.is_zero() {
-                needed
-            } else {
-                let native = rpc.price(&config.native_usd, head).await?;
-                let token = rpc.price(&asset.usd, head).await?;
-                let usd = muldiv(needed, native, U256::from(10).pow(U256::from(18)), true)?;
-                muldiv(
-                    usd,
-                    U256::from(10).pow(U256::from(asset.decimals)),
-                    token,
-                    true,
-                )?
-            };
-        // The inline commit: `commitRoot`'s gas at the same price and markup (no profit floor,
-        // which the action's own fee carries), converted to the fee asset at the rate the fee
-        // itself was.
-        let root_gas = if new_root {
-            config.root_commit_gas().0
-        } else {
-            0
-        };
-        let (root_execution, root_l1, root_operator) = rpc
-            .costs_at(config, head, price, root_gas, ROOT_COMMIT_BYTES)
-            .await?;
-        let (_, root_needed) = marked_up(
-            add(add(root_execution, root_l1)?, root_operator)?,
-            markup,
-            U256::ZERO,
-        )?;
-        let amount = if new_root {
-            add(amount, root_amount(amount, needed, root_needed)?)?
-        } else {
+        let amount = if let Some((_, amount)) = converted {
             amount
+        } else if config.mode != "profitable" {
+            let fee = uint(
+                asset
+                    .test_fee
+                    .as_ref()
+                    .context("An explicit simulated/test fee is required")?,
+            )?;
+            if let Some(basis) = test_fee_basis {
+                let extra = needed.checked_sub(basis).context("Invalid root price")?;
+                let commit = if basis.is_zero() {
+                    extra
+                } else {
+                    muldiv(fee, extra, basis, true)?
+                };
+                add(fee, commit.max(U256::from(1)))?
+            } else {
+                fee
+            }
+        } else if asset.native_wrapped || position.token.is_zero() {
+            needed
+        } else {
+            let native = rpc.price(&config.native_usd, head).await?;
+            let token = rpc.price(&asset.usd, head).await?;
+            let usd = muldiv(needed, native, U256::from(10).pow(U256::from(18)), true)?;
+            muldiv(
+                usd,
+                U256::from(10).pow(U256::from(asset.decimals)),
+                token,
+                true,
+            )?
         };
         let fee = fee_units(config, rpc, head, position, operation, amount).await?;
         ensure!(
@@ -1132,12 +1132,10 @@ impl<'a> Terms<'a> {
                 service_wei: service.to_string(),
                 minimum_usd_micros: 0,
                 minimum_profit_wei: floor.to_string(),
-                gas: Some(gas + root_gas),
+                gas: Some(gas),
                 claim_wei: Some(cost.claim_wei.to_string()),
                 gas_source: Some(gas_source.name().into()),
-                gas_variant: variant
-                    .filter(|_| gas_source == GasSource::Measured)
-                    .map(str::to_owned),
+                gas_variant: variant_gas.map(|_| position.mode.clone()),
                 gas_price_wei: Some(price.to_string()),
                 next_base_fee_wei: Some(gas_price.next_base_fee.to_string()),
                 priority_fee_wei: Some(gas_price.priority.to_string()),

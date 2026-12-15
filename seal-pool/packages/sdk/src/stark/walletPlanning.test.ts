@@ -1,6 +1,7 @@
 // Exercise wallet input selection through the public API. The prover records
 // public fields only. The proof checks below use the pinned WASM verifier.
 import {
+  Interface,
   JsonRpcProvider,
   Mnemonic,
   toBeHex,
@@ -47,7 +48,11 @@ const order = {
   expiresAt: 1_400n,
 } satisfies IntentRequest;
 
-function account(amounts: number[], committed = amounts.length) {
+function account(
+  amounts: number[],
+  committed = amounts.length,
+  position = idle,
+) {
   const state = emptyPositionWalletState(chain, pool);
   const rpc = new JsonRpcProvider("http://127.0.0.1:1");
   onTestFinished(() => rpc.destroy());
@@ -86,24 +91,24 @@ function account(amounts: number[], committed = amounts.length) {
       index: 0,
       event: "PositionRegistered",
       token,
-      positionId: idle,
-      mode: 0,
+      positionId: position,
+      mode: position === idle ? 0 : 1,
     },
   ];
   for (const [leaf, amount] of amounts.entries()) {
     const blind = [leaf + 1, 0, 0, 0, 0, 0, 0];
     const shares = String(amount);
     const cm = helpers.noteCommitment(
-      idle,
+      position,
       shares,
       helpers.precommitment(wallet.pk, blind),
     );
-    state.notes.push({ cm, blind, shares, position: idle, source: "received" });
+    state.notes.push({ cm, blind, shares, position, source: "received" });
     logs.push({
       ...at,
       index: logs.length,
       event: "Deposit",
-      positionId: idle,
+      positionId: position,
       amount: shares,
       shares,
       leaf,
@@ -143,7 +148,7 @@ function account(amounts: number[], committed = amounts.length) {
   const relay: PositionActionRelay = {
     executor,
     deadline: 1_200n,
-    feePosition: idle,
+    feePosition: position,
     submit,
   };
   const cms = state.notes.map(({ cm }) => cm);
@@ -153,7 +158,7 @@ function account(amounts: number[], committed = amounts.length) {
     expect(wallet.inFlight()).toEqual([]);
     expect(
       wallet
-        .spendable(view, idle)
+        .spendable(view, position)
         .map((n) => n.cm)
         .sort(),
     ).toEqual([...cms].sort());
@@ -308,22 +313,57 @@ describe("payment and withdrawal inputs", () => {
     unchanged();
   });
 
-  it("rechecks the selected amount against the minimum payout at the current exchange rate", async () => {
+  it("checks the idle minimum locally without sending shares to the RPC", async () => {
     const { wallet, rpc, relay, unchanged } = account([30]);
-    const preview = vi
-      .spyOn(rpc, "call")
-      .mockImplementation(async (request) => {
-        const args = SEAL_POOL.decodeFunctionData(
-          "previewRedeem",
-          request.data!,
-        );
-        expect([...args]).toEqual([BigInt(idle), 25n]);
-        return SEAL_POOL.encodeFunctionResult("previewRedeem", [24n]);
-      });
+    const calls = vi.spyOn(rpc, "call");
     await expect(
-      wallet.withdraw(undefined, idle, 25n, adapter, 25n, relay),
+      wallet.withdraw(undefined, idle, 25n, adapter, 26n, relay),
+    ).rejects.toThrow("now pays 25, less than the minimum 26");
+    expect(calls).not.toHaveBeenCalled();
+    unchanged();
+  });
+
+  it("rechecks the minimum against the current Aave balances before proving", async () => {
+    const { wallet, rpc, relay, unchanged } = account([30_000_000], 1, earning);
+    const receipt = toBeHex(5, 20);
+    const market = toBeHex(6, 20);
+    const reserve = new Interface([
+      "function getReserveNormalizedIncome(address) view returns (uint256)",
+    ]);
+    vi.spyOn(rpc, "getBlockNumber").mockResolvedValue(77);
+    vi.spyOn(rpc, "call").mockImplementation(async ({ to, data, blockTag }) => {
+      expect(blockTag).toBe(77);
+      if (to === receipt) {
+        expect(data).toBe(ERC20.encodeFunctionData("balanceOf", [pool]));
+        return ERC20.encodeFunctionResult("balanceOf", [99n]);
+      }
+      if (to === market) {
+        expect(data).toBe(
+          reserve.encodeFunctionData("getReserveNormalizedIncome", [token]),
+        );
+        return reserve.encodeFunctionResult("getReserveNormalizedIncome", [
+          10n ** 27n,
+        ]);
+      }
+      expect(to).toBe(pool);
+      const call = SEAL_POOL.parseTransaction({ data: data! })!;
+      switch (call.name) {
+        case "totalShares":
+          expect([...call.args]).toEqual([BigInt(earning)]);
+          return SEAL_POOL.encodeFunctionResult(call.name, [100_000_000n]);
+        case "aTokenOf":
+          expect([...call.args]).toEqual([token]);
+          return SEAL_POOL.encodeFunctionResult(call.name, [receipt]);
+        case "aavePool":
+          return SEAL_POOL.encodeFunctionResult(call.name, [market]);
+        default:
+          throw new Error("Unexpected pool read");
+      }
+    });
+    // Floor 25,000,000 * (99 + 1) / (100,000,000 + 1,000,000) to 24.
+    await expect(
+      wallet.withdraw(undefined, earning, 25_000_000n, adapter, 25n, relay),
     ).rejects.toThrow("now pays 24, less than the minimum 25");
-    expect(preview).toHaveBeenCalledOnce();
     unchanged();
   });
 });
@@ -336,11 +376,7 @@ describe("a prover reply without the proof bytes", () => {
   ] as const)(
     "keeps every note available on the %s route",
     async (route, reason) => {
-      const { wallet, rpc, relay, unchanged } = account([30, 20]);
-      vi.spyOn(rpc, "call").mockImplementation(async ({ data }) => {
-        const args = SEAL_POOL.decodeFunctionData("previewRedeem", data!);
-        return SEAL_POOL.encodeFunctionResult("previewRedeem", [args[1]]);
-      });
+      const { wallet, relay, unchanged } = account([30, 20]);
       // The pinned WASM verifier checks each incomplete reply.
       const empty = { proof: "0x", publicValues: [] };
       wallet.options.prove = nodeProve({
@@ -528,10 +564,6 @@ describe("conversion quotes", () => {
     const { wallet, rpc, relay, unchanged } = account([30]);
     const reads = vi.spyOn(rpc, "call").mockImplementation(async (request) => {
       const tx = SEAL_POOL.parseTransaction({ data: request.data! })!;
-      if (tx.name === "previewRedeem") {
-        expect([...tx.args]).toEqual([BigInt(idle), 20n]);
-        return SEAL_POOL.encodeFunctionResult(tx.name, [20n]);
-      }
       expect(tx.name).toBe("previewDeposit");
       expect([...tx.args]).toEqual([token, 1n, 18n]);
       return SEAL_POOL.encodeFunctionResult(tx.name, [15n]);
@@ -542,11 +574,11 @@ describe("conversion quotes", () => {
         publicFee,
       });
     await expect(convert(20n)).rejects.toThrow("does not cover the relay fee");
-    expect(reads).toHaveBeenCalledOnce();
+    expect(reads).not.toHaveBeenCalled();
     await expect(convert(2n)).rejects.toThrow(
       "now gets 15 shares, fewer than the minimum 16",
     );
-    expect(reads).toHaveBeenCalledTimes(3);
+    expect(reads).toHaveBeenCalledOnce();
     unchanged();
   });
 });

@@ -58,7 +58,7 @@ The profile pins each underlying and Aave receipt, including the implementation
 of each proxy. The [Circle registry](https://developers.circle.com/stablecoins/eurc-contract-addresses)
 identifies Ethereum EURC. Check receipt mappings using the
 [Aave V3 Ethereum pool](https://github.com/aave-dao/aave-address-book/blob/main/src/AaveV3Ethereum.sol).
-Use the EURC/USD feed in the [fee policy](../../../config/relay-oracles.ethereum.json).
+Use the EURC/USD feed in the [fee policy](../../../../config/relay-oracles.ethereum.json).
 The USD stablecoin rates do not price EURC. The profile adds no EURC swap pair.
 
 ## Historical candidate review

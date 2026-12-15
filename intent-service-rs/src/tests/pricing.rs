@@ -42,7 +42,10 @@ fn sha256(bytes: &[u8]) -> String {
 }
 /// A measurement row, as `just measure-gas` writes them.
 fn row(id: &str, operation: Option<&str>, notes: u64, relayed: bool, gas: u64) -> Value {
-    let action = id.split('-').next().unwrap();
+    let action = match id {
+        "commit-root" => "commitRoot",
+        _ => id.split('-').next().unwrap(),
+    };
     json!({"id": id, "label": id, "action": action, "operation": operation, "notes": notes,
         "relayed": relayed, "method": "SealPool.fixture", "gas": gas, "calldataBytes": 75_172})
 }
@@ -201,6 +204,10 @@ async fn each_action_is_priced_at_its_measured_gas_and_the_next_base_fee() {
         assert_eq!(cost.gas, Some(gas), "{operation}");
         assert_eq!(cost.claim_wei, Some(wei(claim_gas, 20)), "{operation}");
         assert_eq!(cost.gas_source.as_deref(), Some(source), "{operation}");
+        assert_eq!(
+            cost.gas_variant, None,
+            "{operation} uses the generic receipt"
+        );
         assert_eq!(cost.next_base_fee_wei, Some((19 * GWEI).to_string()));
         assert_eq!(cost.priority_fee_wei, Some(GWEI.to_string()));
         assert_eq!(cost.gas_price_wei, Some((20 * GWEI).to_string()));
@@ -215,6 +222,94 @@ async fn each_action_is_priced_at_its_measured_gas_and_the_next_base_fee() {
         assert_eq!(cost.service_wei, wei(gas + claim_gas, 2), "{operation}");
         // The signing cap over the price charged: 39 / 20.
         assert_eq!(cost.price_headroom_bps, 19500);
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_position_measurement_is_named_only_when_it_prices_the_quote() {
+    let mut c = priced_config();
+    let mut receipts = rows();
+    for (mode, gas) in [("idle", 650_000), ("aave", 850_000)] {
+        receipts.push(row(
+            &format!("withdraw-2-relayed-{mode}"),
+            Some("withdraw"),
+            2,
+            true,
+            gas,
+        ));
+    }
+    c.measured_gas = Some(MeasuredGas::parse(&bytes(&file_with(receipts))).unwrap());
+    let (rpc, _, server) = chain(&c, 18, 19, 1).await;
+    let q = Quote::issue_priced(
+        &c,
+        &rpc,
+        &[7; 32],
+        &fee_key(),
+        "withdraw",
+        position(),
+        None,
+        false,
+        crate::domain::relay::Route::Direct,
+        crate::domain::relay::DEFAULT_BATCH_TIER,
+    )
+    .await
+    .unwrap();
+    q.authenticate(&c, &[7; 32]).unwrap();
+    assert_eq!(q.network_cost.gas_variant.as_deref(), Some("idle"));
+    assert_eq!(q.network_cost.gas, Some(with_allowance(650_000)));
+    assert_eq!(q.network_cost.gas_source.as_deref(), Some("measured"));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_fresh_root_is_in_the_signed_network_cost_and_the_fee_token_amount() {
+    let mut c = priced_config();
+    c.minimum_profit_wei = "1".into();
+    let asset = c.assets.get_mut(&token()).unwrap();
+    asset.decimals = 6;
+    asset.native_wrapped = false;
+    let (rpc, _, server) = chain(&c, 18, 19, 1).await;
+    assert_eq!(c.root_commit_gas(), (1_150_000, GasSource::Measured));
+    for (operation, gas, claim_gas) in [("transfer", 1_150_000, 230_000), ("withdraw", 805_000, 0)]
+    {
+        for new_root in [false, true] {
+            let q = Quote::issue_priced(
+                &c,
+                &rpc,
+                &[7; 32],
+                &fee_key(),
+                operation,
+                position(),
+                Some(conversion(3000, 1)),
+                new_root,
+                crate::domain::relay::Route::Direct,
+                crate::domain::relay::DEFAULT_BATCH_TIER,
+            )
+            .await
+            .unwrap();
+            q.authenticate(&c, &[7; 32]).unwrap();
+            let cost = &q.network_cost;
+            let billed = gas + if new_root { 1_150_000 } else { 0 };
+            let total = billed + claim_gas;
+            assert_eq!(cost.gas, Some(billed));
+            assert_eq!(cost.claim_wei, Some(wei(claim_gas, 20)));
+            assert_eq!(cost.execution_wei, wei(total, 20));
+            assert_eq!(cost.total_wei, cost.execution_wei);
+            assert_eq!(
+                cost.service_wei,
+                (uint(&wei(total, 2)).unwrap() + U256::from(1)).to_string()
+            );
+            // At $3000/ETH and 20 gwei, each gas costs 60 microdollars before
+            // the 10% markup. The single wei of floor rounds up to one more.
+            assert_eq!(cost.estimated_usdc, Some((60 * total).to_string()));
+            assert_eq!(cost.usdc_amount, Some((66 * total + 1).to_string()));
+            assert_eq!(cost.fee_token_amount, cost.usdc_amount);
+            // The fixture exchanges one share per token unit and the private
+            // note gets the single rounding share. A public fee is exact.
+            let rounding = u64::from(operation == "transfer");
+            assert_eq!(q.fee, (66 * total + 1 + rounding).to_string());
+        }
     }
     server.abort();
 }
