@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, FileUp, KeyRound, Lock } from "lucide-react";
+import { Download, FileUp, KeyRound, Lock, QrCode } from "lucide-react";
 import { backupAge, useBackupState } from "../../account-backup-status";
 import {
   AUTO_LOCK_CHOICES,
@@ -366,6 +366,26 @@ export function AccountSecuritySettings({
               <FileUp size={15} /> {t("Restore")}
             </button>
           </div>
+          {appShell && session && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Share to another device")}</strong>
+                <p>
+                  {t(
+                    "Moves this account to SEAL on your phone or another computer by QR codes, with no network. The other device chooses Receive from another device.",
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("share")}
+              >
+                <QrCode size={15} /> {t("Share")}
+              </button>
+            </div>
+          )}
         </>
       )}
       {error && (

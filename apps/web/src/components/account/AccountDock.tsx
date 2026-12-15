@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { Modal } from "../Modal";
 import { selectedAccount } from "../../account-access";
@@ -25,6 +25,16 @@ import { heldDeviceKey, type DeviceKey } from "../../account-session";
 import { en, say, t } from "../../../../shared/i18n/core";
 import "./account-dock.css";
 
+/** The SEAL app's account transfer by QR codes (AccountTransfer.tsx); never in the website. */
+const ShareAccountFlow =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() =>
+        import("./AccountTransfer").then((module) => ({
+          default: module.ShareAccountFlow,
+        })),
+      )
+    : undefined;
+
 export type AccountPanel =
   | "open"
   | "create"
@@ -35,7 +45,8 @@ export type AccountPanel =
   | "restore-backup"
   | "recovery-file"
   | "passkey"
-  | "passkey-offer";
+  | "passkey-offer"
+  | "share";
 
 const titles: Record<AccountPanel, [string, string?]> = {
   open: [en("Your private account")],
@@ -58,6 +69,7 @@ const titles: Record<AccountPanel, [string, string?]> = {
   // Named for the platform where it is known ("Unlock with Face ID").
   passkey: [en("Unlock with passkey")],
   "passkey-offer": [en("Unlock with passkey")],
+  share: [en("Share to another device"), en("By QR codes, with no network.")],
 };
 
 /**
@@ -275,6 +287,15 @@ export function AccountDock({
           initialWords={panel === "restore" ? restoreWords : undefined}
           done={finish}
         />
+      )}
+      {panel === "share" && session && ShareAccountFlow && (
+        <Suspense fallback={null}>
+          <ShareAccountFlow
+            session={session}
+            onBusy={setBusy}
+            done={() => setPanel(undefined)}
+          />
+        </Suspense>
       )}
       {panel === "backup" && session && (
         <AutoBackupFlow

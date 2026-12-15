@@ -38,6 +38,14 @@ made natively instead of in WebAssembly.
   They are saved in the account (`ethereumWallets` in the account document), so the account file,
   its backups and every client carry them; the website's Settings lists and exports them. Their
   keys are in memory only while the account is unlocked.
+- **Share to another device, by QR codes.** Settings → Share to another device moves the account
+  to SEAL on a phone or another computer through the screen and the camera, with no network
+  (`apps/web/src/account-transfer.ts`). The receiving device (Restore → Receive from another
+  device) shows a one-time X-Wing key as QR codes; the sender scans it, both show the same six-digit
+  check code, and the sender shows the account (its words and account document, compressed and
+  encrypted to that key) as QR codes in turn. Filming the codes gets nothing the one-time key
+  doesn't open. The receiver then restores as from the words and an account file. An account too
+  large for 255 codes (about 70 kB compressed) is moved with its account file instead.
 - **Locked at launch.** With an account saved, the app opens on the locked overview, never on
   the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
   payment link, needs the account).
@@ -100,6 +108,9 @@ Face ID and Touch ID themselves need a person at the sensor. `cargo run -p seal-
   account is still to do.
 - The app's storage is its own. Accounts made on the website open here from their 24 words or
   account file.
+- The QR transfer's camera asks twice the first time: macOS for the app, then the web view for
+  the page. A signed build with the hardened runtime needs the `com.apple.security.device.camera`
+  entitlement. A received account unlocks with a device password, as any restore does.
 - Builds are unsigned, and there is no updater yet. Signed releases come later (k-of-n release
   manifests, `scripts/release/`).
 

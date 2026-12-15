@@ -1,6 +1,6 @@
 import { markBackupRestorePending } from "../../account-auto-backup";
-import { useState } from "react";
-import { Check, KeyRound } from "lucide-react";
+import { Suspense, lazy, useState } from "react";
+import { Check, KeyRound, QrCode } from "lucide-react";
 import {
   listAccountRecords,
   restorePrivateAccount,
@@ -37,6 +37,16 @@ import type { DeviceKey } from "../../account-session";
 import { noteDevicePassword } from "../../weak-device-password";
 import type { Config, Session } from "../../types";
 import { en, plural, say, t } from "../../../../shared/i18n/core";
+
+/** The SEAL app's account transfer by QR codes (AccountTransfer.tsx); never in the website. */
+const ReceiveAccount =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() =>
+        import("./AccountTransfer").then((module) => ({
+          default: module.ReceiveAccount,
+        })),
+      )
+    : undefined;
 
 const STEPS = [
   en("Recovery words"),
@@ -105,6 +115,8 @@ export function RestoreAccountFlow({
   };
   const [typed, setTyped] = useState(initialWords ?? "");
   const [typing, setTyping] = useState(!!initialWords);
+  /** Receiving the account from another SEAL app's screen (AccountTransfer.tsx). */
+  const [receiving, setReceiving] = useState(false);
   const [found, setFound] = useState<Found>();
   const [chosen, setChosen] = useState<NewPassword>({
     password: "",
@@ -131,55 +143,82 @@ export function RestoreAccountFlow({
       onBusy(false);
     }
   }
+  /** Step 0's work once the words are known: the account's backups and this app's copies. */
+  async function find(phrase: string, received = false) {
+    const { root, keys } = await vaultKeysFromPhrase(phrase);
+    const id = keys.accountId!;
+    setWorking(en("Looking for your encrypted backup…"));
+    let backups: Found["backups"] = [];
+    let backupNote: string | undefined;
+    let retry = false;
+    try {
+      const relayers = await backupRelayers(config);
+      const keys = await deriveBackupKeys(root.backupSecret);
+      const result = await fetchAllBackups(keys, relayers);
+      backups = result.copies;
+      retry = result.unavailable.length > 0;
+      if (!retry && !backups.length)
+        backupNote = en(
+          "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.",
+        );
+    } catch {
+      retry = true;
+    }
+    if (retry)
+      backupNote = en(
+        "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
+      );
+    // Its records came with it: a missing or unreachable backup takes nothing away.
+    if (received)
+      backupNote = en(
+        "Your account came from the other device, with its records. Choose how this device unlocks it.",
+      );
+    // The SEAL app's own copies of this account, if it kept any (a restore after its
+    // storage was cleared): merged like any backup copy.
+    const appCopies =
+      import.meta.env.VITE_SHELL === "app"
+        ? await (await import("../../platform/native"))
+            .readAccountCopies(id)
+            .catch(() => [])
+        : [];
+    setFound({ phrase, id, backups, appCopies, backupNote, retry });
+    setTyped("");
+    setStep(1);
+  }
   return (
     <div className="account-flow">
       <FlowSteps steps={STEPS} current={step} />
-      {step === 0 && (
+      {step === 0 && receiving && ReceiveAccount && (
+        <Suspense fallback={null}>
+          <ReceiveAccount
+            onReceived={(phrase, text) => {
+              setReceiving(false);
+              setExtra(
+                new File([text], "SEAL account from another device.json", {
+                  type: "application/json",
+                }),
+              );
+              void act(en("Opening your account on this device…"), () =>
+                find(normalizeRootPhrase(phrase), true),
+              );
+            }}
+            cancel={() => setReceiving(false)}
+          />
+        </Suspense>
+      )}
+      {step === 0 && !receiving && (
         <form
           className="account-step"
           onSubmit={(event) => {
             event.preventDefault();
             void act(
               en("Reading your recovery words on this device…"),
-              async () => {
-                const phrase = typing
-                  ? normalizeRootPhrase(typed)
-                  : await readRecoveryFile(await readRecoveryBytes(file));
-                const { root, keys } = await vaultKeysFromPhrase(phrase);
-                const id = keys.accountId!;
-                setWorking(en("Looking for your encrypted backup…"));
-                let backups: Found["backups"] = [];
-                let backupNote: string | undefined;
-                let retry = false;
-                try {
-                  const relayers = await backupRelayers(config);
-                  const keys = await deriveBackupKeys(root.backupSecret);
-                  const result = await fetchAllBackups(keys, relayers);
-                  backups = result.copies;
-                  retry = result.unavailable.length > 0;
-                  if (!retry && !backups.length)
-                    backupNote = en(
-                      "No backup copy was found. If you used another relayer, add it in Settings and restore again. Payments others sent you may need their payment files.",
-                    );
-                } catch {
-                  retry = true;
-                }
-                if (retry)
-                  backupNote = en(
-                    "Some backup relayers could not be checked. While your account is unlocked, SEAL will retry and merge any recovered copies.",
-                  );
-                // The SEAL app's own copies of this account, if it kept any (a restore after its
-                // storage was cleared): merged like any backup copy.
-                const appCopies =
-                  import.meta.env.VITE_SHELL === "app"
-                    ? await (await import("../../platform/native"))
-                        .readAccountCopies(id)
-                        .catch(() => [])
-                    : [];
-                setFound({ phrase, id, backups, appCopies, backupNote, retry });
-                setTyped("");
-                setStep(1);
-              },
+              async () =>
+                find(
+                  typing
+                    ? normalizeRootPhrase(typed)
+                    : await readRecoveryFile(await readRecoveryBytes(file)),
+                ),
             );
           }}
         >
@@ -239,6 +278,20 @@ export function RestoreAccountFlow({
               ? t("Use my recovery file instead")
               : t("Type the words instead")}
           </button>
+          {ReceiveAccount && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!working}
+              onClick={() => {
+                setReceiving(true);
+                setError("");
+              }}
+            >
+              <QrCode size={14} aria-hidden="true" />{" "}
+              {t("Receive from another device")}
+            </button>
+          )}
           <button
             className="button primary full-width"
             disabled={(typing ? !typed.trim() : !file) || !!working}

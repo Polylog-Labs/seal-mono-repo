@@ -32,7 +32,8 @@ const X25519_OFFSET = 1184;
 const KEM_CIPHERTEXT_BYTES = 1088;
 
 /** What a secret's key pair is for. The label separates the keys. */
-export type XWingUse = "viewing" | "rfq" | "submission";
+/** `transfer`: a one-time key a device shows to receive an account from another (apps/web). */
+export type XWingUse = "viewing" | "rfq" | "submission" | "transfer";
 
 const SALT = utf8ToBytes("seal.xwing");
 
