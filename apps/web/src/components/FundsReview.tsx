@@ -228,8 +228,8 @@ export interface ActionReviewDetails {
    * more than 20% over its 30-day median (`GasLevelNotice`).
    */
   relayed?: boolean;
-  /** Scope of the withdrawal privacy checks, even when no link was found. */
-  privacyNotice?: string;
+  /** Risk or privacy notice displayed immediately before confirmation. */
+  noticesBeforeConfirm?: readonly string[];
   /** A new, lookalike or contract recipient: shown, and acknowledged before confirming. */
   recipientCheck?: import("../recipient-checks").RecipientCheck;
   /**
@@ -483,17 +483,17 @@ export function ActionReview({
             </button>
           )
         ) : !(
-            review.privacyNotice ||
+            review.noticesBeforeConfirm?.length ||
             warnings.length ||
             confirm ||
             submit
           ) ? undefined : (
           <>
-            {review.privacyNotice && (
-              <p className="fine-print" role="note">
-                {say(review.privacyNotice)}
+            {review.noticesBeforeConfirm?.map((notice) => (
+              <p className="fine-print" key={notice} role="note">
+                {say(notice)}
               </p>
-            )}
+            ))}
             {warnings.length > 0 && (
               <div
                 className="recipient-checks"

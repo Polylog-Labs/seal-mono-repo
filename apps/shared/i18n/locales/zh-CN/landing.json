@@ -307,7 +307,7 @@
   "Two playful seals holding Ethereum and USDC tokens in a blue pool": "两只顽皮的海豹在蓝色泳池里抱着 Ethereum 和 USDC 代币",
   "Two seals sharing a token": "两只海豹分享一枚代币",
   "USDC": "USDC",
-  "USDC and USDT can be frozen by their issuers. Circle froze USDC in sanctioned Tornado Cash contracts in 2022. ETH, WETH and wstETH can't be frozen.": "USDC 和 USDT 可被其发行方冻结。2022 年，Circle 冻结了受制裁的 Tornado Cash 合约中的 USDC。ETH、WETH 和 wstETH 无法被冻结。",
+  "Issuers can freeze USDC, USDT and EURC. If an issuer blocks the pool, idle withdrawals of that token can stop.": "发行方可以冻结 USDC、USDT 和 EURC。如果发行方封锁资金池，该代币的闲置余额可能无法提取。",
   "United States Constitution": "美国宪法",
   "Use": "使用",
   "Use a SEAL payment address for private transfers.": "隐私转账请使用 SEAL 收款地址。",

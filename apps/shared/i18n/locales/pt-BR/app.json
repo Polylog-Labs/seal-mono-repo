@@ -5194,5 +5194,6 @@
   "Keep your 24 recovery words. You’ll need them if you lose this device.": "Guarde suas 24 palavras de recuperação. Você vai precisar delas se perder este dispositivo.",
   "Try your passkey again or restore with your 24 recovery words.": "Tente usar sua chave de acesso de novo ou restaure a conta com as 24 palavras de recuperação.",
   "This passkey is the only way to unlock this account here.": "Esta chave de acesso é a única forma de desbloquear esta conta aqui.",
-  "Your device password will unlock this account.": "A senha do dispositivo vai desbloquear esta conta."
+  "Your device password will unlock this account.": "A senha do dispositivo vai desbloquear esta conta.",
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "O SEAL é fornecido no estado em que se encontra, sem garantias. Você pode perder todos os seus fundos. O SEAL não ressarcirá as perdas."
 }

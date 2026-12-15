@@ -4,6 +4,7 @@ import mock from "../../test-support/sepolia-config.json";
 import type { DepositAddress } from "@seal-pool/sdk";
 import type { Config } from "../types";
 import type { DepositSweepStatus } from "../exchange-deposit";
+import { depositRiskNotices } from "../deposit-risk";
 import {
   DepositFromExchange,
   ExchangeDepositAddress,
@@ -214,6 +215,43 @@ it("says what to send and on which network", () => {
   expect(renderAddress(testnet, "aave")).toContain(
     "Your assets will earn variable Aave yield.",
   );
+});
+
+it.each(["USDC", "USDT", "EURC"])(
+  "warns about issuer controls for %s",
+  (symbol) => {
+    const config = { ...testnet, chainId: 1 };
+    expect(depositRiskNotices(config, { symbol })[1]).toContain(
+      "idle withdrawals",
+    );
+    expect(depositRiskNotices(testnet, { symbol })).toEqual([]);
+  },
+);
+it.each(["ETH", "WETH", "wstETH", "WBTC"])(
+  "shows only the general notice for %s",
+  (symbol) => {
+    expect(
+      depositRiskNotices({ ...testnet, chainId: 1 }, { symbol }),
+    ).toHaveLength(1);
+  },
+);
+it.each([1, 8453])(
+  "shows the loss notice before a mainnet QR code on chain %i",
+  (chainId) => {
+    const text = renderAddress({ ...testnet, chainId });
+    expect(text).toContain(
+      "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses. Issuers can freeze USDC, USDT and EURC. If an issuer blocks the pool, idle withdrawals of that token can stop. Preparing the QR code",
+    );
+  },
+);
+
+it.each([
+  { chainId: 84532 },
+  { chainId: 1, local: true },
+  { chainId: 8453, preview: true },
+  { chainId: 1, fork: { blockNumber: 1, blockHash: "0x01" } },
+])("omits the mainnet notice for simulated and test deposits %j", (network) => {
+  expect(renderAddress({ ...testnet, ...network })).not.toContain("without warranty");
 });
 
 it("speaks of exchange withdrawals only when Ethereum mainnet enables them", () => {

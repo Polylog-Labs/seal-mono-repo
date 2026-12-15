@@ -1,16 +1,13 @@
 import { en } from "../../shared/i18n/core.ts";
 
-/**
- * The one place the issuer-freeze wording lives, so it can change in one edit (after the pool
- * redeems straight to the recipient, the wording changes).
- */
+/** The exposure applies to all three tokens, including their idle positions. */
 export const ISSUER_FREEZE_NOTE = en(
-  "USDC and USDT can be frozen by their issuers. Circle froze USDC in sanctioned Tornado Cash contracts in 2022. ETH, WETH and wstETH can't be frozen.",
+  "Issuers can freeze USDC, USDT and EURC. If an issuer blocks the pool, idle withdrawals of that token can stop.",
 );
 
-const FREEZABLE = new Set(["USDC", "USDT"]);
+const FREEZABLE = new Set(["USDC", "USDT", "EURC"]);
 export const issuerCanFreeze = (symbol: string | undefined) =>
   Boolean(symbol && FREEZABLE.has(symbol));
-/** The note for `symbol`, or undefined when its issuer can't freeze it. */
+/** The notice for a supported issuer-controlled stablecoin. */
 export const issuerFreezeNote = (symbol: string | undefined) =>
   issuerCanFreeze(symbol) ? ISSUER_FREEZE_NOTE : undefined;
