@@ -68,10 +68,12 @@ export function AppWelcome({
   }
   return (
     <section className="app-welcome" aria-labelledby="app-welcome-title">
-      <div className="app-welcome-art" aria-hidden="true">
-        <img src="/illustrations/seal-privacy.webp" alt="" />
-      </div>
-      <div className="app-welcome-copy">
+      <div className="app-welcome-hero">
+        <img
+          className="app-welcome-art"
+          src="/illustrations/seal-privacy.webp"
+          alt=""
+        />
         <strong className="app-welcome-wordmark">
           {"seal"}
           <span>.</span>
