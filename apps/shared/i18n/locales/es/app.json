@@ -5185,5 +5185,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "El intercambio se liquidó. Actualiza tu cuenta para ver tu nuevo saldo.",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "No pudimos confirmar el intercambio. Todavía puede liquidarse. Tus notas quedan reservadas hasta las {0}. Actualiza tu cuenta y revisa tu saldo antes de volver a operar.",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "No pudimos confirmar el intercambio. Actualiza tu cuenta y revisa tu saldo antes de volver a operar.",
-  "Invalid setup code.": "Código de configuración no válido."
+  "Invalid setup code.": "Código de configuración no válido.",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "Tu llave de acceso desbloquea SEAL aquí. Guarda tus 24 palabras de recuperación para restaurar la cuenta en otro dispositivo.",
+  "Closes the account at once, in every SEAL tab.": "Bloquea la cuenta de inmediato en todas las pestañas de SEAL.",
+  "Continue with {method}": "Continuar con {method}",
+  "Continue with a passkey": "Continuar con una llave de acceso",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "Esta llave de acceso no puede desbloquear la billetera aquí. Usa una contraseña del dispositivo.",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "Guarda tus 24 palabras de recuperación. Las necesitarás si pierdes este dispositivo.",
+  "Try your passkey again or restore with your 24 recovery words.": "Vuelve a usar tu llave de acceso o restaura la cuenta con tus 24 palabras de recuperación.",
+  "This passkey is the only way to unlock this account here.": "Esta llave de acceso es la única forma de desbloquear esta cuenta aquí.",
+  "Your device password will unlock this account.": "La contraseña del dispositivo desbloqueará esta cuenta."
 }

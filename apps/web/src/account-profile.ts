@@ -92,6 +92,7 @@ export async function saveAccountProfile(session: Session): Promise<boolean> {
 
 /** An account saved on this device, as the switcher and the unlock screen show it. */
 export interface SavedAccount {
+  passkeyOnly?: true;
   id: string;
   /** As saved, and as its account file carries it. */
   name: string;

@@ -182,7 +182,8 @@ export function PasswordCheck({
           if (ok) {
             recordPasswordCheck(session.address);
             const record = await readAccessRecord(session.address);
-            if (record) noteDevicePassword(password, record.password.kdf);
+            if (record?.password)
+              noteDevicePassword(password, record.password.kdf);
           }
           setResult(ok ? "match" : "mismatch");
         });

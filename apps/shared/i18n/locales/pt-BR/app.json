@@ -5185,5 +5185,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "A troca foi concluída. Atualize sua conta para ver o novo saldo.",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Não foi possível confirmar a troca. Ela ainda pode ser concluída. Suas notas ficam reservadas até as {0}. Atualize sua conta e confira seu saldo antes de negociar de novo.",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Não foi possível confirmar a troca. Atualize sua conta e confira seu saldo antes de negociar de novo.",
-  "Invalid setup code.": "Código de configuração inválido."
+  "Invalid setup code.": "Código de configuração inválido.",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "Sua chave de acesso desbloqueia o SEAL aqui. Guarde suas 24 palavras de recuperação para restaurar a conta em outro dispositivo.",
+  "Closes the account at once, in every SEAL tab.": "Bloqueia a conta na hora em todas as abas do SEAL.",
+  "Continue with {method}": "Continuar com {method}",
+  "Continue with a passkey": "Continuar com uma chave de acesso",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "Esta chave de acesso não pode desbloquear a carteira aqui. Use uma senha do dispositivo.",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "Guarde suas 24 palavras de recuperação. Você vai precisar delas se perder este dispositivo.",
+  "Try your passkey again or restore with your 24 recovery words.": "Tente usar sua chave de acesso de novo ou restaure a conta com as 24 palavras de recuperação.",
+  "This passkey is the only way to unlock this account here.": "Esta chave de acesso é a única forma de desbloquear esta conta aqui.",
+  "Your device password will unlock this account.": "A senha do dispositivo vai desbloquear esta conta."
 }

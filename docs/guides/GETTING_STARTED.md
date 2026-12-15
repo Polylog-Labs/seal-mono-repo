@@ -21,7 +21,9 @@ the sandbox, which needs no wallet and no tokens.
 
 ## Your account
 
-Choose **Create account** and set a device password. Your account is ready. You can choose
+Choose **Get started** beside **Open an account**. On a supported phone you can use a passkey
+such as **Face ID** without setting a SEAL password. You can also use a device password on any
+device. Once your account is ready, choose
 **Do this later** to explore. Before receiving money, save your recovery PDF offline. Open the PDF
 and enter the six-digit setup code in SEAL. The check happens on this device.
 

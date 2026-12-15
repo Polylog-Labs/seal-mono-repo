@@ -5287,5 +5287,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "Обмен прошёл. Обновите аккаунт, чтобы увидеть новый баланс.",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Не удалось подтвердить обмен. Он ещё может пройти. Ваши ноты зарезервированы до {0}. Прежде чем снова торговать, обновите аккаунт и проверьте баланс.",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Не удалось подтвердить обмен. Прежде чем снова торговать, обновите аккаунт и проверьте баланс.",
-  "Invalid setup code.": "Неверный код настройки."
+  "Invalid setup code.": "Неверный код настройки.",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "Ключ доступа открывает Сил в этом браузере. Сохраните 24 слова восстановления, чтобы восстановить аккаунт на другом устройстве.",
+  "Closes the account at once, in every SEAL tab.": "Сразу блокирует аккаунт во всех вкладках Сила.",
+  "Continue with {method}": "Продолжить с {method}",
+  "Continue with a passkey": "Продолжить с ключом доступа",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "Этот ключ доступа не может открыть кошелёк в этом браузере. Используйте пароль устройства.",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "Сохраните 24 слова восстановления. Они понадобятся, если вы потеряете устройство.",
+  "Try your passkey again or restore with your 24 recovery words.": "Попробуйте ключ доступа ещё раз или восстановите аккаунт с помощью 24 слов.",
+  "This passkey is the only way to unlock this account here.": "Этот ключ доступа — единственный способ открыть аккаунт в этом браузере.",
+  "Your device password will unlock this account.": "Этот аккаунт будет открываться с помощью пароля устройства."
 }

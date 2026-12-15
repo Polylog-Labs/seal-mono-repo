@@ -65,7 +65,7 @@ const DIRECTORY = "seal:account-directory";
 
 /**
  * Local account lifetime, independent of any wallet or RPC. Private accounts
- * open only by their device password. The unlock lasts until the person stops
+ * open with their password or passkey. The unlock lasts until the person stops
  * using SEAL (account-session): a reload, a new tab or moving around the app
  * keeps it; the auto-lock delay with no sign of the person in any tab, closing
  * every tab, quitting the browser, a new release, or Lock (in any tab) ends it.
@@ -185,7 +185,7 @@ export function useAccountAccess(
             switchBusyMessage(accountLabel(accountsRef.current, open.address)),
           );
         // One resumable account per tab, which takes the last one's place; other tabs keep theirs.
-        // The device password's key stays: it opens every account here.
+        // The device password's key stays for accounts sharing that password.
         const attempt = generation.current;
         await rememberUnlock(next.address, vaultKey);
         if (

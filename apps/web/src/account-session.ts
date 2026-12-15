@@ -303,7 +303,7 @@ let unlockGeneration = 0;
 let handoverClosed = false;
 
 /**
- * One device password opens every account on this device: each account's vault key is wrapped
+ * Password-backed accounts share a device password. Each of their vault keys is wrapped
  * under the key it derives (one Argon2id salt for all). While an account is unlocked that key is
  * held here too, so another account opens without asking again. It goes with the vault key, and is
  * never stored or handed to another page: a reload, locking, the auto-lock delay and leaving the

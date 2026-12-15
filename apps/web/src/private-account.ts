@@ -64,8 +64,11 @@ import {
 import { recoveryDigest } from "./account-backup-status";
 import {
   forgetPasskeyCredential,
+  newPasskeyPrf,
   validatePasskeyUnlock,
   wrapForPasskey,
+  wrapWithPrf,
+  type RegisteredPasskey,
   type NewPasskey,
   type PasskeyUnlock,
 } from "./passkey-unlock";
@@ -75,8 +78,8 @@ import type { AccountVault, Config, Session } from "./types";
 /**
  * Private accounts: 24 recovery words are the root (docs/protocol/ACCOUNT_STATE.md). Every key,
  * and the vault key that encrypts this device's copy and every account file, derives from them.
- * One short device password wraps every account's vault key on this device only (one Argon2id salt
- * for all, so the key it derives opens each of them).
+ * Password-backed accounts share a device password. An account created with only a passkey
+ * keeps just the passkey wrap, independent of any other account on this device.
  * Nothing here talks to a server, and neither the words nor the device password leave the device.
  */
 export const DEFAULT_ACCOUNT_NAME = "Private account";
@@ -84,22 +87,25 @@ const ACCESS = "seal:account-access:";
 const accessKey = (id: string) => `${ACCESS}${id}`;
 
 /** What this device keeps to unlock an account without its file. */
-export interface AccessRecord {
+interface AccessIdentity {
   format: "seal-account-access";
-  version: 2;
   id: string;
   name: string;
   createdAt: number;
-  /** Exactly the header of the newest account file: Argon2id-wrapped vault key. */
-  password: AccountFileHeader;
-  /** The same vault key wrapped under this device's passkey, if passkey unlock is on (passkey-unlock.ts). */
-  passkey?: PasskeyUnlock;
 }
+
+/** Version 2 always has a password. Version 3 requires an independently usable passkey. */
+export type AccessRecord = AccessIdentity &
+  (
+    | { version: 2; password: AccountFileHeader; passkey?: PasskeyUnlock }
+    | { version: 3; password?: never; passkey: PasskeyUnlock }
+  );
 export interface SavedPrivateAccount {
+  passkeyOnly?: true;
   id: string;
   name: string;
 }
-/** How this device's copy is opened: its device password, the only way in. */
+/** Password credentials for accounts that have them. */
 export type AccountUnlock = { password: string };
 /** The decrypted contents of an account file (account-file.ts, version 4). */
 const isId = (value: unknown): value is string =>
@@ -112,7 +118,7 @@ function validateRecord(value: unknown, id?: string): AccessRecord {
   if (
     !record ||
     record.format !== "seal-account-access" ||
-    record.version !== 2 ||
+    (record.version !== 2 && record.version !== 3) ||
     !isId(record.id) ||
     (id !== undefined && record.id !== id) ||
     !validName(record.name) ||
@@ -134,6 +140,11 @@ function validateRecord(value: unknown, id?: string): AccessRecord {
     )
   )
     throw new Error("Unsupported saved account access format.");
+  if (record.version === 3) {
+    if ("password" in record)
+      throw new Error("Unsupported saved account access format.");
+    return { ...record, passkey: validatePasskeyUnlock(record.passkey) };
+  }
   const { passkey, ...rest } = record;
   return {
     ...rest,
@@ -219,6 +230,7 @@ export async function listAccountRecords(): Promise<
           id: record.id,
           name: record.name,
           createdAt: record.createdAt,
+          ...(record.version === 3 ? { passkeyOnly: true as const } : {}),
         });
     } catch {
       /* A damaged record is skipped; restoring its file replaces it. */
@@ -266,6 +278,7 @@ export async function deviceKeyFromPassword(
 ): Promise<DeviceKey> {
   const tried: AccountKdf[] = [];
   for (const record of await accessRecords()) {
+    if (!record.password) continue;
     const kdf = record.password.kdf;
     if (tried.some((done) => sameKdf(done, kdf))) continue;
     tried.push(kdf);
@@ -291,7 +304,8 @@ export async function openWithDeviceKey(
   device: DeviceKey,
 ) {
   const record = await readAccessRecord(id);
-  if (!record || !sameKdf(record.password.kdf, device.kdf)) return null;
+  if (!record?.password || !sameKdf(record.password.kdf, device.kdf))
+    return null;
   let raw: Uint8Array;
   try {
     raw = await unwrapVaultKeyBytes(record.password, device.key);
@@ -322,7 +336,7 @@ export async function adoptDeviceKey(
   device: DeviceKey,
 ) {
   await updateAccessRecord(id, async (record) =>
-    !record || sameKdf(record.password.kdf, device.kdf)
+    !record?.password || sameKdf(record.password.kdf, device.kdf)
       ? null
       : { ...record, password: await wrapForDevice(raw, device) },
   );
@@ -336,7 +350,7 @@ export async function adoptDeviceKey(
 export async function shareDevicePassword(password: string, device: DeviceKey) {
   let moved = 0;
   for (const record of await accessRecords()) {
-    if (sameKdf(record.password.kdf, device.kdf)) continue;
+    if (!record.password || sameKdf(record.password.kdf, device.kdf)) continue;
     let raw: Uint8Array;
     try {
       raw = await unwrapVaultKeyBytes(
@@ -389,6 +403,7 @@ export async function unlockVaultKeyBytes(
   record: AccessRecord,
   unlock: AccountUnlock,
 ): Promise<Uint8Array> {
+  if (!record.password) throw new WrongPasswordError();
   return unwrapVaultKeyBytes(
     record.password,
     await deriveWrappingKey(unlock.password, record.password.kdf),
@@ -462,6 +477,7 @@ export async function unlockPrivateAccount(
     throw new Error(
       "This account isn’t saved on this device. Restore it from your account file.",
     );
+  if (!record.password) throw new WrongPasswordError();
   const device: DeviceKey = {
     kdf: record.password.kdf,
     key: await deriveWrappingKey(unlock.password, record.password.kdf),
@@ -491,6 +507,7 @@ export async function checkedDeviceKey(
 ): Promise<DeviceKey> {
   const record = await readAccessRecord(id);
   if (!record) throw new Error("This account isn’t saved on this device.");
+  if (!record.password) throw new WrongPasswordError();
   const device = {
     kdf: record.password.kdf,
     key: await deriveWrappingKey(password, record.password.kdf),
@@ -518,7 +535,7 @@ export async function savePasskeyUnlock(
       throw new Error("This passkey was made for another account.");
     const record = await readAccessRecord(session.address);
     if (!record) throw new Error("This account isn’t saved on this device.");
-    if (!sameKdf(device.kdf, record.password.kdf))
+    if (!record.password || !sameKdf(device.kdf, record.password.kdf))
       throw new Error("Enter your device password to turn on passkey unlock.");
     raw = await unwrapVaultKeyBytes(record.password, device.key);
     await opensSavedVault(session, raw);
@@ -529,6 +546,8 @@ export async function savePasskeyUnlock(
       (latest) => {
         if (!latest)
           throw new Error("This account isn’t saved on this device.");
+        if (!latest.password || !sameKdf(device.kdf, latest.password.kdf))
+          throw new WrongPasswordError();
         replaced = latest.passkey?.credentialId;
         return { ...latest, passkey };
       },
@@ -551,6 +570,10 @@ export async function disablePasskeyUnlock(id: string) {
   let removed: string | undefined;
   await updateAccessRecord(id, (record) => {
     if (!record?.passkey) return null;
+    if (!record.password)
+      throw new Error(
+        "This passkey is the only way to unlock this account here.",
+      );
     removed = record.passkey.credentialId;
     const { passkey: _, ...rest } = record;
     return rest;
@@ -572,13 +595,12 @@ export async function checkPassword(id: string, password: string) {
 }
 
 /** A new account, held in memory until it is saved on this device. */
-export interface NewAccount {
+interface NewVault {
   config: Config;
   id: string;
   name: string;
   createdAt: number;
   vault: AccountVault;
-  header: AccountFileHeader;
   vaultKey: CryptoKey;
   /** The vault key's bytes (derived from the words), kept until the account is saved. */
   rawKey: Uint8Array;
@@ -586,6 +608,10 @@ export interface NewAccount {
   phrase: string;
   /** Words drawn on this device, so no relayer can hold a copy yet. */
   fresh: boolean;
+}
+
+export interface NewAccount extends NewVault {
+  header: AccountFileHeader;
   /** The device password's key, which wraps this account's vault key. */
   device: DeviceKey;
 }
@@ -669,6 +695,21 @@ export async function prepareNewAccount(
     phrase?: string;
   } = {},
 ): Promise<NewAccount> {
+  const account = await prepareVault(config, options);
+  try {
+    const device = await deviceKeyFor(devicePassword, options.cost);
+    const header = await wrapForDevice(account.rawKey, device);
+    return { ...account, device, header };
+  } catch (error) {
+    discardNewAccount(account);
+    throw error;
+  }
+}
+
+async function prepareVault(
+  config: Config,
+  options: { name?: string; phrase?: string },
+): Promise<NewVault> {
   const name = (options.name ?? DEFAULT_ACCOUNT_NAME).trim();
   if (!validName(name)) throw new Error("Choose a name of 1–64 characters.");
   const phrase = normalizeRootPhrase(options.phrase ?? createRootPhrase());
@@ -679,20 +720,16 @@ export async function prepareNewAccount(
   if (!options.phrase) vault.announcedPayments = [];
   const rawKey = new Uint8Array(root.vaultKey);
   try {
-    const device = await deviceKeyFor(devicePassword, options.cost);
-    const header = await wrapForDevice(rawKey, device);
     return {
       config,
       id,
       name,
       createdAt,
       vault,
-      header,
       vaultKey: await importVaultKey(rawKey),
       rawKey,
       phrase,
       fresh: !options.phrase,
-      device,
     };
   } catch (error) {
     rawKey.fill(0);
@@ -711,6 +748,45 @@ async function deviceKeyFor(
 }
 
 export async function finishNewAccount(account: NewAccount): Promise<Session> {
+  return saveNewVault(account, { version: 2, password: account.header });
+}
+
+/** Only save after a verified passkey assertion. No password or password-derived key exists. */
+export async function finishPasskeyAccount(
+  config: Config,
+  name: string,
+  { credentialId, salt, prf: registrationPrf }: RegisteredPasskey,
+) {
+  // Creation can return a PRF result even if the next sign-in will fail. Exercise
+  // the same verified assertion as a future unlock before creating any wallet.
+  registrationPrf?.fill(0);
+  const prf = await newPasskeyPrf({ credentialId, salt });
+  let account: NewVault | undefined;
+  try {
+    account = await prepareVault(config, { name });
+    const passkey = await wrapWithPrf(
+      prf,
+      account.rawKey,
+      account.id,
+      credentialId,
+      salt,
+    );
+    const session = await saveNewVault(account, { version: 3, passkey });
+    return { session, vaultKey: account.rawKey };
+  } catch (error) {
+    discardNewAccount(account);
+    throw error;
+  } finally {
+    prf.fill(0);
+  }
+}
+
+async function saveNewVault(
+  account: NewVault,
+  access:
+    | { version: 2; password: AccountFileHeader }
+    | { version: 3; passkey: PasskeyUnlock },
+): Promise<Session> {
   const session = await openIndependentAccount(
     account.config,
     account.vault,
@@ -729,11 +805,10 @@ export async function finishNewAccount(account: NewAccount): Promise<Session> {
       account.id,
       () => ({
         format: "seal-account-access",
-        version: 2,
+        ...access,
         id: account.id,
         name: account.name,
         createdAt: account.createdAt,
-        password: account.header,
       }),
       { guard: () => assertUnlocked(session), replaceDamaged: true },
     );
@@ -745,7 +820,7 @@ export async function finishNewAccount(account: NewAccount): Promise<Session> {
   }
 }
 
-export function discardNewAccount(account: NewAccount | undefined) {
+export function discardNewAccount(account: NewVault | undefined) {
   account?.rawKey.fill(0);
 }
 
@@ -838,14 +913,7 @@ async function restoreAccount(
       devicePassword === null
         ? null
         : await deviceKeyFor(devicePassword, options.cost);
-    const record: AccessRecord = {
-      format: "seal-account-access",
-      version: 2,
-      id,
-      name,
-      createdAt,
-      password: device ? await wrapForDevice(raw, device) : existing!.password,
-    };
+    const password = device ? await wrapForDevice(raw, device) : null;
     const current = options.current?.address === id ? options.current : null;
     let session: Session;
     if (current) {
@@ -887,14 +955,19 @@ async function restoreAccount(
       session.name = name;
       await saveVault(session);
       // A rename since `existing` was read keeps its name: this device's name wins.
-      if (devicePassword !== null)
+      if (password)
         await updateAccessRecord(
           id,
           // The vault key is the words', so a passkey set up here still opens it.
-          (latest) =>
-            latest
-              ? { ...record, name: latest.name, passkey: latest.passkey }
-              : record,
+          (latest) => ({
+            format: "seal-account-access",
+            version: 2,
+            id,
+            name: latest?.name ?? name,
+            createdAt,
+            password,
+            passkey: latest?.passkey,
+          }),
           { guard: () => assertUnlocked(session), replaceDamaged: true },
         );
       rememberAccount(config, session);
@@ -1043,6 +1116,10 @@ export async function changePassword(
   assertUnlocked(session);
   const record = await readAccessRecord(session.address);
   if (!record) throw new Error("This account isn’t saved on this device.");
+  if (!record.password)
+    throw new Error(
+      "This passkey is the only way to unlock this account here.",
+    );
   const current: DeviceKey | null =
     "phrase" in unlock
       ? options.device && sameKdf(options.device.kdf, record.password.kdf)
@@ -1068,7 +1145,7 @@ export async function changePassword(
         await updateAccessRecord(
           other.id,
           async (latest) => {
-            if (!latest || !sameKdf(latest.password.kdf, current.kdf))
+            if (!latest?.password || !sameKdf(latest.password.kdf, current.kdf))
               return null;
             const key = await unwrapVaultKeyBytes(latest.password, current.key);
             try {
@@ -1085,6 +1162,7 @@ export async function changePassword(
       async (latest) => {
         if (!latest)
           throw new Error("This account isn’t saved on this device.");
+        if (!latest.password) throw new WrongPasswordError();
         return { ...latest, password: await wrapForDevice(raw, next) };
       },
       { guard: () => assertUnlocked(session) },

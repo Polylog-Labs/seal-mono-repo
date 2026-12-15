@@ -7510,6 +7510,15 @@ export function PositionApp({
             : t("Open an account")
       }
       onLockedClick={accountBusy ? undefined : unlock}
+      welcome={
+        !access.session && !accountOpening && !savedLocked
+          ? {
+              create: () => setAccountPanel("create"),
+              restore: () => setAccountPanel("restore"),
+              disabled: accountBusy,
+            }
+          : undefined
+      }
       balanceLabel={t("Your total balance · Reference USD")}
       apr={accountFigures.apr}
       netApy={accountFigures.netApy}
@@ -7543,7 +7552,7 @@ export function PositionApp({
             ? t("Private account open on this device")
             : savedLocked
               ? t("Saved on this device · Unlock to see your balance")
-              : t("Deposit, or open an account you already have")
+              : t("Restore with recovery words")
       }
       interactiveHighlight
       account={

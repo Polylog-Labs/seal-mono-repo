@@ -4983,5 +4983,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "兑换已结算。请刷新账户查看最新余额。",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "暂时无法确认兑换是否已结算。这笔兑换仍有可能结算。你的票据会保留到 {0}。再次交易前，请刷新账户并核对余额。",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "暂时无法确认兑换是否已结算。再次交易前，请刷新账户并核对余额。",
-  "Invalid setup code.": "设置码无效。"
+  "Invalid setup code.": "设置码无效。",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "通行密钥可在此处解锁 SEAL。请保存 24 个助记词，以便在其他设备上恢复账户。",
+  "Closes the account at once, in every SEAL tab.": "立即在所有 SEAL 标签页中锁定账户。",
+  "Continue with {method}": "使用 {method} 继续",
+  "Continue with a passkey": "使用通行密钥继续",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "此通行密钥无法在这里解锁钱包。请使用设备密码。",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "请保存 24 个助记词。如果设备丢失，你会需要它们。",
+  "Try your passkey again or restore with your 24 recovery words.": "请重试通行密钥，或用 24 个助记词恢复账户。",
+  "This passkey is the only way to unlock this account here.": "此通行密钥是在这里解锁此账户的唯一方式。",
+  "Your device password will unlock this account.": "使用设备密码即可解锁此账户。"
 }

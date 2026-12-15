@@ -15,7 +15,12 @@ import { headerAccount } from "../../saved-accounts";
 import { sealAddressLabel } from "../SealAddressChip";
 import { AccountAvatar } from "./AccountAvatar";
 import { WrongPasswordError, importVaultKey } from "../../account-file";
-import { PasskeyCancelledError, passkeyVaultKey } from "../../passkey-unlock";
+import {
+  PasskeyCancelledError,
+  PasskeyMismatchError,
+  PasskeyUnsupportedError,
+  passkeyVaultKey,
+} from "../../passkey-unlock";
 import {
   PasskeyIcon,
   unlockWithPasskeyLabel,
@@ -62,7 +67,9 @@ export function AccountWelcomeChoices({
           <span>
             <strong>{t("Create a new account")}</strong>
             <small>
-              {t("Choose a device password, then save your recovery file.")}
+              {t(
+                "No email or wallet needed. You can save your recovery file now or later.",
+              )}
             </small>
           </span>
         </button>
@@ -123,6 +130,7 @@ export function UnlockAccount({
     unusual: boolean;
   }>();
   const account = accounts.find((entry) => entry.id === selected);
+  const passkeyOnly = account?.passkeyOnly === true;
   const supported = usePasskeySupport();
   const saved = useSavedPasskey(account?.id);
   /** Passkey unlock is on and this browser can do it: it comes first, the password below. */
@@ -173,13 +181,18 @@ export function UnlockAccount({
       raw = undefined;
       await onUnlocked(session, vaultKey);
     } catch (failure) {
-      setFallback(true);
+      setFallback(!passkeyOnly);
       setError(
-        failure instanceof PasskeyCancelledError
-          ? en(
-              "Passkey unlock was cancelled. Enter your device password instead.",
-            )
-          : accountError(failure),
+        passkeyOnly &&
+          (failure instanceof PasskeyCancelledError ||
+            failure instanceof PasskeyUnsupportedError ||
+            failure instanceof PasskeyMismatchError)
+          ? en("Try your passkey again or restore with your 24 recovery words.")
+          : failure instanceof PasskeyCancelledError
+            ? en(
+                "Passkey unlock was cancelled. Enter your device password instead.",
+              )
+            : accountError(failure),
       );
     } finally {
       raw?.fill(0);
@@ -313,7 +326,25 @@ export function UnlockAccount({
           </span>
         </p>
       )}
-      {phone ? (
+      {passkeyOnly ? (
+        known &&
+        (passkey ? (
+          <button
+            type="button"
+            className="button primary full-width"
+            disabled={!!working}
+            onClick={() => void unlockWithPasskey()}
+          >
+            <PasskeyIcon size={22} /> {unlockWithPasskeyLabel()}
+          </button>
+        ) : (
+          <p role="alert">
+            {t(
+              "Try your passkey again or restore with your 24 recovery words.",
+            )}
+          </p>
+        ))
+      ) : phone ? (
         <MobileUnlockMethods
           ready={known}
           passkey={passkey}
@@ -416,7 +447,10 @@ export function UnlockAccount({
               className="text-button"
               onClick={() => restore()}
             >
-              <KeyRound size={15} /> {t("Forgot it? Use your recovery words")}
+              <KeyRound size={15} />{" "}
+              {passkeyOnly
+                ? t("Restore with recovery words")
+                : t("Forgot it? Use your recovery words")}
             </button>
             <button type="button" className="text-button" onClick={create}>
               <Plus size={15} /> {t("Create a new account")}

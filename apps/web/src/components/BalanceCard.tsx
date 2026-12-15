@@ -3,7 +3,15 @@ import type { Config } from "../types";
 import { DesktopBalanceSummary } from "./DesktopBalanceSummary";
 import { MobileBalanceSummary } from "./MobileBalanceSummary";
 import { usePhoneLayout } from "../../../shared/use-phone-layout";
-import { Eye, EyeOff, Info, Layers3, Lock } from "lucide-react";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Info,
+  Layers3,
+  Lock,
+  RotateCcw,
+} from "lucide-react";
 import { AnimatedBalance, LiveBalance } from "../LiveBalance";
 import { apyFromApr } from "../math";
 import type { SimulatedBalanceDisplay } from "../balance-display";
@@ -64,6 +72,8 @@ export interface BalanceCardProps {
   locked?: boolean;
   /** Opens or unlocks the account from the locked balance. */
   onLockedClick?: () => void;
+  /** First visit only. Open signup directly without asking for a deposit. */
+  welcome?: { create: () => void; restore: () => void; disabled: boolean };
   rateSource?: string;
   exampleRate?: boolean;
   /** Public TVL grows before the account yield fee is collected. */
@@ -109,6 +119,7 @@ export function BalanceCard(props: BalanceCardProps) {
     unavailableLabel = en("Balance not synced"),
     locked = false,
     onLockedClick,
+    welcome,
     displayApr,
     paused = false,
     simulation,
@@ -155,6 +166,7 @@ export function BalanceCard(props: BalanceCardProps) {
       )}
     </div>
   );
+  const firstVisit = locked && !loading && !pool && welcome;
   const figure =
     disconnected && !hidden && !pool ? (
       <LiveBalance
@@ -164,6 +176,17 @@ export function BalanceCard(props: BalanceCardProps) {
       />
     ) : loading || (pool && (unavailable || !valuationComplete)) ? (
       skeleton
+    ) : firstVisit ? (
+      <div className="balance-welcome">
+        <h3 data-testid="private-balance">{say(unavailableLabel)}</h3>
+        <button
+          type="button"
+          onClick={firstVisit.create}
+          disabled={firstVisit.disabled}
+        >
+          {t("Get started")} <ArrowRight size={17} aria-hidden="true" />
+        </button>
+      </div>
     ) : locked && onLockedClick ? (
       <button
         type="button"
@@ -302,7 +325,16 @@ export function BalanceCard(props: BalanceCardProps) {
         <p className="balance-valuation-note">{say(valuationNote)}</p>
       )}
       <div className="earning-status">
-        {!showStatus ? (
+        {firstVisit ? (
+          <button
+            type="button"
+            className="balance-restore"
+            disabled={firstVisit.disabled}
+            onClick={firstVisit.restore}
+          >
+            <RotateCcw size={15} aria-hidden="true" /> {say(status)}
+          </button>
+        ) : !showStatus ? (
           <span
             className="balance-skeleton balance-skeleton-status"
             aria-hidden="true"

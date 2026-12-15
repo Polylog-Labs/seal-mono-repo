@@ -291,16 +291,12 @@ export function RestoreAccountFlow({
             <p className="field-note">{say(found.backupNote)}</p>
           )}
           {device ? (
-            <p>
-              {t(
-                "Your device password unlocks it, as it does your other accounts.",
-              )}
-            </p>
+            <p>{t("Your device password will unlock this account.")}</p>
           ) : (
             <>
               <p>
                 {t(
-                  "Choose a device password. It locks your accounts in this browser only.",
+                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />

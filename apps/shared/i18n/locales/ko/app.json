@@ -4983,5 +4983,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "스왑이 정산됐어요. 계정을 새로고침해 변경된 잔액을 확인하세요.",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "스왑 정산을 확인하지 못했어요. 아직 정산될 수 있어요. 노트는 {0}까지 예약된 상태로 유지돼요. 다시 거래하기 전에 계정을 새로고침하고 잔액을 확인하세요.",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "스왑 정산을 확인하지 못했어요. 다시 거래하기 전에 계정을 새로고침하고 잔액을 확인하세요.",
-  "Invalid setup code.": "잘못된 설정 코드예요."
+  "Invalid setup code.": "잘못된 설정 코드예요.",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "패스키로 여기에서 SEAL을 열 수 있어요. 다른 기기에서 계정을 복구하려면 복구 단어 24개를 보관하세요.",
+  "Closes the account at once, in every SEAL tab.": "모든 SEAL 탭에서 계정을 즉시 잠가요.",
+  "Continue with {method}": "{method}(으)로 계속하기",
+  "Continue with a passkey": "패스키로 계속하기",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "여기서는 이 패스키로 지갑을 열 수 없어요. 기기 비밀번호를 사용하세요.",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "기기를 잃어버릴 경우에 대비해 복구 단어 24개를 보관하세요.",
+  "Try your passkey again or restore with your 24 recovery words.": "패스키로 다시 시도하거나 복구 단어 24개로 계정을 복구하세요.",
+  "This passkey is the only way to unlock this account here.": "여기서는 이 패스키로만 계정을 열 수 있어요.",
+  "Your device password will unlock this account.": "기기 비밀번호로 이 계정을 열 수 있어요."
 }

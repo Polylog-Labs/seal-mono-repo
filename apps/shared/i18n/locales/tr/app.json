@@ -5084,5 +5084,14 @@
   "The swap settled. Refresh your account to see your updated balance.": "Takas tamamlandı. Yeni bakiyenizi görmek için hesabınızı yenileyin.",
   "We couldn’t confirm the swap. It may still settle. Your notes stay reserved until {0}. Refresh your account and check your balance before trading again.": "Takası onaylayamadık. Takas hâlâ gerçekleşebilir. Notlarınız saat {0} olana kadar ayrılmış kalır. Tekrar işlem yapmadan önce hesabınızı yenileyin ve bakiyenizi kontrol edin.",
   "We couldn’t confirm the swap. Refresh your account and check your balance before trading again.": "Takası onaylayamadık. Tekrar işlem yapmadan önce hesabınızı yenileyin ve bakiyenizi kontrol edin.",
-  "Invalid setup code.": "Kurulum kodu geçersiz."
+  "Invalid setup code.": "Kurulum kodu geçersiz.",
+  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.": "Geçiş anahtarınız burada SEAL’in kilidini açar. Hesabınızı başka bir cihazda geri yüklemek için 24 kurtarma kelimenizi saklayın.",
+  "Closes the account at once, in every SEAL tab.": "Hesabı tüm SEAL sekmelerinde hemen kilitler.",
+  "Continue with {method}": "{method} ile devam et",
+  "Continue with a passkey": "Geçiş anahtarıyla devam et",
+  "This passkey can’t unlock a wallet here. Use a device password instead.": "Bu geçiş anahtarı burada cüzdanı açamıyor. Cihaz parolası kullanın.",
+  "Keep your 24 recovery words. You’ll need them if you lose this device.": "24 kurtarma kelimenizi saklayın. Bu cihazı kaybederseniz onlara ihtiyacınız olacak.",
+  "Try your passkey again or restore with your 24 recovery words.": "Geçiş anahtarınızı tekrar deneyin veya 24 kurtarma kelimenizle hesabınızı geri yükleyin.",
+  "This passkey is the only way to unlock this account here.": "Burada bu hesabın kilidini yalnızca bu geçiş anahtarıyla açabilirsiniz.",
+  "Your device password will unlock this account.": "Cihaz parolanız bu hesabın kilidini açacak."
 }

@@ -6,11 +6,22 @@ import {
   Printer,
   ShieldAlert,
 } from "lucide-react";
+import { PasskeyIcon } from "./PasskeyUnlock";
+import {
+  PasskeyCancelledError,
+  PasskeyMismatchError,
+  PasskeyUnsupportedError,
+  forgetPasskeyCredential,
+  passkeyMethod,
+  registerPasskey,
+  type RegisteredPasskey,
+} from "../../passkey-unlock";
 import { nextAccountName } from "../../account-names";
 import {
   deviceKeyFromPassword,
   discardNewAccount,
   finishNewAccount,
+  finishPasskeyAccount,
   listAccountRecords,
   prepareNewAccount,
   recoveryPhrase,
@@ -393,15 +404,13 @@ export function RecoveryFileSteps({
   );
 }
 
-/**
- * Setup: a device password, then the recovery file and its check. The account is made and
- * saved on this device at the first step; the recovery file can wait, but every deposit waits
- * for it.
- */
+/** A new account is usable before its optional recovery check. */
 export function CreateAccountFlow({
   config,
   device,
-  hasAccounts,
+  hasDevicePassword,
+  mobilePasskeys,
+  nextName,
   open,
   onBusy,
   onCreated,
@@ -416,13 +425,15 @@ export function CreateAccountFlow({
    * as a new session (use-account-access.ts). The steps after creation save through that one.
    */
   open: Session | null;
-  /** Other accounts are saved here: the new one takes their device password. */
-  hasAccounts: boolean;
+  hasDevicePassword: boolean;
+  /** Undefined only while checking the mobile platform authenticator. */
+  mobilePasskeys: boolean | undefined;
+  nextName: string;
   onBusy: (busy: boolean) => void;
   onCreated: (
     session: Session,
     vaultKey: Uint8Array,
-    device: DeviceKey,
+    device?: DeviceKey,
   ) => Promise<void>;
   done: () => void;
 }) {
@@ -432,7 +443,13 @@ export function CreateAccountFlow({
   });
   /** The device password, typed while every account is locked. */
   const [current, setCurrent] = useState("");
-  const asks = device ? "nothing" : hasAccounts ? "current" : "new";
+  const asks = device ? "nothing" : hasDevicePassword ? "current" : "new";
+  const [usePassword, setUsePassword] = useState(false);
+  const [pending, setPending] = useState<RegisteredPasskey>();
+  const method = passkeyMethod();
+  const passkeyLabel = method
+    ? t("Continue with {method}", { method })
+    : t("Continue with a passkey");
   const ready =
     asks === "nothing" || (asks === "current" ? !!current : chosen.ready);
   const [working, setWorking] = useState("");
@@ -442,9 +459,97 @@ export function CreateAccountFlow({
   const session = created && open?.address === created.address ? open : created;
   const account = useRef<NewAccount | undefined>(undefined);
   useEffect(() => () => discardNewAccount(account.current), []);
+  // A cancelled second prompt can be retried with a fresh tap on iOS. Only
+  // abandon an unsaved credential, never one that already protects a wallet.
+  const waiting = useRef<RegisteredPasskey | undefined>(undefined);
+  function abandonPending() {
+    if (waiting.current)
+      void forgetPasskeyCredential(waiting.current.credentialId);
+    waiting.current = undefined;
+  }
+  useEffect(() => abandonPending, []);
+  async function createWithPasskey() {
+    if (working) return;
+    setWorking(en("Waiting for your passkey…"));
+    setError("");
+    onBusy(true);
+    let made = waiting.current;
+    waiting.current = undefined;
+    try {
+      // Keep WebAuthn directly on the tap. No password, KDF or storage reads first.
+      made ??= await registerPasskey(nextName);
+      const { session, vaultKey } = await finishPasskeyAccount(
+        config,
+        nextName,
+        made,
+      );
+      made = undefined;
+      setPending(undefined);
+      await onCreated(session, vaultKey);
+      setCreated(session);
+    } catch (failure) {
+      if (made && failure instanceof PasskeyCancelledError) {
+        waiting.current = made;
+        setPending(made);
+      } else {
+        if (made) void forgetPasskeyCredential(made.credentialId);
+        setPending(undefined);
+        setError(
+          failure instanceof PasskeyUnsupportedError ||
+            failure instanceof PasskeyMismatchError
+            ? en(
+                "This passkey can’t unlock a wallet here. Use a device password instead.",
+              )
+            : accountError(failure),
+        );
+      }
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
+  const showPasskey = !usePassword && (mobilePasskeys || pending);
   return (
     <div className="account-flow">
-      {!created && (
+      {!created && mobilePasskeys === undefined && !pending && (
+        <Working label={en("Waiting for your passkey…")} />
+      )}
+      {!created && showPasskey && (
+        <div className="account-step account-passkey-signup">
+          <span className="account-step-icon">
+            <PasskeyIcon size={28} />
+          </span>
+          <p className="account-lede">
+            {pending
+              ? t("One more check: confirm the new passkey.")
+              : t(
+                  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                )}
+          </p>
+          <button
+            type="button"
+            className="button primary full-width"
+            disabled={!!working}
+            onClick={() => void createWithPasskey()}
+          >
+            {pending ? t("Confirm") : passkeyLabel}
+          </button>
+          <button
+            type="button"
+            className="button secondary full-width"
+            disabled={!!working}
+            onClick={() => {
+              abandonPending();
+              setPending(undefined);
+              setUsePassword(true);
+              setError("");
+            }}
+          >
+            {t("Use device password")}
+          </button>
+        </div>
+      )}
+      {!created && !showPasskey && mobilePasskeys !== undefined && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -491,17 +596,13 @@ export function CreateAccountFlow({
           </p>
           {asks === "nothing" && (
             <p className="account-lede">
-              {t(
-                "Your device password unlocks it, as it does your other accounts.",
-              )}
+              {t("Your device password will unlock this account.")}
             </p>
           )}
           {asks === "current" && (
             <>
               <p className="account-lede">
-                {t(
-                  "Enter your device password. It unlocks every account in this browser, this one too.",
-                )}
+                {t("Your device password will unlock this account.")}
               </p>
               <SecretField
                 label={t("Device password")}
@@ -531,6 +632,21 @@ export function CreateAccountFlow({
           >
             {t("Create account")}
           </button>
+          {mobilePasskeys && (
+            <button
+              type="button"
+              className="text-button account-back"
+              disabled={!!working}
+              onClick={() => {
+                setUsePassword(false);
+                setError("");
+                setChosen({ password: "", ready: false });
+                setCurrent("");
+              }}
+            >
+              <PasskeyIcon /> {passkeyLabel}
+            </button>
+          )}
         </form>
       )}
       {session && (

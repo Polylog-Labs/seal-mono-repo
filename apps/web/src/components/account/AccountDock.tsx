@@ -4,6 +4,8 @@ import { Modal } from "../Modal";
 import { selectedAccount } from "../../account-access";
 import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
+import { nextAccountName } from "../../account-names";
+import { touchDevice } from "./AccountFlowParts";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
 import { RestoreAccountFlow } from "./RestoreAccountFlow";
 import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
@@ -140,6 +142,12 @@ export function AccountDock({
   );
   const openName = accountLabel(access.accounts, switching);
   const mobileUnlock = phone && panel === "open" && unlockable.length > 0;
+  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop.
+  const mobileSignup =
+    panel === "create" &&
+    touchDevice() &&
+    /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent);
+  const passkeyOnly = unlockable.some((account) => account.passkeyOnly);
   const [title, subtitle] =
     panel === "open" && !unlockable.length
       ? [
@@ -175,7 +183,11 @@ export function AccountDock({
     <Modal
       key={panel}
       title={panel === "create" && created ? t("Your account is ready") : title}
-      subtitle={mobileUnlock && !switching ? undefined : subtitle}
+      subtitle={
+        panel === "open" && ((mobileUnlock && !switching) || passkeyOnly)
+          ? undefined
+          : subtitle
+      }
       close={close}
       locked={busy}
       compact
@@ -214,7 +226,11 @@ export function AccountDock({
         <CreateAccountFlow
           config={config}
           device={device}
-          hasAccounts={access.accounts.length > 0}
+          hasDevicePassword={access.accounts.some(
+            (account) => !account.passkeyOnly,
+          )}
+          mobilePasskeys={mobileSignup ? passkeys : false}
+          nextName={nextAccountName(access.accounts)}
           open={session}
           onBusy={setBusy}
           onCreated={async (...args) => {
