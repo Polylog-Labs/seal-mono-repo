@@ -1,0 +1,13 @@
+{
+  "implementation": "baseline",
+  "statement": "three",
+  "proof_bytes": 84412,
+  "calldata_bytes": 87460,
+  "gas": 4304972,
+  "creation": 8684978,
+  "data_creation": 4484896,
+  "verifier_bytes": 18427,
+  "constraints_bytes": 21365,
+  "data_bytes": 20653,
+  "floor": 3427150
+}
