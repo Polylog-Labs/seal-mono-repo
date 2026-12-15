@@ -2,13 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID unlocks your SEAL account on this iPhone. Your face never leaves the device, and SEAL never sees it.</string>
+	<string>Use Face ID to unlock your SEAL account on this device. SEAL never receives your facial data.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>SEAL uses the camera only to scan QR codes: an address, a payment link, or your account shown by SEAL on another device. Nothing it sees leaves this device.</string>
-	<!-- Downloads (the account file, statements) open the share sheet, where Save to Files puts
-	     them anywhere. Should the sheet fail to open, they go to the app's Documents folder,
-	     shown in the Files app as On My iPhone, SEAL, as do the files saved there before. -->
+	<string>Scan a QR code to receive an address, a payment link, or an account from another device. Camera images stay on this device.</string>
+	<!-- Existing files in Documents remain available to their owners. New exports stay in
+	     private temporary storage until the owner chooses a destination. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

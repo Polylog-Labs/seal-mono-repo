@@ -140,10 +140,17 @@ for (const path of ["/", "/sandbox"]) {
           label,
         ).toBe(true);
       }
-      if (path === "/") {
-        await firstFrames(page, "Overview");
-        // Deposited assets are always listed; the projection opens beside the
-        // page on request and closes again.
+      await firstFrames(page, "Overview");
+      if (path === "/" && width === 390) {
+        // An unopened account has no figures to project.
+        await expect(
+          page.locator(".overview-assets, .activity-panel"),
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: "Get started" }),
+        ).toBeVisible();
+      } else {
+        // Check the projection in a populated sandbox too, on both layouts.
         await expect(
           page.getByRole("region", { name: "Asset balances" }),
         ).toBeVisible();

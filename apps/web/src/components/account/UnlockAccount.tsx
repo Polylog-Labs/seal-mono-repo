@@ -132,7 +132,8 @@ export function UnlockAccount({
   }>();
   const account = accounts.find((entry) => entry.id === selected);
   const passkeyOnly = account?.passkeyOnly === true;
-  const supported = usePasskeySupport();
+  // Earlier Mac development builds may have an existing Touch ID unlock.
+  const supported = usePasskeySupport(true);
   const saved = useSavedPasskey(account?.id);
   /** Passkey unlock is on and this browser can do it: it comes first, the password below. */
   const passkey = Boolean(supported && saved);

@@ -4,6 +4,7 @@ import {
   type PriceSource,
 } from "../price-preferences";
 import { en, say, t } from "../../../shared/i18n/core";
+import { appShell } from "../platform/shell";
 import "./price-settings.css";
 
 const SOURCES: { value: PriceSource; label: string }[] = [
@@ -23,9 +24,13 @@ export function PriceSettings() {
           <strong>{t("Portfolio values")}</strong>
           <p>
             {source === "binance"
-              ? t(
-                  "Refresh supported assets from Binance every minute. Other assets use SEAL’s cached price feed.",
-                )
+              ? appShell
+                ? t(
+                    "Refresh supported assets from Binance every minute. Other assets use on-chain prices from your RPC.",
+                  )
+                : t(
+                    "Refresh supported assets from Binance every minute. Other assets use SEAL’s cached price feed.",
+                  )
               : t(
                   "Read Chainlink and Aave price oracles through your RPC. No price service is contacted.",
                 )}
@@ -50,9 +55,13 @@ export function PriceSettings() {
       </div>
       <p className="fine-print">
         {source === "binance"
-          ? t(
-              "Binance and SEAL’s feed can see your IP address. Wallet addresses, holdings and balances are never sent. Binance estimates treat 1 USDT as $1; WETH uses ETH’s market price.",
-            )
+          ? appShell
+            ? t(
+                "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.",
+              )
+            : t(
+                "Binance and SEAL’s feed can see your IP address. Wallet addresses, holdings and balances are never sent. Binance estimates treat 1 USDT as $1; WETH uses ETH’s market price.",
+              )
           : t(
               "Your RPC sees which price feeds are read, as it sees your other reads. Each feed has its own update interval. XAUT uses the gold price, which pauses at weekends and can differ from the token’s trading price.",
             )}{" "}

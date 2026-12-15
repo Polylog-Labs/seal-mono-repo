@@ -8,7 +8,7 @@ import { en } from "../../../../shared/i18n/core";
 /** One click: the file is encrypted under the account password already. */
 export async function downloadAccountFile(session: Session) {
   const { text, exportedAt, digest } = await exportAccountFile(session);
-  downloadText(
+  await downloadText(
     datedDownloadName("account", session.name, exportedAt, "json"),
     text,
   );

@@ -5,7 +5,10 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  CirclePlay,
   ExternalLink,
+  FlaskConical,
+  KeyRound,
   Lock,
   ShieldCheck,
   TrendingUp,
@@ -23,6 +26,10 @@ import { PaymentSoundSetting } from "./PaymentSoundSetting";
 import { AutoCollectSetting } from "./AutoCollectSetting";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
+import { Rich } from "../../../shared/i18n/Rich";
+import { useMobileLayout } from "../../../shared/use-phone-layout";
+import { appShell } from "../platform/shell";
+import { useDeployments } from "../deployment-context";
 import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
 import "./overview.css";
@@ -44,6 +51,7 @@ export function AccountWelcome({
   illustration = illustrations.overview,
   onDismiss,
   long = false,
+  allClear = false,
 }: {
   title: string;
   description: string;
@@ -54,10 +62,12 @@ export function AccountWelcome({
   onDismiss?: () => void;
   /** A longer title and text: a smaller heading and wider lines. */
   long?: boolean;
+  allClear?: boolean;
 }) {
   return (
     <section
       className={`peace-card${long ? " peace-card-long" : ""}`}
+      data-all-clear={allClear || undefined}
       aria-live="polite"
     >
       <FlowingBackground variant="illustration" />
@@ -101,6 +111,134 @@ export function AccountWelcome({
         height="260"
         fetchPriority="high"
       />
+    </section>
+  );
+}
+
+/** Use the network switcher's normal disconnect and history handling. */
+function TrySandbox({ disabled }: { disabled: boolean }) {
+  const deployments = useDeployments();
+  const demo = deployments?.catalog.deployments.find(
+    (entry) => entry.preview && entry.chainId === 1,
+  );
+  const [switching, setSwitching] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const description = useId();
+  if (!deployments || !demo) return null;
+  return (
+    <>
+      <button
+        className="try-sandbox"
+        type="button"
+        disabled={disabled || switching}
+        aria-label={t("Try sandbox")}
+        aria-describedby={description}
+        onClick={async () => {
+          setSwitching(true);
+          setFailed(false);
+          try {
+            await deployments.select(demo.deploymentId);
+          } catch {
+            setFailed(true);
+          } finally {
+            setSwitching(false);
+          }
+        }}
+      >
+        <CirclePlay aria-hidden="true" size={21} />
+        <span>
+          <strong>{t("Try sandbox")}</strong>
+          <span id={description}>
+            {t(
+              "Try private savings and payments with demo funds. No wallet needed.",
+            )}
+          </span>
+        </span>
+        <ChevronRight aria-hidden="true" size={17} />
+      </button>
+      {failed && (
+        <p role="alert">{t("Couldn’t switch networks. Try again.")}</p>
+      )}
+    </>
+  );
+}
+
+/** Keep signup and recovery in view on mobile, including in landscape. */
+export function FirstVisit({
+  testnet,
+  deposit,
+  open,
+  disabled,
+  illustration,
+}: {
+  testnet: boolean;
+  deposit: () => void;
+  open: () => void;
+  disabled: boolean;
+  illustration: string;
+}) {
+  const mobile = useMobileLayout();
+  const options = (
+    <button className="text-button" disabled={disabled} onClick={open}>
+      <span>
+        <Rich
+          text="Already have an account? <a>Open or restore it</a>"
+          tags={{
+            a: (text) => <span className="peace-link-action">{text}</span>,
+          }}
+        />
+      </span>
+    </button>
+  );
+  if (!mobile && !appShell)
+    return (
+      <AccountWelcome
+        long
+        badge={t("PRIVATE SAVINGS")}
+        title={t("Deposit assets to start using your shielded account")}
+        description={t(
+          "Your assets earn yield while they stay private. Swap, send or withdraw them privately whenever you like, with 0% protocol fees on deposits, transfers and withdrawals.",
+        )}
+        illustration={illustration}
+        action={
+          <div className="peace-actions">
+            <button className="button primary" onClick={deposit}>
+              {t("Deposit assets")}
+            </button>
+            {options}
+          </div>
+        }
+      />
+    );
+  const NetworkIcon = testnet ? FlaskConical : ShieldCheck;
+  return (
+    <section className="account-intro" aria-label={t("Before you start")}>
+      <div>
+        <NetworkIcon aria-hidden="true" size={21} />
+        <div>
+          <h2>{testnet ? t("Testnet") : t("Private transfers")}</h2>
+          <p>
+            {testnet
+              ? t("Use test tokens only. They have no real value.")
+              : t(
+                  "Transfers within SEAL are private. Deposits and withdrawals are public.",
+                )}
+          </p>
+        </div>
+      </div>
+      <TrySandbox disabled={disabled} />
+      <div>
+        <KeyRound aria-hidden="true" size={21} />
+        <div>
+          <h2>{t("Recovery words")}</h2>
+          <p>
+            {t(
+              "Keep your 24 words safe. Anyone with them can open your account.",
+            )}
+          </p>
+        </div>
+      </div>
+      {options}
     </section>
   );
 }
@@ -253,8 +391,6 @@ export function AccountPreferences({
       <div className="panel-heading">
         <h2>{t("Your experience")}</h2>
       </div>
-      <PaymentSoundSetting />
-      <AutoCollectSetting />
       <div className="setting-row">
         <div>
           <strong>{t("Appearance")}</strong>
@@ -262,6 +398,8 @@ export function AccountPreferences({
         </div>
         <AppearanceControl value={theme} onChange={setTheme} />
       </div>
+      <PaymentSoundSetting />
+      <AutoCollectSetting />
       <div className="setting-row">
         <div className="seal-preview-label">
           <SealMascot celebration={celebration} />

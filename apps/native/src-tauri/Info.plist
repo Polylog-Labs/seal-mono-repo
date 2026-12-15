@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>SEAL uses the camera only to scan QR codes: an address, a payment link, or your account shown by SEAL on another device. Nothing it sees leaves this device.</string>
+	<string>Scan a QR code to receive an address, a payment link, or an account from another device. Camera images stay on this device.</string>
 </dict>
 </plist>

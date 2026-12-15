@@ -1,5 +1,6 @@
 import { FileText, LockKeyhole, Plus, ShieldCheck } from "lucide-react";
 import { useDeployments } from "../deployment-context";
+import { statementScreening } from "../deposit-screening";
 import { AmlReportTable } from "./AmlExplainer";
 import { ReportGenerator } from "./ReportGenerator";
 import { StatementVerifier } from "./StatementVerifier";
@@ -39,7 +40,7 @@ export function AmlPage({
   return (
     <div className="aml-page" data-account={account}>
       <header className="aml-page-header">
-        <h2>{t("Generate a proof of funds report")}</h2>
+        <h2>{t("Proof of funds")}</h2>
         <p>
           {t(
             "Create a statement of your SEAL activity, proved with your account’s key, or verify a report you received.",
@@ -48,7 +49,11 @@ export function AmlPage({
       </header>
       <div className="aml-columns">
         {yours ? (
-          <ReportGenerator config={config} session={session} />
+          <ReportGenerator
+            key={session.address}
+            config={config}
+            session={session}
+          />
         ) : (
           <section className="panel aml-generate" aria-labelledby="aml-yours">
             <div className="aml-card-head">
@@ -95,9 +100,13 @@ export function AmlPage({
             <div>
               <h3 id="aml-verify">{t("Verify a report")}</h3>
               <p>
-                {t(
-                  "Check the report against the blockchain and screen its funding addresses.",
-                )}
+                {statementScreening
+                  ? t(
+                      "Check the report against the blockchain and screen its funding addresses.",
+                    )
+                  : t(
+                      "Check the report against the blockchain. Funding addresses aren’t screened.",
+                    )}
               </p>
             </div>
           </div>

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "扫描二维码，从其他设备接收地址、付款链接或账户。相机图像仅保留在本设备上。";
+"NSFaceIDUsageDescription" = "在本设备上使用面容 ID 解锁 SEAL 账户。SEAL 不会接收你的面部数据。";

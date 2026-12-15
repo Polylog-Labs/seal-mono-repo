@@ -1,5 +1,21 @@
-/* The top bar's "More ⌄": a tab of the bar in words, like Hyperliquid's, holding its secondary
-   pages. Phones keep the six dots for the tools; their pages are in the bottom bar's More. */
+/* The top bar holds secondary pages on desktop and quick settings on phones. */
+@media (max-width: 760px) {
+  .topnav .nav-menu-footer {
+    flex-wrap: wrap;
+    padding-inline: 0;
+    gap: 4px;
+  }
+  .topnav .nav-menu-footer > .language-picker {
+    flex-basis: 100%;
+    order: -1;
+  }
+  .topnav .nav-menu-row {
+    min-height: 44px;
+    font-size: 16px;
+    width: 100%;
+    gap: 12px;
+  }
+}
 .nav-menu-trigger.nav-more {
   display: inline-flex;
   align-items: center;

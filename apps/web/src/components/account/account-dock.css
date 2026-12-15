@@ -761,3 +761,29 @@ main > .recovery-notice {
     grid-template-rows: repeat(12, auto);
   }
 }
+
+@media (max-width: 760px) {
+  .account-dock .account-flow .account-lede {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .account-dock .secret-field > label,
+  .account-dock .account-flow .text-button,
+  .account-dock .own-recovery-words summary {
+    font-size: 14px;
+  }
+  .account-dock .secret-input input {
+    min-height: 48px;
+    background: var(--surface);
+    border-radius: 13px;
+  }
+  .account-dock .account-flow .button.primary {
+    min-height: 48px;
+    font-size: 16px;
+    border-radius: 14px;
+  }
+  .account-dock .account-flow .text-button,
+  .account-dock .recovery-words-toggle {
+    min-height: 44px;
+  }
+}

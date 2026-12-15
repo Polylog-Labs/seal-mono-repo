@@ -56,6 +56,7 @@ const POOL = new Contract(
   seal.pool,
   [
     "function totalShares(uint256) view returns (uint256)",
+    "function aTokenOf(address) view returns (address)",
     "function nullifierSpent(bytes32) view returns (bool)",
     "event Transact(bytes32 indexed nf0,bytes32 indexed nf1,bytes32 cm0,bytes32 cm1,bytes32 cm2,uint256 firstIndex,bytes32 memoHash,bytes32 hint)",
     "function commitRoot() returns (bytes32)",
@@ -157,6 +158,9 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     const bob = await person(browser);
     contexts.push(alice.context, bob.context);
     await expect(balances(alice.page)).toBeVisible({ timeout: 120_000 });
+    await expect(balances(alice.page)).toHaveText(
+      "Assets you deposit will appear here.",
+    );
 
     // 1. Deposits: ETH and USDC, idle and Aave.
     const ethIdle = positionOf("ETH", "idle").id;
@@ -431,8 +435,11 @@ async function withdrawAaveUsdc(
     }
     expect(fee).toBeGreaterThan(0n);
     expect(receipt.from.toLowerCase()).toBe(environment.executor.toLowerCase());
+    // SealPool._redeemAave withdraws the underlying directly from the reserve
+    // to each beneficiary. Neither USDC transfer goes through idle pool funds.
+    const reserve = await POOL.aTokenOf(position.token);
     const payments = await usdc.queryFilter(
-      usdc.filters.Transfer(seal.pool, relayer),
+      usdc.filters.Transfer(reserve, relayer),
       receipt.blockNumber,
       receipt.blockNumber,
     );

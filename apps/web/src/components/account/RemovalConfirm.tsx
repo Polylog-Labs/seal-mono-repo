@@ -13,6 +13,7 @@ import {
   useSavedPasskey,
 } from "./PasskeyUnlock";
 import { SecretField } from "./PasswordFields";
+import { appShell } from "../../platform/shell";
 import { en, say, t } from "../../../../shared/i18n/core";
 import "./clear-account.css";
 
@@ -53,7 +54,7 @@ export function RemovalConfirm({
   });
   const [{ verification, id }, setStep] = useState(start);
   const account = accounts.find((entry) => entry.id === id);
-  const supported = usePasskeySupport();
+  const supported = usePasskeySupport(true);
   const saved = useSavedPasskey(account?.id);
   const known = supported === false || (supported && saved !== undefined);
   const [usePassword, setUsePassword] = useState(false);
@@ -85,7 +86,9 @@ export function RemovalConfirm({
     setError("");
     setWorking(
       passkey
-        ? t("Waiting for your passkey…")
+        ? appShell
+          ? t("Waiting for Face ID or Touch ID…")
+          : t("Waiting for your passkey…")
         : t("Checking your device password…"),
     );
     setPassword("");
@@ -113,7 +116,13 @@ export function RemovalConfirm({
           failure instanceof PasskeyMismatchError)
       )
         setError(
-          en("Try your passkey again or restore with your 24 recovery words."),
+          appShell
+            ? en(
+                "Try Face ID or Touch ID again, or restore with your 24 recovery words.",
+              )
+            : en(
+                "Try your passkey again or restore with your 24 recovery words.",
+              ),
         );
       else failed(failure, en("The account data could not be removed."));
     }
@@ -142,7 +151,7 @@ export function RemovalConfirm({
             );
           }}
         >
-          {t("Download account file first")}
+          {appShell ? t("Save a copy") : t("Download account file first")}
         </button>
       )}
       <label className="clear-account-check">
@@ -197,9 +206,13 @@ export function RemovalConfirm({
         )}
         {known && !passkey && account?.passkeyOnly && (
           <p role="alert">
-            {t(
-              "Try your passkey again or restore with your 24 recovery words.",
-            )}
+            {appShell
+              ? t(
+                  "Try Face ID or Touch ID again, or restore with your 24 recovery words.",
+                )
+              : t(
+                  "Try your passkey again or restore with your 24 recovery words.",
+                )}
           </p>
         )}
         {known && !passkey && !account?.passkeyOnly && (

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Başka bir cihazdan adres, ödeme bağlantısı veya hesap almak için QR kodunu tarayın. Kamera görüntüleri bu cihazda kalır.";
+"NSFaceIDUsageDescription" = "Bu cihazda SEAL hesabınızın kilidini Face ID ile açın. SEAL yüz verilerinizi hiçbir zaman almaz.";

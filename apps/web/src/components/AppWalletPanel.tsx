@@ -127,7 +127,13 @@ export default function AppWalletPanel({
       setKey("");
       setMode("list");
       onAdded(
-        openWallet(record, updated, config.chainId, () => accountRpc(config)),
+        openWallet(
+          record,
+          updated,
+          config.chainId,
+          () => accountRpc(config),
+          config.tokens,
+        ),
       );
     } catch (failure) {
       setError((failure as Error).message);
@@ -435,7 +441,7 @@ export default function AppWalletPanel({
             hide={t("Hide private key")}
             value={key}
             onChange={setKey}
-            autoComplete="current-password"
+            autoComplete="off"
             disabled={!!working}
             autoFocus
           />
@@ -469,7 +475,7 @@ export default function AppWalletPanel({
       {session && !exporting && (
         <p className="fine-print">
           {t(
-            "Wallets are saved with your account, encrypted: your account file and its backups carry them, and only your recovery words open those. SEAL shows every transaction for review before a wallet sends it.",
+            "Your account file and backups store your wallets encrypted. To restore an imported wallet, keep an up-to-date backup and your recovery words, or keep the original seed phrase or private key.",
           )}
         </p>
       )}

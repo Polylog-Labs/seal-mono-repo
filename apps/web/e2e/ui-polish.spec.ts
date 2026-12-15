@@ -304,7 +304,9 @@ for (const theme of ["light", "blue"]) {
     await expect(
       header.getByRole("button", { name: "Help", exact: true }),
     ).toHaveCount(0);
-    await header.getByRole("button", { name: "More", exact: true }).click();
+    await header
+      .getByRole("button", { name: "Quick settings", exact: true })
+      .click();
     const tools = page.locator(".nav-menu-panel");
     await expect(
       tools.getByRole("button", { name: "How SEAL works" }),
@@ -546,7 +548,7 @@ for (const mode of ["idle", "aave"] as const) {
   });
 }
 
-test("the phone Overview keeps the account card, action tiles and floating tabs together", async ({
+test("the phone Overview keeps signup, action tiles and edge-to-edge tabs together", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 440, height: 879 });
@@ -554,13 +556,20 @@ test("the phone Overview keeps the account card, action tiles and floating tabs 
   const top = page.locator(".overview-top");
   const actions = top.getByRole("navigation", { name: "Account actions" });
   const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
-  await expect(top.locator(".balance-card-bottom")).toBeVisible();
-  await expect(top.locator(".peace-text p").first()).toBeVisible();
+  await expect(top.locator(".balance-welcome")).toBeVisible();
+  await expect(
+    top.getByRole("link", { name: "Privacy policy" }),
+  ).toHaveAttribute("href", "https://sealpool.app/privacy");
+  await expect(top.locator(".balance-card-bottom")).toBeHidden();
+  await expect(
+    top.getByRole("region", { name: "Before you start" }),
+  ).toContainText("Keep your 24 words safe");
   await expect(actions).toBeInViewport();
   await expect(tabs).toBeInViewport();
   const bounds = await tabs.boundingBox();
-  expect(bounds!.x).toBeGreaterThan(0);
-  expect(bounds!.y + bounds!.height).toBeLessThan(879);
+  expect(bounds!.x).toBe(0);
+  expect(bounds!.width).toBe(440);
+  expect(bounds!.y + bounds!.height).toBe(879);
   await expect(actions.getByRole("button")).toHaveText([
     "Deposit",
     "Swap",
@@ -569,7 +578,7 @@ test("the phone Overview keeps the account card, action tiles and floating tabs 
     "Withdraw",
   ]);
   await expect(
-    top.locator(".balance-card + .quick-actions + .peace-card"),
+    top.locator(".balance-card + .quick-actions + .account-intro"),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     440,
@@ -673,7 +682,7 @@ test("the language menu stays on a phone's screen", async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page
       .getByRole("banner")
-      .getByRole("button", { name: /^More/ })
+      .getByRole("button", { name: "Quick settings" })
       .click();
     await page.getByRole("button", { name: "Language", exact: true }).click();
     const box = (await page

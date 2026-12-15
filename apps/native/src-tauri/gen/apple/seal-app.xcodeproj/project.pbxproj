@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0E7395176766CD4F547D81CB /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 81DA0B40FAF6609CF9DF88E0 /* Metal.framework */; };
 		0FA45C09B0538940F4D8EB7A /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F777588853C128A18D2C5A2A /* QuartzCore.framework */; };
+		1132055C59768EB348598F00 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 120CAA3591CB347067271869 /* InfoPlist.strings */; };
 		11FD4EE0AEF93736B7A1D3F9 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6CBB06E0DAF085D2F387B719 /* main.mm */; };
 		3AD15045A954B8C1D86C0AA0 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B1527B2600AD402E9BF9371 /* WebKit.framework */; };
 		421CD8705C4BBFF8449DB912 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47DA1A890FC2F79965E80459 /* MetalKit.framework */; };
@@ -18,10 +19,25 @@
 		6D5087C719468E6E72466E67 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 116BAFFA6CAD3CDDCE4608FC /* Security.framework */; };
 		6F305A2721A63D89A9327FA5 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2D1579CCAB2DCE9C2622C81 /* CoreGraphics.framework */; };
 		87F5117A7E43175E3BF6F0CF /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A76578F528DC16DAA1BEE00B /* UIKit.framework */; };
+		A658364D29ED1181FB81A053 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C44EAED1242F30A52CBF159C /* PrivacyInfo.xcprivacy */; };
+		B0907EAACFCB21DFF8D1A458 /* SEALUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003EF198B96A8952051FB12E /* SEALUITests.swift */; };
+		B6AD21F049CAB7FA9C8D092C /* seal-build-inputs.json in Resources */ = {isa = PBXBuildFile; fileRef = 112F54006EBEEECFC03313F2 /* seal-build-inputs.json */; };
 		E382DE266F0969B82E8C62BF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D47516EF182CB27B70C6961E /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		CAB3726BDBBC13523FA591A9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 13145F647BA97D17AAF84159 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8AFB9F0EE6C8E591CAC3145D;
+			remoteInfo = "seal-app_iOS";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		003EF198B96A8952051FB12E /* SEALUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SEALUITests.swift; sourceTree = "<group>"; };
+		112F54006EBEEECFC03313F2 /* seal-build-inputs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "seal-build-inputs.json"; sourceTree = "<group>"; };
 		116BAFFA6CAD3CDDCE4608FC /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		1B246D723F67AA6414F79F35 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		1F9C05834B4B76D3C75A3BA3 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
@@ -29,16 +45,28 @@
 		43D05D6D3E27E9AA08101CC9 /* seal-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "seal-app_iOS.entitlements"; sourceTree = "<group>"; };
 		47DA1A890FC2F79965E80459 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		4B1527B2600AD402E9BF9371 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		5F3A241F81AEB0A434FC057D /* smoke.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = smoke.js; sourceTree = "<group>"; };
 		60DF920FA86681758060D5B3 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		6A1C177D0B993C04E646A546 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		6CBB06E0DAF085D2F387B719 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		7B28438E9D46E9BDA0887586 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		81DA0B40FAF6609CF9DF88E0 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		8203BD8B26BD5CD1CD8B3FEF /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		91F13AD1D6276B4B2252BADE /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		92FD51E8CC7D363EE4137964 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		9EBCC03670EBAE8B02EB48BE /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		9EF96281EA83F3F14C1D8ADD /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		A06D3CF0FA8C01DCB24A49F8 /* SEALUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SEALUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2D1579CCAB2DCE9C2622C81 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		A54662DF2B9F9D1611EC522A /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A76578F528DC16DAA1BEE00B /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		A9000201A4B23B2353EC5B0B /* copies.rs */ = {isa = PBXFileReference; path = copies.rs; sourceTree = "<group>"; };
+		ACBDC5A49AA0A9A8A25DACB4 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C44EAED1242F30A52CBF159C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D47516EF182CB27B70C6961E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F3C45EB8621F8A20B70F3A15 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		F777588853C128A18D2C5A2A /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		FAE44086A5E09D0FBA4A97AC /* tr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		FB68CB30C2EBFB78F13EF7EE /* seal-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "seal-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -67,10 +95,12 @@
 				203081DD0208A992CAA34A25 /* assets */,
 				D47516EF182CB27B70C6961E /* Assets.xcassets */,
 				A54662DF2B9F9D1611EC522A /* LaunchScreen.storyboard */,
-				A567D86233C3C423956E096C /* Externals */,
+				69ED13026946DD2E48CFC62D /* .well-known */,
 				BFA666F56DF0C14556706A8F /* seal-app_iOS */,
 				8D628FA3EB01E210B4805EC9 /* Sources */,
 				A0DC9898A79126DFDA28A4D5 /* src */,
+				DE12359CC3251F83C10F6967 /* src-tauri */,
+				F762510277E9A3CD0DC83033 /* UITests */,
 				5DA49C8350733B26CB44FBF4 /* Frameworks */,
 				AE36232B59915AD9A9E8A791 /* Products */,
 			);
@@ -100,6 +130,15 @@
 			path = "seal-app";
 			sourceTree = "<group>";
 		};
+		69ED13026946DD2E48CFC62D /* .well-known */ = {
+			isa = PBXGroup;
+			children = (
+				112F54006EBEEECFC03313F2 /* seal-build-inputs.json */,
+			);
+			name = ".well-known";
+			path = "../../../../web/dist-app/.well-known";
+			sourceTree = "<group>";
+		};
 		8D628FA3EB01E210B4805EC9 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
@@ -111,24 +150,20 @@
 		A0DC9898A79126DFDA28A4D5 /* src */ = {
 			isa = PBXGroup;
 			children = (
+				A9000201A4B23B2353EC5B0B /* copies.rs */,
 				1F9C05834B4B76D3C75A3BA3 /* lib.rs */,
 				60DF920FA86681758060D5B3 /* main.rs */,
+				5F3A241F81AEB0A434FC057D /* smoke.js */,
 			);
 			name = src;
 			path = ../../src;
-			sourceTree = "<group>";
-		};
-		A567D86233C3C423956E096C /* Externals */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Externals;
 			sourceTree = "<group>";
 		};
 		AE36232B59915AD9A9E8A791 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				FB68CB30C2EBFB78F13EF7EE /* seal-app_iOS.app */,
+				A06D3CF0FA8C01DCB24A49F8 /* SEALUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -138,6 +173,7 @@
 			children = (
 				1B246D723F67AA6414F79F35 /* Info.plist */,
 				43D05D6D3E27E9AA08101CC9 /* seal-app_iOS.entitlements */,
+				120CAA3591CB347067271869 /* InfoPlist.strings */,
 			);
 			path = "seal-app_iOS";
 			sourceTree = "<group>";
@@ -150,9 +186,44 @@
 			path = bindings;
 			sourceTree = "<group>";
 		};
+		DE12359CC3251F83C10F6967 /* src-tauri */ = {
+			isa = PBXGroup;
+			children = (
+				C44EAED1242F30A52CBF159C /* PrivacyInfo.xcprivacy */,
+			);
+			name = "src-tauri";
+			path = ../..;
+			sourceTree = "<group>";
+		};
+		F762510277E9A3CD0DC83033 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				003EF198B96A8952051FB12E /* SEALUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		5101403F2A09C762D6C7D1B4 /* SEALUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6267716D7DA0CBB44C41749 /* Build configuration list for PBXNativeTarget "SEALUITests" */;
+			buildPhases = (
+				3A59E05E07B994D5FFC10730 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F7FA8BE13DA58FEE1FD66DA6 /* PBXTargetDependency */,
+			);
+			name = SEALUITests;
+			packageProductDependencies = (
+			);
+			productName = SEALUITests;
+			productReference = A06D3CF0FA8C01DCB24A49F8 /* SEALUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		8AFB9F0EE6C8E591CAC3145D /* seal-app_iOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E54CD8D77848395C975AB87F /* Build configuration list for PBXNativeTarget "seal-app_iOS" */;
@@ -182,6 +253,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					5101403F2A09C762D6C7D1B4 = {
+						TestTargetID = 8AFB9F0EE6C8E591CAC3145D;
+					};
 				};
 			};
 			buildConfigurationList = B3300EE9BE2B7531CA23AAE8 /* Build configuration list for PBXProject "seal-app" */;
@@ -190,6 +264,13 @@
 			knownRegions = (
 				Base,
 				en,
+				es,
+				ja,
+				ko,
+				"pt-BR",
+				ru,
+				tr,
+				"zh-Hans",
 			);
 			mainGroup = 2C31D91B93171539FF9DD830;
 			minimizedProjectReferenceProxies = 1;
@@ -199,6 +280,7 @@
 			projectRoot = "";
 			targets = (
 				8AFB9F0EE6C8E591CAC3145D /* seal-app_iOS */,
+				5101403F2A09C762D6C7D1B4 /* SEALUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -209,8 +291,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				E382DE266F0969B82E8C62BF /* Assets.xcassets in Resources */,
+				1132055C59768EB348598F00 /* InfoPlist.strings in Resources */,
 				432D8168CDDE7346EBD39B73 /* LaunchScreen.storyboard in Resources */,
+				A658364D29ED1181FB81A053 /* PrivacyInfo.xcprivacy in Resources */,
 				569E5BB97DD24421A9A6D16A /* assets in Resources */,
+				B6AD21F049CAB7FA9C8D092C /* seal-build-inputs.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,11 +321,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "node ../../../../../node_modules/.bin/tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${ARCHS:?}\n";
+			shellScript = "# Unsigned local verification can run without Tauri's CLI build server.\nif [ \"$CODE_SIGNING_ALLOWED\" = NO ] && [ -n \"${SEAL_UNSIGNED_RUST_LIBRARY:-}\" ]; then\n  set -eu\n  directory=\"$SRCROOT/Externals/arm64/$CONFIGURATION\"\n  mkdir -p \"$directory\"\n  install -m 644 \"$SEAL_UNSIGNED_RUST_LIBRARY\" \"$directory/libapp.a\"\n  exit 0\nfi\nnode ../../../../../node_modules/.bin/tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${ARCHS:?}\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3A59E05E07B994D5FFC10730 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0907EAACFCB21DFF8D1A458 /* SEALUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E0A7F3D4C65F96F318C8668F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -251,7 +344,51 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		F7FA8BE13DA58FEE1FD66DA6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8AFB9F0EE6C8E591CAC3145D /* seal-app_iOS */;
+			targetProxy = CAB3726BDBBC13523FA591A9 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		120CAA3591CB347067271869 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				F3C45EB8621F8A20B70F3A15 /* en */,
+				ACBDC5A49AA0A9A8A25DACB4 /* es */,
+				9EF96281EA83F3F14C1D8ADD /* ja */,
+				91F13AD1D6276B4B2252BADE /* ko */,
+				92FD51E8CC7D363EE4137964 /* pt-BR */,
+				6A1C177D0B993C04E646A546 /* ru */,
+				FAE44086A5E09D0FBA4A97AC /* tr */,
+				7B28438E9D46E9BDA0887586 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
 /* Begin XCBuildConfiguration section */
+		334CB7C53C51215561D4AA6D /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.sealpool.wallet.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "seal-app_iOS";
+			};
+			name = release;
+		};
 		66D26E400E51736909E9B68D /* debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -280,6 +417,24 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
+			};
+			name = debug;
+		};
+		CE9C33C25DA5808E53B16D25 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.sealpool.wallet.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "seal-app_iOS";
 			};
 			name = debug;
 		};
@@ -450,6 +605,15 @@
 			buildConfigurations = (
 				66D26E400E51736909E9B68D /* debug */,
 				F072493D7EE2865CFEA9173B /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		F6267716D7DA0CBB44C41749 /* Build configuration list for PBXNativeTarget "SEALUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE9C33C25DA5808E53B16D25 /* debug */,
+				334CB7C53C51215561D4AA6D /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;

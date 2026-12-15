@@ -5,6 +5,7 @@
  * that is running.
  */
 import { useEffect, useState } from "react";
+import { LegalLinks } from "./LegalLinks";
 import { appShell } from "../platform/shell";
 import type { NativeInfo } from "../platform/native";
 import { t } from "../../../shared/i18n/core";
@@ -20,7 +21,7 @@ const platform = ({ os, arch }: NativeInfo) =>
       ? "macOS · Apple silicon"
       : "macOS · Intel"
     : os === "ios"
-      ? "iPhone"
+      ? "iOS"
       : `${os} · ${arch}`;
 
 export function AboutPanel() {
@@ -91,6 +92,7 @@ export function AboutPanel() {
           </div>
         </div>
       )}
+      <LegalLinks />
       <p className="fine-print">
         {appShell
           ? t(

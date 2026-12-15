@@ -1,9 +1,18 @@
+import { openAssetAction } from "./fixtures/account-setup";
 import { navigateMobile } from "./mobile-navigation";
 import { openReviewPanel } from "./modal-review";
 import previewConfig from "../public/preview-config.json" with { type: "json" };
 import { serveSwapQuotes } from "./swap-quote-fixture";
 import { servePublicGas } from "./public-gas-fixture";
 import { test, expect, type Page } from "./fixtures/test";
+import {
+  serveOfflineRelayer,
+  serveSepoliaRpc,
+} from "./fixtures/sepolia-network";
+
+// The single-threaded helpers prepare the witness before worker proving.
+const proofHelpers = "**/prover/*/pkg/seal_wasm_bg.wasm";
+
 async function rates(page: Page, failed = false) {
   await page.route("**/api/market?kind=rates", async (route) => {
     expect(route.request().method()).toBe("GET");
@@ -46,7 +55,10 @@ function assetAction(page: Page, name: string) {
     .getByTestId("asset-USDC")
     .getByRole("button", { name: `${name} USDC`, exact: true });
 }
-async function action(page: Page, name: string) {
+async function action(
+  page: Page,
+  name: "Swap" | "Receive" | "Withdraw" | "Deposit" | "Send privately",
+) {
   if (name === "Swap") return nav(page, "Swap");
   if (name === "Receive") {
     await nav(page, "Shielded transfers");
@@ -56,7 +68,11 @@ async function action(page: Page, name: string) {
       .click();
   }
   await nav(page, "Overview");
-  await assetAction(page, name === "Send privately" ? "Send" : name).click();
+  await openAssetAction(
+    page,
+    "USDC",
+    name === "Send privately" ? "Send" : name,
+  );
 }
 async function pickAlex(page: Page) {
   await page
@@ -72,13 +88,10 @@ async function transaction(
   kind: "deposit" | "send" | "withdraw",
   amount: string,
 ) {
-  const button = { deposit: "Deposit", send: "Send", withdraw: "Withdraw" }[
-    kind
-  ];
-  await page
-    .getByTestId("asset-USDC")
-    .getByRole("button", { name: button + " USDC", exact: true })
-    .click();
+  const button = (
+    { deposit: "Deposit", send: "Send", withdraw: "Withdraw" } as const
+  )[kind];
+  await openAssetAction(page, "USDC", button);
   await page
     .getByLabel(
       kind === "deposit"
@@ -148,7 +161,13 @@ test.beforeEach(async ({ page }) => {
       },
     });
   });
+  // Opting into the fixture's price feed must not send a real ticker request.
+  await page.route("https://data-api.binance.vision/**", (route) =>
+    route.abort(),
+  );
   await rates(page);
+  await serveOfflineRelayer(page);
+  await serveSepoliaRpc(page);
   await servePublicGas(page);
   await serveSwapQuotes(page);
 });
@@ -167,7 +186,7 @@ test("action dialogs share a stable shell and deposit shows illustrative gas rec
     "Send privately",
     "Withdraw",
     "Receive",
-  ]) {
+  ] as const) {
     await action(page, name);
     if (name === "Swap") {
       await page.getByLabel("Swap amount", { exact: true }).fill("10");
@@ -244,19 +263,19 @@ test("every Ethereum sandbox pool asset can be swapped for every other asset", a
 });
 
 for (const network of ["ethereum"]) {
-  test(`all sandbox proof actions keep their gas estimate while proving on ${network}`, async ({
+  test(`sandbox proof actions keep their network cost disclosure while proving on ${network}`, async ({
     page,
   }) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.goto(`/sandbox?network=${network}`);
-    // Stop before circuit loading so every action can be inspected and cancelled.
-    await page.route("**/benchmark-config.json", async (route) => {
+    // Block preparation before the page can warm up the prover.
+    await page.route(proofHelpers, async (route) => {
       await gate;
       await route.abort();
     });
+    await page.goto(`/sandbox?network=${network}`);
     const dialog = page.getByRole("dialog");
     const costs = page.getByLabel("Estimated network costs");
     try {
@@ -321,9 +340,14 @@ for (const network of ["ethereum"]) {
           }
         }
         const feeLine = costs.locator("dd").last();
-        await expect(feeLine).toContainText(
-          kind === "swap" ? /\$[\d,.]+|[\d.]+ ETH/ : /[\d.]+ ETH/,
-        );
+        if (kind === "swap") {
+          // The hash-based catalog has no swap budget. Don't imply the
+          // live gas price is missing, or project recovery from an unknown fee.
+          await expect(feeLine).toHaveText("Unavailable for this action");
+          await expect(costs.getByTestId("swap-fee-recovery")).toHaveCount(0);
+        } else {
+          await expect(feeLine).toContainText(/[\d.]+ ETH/);
+        }
         const fee = (await feeLine.textContent())!;
         await dialog
           .getByRole("button", {
@@ -370,7 +394,7 @@ test("unavailable gas is explicit before and during claim proof generation", asy
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/benchmark-config.json", async (route) => {
+  await page.route(proofHelpers, async (route) => {
     await gate;
     await route.abort();
   });
@@ -394,6 +418,14 @@ test("unavailable gas is explicit before and during claim proof generation", asy
 test("claim proof progress keeps the transfer list stable and dismissing an unsubmitted proof leaves funds unchanged", async ({
   page,
 }, info) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(proofHelpers, async (route) => {
+    await gate;
+    await route.continue();
+  });
   await page.goto("/sandbox#notes");
   await expect(
     page
@@ -421,14 +453,6 @@ test("claim proof progress keeps the transfer list stable and dismissing an unsu
       expect(await sizes()).toEqual(before);
     }
   };
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/benchmark-config.json", async (route) => {
-    await gate;
-    await route.continue();
-  });
   await page.getByRole("button", { name: "Claim", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(
@@ -455,7 +479,7 @@ test("claim proof progress keeps the transfer list stable and dismissing an unsu
   await page.screenshot({ path: info.outputPath("claim-proof.png") });
   await close(page);
   release();
-  await page.unroute("**/benchmark-config.json");
+  await page.unroute(proofHelpers);
   expect(await sizes()).toEqual(before);
   await expect(
     page.getByRole("button", { name: "Claim", exact: true }),
@@ -756,13 +780,23 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   await page.unroute("**/api/market?kind=rates");
   await rates(page, true);
   await page.goto("/sandbox");
-  await expect(page.getByRole("button", { name: "Retry rates" })).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry rates" });
+  const phone = page.viewportSize()!.width <= 760;
+  if (phone)
+    await expect(page.locator(".balance-card")).toContainText(
+      "using an example yield",
+    );
+  else await expect(retry).toBeEnabled();
   await expect(
     page.getByTestId("asset-USDC").getByText("3.14%", { exact: true }),
   ).toBeVisible();
   await page.unroute("**/api/market?kind=rates");
   await rates(page);
-  await page.getByRole("button", { name: "Retry rates" }).click();
+  if (phone) {
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+  } else await retry.click();
   await expect(
     page.getByTestId("asset-USDC").getByText("4.60%", { exact: true }),
   ).toBeVisible();
@@ -805,9 +839,18 @@ test("dialogs retain input focus and restore the trigger; preview omits wallet/p
     if (request.resourceType() === "script") scripts.add(request.url());
   });
   await page.goto("/sandbox");
-  const trigger = assetAction(page, "Deposit");
+  const phone = page.viewportSize()!.width <= 760;
+  const trigger = phone
+    ? page.getByTestId("asset-USDC").getByRole("button", { name: /^USDC/ })
+    : assetAction(page, "Deposit");
   await trigger.focus();
   await page.keyboard.press("Enter");
+  if (phone) {
+    const detail = page.getByRole("dialog", { name: "USDC", exact: true });
+    await detail
+      .getByRole("button", { name: "Deposit", exact: true })
+      .press("Enter");
+  }
   await expect(page.getByRole("dialog")).toHaveAttribute("aria-modal", "false");
   await expect(page.getByRole("dialog")).toHaveJSProperty("inert", false);
   const input = page.getByLabel("You deposit", { exact: true });
@@ -875,11 +918,21 @@ test("sandbox uses the favicon logo, matching theme colors and continuously earn
   ).toBeVisible();
   const first = await balance.innerText();
   await page.clock.runFor(1200);
-  expect(await balance.innerText()).not.toBe(first);
-  await page.clock.fastForward(60000);
-  const afterMinute = await balance.innerText();
-  await page.clock.runFor(1200);
-  expect(await balance.innerText()).not.toBe(afterMinute);
+  if (page.viewportSize()!.width <= 760) {
+    // The starting amount is $31,415.926535. Six minutes at the fixture
+    // rate adds about $0.016. Only whole cents appear on phones.
+    expect(first).toBe("$31,415.92");
+    await expect(balance).toHaveText(first);
+    await page.clock.fastForward(360_000);
+    await page.clock.runFor(1200);
+    await expect(balance).toHaveText("$31,415.94");
+  } else {
+    expect(await balance.innerText()).not.toBe(first);
+    await page.clock.fastForward(60000);
+    const afterMinute = await balance.innerText();
+    await page.clock.runFor(1200);
+    expect(await balance.innerText()).not.toBe(afterMinute);
+  }
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.clock.runFor(250);
@@ -951,6 +1004,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   page,
 }) => {
   await page.clock.setFixedTime(new Date());
+  await page.route(proofHelpers, (route) => route.fulfill({ status: 503 }));
   await page.goto("/sandbox");
   await action(page, "Send privately");
   await page.getByLabel("You send", { exact: true }).fill("40");
@@ -959,9 +1013,6 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await page
     .getByRole("button", { name: "Review transfer", exact: true })
     .click();
-  await page.route("**/benchmark-config.json", (route) =>
-    route.fulfill({ status: 503 }),
-  );
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
     .click();
@@ -969,7 +1020,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
     "demo balance is unchanged",
   );
   await expect(page.getByTestId("asset-USDC")).toContainText("$28,915.92");
-  await page.unroute("**/benchmark-config.json");
+  await page.unroute(proofHelpers);
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
     .click();
@@ -1022,6 +1073,7 @@ for (const destination of ["overview", "pool"]) {
         },
       });
     });
+    await page.clock.install();
     await page.goto(`/sandbox#${destination}`);
     const id = destination === "pool" ? "pool-balance" : "private-balance";
     const card = page.locator(".balance-card");
@@ -1035,12 +1087,18 @@ for (const destination of ["overview", "pool"]) {
     await expect(page.getByTestId(id)).toBeVisible();
     await expect(card).toHaveAttribute("aria-busy", "false");
     await expect(card.locator(".balance-skeleton-stat")).toHaveCount(0);
+    // The pool also holds a zero-rate reserve, so its weighted yield is lower.
+    await expect(card).toContainText(
+      destination === "pool" ? "4.52%" : "4.60%",
+    );
     const first = await page.getByTestId(id).innerText();
+    await page.clock.fastForward(360_000);
+    await page.clock.runFor(1200);
     await expect.poll(() => page.getByTestId(id).innerText()).not.toBe(first);
   });
 }
 
-test("network selection keeps unavailable Base disabled and preserves Ethereum assets", async ({
+test("network selection excludes unavailable Base on phones and preserves Ethereum assets", async ({
   page,
 }) => {
   await page.route("**/api/market?kind=rates&chainId=8453", (route) =>
@@ -1059,9 +1117,10 @@ test("network selection keeps unavailable Base disabled and preserves Ethereum a
   await expect(
     page.getByRole("menuitemradio", { name: /Arbitrum/ }),
   ).toHaveCount(0);
-  await expect(
-    page.getByRole("menuitemradio", { name: /Base/ }),
-  ).toBeDisabled();
+  const base = page.getByRole("menuitemradio", { name: /Base/ });
+  if (await page.locator(".mobile-tabs").isVisible())
+    await expect(base).toHaveCount(0);
+  else await expect(base).toBeDisabled();
   await page.getByRole("menuitemradio", { name: /Sandbox/ }).click();
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
   await expect(
@@ -1217,7 +1276,7 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
     finishPreparation = resolve;
   });
   // Preparing the example's inputs waits for the prover's helpers on the page.
-  await page.route("**/prover/*/pkg/seal_wasm_bg.wasm", async (route) => {
+  await page.route(proofHelpers, async (route) => {
     await preparation;
     await route.continue();
   });
@@ -1232,7 +1291,10 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
         if (data.type === "load") {
           self.postMessage({ phase: "loading", ...report });
           self.postMessage({ phase: "ready", ...report });
-        } else self.postMessage({ phase: "proving", ...report });
+        } else {
+          self.demoExpiry = data.witness.expiry;
+          self.postMessage({ phase: "proving", ...report });
+        }
       };`,
     }),
   );
@@ -1250,11 +1312,7 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
     page.getByRole("radio", { name: "30 minutes", exact: true }),
   ).not.toBeChecked();
   await nav(page, "Overview");
-  // The Overview's quick actions are gone: each asset row has its own Send.
-  await page.getByRole("button", { name: "Send USDC" }).first().click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "Selected validity: 75 minutes.",
-  );
+  await openAssetAction(page, "USDC", "Send");
   await page.getByLabel("You send", { exact: true }).fill("40");
   await pickAlex(page);
   await openReviewPanel(page);
@@ -1264,6 +1322,7 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
     .click();
+  const started = await page.evaluate(() => Math.floor(Date.now() / 1000));
   const bar = page.getByRole("progressbar", {
     name: "Estimated proof progress",
   });
@@ -1281,6 +1340,22 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
   // Total elapsed time retains preparation; the proving estimate starts when
   // the worker enters that phase, paced by this device's last proof.
   await expect(label).toHaveText("Generating proof");
+  // Check the expiry actually supplied to the prover. A 75-minute lifetime
+  // rounds down to a 15-minute boundary, and includes preparation time.
+  const expiries = await Promise.all(
+    page
+      .workers()
+      .filter((worker) => worker.url().endsWith("/stark-prover.js"))
+      .map((worker) =>
+        worker.evaluate(
+          () => (self as typeof self & { demoExpiry?: number }).demoExpiry,
+        ),
+      ),
+  );
+  const expiry = expiries.find((value) => value !== undefined)!;
+  expect(expiry % 900).toBe(0);
+  expect(expiry - started).toBeGreaterThanOrEqual(60 * 60 - 1);
+  expect(expiry - started).toBeLessThanOrEqual(75 * 60);
   await expect(timing).toContainText(/Elapsed: 3[2-9]\./);
   // One indicator: the bar, with the time under it; no spinner and status box above it.
   await expect(page.locator(".proof-status")).toHaveCount(0);
@@ -1332,8 +1407,8 @@ test("sandbox earnings use a timestamp across reloads and account changes surviv
   });
   await page.reload();
   const expected = saved.value.value * Math.exp(saved.value.apr / 365);
-  // The balance deliberately splits cents and extra digits; compare the full
-  // value instead of rounding the expected cents in a different direction.
+  // The phone displays only the two leading decimals. The desktop
+  // site keeps the extra digits.
   await expect
     .poll(async () =>
       Number(
@@ -1343,7 +1418,12 @@ test("sandbox earnings use a timestamp across reloads and account changes surviv
         ),
       ),
     )
-    .toBeCloseTo(expected, 2);
+    .toBeCloseTo(
+      page.viewportSize()!.width <= 760
+        ? Math.floor(expected * 100) / 100
+        : expected,
+      2,
+    );
   await expect(page.getByTestId("asset-USDC")).toContainText("$29,015.92");
   const anchoredAt = await page.evaluate(
     (key) => JSON.parse(localStorage.getItem(key)!).fetchedAt,

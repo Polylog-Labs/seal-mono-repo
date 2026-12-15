@@ -7,9 +7,16 @@
   "scripts": {
     "tauri": "tauri",
     "build:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app",
-    "build:mac": "npm run build:ui && tauri build --bundles app",
+    "build:mac": "npm run build:ui && tauri build --bundles app --features smoke",
     "smoke:mac": "SEAL_APP_SMOKE=1 target/release/bundle/macos/SEAL.app/Contents/MacOS/seal-app",
     "build:ios": "npm run build:ui && tauri ios build",
+    "build:ios:sim": "npm run build:ui && sh scripts/build-ios.sh simulator",
+    "build:ios:unsigned": "npm run build:ui && sh scripts/build-ios.sh device",
+    "test:ios": "npm run build:ui && sh scripts/build-ios.sh test",
+    "check:apple": "node --experimental-strip-types ../../scripts/tests/checks/check-apple-app.ts",
+    "build:release:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target mainnet --shell app && npm run check:apple -- --release",
+    "build:release:ios": "npm run build:release:ui && sh scripts/build-ios.sh device && npm run check:apple -- --release target/xcode-iphoneos/Build/Products/release-iphoneos/SEAL.app",
+    "build:release:mac": "npm run build:release:ui && tauri build --bundles app --no-sign -- --locked && npm run check:apple -- --release target/release/bundle/macos/SEAL.app",
     "dev:ios": "npm run build:ui && tauri ios dev --no-dev-server-wait"
   },
   "devDependencies": {

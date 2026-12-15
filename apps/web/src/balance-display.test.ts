@@ -3,6 +3,7 @@ import {
   BalanceDisplay,
   SimulatedBalanceDisplay,
   balanceDigits,
+  compactBalance,
   type BalanceQuote,
 } from "./balance-display";
 import { extrapolate } from "./math";
@@ -173,4 +174,16 @@ it("waits for subprecision yield to accumulate instead of inventing a tick", () 
   expect(text(0)).toBe("$0.01000000");
   expect(text(300_000)).toBe("$0.01000000");
   expect(text(600_000)).toBe("$0.01000001");
+});
+
+it("a compact amount keeps the same cents and distinguishes dust from zero", () => {
+  expect(compactBalance(0)).toBe("$0.00");
+  expect(compactBalance(0.000001)).toBe("<$0.01");
+  expect(compactBalance(0.009999)).toBe("<$0.01");
+  expect(compactBalance(0.01)).toBe("$0.01");
+  expect(compactBalance(1e21)).toBe("$1,000,000,000,000,000,000,000.00");
+  expect(compactBalance(Number.NaN)).toBe("—");
+  for (const value of [5.019, 2000, 34567899.899999]) {
+    expect(compactBalance(value)).toBe(balanceDigits(value).main);
+  }
 });

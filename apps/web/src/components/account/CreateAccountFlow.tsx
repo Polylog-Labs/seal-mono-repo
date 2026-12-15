@@ -86,7 +86,7 @@ export async function downloadRecoveryFile(session: Session, config: Config) {
   );
   // The browser cannot tell us whether the download finished. Check the actual
   // attachment locally before offering confirmation with the printed code.
-  downloadText(filename, pdf, "application/pdf");
+  await downloadText(filename, pdf, "application/pdf");
   if ((await readRecoveryFile(pdf)) !== phrase)
     throw new Error(
       "The recovery file couldn’t be checked. Download it again.",
@@ -119,8 +119,8 @@ type RecoveryStepsProps = {
 };
 
 /**
- * Saving the recovery words. The SEAL app keeps the account itself, so it downloads nothing: the
- * words are written down from the screen and some typed back (RecoveryWords.tsx).
+ * Both clients use the same PDF. In the app the account is kept locally and the
+ * person can also write down the words directly (RecoveryWords.tsx).
  */
 export function RecoveryFileSteps(props: RecoveryStepsProps) {
   if (appShell) return <RecoveryWordsSteps {...props} />;
@@ -649,11 +649,6 @@ export function CreateAccountFlow({
             })();
           }}
         >
-          <p className="account-lede">
-            {t(
-              "No email or wallet needed. You can save your recovery file now or later.",
-            )}
-          </p>
           {asks === "nothing" && (
             <p className="account-lede">
               {t("Your device password will unlock this account.")}
@@ -680,7 +675,7 @@ export function CreateAccountFlow({
             <>
               <p className="account-lede">
                 {t(
-                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
+                  "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />

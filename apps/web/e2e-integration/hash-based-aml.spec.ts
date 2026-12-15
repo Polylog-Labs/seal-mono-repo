@@ -21,7 +21,13 @@ async function openAml(page: Page) {
     .locator(`#${await more.getAttribute("aria-controls")}`)
     .getByRole("button", { name: "AML", exact: true })
     .click();
-  await expect(page.getByRole("heading", { level: 2, name: "Generate a proof of funds report" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      level: 2,
+      name: "Proof of funds",
+      exact: true,
+    }),
+  ).toBeVisible();
   return page.locator(".aml-page");
 }
 
@@ -56,11 +62,18 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
 
   // The account's activity, made with the SDK from the same words, in its own process.
   const signer = await fundedWallet({ USDC: "5000" }, "5");
-  execFileSync(process.execPath, ["--experimental-strip-types", resolve(import.meta.dirname, "fixtures/statement-activity.ts")], {
-    env: { ...process.env, SEAL_WORDS: words, SEAL_KEY: signer.privateKey },
-    stdio: "inherit",
-    timeout: 600_000,
-  });
+  execFileSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      resolve(import.meta.dirname, "fixtures/statement-activity.ts"),
+    ],
+    {
+      env: { ...process.env, SEAL_WORDS: words, SEAL_KEY: signer.privateKey },
+      stdio: "inherit",
+      timeout: 600_000,
+    },
+  );
 
   // Generate in the app.
   await page.reload();
@@ -71,14 +84,60 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
   const downloaded = page.waitForEvent("download", { timeout: 600_000 });
   await yours.getByRole("button", { name: "Generate report" }).click();
   const download = await downloaded;
-  expect(download.suggestedFilename()).toMatch(/^seal-statement-\d{4}-\d{2}-\d{2}-all\.pdf$/);
-  await expect(yours.getByRole("status")).toContainText("Report downloaded:", { timeout: 120_000 });
-  const preview = aml.getByRole("region", { name: "What your report contains" });
+  expect(download.suggestedFilename()).toMatch(
+    /^seal-statement-\d{4}-\d{2}-\d{2}-all\.pdf$/,
+  );
+  await expect(yours.getByRole("status")).toContainText("Report ready", {
+    timeout: 120_000,
+  });
+  const preview = aml.getByRole("region", {
+    name: "What your report contains",
+  });
   await expect(preview.getByRole("row")).toHaveCount(6);
   for (const type of ["Deposit", "Payment sent", "Withdrawal"])
     await expect(entries(preview, type).first()).toBeVisible();
   const pdf = readFileSync((await download.path())!);
-  const changed = Buffer.from(pdf.toString("latin1").replace('"audience": "Example Exchange"', '"audience": "Example Exchangf"'), "latin1");
+  // Saving the same proof again shouldn't require generating or proving another report.
+  const [copy] = await Promise.all([
+    page.waitForEvent("download"),
+    yours.getByRole("button", { name: "Save PDF" }).click(),
+  ]);
+  expect(readFileSync((await copy.path())!)).toEqual(pdf);
+  await yours.getByLabel("For", { exact: true }).fill("Another Exchange");
+  await expect(yours.getByRole("button", { name: "Save PDF" })).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+
+  // Phones show the report first. Only the explicit save action may bring
+  // up the system sheet, and the new audience must be in the exported PDF.
+  await page.setViewportSize({ width: 390, height: 844 });
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await yours.getByRole("button", { name: "Generate report" }).click();
+  const save = yours.getByRole("button", { name: "Save PDF" });
+  await expect(save).toBeEnabled({ timeout: 600_000 });
+  await expect(preview.getByRole("row")).toHaveCount(6);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  expect(downloads).toBe(0);
+  const [mobile] = await Promise.all([
+    page.waitForEvent("download"),
+    save.click(),
+  ]);
+  expect(readFileSync((await mobile.path())!, "latin1")).toContain(
+    '"audience": "Another Exchange"',
+  );
+  expect(downloads).toBe(1);
+
+  const changed = Buffer.from(
+    pdf
+      .toString("latin1")
+      .replace(
+        '"audience": "Example Exchange"',
+        '"audience": "Example Exchangf"',
+      ),
+    "latin1",
+  );
   expect(changed.equals(pdf)).toBe(false);
   const tampered = info.outputPath("tampered.pdf");
   await writeFile(tampered, changed);
@@ -95,14 +154,26 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
   const verdict = check.locator(".statement-verdict");
   await expect(verdict).toContainText("Verified", { timeout: 300_000 });
   await expect(verdict).not.toContainText("Not verified");
-  await expect(entries(check.locator(".statement-view"), "Withdrawal")).toBeVisible();
+  await expect(
+    entries(check.locator(".statement-view"), "Withdrawal"),
+  ).toBeVisible();
   // Addresses show short, with the full address in their title.
-  await expect(check.locator(".statement-view").getByTitle(signer.address, { exact: true }).first()).toBeVisible();
+  await expect(
+    check
+      .locator(".statement-view")
+      .getByTitle(signer.address, { exact: true })
+      .first(),
+  ).toBeVisible();
 
   await choose.setInputFiles(tampered);
   await check.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(check.locator(".statement-verdict")).toContainText("Not verified", { timeout: 300_000 });
-  await expect(check.locator(".statement-verdict")).toContainText("doesn’t sign this statement");
+  await expect(check.locator(".statement-verdict")).toContainText(
+    "Not verified",
+    { timeout: 300_000 },
+  );
+  await expect(check.locator(".statement-verdict")).toContainText(
+    "doesn’t sign this statement",
+  );
   await recipient.close();
   await context.close();
 });

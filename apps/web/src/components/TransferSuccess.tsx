@@ -2,7 +2,7 @@ import { Download, FileKey2, Mail, Send, ShieldCheck } from "lucide-react";
 import { illustrations } from "../../../shared/illustrations";
 import { TransferReceipt, type TransferSummary } from "./TransferReceipt";
 import { Tag } from "./TokenBadge";
-import { downloadText } from "../files";
+import { FileExportButton } from "./FileExportButton";
 import type { Contact } from "../contacts";
 import type { ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
@@ -91,12 +91,12 @@ export function TransferSuccess({
             value={transferText}
           />
           <div className="share-grid">
-            <button
+            <FileExportButton
               className="button primary"
-              onClick={() => downloadText(transferName, transferText)}
+              file={{ name: transferName, text: transferText }}
             >
               <Download size={17} /> {t("Download file")}
-            </button>
+            </FileExportButton>
             <CopyButton text={transferText} label={t("Copy transfer")} />
             <button
               className="button secondary"

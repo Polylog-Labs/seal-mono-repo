@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { ArrowRight, Check, Clock, Download, ShieldCheck } from "lucide-react";
 import type { ProofTiming } from "./ProofStatus";
 import { CopyButton } from "./CopyButton";
-import { downloadText } from "../files";
+import { FileExportButton } from "./FileExportButton";
 import { say, t } from "../../../shared/i18n/core";
 import "./transaction-success.css";
 
@@ -94,14 +94,10 @@ export function TransactionSuccess({
               "Send them this payment file. They open it in SEAL under Transfers, with Open a transfer.",
             )}
           </p>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => downloadText(paymentFile.name, paymentFile.text)}
-          >
+          <FileExportButton className="button secondary" file={paymentFile}>
             <Download size={16} aria-hidden="true" />{" "}
             {t("Download payment file")}
-          </button>
+          </FileExportButton>
         </div>
       )}
       {notice && (

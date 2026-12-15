@@ -83,6 +83,9 @@ export function DemoFeeSummary({
     action === "deposit"
       ? actionBenchmark(chainId, "approval", token)
       : undefined;
+  // The hash-based pool does not publish a swap gas budget. A live
+  // gas price alone cannot tell us the fee or the yield recovery time.
+  const supported = Boolean(benchmark && (action !== "deposit" || approval));
   const network = benchmark && gas?.costs[benchmark.id];
   const approvalCost = approval && gas?.costs[approval.id];
   const total =
@@ -123,14 +126,16 @@ export function DemoFeeSummary({
           </SwapDetail>
         </dl>
       )}
-      {compact ? (
+      {compact || !supported ? (
         <dl className="swap-summary network-cost-row">
           <SwapDetail label={t("Network cost")}>
-            {eth === undefined
-              ? loading
-                ? t("Loading gas price…")
-                : t("Gas price unavailable")
-              : `${cost !== undefined ? `≈ ${money(cost)}` : `${formatTokenNumber(eth, "ETH", "up")} ETH`}${proving?.method === "relayer" ? ` · ${t("service pays")}` : ""}`}
+            {!supported
+              ? t("Unavailable for this action")
+              : eth === undefined
+                ? loading
+                  ? t("Loading gas price…")
+                  : t("Gas price unavailable")
+                : `${cost !== undefined ? `≈ ${money(cost)}` : `${formatTokenNumber(eth, "ETH", "up")} ETH`}${proving?.method === "relayer" ? ` · ${t("service pays")}` : ""}`}
           </SwapDetail>
         </dl>
       ) : (
@@ -192,7 +197,8 @@ export function DemoFeeSummary({
           </p>
         </div>
       )}
-      {principal !== undefined &&
+      {supported &&
+        principal !== undefined &&
         earning &&
         (action === "deposit" || action === "swap") && (
           <YieldFeeRecovery
@@ -201,7 +207,8 @@ export function DemoFeeSummary({
             apr={apr}
           />
         )}
-      {principal === undefined &&
+      {supported &&
+        principal === undefined &&
         earning &&
         (action === "deposit" || action === "swap") && (
           <p className="fine-print">

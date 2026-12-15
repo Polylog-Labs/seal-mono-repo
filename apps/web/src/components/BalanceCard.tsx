@@ -1,8 +1,13 @@
 import type { ReactNode } from "react";
 import type { Config } from "../types";
+import { LegalLinks } from "./LegalLinks";
 import { DesktopBalanceSummary } from "./DesktopBalanceSummary";
 import { MobileBalanceSummary } from "./MobileBalanceSummary";
-import { usePhoneLayout } from "../../../shared/use-phone-layout";
+import { appShell } from "../platform/shell";
+import {
+  useMobileLayout,
+  usePhoneLayout,
+} from "../../../shared/use-phone-layout";
 import {
   ArrowRight,
   Eye,
@@ -138,8 +143,10 @@ export function BalanceCard(props: BalanceCardProps) {
     (disconnected || (apr !== undefined && Number.isFinite(apr)));
   // A first sync has no saved figure, so loading and unavailable can both be true.
   // Keep the open account's layout until the sync actually fails.
+  const phone = usePhoneLayout();
+  const mobile = useMobileLayout();
   const compact =
-    usePhoneLayout() &&
+    phone &&
     !pool &&
     !locked &&
     !disconnected &&
@@ -167,10 +174,12 @@ export function BalanceCard(props: BalanceCardProps) {
     </div>
   );
   const firstVisit = locked && !loading && !pool && welcome;
+  const invitation = (mobile || appShell) && firstVisit;
   const figure =
     disconnected && !hidden && !pool ? (
       <LiveBalance
         value={0}
+        centsOnly={mobile || appShell}
         hidden={false}
         label={t("Available private balance")}
       />
@@ -218,6 +227,7 @@ export function BalanceCard(props: BalanceCardProps) {
       skeleton
     ) : (
       <AnimatedBalance
+        centsOnly={(mobile || appShell) && !pool}
         balance={balance}
         apr={displayApr ?? apr ?? 0}
         fetchedAt={fetchedAt}
@@ -252,19 +262,32 @@ export function BalanceCard(props: BalanceCardProps) {
     >
       <FlowingBackground variant={pool ? "pool" : "account"} />
       <div className="card-top">
-        {account ?? (
+        {invitation ? (
           <>
-            <div className="card-account-icon">
-              <Layers3 size={23} />
-            </div>
-            <div>
-              <h2>{pool ? t("SEAL") : t("Private savings account")}</h2>
-              <span>
-                {say(assetLabel)}
-                {demo ? ` · ${t("Demo account")}` : ""}
-              </span>
-            </div>
+            <img
+              className="balance-welcome-art"
+              src="/illustrations/seal-privacy.webp"
+              alt=""
+              width={84}
+              height={84}
+            />
+            <h2>{t("Save, swap and send privately")}</h2>
           </>
+        ) : (
+          (account ?? (
+            <>
+              <div className="card-account-icon">
+                <Layers3 size={23} />
+              </div>
+              <div>
+                <h2>{pool ? t("SEAL") : t("Private savings account")}</h2>
+                <span>
+                  {say(assetLabel)}
+                  {demo ? ` · ${t("Demo account")}` : ""}
+                </span>
+              </div>
+            </>
+          ))
         )}
         {onToggle && (
           <button
@@ -296,9 +319,13 @@ export function BalanceCard(props: BalanceCardProps) {
           title={
             demo
               ? t("Example assets in an interactive demo. No real funds.")
-              : t(
-                  "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
-                )
+              : appShell || mobile
+                ? t(
+                    "Your balance is calculated on this device. Deposits and withdrawals are public.",
+                  )
+                : t(
+                    "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
+                  )
           }
         >
           <Info size={14} />
@@ -355,7 +382,8 @@ export function BalanceCard(props: BalanceCardProps) {
           </>
         )}
       </div>
-      {!compact && (
+      {invitation && <LegalLinks />}
+      {!compact && !((mobile || appShell) && locked) && (
         <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
       )}
     </section>

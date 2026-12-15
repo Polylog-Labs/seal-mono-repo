@@ -1,5 +1,6 @@
+use super::ShareOutcome;
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -9,13 +10,11 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_ui_kit::{
     UIActivityType, UIActivityViewController, UIApplication, UIDevice, UIPopoverArrowDirection,
-    UIUserInterfaceIdiom, UIViewController,
+    UISceneActivationState, UIUserInterfaceIdiom, UIViewController, UIWindowScene,
 };
 
-/// Opens the share sheet on the file at `path`, over whatever the app is showing, and deletes
-/// the file once the sheet has closed. Returns false, leaving the file where it is, when this
-/// isn't the main thread or the app has no window to show the sheet in.
-pub fn share_file(path: &Path) -> bool {
+/// Keep the export alive until the user finishes in the active scene.
+pub fn share_file(path: &Path, done: impl FnOnce(ShareOutcome) + 'static) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -36,13 +35,17 @@ pub fn share_file(path: &Path) -> bool {
     // The handler also runs when an action inside the sheet is cancelled, such as backing out
     // of Save to Files: the sheet is then still open, and the file must stay for the next try.
     // It is closed when an action finished, or when no action was chosen.
-    let file = Cell::new(Some(path.to_owned()));
+    let completion = Cell::new(Some(done));
     let closed = RcBlock::new(
-        move |activity: *mut UIActivityType, completed: Bool, _: *mut NSArray, _: *mut NSError| {
-            if (completed.as_bool() || activity.is_null())
-                && let Some(file) = file.take()
+        move |activity: *mut UIActivityType,
+              completed: Bool,
+              _: *mut NSArray,
+              error: *mut NSError| {
+            if let Some(result) =
+                super::share_outcome(completed.as_bool(), activity.is_null(), !error.is_null())
+                && let Some(done) = completion.take()
             {
-                let _ = std::fs::remove_file(file);
+                done(result);
             }
         },
     );
@@ -68,28 +71,46 @@ pub fn share_file(path: &Path) -> bool {
 
 /// The view controller on top: the window's root, or whatever it is presenting.
 fn top_view_controller(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
-    // Deprecated for apps with several scenes; this app has one window.
-    #[allow(deprecated)]
-    let window = UIApplication::sharedApplication(mtm).keyWindow()?;
+    let scenes = UIApplication::sharedApplication(mtm).connectedScenes();
+    let window = scenes.iter().find_map(|scene| {
+        let scene = scene.downcast_ref::<UIWindowScene>()?;
+        if scene.activationState() != UISceneActivationState::ForegroundActive {
+            return None;
+        }
+        scene.keyWindow()
+    })?;
     let mut top = window.rootViewController()?;
     while let Some(next) = top.presentedViewController() {
-        if next.isBeingDismissed() {
-            break;
+        if next.isBeingDismissed() || next.isBeingPresented() {
+            return None;
         }
         top = next;
     }
     Some(top)
 }
 
-/// Deletes what an earlier share left behind in `dir`, the downloads' temporary folder.
-pub fn clear_leftovers(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path: PathBuf = entry.path();
-        if path.is_file() {
-            let _ = std::fs::remove_file(path);
+/// An interrupted process cannot drop its exports. iOS gives each app its own
+/// tmp directory. Only clean up SEAL's directories before creating the window.
+pub fn clear_leftovers() {
+    let dir = std::env::temp_dir();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("seal-export-")
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    // Prior versions staged files directly in tmp/downloads.
+    if let Ok(entries) = std::fs::read_dir(dir.join("downloads")) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
 }

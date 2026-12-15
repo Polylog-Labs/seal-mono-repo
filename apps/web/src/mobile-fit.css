@@ -5,7 +5,7 @@
  * zoomed, so the page looks cut off on both sides. At phone widths every editable field is at
  * least 16px. The large amount fields keep their own (larger) sizes.
  */
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
   :is(
       input:not(
           [type="checkbox"],
@@ -172,26 +172,10 @@
   }
 }
 
-/* ---------- Clear of the header on phones ----------
-   The header's backdrop fades out below it; on a phone, the page and the docked panel start below
-   that fade, so no card's top edge sits in it. */
 @media (max-width: 760px) {
-  :root .app-shell .topbar.topnav::before {
-    inset: 0 0 -12px;
-  }
-  :root .app-shell .app-body > main {
-    padding-top: 14px;
-  }
   :root .side-dock:has(> .dock-panel:not([hidden])) {
-    --dock-start-room: 18px;
+    --dock-start-room: 12px;
     padding-top: var(--dock-start-room);
-  }
-}
-/* A phone's header is taller (its 44 px buttons, 12 px above and below): the docked panel, which
-   starts at the nav height, starts below it too. */
-@media (max-width: 480px) {
-  :root {
-    --nav-height: 76px;
   }
 }
 
@@ -203,10 +187,7 @@
 @media (max-width: 760px) {
   :root .swap-page-ticket .swap-page-review {
     position: sticky;
-    /* Above the storage reminder too, while one shows (BackupReminder.tsx). */
-    bottom: calc(
-      var(--mobile-nav-space, 70px) + 10px + var(--storage-reminder-space, 0px)
-    );
+    bottom: calc(var(--mobile-nav-space, 70px) + 10px);
     z-index: 3;
   }
   :root[data-keyboard="open"] .swap-page-ticket .swap-page-review {

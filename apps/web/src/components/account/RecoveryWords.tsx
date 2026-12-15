@@ -22,11 +22,8 @@ import { copyText } from "../../clipboard";
 import { downloadRecoveryFile, recordRecoverySaved } from "./CreateAccountFlow";
 import { accountError } from "./account-actions";
 import { Working } from "./AccountFlowParts";
-import { appShell } from "../../platform/shell";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
-
-const PHONE = /iPhone|iPad|iPod/;
 
 /** The 24 words as numbered tiles, down three columns; blank until shown. */
 function WordGrid({ words }: { words?: string[] }) {
@@ -63,14 +60,19 @@ export function RecoveryWordsSteps({
   later?: () => void;
 }) {
   const [words, setWords] = useState<string[]>();
-  /** The PDF saved in this step: its file name. */
-  const [pdf, setPdf] = useState<string>();
+  // Either system sheet can rename the file. Only record that the export completed.
+  const [pdf, setPdf] = useState(false);
   const [copied, setCopied] = useState(false);
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
-  const kept = !!pdf || copied || !!session.vault.recoverySavedAt;
-  // The words leave the screen and memory with this step.
-  useEffect(() => () => setWords(undefined), []);
+  const kept = pdf || copied || !!session.vault.recoverySavedAt;
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) setWords(undefined);
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
   async function act(label: string, action: () => Promise<void>) {
     if (working || session.locked) return;
     setWorking(label);
@@ -87,13 +89,14 @@ export function RecoveryWordsSteps({
   }
   const show = () =>
     void act(en("Preparing your recovery words…"), async () => {
-      setWords((await recoveryPhrase(session)).split(" "));
+      const phrase = await recoveryPhrase(session);
+      if (!session.locked && !document.hidden) setWords(phrase.split(" "));
     });
   const savePdf = () =>
     void act(en("Preparing your recovery file…"), async () => {
-      const { filename, savedAt } = await downloadRecoveryFile(session, config);
+      const { savedAt } = await downloadRecoveryFile(session, config);
       await recordRecoverySaved(session, savedAt);
-      setPdf(filename);
+      setPdf(true);
     });
   // Straight from the tap, with the words already on screen: WebKit allows a clipboard write
   // only while the tap is fresh.
@@ -102,8 +105,8 @@ export function RecoveryWordsSteps({
     setError("");
     try {
       await copyText(words.join(" "));
-      setCopied(true);
       await recordRecoverySaved(session, Date.now());
+      setCopied(true);
     } catch (failure) {
       setError(accountError(failure));
     }
@@ -113,12 +116,7 @@ export function RecoveryWordsSteps({
       <Check size={14} aria-hidden="true" />
       <span>
         {pdf
-          ? appShell && PHONE.test(navigator.userAgent)
-            ? // The app's share sheet opens on the file (apps/native/share).
-              t("“{file}” is ready: choose Save to Files or Print.", {
-                file: pdf,
-              })
-            : t("Saved “{file}” in your Downloads folder.", { file: pdf })
+          ? t("Export complete. Keep your recovery file offline.")
           : t(
               "Copied. Paste them somewhere only you can open, then copy something else to clear them.",
             )}
@@ -186,6 +184,11 @@ export function RecoveryWordsSteps({
             tags={{ strong: (text) => <strong>{text}</strong> }}
           />
         </span>
+      </p>
+      <p className="field-note">
+        {t(
+          "This app keeps encrypted copies on this device. To back up with relayers, turn on Automatic backup in Settings.",
+        )}
       </p>
       {note}
       <div className="recovery-actions">

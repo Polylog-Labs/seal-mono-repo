@@ -1,0 +1,139 @@
+import XCTest
+
+/// A fresh simulator with no saved accounts. No credentials, permissions or
+/// funds are needed. The benchmark exports synthetic proof data.
+final class SEALUITests: XCTestCase {
+  @MainActor
+  private func capture(_ name: String) {
+    let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    image.name = name
+    image.lifetime = .keepAlways
+    add(image)
+  }
+
+  @MainActor
+  private func reveal(_ element: XCUIElement, in page: XCUIElement) {
+    XCTAssertTrue(element.waitForExistence(timeout: 10))
+    for _ in 0..<10 {
+      if element.isHittable && element.frame.midY < page.frame.maxY - 96 {
+        return
+      }
+      let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.73))
+      let to = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+      from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+    XCTAssertTrue(element.isHittable)
+  }
+
+  @MainActor
+  func testWelcomeAndNavigation() throws {
+    #if targetEnvironment(simulator)
+      continueAfterFailure = false
+      let device = XCUIDevice.shared
+      device.orientation = .portrait
+      defer { device.orientation = .portrait }
+
+      let app = XCUIApplication()
+      app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+      app.launch()
+      let page = app.webViews.firstMatch
+      XCTAssertTrue(page.waitForExistence(timeout: 20))
+      let start = page.buttons["Get started"].firstMatch
+      XCTAssertTrue(start.waitForExistence(timeout: 20))
+      // WKWebView can publish the accessibility label one frame before
+      // the control has an actionable frame.
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
+      for name in ["Overview", "Transfers", "Activity", "More"] {
+        let tab = page.buttons[name].firstMatch
+        XCTAssertTrue(tab.isHittable, name)
+        XCTAssertGreaterThanOrEqual(tab.frame.height, 44, name)
+        XCTAssertGreaterThanOrEqual(tab.frame.width, 44, name)
+      }
+      capture("Welcome")
+
+      // WKWebView uses a tauri://localhost origin. Only bundled networks
+      // belong here. No developer links, credentials or funding are needed.
+      let controls = page.descendants(matching: .any)
+      let network = controls.matching(NSPredicate(format: "label == 'Network: Sepolia'")).firstMatch
+      XCTAssertTrue(network.waitForExistence(timeout: 5))
+      network.tap()
+      let sandbox = controls.matching(NSPredicate(format: "label CONTAINS 'Demo funds'")).firstMatch
+      XCTAssertTrue(sandbox.waitForExistence(timeout: 5))
+      XCTAssertFalse(
+        controls.matching(NSPredicate(format: "label CONTAINS 'Devnet fork'")).firstMatch.exists)
+      sandbox.tap()
+      let demo = controls.matching(NSPredicate(format: "label == 'Network: Sandbox'")).firstMatch
+      XCTAssertTrue(demo.waitForExistence(timeout: 10))
+      // WebKit exposes an aria-pressed toggle to iOS as a switch.
+      let hide = page.switches["Hide balance"].firstMatch
+      let amount = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '$31,'"))
+        .firstMatch
+      XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(amount.waitForExistence(timeout: 5))
+      capture("Demo")
+      hide.tap()
+      XCTAssertTrue(amount.waitForNonExistence(timeout: 5))
+      let show = page.switches["Show balance"].firstMatch
+      XCTAssertTrue(show.waitForExistence(timeout: 5))
+      show.tap()
+      XCTAssertTrue(amount.waitForExistence(timeout: 5))
+      demo.tap()
+      let testnet = controls.matching(NSPredicate(format: "label CONTAINS 'Test funds'")).firstMatch
+      XCTAssertTrue(testnet.waitForExistence(timeout: 5))
+      testnet.tap()
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
+
+      start.tap()
+      let close = page.buttons["Close dialog"].firstMatch
+      XCTAssertTrue(close.waitForExistence(timeout: 5))
+      XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      capture("Create")
+      close.tap()
+      XCTAssertTrue(start.waitForExistence(timeout: 5))
+      device.orientation = .landscapeLeft
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertGreaterThan(page.frame.width, page.frame.height)
+      capture("Landscape")
+      device.orientation = .portrait
+      let more = page.buttons["More"].firstMatch
+      XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertGreaterThan(more.frame.midY, page.frame.midY)
+      more.tap()
+      XCTAssertTrue(page.buttons["AML"].firstMatch.waitForExistence(timeout: 5))
+      let settings = page.buttons["Settings"].firstMatch
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      capture("More")
+      settings.tap()
+      XCTAssertTrue(page.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
+      let advanced = page.descendants(matching: .any).matching(
+        NSPredicate(format: "label == 'Advanced'")
+      ).firstMatch
+      reveal(advanced, in: page)
+      advanced.tap()
+      let run = page.buttons["Run proof benchmark"].firstMatch
+      reveal(run, in: page)
+      run.tap()
+      let stop = page.buttons["Stop after current proof"].firstMatch
+      if stop.waitForExistence(timeout: 4) {
+        stop.tap()
+      }
+      let export = page.buttons["Export proofs and timings"].firstMatch
+      XCTAssertTrue(export.waitForExistence(timeout: 50))
+      reveal(export, in: page)
+      export.tap()
+      let files = app.cells["Save to Files"].firstMatch
+      XCTAssertTrue(files.waitForExistence(timeout: 10))
+      XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      capture("Share")
+      // The compact system sheet dismisses on a tap above it.
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)).tap()
+      XCTAssertTrue(files.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      page.buttons["Overview"].firstMatch.tap()
+      XCTAssertTrue(start.waitForExistence(timeout: 5))
+    #else
+      throw XCTSkip("Use an empty iPhone simulator.")
+    #endif
+  }
+}

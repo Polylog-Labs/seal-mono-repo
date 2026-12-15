@@ -55,6 +55,10 @@ export const EXTRA_DIGITS = 6;
 
 /** All displayed digits come from a single estimate, including fast decimals. */
 export function balanceDigits(value: number) {
+  // At 1e21 toFixed switches to exponential notation without a decimal point.
+  if (!Number.isFinite(value)) return { main: "—", extra: "" };
+  if (value >= 1e21)
+    return { main: cents.format(value), extra: "0".repeat(EXTRA_DIGITS) };
   // Round once so the cents and extra digits carry together at a boundary.
   const [whole, fraction] = Math.max(0, value)
     .toFixed(2 + EXTRA_DIGITS)
@@ -63,6 +67,11 @@ export function balanceDigits(value: number) {
     main: cents.format(Number(`${whole}.${fraction.slice(0, 2)}`)),
     extra: fraction.slice(2),
   };
+}
+
+/** Use the same leading digits as the full estimate. Keep dust distinct from zero. */
+export function compactBalance(value: number) {
+  return value > 0 && value < 0.01 ? "<$0.01" : balanceDigits(value).main;
 }
 
 /** Display-only yield estimate between checks. Spending uses confirmed token integers. */

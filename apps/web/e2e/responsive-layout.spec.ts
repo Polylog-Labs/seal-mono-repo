@@ -96,7 +96,7 @@ async function open(page: Page, name: string, width: number) {
 }
 
 for (const width of WIDTHS) {
-  test(`the top bar fits ${width}px and folds the rest into the six-dot menu`, async ({
+  test(`the top bar fits ${width}px and folds the rest into the menu`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -138,7 +138,10 @@ for (const width of WIDTHS) {
           .filter((button) => (button as HTMLElement).offsetParent !== null)
           .map((button) => button.getAttribute("aria-label")!),
       );
-    const more = banner.getByRole("button", { name: "More", exact: true });
+    const more = banner.getByRole("button", {
+      name: width <= 760 ? "Quick settings" : "More",
+      exact: true,
+    });
     if (width >= 1600) expect(shown).toEqual(PAGES);
     // With every page in the bar, the sandbox has nothing to fold.
     if (shown.length === PAGES.length) {

@@ -1,103 +1,76 @@
-/* The Overview's action tiles (QuickActions): a phone's. Wide screens have the header's Deposit
-   and the pages' own tabs instead. */
-
+/* The whole action set is visible without a swipe. When translated labels
+   need more room a second, centred row takes the last two actions. */
 .quick-actions {
   display: none;
 }
 
 @media (max-width: 760px) {
-  .quick-action {
-    -webkit-user-select: none;
-    user-select: none;
-  }
-
-  /* The action tiles: all five in one row, each a raised button with a lit icon. */
   .quick-actions {
     display: block;
-    margin: 0 -16px;
-    padding: 2px 0 6px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 16px;
-    scrollbar-width: none;
+    container: actions / inline-size;
   }
-  .quick-actions::-webkit-scrollbar {
-    display: none;
-  }
-  /* Sized to its content, so each 1fr column is the longest label's width; never narrower than
-     the screen, so short labels share it evenly. */
   .quick-actions-row {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(100px, 1fr);
-    gap: 8px;
-    width: max-content;
-    min-width: 100%;
-    padding: 0 16px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    flex-wrap: wrap;
+    row-gap: 14px;
+    margin-inline: -4px;
   }
-  /* A Uniswap-style tile: the lit icon top left, the word under it. */
   .quick-action {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 14px;
-    min-width: 0;
-    padding: 14px 14px 13px;
-    border-radius: 22px;
-    scroll-snap-align: start;
-    border: 1px solid var(--border);
+    align-items: center;
+    gap: 7px;
+    width: 20%;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 1px;
+    border-radius: 12px;
+    border: 0;
+    background: none;
     color: var(--text);
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--surface) 86%, #fff) 0%,
-      var(--surface) 70%
-    );
-    box-shadow:
-      0 1px 0 #ffffff12 inset,
-      0 10px 24px -10px #00000066;
-    font-size: 16px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    transition:
-      transform 140ms ease,
-      box-shadow 140ms ease;
+    font: inherit;
+    font-size: clamp(12px, 3.2vw, 14px);
+    font-weight: 550;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    text-align: center;
+    overflow-wrap: anywhere;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .quick-action-icon {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 999px;
-    color: #fff;
-    background: radial-gradient(circle at 50% 0%, #ffffff55, transparent 60%),
-      linear-gradient(180deg, var(--button-top), var(--button));
-    box-shadow:
-      0 1px 0 #ffffff59 inset,
-      0 -2px 0 #00000026 inset,
-      0 6px 14px -4px color-mix(in srgb, var(--button) 70%, transparent);
+    width: clamp(44px, 12.5vw, 54px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    color: var(--blue);
+    background: var(--blue-soft);
   }
   .quick-action-icon > svg {
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
   }
-  .quick-action > span:last-child {
-    white-space: nowrap;
-  }
-  .quick-action:active:not(:disabled) {
-    transform: scale(var(--press-scale));
-    box-shadow:
-      0 1px 0 #ffffff12 inset,
-      0 4px 12px -8px #00000066;
+  .quick-action:active:not(:disabled) .quick-action-icon {
+    background: color-mix(in srgb, var(--blue) 24%, var(--blue-soft));
   }
   .quick-action:disabled {
     opacity: 0.5;
   }
+  @container actions (max-width: 309px) {
+    .quick-action {
+      width: 33.333%;
+    }
+  }
 }
 
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
-  .quick-action {
-    transition: none;
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .quick-action-icon {
+    transition: transform 140ms ease;
+  }
+  .quick-action:active:not(:disabled) .quick-action-icon {
+    transform: scale(0.93);
   }
 }

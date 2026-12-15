@@ -274,15 +274,26 @@ async function expectNetworkUi(page: Page, offers: { limitOrders: boolean }) {
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
-  // Signed out, Overview is one invitation: deposit, or open a saved account.
-  await expect(
-    page.getByRole("heading", {
-      name: "Deposit assets to start using your shielded account",
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Deposit assets", exact: true }),
-  ).toBeEnabled();
+  // Signed out, the phone keeps the same deposit tile as a funded account.
+  if (page.viewportSize()!.width <= 760) {
+    await expect(
+      page.getByRole("region", { name: "Before you start" }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Account actions" })
+        .getByRole("button", { name: "Deposit", exact: true }),
+    ).toBeEnabled();
+  } else {
+    await expect(
+      page.getByRole("heading", {
+        name: "Deposit assets to start using your shielded account",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Deposit assets", exact: true }),
+    ).toBeEnabled();
+  }
   await expect(
     page.getByRole("button", {
       name: "Already have an account? Open or restore it",

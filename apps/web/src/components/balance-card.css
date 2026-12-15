@@ -11,6 +11,14 @@
   height: 1lh;
 }
 
+/* Keep a large balance inside its card without rounding it to a shorthand. */
+.overview-top > .balance-card {
+  container-type: inline-size;
+}
+.balance-cents {
+  font-size: min(1em, calc(156cqi / var(--amount-chars, 1)));
+}
+
 /* Leave space for the sync badge at the end of the label, including in
    languages where either one is longer. The label is hidden on phones. */
 .balance-label:has(+ .balance-figure) {
@@ -98,21 +106,112 @@
     display: none;
   }
 }
-/* The balance card on a phone's Overview: the figure and three pills (APY, a day's yield, the
-   account) in place of the labelled figures below it. The waves stay. */
-
+/* Phones put the account, amount and one line of estimates on a single surface. */
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+  font-size: 14px;
+}
+.legal-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.balance-card .legal-links {
+  color: #bad1ee;
+  border-top: 1px solid #b9d6ff2b;
+  font-size: 13px;
+  margin-top: 6px;
+  margin-bottom: -8px;
+}
+.balance-card .legal-links a {
+  color: inherit;
+}
+@media (min-width: 761px) {
+  .overview-top > .balance-card:has(.balance-welcome-art) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    padding: 20px 24px;
+    min-height: 0;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .card-top {
+    gap: 16px;
+    justify-content: start;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .card-top h2 {
+    font: 650 clamp(20px, 5cqi, 28px) / 1.21 var(--sans);
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+    margin: 0;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .balance-label {
+    display: none;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .legal-links {
+    margin-top: 12px;
+    padding-top: 4px;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .balance-welcome {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-top: 22px;
+  }
+  .overview-top > .balance-card:has(.balance-welcome-art) .balance-welcome h3 {
+    font-size: clamp(19px, 5.3cqi, 30px);
+  }
+  .balance-welcome-art {
+    width: clamp(48px, 18cqi, 84px);
+    height: auto;
+  }
+}
 @media (max-width: 760px) {
-  /* The balance: the card and its waves, with the figure as the one big thing on it. */
+  .overview-top > .balance-card:has(.balance-welcome) .card-top {
+    display: flex;
+    justify-content: start;
+    gap: 14px;
+    margin-bottom: 0;
+  }
+  .balance-welcome-art {
+    width: clamp(60px, 24cqi, 86px);
+    height: auto;
+  }
+  .overview-top > .balance-card:has(.balance-welcome) .card-top h2 {
+    font-size: clamp(19px, 6.2cqi, 26px);
+    line-height: 1.16;
+    text-wrap: balance;
+    max-width: 15em;
+  }
+  .balance-welcome {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .balance-welcome h3 {
+    font-size: clamp(17px, 5.4cqi, 21px);
+    letter-spacing: -0.02em;
+    font-weight: 560;
+  }
+  .balance-welcome button {
+    max-width: 100%;
+  }
   .overview-top > .balance-card {
     min-height: 0;
-    padding: 20px 18px;
-    border-radius: 28px;
+    padding: 16px 18px 18px;
+    border-radius: 24px;
+    border: 0;
+    background: linear-gradient(130deg, #142c4b, #0e1e34 60%, #0a172a);
+    box-shadow: inset 0 0 0 1px #8dc2ff1c;
+    container-type: inline-size;
   }
   .overview-top > .balance-card .card-top {
-    margin-bottom: 28px;
+    margin-bottom: 22px;
   }
   .overview-top > .balance-card .card-top h2 {
-    font-size: 18px;
+    font-size: 17px;
   }
   .overview-top > .balance-card .card-top span {
     font-size: 14px;
@@ -123,10 +222,25 @@
   .pool-balance-card .estimated-label {
     display: none;
   }
+  .overview-top > .balance-card .live-balance:not(.balance-unavailable) {
+    font-size: clamp(32px, 12cqi, 48px);
+    letter-spacing: -0.04em;
+    /* The loading flex box and the rendered digits must reserve exactly the
+       same pixels. A relative 1lh rounds differently on the two in WebKit. */
+    line-height: clamp(38px, 14.2cqi, 57px);
+    min-height: clamp(38px, 14.2cqi, 57px);
+    font-weight: 650;
+  }
+  .overview-top
+    > .balance-card
+    .live-balance:not(.balance-unavailable):not(:has(.balance-valuation-note)) {
+    height: clamp(38px, 14.2cqi, 57px);
+  }
   .overview-top > .balance-card .earning-status {
-    flex-wrap: nowrap;
-    margin-top: 6px;
-    font-size: 15px;
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: #bad1ee;
   }
   /* A slow quote replaces the loading bar in the space reserved for the figure. */
   .balance-loading .balance-valuation-note {
@@ -141,66 +255,44 @@
   .overview-top > .balance-card .balance-figure > .balance-sync {
     bottom: calc(100% + 1px);
     margin: 0;
-    height: 26px;
+    height: 20px;
     padding: 0 10px;
     font-size: 13px;
   }
-  /* Choose rows by available space, never by the widths of the pending figures. */
   .balance-summary {
-    display: grid;
-    grid-template-columns: auto auto auto;
-    justify-content: start;
-    justify-items: start;
-    gap: 6px;
-    margin: 18px 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 14px;
+    margin: 8px 0 0;
+    min-height: 20px;
   }
   .balance-summary > span {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 0 11px;
-    border-radius: 999px;
-    border: 1px solid #ffffff1f;
-    background: #ffffff12;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-    color: #eef4ff;
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 15px;
+    gap: 5px;
+    color: #d4e3f6;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
   .balance-summary > span:first-child {
-    color: #8ff0cf;
-    border-color: #5ac5a740;
-    background: #5ac5a71f;
+    color: #88e9c8;
   }
   .balance-summary > span > svg {
     flex: none;
   }
-  /* Still loading: the pills hold their places, as the figure's skeleton does. */
   .balance-summary > span.is-loading {
-    width: 11em;
-    color: transparent;
-    border-color: transparent;
+    width: min(9em, 48%);
+    height: 14px;
+    border-radius: 6px;
     background: #ffffff14;
     animation: balance-summary-pulse 1.4s ease-in-out infinite;
   }
   .balance-summary > span.is-loading + span.is-loading {
-    width: 8em;
-  }
-}
-
-@media (max-width: 520px) {
-  .balance-summary {
-    grid-template-columns: auto auto;
-  }
-}
-@media (max-width: 380px) {
-  .balance-summary > span:first-child {
-    grid-column: 1 / -1;
+    width: min(7em, 40%);
   }
 }
 

@@ -270,6 +270,33 @@ it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
   ]);
 });
 
+it("cancels an in-flight upload when turned off and still keeps the local copy", async () => {
+  await enableAutoBackup(session);
+  let pending: AbortSignal | undefined;
+  vi.mocked(uploadBackup).mockImplementationOnce(
+    (_keys, _text, _targets, options) =>
+      new Promise((_, reject) => {
+        pending = options?.signal;
+        pending?.addEventListener("abort", () => reject(pending?.reason), {
+          once: true,
+        });
+      }),
+  );
+  stop = startAutoBackup(config, session, { folder: 5, store });
+  await vi.waitFor(() => expect(pending?.aborted).toBe(false));
+  await forgetBackupSecret(session);
+  expect(pending?.aborted).toBe(true);
+  kickAutoBackup(session, "relayer", true);
+  await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(1));
+  expect(backupState(session, "relayer").kind).toBe("none");
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+  await enableAutoBackup(session);
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer").kind).toBe("current"),
+  );
+});
+
 it("retries quietly when the relayer can't be reached", async () => {
   vi.mocked(uploadBackup).mockRejectedValueOnce(
     new TypeError("Failed to fetch"),

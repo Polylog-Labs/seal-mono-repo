@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ProofStatus, type ProofTiming } from "./components/ProofStatus";
-import { Timer } from "lucide-react";
+import { ChevronDown, Timer } from "lucide-react";
+import { usePhoneLayout } from "../../shared/use-phone-layout";
 import { runBenchmarkProof } from "./benchmark-proofs";
-import { downloadText } from "./files";
+import { FileExportButton } from "./components/FileExportButton";
+import { appShell } from "./platform/shell";
 import {
   BENCHMARK_ACTIONS,
   BENCHMARK_COUNTS,
@@ -41,6 +43,7 @@ type Result = Case & {
 const keyOf = (row: Case) => `${row.name}-${row.inputCount}-${row.pass}`;
 
 export function ProofBenchmarks({ disabled = false }: { disabled?: boolean }) {
+  const phone = usePhoneLayout();
   const [proofTiming, setProofTiming] = useState<ProofTiming>();
   const [results, setResults] = useState<Result[]>([]);
   const [running, setRunning] = useState(false);
@@ -183,13 +186,89 @@ export function ProofBenchmarks({ disabled = false }: { disabled?: boolean }) {
     setError("");
   }
   const displayCases = runCases || cases;
+  const milliseconds = (value: number) =>
+    t("{milliseconds} ms", {
+      milliseconds: Math.round(value).toLocaleString(),
+    });
+  const rows = displayCases.map((row) => {
+    const result = results.find((r) => keyOf(r) === keyOf(row));
+    const current = active === keyOf(row);
+    const time = (
+      <span data-testid={`proof-time-${row.name}`}>
+        {result
+          ? milliseconds(result.milliseconds)
+          : current && startedAt !== undefined
+            ? t("{seconds} s…", { seconds: (elapsed / 1000).toFixed(1) })
+            : "—"}
+      </span>
+    );
+    const action =
+      row.name === "Combine"
+        ? t("Combine balances")
+        : row.name === "Claim"
+          ? t("Claim & combine")
+          : say(row.name);
+    const pass = row.pass === 1 ? t("First") : t("Warm");
+    const workers = (
+      <>
+        {result?.threads ?? "—"}
+        {result?.singleThreadReason && (
+          <small
+            className="benchmark-thread-reason"
+            title={say(singleThreadText(result.singleThreadReason))}
+          >
+            {say(singleThreadShort(result.singleThreadReason))}
+          </small>
+        )}
+      </>
+    );
+    const perNote = result ? milliseconds(result.millisecondsPerNote) : "—";
+    const className = current ? "benchmark-active" : "";
+    if (phone)
+      return (
+        <details key={keyOf(row)} className={className}>
+          <summary>
+            <span>
+              {action}
+              <small>
+                {t("Notes")} · {row.inputCount} · {pass}
+              </small>
+            </span>
+            {time}
+            <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <dl>
+            <dt>{t("Assets")}</dt>
+            <dd>{row.assetCount}</dd>
+            <dt>{t("Proofs / txs")}</dt>
+            <dd>1 / 1</dd>
+            <dt>{t("Workers")}</dt>
+            <dd>{workers}</dd>
+            <dt>{t("Time / note")}</dt>
+            <dd>{perNote}</dd>
+          </dl>
+        </details>
+      );
+    return (
+      <tr key={keyOf(row)} className={className}>
+        <td>{action}</td>
+        <td>{row.inputCount}</td>
+        <td>{row.assetCount}</td>
+        <td>1 / 1</td>
+        <td>{pass}</td>
+        <td>{workers}</td>
+        <td>{time}</td>
+        <td>{perNote}</td>
+      </tr>
+    );
+  });
+  const title = appShell
+    ? t("On-device proof benchmark")
+    : t("Browser proof benchmark");
   return (
-    <section
-      className="proof-benchmarks"
-      aria-label={t("Browser proof benchmark")}
-    >
+    <section className="proof-benchmarks" aria-label={title}>
       <div className="panel-heading">
-        <h2>{t("Browser proof benchmark")}</h2>
+        <h2>{title}</h2>
         <Timer size={21} />
       </div>
       <p>
@@ -269,79 +348,37 @@ export function ProofBenchmarks({ disabled = false }: { disabled?: boolean }) {
         proofs={proofTiming ? [proofTiming] : []}
         preparing={running && !proofTiming}
       />
-      <div
-        className="proof-table"
-        tabIndex={0}
-        aria-label={t("Batch proof timings")}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>{t("Action")}</th>
-              <th>{t("Notes")}</th>
-              <th>{t("Assets")}</th>
-              <th>{t("Proofs / txs")}</th>
-              <th>{t("Pass")}</th>
-              <th>{t("Workers")}</th>
-              <th>{t("Verified time")}</th>
-              <th>{t("Time / note")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {displayCases.map((row) => {
-              const result = results.find((r) => keyOf(r) === keyOf(row));
-              const current = active === keyOf(row);
-              return (
-                <tr
-                  key={keyOf(row)}
-                  className={current ? "benchmark-active" : ""}
-                >
-                  <td>
-                    {row.name === "Combine" ? t("Combine balances") : row.name}
-                  </td>
-                  <td>{row.inputCount}</td>
-                  <td>{row.assetCount}</td>
-                  <td>1 / 1</td>
-                  <td>{row.pass === 1 ? t("First") : t("Warm")}</td>
-                  <td>
-                    {result?.threads ?? "—"}
-                    {result?.singleThreadReason && (
-                      <small
-                        className="benchmark-thread-reason"
-                        title={say(singleThreadText(result.singleThreadReason))}
-                      >
-                        {say(singleThreadShort(result.singleThreadReason))}
-                      </small>
-                    )}
-                  </td>
-                  <td data-testid={`proof-time-${row.name}`}>
-                    {result
-                      ? t("{milliseconds} ms", {
-                          milliseconds: Math.round(
-                            result.milliseconds,
-                          ).toLocaleString(),
-                        })
-                      : current && startedAt !== undefined
-                        ? t("{seconds} s…", {
-                            seconds: (elapsed / 1000).toFixed(1),
-                          })
-                        : "—"}
-                  </td>
-                  <td>
-                    {result
-                      ? t("{milliseconds} ms", {
-                          milliseconds: Math.round(
-                            result.millisecondsPerNote,
-                          ).toLocaleString(),
-                        })
-                      : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {phone ? (
+        <div
+          className="proof-trials"
+          role="group"
+          aria-label={t("Batch proof timings")}
+        >
+          {rows}
+        </div>
+      ) : (
+        <div
+          className="proof-table"
+          tabIndex={0}
+          aria-label={t("Batch proof timings")}
+        >
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Action")}</th>
+                <th>{t("Notes")}</th>
+                <th>{t("Assets")}</th>
+                <th>{t("Proofs / txs")}</th>
+                <th>{t("Pass")}</th>
+                <th>{t("Workers")}</th>
+                <th>{t("Verified time")}</th>
+                <th>{t("Time / note")}</th>
+              </tr>
+            </thead>
+            <tbody>{rows}</tbody>
+          </table>
+        </div>
+      )}
       <div className="backup-actions">
         <button
           className="button secondary"
@@ -364,42 +401,47 @@ export function ProofBenchmarks({ disabled = false }: { disabled?: boolean }) {
           </button>
         )}
         {results.length > 0 && !running && (
-          <button
+          <FileExportButton
             className="text-button"
-            onClick={() =>
-              downloadText(
-                "seal-proof-benchmark.json",
-                JSON.stringify(
-                  {
-                    format: "seal-proof-benchmark",
-                    fixture: "synthetic-depth-32",
-                    measuredAt,
-                    userAgent: navigator.userAgent,
-                    hardwareConcurrency: navigator.hardwareConcurrency,
-                    viewport: {
-                      width: innerWidth,
-                      height: innerHeight,
-                      devicePixelRatio,
-                    },
-                    measurement:
-                      "Browser wall time includes setup and computation. Setup includes artifact loading, integrity checks and worker initialization. Computation includes witness generation, proving and local verification. Fixture preparation, wallet approval, network confirmation and gas are excluded. First pass uses existing browser cache; the optional second pass reuses artifacts. No transactions are submitted. Peak memory is not measured.",
-                    planned: runCases,
-                    results,
+            file={() => ({
+              name: "seal-proof-benchmark.json",
+              text: JSON.stringify(
+                {
+                  format: "seal-proof-benchmark",
+                  fixture: "synthetic-depth-32",
+                  measuredAt,
+                  userAgent: navigator.userAgent,
+                  hardwareConcurrency: navigator.hardwareConcurrency,
+                  viewport: {
+                    width: innerWidth,
+                    height: innerHeight,
+                    devicePixelRatio,
                   },
-                  null,
-                  2,
-                ),
-              )
-            }
+                  measurement: appShell
+                    ? "On-device setup, proving and local verification with synthetic notes. No transaction is submitted."
+                    : "Browser wall time includes setup and computation. Setup includes artifact loading, integrity checks and worker initialization. Computation includes witness generation, proving and local verification. Fixture preparation, wallet approval, network confirmation and gas are excluded. First pass uses existing browser cache; the optional second pass reuses artifacts. No transactions are submitted. Peak memory is not measured.",
+                  planned: runCases,
+                  results,
+                },
+                null,
+                2,
+              ),
+            })}
           >
-            {t("Download proofs & timings")}
-          </button>
+            {appShell
+              ? t("Export proofs and timings")
+              : t("Download proofs & timings")}
+          </FileExportButton>
         )}
       </div>
       <p className="fine-print">
-        {t(
-          "Available on every network, without connecting a wallet. Uses synthetic notes; no assets move and no gas is spent. Times include artifact loading, witness generation, proving and local verification. The first pass uses your existing browser cache; a second pass reuses artifacts. Mobile emulation is not a real phone measurement.",
-        )}
+        {appShell
+          ? t(
+              "Times include setup, native proving and verification on this device. No wallet is needed.",
+            )
+          : t(
+              "Available on every network, without connecting a wallet. Uses synthetic notes; no assets move and no gas is spent. Times include artifact loading, witness generation, proving and local verification. The first pass uses your existing browser cache; a second pass reuses artifacts. Mobile emulation is not a real phone measurement.",
+            )}
       </p>
       {status && (
         <p role="status" className="benchmark-status">

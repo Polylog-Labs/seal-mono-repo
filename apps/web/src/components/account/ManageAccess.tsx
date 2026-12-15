@@ -96,7 +96,7 @@ export function ChangePassword({
         </p>
         <p>
           {t(
-            "It unlocks every account in this browser, and only here. Your recovery words, account files and backups didn’t change.",
+            "Your new password unlocks the accounts saved here. Your recovery words and backups are unchanged.",
           )}
         </p>
         <button
@@ -118,7 +118,7 @@ export function ChangePassword({
     >
       <p className="account-lede">
         {t(
-          "Only the lock on this browser’s copy changes. Forgot it? Restore with your recovery words to set a new one.",
+          "Only the password on this device changes. If you forget it, restore with your recovery words.",
         )}
       </p>
       <SecretField
@@ -191,7 +191,7 @@ export function PasswordCheck({
     >
       <p className="account-lede">
         {t(
-          "Your device password unlocks this browser’s copy of the account. Type it to make sure you still have it. It’s checked on this device and never sent anywhere.",
+          "Enter your device password to check that you remember it. SEAL checks it on this device.",
         )}
       </p>
       <SecretField

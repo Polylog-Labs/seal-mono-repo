@@ -37,9 +37,25 @@
       "icons/icon.png"
     ],
     "macOS": {
-      "minimumSystemVersion": "13.0"
+      "bundleVersion": "1",
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Resources/seal-build-inputs.json": "../../web/dist-app/.well-known/seal-build-inputs.json",
+        "Resources/PrivacyInfo.xcprivacy": "PrivacyInfo.xcprivacy",
+        "Resources/en.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/en.lproj/InfoPlist.strings",
+        "Resources/es.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/es.lproj/InfoPlist.strings",
+        "Resources/ja.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ja.lproj/InfoPlist.strings",
+        "Resources/ko.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ko.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/pt-BR.lproj/InfoPlist.strings",
+        "Resources/ru.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ru.lproj/InfoPlist.strings",
+        "Resources/tr.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/tr.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/zh-Hans.lproj/InfoPlist.strings"
+      }
     },
     "iOS": {
+      "bundleVersion": "1",
       "minimumSystemVersion": "17.0"
     }
   }

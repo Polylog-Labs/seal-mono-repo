@@ -2,17 +2,21 @@ import { useSyncExternalStore } from "react";
 
 /** Keep the JS layouts in step with the wallet's phone styles, including on rotation. */
 export const PHONE_QUERY = "(max-width: 760px)";
-const phone = globalThis.matchMedia?.(PHONE_QUERY);
-
-function subscribe(changed: () => void) {
-  phone?.addEventListener("change", changed);
-  return () => phone?.removeEventListener("change", changed);
+function layout(query: string) {
+  const media = globalThis.matchMedia?.(query);
+  const subscribe = (changed: () => void) => {
+    media?.addEventListener("change", changed);
+    return () => media?.removeEventListener("change", changed);
+  };
+  return function useLayout() {
+    return useSyncExternalStore(
+      subscribe,
+      () => media?.matches ?? false,
+      () => false,
+    );
+  };
 }
 
-export function usePhoneLayout() {
-  return useSyncExternalStore(
-    subscribe,
-    () => phone?.matches ?? false,
-    () => false,
-  );
-}
+export const usePhoneLayout = layout(PHONE_QUERY);
+/** Keep the same content when a phone rotates to the wider toolbar. */
+export const useMobileLayout = layout(`${PHONE_QUERY}, (pointer: coarse)`);

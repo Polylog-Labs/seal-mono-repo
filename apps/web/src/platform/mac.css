@@ -1,0 +1,261 @@
+/* In the macOS app the sidebar gives way to the compact
+   toolbar in narrow windows and to the same tab bar as iPhone at phone width. */
+@media (min-width: 761px) {
+  :root:has(.app-shell[data-platform="macos"]) {
+    --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --display: var(--sans);
+    --nav-height: 58px;
+    font-family: var(--sans);
+  }
+  .app-shell[data-platform="macos"] {
+    --page-top: 20px;
+    --sidebar: 202px;
+  }
+  .mac-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    width: var(--sidebar);
+    padding: 0 12px 14px;
+    background: color-mix(in srgb, var(--surface-soft) 74%, var(--bg));
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .mac-sidebar .brand {
+    min-height: 66px;
+    gap: 8px;
+    margin: 0 0 12px;
+    padding: 0 10px;
+  }
+  .mac-sidebar .brand > span {
+    font:
+      800 26px/1 "Manrope",
+      var(--sans);
+    letter-spacing: -0.07em;
+  }
+  .mac-sidebar .brand > .seal-avatar,
+  .mac-sidebar .brand img {
+    width: 34px;
+    height: 34px;
+  }
+  .mac-sidebar > div {
+    display: grid;
+    gap: 3px;
+    margin-bottom: 15px;
+  }
+  .mac-sidebar > div + div {
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .mac-sidebar .nav-item {
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 10px;
+    font: 500 14px/1.3 var(--sans);
+    color: var(--text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    box-shadow: none;
+  }
+  .mac-sidebar .nav-item > svg {
+    flex: none;
+    color: var(--blue);
+    stroke-width: 1.8;
+  }
+  .mac-sidebar .nav-item:hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
+  .mac-sidebar .nav-item.active {
+    background: color-mix(in srgb, var(--blue) 13%, transparent);
+    color: var(--blue);
+    font-weight: 650;
+  }
+  .mac-sidebar .nav-item.active::before {
+    content: none;
+  }
+  .mac-sidebar > .mac-settings {
+    margin: auto 0 0;
+  }
+  .app-shell .mac-sidebar + .main-column {
+    margin-left: var(--sidebar);
+    width: calc(100% - var(--sidebar));
+  }
+  .app-shell .mac-sidebar + .main-column .topbar.topnav {
+    padding: 0 24px;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
+  }
+  .mac-sidebar + .main-column .topbar.topnav::before {
+    content: none;
+  }
+  .mac-sidebar + .main-column .topnav-title {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    margin: 0;
+    font: 650 19px/1.2 var(--sans);
+    letter-spacing: -0.02em;
+    text-overflow: ellipsis;
+  }
+  .mac-sidebar + .main-column .app-body > main {
+    padding-inline: 24px;
+  }
+  .app-shell[data-platform="macos"] .storage-reminder {
+    position: static;
+    box-shadow: none;
+    width: auto;
+    margin-block: 16px;
+  }
+  /* Balance the short first-run and locked views against the footer in tall windows. */
+  .app-shell[data-platform="macos"]
+    .app-body:not(:has(.dock-panel:not([hidden])))
+    .overview-top:has(> .account-intro, > .balance-card .balance-locked) {
+    margin-top: auto;
+    width: 100%;
+    max-width: 1080px;
+    align-self: center;
+  }
+  .app-shell[data-platform="macos"] .overview-top > .balance-card {
+    min-height: 0;
+    padding: 22px 24px 18px;
+    background: linear-gradient(125deg, #142d4c, #0d1a2f 76%);
+    box-shadow: none;
+  }
+  .app-shell[data-platform="macos"]
+    .overview-top
+    > .balance-card:has(.balance-locked) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .app-shell[data-platform="macos"] .balance-label {
+    margin-top: 20px;
+  }
+  .app-shell[data-platform="macos"] .balance-card-bottom {
+    margin-top: 20px;
+    padding-block: 15px 12px;
+  }
+  .app-shell[data-platform="macos"] .balance-card-spacer {
+    display: none;
+  }
+  .app-shell[data-platform="macos"] .overview-top .peace-text .text-button {
+    white-space: normal;
+    text-align: start;
+  }
+  .app-shell[data-platform="macos"] .orders-empty {
+    padding-block: 20px;
+  }
+  .app-shell[data-platform="macos"]
+    .overview-top:has(.quick-actions)
+    > .peace-card[data-all-clear] {
+    display: none;
+  }
+  .app-shell[data-platform="macos"]
+    .overview-top:has(.peace-card[data-all-clear])
+    > .quick-actions {
+    display: grid;
+    grid-area: privacy;
+    container: mac-actions / inline-size;
+    align-items: stretch;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+  }
+  .app-shell[data-platform="macos"] .quick-actions-row {
+    display: grid;
+    grid-template-rows: repeat(5, 1fr);
+  }
+  .app-shell[data-platform="macos"] .quick-action {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    min-height: 45px;
+    text-align: left;
+    background: none;
+    color: var(--text);
+    border-radius: 10px;
+    padding: 5px 12px;
+    font: 540 15px/1.25 var(--sans);
+  }
+  .app-shell[data-platform="macos"] .quick-action:not(:disabled):hover {
+    background: var(--surface-soft);
+  }
+  .app-shell[data-platform="macos"] .quick-action-icon {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+  .app-shell[data-platform="macos"] .quick-action-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .app-shell[data-platform="macos"] .quick-action::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-top: 1.6px solid var(--muted);
+    border-right: 1.6px solid var(--muted);
+    transform: rotate(45deg);
+    margin-left: auto;
+  }
+}
+
+@media (min-width: 1021px) and (max-width: 1480px) {
+  .app-shell[data-platform="macos"]:has(.dock-panel:not([hidden])) {
+    --sidebar: 72px;
+  }
+  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .nav-item,
+  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .brand {
+    justify-content: center;
+    width: 100%;
+    padding-inline: 0;
+  }
+  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .nav-item span,
+  .app-shell:has(.dock-panel:not([hidden]))
+    .mac-sidebar
+    .brand
+    > span:not(.seal-avatar) {
+    display: none;
+  }
+}
+
+@media (min-width: 1021px) and (max-width: 1600px) {
+  .app-shell[data-platform="macos"]
+    .app-body:has(.dock-panel:not([hidden]))
+    > main
+    .overview-top {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "balance" "privacy";
+  }
+}
+/* A full-width row when the dock stacks these actions below the balance. */
+@container mac-actions (min-width: 460px) {
+  .app-shell[data-platform="macos"] .quick-actions-row {
+    grid-template: auto / repeat(5, minmax(0, 1fr));
+  }
+  .app-shell[data-platform="macos"] .quick-action {
+    flex-direction: column;
+    padding-inline: 3px;
+    gap: 6px;
+    font-size: 13px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .app-shell[data-platform="macos"] .quick-action::after {
+    content: none;
+  }
+}

@@ -311,9 +311,13 @@ export function NotificationsMenu({
               <div>
                 <strong>{t("Your device password is easy to guess")}</strong>
                 <p>
-                  {t(
-                    "Anyone who copies this browser’s data can try passwords until one opens your accounts and their recovery words. Choose a stronger one.",
-                  )}
+                  {appShell
+                    ? t(
+                        "This password is easy to guess. Choose a stronger one to protect your recovery words.",
+                      )
+                    : t(
+                        "Anyone who copies this browser’s data can try passwords until one opens your accounts and their recovery words. Choose a stronger one.",
+                      )}
                 </p>
                 {changePassword && (
                   <button
@@ -342,10 +346,10 @@ export function NotificationsMenu({
                 <p>
                   {name === undefined
                     ? t(
-                        "It unlocks this account in this browser. Its recovery words open it anywhere. Checked on this device only.",
+                        "This password unlocks SEAL here. Keep your 24 recovery words to restore it on another device.",
                       )
                     : t(
-                        "It unlocks {account} in this browser. Its recovery words open it anywhere. Checked on this device only.",
+                        "It unlocks {account} here. Recovery words restore it on other devices.",
                         { account: name },
                       )}
                 </p>

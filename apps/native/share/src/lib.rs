@@ -1,14 +1,128 @@
-//! The SEAL app's downloads on iPhone: the account file, statements, payment files.
-//!
-//! The web view saves a download to a private temporary folder, never shown in the Files app.
-//! `share_file` then opens the system share sheet on it, so the person picks where it goes: Save
-//! to Files (on the iPhone, iCloud Drive or a USB drive), Print, AirDrop to their own Mac. Once
-//! the sheet closes the temporary copy is deleted, so the only copies are the ones they chose to
-//! make. A copy left by an action cancelled halfway is deleted the next time the app opens.
-//!
-//! Other platforms have nothing here: the Mac app saves to the Downloads folder.
+//! Files exported from SEAL. WebKit only writes to a private temporary directory.
+//! The user chooses a destination in the system sheet before the UI reports success.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Keep one private directory per download. Concurrent exports may have the same
+/// suggested name. Dropping the last reference also cleans up partial downloads.
+pub struct Export {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl Export {
+    pub fn new(suggestion: &Path) -> io::Result<Self> {
+        let name = suggestion.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("seal-export-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let dir = builder.tempdir()?;
+        let path = dir.path().join(name);
+        Ok(Self { _dir: dir, path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn ready(&self) -> bool {
+        self.path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    }
+
+    pub fn present(self, done: impl FnOnce(ShareOutcome) + Send + 'static) -> bool {
+        let path = self.path.clone();
+        share_file(&path, move |result| {
+            drop(self);
+            done(result);
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareOutcome {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+// UIKit can call the handler more than once. Backing out of a destination
+// returns to the sheet, where the person can still choose another one.
+#[cfg(any(target_os = "ios", test))]
+fn share_outcome(completed: bool, dismissed: bool, failed: bool) -> Option<ShareOutcome> {
+    if failed {
+        Some(ShareOutcome::Failed)
+    } else if completed {
+        Some(ShareOutcome::Completed)
+    } else if dismissed {
+        Some(ShareOutcome::Cancelled)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_name_exports_are_private_and_cleaned_independently() {
+        let one = Export::new(Path::new("/Downloads/recovery.pdf")).unwrap();
+        let two = Export::new(Path::new("recovery.pdf")).unwrap();
+        assert_ne!(one.path(), two.path());
+        assert_eq!(one.path().file_name().unwrap(), "recovery.pdf");
+        assert!(!one.ready());
+        std::fs::write(one.path(), b"").unwrap();
+        assert!(!one.ready());
+        std::fs::write(two.path(), b"test").unwrap();
+        assert!(two.ready());
+        let partial = one.path().to_owned();
+        let written = two.path().to_owned();
+        drop(one);
+        assert!(!partial.exists());
+        assert!(written.exists());
+        drop(two);
+        assert!(!written.exists());
+    }
+
+    #[test]
+    fn returning_from_save_to_files_keeps_the_original_available() {
+        assert_eq!(share_outcome(false, false, false), None);
+        assert_eq!(
+            share_outcome(true, false, false),
+            Some(ShareOutcome::Completed)
+        );
+        assert_eq!(
+            share_outcome(false, true, false),
+            Some(ShareOutcome::Cancelled)
+        );
+        assert_eq!(
+            share_outcome(false, false, true),
+            Some(ShareOutcome::Failed)
+        );
+        assert_eq!(share_outcome(true, true, true), Some(ShareOutcome::Failed));
+    }
+}
 
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
-pub use ios::{clear_leftovers, share_file};
+pub use ios::clear_leftovers;
+#[cfg(target_os = "ios")]
+use ios::share_file;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::share_file;
+
+// Non-Apple hosts can build and test the workspace without a system sheet.
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+fn share_file(_path: &Path, _done: impl FnOnce(ShareOutcome) + Send + 'static) -> bool {
+    false
+}

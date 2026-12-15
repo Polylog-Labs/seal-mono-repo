@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "別の端末からアドレス、支払いリンク、アカウントを受け取るために QR コードを読み取ります。カメラの映像はこの端末の外に送信されません。";
+"NSFaceIDUsageDescription" = "この端末で SEAL アカウントのロックを解除するために Face ID を使います。SEAL が顔のデータを受け取ることはありません。";

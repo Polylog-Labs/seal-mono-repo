@@ -17,6 +17,7 @@ import {
   type StatementScope,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
+import { downloadText } from "./files";
 import { plural, t } from "../../shared/i18n/core";
 import { statementScreening } from "./deposit-screening";
 import { accountRpc } from "./rpc";
@@ -122,14 +123,11 @@ export const statementPdfFile = (made: MadeStatement, config: Pick<Config, "chai
 
 /** Save the statement's PDF to this device. */
 export function downloadStatementPdf(made: MadeStatement, config: Pick<Config, "chainName" | "sealPool">) {
-  const url = URL.createObjectURL(
-    new Blob([statementPdfFile(made, config) as BlobPart], { type: "application/pdf" }),
+  return downloadText(
+    statementFileName(made.statement),
+    statementPdfFile(made, config),
+    "application/pdf",
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = statementFileName(made.statement);
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export { readStatementFile };

@@ -31,7 +31,8 @@ import { AccountAvatar } from "./account/AccountAvatar";
 import { selectedAccount } from "../account-access";
 import { useUnlockTarget } from "../saved-accounts";
 import { BootScreen } from "./BootScreen";
-import { en, plural, say, t } from "../../../shared/i18n/core";
+import type { MacAction } from "../platform/mac-menu";
+import { currentLocale, en, plural, say, t } from "../../../shared/i18n/core";
 import "./app-shell.css";
 export function AppShell({
   config,
@@ -49,6 +50,7 @@ export function AppShell({
   pages,
   held = false,
   onRefresh,
+  onLock,
   children,
 }: {
   config: Config;
@@ -70,6 +72,7 @@ export function AppShell({
   pages?: readonly Page[];
   /** Syncs the account again: a pull down on a phone's Overview (PullToRefresh). */
   onRefresh?: () => Promise<unknown>;
+  onLock?: () => void;
   /** Under the boot screen ("Entering the private pool…"): laid out and loading, but not shown
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
@@ -110,18 +113,21 @@ export function AppShell({
   /** "More ⌄": the bar's secondary pages, always there on wide screens. */
   const secondary = items.filter((item) => SECONDARY.includes(item.page));
   const environment = sandbox || config.chainId === 11155111;
+  const { mac, sidebar } = useMacLayout();
   const fit = useNavFit(
     tabs.map((item) => item.page).join(),
     incoming,
     environment,
     secondary.length > 0,
+    sidebar,
   );
-  const more = fit.mobile
-    ? []
-    : [
-        ...tabs.filter((item) => fit.value.folded.includes(item.page)),
-        ...secondary,
-      ];
+  const more =
+    fit.mobile || sidebar
+      ? []
+      : [
+          ...tabs.filter((item) => fit.value.folded.includes(item.page)),
+          ...secondary,
+        ];
   useEffect(() => {
     const remember = () => {
       if (!restoringScroll.current)
@@ -144,8 +150,24 @@ export function AppShell({
     heading.current?.focus({ preventScroll: true });
     restoringScroll.current = false;
   }, [page, navigating]);
+  // The setup or unlock button may be below the fold on a small phone.
+  // Once it succeeds show the newly opened account from its balance.
+  const previousAction = useRef(depositAction);
+  useLayoutEffect(() => {
+    const opened =
+      previousAction.current !== "deposit" && depositAction === "deposit";
+    previousAction.current = depositAction;
+    if (opened && fit.mobile && page === "overview")
+      window.scrollTo({ top: 0, behavior: "instant" });
+  }, [depositAction, fit.mobile, page]);
+
   function navigate(next: Page) {
-    if (next === destination || navigationLocked) return;
+    if (navigationLocked) return;
+    if (next === destination) {
+      if (fit.mobile && !navigating)
+        window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
     onNavigateIntent?.(next);
     if (!navigating) scrollPositions.current.set(page, window.scrollY);
     // The temporary loading pane may shorten the document. Don't overwrite
@@ -156,11 +178,53 @@ export function AppShell({
       onNavigate(next);
     });
   }
+  const menu = useRef<(action: MacAction) => void>(() => {});
+  useLayoutEffect(() => {
+    menu.current = (action) => {
+      if (
+        held ||
+        navigationLocked ||
+        document.querySelector('[aria-modal="true"], .dock-panel:not([hidden])')
+      )
+        return;
+      if (action === "lock") onLock?.();
+      else if (action === "refresh") void onRefresh?.();
+      else if (items.some((item) => item.page === action)) navigate(action);
+    };
+    return () => {
+      menu.current = () => {};
+    };
+  });
+  const locale = currentLocale();
+  const pageNames = items.map((item) => item.page).join();
+  const canLock = !!onLock && !navigationLocked;
+  const canRefresh = !!onRefresh && !navigationLocked;
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app" || !mac) return;
+    let active = true;
+    void import("../platform/mac-menu")
+      .then((native) => {
+        if (active)
+          return native.macMenu(
+            (action) => menu.current(action),
+            canLock,
+            canRefresh,
+            items.map((item) => item.page),
+          );
+      })
+      .catch(() => {
+        // The sidebar and toolbar remain available when native menus aren't supported.
+      });
+    return () => {
+      active = false;
+    };
+  }, [mac, locale, pageNames, canLock, canRefresh]);
   function itemButton(item: (typeof navigation)[number]) {
     return (
       <button
         key={item.page}
         aria-label={say(item.label)}
+        title={sidebar ? say(item.label) : undefined}
         aria-describedby={
           item.page === "notes" && incoming > 0 ? "incoming-sidebar" : undefined
         }
@@ -191,75 +255,97 @@ export function AppShell({
       </button>
     );
   }
+  const brand = (
+    <a
+      className="brand"
+      aria-label={t("SEAL home")}
+      href="#"
+      onClick={(event) => {
+        event.preventDefault();
+        navigate("overview");
+      }}
+    >
+      <SealMascot celebration={celebration} />
+      <span>
+        {"seal"}
+        <span className="brand-dot">.</span>
+      </span>
+    </a>
+  );
   // Inline order tickets own portals. They must receive fresh action state while
   // a review is open, including cancellation and confirmation/remount updates.
   return (
     <div
+      data-platform={mac ? "macos" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
       {held && <BootScreen cover />}
       <a className="skip-link" href="#main-content">
         {t("Skip to content")}
       </a>
+      {sidebar && (
+        <nav className="mac-sidebar" aria-label={t("Main navigation")}>
+          {brand}
+          <div>{tabs.map(itemButton)}</div>
+          {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
+          {settings && (
+            <div className="mac-settings">{itemButton(settings)}</div>
+          )}
+        </nav>
+      )}
       <div className="main-column">
-        <header className="topbar topnav" ref={fit.bar}>
-          <a
-            className="brand"
-            aria-label={t("SEAL home")}
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate("overview");
-            }}
-          >
-            <SealMascot celebration={celebration} />
-            <span>
-              {"seal"}
-              <span className="brand-dot">.</span>
-            </span>
-          </a>
-          <div className="topnav-links">
-            <nav className="topnav-tabs" aria-label={t("Main navigation")}>
-              {tabs
-                .filter((item) => !fit.value.folded.includes(item.page))
-                .map((item) => itemButton(item))}
-            </nav>
-            {(more.length > 0 || !fit.value.language) && (
-              <NavMenu
-                labelled={!fit.mobile}
-                pages={more}
-                links={
-                  fit.mobile ? undefined : [{ label: t("Docs"), href: DOCS }]
-                }
-                page={destination}
-                incoming={incoming}
-                navigate={navigate}
-                onNavigateIntent={onNavigateIntent}
-                tools={
-                  fit.value.tools > 0 && settings
-                    ? [
-                        {
-                          key: "settings",
-                          label: say(settings.label),
-                          icon: <settings.icon size={18} aria-hidden="true" />,
-                          active: destination === "settings",
-                          select: () => navigate("settings"),
-                        },
-                      ]
-                    : undefined
-                }
-                footer={
-                  !fit.value.language ? (
-                    <>
-                      {fit.value.tools > 1 && <NetworkMenu config={config} />}
-                      <LanguageMenu />
-                      {fit.value.tools > 0 && notifications}
-                    </>
-                  ) : undefined
-                }
-              />
-            )}
-          </div>
+        <header
+          className="topbar topnav"
+          ref={fit.bar}
+          data-section={destination === "overview" ? undefined : destination}
+        >
+          {!sidebar && brand}
+          {!sidebar && (
+            <div className="topnav-links">
+              <nav className="topnav-tabs" aria-label={t("Main navigation")}>
+                {tabs
+                  .filter((item) => !fit.value.folded.includes(item.page))
+                  .map((item) => itemButton(item))}
+              </nav>
+              {(more.length > 0 || !fit.value.language) && (
+                <NavMenu
+                  labelled={!fit.mobile}
+                  pages={more}
+                  links={
+                    fit.mobile ? undefined : [{ label: t("Docs"), href: DOCS }]
+                  }
+                  page={destination}
+                  incoming={incoming}
+                  navigate={navigate}
+                  onNavigateIntent={onNavigateIntent}
+                  tools={
+                    fit.value.tools > 0 && settings
+                      ? [
+                          {
+                            key: "settings",
+                            label: say(settings.label),
+                            icon: (
+                              <settings.icon size={18} aria-hidden="true" />
+                            ),
+                            active: destination === "settings",
+                            select: () => navigate("settings"),
+                          },
+                        ]
+                      : undefined
+                  }
+                  footer={
+                    !fit.value.language ? (
+                      <>
+                        {fit.value.tools > 1 && <NetworkMenu config={config} />}
+                        <LanguageMenu row={fit.mobile} />
+                        {fit.value.tools > 0 && notifications}
+                      </>
+                    ) : undefined
+                  }
+                />
+              )}
+            </div>
+          )}
           {/* Natural link widths, so the bar knows what fits before showing it. */}
           <div className="topnav-measure" aria-hidden="true" ref={fit.measure}>
             {tabs.map((item) => (
@@ -300,7 +386,7 @@ export function AppShell({
             )}
             {fit.value.tools < 1 && (
               <span className="topnav-fold" data-fold="tools">
-                {settings && (
+                {settings && !sidebar && (
                   <button
                     className={`icon-button topnav-icon ${destination === "settings" ? "active" : ""}`}
                     aria-label={say(settings.label)}
@@ -317,7 +403,7 @@ export function AppShell({
                 {notifications}
               </span>
             )}
-            {onDeposit && (
+            {onDeposit && (!fit.mobile || depositAction !== "deposit") && (
               <button
                 type="button"
                 className="topnav-deposit"
@@ -470,6 +556,7 @@ function useNavFit(
   environment: boolean,
   /** "More ⌄" is in the bar whatever fits, not only once something folds. */
   menuAlways: boolean,
+  sidebar: boolean,
 ) {
   const bar = useRef<HTMLElement>(null);
   const measure = useRef<HTMLDivElement>(null);
@@ -481,7 +568,7 @@ function useNavFit(
   useLayoutEffect(() => {
     const header = bar.current;
     const copy = measure.current;
-    if (!header || !copy) return;
+    if (!header || !copy || sidebar) return;
     const media = window.matchMedia(PHONE_QUERY);
     const update = () => {
       const actions = header.querySelector<HTMLElement>(".topbar-actions");
@@ -532,7 +619,7 @@ function useNavFit(
           getComputedStyle(header.querySelector(".topnav-tabs") ?? header)
             .columnGap,
         ) || 0;
-      // Wide screens show "More ⌄" in words; phones, six dots.
+      // Wide screens show "More ⌄" in words; phones, an icon.
       const desktop = !media.matches;
       const shown = header.querySelector(".nav-menu-trigger");
       const trigger =
@@ -540,7 +627,7 @@ function useNavFit(
           ? widthOf(shown)
           : desktop
             ? 80
-            : 38) + linkGap;
+            : 44) + linkGap;
       const always = menuAlways && desktop;
       // Before the first measurement of a folded part, assume its usual size.
       // A "More ⌄" that is always there is part of the bar, not of what folds.
@@ -570,6 +657,41 @@ function useNavFit(
       observer.disconnect();
       media.removeEventListener("change", update);
     };
-  }, [pagesKey, incoming, environment, menuAlways]);
-  return { bar, measure, value, mobile };
+  }, [pagesKey, incoming, environment, menuAlways, sidebar]);
+  return {
+    bar,
+    measure,
+    value: sidebar ? fullNav() : value,
+    mobile: !sidebar && mobile,
+  };
+}
+
+/** iPads can identify as a Mac in WebKit. Only the native host knows the platform. */
+function useMacLayout() {
+  const [mac, setMac] = useState(false);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    let live = true;
+    void import("../platform/native")
+      .then((native) => native.nativeInfo())
+      .then(
+        (info) => {
+          if (live) setMac(info.os === "macos");
+        },
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!mac) return;
+    const query = matchMedia("(min-width: 1021px)");
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [mac]);
+  return { mac, sidebar: mac && wide };
 }

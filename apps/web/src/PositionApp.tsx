@@ -28,6 +28,7 @@ import {
   AccountOverview,
   AccountPreferences,
   AccountWelcome,
+  FirstVisit,
   ActivityPanel,
   ActivityRows,
   ActivityTotals,
@@ -100,22 +101,6 @@ const AppWalletPanel =
   import.meta.env.VITE_SHELL === "app"
     ? lazy(() => import("./components/AppWalletPanel"))
     : undefined;
-
-/**
- * The SEAL app's setup screen on a phone, with no account yet (AppWelcome.tsx). The literal test
- * keeps it out of the website's bundle.
- */
-const AppWelcome =
-  import.meta.env.VITE_SHELL === "app"
-    ? lazy(() =>
-        import("./components/account/AppWelcome").then((module) => ({
-          default: module.AppWelcome,
-        })),
-      )
-    : undefined;
-/** The app on an iPhone or iPad: it opens on its setup screen while there is no account. */
-const appPhone =
-  appShell && /iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent ?? "");
 
 /** The wallet this network's account had connected last (wallet-connection.ts), if any. */
 function rememberedWalletId(config: Config): string | undefined {
@@ -471,7 +456,9 @@ import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
+import { FileExportButton } from "./components/FileExportButton";
 import { appShell } from "./platform/shell";
+import { useMobileLayout } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -1019,8 +1006,12 @@ export function PositionApp({
           let wallet = open.byId.get(id);
           if (!wallet)
             try {
-              wallet = wallets.openWallet(record, records, config.chainId, () =>
-                accountRpc(config),
+              wallet = wallets.openWallet(
+                record,
+                records,
+                config.chainId,
+                () => accountRpc(config),
+                config.tokens,
               );
               open.byId.set(id, wallet);
             } catch {
@@ -5108,15 +5099,15 @@ export function PositionApp({
   );
   /** Every action is sent by the funding wallet: none waits on a relayer's result. */
   const pendingActions = false;
+  // Keep the last valuation in the account file before closing the session.
+  const lockAccount = () =>
+    void valuationMemory.flush().finally(() => access.lock());
   const accountSettings = (
     <AccountSecuritySettings
       session={access.session}
       hasAccounts={access.accounts.length > 0}
       openPanel={setAccountPanel}
-      lock={() =>
-        // The last valuation goes into the account file first (briefly; the lock never waits long).
-        void valuationMemory.flush().finally(() => access.lock())
-      }
+      lock={lockAccount}
       disabled={busy}
     />
   );
@@ -5189,20 +5180,18 @@ export function PositionApp({
     const file = savedPaymentFile(commitment, direct);
     return (
       file && (
-        <button
-          type="button"
+        <FileExportButton
           className="button secondary small-button"
-          onClick={() => {
-            const saved = paymentFileDownload(
+          file={() =>
+            paymentFileDownload(
               file,
               direct ? `Direct payment ${index + 1}` : `Payment ${index + 1}`,
-            );
-            downloadText(saved.name, saved.text);
-          }}
+            )
+          }
         >
           <Download size={16} aria-hidden="true" />
           {t("Download file")}
-        </button>
+        </FileExportButton>
       )
     );
   };
@@ -5247,7 +5236,7 @@ export function PositionApp({
               void run(
                 async () => {
                   const file = await wallet!.exportPayment(payment.commitment);
-                  downloadText(
+                  await downloadText(
                     datedDownloadName(
                       "transfer",
                       `Payment ${index + 1}`,
@@ -7567,6 +7556,9 @@ export function PositionApp({
   const balancesShown = !!session && balancesKnown;
   const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
+    // Until the first read, assume an unbacked account may hold funds. The warning
+    // and the balance then appear together, without moving the controls under a tap.
+    (page === "overview" && !balancesShown) ||
     incoming.length > 0 ||
     (balancesShown &&
       (Object.values(balances).some((b) => b.shares > 0n) ||
@@ -7671,7 +7663,9 @@ export function PositionApp({
   const accountOpening =
     !access.session &&
     (access.state === "opening-local" || (appShell && appCopies === undefined));
-  /** An account is saved here but locked: the overview keeps its layout. */
+  // There are no positions to list or project until the account is open.
+  const mobile = useMobileLayout();
+  const signedOutOverview = !access.session && (mobile || appShell);
   const savedLocked =
     !access.session &&
     !accountOpening &&
@@ -7788,7 +7782,11 @@ export function PositionApp({
           : access.session
             ? t("Private account open on this device")
             : savedLocked
-              ? t("Saved on this device · Unlock to see your balance")
+              ? signedOutOverview
+                ? t("{network} · Private balance", {
+                    network: say(networkName(config)),
+                  })
+                : t("Saved on this device · Unlock to see your balance")
               : t("Restore with recovery words")
       }
       interactiveHighlight
@@ -7860,48 +7858,20 @@ export function PositionApp({
   const statusCard =
     status.kind === "welcome" ? (
       accountOpening ? null : (
-        <AccountWelcome
-          long
-          badge={t("PRIVATE SAVINGS")}
-          title={t("Deposit assets to start using your shielded account")}
-          description={t(
-            "Your assets earn yield while they stay private. Swap, send or withdraw them privately whenever you like, with 0% protocol fees on deposits, transfers and withdrawals.",
-          )}
+        <FirstVisit
+          testnet={![1, 8453].includes(config.fork?.chainId ?? config.chainId)}
+          deposit={() => openAction("deposit")}
+          open={unlock}
+          disabled={accountBusy}
           illustration={welcomeArt(illustrations.transfer)}
-          action={
-            <div className="peace-actions">
-              <button
-                className="button primary"
-                onClick={() => openAction("deposit")}
-              >
-                {t("Deposit assets")}
-              </button>
-              <button
-                className="text-button"
-                disabled={accountBusy}
-                onClick={unlock}
-              >
-                <span>
-                  <Rich
-                    text="Already have an account? <a>Open or restore it</a>"
-                    tags={{
-                      a: (text) => (
-                        <span className="peace-link-action">{text}</span>
-                      ),
-                    }}
-                  />
-                </span>
-              </button>
-            </div>
-          }
         />
       )
     ) : status.kind === "locked" ? (
       <AccountWelcome
-        badge={t("LOCKED")}
+        badge={signedOutOverview ? undefined : t("LOCKED")}
         title={t("Unlock your account.")}
         description={t(
-          "It’s saved on this device and your funds are safe. Use your device password to open it.",
+          "Your account is saved on this device. Unlock it to see your balance and activity.",
         )}
         illustration={welcomeArt(illustrations.privacy)}
         action={
@@ -8006,6 +7976,7 @@ export function PositionApp({
     ) : (
       // Nothing to act on: the money seal and a calm all-clear. The privacy figures are on Activity.
       <AccountWelcome
+        allClear
         illustration={welcomeArt(illustrations.overview)}
         badge={t("NOTIFICATIONS")}
         title={t("You’re all caught up.")}
@@ -9408,6 +9379,7 @@ export function PositionApp({
       page={page}
       held={bootHeld}
       onRefresh={session ? refreshQuietly : undefined}
+      onLock={session && !busy ? lockAccount : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
@@ -9445,10 +9417,6 @@ export function PositionApp({
       celebration={celebration}
     >
       <>
-        <BackupReminder
-          session={session ?? null}
-          openBackup={() => setAccountPanel("backup")}
-        />
         {paymentAlerts.notice && (
           <AccountNotification
             message={say(paymentsTitle(paymentAlerts.notice))}
@@ -9489,7 +9457,7 @@ export function PositionApp({
               }
               growth={growth}
               assets={(growthToggle) =>
-                accountOpening ? null : (
+                accountOpening || signedOutOverview ? null : (
                   <AssetList
                     table
                     assets={config.tokens.map((token) => {
@@ -9582,8 +9550,7 @@ export function PositionApp({
               activity={
                 access.session ? (
                   activity(4)
-                ) : accountOpening ? null : (
-                  // Locked or signed out: the same panels, waiting for an account.
+                ) : accountOpening || signedOutOverview ? null : (
                   <ActivityPanel title={t("Recent activity")}>
                     <p className="empty-assets">
                       {savedLocked
@@ -10273,6 +10240,10 @@ export function PositionApp({
             setYieldAsset(undefined);
             selectAsset("withdraw", yieldAsset);
           }}
+          send={() => {
+            setYieldAsset(undefined);
+            selectAsset("send", yieldAsset);
+          }}
           convert={(earn) =>
             startYieldConversion(
               earn ? idleVault : yieldVault,
@@ -10505,20 +10476,6 @@ export function PositionApp({
           />
         </Suspense>
       )}
-      {AppWelcome &&
-        appPhone &&
-        !access.session &&
-        access.state === "closed" &&
-        appCopies === 0 &&
-        !accountPanel && (
-          <Suspense fallback={null}>
-            <AppWelcome
-              config={config}
-              access={access}
-              openPanel={setAccountPanel}
-            />
-          </Suspense>
-        )}
       <AccountDock
         config={config}
         access={access}
@@ -10601,6 +10558,10 @@ export function PositionApp({
             </Modal>
           );
         })()}
+      <BackupReminder
+        session={session ?? null}
+        openBackup={() => setAccountPanel("backup")}
+      />
     </AppShell>
   );
 }

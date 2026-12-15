@@ -126,6 +126,14 @@ export function AssetList({
           </div>
         )}
         {unavailable && <p className="empty-assets">{say(unavailableLabel)}</p>}
+        {holdingsOnly &&
+          !loading &&
+          !unavailable &&
+          visibleAssets.length === 0 && (
+            <p className="empty-assets">
+              {t("Assets you deposit will appear here.")}
+            </p>
+          )}
         {table && !loading && !unavailable && visibleAssets.length > 0 && (
           <table className="asset-table">
             <thead>

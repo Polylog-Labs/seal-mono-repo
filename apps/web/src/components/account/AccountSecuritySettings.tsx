@@ -62,7 +62,8 @@ export function AccountSecuritySettings({
     try {
       await action();
     } catch (failure) {
-      setError(accountError(failure));
+      if (!(failure instanceof Error && failure.name === "AbortError"))
+        setError(accountError(failure));
     } finally {
       setWorking(false);
     }
@@ -128,10 +129,14 @@ export function AccountSecuritySettings({
                 <strong>{account.label}</strong>
                 <p>
                   {account.address
-                    ? t("{address} · open in this tab", {
-                        address: sealAddressLabel(account.address),
-                      })
-                    : t("Open in this tab")}
+                    ? appShell
+                      ? sealAddressLabel(account.address)
+                      : t("{address} · open in this tab", {
+                          address: sealAddressLabel(account.address),
+                        })
+                    : appShell
+                      ? t("Open")
+                      : t("Open in this tab")}
                 </p>
               </div>
             </div>
@@ -187,7 +192,7 @@ export function AccountSecuritySettings({
               </button>
             </div>
           </div>
-          {persistent === false && (
+          {!appShell && persistent === false && (
             <p className="account-note" role="note">
               {t(
                 "This browser may clear SEAL’s data when it runs low on space. Your recovery file and encrypted backup still restore everything; installing SEAL as an app usually keeps the data.",
@@ -223,7 +228,8 @@ export function AccountSecuritySettings({
                 void run(() => downloadAccountFile(privateSession))
               }
             >
-              <Download size={15} /> {t("Download")}
+              <Download size={15} />{" "}
+              {appShell ? t("Save a copy") : t("Download")}
             </button>
           </div>
           <AutoBackupSettings
@@ -236,9 +242,13 @@ export function AccountSecuritySettings({
               <div>
                 <strong>{passkeyUnlockTitle()}</strong>
                 <p>
-                  {t(
-                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                  )}
+                  {appShell
+                    ? t(
+                        "Changing the faces or fingerprints enrolled on this device disables biometric unlock. Keep your 24 recovery words somewhere safe.",
+                      )
+                    : t(
+                        "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                      )}
                 </p>
               </div>
             </div>
@@ -248,15 +258,23 @@ export function AccountSecuritySettings({
                 <div>
                   <strong>{t("Device password")}</strong>
                   <p>
-                    {t(
-                      "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
-                    )}
+                    {appShell
+                      ? t(
+                          "Only the password on this device changes. If you forget it, restore with your recovery words.",
+                        )
+                      : t(
+                          "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
+                        )}
                   </p>
                   {weak && (
                     <p className="field-note setting-warning" role="status">
-                      {t(
-                        "Easy to guess. Change it: it guards your recovery words in this browser.",
-                      )}
+                      {appShell
+                        ? t(
+                            "This password is easy to guess. Choose a stronger one to protect your recovery words.",
+                          )
+                        : t(
+                            "Easy to guess. Change it: it guards your recovery words in this browser.",
+                          )}
                     </p>
                   )}
                 </div>
@@ -290,9 +308,13 @@ export function AccountSecuritySettings({
             <div>
               <strong id={`${id}-lock`}>{t("Auto-lock")}</strong>
               <p>
-                {t(
-                  "Locks after this long with no activity in any SEAL tab, and when you close the last one. A reload keeps it open.",
-                )}
+                {appShell
+                  ? t(
+                      "Locks when you quit SEAL or after this much time without activity.",
+                    )
+                  : t(
+                      "Locks after this long with no activity in any SEAL tab, and when you close the last one. A reload keeps it open.",
+                    )}
               </p>
             </div>
             <div
@@ -312,7 +334,11 @@ export function AccountSecuritySettings({
                       setAutoLockMinutes(choice);
                       setMinutes(choice);
                     } catch {
-                      setError(en("This browser couldn’t save the setting."));
+                      setError(
+                        appShell
+                          ? en("Couldn’t save this setting. Try again.")
+                          : en("This browser couldn’t save the setting."),
+                      );
                     }
                   }}
                 >
@@ -327,16 +353,18 @@ export function AccountSecuritySettings({
             <div>
               <strong>{t("Lock now")}</strong>
               <p>
-                {account?.passkeyOnly
-                  ? t("Closes the account at once, in every SEAL tab.")
-                  : name === undefined
-                    ? t(
-                        "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
-                      )
-                    : t(
-                        "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
-                        { account: name },
-                      )}
+                {appShell
+                  ? t("Locks this account immediately on this device.")
+                  : account?.passkeyOnly
+                    ? t("Closes the account at once, in every SEAL tab.")
+                    : name === undefined
+                      ? t(
+                          "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
+                        )
+                      : t(
+                          "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
+                          { account: name },
+                        )}
               </p>
             </div>
             <button

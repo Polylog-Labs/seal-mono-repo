@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   Network,
   Transaction,
@@ -7,7 +7,11 @@ import {
   verifyTypedData,
   type Provider,
 } from "ethers";
-import { appWalletProvider, openWallets } from "./app-wallet";
+import {
+  appWalletProvider,
+  openWallets,
+  type WalletApproval,
+} from "./app-wallet";
 import {
   importedKey,
   importedPhrase,
@@ -49,7 +53,12 @@ function stubRpc() {
 
 it("answers as a wallet: its account, SEAL's chain, signatures only for itself", async () => {
   const { provider: rpc } = stubRpc();
-  const wallet = appWalletProvider(walletFromKey(FIRST_KEY), CHAIN, () => rpc);
+  const wallet = appWalletProvider(
+    walletFromKey(FIRST_KEY),
+    CHAIN,
+    () => rpc,
+    async () => true,
+  );
   const ask = (method: string, params?: unknown[]) =>
     wallet.request!({ method, params });
   expect(await ask("eth_requestAccounts")).toEqual([FIRST]);
@@ -102,7 +111,12 @@ it("answers as a wallet: its account, SEAL's chain, signatures only for itself",
 
 it("signs and sends a transaction through the account's RPC, then stops when closed", async () => {
   const { provider: rpc, sent } = stubRpc();
-  const wallet = appWalletProvider(walletFromKey(FIRST_KEY), CHAIN, () => rpc);
+  const wallet = appWalletProvider(
+    walletFromKey(FIRST_KEY),
+    CHAIN,
+    () => rpc,
+    async () => true,
+  );
   const changed: unknown[] = [];
   wallet.on!("accountsChanged", (accounts) => changed.push(accounts));
   const hash = await wallet.request!({
@@ -160,4 +174,102 @@ it("opens the account's kept wallets, and none it removed or whose key doesn't m
       (w) => w.address,
     ),
   ).toEqual([SECOND]);
+});
+
+it("reviews the actual destination, value and maximum gas cost and sends nothing after rejection", async () => {
+  const { provider, sent } = stubRpc();
+  const approve = vi.fn<WalletApproval>().mockResolvedValue(false);
+  const wallet = appWalletProvider(
+    walletFromKey(FIRST_KEY),
+    CHAIN,
+    () => provider,
+    approve,
+  );
+  await expect(
+    wallet.request!({
+      method: "eth_sendTransaction",
+      params: [
+        {
+          from: FIRST,
+          to: SECOND,
+          value: "0x1",
+          data: "0x1234",
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: 4001 });
+  expect(approve.mock.calls[0][0]).toEqual({
+    kind: "transaction",
+    address: FIRST,
+    chainId: CHAIN,
+    to: SECOND,
+    value: 1n,
+    data: "0x1234",
+    maxGasCost: 42000000000000n,
+    nonce: 7,
+  });
+  expect(sent).toHaveLength(0);
+});
+
+it("declines a pending approval on lock and refuses cross-network requests", async () => {
+  const { provider, sent } = stubRpc();
+  const approve = vi
+    .fn<WalletApproval>()
+    .mockImplementation(async (_, signal) => {
+      wallet.close();
+      expect(signal.aborted).toBe(true);
+      return true;
+    });
+  const wallet = appWalletProvider(
+    walletFromKey(FIRST_KEY),
+    CHAIN,
+    () => provider,
+    approve,
+  );
+  const tx = { from: FIRST, to: SECOND };
+  await expect(
+    wallet.request!({
+      method: "eth_sendTransaction",
+      params: [{ ...tx, chainId: "0x1" }],
+    }),
+  ).rejects.toMatchObject({ code: 4902 });
+  await expect(
+    wallet.request!({
+      method: "eth_signTypedData_v4",
+      params: [FIRST, { domain: { chainId: 1 } }],
+    }),
+  ).rejects.toMatchObject({ code: 4902 });
+  expect(approve).not.toHaveBeenCalled();
+  await expect(
+    wallet.request!({ method: "eth_sendTransaction", params: [tx] }),
+  ).rejects.toMatchObject({ code: 4100 });
+  expect(approve).toHaveBeenCalledOnce();
+  expect(sent).toHaveLength(0);
+});
+
+it("only signs messages and structured data after separate approval", async () => {
+  const { provider } = stubRpc();
+  const approve = vi.fn<WalletApproval>().mockResolvedValue(false);
+  const wallet = appWalletProvider(
+    walletFromKey(FIRST_KEY),
+    CHAIN,
+    () => provider,
+    approve,
+  );
+  await expect(
+    wallet.request!({ method: "personal_sign", params: ["hello", FIRST] }),
+  ).rejects.toMatchObject({ code: 4001 });
+  await expect(
+    wallet.request!({
+      method: "eth_signTypedData_v4",
+      params: [
+        FIRST,
+        { domain: { chainId: CHAIN }, types: {}, message: { value: "42" } },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: 4001 });
+  expect(approve.mock.calls.map(([review]) => review.kind)).toEqual([
+    "message",
+    "typed",
+  ]);
 });

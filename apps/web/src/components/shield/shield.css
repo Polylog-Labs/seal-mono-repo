@@ -783,3 +783,160 @@
   width: 72px;
   height: 14px;
 }
+
+/* On phones the form is the page. Group related controls on a shared surface
+   and reserve the strongest colour for the action that advances the form. */
+@media (max-width: 760px) {
+  .app-shell .shield-page {
+    margin-top: 0;
+  }
+  .shield-page .shield-account::before {
+    content: none;
+  }
+  .shield-page .shield-account .shield-card {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .shield-card .action-tabs {
+    padding: 3px;
+    border: 0;
+    border-radius: 15px;
+    background: var(--surface-soft);
+  }
+  .shield-card .action-tabs button {
+    border-radius: 12px;
+    font-size: 15px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .shield-card .action-tabs button[aria-selected="true"] {
+    color: var(--text);
+    background: var(--segment-selected);
+    box-shadow: 0 1px 4px #0002;
+  }
+  .shield-card .action-card-content {
+    padding-top: 18px;
+  }
+  .shield-account .shield-card-heading {
+    margin: 0;
+  }
+  .shield-account .shield-card-heading h3 {
+    font-size: 21px;
+    letter-spacing: -0.02em;
+    margin: 0 0 3px;
+  }
+  .shield-account .shield-card-heading p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .shield-page .shield-account .shield-card-heading img {
+    width: 60px;
+    height: 44px;
+    object-fit: contain;
+  }
+  .shield-card .transfer-mode {
+    gap: 12px;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shield-card .transfer-mode button {
+    min-height: 44px;
+    border-radius: 12px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .shield-card .transfer-mode button[aria-pressed="true"] {
+    color: var(--blue);
+    background: var(--blue-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 50%, transparent);
+  }
+  .shield-card .transfer-recipient,
+  .shield-card .shield-amount-label,
+  .shield-card .submission-choice legend {
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .shield-card .transfer-recipient-entry :is(input, .button),
+  .shield-card .shield-amount {
+    background: var(--surface);
+    border: 1px solid transparent;
+    border-radius: 14px;
+  }
+  .shield-card .transfer-recipient-entry .button {
+    color: var(--blue);
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .shield-card .shield-amount:focus-within,
+  .shield-card .transfer-recipient-entry input:focus {
+    border-color: var(--blue);
+  }
+  .shield-card .shield-amount {
+    padding: 14px 16px;
+    gap: 8px;
+    border-radius: 18px;
+  }
+  .shield-card .submission-choice {
+    margin: 0;
+  }
+  .shield-card .submission-options {
+    gap: 0;
+    border-radius: 16px;
+    background: var(--surface);
+  }
+  .shield-card .submission-options label {
+    min-height: 58px;
+    padding: 10px 14px;
+    gap: 10px;
+    border: 0;
+    background: none;
+    border-radius: 0;
+  }
+  .shield-card .submission-options label + label {
+    border-top: 1px solid var(--border);
+  }
+  .shield-card .submission-options label > svg {
+    color: var(--muted);
+  }
+  .shield-card .submission-options .selected > svg {
+    color: var(--blue);
+  }
+  .shield-card .submission-options strong {
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .shield-card .submission-options input {
+    order: 1;
+    margin-inline-start: auto;
+    width: 18px;
+    height: 18px;
+  }
+  .shield-card .submission-options small,
+  .shield-card .shield-note,
+  .shield-card .submission-explanation {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .shield-card .submission-explanation {
+    min-height: 0;
+    margin-top: 8px;
+  }
+  .shield-page .shield-panel {
+    border-radius: 18px;
+    box-shadow: none;
+    padding: 16px;
+  }
+  .shield-card .shield-cta {
+    min-height: 50px;
+    border-radius: 15px;
+    font-weight: 600;
+  }
+}

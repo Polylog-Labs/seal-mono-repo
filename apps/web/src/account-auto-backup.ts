@@ -281,16 +281,13 @@ export function startAutoBackup(
       void relayer();
   }, timing.tick ?? TICK);
 
+  let upload: AbortController | undefined;
   async function relayer() {
     if (!live() || busy.relayer) return;
     if (Date.now() < Math.max(dueAt, retryAt)) return;
     busy.relayer = true;
-    const keys = await backupKeys(session);
-    if (!keys) {
-      busy.relayer = false;
-      return setStatus(session, { relayer: { state: "off" } });
-    }
-    setStatus(session, { relayer: { state: "saving" } });
+    upload = new AbortController();
+    const { signal } = upload;
     const retry = (error: unknown) => {
       const wait = RETRY[Math.min(failures.relayer++, RETRY.length - 1)];
       retryAt = Date.now() + wait;
@@ -301,7 +298,12 @@ export function startAutoBackup(
       if (!(error instanceof BackupTooLargeError)) schedule("relayer", wait);
     };
     try {
+      const keys = await backupKeys(session);
+      if (signal.aborted || !live()) return;
+      if (!keys) return setStatus(session, { relayer: { state: "off" } });
+      setStatus(session, { relayer: { state: "saving" } });
       const relayers = await backupRelayers(config);
+      if (signal.aborted || !live()) return;
       if (!relayers.length) {
         setStatus(session, {
           relayer: {
@@ -323,8 +325,9 @@ export function startAutoBackup(
         assertBackupFits(new TextEncoder().encode(text).length);
         // How full the fixed-size backup is.
         filled = headBytes! / MAX_BACKUP_FILE;
-        result = await uploadBackup(keys, text, targets, { store });
-        if (!live()) return;
+        if (signal.aborted || !live()) return;
+        result = await uploadBackup(keys, text, targets, { store, signal });
+        if (signal.aborted || !live()) return;
         if (!result.stale) {
           recordBackup(
             session,
@@ -350,11 +353,13 @@ export function startAutoBackup(
         },
       });
     } catch (error) {
-      if (!live()) return;
+      if (!live() || signal.aborted) return;
       retry(error);
       return;
     } finally {
       busy.relayer = false;
+      upload = undefined;
+      if (signal.aborted && live()) kick("relayer", true);
     }
     due(dueAt);
   }
@@ -377,12 +382,14 @@ export function startAutoBackup(
     setStatus(session, { folder: { state: "saving", name } });
     try {
       const { text, digest, exportedAt } = await exportAccountFile(session);
+      if (!live()) return;
       await writeFolderBackup(
         record.handle,
         session.address,
         record.writer,
         exportedAt,
         text,
+        live,
       );
       if (!live()) return;
       failures.folder = 0;
@@ -483,7 +490,13 @@ export function startAutoBackup(
     if (outdated("folder")) kick("folder");
   });
   const stopKeys = onBackupKeysChanged((changed) => {
-    if (changed === session) kick("relayer", true);
+    if (changed !== session) return;
+    // Stop a queued or in-progress write when the preference changes. A
+    // request already accepted by a relayer cannot be recalled by cancelling.
+    clearTimeout(timers.relayer);
+    timers.relayer = undefined;
+    upload?.abort();
+    kick("relayer", true);
   });
   void backupKeys(session).then((keys) => {
     if (!keys || !live()) return;
@@ -498,6 +511,7 @@ export function startAutoBackup(
   schedule("folder", 0);
   return () => {
     stopped = true;
+    upload?.abort();
     clearTimeout(recoveryTimer);
     clearTimeout(timers.relayer);
     clearTimeout(timers.folder);

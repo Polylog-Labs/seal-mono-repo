@@ -3,7 +3,7 @@
  * them, and each exports its seed phrase or private key to another wallet. The SEAL app makes and
  * imports them (AppWalletPanel.tsx); the website shows those an account file brought.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, Eye, EyeOff, KeyRound } from "lucide-react";
 import { AddressAvatar } from "./AddressAvatar";
 import { CopyButton } from "./CopyButton";
@@ -37,6 +37,17 @@ export function EthereumWalletExport({
     record.kind === "key" ? 0 : (record.phrase?.split(" ").length ?? 12);
   const shown = secrets?.phrase?.split(" ");
 
+  useEffect(() => {
+    const hide = () => {
+      if (!document.hidden) return;
+      setSecrets(undefined);
+      setCopied(undefined);
+      setKeyShown(record.kind === "key");
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [record.kind]);
+
   function show() {
     try {
       setSecrets(walletExport(record));
@@ -47,8 +58,14 @@ export function EthereumWalletExport({
   }
   async function copy(what: "phrase" | "key") {
     if (!secrets) return;
-    await copyText(what === "phrase" ? secrets.phrase! : secrets.privateKey);
-    setCopied(what);
+    setCopied(undefined);
+    setError("");
+    try {
+      await copyText(what === "phrase" ? secrets.phrase! : secrets.privateKey);
+      setCopied(what);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
   }
 
   return (
@@ -220,7 +237,7 @@ export function EthereumWalletsSettings({
       <p className="ethereum-wallets-lede">
         {appShell
           ? t(
-              "They pay gas and fund deposits. Saved with your account, so your recovery words bring them back.",
+              "These wallets pay gas and fund deposits. Recovery words alone cannot restore wallets you imported. Keep a current backup.",
             )
           : t(
               "Made or imported in the SEAL app and saved with your account. Export one to use it in another wallet.",

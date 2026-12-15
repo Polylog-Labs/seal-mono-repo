@@ -250,15 +250,16 @@ export async function openOverviewDeposit(page: Page) {
 }
 
 /**
- * A position's own Deposit or Withdraw: its row's button, or on a phone, where a row is one
- * button, what the row opens: the asset's panel (the sandbox), or the account's Withdraw.
+ * Use a position's inline actions or open its detail panel on a phone.
+ * An asset without separate yield positions opens Withdraw directly.
  */
 export async function openAssetAction(
   page: Page,
   symbol: string,
-  action: "Deposit" | "Withdraw",
+  action: "Deposit" | "Withdraw" | "Send",
 ) {
   const row = page.getByTestId(`asset-${symbol}`).first();
+  await expect(row).toBeVisible();
   const own = row.getByRole("button", {
     name: `${action} ${symbol}`,
     exact: true,

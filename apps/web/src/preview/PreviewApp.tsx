@@ -1235,6 +1235,10 @@ export default function PreviewApp({
               delete actionDrafts.current.withdraw;
               open("withdraw", yieldToken.symbol);
             }}
+            send={() => {
+              delete actionDrafts.current.send;
+              open("send", yieldToken.symbol);
+            }}
             convert={(earn) =>
               setAssetYield({ token: yieldToken.symbol, earn })
             }

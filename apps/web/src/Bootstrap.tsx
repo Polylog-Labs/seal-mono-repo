@@ -23,6 +23,7 @@ import type { WalletLink } from "./wallet-connection";
 import { forgetWallet } from "./wallet-cache";
 import { initialAppPath, sandboxPathForChain } from "./network";
 import { withCustomRpc } from "./rpc-preferences";
+import { appShell } from "./platform/shell";
 import { intentDirectory } from "./intent-directory";
 import { withCustomRelayer } from "./relayer-preferences";
 import { PendingContent } from "./components/PendingContent";
@@ -204,10 +205,14 @@ export function Bootstrap() {
             void (
               selected.preview ? import("./OverviewHome") : loadAccount()
             ).catch(() => {});
-            const ready = await discoverAccountRelayer(
-              withCustomRelayer(selected),
-              controller.signal,
-            );
+            const chosen = withCustomRelayer(selected);
+            // Installed apps can open their bundled UI and local accounts
+            // offline. Start unpinned discovery below, off the launch path.
+            // Never expose an existing key before the normal identity check.
+            const ready =
+              appShell && !chosen.relayerSubmissionKey
+                ? chosen
+                : await discoverAccountRelayer(chosen, controller.signal);
             if (!active) return accounts;
             accountCatalog.current = accounts;
             setCatalog(accounts);
@@ -218,7 +223,7 @@ export function Bootstrap() {
             if (!selected.preview && !ready.relayerSubmissionKey) {
               const epoch = transition.current;
               void keepDiscovering(
-                withCustomRelayer(selected),
+                chosen,
                 () => active && epoch === transition.current,
                 (next) => openApp(withCustomRpc(next)),
               );
