@@ -35,6 +35,13 @@ for (const [route, action] of [
       "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.",
     );
     await expect(note).toBeVisible();
+    const issuer = page
+      .getByRole("note")
+      .filter({ hasText: "idle withdrawals" });
+    await expect(issuer).toBeVisible();
+    await expect(
+      issuer.locator("xpath=following::button").filter({ hasText: action }),
+    ).toHaveCount(1);
     const button = page.getByRole("button", { name: action });
     await expect(button).toBeEnabled();
     await expect(

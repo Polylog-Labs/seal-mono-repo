@@ -20,10 +20,7 @@ export function PositionModePicker({
     <fieldset className="position-mode-picker" disabled={disabled}>
       <legend>
         {label}
-        {/* Supplying USDC or USDT to Aave: the issuer can still freeze it. */}
-        {positions.some(
-          (p) => p.symbol === selected.symbol && p.mode === "aave",
-        ) && <IssuerFreezeNote symbol={selected.symbol} />}
+        <IssuerFreezeNote symbol={selected.symbol} />
       </legend>
       <div className="segmented-control">
         {positions

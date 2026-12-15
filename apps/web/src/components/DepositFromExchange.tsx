@@ -17,7 +17,7 @@ import { RelayerDownNotice } from "./RelayerDownNotice";
 import { CopyButton } from "./CopyButton";
 import { ReviewSteps } from "./ReviewSteps";
 import { SwapDetail } from "./SwapDetail";
-import { depositRiskNotice } from "../deposit-risk";
+import { depositRiskNotices } from "../deposit-risk";
 import { networkName } from "../network";
 import {
   depositAddressSlot,
@@ -445,7 +445,7 @@ export function ExchangeDepositAddress({
   nextDeposit?: ReactNode;
 }) {
   const mode = depositNetwork(config);
-  const riskNotice = canSend && depositRiskNotice(config);
+  const notices = canSend ? depositRiskNotices(config, position) : [];
   const token = tokenName(position);
   const asset =
     position.symbol === "WETH" ? t("{token} or WETH", { token }) : token;
@@ -490,11 +490,11 @@ export function ExchangeDepositAddress({
         </p>
       )}
       {children}
-      {riskNotice && (
-        <p className="fine-print" role="note">
-          {say(riskNotice)}
+      {notices.map((notice) => (
+        <p className="fine-print" role="note" key={notice}>
+          {say(notice)}
         </p>
-      )}
+      ))}
       {canSend && <PlainQr address={address} />}
       <code className="exchange-deposit-code">{address}</code>
       {canSend || nextDeposit ? (

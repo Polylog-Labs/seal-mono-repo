@@ -229,7 +229,7 @@ export interface ActionReviewDetails {
    */
   relayed?: boolean;
   /** Risk or privacy notice displayed immediately before confirmation. */
-  noticeBeforeConfirm?: string;
+  noticesBeforeConfirm?: readonly string[];
   /** A new, lookalike or contract recipient: shown, and acknowledged before confirming. */
   recipientCheck?: import("../recipient-checks").RecipientCheck;
   /**
@@ -483,17 +483,17 @@ export function ActionReview({
             </button>
           )
         ) : !(
-            review.noticeBeforeConfirm ||
+            review.noticesBeforeConfirm?.length ||
             warnings.length ||
             confirm ||
             submit
           ) ? undefined : (
           <>
-            {review.noticeBeforeConfirm && (
-              <p className="fine-print" role="note">
-                {say(review.noticeBeforeConfirm)}
+            {review.noticesBeforeConfirm?.map((notice) => (
+              <p className="fine-print" key={notice} role="note">
+                {say(notice)}
               </p>
-            )}
+            ))}
             {warnings.length > 0 && (
               <div
                 className="recipient-checks"

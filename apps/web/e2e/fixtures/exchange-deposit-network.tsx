@@ -9,7 +9,9 @@ import { validateConfig } from "../../src/config";
 const query = new URLSearchParams(location.search);
 const config = validateConfig(sepolia);
 const mainnet = { ...config, chainId: 1, local: false, fork: undefined };
-const position = config.walletDeployment!.positions[0];
+const position = config.walletDeployment!.positions.find(
+  (p) => p.symbol === "USDC" && p.mode === "idle",
+)!;
 const root = createRoot(document.getElementById("root")!);
 if (query.has("existing")) {
   const { accountAccessFixture } = await import("./account-access");
@@ -34,7 +36,7 @@ if (query.has("existing")) {
   );
 } else if (query.has("review")) {
   const { ActionReview } = await import("../../src/components/FundsReview");
-  const { depositRiskNotice } = await import("../../src/deposit-risk");
+  const { depositRiskNotices } = await import("../../src/deposit-risk");
   root.render(
     <ActionReview
       review={{
@@ -46,7 +48,7 @@ if (query.has("existing")) {
         details: [],
         terms: [],
         note: "",
-        noticeBeforeConfirm: depositRiskNotice(mainnet),
+        noticesBeforeConfirm: depositRiskNotices(mainnet, position),
         confirmLabel: "Confirm deposit",
       }}
       busy={false}
