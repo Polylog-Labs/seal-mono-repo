@@ -34,7 +34,16 @@ const nonce = 11n;
 const plan = launchAction(pool, bytes, nonce);
 
 test("the public file must be the exact original launch file for this pool", () => {
-  assert.equal(file.transactions.length, 7);
+  assert.equal(file.transactions.length, 9);
+  // The previous launch file omitted the two idle stablecoin positions.
+  const earlier = listingFile(
+    pool,
+    manager,
+    positions.filter(
+      (p) => p.mode !== "idle" || !["USDC", "USDT"].includes(p.symbol),
+    ),
+  );
+  assert.equal(earlier.transactions.length, 7);
   const validChecksum = listingFile(pool, manager, positions.slice(1));
   const wrongOrder = listingFile(pool, manager, [...positions].reverse());
   const otherManager = listingFile(pool, pool, positions);
@@ -45,6 +54,7 @@ test("the public file must be the exact original launch file for this pool", () 
   for (const altered of [
     encode({ ...file, chainId: "2" }),
     encode(otherManager),
+    encode(earlier),
     encode(validChecksum),
     encode(wrongOrder),
     duplicate,

@@ -19,7 +19,7 @@
       "symbol": "USDC",
       "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
       "decimals": 6,
-      "modes": ["aave"],
+      "modes": ["aave", "idle"],
       "aToken": "0x98C23E9d8f34FEFb1B7BD6a91B7FF122F4e16F5c",
       "rehearsal": {
         "tradeAmount": "100000000",
@@ -30,7 +30,7 @@
       "symbol": "USDT",
       "address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
       "decimals": 6,
-      "modes": ["aave"],
+      "modes": ["aave", "idle"],
       "aToken": "0x23878914EFE38d27C4D67Ab83ed1b93A74D4086a",
       "rehearsal": {
         "tradeAmount": "100000000",

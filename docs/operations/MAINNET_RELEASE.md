@@ -33,7 +33,9 @@ The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 millio
 
 The Ethereum target is **WETH, wstETH, WBTC, USDC, USDT, EURC and Tether Gold (XAUt)**. Use canonical WETH for the ETH balance. Native ETH still pays for holder-submitted transactions. AAVE and UNI are outside this token list. Decide separately which assets, if any, offer lending.
 
-The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) currently produce two native ETH positions, USDC and USDT in Aave, and idle WETH, WBTC and wstETH. The seven positions in the previous rehearsal cover a different set of assets. Align the generated calls with the target before signing. For EURC and XAUt, verify contract addresses, decimals, code hashes and fee pricing. Rehearse each enabled route, including a restored account withdrawing without the relayer. Offer swaps only on tested pairs.
+The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) produce nine positions. ETH, USDC and USDT each have idle and Aave positions. WETH, WBTC and wstETH have idle positions. The native ETH position uses the WETH reserve for lending. Each token with an Aave position must also have an idle position.
+
+The previous seven-call rehearsal omitted idle USDC and USDT. Regenerate the entire launch file and Safe hash for the nine calls. Do not reuse earlier approvals. Confirm the final asset list before signing. For EURC and XAUt, verify contract addresses, decimals, code hashes and fee pricing. Rehearse each enabled route, including a restored account withdrawing without the relayer. Offer swaps only on tested pairs.
 
 ## Independently check the deployment before opening deposits
 
@@ -223,7 +225,7 @@ fork_args=(
 just build-web --target mainnet --rehearsal "$run" "${fork_args[@]}"
 ```
 
-Save `$run/fork-manifest.json` beside the candidate's test results. Check the commit and source tree, origin block, deployment checkpoint, verification block, contract addresses and runtime hashes. Compare the manager, all seven launch positions and fill fee to the approved launch plan. The manifest binds the verified records to the served wallet configuration, hashes every site file, checks the pinned prover and records the batch root key. Each supplied binary gets a target, size and SHA-256. Resolve every entry in `missingBinaries` and compare these hashes with an independent builder. The names and targets come from the operator.
+Save `$run/fork-manifest.json` beside the candidate's test results. Check the commit and source tree, origin block, deployment checkpoint, verification block, contract addresses and runtime hashes. Compare the manager, all nine launch positions and fill fee to the approved launch plan. The manifest binds the verified records to the served wallet configuration, hashes every site file, checks the pinned prover and records the batch root key. Each supplied binary gets a target, size and SHA-256. Resolve every entry in `missingBinaries` and compare these hashes with an independent builder. The names and targets come from the operator.
 
 The fork report has its own format. The release signer rejects it. Keep live chain comparisons and approvals separate. Only copy the report and reviewed evidence out of the private directory. Keep the signed transaction journal private.
 
