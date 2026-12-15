@@ -1,0 +1,760 @@
+import { devices, expect, test, type Page } from "./fixtures/test";
+import { fundedAccount } from "./fixtures/phone-reviews";
+import { navigateMobile } from "./mobile-navigation";
+import mock from "../test-support/fork-deployment.ts";
+import { installPool } from "./fixtures/seal-pool";
+import { mockAppleBridge } from "./fixtures/apple-bridge";
+import { accountDock, shot } from "./fixtures/account-setup";
+
+test.beforeEach(async ({ page }, info) => {
+  if (info.project.name === "Safari") return;
+  await mockAppleBridge(page);
+});
+
+test("first visit offers signup and recovery without requiring biometrics", async ({
+  page,
+}, info) => {
+  await installPool(page, mock);
+  const card = page.locator(".overview-top .balance-card");
+  const start = card.getByRole("button", { name: "Get started" });
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await expect(
+    card.getByRole("button", { name: "Restore with recovery words" }),
+  ).toBeVisible();
+  if (info.project.name === "macOS") {
+    await expect(page.locator(".mac-sidebar")).toHaveCSS("position", "fixed");
+    await expect(page.locator(".balance-card")).toBeInViewport({ ratio: 1 });
+  }
+  await expect(page.locator(".overview-assets, .activity-panel")).toHaveCount(
+    0,
+  );
+  await shot(page, info.project.name + "-Welcome");
+  if (info.project.name !== "Safari") {
+    const current = page.url();
+    for (const [label, path] of [
+      ["Privacy policy", "privacy"],
+      ["Terms of service", "tos"],
+    ]) {
+      await card.getByRole("link", { name: label }).click();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-external",
+        "https://sealpool.app/" + path,
+      );
+      expect(page.url()).toBe(current);
+    }
+  }
+  await start.click();
+  const dock = accountDock(page);
+  await expect(
+    dock.getByRole("heading", { name: "Create your account" }),
+  ).toBeVisible();
+  if (info.project.name !== "Safari") {
+    await expect(dock).toContainText("a password just for SEAL");
+    await expect(
+      dock.getByLabel("Device password", { exact: true }),
+    ).toBeVisible();
+    await expect(dock).not.toContainText("Face ID");
+  }
+  await shot(page, info.project.name + "-Create");
+});
+
+test(
+  "startup works before the optional relayer answers",
+  { tag: "@app" },
+  async ({ page }) => {
+    // Keep discovery pending independently of network timeouts or runner load.
+    // No public request should go out, even on a slow test host.
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.endsWith("/relay/info")) {
+          document.documentElement.dataset.relayer = "waiting";
+          await new Promise<void>((resolve) =>
+            window.addEventListener("release-discovery", () => resolve(), {
+              once: true,
+            }),
+          );
+          return new Response("Unavailable", { status: 503 });
+        }
+        return fetch(input, options);
+      };
+    });
+    await installPool(page, {
+      ...mock,
+      relayerDiscoverKey: true,
+      relayerSubmissionKey: undefined,
+    });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-relayer",
+      "waiting",
+    );
+    await page.getByRole("button", { name: "Get started" }).click();
+    const dock = accountDock(page);
+    await expect(dock).toBeVisible();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("release-discovery")),
+    );
+    await expect(
+      dock.getByLabel("Device password", { exact: true }),
+    ).toBeEditable();
+  },
+);
+
+test("network picker only offers usable destinations and can return from the demo", async ({
+  page,
+}, info) => {
+  await page.context().route(
+    (url) => url.protocol === "https:",
+    (route) => route.abort(),
+  );
+  await installPool(page, mock);
+  const network = (name: string) =>
+    page.getByRole("button", { name: "Network: " + name, exact: true });
+  const options = page.getByRole("menuitemradio");
+  const balance = page.getByTestId("private-balance");
+  await network("Sepolia").click();
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toContainText("Sandbox");
+  await expect(options.last()).toContainText("Sepolia");
+  await shot(page, info.project.name + "-Networks");
+  await options.first().click();
+  await expect(network("Sandbox")).toBeVisible();
+  await expect(balance).toContainText("$31,415.92");
+  await shot(page, info.project.name + "-Demo");
+  await network("Sandbox").click();
+  await expect(options).toHaveCount(2);
+  await options.last().click();
+  await expect(network("Sepolia")).toBeVisible();
+  await expect(balance).not.toContainText("$31,415");
+  await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
+});
+
+test("a first visit can try a demo without a wallet or network access", async ({
+  page,
+}) => {
+  await page.context().route(
+    (url) => url.protocol === "https:",
+    (route) => route.abort(),
+  );
+  await installPool(page, mock);
+  const demo = page.getByRole("button", { name: "Try sandbox", exact: true });
+  await expect(demo).toHaveAccessibleDescription(/demo funds/);
+  await demo.click();
+  await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
+  await expect(page.locator(".overview-assets")).toBeVisible();
+  await expect(demo).toHaveCount(0);
+  await page.goBack();
+  await expect(demo).toBeVisible();
+  await expect(page.getByTestId("private-balance")).not.toContainText(
+    "$31,415",
+  );
+});
+
+test(
+  "iPhone relaunch presents only the saved account and unlock controls",
+  { tag: "@ios" },
+  async ({ page }, info) => {
+    await fundedAccount(page);
+    await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+    await page.reload();
+    await expect(page.getByTestId("private-balance")).toHaveText(
+      "Balance locked",
+    );
+    await expect(
+      page.locator(".overview-assets, .activity-panel, .try-sandbox"),
+    ).toHaveCount(0);
+    const unlock = page.getByRole("button", {
+      name: "Unlock account",
+      exact: true,
+    });
+    await expect(unlock).toBeInViewport({ ratio: 1 });
+    await shot(page, info.project.name + "-Locked");
+    await unlock.click();
+    await expect(accountDock(page)).toBeVisible();
+    await expect(
+      accountDock(page).getByLabel("Device password", { exact: true }),
+    ).toHaveAttribute("placeholder", "Your SEAL password");
+  },
+);
+
+test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
+  await fundedAccount(page);
+  await expect(page.getByTestId("asset-USDC")).toBeVisible();
+  const sidebar = page.locator(".mac-sidebar");
+  await expect(sidebar).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-menu", "installed");
+  const menu = (action: string) =>
+    page.evaluate(
+      (id) =>
+        window.dispatchEvent(new CustomEvent("mock-menu", { detail: id })),
+      "seal-" + action,
+    );
+  await expect(page.locator(".quick-actions")).toBeVisible();
+  await shot(page, info.project.name + "-Overview");
+  await menu("settings");
+  await expect(page.locator(".topnav-title")).toHaveText("Settings");
+  await expect(
+    page.getByRole("link", { name: "Privacy policy" }),
+  ).toBeVisible();
+  await shot(page, info.project.name + "-Settings");
+  await sidebar.getByRole("button", { name: "Swap" }).click();
+  await expect(page.locator(".topnav-title")).toHaveText("Swap");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, info.project.name + "-Swap");
+  await menu("overview");
+  await expect(page.getByTestId("asset-USDC")).toBeVisible();
+  for (const width of [1440, 1120, 1021, 960, 800, 540]) {
+    await page.setViewportSize({ width, height: 780 });
+    await expect(sidebar).toBeVisible({ visible: width >= 1021 });
+    await expect(page.locator(".mobile-tabs")).toBeVisible({
+      visible: width <= 760,
+    });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    if (width > 760) {
+      const actions = page.locator(".quick-actions");
+      await expect(actions).toBeVisible();
+      const rows = await actions
+        .locator(".quick-action")
+        .evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const label = button.querySelector("span:last-child")!;
+            const { height } = label.getBoundingClientRect();
+            return Math.round(
+              height / parseFloat(getComputedStyle(label).lineHeight),
+            );
+          }),
+        );
+      expect(rows).toEqual([1, 1, 1, 1, 1]);
+    }
+    await shot(page, info.project.name + "-Overview");
+  }
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await menu("lock");
+  await expect(page.getByText("Balance locked", { exact: true })).toBeVisible();
+  await expect(page.locator(".balance-card")).not.toContainText("$25");
+  await expect(
+    page.locator(".overview-assets, .activity-panel, .try-sandbox"),
+  ).toHaveCount(0);
+  await shot(page, info.project.name + "-Locked");
+});
+
+async function fits(page: Page) {
+  await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  const header = await page.locator(".topnav").boundingBox();
+  expect(header!.height).toBeLessThanOrEqual(65);
+  expect(
+    await page
+      .locator(".topnav")
+      .evaluate((header) => header.scrollWidth - header.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+  await expect(nav).toBeVisible();
+  expect(
+    await nav.evaluate((el) => el.getBoundingClientRect().bottom),
+  ).toBeLessThanOrEqual(page.viewportSize()!.height);
+  const targets = page.locator(".mobile-tabs button, .quick-action");
+  for (const { width, height, visible } of await targets.evaluateAll(
+    (buttons) =>
+      buttons.map((button) => {
+        const { width, height, left, top } = button.getBoundingClientRect();
+        return {
+          width,
+          height,
+          visible: button.contains(
+            document.elementFromPoint(left + width / 2, top + height / 2),
+          ),
+        };
+      }),
+  )) {
+    expect(width).toBeGreaterThanOrEqual(44);
+    expect(height).toBeGreaterThanOrEqual(44);
+    expect(visible).toBe(true);
+  }
+}
+
+for (const [width, height, scheme] of [
+  [320, 667, "light"],
+  [390, 844, "dark"],
+  [440, 956, "dark"],
+] as const) {
+  test(
+    `phone overview and account pages fit at ${width}px`,
+    { tag: "@phone" },
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await fundedAccount(page);
+      const nav = page.locator(".mobile-tabs");
+      await expect(nav.locator(".mobile-tab-label")).toHaveText([
+        "Overview",
+        "Transfers",
+        "Activity",
+        "More",
+      ]);
+      await expect(page.locator(".quick-action")).toHaveCount(5);
+      await expect(page.locator(".quick-actions")).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+      await expect(page.locator(".peace-card[data-all-clear]")).toBeHidden();
+      await expect(page.getByTestId("asset-USDC")).toBeVisible();
+      await fits(page);
+      const capture = (title: string) =>
+        shot(page, info.project.name + "-" + title);
+      await capture("Overview");
+      await page.getByRole("button", { name: "Hide balance" }).click();
+      await expect(page.locator(".balance-card")).not.toContainText("$25");
+      await expect(page.locator(".overview-assets")).not.toContainText("$25");
+      await page.getByRole("button", { name: "Show balance" }).click();
+      await page.locator(".quick-action").filter({ hasText: "Send" }).click();
+      const form = page.locator(".transfers-page form").first();
+      await expect(form.locator(".transfer-address")).toBeVisible();
+      await fits(page);
+      await capture("Send");
+      const review = form.getByRole("button", { name: /Review transfer/ });
+      await review.scrollIntoViewIfNeeded();
+      expect(
+        await review.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return el.contains(
+            document.elementFromPoint(
+              rect.x + rect.width / 2,
+              rect.y + rect.height / 2,
+            ),
+          );
+        }),
+      ).toBe(true);
+      for (const title of ["AML", "Settings", "Activity", "Shield", "Swap"]) {
+        await navigateMobile(page, title);
+        await expect(page.locator(".topnav-title")).toHaveText(title);
+        await fits(page);
+        await capture(title);
+        if (title === "AML") {
+          if (info.project.name === "iPhone") {
+            await expect(page.locator(".aml-verify")).toContainText(
+              "Funding addresses aren’t screened.",
+            );
+          }
+          const report = page.locator(".aml-generate");
+          await report.getByText("Date range", { exact: true }).click();
+          await expect(report.locator('input[type="date"]')).toHaveCount(2);
+          await report.getByRole("button", { name: "Generate report" }).click();
+          await expect(report.getByRole("alert")).toHaveText(
+            "Choose both dates.",
+          );
+        }
+        if (title === "Settings") {
+          await expect(
+            page.getByRole("group", { name: "Appearance" }),
+          ).toBeVisible();
+          if (info.project.name === "iPhone")
+            await expect(
+              page.getByText("App version", { exact: true }),
+            ).toBeAttached();
+        }
+      }
+    },
+  );
+}
+
+test(
+  "the position sheet starts a private send with the chosen asset",
+  { tag: "@phone" },
+  async ({ page }, info) => {
+    await fundedAccount(page);
+    await page
+      .getByTestId("asset-USDC")
+      .getByRole("button", { name: /^USDC/ })
+      .click();
+    const sheet = page.getByRole("dialog", { name: "USDC", exact: true });
+    const send = sheet.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled();
+    await shot(page, info.project.name + "-Asset");
+    await send.click();
+    const transfer = page.getByRole("dialog", {
+      name: "Send privately",
+      exact: true,
+    });
+    await expect(transfer).toBeVisible();
+    await expect(transfer).toContainText("USDC");
+    await expect(transfer.getByLabel("Recipient SEAL address")).toHaveValue("");
+    await expect(sheet).toHaveCount(0);
+  },
+);
+
+test(
+  "app wallet shows the full allowance and declines on cancel or lock",
+  { tag: "@app" },
+  async ({ page }, info) => {
+    await installPool(page, mock);
+    await expect(page.locator("main")).toBeVisible();
+    const approve = async () => {
+      await page.evaluate(async () => {
+        const path = "/src/components/WalletApproval.tsx";
+        const { confirmWalletAction } = await import(/* @vite-ignore */ path);
+        const controller = new AbortController();
+        const to = "0x" + "1".repeat(40);
+        const request = {
+          kind: "transaction",
+          address: "0x" + "3".repeat(40),
+          chainId: 11155111,
+          to,
+          value: 0n,
+          maxGasCost: 42000000000000n,
+          nonce: 7,
+          data: "0x095ea7b3" + "0".repeat(24) + "2".repeat(40) + "f".repeat(64),
+        };
+        delete document.body.dataset.reviewed;
+        window.addEventListener("test-lock", () => controller.abort(), {
+          once: true,
+        });
+        void confirmWalletAction(request, controller.signal, [
+          { symbol: "USDC", address: to, decimals: 6 },
+        ]).then((accepted: boolean) => {
+          document.body.dataset.reviewed = String(accepted);
+        });
+      });
+      const dialog = page.getByRole("dialog", {
+        name: "Review token approval",
+      });
+      await expect(dialog.getByText("Unlimited USDC")).toBeVisible();
+      await expect(dialog).toHaveAccessibleDescription(
+        /The spender can move tokens up to this limit/,
+      );
+      await expect(dialog.locator(".wallet-approval-note")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(dialog.locator("[data-unlimited]")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(
+        dialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await expect(dialog.getByText("0x" + "2".repeat(40))).toBeVisible();
+      await expect(dialog.getByText("0.000042 ETH")).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Sign and send" }),
+      ).toBeInViewport({ ratio: 1 });
+      return dialog;
+    };
+    const dialog = await approve();
+    await expect(dialog.getByText("0.000042 ETH")).toBeInViewport({ ratio: 1 });
+    await shot(page, info.project.name + "-Approval");
+    if (info.project.name === "iPhone") {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await expect(dialog.locator(".wallet-approval-note")).toBeInViewport({
+        ratio: 1,
+      });
+      await dialog.getByText("Raw data").click();
+      await expect(dialog.locator("details pre")).toBeInViewport({ ratio: 1 });
+      await expect(
+        dialog.getByRole("button", { name: "Cancel" }),
+      ).toBeInViewport({
+        ratio: 1,
+      });
+      expect(
+        await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBe(0);
+      await shot(page, info.project.name + "-Raw");
+    }
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-reviewed",
+      "false",
+    );
+    await approve();
+    await page.evaluate(() => dispatchEvent(new Event("test-lock")));
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-reviewed",
+      "false",
+    );
+    await expect(dialog).toHaveCount(0);
+    await approve();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-reviewed",
+      "false",
+    );
+    await expect(dialog).toHaveCount(0);
+    await approve();
+    await dialog.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-reviewed", "true");
+  },
+);
+
+test(
+  "mobile languages keep tabs, actions and setup on screen",
+  { tag: "@phone" },
+  async ({ page }, info) => {
+    await fundedAccount(page);
+    for (const locale of [
+      "zh-CN",
+      "ru",
+      "es",
+      "pt-BR",
+      "ko",
+      "ja",
+      "tr",
+      "en",
+    ]) {
+      await page.evaluate(async (locale) => {
+        const modulePath = "/src/language.ts";
+        const { showLanguage } = await import(/* @vite-ignore */ modulePath);
+        await showLanguage(locale);
+        await document.fonts.ready;
+      }, locale);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 780 });
+        await expect(page.getByTestId("asset-USDC")).toBeVisible();
+        await expect(page.locator(".quick-action")).toHaveCount(5);
+        const issues = await page.evaluate(() => {
+          const items = document.querySelectorAll<HTMLElement>(
+            ".quick-action span:last-child, .mobile-tab-label, .topnav .network-tag",
+          );
+          return [...items]
+            .filter((item) => {
+              const rect = item.getBoundingClientRect();
+              const line = parseFloat(getComputedStyle(item).lineHeight);
+              return (
+                rect.left < 0 ||
+                rect.right > innerWidth + 0.5 ||
+                item.scrollWidth > item.clientWidth + 1 ||
+                (item.matches(
+                  ".quick-action span:last-child, .mobile-tab-label",
+                ) &&
+                  rect.height > 1.5 * line)
+              );
+            })
+            .map((item) => item.textContent);
+        });
+        expect.soft(issues, `${locale} ${width}px`).toEqual([]);
+        expect
+          .soft(await page.evaluate(() => document.documentElement.scrollWidth))
+          .toBe(width);
+        if (width === 390 && locale !== "en")
+          await shot(page, info.project.name + "-" + locale);
+      }
+    }
+  },
+);
+
+test("denied camera access keeps the recipient field available and the timings fit", async ({
+  page,
+}, info) => {
+  // Never request the host's camera. A denial must have a path back to typing.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        },
+      },
+    });
+  });
+  await fundedAccount(page);
+  await page.locator(".quick-action").filter({ hasText: "Send" }).click();
+  const form = page.locator(".transfers-page form").first();
+  await form
+    .getByRole("button", { name: "Scan SEAL address QR code" })
+    .first()
+    .click();
+  const scanner = form.getByRole("region", { name: "Scan SEAL address" });
+  await expect(scanner.getByRole("alert")).toContainText(
+    info.project.name === "Safari" ? "your browser" : "Settings",
+  );
+  await scanner.getByRole("button", { name: "Paste address instead" }).click();
+  await expect(scanner).toBeHidden();
+  await expect(form.locator(".transfer-address")).toBeFocused();
+  if (info.project.name === "macOS")
+    await page
+      .locator(".mac-sidebar")
+      .getByRole("button", { name: "Settings" })
+      .click();
+  else await navigateMobile(page, "Settings");
+  await page.locator(".advanced-settings > summary").click();
+  const panel = page.getByRole("region", {
+    name:
+      info.project.name === "Safari"
+        ? "Browser proof benchmark"
+        : "On-device proof benchmark",
+  });
+  await expect(panel).toBeVisible();
+  if (info.project.name === "macOS") {
+    await expect(panel.locator("tbody tr")).toHaveCount(4);
+  } else {
+    await page.setViewportSize({ width: 320, height: 667 });
+    const details = panel.locator(".proof-trials details");
+    await expect(details).toHaveCount(4);
+    await details.first().locator("summary").click();
+    await expect(details.first()).toContainText("Time / note");
+    for (const item of await details.all()) {
+      expect(
+        await item.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+    await shot(page, info.project.name + "-Proofs");
+  }
+});
+
+test(
+  "More fits on an SE and clears on rotation into the wider landscape toolbar",
+  { tag: "@phone" },
+  async ({ page }, info) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await installPool(page, mock);
+    await page.addStyleTag({
+      content: `
+    :root { --safe-top: 20px !important; }
+    @media (orientation: landscape) {
+      :root { --safe-top: 0px !important; --safe-left: 62px !important; --safe-right: 62px !important; --safe-bottom: 21px !important; }
+    }
+  `,
+    });
+    const more = page
+      .locator(".mobile-tabs")
+      .getByRole("button", { name: "More" });
+    await more.click();
+    const list = page.getByRole("navigation", { name: "More pages" });
+    await expect(list.getByRole("button")).toHaveCount(8);
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".mobile-tabs .active")).toHaveAccessibleName(
+      "More",
+    );
+    const rows = await list.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return {
+          height,
+          reachable: button.contains(
+            document.elementFromPoint(x + width / 2, y + height - 2),
+          ),
+        };
+      }),
+    );
+    for (const row of rows) {
+      expect(row.height).toBeGreaterThanOrEqual(44);
+      expect(row.reachable).toBe(true);
+    }
+    await shot(page, info.project.name + "-More");
+    await page.setViewportSize({ width: 852, height: 393 });
+    await expect(list).toBeHidden();
+    await expect(page.locator(".mobile-tabs")).toBeHidden();
+    const card = page.locator(".overview-top .balance-card");
+    await expect(card).toBeVisible();
+    await expect(card.locator(".balance-welcome-art")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Before you start" }),
+    ).toBeVisible();
+    if (info.project.name === "Safari")
+      await expect(page.locator(".storage-reminder")).toHaveCSS(
+        "position",
+        "static",
+      );
+    const header = page.locator(".topnav");
+    await expect
+      .poll(() => header.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(0);
+    for (const element of [
+      card,
+      header.locator(".brand"),
+      header.locator(".topbar-actions"),
+    ]) {
+      const rect = await element.boundingBox();
+      expect(rect!.x).toBeGreaterThanOrEqual(62);
+      expect(rect!.x + rect!.width).toBeLessThanOrEqual(852 - 62);
+    }
+    await shot(page, info.project.name + "-Landscape");
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".mobile-tabs .active")).toHaveAccessibleName(
+      "Overview",
+    );
+    await expect(card).toBeVisible();
+  },
+);
+
+test(
+  "the app and mobile site use the same controls, typography and placement",
+  { tag: "@ios" },
+  async ({ browser, page }, info) => {
+    const baseURL = info.config.projects.find(
+      (project) => project.name === "Safari",
+    )!.use.baseURL;
+    const web = await browser.newContext({ ...devices["iPhone 15"], baseURL });
+    try {
+      const safari = await web.newPage();
+      // The test accounts have independent addresses and avatars. Compare the
+      // actual rendered controls and geometry without freezing those fixtures.
+      async function layout(target: Page) {
+        await target.emulateMedia({
+          colorScheme: "dark",
+          reducedMotion: "reduce",
+        });
+        await fundedAccount(target);
+        await expect(target.getByTestId("asset-USDC")).toBeVisible();
+        await expect(target.getByTestId("private-balance")).toHaveText(
+          "$25.00",
+        );
+        await target.evaluate(async () => {
+          await document.fonts.ready;
+        });
+        const measurements = (selector: string) =>
+          target.locator(selector).evaluateAll((elements) =>
+            elements.map((el) => {
+              const {
+                fontFamily,
+                fontSize,
+                color,
+                backgroundColor,
+                borderRadius,
+              } = getComputedStyle(el);
+              const { x, y, width, height } = el.getBoundingClientRect();
+              return {
+                text: el.textContent?.trim(),
+                fontFamily,
+                fontSize,
+                color,
+                backgroundColor,
+                borderRadius,
+                x,
+                y,
+                width,
+                height,
+              };
+            }),
+          );
+        const overview = await measurements(
+          ".quick-action, .mobile-tabs button, [data-testid=private-balance]",
+        );
+        expect(overview).toHaveLength(10);
+        await navigateMobile(target, "Transfers");
+        await expect(target.locator(".transfer-address")).toBeVisible();
+        const send = await measurements(
+          ".transfer-mode button, .transfer-address, .transfers-page .button.primary",
+        );
+        expect(send.length).toBeGreaterThan(2);
+        await navigateMobile(target, "AML");
+        await expect(target.locator(".aml-generate")).toBeVisible();
+        const report = await measurements(
+          ".aml-generate button, .aml-generate h2",
+        );
+        expect(report.length).toBeGreaterThan(0);
+        return { overview, send, report };
+      }
+      expect(await layout(page)).toEqual(await layout(safari));
+    } finally {
+      await web.close();
+    }
+  },
+);

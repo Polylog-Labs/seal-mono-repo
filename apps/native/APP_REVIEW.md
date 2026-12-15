@@ -1,0 +1,115 @@
+# Apple release and review checklist
+
+The default app uses Sepolia. Keep test versions in development or TestFlight.
+This is an internal checklist. Confirm the applicable sections of the
+[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
+against the final binary and its distribution territories.
+
+## Before a production build
+
+- [ ] Use an organization enrolled in the Apple Developer Program for this cryptocurrency
+  wallet. Confirm the submitting entity, wallet functionality and regional authorization for
+  the actual swap, exchange, yield and other financial features with the compliance owner.
+  Restrict distribution and feature availability as required. See 3.1.5 and 3.2.1.
+- [ ] Review the mainnet deployment, contracts, relayer keys and operational services. Check
+  the Ethereum catalog, relayer pins and deployment receipts into `config/ethereum/` through
+  the repository's release process. The native client does not use the website's hosted
+  deposit-screening endpoint. Confirm that the native configuration meets launch requirements.
+- [ ] Use a clean checkout of the reviewed release commit, pinned Node, locked dependencies,
+  the shipping bundle ID and an unused build number. Check the intended team, provisioning
+  profile, supported architectures, signing identities and the current SDK requirements.
+  Keep signing material outside the checkout.
+- [ ] Verify the public [privacy policy](https://sealpool.app/privacy),
+  [terms](https://sealpool.app/tos) and support URL on a new device. Publish reviewed,
+  production-accurate text first. Include account removal, data retention, contact and
+  provider details. Test all in-app links and every supported language.
+- [ ] Reconcile the Xcode archive privacy report, all linked dependencies and API uses with
+  `PrivacyInfo.xcprivacy`. Review the file timestamp and boot-time reasons against the
+  shipping code. Complete [App Privacy](https://developer.apple.com/app-store/app-privacy-details/)
+  for the app and its service providers. Inventory RPC and relayer requests, optional encrypted
+  backups, public transactions and identifiers. Distinguish data processed solely on the
+  device from data transmitted or retained elsewhere. Check retention and deletion obligations
+  for remote copies separately from [local account deletion](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/).
+- [ ] Obtain an [export compliance determination](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
+  for the wallet, account transfer, encryption and proof libraries. Supply the applicable
+  declarations or documents. Do not assume an exemption.
+
+## Build and inspect
+
+From `apps/native`, use the release tasks to produce **unsigned** inspection bundles.
+They require the reviewed inputs and reject a Sepolia UI. The package check compares the
+app build record to the identifier embedded in the executable and the entry page in
+`apps/web/dist-app`. It verifies the wallet inputs against Git and checks the package
+metadata, deployment targets, permission translations and privacy manifest.
+
+```sh
+npm run build:release:ios
+npm run build:release:mac
+```
+
+Create the distribution archives from the same clean source and production UI with the
+approved signing workflow. The development tasks rebuild the UI for Sepolia. Keep
+`dist-app` from the release build for comparison. For each exported app, run
+
+```sh
+npm run check:apple -- --signed "$EXPORTED_APP_PATH"
+```
+
+This also checks code signing, application identifier and debug entitlements. Verify the
+actual team, certificate, profile, device support and distribution channel separately.
+
+- [ ] Validate the exported iOS archive in Xcode and install the distribution candidate
+  through TestFlight. Test upgrading an existing test installation and a clean install.
+- [ ] On macOS, verify the signed application identifier, Touch ID enrollment and camera
+  entitlement. For direct distribution, sign with Developer ID and hardened runtime, notarize,
+  staple and verify a fresh download with Gatekeeper. A Mac App Store release requires
+  separate sandbox, entitlement and App Store validation. Check the supported Mac architecture
+  and the update path before distribution.
+
+## Hands-on checks
+
+Use dedicated test devices and throwaway accounts. Keep recovery words, keys and
+production user data out of screenshots, logs, review notes and support messages.
+
+- [ ] Exercise the compact and large iPhone layouts, iPad, light and dark appearance, text
+  size, VoiceOver, keyboard, rotation, reduced motion and return from background. On Mac
+  test the smallest window, full screen, keyboard focus, menu commands and cancel/replace
+  in the Save panel.
+- [ ] Confirm a fresh install can start without granting permissions. Cancel enrollment, try
+  password creation, then test real Face ID or Touch ID, locked relaunch, inactivity, device
+  lock, changed biometric enrollment, and recovery from an independent backup. Verify no
+  sensitive snapshot in the iOS app switcher.
+- [ ] Check camera denial and retry, address scan and transfer between two devices. Verify
+  the code on both screens. Test recovery export and cancellation, dropped connections,
+  consent before automatic backup, turning it off, restore and clearing account data.
+- [ ] Verify amount, recipient, network, fees and allowances before approval. Cancel and lock
+  during review. Test incoming payments, deposits, swaps, withdrawals and proof-of-funds
+  exports against approved test services. Check offline, slow and unavailable services.
+- [ ] Repeat the [automated tests](README.md#regression-tests) and check memory use, thermal
+  behavior, launch time and proof completion on the oldest and newest supported devices.
+
+## Suggested reviewer walkthrough
+
+Adapt these steps to the final submission. Provide an authorized, fully functional review
+path with reachable services for funded flows under 2.1. These steps cover the bundled
+demo and local functions. No personal funds or existing recovery words should be required.
+If legal or security obligations prevent providing a review account, obtain Apple's
+approval before relying on demo mode in its place. Confirm that reviewers can exercise
+every feature. The sample balance alone cannot demonstrate funded mainnet flows.
+
+1. On first launch choose **Try sandbox**, or open the network menu and select **Sandbox**.
+   The demo uses simulated funds. Use the eye button to hide or reveal balances, then try
+   receiving the sample transfer. Use the network menu to return to the original network.
+2. Choose **Get started** and create a disposable account. Choose a password
+   if biometric unlock is unavailable. Keep its recovery words private.
+3. Open **Transfers → Receive** to see the account address and QR. **More → Settings**
+   contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.
+4. Open **Settings → Advanced → Run proof benchmark**. This computes sample proofs
+   locally without funds. Export the results through the system share sheet or Save panel.
+5. Lock and reopen the account. Check **Settings → Clear account data** for removal on
+   this device. Confirm only for the disposable account.
+
+For 4.2, describe the bundled client, local native proving, device-protected unlock, QR
+account transfer and native export workflow. Provide accurate device screenshots, an
+accessible support contact, review instructions for the remaining flows and any required
+authorization documents. Remove internal checklists and placeholders before submission.

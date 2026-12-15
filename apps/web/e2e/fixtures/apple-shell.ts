@@ -1,0 +1,124 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+
+// The same JS bridge used by the app, with synthetic account storage and no
+// access to the real clipboard, Keychain, camera or native files.
+type Action = { onmessage: (id: string) => void };
+const actions = new Map<string, Action>();
+const copies = new Map<string, string>();
+const device = document.documentElement.dataset;
+// Resolve the same object URL as the native sheet. Do not save a test PDF
+// (which contains synthetic recovery words) in the browser's downloads.
+document.addEventListener("click", (event) => {
+  const link = event.target;
+  if (
+    !(
+      link instanceof HTMLAnchorElement &&
+      link.download &&
+      link.protocol === "blob:"
+    )
+  )
+    return;
+  event.preventDefault();
+  void emit("seal-export", {
+    url: link.href,
+    status: device.exportResult ?? "cancelled",
+  });
+});
+window.addEventListener("mock-menu", (event) => {
+  const id = (event as CustomEvent<string>).detail;
+  actions.get(id)?.onmessage(id);
+});
+mockIPC(
+  (command, payload) => {
+    switch (command) {
+      case "plugin:opener|open_url":
+        device.external = (payload as { url: string }).url;
+        return;
+      case "plugin:menu|create_default":
+        return [1, "main"];
+      case "plugin:menu|items":
+        return ["App", "File", "Edit", "View", "Window", "Help"].map(
+          (id, index) => [index + 2, id, "Submenu"],
+        );
+      case "plugin:menu|new": {
+        const { options, handler } = payload as {
+          options: { id: string };
+          handler: Action;
+        };
+        actions.set(options.id, handler);
+        return [10 + actions.size, options.id];
+      }
+      case "plugin:menu|insert":
+      case "plugin:menu|prepend":
+      case "plugin:menu|append": {
+        const expected = command.endsWith("insert")
+          ? 2
+          : command.endsWith("prepend")
+            ? 5
+            : 7;
+        if ((payload as { rid: number }).rid !== expected)
+          throw new Error("Wrong submenu");
+        return;
+      }
+      case "plugin:menu|set_text":
+      case "plugin:menu|set_enabled":
+        return;
+      case "plugin:menu|set_as_app_menu":
+        document.documentElement.dataset.menu = "installed";
+        return null;
+      case "native_info":
+        return {
+          os: /iPhone/.test(navigator.userAgent) ? "ios" : "macos",
+          arch: "aarch64",
+          threads: 4,
+          version: "0.1.0",
+        };
+      case "biometric_status":
+        return {
+          method: device.biometry ?? null,
+          ready: Boolean(device.biometry),
+          protected: true,
+        };
+      case "biometric_create":
+      case "biometric_unlock": {
+        const { id, salt } = payload as { id: string; salt: number[] };
+        device.prompts = String(Number(device.prompts ?? 0) + 1);
+        if (device.cancelBiometry) throw new Error("cancelled");
+        // Only an opaque test ID survives a reload. Echo the test salt as
+        // deterministic PRF output to exercise local wrapping and unwrapping.
+        if (command === "biometric_create")
+          sessionStorage.setItem("test-credential", id);
+        if (sessionStorage.getItem("test-credential") !== id)
+          throw new Error("missing");
+        return salt.slice();
+      }
+      case "biometric_forget":
+        sessionStorage.removeItem("test-credential");
+        return;
+      case "account_copies":
+        return Array.from(copies.keys()).reverse();
+      case "account_copy_read":
+        return copies.get((payload as { name: string }).name) ?? null;
+      case "account_copy_write": {
+        const { name, text } = payload as { name: string; text: string };
+        copies.set(name, text);
+        device.copies = String(copies.size);
+        return;
+      }
+      case "account_copies_forget":
+        if (device.failRemoval)
+          throw new Error("Could not remove local copies.");
+        for (const name of copies.keys()) {
+          const { account } = payload as { account: string | null };
+          if (!account || name.startsWith("seal-account-" + account + "-"))
+            copies.delete(name);
+        }
+        device.copies = String(copies.size);
+        return;
+      default:
+        throw new Error("Unexpected native command " + command);
+    }
+  },
+  { shouldMockEvents: true },
+);
