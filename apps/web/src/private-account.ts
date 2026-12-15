@@ -668,27 +668,6 @@ export async function verifyRecoveryFile(
   await recordRecoveryCheck(session);
 }
 
-/**
- * The SEAL app's check, which saves no file: the words at a few positions, typed back from the
- * copy the person wrote down. Every position must match.
- */
-export async function verifyRecoveryWords(
-  session: Session,
-  picks: readonly { index: number; word: string }[],
-) {
-  assertUnlocked(session);
-  const words = (await recoveryPhrase(session)).split(" ");
-  if (
-    picks.length < 4 ||
-    new Set(picks.map((pick) => pick.index)).size !== picks.length ||
-    picks.some((pick) => words[pick.index] !== pick.word.trim().toLowerCase())
-  )
-    throw new Error(
-      "Those words don’t match. Check the words you wrote down, in order, and try again.",
-    );
-  await recordRecoveryCheck(session);
-}
-
 /** The recovery words of an unlocked account, for saving its recovery file again. */
 export async function recoveryPhrase(session: Session) {
   assertUnlocked(session);
@@ -777,6 +756,8 @@ export async function finishPasskeyAccount(
   config: Config,
   name: string,
   { credentialId, salt, prf: registrationPrf }: RegisteredPasskey,
+  /** Recovery words the person brought (the app's advanced signup); fresh ones otherwise. */
+  phrase?: string,
 ) {
   // Creation can return a PRF result even if the next sign-in will fail. Exercise
   // the same verified assertion as a future unlock before creating any wallet.
@@ -784,7 +765,7 @@ export async function finishPasskeyAccount(
   const prf = await newPasskeyPrf({ credentialId, salt });
   let account: NewVault | undefined;
   try {
-    account = await prepareVault(config, { name });
+    account = await prepareVault(config, { name, phrase });
     const passkey = await wrapWithPrf(
       prf,
       account.rawKey,

@@ -23,15 +23,23 @@ made natively instead of in WebAssembly.
 - **The account lives in the app.** There is nothing to download. A few seconds after each
   change, the app saves the encrypted account file to its own data folder, through the website's
   folder auto-save (`account-folder-backup.ts`). It keeps the newest 30 per account, and a restore
-  in the app reads them. Removing the account from the device deletes them. The 24 recovery
-  words are shown on screen to be written down, and four of them are typed back before the first
-  deposit, which replaces the website's recovery PDF.
-- **Locked at launch.** With an account saved, the app opens on its unlock screen and asks for
-  Face ID or Touch ID straight away, never on the welcome page.
+  in the app reads them. Removing the account from the device deletes them.
+- **Recovery words, no quiz.** The 24 words show on screen, to copy or write down, and the
+  website's recovery PDF is one tap away (either restores the account on the website or in the
+  app). Nothing is checked and no deposit waits for it: copying the words or saving the PDF only
+  ends the reminders (`account-root.ts` `recoveryKept`). The website keeps its own check.
+- **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
+  (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
+  backup relayer, go to Restore, which keeps their history.
+- **Locked at launch.** With an account saved, the app opens on the locked overview, never on
+  the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
+  payment link, needs the account).
 - **A small surface.** The page can call only the commands in `src-tauri/src/lib.rs` (proofs,
   biometrics, account copies by name in the app's own folder, the smoke report) and the opener's
   `open_url` for https links (`src-tauri/capabilities/`). The window never navigates away from
-  the app's own pages. A link to another site opens in the system browser.
+  the app's own pages. A link to another site opens in the system browser. Tauri's
+  `freezePrototype` stays off: the QR encoder (`qrcode`) assigns `exports.toString`, which a
+  frozen `Object.prototype` rejects, and the website's tests run without it.
 
 ## Layout
 
@@ -64,8 +72,8 @@ npm run build:ios      # the UI, then an iPhone build (needs a development team)
 macOS has no WebDriver for the app's web view, so the app checks itself. Started with
 `SEAL_APP_SMOKE=1`, it injects `src-tauri/src/smoke.js`. Once the page has loaded, the script
 checks the web view: secure context, Web Crypto, IndexedDB, local storage, workers, a file
-download, the native bridge, the Face ID or Touch ID status, and an account copy written, read,
-listed and deleted. It then proves a send, a withdrawal and a combine through the
+download, the native bridge, the Face ID or Touch ID status, an account copy written, read,
+listed and deleted, and the receive panel's QR code drawn. It then proves a send, a withdrawal and a combine through the
 page's own benchmark code. That code builds witnesses with the WASM helpers, proves natively and
 verifies with the WASM verifier. The app prints one `SEAL_SMOKE {...}` line and exits. The run
 uses synthetic inputs only: it opens no account and reads no chain.
@@ -82,6 +90,8 @@ Face ID and Touch ID themselves need a person at the sensor. `cargo run -p seal-
   rather than the Keychain enforcing that. Signed builds and every iPhone build use the
   protected item. macOS may ask for the login password after a rebuild changes the unsigned
   binary.
+- Restore in the app protects the account with a device password; Face ID for a restored
+  account is still to do.
 - The app's storage is its own. Accounts made on the website open here from their 24 words or
   account file.
 - Builds are unsigned, and there is no updater yet. Signed releases come later (k-of-n release

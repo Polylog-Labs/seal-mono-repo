@@ -117,6 +117,29 @@
       });
       const manifest = await (await fetch("/.vite/manifest.json")).json();
       // An injected script has no base URL of its own: import by the page's absolute URL.
+      // The receive panel's QR code (AddressQr.tsx): the same encoder, a frame as long as an
+      // address part, drawn to a data URL and loaded as an image.
+      await check("qrCode", async () => {
+        const entry = Object.keys(manifest).find((key) =>
+          key.endsWith("/qrcode/lib/browser.js"),
+        );
+        const qr = (
+          await import(new URL("/" + manifest[entry].file, location.href).href)
+        ).default;
+        const segments = [{ data: "SEAL_".padEnd(600, "x"), mode: "byte" }];
+        const url = await qr.toDataURL(segments, {
+          errorCorrectionLevel: "M",
+          scale: 4,
+          margin: 4,
+        });
+        await new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = resolve;
+          image.onerror = () => reject(new Error("the data URL did not load"));
+          image.src = url;
+        });
+        return url.startsWith("data:image/png");
+      });
       const bench = await import(
         new URL("/" + manifest["src/benchmark-proofs.ts"].file, location.href)
           .href

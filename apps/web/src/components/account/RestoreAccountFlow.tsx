@@ -72,6 +72,7 @@ export function RestoreAccountFlow({
   onRestored,
   done,
   initialFile,
+  initialWords,
 }: {
   config: Config;
   /** The device password's key, held while an account is unlocked: no password to choose. */
@@ -87,6 +88,8 @@ export function RestoreAccountFlow({
   done: () => void;
   /** Picked before this panel opened (the unlock screen's file button). */
   initialFile?: File;
+  /** Typed before this panel opened (words brought to the app's signup). */
+  initialWords?: string;
 }) {
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File | undefined>(() =>
@@ -100,8 +103,8 @@ export function RestoreAccountFlow({
     if (chosen && accountFile(chosen)) setExtra(chosen);
     else setFile(chosen);
   };
-  const [typed, setTyped] = useState("");
-  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState(initialWords ?? "");
+  const [typing, setTyping] = useState(!!initialWords);
   const [found, setFound] = useState<Found>();
   const [chosen, setChosen] = useState<NewPassword>({
     password: "",

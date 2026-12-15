@@ -389,7 +389,7 @@ import {
   reviewSealSponsoredDeposit,
 } from "./seal-sponsored-deposit";
 import { checkDepositAddresses } from "./deposit-screening";
-import { depositGate } from "./account-root";
+import { depositGate, recoveryKept } from "./account-root";
 import { landingDraftStep, readLandingDraft } from "./landing-draft";
 import { recipientCheck } from "./recipient-checks";
 import { recentWithdrawDestinations } from "./withdraw-destination-list";
@@ -920,19 +920,6 @@ export function PositionApp({
       live = false;
     };
   }, [savedCount]);
-  // The SEAL app opens on its unlock screen when an account is saved, never on the welcome page:
-  // once per launch, as soon as the saved accounts are read (and asks for Face ID or Touch ID).
-  // With only the app's copies left, it opens on the restore steps, which read them.
-  const unlockShownAtLaunch = useRef(false);
-  useEffect(() => {
-    if (!appShell || unlockShownAtLaunch.current) return;
-    if (access.state === "opening-local" || appCopies === undefined) return;
-    unlockShownAtLaunch.current = true;
-    if (access.session) return;
-    if (access.state === "locked") setAccountPanel((panel) => panel ?? "open");
-    else if (!savedCount && appCopies > 0)
-      setAccountPanel((panel) => panel ?? "restore");
-  }, [access.state, access.session, savedCount, appCopies]);
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
@@ -4874,7 +4861,11 @@ export function PositionApp({
       access.state === "in-use-elsewhere"
     ) {
       retrySavedAccess();
-    } else setAccountPanel("open");
+    }
+    // The SEAL app with only its own copies left (its web storage was cleared): the restore
+    // steps read them.
+    else if (appShell && !savedCount && appCopies) setAccountPanel("restore");
+    else setAccountPanel("open");
   };
   const accountBusy = busy || syncing || access.state === "opening-local";
   const accountNeeded = (title: string, description: string) => (
@@ -7375,8 +7366,7 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
-  const needsRecovery =
-    session?.vault.access && !session.vault.recoveryVerifiedAt;
+  const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
     incoming.length > 0 ||
     (balancesShown &&

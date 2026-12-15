@@ -89,9 +89,13 @@ export function AccountDock({
   const passkeys = usePasskeySupport();
   /** A file picked on the unlock screen, carried into the restore steps. */
   const [restoreFile, setRestoreFile] = useState<File>();
+  const [restoreWords, setRestoreWords] = useState<string>();
   // Used once: a restore opened later (from Settings, say) starts empty.
   useEffect(() => {
-    if (panel !== "restore") setRestoreFile(undefined);
+    if (panel !== "restore") {
+      setRestoreFile(undefined);
+      setRestoreWords(undefined);
+    }
   }, [panel]);
   // An account picked in the switcher is for this unlock only.
   const { prefer } = access;
@@ -235,6 +239,10 @@ export function AccountDock({
           mobilePasskeys={mobileSignup ? passkeys : false}
           nextName={nextAccountName(access.accounts)}
           open={session}
+          restore={(words) => {
+            setRestoreWords(words);
+            setPanel("restore");
+          }}
           onBusy={setBusy}
           onCreated={async (...args) => {
             await opened(...args);
@@ -264,6 +272,7 @@ export function AccountDock({
           beforeMerge={beforeMerge}
           onRestored={opened}
           initialFile={panel === "restore" ? restoreFile : undefined}
+          initialWords={panel === "restore" ? restoreWords : undefined}
           done={finish}
         />
       )}

@@ -453,6 +453,32 @@
 .unlock-help strong {
   color: var(--text);
 }
+.own-recovery-words {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.own-recovery-words summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+.own-recovery-words label {
+  display: grid;
+  gap: 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.own-recovery-words textarea {
+  font: 500 14px/1.5 var(--sans);
+}
+.account-flow .own-recovery-words > p {
+  margin: 10px 0 0;
+}
 .unlock-or {
   display: flex;
   align-items: center;
@@ -680,6 +706,10 @@ main > .recovery-notice {
   color: var(--muted);
   font-size: 12px;
 }
+.recovery-words-tools {
+  display: inline-flex;
+  gap: 6px;
+}
 .recovery-words-toggle {
   display: inline-flex;
   align-items: center;
@@ -709,33 +739,6 @@ main > .recovery-notice {
 }
 .account-flow .recovery-pdf-note span {
   overflow-wrap: anywhere;
-}
-.recovery-word-inputs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.recovery-word-input {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--input);
-}
-.recovery-word-input:focus-within {
-  border-color: var(--blue);
-}
-.recovery-word-input input {
-  width: 100%;
-  min-width: 0;
-  padding: 11px 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font: 600 14px/1.2 var(--sans);
 }
 @container (max-width: 380px) {
   .recovery-words {

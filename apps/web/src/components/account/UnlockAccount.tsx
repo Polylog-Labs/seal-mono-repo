@@ -157,6 +157,8 @@ export function UnlockAccount({
   }
   // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
   // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
+  // The screen shows only when asked for (Unlock, a deposit, a payment link), never at launch:
+  // the app opens on the locked overview.
   const prompted = useRef(false);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
