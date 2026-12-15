@@ -14,7 +14,20 @@ come next (see [Plan](#plan)).
 
 The root `VERSION` file identifies a source release. From a checkout or source archive, run
 `just release-version` to print its version. Change that file in a reviewed PR for each new
-candidate or stable release. The current candidate, the first public source release, is `0.3.0-rc.0`. Every published version keeps its original tag.
+candidate or stable release. Every published version keeps its original tag.
+
+### 0.4.0-rc.0 rehearsal
+
+This candidate combines the verifier and prover changes in [#142](https://github.com/Polylog-Labs/seal-mono-repo/pull/142)
+with the direct Aave token payouts in [#255](https://github.com/Polylog-Labs/seal-mono-repo/pull/255).
+Use a fresh Sepolia deployment. Pin the full source commit, deploy the matching
+verifiers and pool, and regenerate the deployment record. Rebuild the wallet and
+relayer against that record with the matching prover and gas measurements. Keep
+the previous release available for existing notes and pending transactions.
+
+Record the funded rehearsal and the artifacts from that exact candidate in the
+[release checklist](../../docs/operations/MAINNET_RELEASE.md). A new source version
+does not activate a deployment or authorize mainnet deposits.
 
 After the PR lands, tag the reviewed commit on `main` with an annotated `v<VERSION>` tag.
 Run `just release-version --verify-tag` on that commit, push the tag and designate each candidate
