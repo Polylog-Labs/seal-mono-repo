@@ -1374,7 +1374,7 @@ impl Host for Fake {
                 })
                 .collect();
         }
-        let column = 20 * 32;
+        let column = root_queries() * 32;
         std::fs::write(
             out.join("batch.json"),
             json!({"real":n,"slots":16,"digest":B256::repeat_byte(9)}).to_string(),
@@ -1968,15 +1968,53 @@ async fn a_transaction_in_a_block_is_never_replaced_while_it_waits_for_confirmat
     assert_eq!(r.fake.chain.lock().unwrap().bumps, 1);
 }
 
+// Derive fixture widths independently of the relayer's encoder.
+fn root_queries() -> usize {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/batch.json"
+    ))
+    .unwrap();
+    fixture["indices"].as_array().unwrap().len()
+}
+
+#[test]
+#[ignore = "requires the local Anvil receipts from just review-v1-root"]
+fn batch_calls_match_mined_calldata() -> anyhow::Result<()> {
+    use std::{env, fs, path::PathBuf};
+
+    let dir = PathBuf::from(env::var("SEAL_BATCH_REHEARSAL")?);
+    let pool = fs::read_to_string(dir.join("pool"))?.trim().parse()?;
+    let package = dir.join("batch");
+    let batch: Value = serde_json::from_slice(&fs::read(package.join("batch.json"))?)?;
+    let count = serde_json::from_value::<usize>(batch["real"].clone())?;
+    let mut sides = Vec::new();
+    for i in 0..count {
+        let slot: Value =
+            serde_json::from_slice(&fs::read(dir.join(format!("slot{i}.proof.json")))?)?;
+        let mut meta = slot["meta"].clone();
+        meta["fee"] = Value::String(meta["fee"].as_u64().unwrap().to_string());
+        sides.push(serde_json::from_value(meta)?);
+    }
+    let calls = settlement::calls(&package, pool, &sides)?;
+    assert_eq!(calls.len(), 4);
+    for (data, step) in calls.iter().zip(["inputs", "fri", "certify", "settle"]) {
+        let mined = fs::read_to_string(dir.join(format!("{step}.calldata")))?;
+        let expected: Bytes = mined.trim().parse()?;
+        assert_eq!(data.len(), expected.len(), "{step} byte count");
+        assert_eq!(keccak256(data), keccak256(expected), "{step} calldata");
+    }
+    Ok(())
+}
+
 #[test]
 fn compact_packs_repeated_columns_into_one_digest() {
-    let column = 20 * 32;
+    let column = root_queries() * 32;
     let mut opening = vec![0u8; 96 + column + 24 * column];
     opening[96 + column + 5] = 1; // column 0 differs within itself
     let packed = settlement::compact(&opening, false).unwrap();
     let mask = u32::from_be_bytes([0, packed[0], packed[1], packed[2]]);
     assert_eq!(mask, (1 << 24) - 2);
-    assert_eq!(packed.len(), 3 + 96 + 20 * 3 + column + 23 * 32);
+    assert_eq!(packed.len(), 3 + 96 + root_queries() * 3 + column + 23 * 32);
     let mut wide = opening.clone();
     wide[96] = 1;
     assert!(settlement::compact(&wide, false).is_err());
