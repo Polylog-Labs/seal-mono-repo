@@ -15,3 +15,4 @@ pub mod layer;
 mod memory;
 pub mod recair;
 pub mod shape;
+mod serialize;

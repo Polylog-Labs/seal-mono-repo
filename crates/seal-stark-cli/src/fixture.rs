@@ -17,7 +17,6 @@ use seal_client::consolidate::{PV_CM_OUT, consolidated_json, prove_consolidation
 use seal_client::memo::MEMO_BYTES;
 use seal_client::notes::{Position, Spend};
 use seal_client::transact::{self, Proved, Tx, prove_tx, proved_json, zero_output};
-use seal_core::F;
 use seal_core::config::{DirectConfig, Profile};
 use seal_core::demo::ANVIL_CHAIN_ID;
 use seal_core::hash::Digest;
@@ -114,7 +113,7 @@ fn header(cmd: &str, seed: u64, p: &Profile, addrs: &[(&str, [u8; 20])]) -> Stri
 /// `seal-stark fixture-pool`: the forge fixture of SealPool with the real verifier.
 ///
 /// Deposits (leaves 0..4), then proofs against the root R0 of those five leaves, except the
-/// withdraw, which spends the transfer's output against R1 (R0 plus the transfer's two leaves):
+/// withdraw, which spends the transfer's output against R1 (R0 plus all three transfer leaves):
 /// * transfer: Alice's 1000 tokenA → 300 to Bob, 700 change; self-submitted, nothing public;
 /// * withdraw: Bob's 300 → 200 out (195 to Bob, 5 to the relayer), 100 change;
 /// * aave: all of Alice's tokenA Aave shares out to Alice (yield accrues in the test);
@@ -262,11 +261,14 @@ pub fn fixture_pool(a: &Args) -> Result<()> {
         String::new(),
     )?;
     let r0 = tree.clone();
-    let cm_of =
-        |pv: &[F], j: usize| -> Digest { array::from_fn(|i| pv[transact::PV_CM_OUT + 8 * j + i]) };
-    let i_bob = tree.insert(cm_of(&transfer.pv, 0));
-    tree.insert(cm_of(&transfer.pv, 1));
-    tree.insert(cm_of(&transfer.pv, 2));
+    let cm_of = |j: usize| {
+        let at = transact::PV_CM_OUT + j * transact::DIGEST_LEN;
+        array::from_fn(|i| transfer.pv[at + i])
+    };
+    let i_bob = tree.insert(cm_of(0));
+    for j in 1..transact::N_OUT {
+        tree.insert(cm_of(j));
+    }
 
     // Withdraw (relayed): Bob's 300 → 200 out, 5 of them to the relayer; 100 change.
     let bob_note = Spend {

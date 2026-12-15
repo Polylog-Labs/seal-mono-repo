@@ -87,6 +87,23 @@ Bit draws mask the low bits of a fresh digest. The recursive circuit uses the
 same schedule. Long observations, openings and leaves use standard multi-block
 and multi-chunk BLAKE3, including the standard tree rules.
 
+## Field serialization in the recursive circuit
+
+[The serialization table](../../crates/seal-agg/src/serialize.rs) encodes one
+base-field element per row. It reads the input and returns the low and high
+16-bit limbs of the Montgomery representative on the circuit's witness bus.
+This keeps the native four-byte encoding even when a digest, a salt or an
+extension coefficient has a leading zero. Merkle leaves and transcript
+observations share this operation. Parents hash the two raw digests.
+
+A Montgomery word is in the range `0..0x7f000001` with the upper bound
+excluded. Each of its 31 bits must be zero or one. The seven highest bits
+can all be one only for the word `0x7f000000`. To enforce this, the number of
+clear bits in that group times an auxiliary field element must equal the low
+24 bits. The reconstructed word must equal the input scaled by the Montgomery
+representation of one. A separate equality for each limb binds the returned
+values to these bits.
+
 ## Recursive compression table
 
 [The D5 compression table](../../crates/seal-agg/src/blake3_table.rs)
@@ -117,14 +134,17 @@ per call before padding, up 35.52% from 9,256.
 Run these checks from `crates/` with one Rayon thread on small machines.
 
 ```sh
+cargo test --release -p seal-agg --lib serialization_is_the_native_montgomery_word
 cargo test --release -p seal-agg --lib multirow_compressions_match_all_native_output_words
 cargo test --release -p seal-agg --lib blake3_root_table_roundtrip
 cargo test --release -p seal-agg --test blake3 --test statement_keccak
 cargo test --release -p seal-agg --test recursive_blake3
 ```
 
-The first test compares all 32 output limbs with Plonky3's compression,
-including nonzero high counter words. The second proves a two-block
+The first test compares 248 encoded field elements with the native byte
+stream, including the last word below the modulus. The second compares
+all 32 output limbs with Plonky3's compression,
+including nonzero high counter words. The third proves a two-block
 message and checks its 32-byte digest against the BLAKE3 crate, the
 native verifier and the Rust EVM model. These tests use small test
 parameters. The last runs a verifier circuit over an actual salted

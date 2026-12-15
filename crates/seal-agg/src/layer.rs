@@ -3,6 +3,7 @@
 //! that is not a `FriRecursionConfig` (the keccak final layer).
 
 use crate::blake3_table::CompressionTable;
+use crate::serialize::SerializeTable;
 use p3_circuit::{Circuit, CircuitRunner, Traces};
 use p3_circuit_prover::batch_stark_prover::{
     AirVariant, Blake3CompressPreprocessor, RecomposeAirBuilder, RecomposeProver,
@@ -65,13 +66,15 @@ macro_rules! prepare_fn {
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
             prover.register_table_prover(Box::new(CompressionTable));
+            prover.register_table_prover(Box::new(SerializeTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
                 Box::new(Blake3CompressPreprocessor),
+                Box::new(SerializeTable),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$SC, 5>>> =
-                vec![Box::new(CompressionTable)];
+                vec![Box::new(CompressionTable), Box::new(SerializeTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             prover
                 .prepare_circuit::<EF, 5>(circuit, &preps, &builders, params.constraint_profile)

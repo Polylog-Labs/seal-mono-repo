@@ -143,26 +143,11 @@ where
         }
         rows.push(row);
     }
-    let levels = index_bits
-        .len()
-        .saturating_sub(cap.len().trailing_zeros() as usize);
-    let mut siblings = Vec::with_capacity(levels);
-    for _ in 0..levels {
-        let digest = circuit.alloc_private_inputs(16, "BLAKE3 Merkle sibling");
-        // The MMCS gadget constrains the index bits to be Boolean. It feeds
-        // *both* ordered operands directly to the compression op, whose AIR
-        // packs every message limb from 16 Boolean bits. This also binds each
-        // sibling limb to that range, including when the operands are swapped.
-        siblings.push(digest);
-    }
-    circuit.verify_byte_hash_mmcs_opening::<F>(
-        p3_circuit::ops::ByteHash::Blake3,
-        &rows,
-        &heights,
-        index_bits,
-        &siblings,
-        cap,
-    )?;
+    let siblings: Vec<_> = index_bits
+        .iter()
+        .map(|_| circuit.alloc_private_inputs(16, "BLAKE3 Merkle sibling"))
+        .collect();
+    super::blake3::opening::<F, EF>(circuit, &rows, &heights, index_bits, &siblings, cap)?;
     Ok(Vec::new())
 }
 

@@ -1,0 +1,13 @@
+{
+  "implementation": "baseline",
+  "statement": "withdraw",
+  "proof_bytes": 79264,
+  "calldata_bytes": 81764,
+  "gas": 4246074,
+  "creation": 8833638,
+  "data_creation": 4833404,
+  "verifier_bytes": 18115,
+  "constraints_bytes": 22364,
+  "data_bytes": 22257,
+  "floor": 3214280
+}

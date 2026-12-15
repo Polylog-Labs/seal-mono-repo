@@ -187,8 +187,7 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
         }
         message.extend_from_slice(&self.state[..16]);
         message.extend(
-            circuit
-                .serialize_field_elements_to_limbs::<BF>(&self.input_buffer)
+            crate::pcs::fri::blake3::field_limbs(circuit, &self.input_buffer)
                 .expect("serialize challenger observations"),
         );
         let digest = circuit

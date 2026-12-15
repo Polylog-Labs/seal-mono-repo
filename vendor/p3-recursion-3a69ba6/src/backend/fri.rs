@@ -71,6 +71,9 @@ use crate::{ChallengerPermConfig, Recursive, RecursivePcs};
 /// Matching prover and verifier builders for a D5 BLAKE3 compression table.
 pub type Blake3Table<SC> = (Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
 
+/// Table for the LE32 field serialization used by BLAKE3.
+pub type FieldEncoding<SC> = (Box<dyn NpoPreprocessor<Val<SC>>>, Box<dyn TableProver<SC>>, Box<dyn NpoAirBuilder<SC, 5>>);
+
 /// Config that uses FRI with Merkle-tree MMCS and fixed constants (WIDTH, RATE, DIGEST_ELEMS).
 /// Implement this for your StarkConfig to use [`FriRecursionBackend`].
 pub trait FriRecursionConfig: StarkGenericConfig + Sized
@@ -89,6 +92,14 @@ where
     fn blake3_table() -> Option<Blake3Table<Self>>
     where
         Self: 'static,
+    {
+        None
+    }
+
+    /// A BLAKE3 circuit registers the wire operation in its builder and
+    /// supplies all three components of the field table in the same order.
+    fn field_encoding() -> Option<FieldEncoding<Self>>
+    where Self: 'static, Val<Self>: StarkField + PrimeField64,
     {
         None
     }
@@ -2188,7 +2199,12 @@ where
                     Box::new(Poseidon2SharedPreprocessor::new(configs))
                 }
             };
-        vec![perm_prep, recompose_preprocessor::<Val<SC>>(true)]
+        let mut preps = vec![perm_prep];
+        if let Some((prep, _, _)) = SC::field_encoding() {
+            preps.push(prep);
+        }
+        preps.push(recompose_preprocessor::<Val<SC>>(true));
+        preps
     }
 
     fn non_primitive_provers(&self, ext_degree: usize) -> Vec<Box<dyn TableProver<SC>>> {
@@ -2213,6 +2229,9 @@ where
             };
             for config in self.0.extra_poseidon2_table_configs_for_degree(1) {
                 provers.extend(poseidon2_table_provers_d5::<SC>(config));
+            }
+            if let Some((_, prover, _)) = SC::field_encoding() {
+                provers.push(prover);
             }
             provers.push(Box::new(RecomposeProver::<5>::new(
                 self.0.recompose_lanes,
@@ -2261,6 +2280,9 @@ where
                     self.0.poseidon2_air_configs_for_degree(1),
                 )
             };
+        if let Some((_, _, builder)) = SC::field_encoding() {
+            builders.push(builder);
+        }
         builders.push(Box::new(RecomposeAirBuilder::<5>::new(
             self.0.recompose_lanes,
             true,

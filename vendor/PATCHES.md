@@ -107,8 +107,11 @@ so sibling limbs need no second bit decomposition in the ALU. The MMCS gadget
 constrains the index bits, orders both inputs and hashes the full pair.
 `challenger/circuit.rs` reproduces the native challenger
 in `crates/seal-agg/src/blake3.rs`, including repeated draws without new observations.
-The leaf gadget hashes field serialization and the parent gadget concatenates two
-raw 32-byte digests. The FRI replay supplies sibling limbs as additional private
+The leaf gadget uses the config's field encoding operation in
+`pcs/fri/blake3.rs`. It hashes the same four little-endian bytes per input
+as the native MMCS. The table in `crates/seal-agg/src/serialize.rs` constrains
+the unique Montgomery word and its two 16-bit limbs. The parent gadget
+concatenates two raw 32-byte digests. The FRI replay supplies sibling limbs as additional private
 inputs, after ordinary witness packing. Both the single-child and trusted multi-child
 builders follow this order. Keccak remains the root PCS and the batch statement hash.
 Other upstream configurations still use their original dispatch. The historical

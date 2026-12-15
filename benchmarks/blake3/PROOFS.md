@@ -1,6 +1,6 @@
 # Direct P100T proofs with BLAKE3
 
-These are single observations of synthetic SEAL proofs on a shared Linux x86-64 host. Each reported proof passed Plonky3, SEAL’s flat Rust verifier and the generated Solidity verifier. The receipt includes calldata and intrinsic transaction gas. It excludes pool settlement and storage. The same proof bytes were used for every verifier on one side of the comparison.
+These are single observations of synthetic SEAL proofs on a shared Linux x86-64 host. Each direct proof passed Plonky3, SEAL’s flat Rust verifier and the generated Solidity verifier. Batch clients use a separate native verifier. The receipt includes calldata and intrinsic transaction gas. It excludes pool settlement and storage. The same proof bytes were used for every verifier on one side of the comparison.
 
 ## Revised layout
 
@@ -32,6 +32,32 @@ These are single observations of synthetic SEAL proofs on a shared Linux x86-64 
 | Process user CPU seconds | 20.85 | 576.35 | +2,664.27% |
 | Peak RSS, KiB | 621,232 | 1,903,300 | +206.38% |
 
+### Withdrawal
+
+| Measure | Poseidon1 | BLAKE3 | Change |
+| --- | ---: | ---: | ---: |
+| Proof bytes | 79,264 | 151,360 | +90.96% |
+| Calldata bytes | 81,764 | 155,396 | +90.05% |
+| Verifier transaction gas | 4,246,074 | 12,990,777 | +205.95% |
+| Calldata floor gas | 3,214,280 | 6,105,500 | +89.95% |
+| Verifier + tables deployment gas | 13,667,042 | 9,442,168 | -30.91% |
+| Proving wall time, ms | 12,790 | 197,833 | +1,446.78% |
+| Flat verification mean, µs | 8,441 | 20,597 | +144.01% |
+| Process user CPU seconds | 9.45 | 147.37 | +1,459.47% |
+| Peak RSS, KiB | 313,680 | 951,792 | +203.43% |
+
+## Native batch client
+
+| Measure | Poseidon1 | BLAKE3 | Change |
+| --- | ---: | ---: | ---: |
+| Serialized client proof bytes | 92,972 | 268,441 | +188.73% |
+| Proving wall time, ms | 83,806 | 45,712 | -45.45% |
+| Client verification mean, µs | 94,208 | 26,209 | -72.18% |
+| Process user CPU seconds | 32.97 | 33.1 | +0.39% |
+| Peak RSS, KiB | 436,416 | 2,769,888 | +534.69% |
+
+One transfer slot before recursive aggregation, using the standard native prover. Both builds decoded and re-encoded the serialized proof, then verified it 31 times. The original slot uses 22 queries with log blowup 9 and the new one uses 34 with log blowup 6. Both use 16 bits of query grinding. The BLAKE3 slot has full byte digests, the new challenger and the same 124 public values as a direct transfer. The numbers exclude submission, settlement and root verification. These runs had different CPU contention. Wall time includes waiting for the CPU, and the nearly equal process user times give no evidence of a large proving speedup. The browser uses the compact mode and has a separate memory budget.
+
 ### First layout, transfer only
 
 The [first implementation](https://github.com/Polylog-Labs/seal-mono-repo/tree/9d9a812) used 16 rows per hash and retained the old FRI settings. It is included to show what changed during this experiment. Its transfer trace was 4,096 × 683. The larger trace lowered the Plonky3 estimator from 105 to 103 bits. The branch now uses a different layout and parameters.
@@ -50,7 +76,7 @@ The [first implementation](https://github.com/Polylog-Labs/seal-mono-repo/tree/9
 
 ## Method
 
-- The baseline is [64827ac](https://github.com/Polylog-Labs/seal-mono-repo/tree/64827ac5d7a8d528ac2e086a8aa31c9701b52cda). The same Rust example selects the same demo operation and witness seed in both builds. Both use the compact prover, one Rayon thread, the release profile and fresh random masks and salts. Proof bytes and total gas can vary slightly across runs.
+- The baseline is [64827ac](https://github.com/Polylog-Labs/seal-mono-repo/tree/64827ac5d7a8d528ac2e086a8aa31c9701b52cda). The same Rust example selects the same demo operation and witness seed in both builds. The direct runs use the compact prover, one Rayon thread, the release profile and fresh random masks and salts. Proof bytes and total gas can vary slightly across runs.
 - Both revised circuits use [32 rows per BLAKE3 hash](../../docs/hash-based/BLAKE3.md) and constrain every output bit. P100T changes from 17 queries, 22 grinding bits and log blowup 10 to 24 queries, 24 grinding bits and log blowup 7, with eight quotient chunks. Thus the measured deltas include parameters, encoding, layout and prover changes. The target is 105 bits on the Plonky3 estimator for each direct circuit. This estimate is specific to that model and covers only part of a protocol.
 - The measurements used solc 0.8.36, via IR, 500 optimizer runs, Cancun bytecode and no metadata trailer. Each run deployed a fresh data contract and verifier to a local Anvil 1.5.1 Osaka chain. The constructor creates the constraint evaluator. The script requires both a successful receipt and an ABI-encoded true response. It uses the standard code size limit and a 2²⁴ gas limit per transaction. Deployment totals sum two receipts.
 - The [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623) floor is 21,000 + 10 × (zero bytes + 4 × nonzero bytes) for this call without contract creation. It bounds the gain possible from optimizing execution alone at a fixed payload.
@@ -64,7 +90,9 @@ Run `./proof.sh transfer`, `./proof.sh withdraw`, `./proof.sh eight` or `./proof
 ```sh
 python3 report.py results/initial transfer
 python3 report.py results transfer
+python3 report.py results withdraw
 python3 report.py results eight
+python3 report.py results client
 ```
 
 Run `./client.sh` to measure the native batch slot separately. A batch certificate, client WASM performance and migration of existing notes require separate evaluation.

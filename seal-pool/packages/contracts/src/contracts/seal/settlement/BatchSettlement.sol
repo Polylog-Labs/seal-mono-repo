@@ -185,7 +185,7 @@ contract BatchSettlement {
         uint256 bad;
         assembly ("memory-safe") {
             let src := add(v.offset, mul(s, 496))
-            // Nineteen groups of four field elements per slot. Reverse bytes within
+            // Thirty-one groups of four field elements per slot. Reverse bytes within
             // each u32 in parallel, then convert each Montgomery value to canonical.
             for { let i := 0 } lt(i, 124) { i := add(i, 4) } {
                 let w := shr(128, calldataload(add(src, shl(2, i))))

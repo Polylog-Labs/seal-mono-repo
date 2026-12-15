@@ -9,14 +9,17 @@ from pathlib import Path
 def results(impl, kind):
     if not __debug__:
         raise RuntimeError("Run Python with assertions enabled")
-    if kind == "client":
-        directory = Path(sys.argv[1]) / f"client-{impl}"
+    if kind in ("client", "recursive-slot"):
+        directory = Path(sys.argv[1]) / f"{kind}-{impl}"
     else:
         directory = Path(sys.argv[1]) / f"proof-{impl}-{kind}"
     log = (directory / "measure.log").read_text()
     timing = (directory / "measure.time").read_text()
     if not re.search(r"Exit status: 0$", timing, re.MULTILINE):
         raise ValueError(f"Unsuccessful measurement for {impl} {kind}")
+    if kind == "recursive-slot":
+        keys = ["build_ms", "witnesses", "ops", "execute_ms", "alu_ops"]
+        return {key: int(re.search(rf"\b{key}=(\d+)", log)[1]) for key in keys}
     common = {
         "prover_cpu_s": float(re.search(r"User time \(seconds\): ([\d.]+)", timing)[1]),
         "peak_kib": int(
@@ -47,6 +50,17 @@ def main():
     before, after = [results(impl, kind) for impl in ("baseline", "b3")]
     print("| Measure | Poseidon1 | BLAKE3 | Change |")
     print("| --- | ---: | ---: | ---: |")
+    if kind == "recursive-slot":
+        for label, key in (
+            ("Witnesses", "witnesses"),
+            ("Circuit operations", "ops"),
+            ("ALU operations", "alu_ops"),
+            ("Build verifier circuit, ms", "build_ms"),
+            ("Execute verifier circuit, ms", "execute_ms"),
+        ):
+            a, b = before[key], after[key]
+            print(f"| {label} | {a:,} | {b:,} | {b / a - 1:+,.2%} |")
+        return
     rows = (
         (("Serialized client proof bytes", "client_bytes"),)
         if kind == "client"

@@ -1,5 +1,6 @@
 //! FRI for recursive verification.
 
+pub mod blake3;
 mod context;
 mod params;
 mod targets;

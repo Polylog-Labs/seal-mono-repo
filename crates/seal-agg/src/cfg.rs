@@ -222,8 +222,15 @@ fn verifier_params(p: &FriP) -> FriVerifierParams {
     )
 }
 
-fn prepare_circuit(circuit: &mut CircuitBuilder<EF>) {
+/// Install the two BLAKE3 operations together, including the serialization
+/// table that constrains each field word supplied to the hash.
+pub fn enable_blake3(circuit: &mut CircuitBuilder<EF>) {
+    circuit.register_npo(crate::serialize::SerializeTable);
     circuit.enable_blake3_compress::<F>();
+}
+
+fn prepare_circuit(circuit: &mut CircuitBuilder<EF>) {
+    enable_blake3(circuit);
     circuit.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
     circuit.set_recompose_coeff_ctl_for_decompose_links(true);
 }
@@ -293,6 +300,15 @@ impl FriRecursionConfig for InnerCfg {
     type OpeningProof = InOpening;
     type RawOpeningProof = <InnerPcs as Pcs<EF, Chal>>::Proof;
     const DIGEST_ELEMS: usize = 16;
+
+    fn field_encoding() -> Option<p3_recursion::backend::fri::FieldEncoding<Self>> {
+        use crate::serialize::SerializeTable;
+        Some((
+            Box::new(SerializeTable),
+            Box::new(SerializeTable),
+            Box::new(SerializeTable),
+        ))
+    }
 
     fn blake3_table() -> Option<p3_recursion::backend::fri::Blake3Table<Self>> {
         use crate::blake3_table::CompressionTable;
@@ -447,6 +463,15 @@ impl FriRecursionConfig for OuterCfg {
     type OpeningProof = OutOpening;
     type RawOpeningProof = <OuterPcs as Pcs<EF, Chal>>::Proof;
     const DIGEST_ELEMS: usize = 16;
+
+    fn field_encoding() -> Option<p3_recursion::backend::fri::FieldEncoding<Self>> {
+        use crate::serialize::SerializeTable;
+        Some((
+            Box::new(SerializeTable),
+            Box::new(SerializeTable),
+            Box::new(SerializeTable),
+        ))
+    }
 
     fn blake3_table() -> Option<p3_recursion::backend::fri::Blake3Table<Self>> {
         use crate::blake3_table::CompressionTable;

@@ -1,0 +1,3 @@
+queries=22 log_blowup=9 grinding=16 public=76
+prove_ms=83806 client_bytes=92972
+verify_mean_us=94208

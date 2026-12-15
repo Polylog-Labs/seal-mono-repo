@@ -20,3 +20,13 @@ The runner downloads the upstream [BLAKE3 test vectors](https://github.com/BLAKE
 - The native test rotates the three implementations after a warmup. Each of three processes records 15 samples per function, each averaging 2,000 sequential paths on one thread with different leaves. The table reports the median of 45 thread CPU times on a shared DigitalOcean Intel VM. The Poseidon1 path stays in field representation until the root. These times depend on the host, including its vector instructions.
 - The EVM test uses the original Poseidon1 contract with an asserted runtime SHA-256. All contracts target Cancun at 833 optimizer runs with no metadata trailer. Poseidon1 uses its deployed compilation pipeline. The two Solidity comparison contracts use via-IR. The runner checks the all-left root against Rust for each implementation and compares all intermediate nodes against individual pair calls for three path indexes.
 - The 164 Poseidon1 columns and 9,168 BLAKE3 columns printed by the runner are the layouts of two available Plonky3 components. Their ratio does not estimate prover time, proof size or verifier gas. A chain of 32 full BLAKE3 hashes on 64-byte inputs has a different cost in a field proof than in native code.
+
+## Batch-client measurements
+
+Run `./client.sh` for the native client proof. Use `./client.sh recursive`
+for the separate recursive verifier experiment. It proves a transaction,
+packs that proof into a verifier circuit and runs the witness generator. The
+same script selects the original field-permutation backend at the baseline
+commit. Both measurements use that revision's batch client settings and the
+same demo wallet action. They stop before the first parent proof. Neither
+measures the gas of a full batch.

@@ -41,7 +41,7 @@ fn standard_hash_across_block_and_chunk_boundaries() {
         assert_eq!(parent, from_bytes(h.finalize().as_bytes()));
 
         let mut b = CircuitBuilder::<EF>::new();
-        b.enable_blake3_compress::<F>();
+        seal_agg::cfg::enable_blake3(&mut b);
         let input = b.alloc_private_inputs(n, "row");
         let one = b.define_const(EF::NEG_ONE);
         let a = b.blake3_field_elements::<F>(&input).unwrap();
@@ -75,7 +75,7 @@ fn standard_hash_across_block_and_chunk_boundaries() {
 fn transcript_draws_match_at_each_boundary() {
     let mut native = Blake3Challenger::default();
     let mut b = CircuitBuilder::<EF>::new();
-    b.enable_blake3_compress::<F>();
+    seal_agg::cfg::enable_blake3(&mut b);
     b.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
     b.set_recompose_coeff_ctl_for_decompose_links(true);
     let mut c = CircuitFs::new(Blake3);

@@ -33,6 +33,7 @@ use crate::cfg::{EF, F, FriP, InnerCfg, KeccakStark, OuterCfg, keccak_config};
 pub use crate::child::{Child, ClientProof, Transact};
 use crate::memory::usage;
 use crate::recair::RecAir;
+use crate::serialize::SerializeTable;
 use crate::shape::{Table, checked_lookup_width, tables};
 use p3_circuit::tables::Traces;
 use p3_circuit::{Circuit, CircuitBuilder, StatementExport, StatementSchema};
@@ -172,7 +173,9 @@ fn leaf_targets(
     b: &mut CircuitBuilder<EF>,
     values: &[p3_recursion::Target],
 ) -> Result<Vec<p3_recursion::Target>, VerificationError> {
-    b.blake3_field_elements::<F>(values)
+    let limbs = p3_recursion::pcs::fri::blake3::field_limbs(b, values)
+        .map_err(VerificationError::CircuitBuilder)?;
+    b.blake3_limbs::<F>(&limbs)
         .map_err(VerificationError::CircuitBuilder)
 }
 
@@ -251,13 +254,15 @@ macro_rules! prepare_with_statement {
                     ConstraintProfile::RecursionOptimized => AirVariant::Optimized,
                 });
             prover.register_table_prover(Box::new(CompressionTable));
+            prover.register_table_prover(Box::new(SerializeTable));
             prover.register_table_prover(Box::new(RecomposeProver::<5>::new(1, true)));
             let mut preps: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
                 Box::new(Blake3CompressPreprocessor),
+                Box::new(SerializeTable),
                 recompose_preprocessor::<F>(true),
             ];
             let mut builders: Vec<Box<dyn NpoAirBuilder<$sc, 5>>> =
-                vec![Box::new(CompressionTable)];
+                vec![Box::new(CompressionTable), Box::new(SerializeTable)];
             builders.push(Box::new(RecomposeAirBuilder::<5>::new(1, true)));
             if keccak {
                 prover.register_table_prover(Box::new(KeccakF1600Prover::<5>));
@@ -1268,13 +1273,13 @@ mod tests {
         use seal_core::hash::from_bytes;
 
         let mut b = CircuitBuilder::<EF>::new();
-        b.enable_blake3_compress::<F>();
-        let input = b.alloc_private_inputs(34, "message");
+        crate::cfg::enable_blake3(&mut b);
+        let input = b.alloc_private_inputs(17, "message");
         let two = b.define_const(EF::TWO);
         for &v in &input {
             let _claim = b.mul(v, two);
         }
-        let digest = b.blake3_limbs::<F>(&input).unwrap();
+        let digest = leaf_targets(&mut b, &input).unwrap();
         let exports: Vec<_> = digest.into_iter().map(StatementExport::Base).collect();
         b.set_statement_exports::<F>(&exports).unwrap();
         let circuit = b.build().unwrap();
@@ -1291,14 +1296,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let message = core::array::from_fn::<_, 68, _>(|i| (i * 109 + 51) as u8);
+        let values = core::array::from_fn::<_, 17, _>(|i| {
+            F::from_u32(0xa25d_5de1u32.wrapping_mul(i as u32))
+        });
+        let message: Vec<u8> = F::into_byte_stream(values).into_iter().collect();
         let expected = from_bytes(blake3::hash(&message).as_bytes());
-        let private: Vec<_> = message
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|w| EF::from_u16(u16::from_le_bytes(*w)))
-            .collect();
+        let private = values.map(EF::from);
         let mut runner = circuit.runner();
         runner.set_private_inputs(&private).unwrap();
         let proof = prover.prove(&runner.run().unwrap()).unwrap();
