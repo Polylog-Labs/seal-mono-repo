@@ -61,13 +61,16 @@ made natively instead of in WebAssembly.
 | Path                     | What it is                                                              |
 | ------------------------ | ----------------------------------------------------------------------- |
 | `core/`                  | `seal-app-core`: native proving and its checks, with no Tauri types     |
-| `keychain/`              | `seal-app-keychain`: the Face ID / Touch ID secret; the only `unsafe`   |
+| `keychain/`              | `seal-app-keychain`: the Face ID / Touch ID secret                      |
+| `share/`                 | `seal-app-share`: iPhone downloads open the share sheet (Save to Files) |
 | `src-tauri/`             | The Tauri app: commands, window, navigation guard, downloads, smoke run |
 | `src-tauri/gen/apple/`   | The generated Xcode project for iPhone                                  |
 | `apps/web/src/platform/` | The UI's seam: `shell.ts` (web or app, fixed at build) and `native.ts`  |
 
 `apps/native` is its own Cargo workspace, like `seal-cli`. It repeats the `[patch]` entries of
 `crates/Cargo.toml` and builds on the repository's stable Rust (`rust-toolchain.toml`).
+`keychain/` and `share/` call Apple's frameworks and hold the only `unsafe` code; the other
+crates forbid it.
 
 ## Build and run
 

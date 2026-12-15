@@ -5001,5 +5001,6 @@
   "Save, swap and send privately": "프라이빗하게 저축하고, 교환하고, 보내세요",
   "Your account lives on this device, locked with {method}.": "계정은 이 기기에 저장되고 {method}(으)로 잠겨요.",
   "Import wallet": "지갑 가져오기",
-  "{method} was cancelled. Tap Get started to try again.": "{method}이(가) 취소됐어요. 다시 하려면 시작하기를 탭하세요."
+  "{method} was cancelled. Tap Get started to try again.": "{method}이(가) 취소됐어요. 다시 하려면 시작하기를 탭하세요.",
+  "“{file}” is ready: choose Save to Files or Print.": "“{file}” 준비 완료: ‘파일에 저장’ 또는 ‘프린트’를 선택하세요."
 }

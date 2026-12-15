@@ -5305,5 +5305,6 @@
   "Save, swap and send privately": "Копите, меняйте и отправляйте приватно",
   "Your account lives on this device, locked with {method}.": "Ваш аккаунт хранится на этом устройстве и защищён {method}.",
   "Import wallet": "Импортировать кошелёк",
-  "{method} was cancelled. Tap Get started to try again.": "{method} отменён. Нажмите «Начать», чтобы попробовать снова."
+  "{method} was cancelled. Tap Get started to try again.": "{method} отменён. Нажмите «Начать», чтобы попробовать снова.",
+  "“{file}” is ready: choose Save to Files or Print.": "Файл «{file}» готов: выберите «Сохранить в „Файлы“» или «Напечатать»."
 }

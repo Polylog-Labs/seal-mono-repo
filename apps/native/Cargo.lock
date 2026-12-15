@@ -4009,6 +4009,7 @@ version = "0.1.0"
 dependencies = [
  "seal-app-core",
  "seal-app-keychain",
+ "seal-app-share",
  "serde",
  "serde_json",
  "tauri",
@@ -4046,6 +4047,17 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "seal-app-share"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-ui-kit",
 ]
 
 [[package]]

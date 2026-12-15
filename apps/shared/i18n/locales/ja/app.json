@@ -5001,5 +5001,6 @@
   "Save, swap and send privately": "プライベートに貯めて、交換して、送金",
   "Your account lives on this device, locked with {method}.": "アカウントはこの端末に保存され、{method}で保護されます。",
   "Import wallet": "ウォレットをインポート",
-  "{method} was cancelled. Tap Get started to try again.": "{method}がキャンセルされました。もう一度試すには「はじめる」をタップしてください。"
+  "{method} was cancelled. Tap Get started to try again.": "{method}がキャンセルされました。もう一度試すには「はじめる」をタップしてください。",
+  "“{file}” is ready: choose Save to Files or Print.": "「{file}」の準備ができました。「“ファイル”に保存」または「プリント」を選んでください。"
 }

@@ -22,6 +22,7 @@ import { copyText } from "../../clipboard";
 import { downloadRecoveryFile, recordRecoverySaved } from "./CreateAccountFlow";
 import { accountError } from "./account-actions";
 import { Working } from "./AccountFlowParts";
+import { appShell } from "../../platform/shell";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
 
@@ -112,8 +113,9 @@ export function RecoveryWordsSteps({
       <Check size={14} aria-hidden="true" />
       <span>
         {pdf
-          ? PHONE.test(navigator.userAgent)
-            ? t("Saved “{file}” in Files, under On My iPhone › SEAL.", {
+          ? appShell && PHONE.test(navigator.userAgent)
+            ? // The app's share sheet opens on the file (apps/native/share).
+              t("“{file}” is ready: choose Save to Files or Print.", {
                 file: pdf,
               })
             : t("Saved “{file}” in your Downloads folder.", { file: pdf })

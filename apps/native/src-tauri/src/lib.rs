@@ -295,9 +295,10 @@ fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), 
 /// The main window (tauri.conf.json, `create: false`), made here so it can save downloads: the
 /// account file, statements, receipts. A download never replaces an existing file. On a desktop it
 /// goes to the Downloads folder (wry numbers a repeated name) and is then shown in its folder,
-/// ready to drag back in for the backup check. On iPhone it goes to the app's Documents folder,
-/// which the Files app shows as On My iPhone, SEAL (Info.ios.plist), where the backup check's file
-/// picker finds it.
+/// ready to drag back in for the backup check. On iPhone it goes to a private temporary folder and
+/// the share sheet opens on it (seal-app-share): Save to Files, Print, AirDrop. Should the sheet
+/// fail to open, the file moves to the app's Documents folder, which the Files app shows as
+/// On My iPhone, SEAL (Info.ios.plist).
 fn main_window(app: &tauri::App) -> tauri::Result<()> {
     let config = app
         .config()
@@ -314,12 +315,10 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
             match event {
                 DownloadEvent::Requested { url, destination } => {
                     #[cfg(mobile)]
-                    {
-                        use tauri::Manager;
-                        let name = destination.file_name().map(|name| name.to_owned());
-                        if let (Ok(dir), Some(name)) = (_webview.path().document_dir(), name) {
-                            *destination = unused_path(dir.join(name));
-                        }
+                    if let Some(name) = destination.file_name().map(|name| name.to_owned()) {
+                        let dir = mobile_downloads();
+                        let _ = std::fs::create_dir_all(&dir);
+                        *destination = unused_path(dir.join(name));
                     }
                     if let Ok(mut map) = destinations.lock() {
                         map.insert(url.to_string(), destination.clone());
@@ -331,7 +330,7 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
                         .ok()
                         .and_then(|mut map| map.remove(url.as_str()));
                     if let (true, Some(path)) = (success, path.or(saved)) {
-                        downloaded(&path);
+                        downloaded(_webview, path);
                     }
                 }
                 _ => {}
@@ -362,14 +361,37 @@ fn unused_path(path: PathBuf) -> PathBuf {
     candidate
 }
 
-/// A finished download: shown in Finder on a desktop; in a smoke run, reported and removed.
-fn downloaded(path: &std::path::Path) {
+/// Where iPhone downloads wait for the share sheet: inside the app's tmp folder, which the Files
+/// app doesn't show and backups leave out.
+#[cfg(mobile)]
+fn mobile_downloads() -> PathBuf {
+    std::env::temp_dir().join("downloads")
+}
+
+/// A finished download: shown in Finder on a desktop, offered in the share sheet on iPhone; in a
+/// smoke run, reported and removed.
+fn downloaded(_webview: tauri::Webview, path: PathBuf) {
     if smoke_run() {
         println!("SEAL_SMOKE_DOWNLOAD {}", path.display());
         let _ = std::fs::remove_file(path);
-    } else {
-        #[cfg(desktop)]
-        let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+        return;
+    }
+    #[cfg(desktop)]
+    let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+    #[cfg(mobile)]
+    {
+        use tauri::Manager;
+        let documents = _webview.path().document_dir();
+        let _ = _webview.app_handle().run_on_main_thread(move || {
+            #[cfg(target_os = "ios")]
+            if seal_app_share::share_file(&path) {
+                return;
+            }
+            // No sheet: keep the file where the Files app shows it, as On My iPhone, SEAL.
+            if let (Ok(dir), Some(name)) = (documents, path.file_name()) {
+                let _ = std::fs::rename(&path, unused_path(dir.join(name)));
+            }
+        });
     }
 }
 
@@ -387,7 +409,12 @@ pub fn run() {
         );
     }
     builder
-        .setup(|app| Ok(main_window(app)?))
+        .setup(|app| {
+            // A copy a share left behind, when an action in the sheet was cancelled halfway.
+            #[cfg(target_os = "ios")]
+            seal_app_share::clear_leftovers(&mobile_downloads());
+            Ok(main_window(app)?)
+        })
         .invoke_handler(tauri::generate_handler![
             prove,
             native_info,

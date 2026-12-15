@@ -5001,5 +5001,6 @@
   "Save, swap and send privately": "私密地储蓄、兑换和转账",
   "Your account lives on this device, locked with {method}.": "你的账户保存在这台设备上，由 {method} 保护。",
   "Import wallet": "导入钱包",
-  "{method} was cancelled. Tap Get started to try again.": "{method} 已取消。轻点“开始使用”重试。"
+  "{method} was cancelled. Tap Get started to try again.": "{method} 已取消。轻点“开始使用”重试。",
+  "“{file}” is ready: choose Save to Files or Print.": "“{file}”已准备好：选择“存储到‘文件’”或“打印”。"
 }

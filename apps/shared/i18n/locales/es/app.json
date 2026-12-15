@@ -5203,5 +5203,6 @@
   "Save, swap and send privately": "Ahorra, intercambia y envía en privado",
   "Your account lives on this device, locked with {method}.": "Tu cuenta vive en este dispositivo, protegida con {method}.",
   "Import wallet": "Importar billetera",
-  "{method} was cancelled. Tap Get started to try again.": "Se canceló {method}. Toca Empezar para intentarlo de nuevo."
+  "{method} was cancelled. Tap Get started to try again.": "Se canceló {method}. Toca Empezar para intentarlo de nuevo.",
+  "“{file}” is ready: choose Save to Files or Print.": "«{file}» está listo: elige Guardar en Archivos o Imprimir."
 }

@@ -5102,5 +5102,6 @@
   "Save, swap and send privately": "Gizlice biriktirin, takas edin ve gönderin",
   "Your account lives on this device, locked with {method}.": "Hesabınız bu cihazda durur, {method} ile kilitlidir.",
   "Import wallet": "Cüzdanı içe aktar",
-  "{method} was cancelled. Tap Get started to try again.": "{method} iptal edildi. Tekrar denemek için Başla'ya dokunun."
+  "{method} was cancelled. Tap Get started to try again.": "{method} iptal edildi. Tekrar denemek için Başla'ya dokunun.",
+  "“{file}” is ready: choose Save to Files or Print.": "“{file}” hazır: Dosyalar’a Kaydet’i ya da Yazdır’ı seçin."
 }
