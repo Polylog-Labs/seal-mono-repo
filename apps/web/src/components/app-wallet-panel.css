@@ -136,3 +136,87 @@
   font-size: 13px;
   line-height: 1.4;
 }
+/* Settings' Ethereum wallets (EthereumWallets.tsx): rows like the other settings, one per wallet. */
+.ethereum-wallets h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ethereum-wallets-count {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--input);
+  color: var(--muted);
+  font: 600 12px/1.6 var(--sans);
+  letter-spacing: 0;
+  text-align: center;
+}
+.settings-panel > p.ethereum-wallets-lede {
+  margin: 6px 0 14px;
+  line-height: 1.5;
+}
+.ethereum-wallet-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ethereum-wallet-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.ethereum-wallet-text {
+  min-width: 0;
+}
+.ethereum-wallet-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.ethereum-wallet-title strong {
+  font-size: 13px;
+}
+.ethereum-wallet-kind {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font: 600 11px/1.5 var(--sans);
+  white-space: nowrap;
+}
+.ethereum-wallet-text code {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font: 12px/1.4 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ethereum-wallet-actions {
+  display: flex;
+  gap: 8px;
+}
+.ethereum-wallet-actions .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ethereum-wallets .wallet-export {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 560px) {
+  .ethereum-wallet-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ethereum-wallet-actions {
+    grid-column: 2;
+  }
+}

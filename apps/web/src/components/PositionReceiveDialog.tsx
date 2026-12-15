@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { Link2 } from "lucide-react";
+import { ClipboardPaste, Link2 } from "lucide-react";
+import { pasteText } from "../clipboard";
+import { paymentLinkFragment } from "../seal-payments";
 import { TransferUpload } from "./TransferUpload";
 import { Modal } from "./Modal";
 import { AddressQr } from "./AddressQr";
@@ -139,30 +141,55 @@ export function PositionReceiveDialog({
                     "Most payments arrive by themselves. Open a link or a file here if the sender gave you one.",
                   )}
                 </p>
-                <textarea
-                  aria-label={t("Payment link or file")}
-                  placeholder={t("Paste a payment link or drop a file")}
-                  className="position-address-value"
-                  rows={3}
-                  value={text}
-                  maxLength={16384}
-                  disabled={busy}
-                  spellCheck={false}
-                  onChange={(e) => setText(e.target.value)}
-                  onDrop={(event) => {
-                    const files = event.dataTransfer.files;
-                    if (files.length === 0) return;
-                    event.preventDefault();
-                    if (files.length !== 1)
-                      setFileProblem(
-                        en("Drop one encrypted payment at a time."),
-                      );
-                    else take(files[0]);
-                  }}
-                />
+                {/* Open while the account syncs: only importing waits for it. */}
+                <div className="receive-link-field">
+                  <textarea
+                    aria-label={t("Payment link or file")}
+                    placeholder={t("Paste a payment link or drop a file")}
+                    className="position-address-value"
+                    rows={3}
+                    value={text}
+                    maxLength={16384}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    onChange={(e) => {
+                      setText(e.target.value);
+                      setFileProblem("");
+                    }}
+                    onDrop={(event) => {
+                      const files = event.dataTransfer.files;
+                      if (files.length === 0) return;
+                      event.preventDefault();
+                      if (files.length !== 1)
+                        setFileProblem(
+                          en("Drop one encrypted payment at a time."),
+                        );
+                      else take(files[0]);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="receive-link-paste"
+                    onClick={() =>
+                      void pasteText().then(
+                        (value) => {
+                          setText(value.trim().slice(0, 16384));
+                          setFileProblem("");
+                        },
+                        (failure) => setFileProblem((failure as Error).message),
+                      )
+                    }
+                  >
+                    <ClipboardPaste size={14} aria-hidden="true" /> {t("Paste")}
+                  </button>
+                </div>
                 <button
                   className="button primary"
-                  disabled={busy || !text.trim()}
+                  // A link waits for the account to finish syncing, then imports by itself.
+                  disabled={
+                    !text.trim() || (busy && !paymentLinkFragment(text))
+                  }
                   onClick={() => onPaste(text)}
                 >
                   {t("Import payment")}

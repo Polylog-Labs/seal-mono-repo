@@ -64,6 +64,31 @@
 .position-receive-body .text-button {
   justify-self: start;
 }
+/* The payment link box, with its Paste button in the corner. */
+.receive-link-field {
+  position: relative;
+}
+.receive-link-field textarea {
+  display: block;
+  padding-bottom: 38px;
+}
+.receive-link-paste {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 12px/1.4 var(--sans);
+}
+.receive-link-paste:hover {
+  border-color: var(--blue);
+}
 .position-receive-body .copy-control {
   display: grid;
 }

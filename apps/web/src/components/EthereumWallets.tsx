@@ -4,7 +4,9 @@
  * imports them (AppWalletPanel.tsx); the website shows those an account file brought.
  */
 import { useState } from "react";
-import { Copy, Eye, EyeOff, Wallet } from "lucide-react";
+import { Copy, Eye, EyeOff, KeyRound } from "lucide-react";
+import { AddressAvatar } from "./AddressAvatar";
+import { CopyButton } from "./CopyButton";
 import {
   keptWallets,
   walletExport,
@@ -16,9 +18,6 @@ import { appShell } from "../platform/shell";
 import type { Session } from "../types";
 import { say, t } from "../../../shared/i18n/core";
 import "./app-wallet-panel.css";
-
-const shortAddress = (address: string) =>
-  `${address.slice(0, 6)}…${address.slice(-4)}`;
 
 /** One wallet's seed phrase and key, blank until shown. */
 export function EthereumWalletExport({
@@ -189,6 +188,13 @@ export function EthereumWalletExport({
   );
 }
 
+const kindLabel = (record: EthereumWalletRecord) =>
+  record.kind === "derived"
+    ? t("Made by SEAL")
+    : record.kind === "phrase"
+      ? t("Imported seed phrase")
+      : t("Imported private key");
+
 /** Settings' list of the account's wallets, each exportable; nothing while it keeps none. */
 export function EthereumWalletsSettings({
   session,
@@ -202,19 +208,22 @@ export function EthereumWalletsSettings({
   const open = kept.find((record) => record.address === exporting);
   return (
     <section
-      className="panel settings-panel"
+      className="panel settings-panel ethereum-wallets"
       aria-labelledby="ethereum-wallets"
     >
       <div className="panel-heading">
-        <h2 id="ethereum-wallets">{t("Ethereum wallets")}</h2>
+        <h2 id="ethereum-wallets">
+          {t("Ethereum wallets")}
+          <span className="ethereum-wallets-count">{kept.length}</span>
+        </h2>
       </div>
-      <p>
+      <p className="ethereum-wallets-lede">
         {appShell
           ? t(
-              "Your account’s wallets pay gas and fund deposits. They are saved with your account: the account file and your recovery words bring them back.",
+              "They pay gas and fund deposits. Saved with your account, so your recovery words bring them back.",
             )
           : t(
-              "Wallets saved with your account in the SEAL app. Export one to use it in another wallet.",
+              "Made or imported in the SEAL app and saved with your account. Export one to use it in another wallet.",
             )}
       </p>
       {open ? (
@@ -224,23 +233,35 @@ export function EthereumWalletsSettings({
           done={() => setExporting(undefined)}
         />
       ) : (
-        <ul className="app-wallet-list">
+        <ul className="ethereum-wallet-rows">
           {kept.map((record) => (
-            <li key={record.address}>
-              <Wallet size={20} aria-hidden="true" />
-              <span className="app-wallet-name">
-                <strong>{say(walletName(record, records))}</strong>
-                <small translate="no">{shortAddress(record.address)}</small>
-              </span>
-              <span className="app-wallet-actions">
+            <li key={record.address} className="ethereum-wallet-row">
+              <AddressAvatar address={record.address} wallet size={36} />
+              <div className="ethereum-wallet-text">
+                <div className="ethereum-wallet-title">
+                  <strong>{say(walletName(record, records))}</strong>
+                  <span className="ethereum-wallet-kind">
+                    {kindLabel(record)}
+                  </span>
+                </div>
+                <code translate="no" title={record.address}>
+                  {record.address}
+                </code>
+              </div>
+              <div className="ethereum-wallet-actions">
+                <CopyButton
+                  text={record.address}
+                  label={t("Copy address")}
+                  className="button secondary small-button"
+                />
                 <button
                   type="button"
                   className="button secondary small-button"
                   onClick={() => setExporting(record.address)}
                 >
-                  {t("Export")}
+                  <KeyRound size={14} aria-hidden="true" /> {t("Export")}
                 </button>
-              </span>
+              </div>
             </li>
           ))}
         </ul>
