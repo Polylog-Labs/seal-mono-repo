@@ -31,12 +31,13 @@ made natively instead of in WebAssembly.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
   backup relayer, go to Restore, which keeps their history.
-- **Its own wallet.** The app has no browser extensions, so Connect wallet uses a wallet inside
-  the app (`apps/web/src/app-wallet.ts`): made from the account's recovery words at the standard
-  path m/44'/60'/0'/0/n (nothing stored; the words restore it, and other wallets that import them
-  show the same address), or imported from a seed phrase or a private key (encrypted with the
-  account's at-rest key, on this device only, never in the account file or a backup). Its keys
-  are in memory only while the account is unlocked.
+- **Its own wallets.** The app has no browser extensions, so Connect wallet uses the account's own
+  Ethereum wallets (`apps/web/src/ethereum-wallets.ts`, `app-wallet.ts`): a new one gets a 12-word
+  seed phrase of its own, BIP-85 child n of the recovery words (the words make it again, and
+  exporting it reveals nothing of them), or one is imported from a seed phrase or a private key.
+  They are saved in the account (`ethereumWallets` in the account document), so the account file,
+  its backups and every client carry them; the website's Settings lists and exports them. Their
+  keys are in memory only while the account is unlocked.
 - **Locked at launch.** With an account saved, the app opens on the locked overview, never on
   the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
   payment link, needs the account).

@@ -251,6 +251,8 @@ export interface AccountVault {
   withdrawDestinations?: string[];
   /** Recipients paid or withdrawn to before: a new one is flagged in the review. */
   knownRecipients?: import("./recipient-checks").KnownRecipient[];
+  /** The account's Ethereum wallets (ethereum-wallets.ts), removed ones without their secret. */
+  ethereumWallets?: import("./ethereum-wallets").EthereumWalletRecord[];
   /** Relayer submissions of in-flight actions (in-flight.ts), joined to the wallet's records. */
   notes: OrdinaryNote[];
   activity: Activity[];

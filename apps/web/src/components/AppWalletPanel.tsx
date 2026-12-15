@@ -1,12 +1,14 @@
 /**
- * "Connect wallet" in the SEAL app (app-wallet.ts): its own wallets, kept with the open account.
- * Make one from the recovery words, import a seed phrase or a private key, then connect it, as
- * an extension wallet connects on the website. Loaded only in the app build (PositionApp.tsx).
+ * "Connect wallet" in the SEAL app (app-wallet.ts): the account's own wallets (ethereum-wallets.ts).
+ * Make one (a seed phrase of its own, from the recovery words by BIP-85), import a seed phrase or
+ * a private key, export one, then connect it, as an extension wallet connects on the website.
+ * Loaded only in the app build (PositionApp.tsx).
  */
 import { useEffect, useState } from "react";
 import {
   Check,
   ChevronRight,
+  Download,
   FileKey2,
   KeyRound,
   Sparkles,
@@ -15,21 +17,26 @@ import {
 } from "lucide-react";
 import { Modal } from "./Modal";
 import { SecretField, secretInput } from "./account/PasswordFields";
+import { openWallet, saveWallets, type AppWallet } from "../app-wallet";
 import {
-  addWallet,
-  removeWallet,
+  derivedWallet,
+  importedKey,
+  importedPhrase,
+  nextDerivedIndex,
   walletFromKey,
   walletFromPhrase,
-  type AppWallet,
-  type WalletAccess,
-} from "../app-wallet";
+  withWallet,
+  withoutWallet,
+  type EthereumWalletRecord,
+} from "../ethereum-wallets";
+import { EthereumWalletExport } from "./EthereumWallets";
 import { recoveryPhrase } from "../private-account";
 import { accountRpc } from "../rpc";
 import type { Config, Session } from "../types";
 import { en, say, t } from "../../../shared/i18n/core";
 import "./app-wallet-panel.css";
 
-type Mode = "list" | "phrase" | "key";
+type Mode = "list" | "phrase" | "key" | { export: string };
 
 const shortAddress = (address: string) =>
   `${address.slice(0, 6)}…${address.slice(-4)}`;
@@ -100,40 +107,55 @@ export default function AppWalletPanel({
     [key],
     0,
   );
-  const fromWords = wallets.filter((wallet) => wallet.kind === "recovery");
-  const nextIndex = fromWords.length
-    ? Math.max(...fromWords.map((wallet) => wallet.index ?? 0)) + 1
-    : 0;
+  const records = session?.vault.ethereumWallets ?? [];
+  const made = records.some((record) => record.kind === "derived");
 
   async function add(
-    added: Parameters<typeof addWallet>[3],
+    make: () => Promise<EthereumWalletRecord>,
     label: string,
   ): Promise<void> {
     if (!session || working) return;
     setWorking(label);
     setError("");
     try {
-      const access: WalletAccess = {
-        account: session.address,
-        encryptionKey: session.encryptionKey,
-        words: () => recoveryPhrase(session),
-      };
-      const wallet = await addWallet(
-        access,
-        config.chainId,
-        () => accountRpc(config),
-        added,
-      );
+      // A moment for the status to show: deriving a wallet holds the page briefly.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const record = await make();
+      const updated = withWallet(session.vault.ethereumWallets, record);
+      await saveWallets(session, updated);
       setPhrase("");
       setKey("");
       setMode("list");
-      onAdded(wallet);
+      onAdded(
+        openWallet(record, updated, config.chainId, () => accountRpc(config)),
+      );
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
       setWorking("");
     }
   }
+  async function remove(wallet: AppWallet) {
+    if (!session) return;
+    setError("");
+    try {
+      await saveWallets(
+        session,
+        withoutWallet(session.vault.ethereumWallets, wallet.address),
+      );
+      setRemoving(undefined);
+      onRemoved(wallet);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  }
+  const exporting =
+    typeof mode === "object"
+      ? records.find(
+          (record) =>
+            record.address === mode.export && record.removedAt === undefined,
+        )
+      : undefined;
 
   const back = (
     <button
@@ -203,11 +225,7 @@ export default function AppWalletPanel({
                         <button
                           type="button"
                           className="button danger small-button"
-                          onClick={() => {
-                            removeWallet(session.address, wallet.address);
-                            setRemoving(undefined);
-                            onRemoved(wallet);
-                          }}
+                          onClick={() => void remove(wallet)}
                         >
                           {t("Remove")}
                         </button>
@@ -231,6 +249,21 @@ export default function AppWalletPanel({
                         <button
                           type="button"
                           className="icon-button"
+                          aria-label={t("Export {name}", {
+                            name: say(wallet.injected.name),
+                          })}
+                          title={t("Export")}
+                          onClick={() => {
+                            setMode({ export: wallet.address });
+                            setError("");
+                          }}
+                        >
+                          <Download size={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          title={t("Remove")}
                           aria-label={t("Remove {name}", {
                             name: say(wallet.injected.name),
                           })}
@@ -247,13 +280,13 @@ export default function AppWalletPanel({
           )}
           {removing && (
             <p className="field-note" role="note">
-              {wallets.find((wallet) => wallet.address === removing)?.kind ===
-              "recovery"
+              {wallets.find((wallet) => wallet.address === removing)?.record
+                .kind === "derived"
                 ? t(
-                    "Its funds stay at its address. Your recovery words make it again any time.",
+                    "Its funds stay at its address. Export its seed phrase first to use it elsewhere; account files saved before now still hold it.",
                   )
                 : t(
-                    "Its funds stay at its address. To use it again, you need its seed phrase or private key.",
+                    "Its funds stay at its address. To use it again, you need its seed phrase or private key; account files saved before now still hold it.",
                   )}
             </p>
           )}
@@ -264,7 +297,11 @@ export default function AppWalletPanel({
               disabled={!!working}
               onClick={() =>
                 void add(
-                  { kind: "recovery", index: nextIndex },
+                  async () =>
+                    derivedWallet(
+                      await recoveryPhrase(session),
+                      nextDerivedIndex(session.vault.ethereumWallets),
+                    ),
                   en("Making your wallet…"),
                 )
               }
@@ -272,13 +309,11 @@ export default function AppWalletPanel({
               <Sparkles size={23} aria-hidden="true" />
               <span>
                 <strong>
-                  {fromWords.length
-                    ? t("Make another wallet")
-                    : t("Make a new wallet")}
+                  {made ? t("Make another wallet") : t("Make a new wallet")}
                 </strong>
                 <small>
                   {t(
-                    "From your recovery words: they restore it too, so there is nothing new to back up.",
+                    "With a seed phrase of its own that you can export. Your recovery words bring it back too.",
                   )}
                 </small>
               </span>
@@ -322,13 +357,19 @@ export default function AppWalletPanel({
             </button>
           </div>
         </>
+      ) : exporting ? (
+        <EthereumWalletExport
+          record={exporting}
+          records={records}
+          done={() => setMode("list")}
+        />
       ) : mode === "phrase" ? (
         <form
           className="app-wallet-form"
           onSubmit={(event) => {
             event.preventDefault();
             void add(
-              { kind: "phrase", phrase, index },
+              async () => importedPhrase(phrase, index),
               en("Importing your wallet…"),
             );
           }}
@@ -382,7 +423,10 @@ export default function AppWalletPanel({
           className="app-wallet-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void add({ kind: "key", key }, en("Importing your wallet…"));
+            void add(
+              async () => importedKey(key),
+              en("Importing your wallet…"),
+            );
           }}
         >
           <SecretField
@@ -422,10 +466,10 @@ export default function AppWalletPanel({
           {say(error)}
         </p>
       )}
-      {session && (
+      {session && !exporting && (
         <p className="fine-print">
           {t(
-            "Keys stay on this device, encrypted with your account, and never go into your account file or backups. SEAL shows every transaction for review before this wallet sends it.",
+            "Wallets are saved with your account, encrypted: your account file and its backups carry them, and only your recovery words open those. SEAL shows every transaction for review before a wallet sends it.",
           )}
         </p>
       )}

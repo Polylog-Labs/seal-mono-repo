@@ -76,6 +76,8 @@ import { PriceSettings } from "./components/PriceSettings";
 import { RpcSettings } from "./components/RpcSettings";
 import { SettingsPage } from "./components/SettingsPage";
 import { AboutPanel } from "./components/AboutPanel";
+import { EthereumWalletsSettings } from "./components/EthereumWallets";
+import { keptWallets } from "./ethereum-wallets";
 import { playPaymentSound, usePaymentSounds } from "./payment-sounds";
 import {
   Suspense,
@@ -948,7 +950,7 @@ export function PositionApp({
     void import("./platform/native")
       .then((native) => native.accountCopies())
       .then(
-        (names) => live && setAppCopies(names.length),
+        (names) => live && setAppCopies(names?.length ?? 0),
         () => live && setAppCopies(0),
       );
     return () => {
@@ -965,30 +967,53 @@ export function PositionApp({
       : undefined;
   const walletSessionNow = useRef(walletSession);
   walletSessionNow.current = walletSession;
+  /** The open wallets by id, for the account and chain they were opened for. */
+  const openAppWallets = useRef({ context: "", byId: new Map<string, AppWallet>() });
+  /** The kept wallets, as a key: a sync or a save that changes them opens or closes some. */
+  const keptWalletsKey = keptWallets(walletSession?.vault.ethereumWallets)
+    .map((record) => `${record.address}:${record.kind}`)
+    .join(",");
+  const [, setWalletRevision] = useState(0);
   useEffect(() => {
     if (import.meta.env.VITE_SHELL !== "app") return;
     const session = walletSessionNow.current;
+    const open = openAppWallets.current;
+    const context = session ? `${session.address}:${config.chainId}` : "";
+    if (open.context !== context || !session) {
+      for (const wallet of open.byId.values()) wallet.injected.provider.close();
+      open.byId.clear();
+      open.context = context;
+      setAppWallets([]);
+    }
     if (!session) return;
     let live = true;
-    let opened: AppWallet[] = [];
     void Promise.all([import("./app-wallet"), import("./private-account")])
-      .then(([wallets, account]) =>
-        wallets.openWallets(
-          {
-            account: session.address,
-            encryptionKey: session.encryptionKey,
-            words: () => account.recoveryPhrase(session),
-          },
-          config.chainId,
-          () => accountRpc(config),
-        ),
-      )
-      .then((list) => {
-        opened = list;
-        if (!live) {
-          for (const wallet of list) wallet.injected.provider.close();
-          return;
+      .then(async ([wallets, account]) => {
+        await wallets
+          .adoptEarlyWallets(session, () => account.recoveryPhrase(session))
+          .catch(() => {});
+        if (!live || open.context !== context) return;
+        const records = session.vault.ethereumWallets ?? [];
+        const list: AppWallet[] = [];
+        for (const record of keptWallets(records)) {
+          const id = wallets.appWalletId(record.address);
+          let wallet = open.byId.get(id);
+          if (!wallet)
+            try {
+              wallet = wallets.openWallet(record, records, config.chainId, () =>
+                accountRpc(config),
+              );
+              open.byId.set(id, wallet);
+            } catch {
+              continue;
+            }
+          list.push(wallet);
         }
+        for (const [id, wallet] of open.byId)
+          if (!list.includes(wallet)) {
+            wallet.injected.provider.close();
+            open.byId.delete(id);
+          }
         setAppWallets(list);
         const again = list.find(
           (wallet) => wallet.injected.id === rememberedWalletId(config),
@@ -1000,12 +1025,17 @@ export function PositionApp({
       });
     return () => {
       live = false;
-      for (const wallet of opened) wallet.injected.provider.close();
-      setAppWallets([]);
     };
-    // The account's identity and key, not each new session object a sync makes.
+    // The account's identity and key and its kept wallets, not each new session object a sync makes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walletSession?.address, walletSession?.encryptionKey, config]);
+  }, [walletSession?.address, walletSession?.encryptionKey, config, keptWalletsKey]);
+  useEffect(
+    () => () => {
+      for (const wallet of openAppWallets.current.byId.values())
+        wallet.injected.provider.close();
+    },
+    [],
+  );
   useEffect(() => {
     if (!appShell || !connection?.providerId?.startsWith("app:")) return;
     if (!appWallets.some((wallet) => wallet.injected.id === connection.providerId))
@@ -10137,6 +10167,7 @@ export function PositionApp({
               <RelayerSettings config={config} locked={busy} />
               <GasStationRpcSettings config={config} />
             </AdvancedProofBenchmarks>
+            <EthereumWalletsSettings session={access.session} />
             <AboutPanel />
           </SettingsPage>
         )}
@@ -10356,12 +10387,14 @@ export function PositionApp({
             wallets={appWallets}
             connectedId={connection?.providerId}
             onAdded={(wallet) => {
-              for (const old of appWallets)
-                if (old.address === wallet.address) old.injected.provider.close();
+              const open = openAppWallets.current.byId;
+              open.get(wallet.injected.id)?.injected.provider.close();
+              open.set(wallet.injected.id, wallet);
               setAppWallets((list) => [
                 ...list.filter((old) => old.address !== wallet.address),
                 wallet,
               ]);
+              setWalletRevision((revision) => revision + 1);
               setAppWalletPanel(false);
               connectWallet(wallet.injected);
             }}
@@ -10371,7 +10404,9 @@ export function PositionApp({
             }}
             onRemoved={(wallet) => {
               wallet.injected.provider.close();
+              openAppWallets.current.byId.delete(wallet.injected.id);
               setAppWallets((list) => list.filter((old) => old !== wallet));
+              setWalletRevision((revision) => revision + 1);
               if (connection?.providerId === wallet.injected.id)
                 void disconnect();
             }}

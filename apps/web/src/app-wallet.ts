@@ -1,17 +1,8 @@
 /**
- * The SEAL app's own Ethereum wallet. The app has no browser extensions, so "Connect wallet" uses
- * a wallet that lives in the app: made from the account's recovery words, or imported from a seed
- * phrase or a private key. It pays gas and funds deposits like any connected wallet: it is an
- * EIP-1193 provider (`appWalletProvider`), so `wallet.ts` connects it as it connects an extension.
- *
- * Where the keys are:
- * - From the recovery words: nothing is stored. The key is derived again at each unlock, at the
- *   standard Ethereum path m/44'/60'/0'/0/n, so the 24 words restore it anywhere (another wallet
- *   that imports them shows the same address). SEAL derives none of its own keys on that path.
- * - Imported: the phrase or key, encrypted (AES-GCM) with the account's at-rest key, the one that
- *   encrypts the account in this device's storage (`Session.encryptionKey`), and kept in this
- *   device's local storage only, never in the account file or a backup. Clearing the account data
- *   removes it with every other `seal:` key.
+ * The SEAL app's own Ethereum wallets, open. The app has no browser extensions, so "Connect wallet"
+ * there connects one of the account's wallets (ethereum-wallets.ts: made by SEAL, or imported). It
+ * pays gas and funds deposits like any connected wallet: it is an EIP-1193 provider
+ * (`appWalletProvider`), so `wallet.ts` connects it as it connects an extension.
  *
  * The keys are in memory only while the account is unlocked; locking closes every provider. The
  * app's own code is the only code that can reach them, and every transaction it sends has passed
@@ -19,7 +10,6 @@
  */
 import {
   HDNodeWallet,
-  Mnemonic,
   Wallet,
   getAddress,
   getBytes,
@@ -29,265 +19,140 @@ import {
   type TypedDataField,
 } from "ethers";
 import type { InjectedProvider, InjectedWallet } from "./injected-wallets";
+import {
+  importedKey,
+  importedPhrase,
+  keptWallets,
+  signingKey,
+  walletName,
+  withWallet,
+  type EthereumWalletRecord,
+} from "./ethereum-wallets";
+import { saveVault } from "./storage";
+import type { Session } from "./types";
 import { en } from "../../shared/i18n/core";
 
-export type AppWalletKind = "recovery" | "phrase" | "key";
-export type AppWalletRecord = {
-  address: string;
-  kind: AppWalletKind;
-  /** The account number on the path m/44'/60'/0'/0/index, for words and phrases. */
-  index?: number;
-  /** The phrase or key, encrypted: imported wallets only. */
-  sealed?: { iv: string; data: string };
-};
 type Signing = Wallet | HDNodeWallet;
-export type AppWallet = AppWalletRecord & {
+export type AppWallet = {
+  address: string;
+  record: EthereumWalletRecord;
   /** For `connectInjected` and the connection pill. */
   injected: InjectedWallet & { provider: AppWalletProvider };
 };
 
-const PREFIX = "seal:app-wallets:v1:";
-const utf8 = (text: string) => new TextEncoder().encode(text);
 const ID = "app:";
-const path = (index: number) => `m/44'/60'/0'/0/${index}`;
+export const isAppWallet = (providerId?: string) =>
+  !!providerId?.startsWith(ID);
+export const appWalletId = (address: string) => `${ID}${address.toLowerCase()}`;
 
-// ---------------------------------------------------------------------------------------------
-// Reading what the person typed.
-
-/** Any BIP39 phrase of 12 to 24 English words, checksum included. */
-export function walletFromPhrase(text: string, index = 0): HDNodeWallet {
-  const phrase = text
-    .normalize("NFKD")
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .filter(Boolean)
-    .join(" ");
-  const count = phrase ? phrase.split(" ").length : 0;
-  if (![12, 15, 18, 21, 24].includes(count))
-    throw new Error(
-      en`A seed phrase has 12, 15, 18, 21 or 24 words. This one has ${count}.`,
-    );
-  if (!Mnemonic.isValidMnemonic(phrase))
-    throw new Error(
-      en(
-        "These words aren’t a valid seed phrase. Check each word and its order.",
-      ),
-    );
-  if (!Number.isSafeInteger(index) || index < 0 || index > 1_000_000)
-    throw new Error(en("Choose an account number from 1."));
-  return HDNodeWallet.fromPhrase(phrase, undefined, path(index));
-}
-
-/** A 32-byte private key, as 64 hex digits with or without 0x. */
-export function walletFromKey(text: string): Wallet {
-  const hex = text.trim().replace(/^0x/i, "");
-  if (!/^[0-9a-f]{64}$/i.test(hex))
-    throw new Error(en("A private key is 64 hexadecimal characters."));
-  try {
-    return new Wallet(`0x${hex}`);
-  } catch {
-    throw new Error(en("This private key isn’t valid."));
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Keeping them.
-
-const storageKey = (account: string) => `${PREFIX}${account.toLowerCase()}`;
-
-export function savedWallets(account: string): AppWalletRecord[] {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey(account)) ?? "[]");
-    return Array.isArray(saved)
-      ? saved.filter(
-          (record): record is AppWalletRecord =>
-            typeof record?.address === "string" &&
-            ["recovery", "phrase", "key"].includes(record.kind),
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function keep(account: string, records: AppWalletRecord[]) {
-  localStorage.setItem(storageKey(account), JSON.stringify(records));
-}
-
-const aad = (account: string, address: string) =>
-  utf8(`seal-app-wallet:v1:${account.toLowerCase()}:${address.toLowerCase()}`);
-
-async function seal(
-  key: CryptoKey,
-  account: string,
-  address: string,
-  secret: string,
-) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: aad(account, address) },
-    key,
-    utf8(secret),
-  );
-  return { iv: base64(iv), data: base64(new Uint8Array(data)) };
-}
-
-async function unseal(
-  key: CryptoKey,
-  account: string,
-  record: AppWalletRecord,
-): Promise<string> {
-  const { iv, data } = record.sealed!;
-  const plain = await crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: bytes(iv),
-      additionalData: aad(account, record.address),
-    },
-    key,
-    bytes(data),
-  );
-  return new TextDecoder().decode(plain);
-}
-
-const base64 = (value: Uint8Array) => btoa(String.fromCharCode(...value));
-const bytes = (value: string) =>
-  Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
-
-/** What an open account offers to open its wallets: the at-rest key and, for derived ones, the words. */
-export type WalletAccess = {
-  /** The account these wallets belong to (`Session.address`). */
-  account: string;
-  encryptionKey: CryptoKey;
-  /** The account's 24 recovery words, read only when a wallet is derived from them. */
-  words: () => Promise<string>;
-};
-
-/**
- * Adds a wallet to the account and returns it, open. One already kept at the same address is
- * replaced, so importing it again updates how it is kept.
- */
-export async function addWallet(
-  access: WalletAccess,
-  chainId: number,
-  rpc: () => Provider,
-  added:
-    | { kind: "recovery"; index: number }
-    | { kind: "phrase"; phrase: string; index: number }
-    | { kind: "key"; key: string },
-): Promise<AppWallet> {
-  let signing: Signing;
-  let record: AppWalletRecord;
-  if (added.kind === "key") {
-    signing = walletFromKey(added.key);
-    record = {
-      address: signing.address,
-      kind: "key",
-      sealed: await seal(
-        access.encryptionKey,
-        access.account,
-        signing.address,
-        signing.privateKey,
-      ),
-    };
-  } else {
-    const phrase =
-      added.kind === "recovery" ? await access.words() : added.phrase;
-    signing = walletFromPhrase(phrase, added.index);
-    record = {
-      address: signing.address,
-      kind: added.kind,
-      index: added.index,
-      ...(added.kind === "phrase"
-        ? {
-            sealed: await seal(
-              access.encryptionKey,
-              access.account,
-              signing.address,
-              signing.mnemonic!.phrase,
-            ),
-          }
-        : {}),
-    };
-  }
-  const others = savedWallets(access.account).filter(
-    (saved) => saved.address.toLowerCase() !== record.address.toLowerCase(),
-  );
-  keep(access.account, [...others, record]);
-  return opened(record, signing, chainId, rpc);
-}
-
-export function removeWallet(account: string, address: string) {
-  keep(
-    account,
-    savedWallets(account).filter(
-      (saved) => saved.address.toLowerCase() !== address.toLowerCase(),
-    ),
-  );
-}
-
-/** Every wallet the account keeps, open; one that can't be opened is left out, not removed. */
-export async function openWallets(
-  access: WalletAccess,
-  chainId: number,
-  rpc: () => Provider,
-): Promise<AppWallet[]> {
-  const records = savedWallets(access.account);
-  let words: string | undefined;
-  const open: AppWallet[] = [];
-  for (const record of records)
-    try {
-      let signing: Signing;
-      if (record.kind === "key")
-        signing = walletFromKey(
-          await unseal(access.encryptionKey, access.account, record),
-        );
-      else {
-        const phrase =
-          record.kind === "recovery"
-            ? (words ??= await access.words())
-            : await unseal(access.encryptionKey, access.account, record);
-        signing = walletFromPhrase(phrase, record.index ?? 0);
-      }
-      if (signing.address.toLowerCase() !== record.address.toLowerCase())
-        continue;
-      open.push(opened(record, signing, chainId, rpc));
-    } catch {
-      /* Kept as it is: a later unlock may open it. */
-    }
-  return open;
-}
-
-function opened(
-  record: AppWalletRecord,
-  signing: Signing,
+/** A kept wallet of the account, open; one whose keys don't match its address is refused. */
+export function openWallet(
+  record: EthereumWalletRecord,
+  records: EthereumWalletRecord[],
   chainId: number,
   rpc: () => Provider,
 ): AppWallet {
+  const signing = signingKey(record);
   return {
-    kind: record.kind,
-    index: record.index,
     address: getAddress(record.address),
+    record,
     injected: {
-      id: `${ID}${record.address.toLowerCase()}`,
-      name: walletName(record),
+      id: appWalletId(record.address),
+      name: walletName(record, records),
       provider: appWalletProvider(signing, chainId, rpc),
     },
   };
 }
 
-export const isAppWallet = (providerId?: string) =>
-  !!providerId?.startsWith(ID);
+/** Every wallet the account keeps, open; one that can't be opened is left out, not removed. */
+export function openWallets(
+  records: EthereumWalletRecord[] | undefined,
+  chainId: number,
+  rpc: () => Provider,
+): AppWallet[] {
+  const open: AppWallet[] = [];
+  for (const record of keptWallets(records))
+    try {
+      open.push(openWallet(record, records ?? [], chainId, rpc));
+    } catch {
+      /* Kept as it is: the account still holds its record. */
+    }
+  return open;
+}
 
-export function walletName(record: Pick<AppWalletRecord, "kind" | "index">) {
-  const number = (record.index ?? 0) + 1;
-  return record.kind === "recovery"
-    ? number === 1
-      ? en("SEAL wallet")
-      : en`SEAL wallet ${number}`
-    : record.kind === "phrase"
-      ? en("Imported wallet")
-      : en("Imported key");
+/** Saves `records` as the account's wallets; on a failed save the vault keeps what it had. */
+export async function saveWallets(
+  session: Session,
+  records: EthereumWalletRecord[],
+) {
+  const previous = session.vault.ethereumWallets;
+  session.vault.ethereumWallets = records;
+  try {
+    await saveVault(session);
+  } catch (error) {
+    if (session.vault.ethereumWallets === records)
+      session.vault.ethereumWallets = previous;
+    throw error;
+  }
+}
+
+/**
+ * Wallets an early test build of the app kept in local storage (`seal:app-wallets:v1:`), moved
+ * into the account and removed from there. Only builds of the draft app made them: drop this
+ * before the first release.
+ */
+export async function adoptEarlyWallets(
+  session: Session,
+  words: () => Promise<string>,
+) {
+  const storageKey = `seal:app-wallets:v1:${session.address.toLowerCase()}`;
+  const saved = localStorage.getItem(storageKey);
+  if (!saved) return;
+  const early = JSON.parse(saved) as {
+    address: string;
+    kind: string;
+    index?: number;
+    sealed?: { iv: string; data: string };
+  }[];
+  const bytes = (value: string) =>
+    Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+  let records = session.vault.ethereumWallets ?? [];
+  for (const wallet of Array.isArray(early) ? early : [])
+    try {
+      let secret: string;
+      if (wallet.sealed) {
+        const plain = await crypto.subtle.decrypt(
+          {
+            name: "AES-GCM",
+            iv: bytes(wallet.sealed.iv),
+            additionalData: new TextEncoder().encode(
+              `seal-app-wallet:v1:${session.address.toLowerCase()}:${wallet.address.toLowerCase()}`,
+            ),
+          },
+          session.encryptionKey,
+          bytes(wallet.sealed.data),
+        );
+        secret = new TextDecoder().decode(plain);
+      }
+      // Made from the recovery words at m/44'/60'/0'/0/n: its key moves, never the words.
+      else
+        secret = HDNodeWallet.fromPhrase(
+          await words(),
+          undefined,
+          `m/44'/60'/0'/0/${wallet.index ?? 0}`,
+        ).privateKey;
+      const record =
+        wallet.kind === "phrase"
+          ? importedPhrase(secret, wallet.index ?? 0)
+          : importedKey(secret);
+      if (record.address.toLowerCase() === wallet.address.toLowerCase())
+        records = withWallet(records, record);
+    } catch {
+      /* Left where it is: nothing is removed that wasn't moved. */
+      return;
+    }
+  await saveWallets(session, records);
+  localStorage.removeItem(storageKey);
 }
 
 // ---------------------------------------------------------------------------------------------
