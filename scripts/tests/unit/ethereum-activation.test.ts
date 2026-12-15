@@ -34,7 +34,20 @@ const nonce = 11n;
 const plan = launchAction(pool, bytes, nonce);
 
 test("the public file must be the exact original launch file for this pool", () => {
-  assert.equal(file.transactions.length, 7);
+  assert.equal(file.transactions.length, 12);
+  // Reject both the old seven calls and the intermediate nine-call rehearsal.
+  const previous = positions.filter(
+    (p) => p.symbol !== "EURC" && !(p.symbol === "wstETH" && p.mode === "aave"),
+  );
+  const earlier = listingFile(
+    pool,
+    manager,
+    previous.filter(
+      (p) => p.mode !== "idle" || !["USDC", "USDT"].includes(p.symbol),
+    ),
+  );
+  assert.equal(previous.length, 9);
+  assert.equal(earlier.transactions.length, 7);
   const validChecksum = listingFile(pool, manager, positions.slice(1));
   const wrongOrder = listingFile(pool, manager, [...positions].reverse());
   const otherManager = listingFile(pool, pool, positions);
@@ -45,6 +58,8 @@ test("the public file must be the exact original launch file for this pool", () 
   for (const altered of [
     encode({ ...file, chainId: "2" }),
     encode(otherManager),
+    encode(earlier),
+    encode(listingFile(pool, manager, previous)),
     encode(validChecksum),
     encode(wrongOrder),
     duplicate,
