@@ -1075,6 +1075,10 @@ export function PositionApp({
   }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
   const [busyNavigable, setBusyNavigable] = useState(false);
+  /** `busyNavigable` for code that runs before the next render (`prepareReview`). */
+  const busyNavigableRef = useRef(false);
+  /** A review asked for while the account opened or synced: prepared once that job ends. */
+  const reviewAfterJob = useRef<() => void>(undefined);
   const { balances: walletBalances, status: walletBalanceStatus } =
     useWalletBalances(
       connection,
@@ -1818,6 +1822,7 @@ export function PositionApp({
     setProgressTitle(title);
     setBusy(true);
     setBusyNavigable(navigable);
+    busyNavigableRef.current = navigable;
     setError("");
     setMessage("");
     setProofs([]);
@@ -1854,7 +1859,11 @@ export function PositionApp({
         setError(errorText(failure));
     } finally {
       working.current = false;
+      busyNavigableRef.current = false;
       workDone?.();
+      const waitingReview = reviewAfterJob.current;
+      reviewAfterJob.current = undefined;
+      if (waitingReview) window.setTimeout(waitingReview, 0);
       if (mount.current) {
         setMessage("");
         setProofs([]);
@@ -2417,8 +2426,42 @@ export function PositionApp({
     action: () => Promise<unknown>,
     inPanel = false,
     draft?: NonNullable<typeof review>,
+    /** It waited for a job already: it waits for whatever runs now, too. */
+    waited = false,
   ) {
-    if (working.current) return;
+    if (working.current) {
+      // Opening or syncing the account holds it, and a review must see every note: the review
+      // opens now, says what it waits for, and is prepared when that ends. Closed meanwhile, it
+      // stays closed. An action moving money still refuses a new review.
+      if (!busyNavigableRef.current && !waited) return;
+      const shown = draft ?? shownReview.current;
+      if (!shown) return;
+      setReviewInPanel(inPanel);
+      setCompleted(undefined);
+      rfq.setMakersOpen(false);
+      setPanelPage(page);
+      const waiting = {
+        closed: false,
+        label: draft?.pending ?? en("Updating…"),
+      };
+      preparation.current = waiting;
+      setReviewState({
+        ...shown,
+        execute: undefined,
+        pending: en("Syncing your account…"),
+      });
+      reviewAfterJob.current = () => {
+        if (waiting.closed || preparation.current !== waiting) return;
+        preparation.current = undefined;
+        prepareReview(
+          action,
+          inPanel,
+          { ...shown, pending: waiting.label },
+          true,
+        );
+      };
+      return;
+    }
     const shown = draft ?? shownReview.current;
     if (!shown) return;
     const label = draft?.pending ?? en("Updating…");
@@ -6496,16 +6539,6 @@ export function PositionApp({
       };
     }, [en("Move to main balance"), en("Move terms")]);
   /** Claim the payment link this tab holds into the main balance. */
-  /** Claim was pressed while the account opened or synced: it starts once that's done. */
-  const [claimQueued, setClaimQueued] = useState(false);
-  useEffect(() => {
-    if (!claimQueued) return;
-    if (!claim) return setClaimQueued(false);
-    // `busy` changes when a job ends; one started right after (collecting a payment) goes first.
-    if (busy || working.current || !wallet || !session) return;
-    setClaimQueued(false);
-    claimPendingLink();
-  }, [claimQueued, busy, claim, wallet, session]);
   const claimPendingLink = () =>
     claim &&
     wallet &&
@@ -8816,6 +8849,12 @@ export function PositionApp({
     rfq.setMakersOpen(false);
     setOrderType("market");
   };
+  /** What holds the account while a form is locked: the running job's step, else its title. */
+  const busyReason = busy
+    ? say(message || progressTitle || en("Finishing the last action…"))
+    : access.state === "opening-local"
+      ? t("Opening your account on this device…")
+      : undefined;
   const transactionProgress = (
     <div>
       {actionProgress && submission?.phase !== "ready" ? (
@@ -9633,8 +9672,12 @@ export function PositionApp({
                     )
                   : undefined
               }
-              // Typing never waits for the account's sync; a review does.
-              busy={busy || access.state === "opening-local"}
+              // Typing never waits for the account's sync, nor for a sync or an open run as a job
+              // (an unlock): a review does (`prepareReview`).
+              busy={
+                (busy && !busyNavigable) || access.state === "opening-local"
+              }
+              waiting={busyReason}
               opened={!!session}
               open={unlock}
               // Without an account, a market quote still previews the swap.
@@ -10385,16 +10428,14 @@ export function PositionApp({
           // Opening or syncing the account holds it, and a review can't start meanwhile: Claim
           // stays pressable and waits for it (`claimQueued`). Moving money still blocks it.
           syncing={(busy && busyNavigable) || access.state === "opening-local"}
-          queued={claimQueued}
+          waiting={busyReason}
           error={claim.error && say(claim.error)}
           // The relayer claims it when it serves transfers; a wallet only when it doesn't.
           needsWallet={!relaySpends && !connection}
-          claim={() => {
-            // Connecting a wallet doesn't wait for the sync.
-            if (!relaySpends && !connection) void connectWallet();
-            else if (working.current) setClaimQueued(true);
-            else claimPendingLink();
-          }}
+          // Connecting a wallet doesn't wait for the sync; the claim's review does, by itself.
+          claim={() =>
+            !relaySpends && !connection ? connectWallet() : claimPendingLink()
+          }
           createAccount={() => setAccountPanel("create")}
           openAccount={unlock}
           close={() => {
@@ -10403,7 +10444,6 @@ export function PositionApp({
             } catch {
               /* Nothing kept. */
             }
-            setClaimQueued(false);
             setClaim(undefined);
           }}
         />

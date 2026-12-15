@@ -275,9 +275,6 @@
   justify-content: center;
   gap: 8px;
 }
-.claim-link .claim-spin {
-  animation: spin 900ms linear infinite;
-}
 .claim-link p.claim-link-wait {
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--border));

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link2, LoaderCircle } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { Modal } from "./Modal";
 import { RelayerDownNotice } from "./RelayerDownNotice";
 import { say, t } from "../../../shared/i18n/core";
@@ -17,7 +17,7 @@ export function ClaimLinkPanel({
   recoveryNotice,
   busy,
   syncing = false,
-  queued = false,
+  waiting,
   progress,
   error,
   needsWallet,
@@ -36,8 +36,8 @@ export function ClaimLinkPanel({
   busy: boolean;
   /** `busy` only opening or syncing the account: Claim waits for it rather than being blocked. */
   syncing?: boolean;
-  /** Claim was pressed during that: it starts by itself when it ends. */
-  queued?: boolean;
+  /** What the account is busy with, when that blocks Claim. */
+  waiting?: string;
   progress?: ReactNode;
   error?: string;
   /** No relayer: the claim needs a connected wallet to pay the gas. */
@@ -83,38 +83,25 @@ export function ClaimLinkPanel({
               {needsWallet && <RelayerDownNotice />}
               <button
                 className="button primary full-width"
-                disabled={(busy && !syncing) || queued}
+                disabled={busy && !syncing}
                 onClick={claim}
               >
-                {queued ? (
-                  <>
-                    <LoaderCircle
-                      size={16}
-                      className="claim-spin"
-                      aria-hidden="true"
-                    />{" "}
-                    {t("Claiming after your account syncs…")}
-                  </>
-                ) : needsWallet ? (
-                  t("Connect wallet to claim")
-                ) : (
-                  t("Claim to my balance")
-                )}
+                {needsWallet
+                  ? t("Connect wallet to claim")
+                  : t("Claim to my balance")}
               </button>
-              {(syncing || queued) && (
+              {syncing && (
                 <p className="claim-link-wait" role="status">
-                  {queued
-                    ? t(
-                        "Your account is still syncing. The claim starts by itself when it's done: keep SEAL open.",
-                      )
-                    : t(
-                        "Your account is still syncing. Press Claim now and it starts as soon as that's done.",
-                      )}
+                  {t(
+                    "Your account is still syncing. Press Claim now and its review opens as soon as that's done.",
+                  )}
                 </p>
               )}
               {busy && !syncing && (
                 <p className="claim-link-wait" role="status">
-                  {t("Another action is finishing. Claim when it's done.")}
+                  {waiting
+                    ? t("Waiting for: {task}", { task: waiting })
+                    : t("Another action is finishing. Claim when it's done.")}
                 </p>
               )}
               <p>

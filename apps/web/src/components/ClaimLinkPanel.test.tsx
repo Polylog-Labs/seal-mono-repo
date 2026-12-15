@@ -39,19 +39,15 @@ describe("ClaimLinkPanel", () => {
   it("stays pressable while the account syncs, and says the claim will wait", () => {
     const html = panel({ busy: true, syncing: true });
     expect(claimButton(html)?.[1]).toBeUndefined();
-    expect(html).toContain("Press Claim now and it starts as soon as");
-  });
-
-  it("shows a queued claim as waiting, not as a dead button", () => {
-    const html = panel({ busy: true, syncing: true, queued: true });
-    expect(claimButton(html)?.[1]).toBe(' disabled=""');
-    expect(html).toContain("Claiming after your account syncs");
-    expect(html).toContain("starts by itself");
+    expect(html).toContain("Press Claim now and its review opens as soon as");
   });
 
   it("is blocked, with a reason, while money moves", () => {
     const html = panel({ busy: true });
     expect(claimButton(html)?.[1]).toBe(' disabled=""');
     expect(html).toContain("Another action is finishing");
+    expect(panel({ busy: true, waiting: "Claim payment" })).toContain(
+      "Waiting for: Claim payment",
+    );
   });
 });

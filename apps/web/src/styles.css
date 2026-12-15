@@ -4887,6 +4887,21 @@ input::placeholder {
   color: var(--muted);
   box-shadow: none;
 }
+/* A locked swap form says what the account is busy with. */
+.swap-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.swap-waiting-spin {
+  flex: none;
+  animation: spin 900ms linear infinite;
+}
 .swap-privacy-note {
   padding-top: 16px;
   text-align: center;
