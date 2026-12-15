@@ -324,6 +324,8 @@ import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
   relayOperation as relayOperationOf,
+  payoutAssets,
+  readPayoutQuote,
   type BatchSlotQueued,
   type BatchTier,
   type BatchWindow,
@@ -3571,23 +3573,27 @@ export function PositionApp({
           throw new Error(
             "Choose distinct idle and Aave positions for the same asset.",
           );
-        const assets: bigint = await previewRedeem(wallet, source, shares);
-        // Leaving Aave goes through Aave's own withdraw.
-        const exitProblem =
-          selected.mode === "aave"
-            ? await aaveExitProblem(config, selected, assets)
-            : undefined;
-        if (exitProblem) throw new Error(exitProblem);
         const relay = await newRootRelay(
           relayBeside && (await relayBeside()),
           source,
           shares,
         );
         const relayFee = relay?.publicFee ?? 0n;
-        if (relay && assets <= relayFee)
+        const payout = await readPayoutQuote(
+          wallet.sdk.options,
+          source,
+          shares,
+        );
+        if (relay && payout.assets <= relayFee)
           throw new Error(
             "The conversion is too small to cover its relay fee.",
           );
+        const adapter = wallet.sdk.options.adapters?.convert;
+        if (!adapter)
+          throw new Error("This deployment has no conversion adapter");
+        const assets = payoutAssets(payout, adapter, relay);
+        const exitProblem = await aaveExitProblem(config, selected, assets);
+        if (exitProblem) throw new Error(exitProblem);
         const minAssets = ((assets - relayFee) * 995n) / 1000n;
         const expected: bigint = await previewDeposit(
           wallet,
@@ -3772,23 +3778,30 @@ export function PositionApp({
               value: en("Paid in ETH"),
             };
         if (operation === "withdraw") {
-          const assets: bigint = await previewRedeem(wallet, source, shares);
-          // Aave's own gate (paused, inactive, short of liquidity), said plainly.
-          const exitProblem = await aaveExitProblem(config, selected, assets);
-          if (exitProblem) throw new Error(exitProblem);
-          // Covers a small rate movement.
-          const minAssets = (assets * 995n) / 1000n;
-          const fee = relay?.publicFee ?? 0n;
-          if (minAssets <= fee)
-            throw new Error(
-              "The withdrawal is too small to cover its relay fee.",
-            );
           // Never a default destination: the funding wallet, the obvious one, is the one most
           // likely to have deposited, and a withdrawal to it is public.
           const destinationAddress = recipient.trim();
           if (!destinationAddress)
             throw new Error("Choose the address this withdrawal goes to.");
           const address = getAddress(destinationAddress);
+          const payout = await readPayoutQuote(
+            wallet.sdk.options,
+            source,
+            shares,
+          );
+          const fee = relay?.publicFee ?? 0n;
+          const assets = payoutAssets(payout, address, relay);
+          const exitProblem = await aaveExitProblem(config, selected, assets);
+          if (exitProblem) throw new Error(exitProblem);
+          const minimum = (gross: bigint, charge: bigint) => {
+            const min = (gross * 995n) / 1000n;
+            if (min <= charge)
+              throw new Error(
+                "The withdrawal is too small to cover its relay fee.",
+              );
+            return min;
+          };
+          const minAssets = minimum(assets, fee);
           // In the token: the shares entered are in its tooltip.
           const withdrawn = reviewAmount(
             assets - fee,
@@ -3797,20 +3810,21 @@ export function PositionApp({
             "nearest",
           );
           const withdrawTerms = (
+            grossMinimum = minAssets,
             paid = fee,
             feeTerm: { label: string; value: string } = relayTerm,
             settles?: ReturnType<typeof batchTerm>,
           ) => [
             {
               label: en("Minimum receive"),
-              value: `${reviewedAmount(minAssets - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
+              value: `${reviewedAmount(grossMinimum - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
               emphasis: true,
             },
             feeTerm,
             ...(settles ? [settles] : []),
             {
               label: en("Paid out by"),
-              value: en("SealPool"),
+              value: payout.index === undefined ? en("SealPool") : en("Aave"),
             },
           ];
           // Each batch slot pays its own fee out of the payout: what arrives follows it.
@@ -3825,8 +3839,10 @@ export function PositionApp({
             slot: async (slotRelay, window) => {
               const slotFee = slotRelay.publicFee ?? 0n;
               const feeText = `${reviewedAmount(slotFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`;
+              const slotAssets = payoutAssets(payout, address, slotRelay);
+              const slotMinimum = minimum(slotAssets, slotFee);
               const arrives = reviewAmount(
-                assets - slotFee,
+                slotAssets - slotFee,
                 selected.decimals,
                 selected.symbol,
                 "nearest",
@@ -3838,12 +3854,13 @@ export function PositionApp({
                   amount: arrives.text,
                   amountTitle: en`${arrives.title ?? arrives.text} · ${amount} ${selected.symbol} shares`,
                   terms: withdrawTerms(
+                    slotMinimum,
                     slotFee,
                     { label: en("Relay fee"), value: feeText },
                     batchTerm(window),
                   ),
                 },
-                use: arrives.text,
+                use: { display: arrives.text, minAssets: slotMinimum },
                 // Its fee comes out of the payout: the notes hold the amount alone.
                 spends: shares,
               };
@@ -3854,7 +3871,6 @@ export function PositionApp({
               note: WITHDRAWAL_PUBLIC,
             },
           });
-          way.slot = withdrawSettlement?.chosen;
           setReview({
             ...reviewFields(
               en("Review withdrawal"),
@@ -3887,19 +3903,20 @@ export function PositionApp({
             terms: withdrawTerms(),
             settlement: withdrawSettlement?.offer,
             execute: async () => {
+              const choice = withdrawSettlement?.chosen();
               const sent = await wallet.withdraw(
                 await actionSigner(),
                 source,
                 shares,
                 address,
-                minAssets,
-                chosenRelay(),
+                choice?.use.minAssets ?? minAssets,
+                choice?.relay ?? relay,
               );
               // Queued for a batch: it settles later, its activity entry with it.
               return sent.batch
                 ? {
                     batch: sent.batch,
-                    display: way.slot?.()?.use as string | undefined,
+                    display: choice?.use.display,
                   }
                 : sent;
             },

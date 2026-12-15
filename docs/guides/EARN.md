@@ -20,4 +20,10 @@ Animated earnings and charts are estimates, not additional confirmed funds or a 
 
 SEAL takes no share of your yield: the pool has no yield fee, and all Aave yield belongs to your notes. Deposits, withdrawals and switching between Idle and Aave carry no protocol fee. See [Fees & Costs](FEES.md).
 
+For ERC-20 withdrawals, Aave sends the tokens directly to the chosen address.
+If a relayer earns a public fee at a different address, Aave pays that fee separately.
+Rounding the two payments can reduce your payout slightly. Check the estimated
+amount after fees. A split too small to pay both addresses cannot settle. For ETH
+the pool receives WETH, unwraps it and pays ETH.
+
 Aave, token issuers and smart contracts can fail. Market liquidity can prevent an immediate withdrawal, and losses can reduce the balance's redeemable value. Read [Risks & Security](RISKS_SECURITY.md) before relying on yield.

@@ -380,6 +380,110 @@ contract BatchSettlementTest is SealPoolBase {
         assertEq(token.balanceOf(fresh(2)), 1e15);
     }
 
+    /// Aave pays both legs within their row. A failed second leg rolls back the first,
+    /// without losing the unrelated idle payout or charging either fee twice.
+    function test_aave_fee_failure_skips_only_its_row_and_retries() public {
+        Row[] memory rows = new Row[](3);
+        rows[0] = row(idleToken, 20, fresh(0), relayer, 2);
+        rows[1] = row(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 7);
+        rows[2] = row(idleToken, 30, fresh(3), relayer, 5);
+        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        uint256 supply = pool.totalShares(aaveToken);
+        uint256 balance = aToken.scaledBalanceOf(address(pool));
+        uint256 idle = token.balanceOf(address(pool));
+        uint256 leaves = pool.nextIndex();
+        vm.mockCallRevert(
+            address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 7, fresh(2))), "unavailable"
+        );
+        vm.expectEmit(true, false, false, true, address(pool));
+        emit SealPool.BatchSlotSkipped(1, pool.SKIP_AAVE());
+        settle(pvs, slots);
+        assertEq(pool.nextIndex(), leaves + 6);
+        assertFalse(pool.nullifierSpent(nf(pvs[1], 0)));
+        assertFalse(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertEq(token.balanceOf(fresh(1)), 0);
+        assertEq(token.balanceOf(fresh(2)), 0);
+        assertEq(token.balanceOf(fresh(0)), 18);
+        assertEq(token.balanceOf(fresh(3)), 25);
+        assertEq(token.balanceOf(relayer), 7);
+        assertEq(pool.totalShares(aaveToken), supply);
+        assertEq(aToken.scaledBalanceOf(address(pool)), balance);
+        assertEq(token.balanceOf(address(pool)), idle - 50);
+
+        vm.clearMockedCalls();
+        uint256 paid = pool.previewPayout(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 7);
+        settle(pvs, slots);
+        settle(pvs, slots);
+        assertEq(pool.nextIndex(), leaves + 9);
+        assertTrue(pool.nullifierSpent(nf(pvs[1], 0)));
+        assertTrue(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertEq(token.balanceOf(fresh(1)), paid - 7);
+        assertEq(token.balanceOf(fresh(2)), 7);
+        assertEq(token.balanceOf(relayer), 7);
+        assertEq(pool.totalShares(aaveToken), supply - AAVE_SHARES);
+        assertEq(aToken.scaledBalanceOf(address(pool)), balance - paid);
+        assertEq(token.balanceOf(address(pool)), idle - 50);
+    }
+
+    function test_aave_inexact_recipient_and_pool_payee_skip_both_rows() public {
+        Row[] memory rows = new Row[](2);
+        rows[0] = row(aaveToken, AAVE_SHARES, fresh(1), relayer, 8);
+        rows[1] = row(aaveToken, AAVE_SHARES, address(pool), relayer, 1);
+        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        uint256 supply = pool.totalShares(aaveToken);
+        uint256 leaves = pool.nextIndex();
+        uint256 quote = pool.previewRedeem(aaveToken, AAVE_SHARES);
+        vm.mockCall(
+            address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), quote - 8, fresh(1))),
+            abi.encode(quote - 8)
+        );
+        for (uint256 i; i < 2; ++i) {
+            vm.expectEmit(true, false, false, true, address(pool));
+            emit SealPool.BatchSlotSkipped(i, pool.SKIP_AAVE());
+        }
+        settle(pvs, slots);
+        assertEq(pool.nextIndex(), leaves);
+        assertEq(pool.totalShares(aaveToken), supply);
+        assertEq(token.balanceOf(relayer), 0);
+        assertEq(token.balanceOf(fresh(1)), 0);
+        for (uint256 i; i < 2; ++i) {
+            assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
+            assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+        }
+    }
+
+    function test_two_aave_payouts_do_not_use_the_idle_fee_bucket() public {
+        Row[] memory rows = new Row[](2);
+        rows[0] = row(aaveToken, 10e6, fresh(1), relayer, 1);
+        rows[1] = row(aaveToken, 11e6, fresh(2), relayer, 2);
+        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        uint256 idle = token.balanceOf(address(pool));
+        uint256 scaled = aToken.scaledBalanceOf(address(pool));
+        vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 1, relayer)), 1);
+        vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 2, relayer)), 1);
+        settle(pvs, slots);
+        assertEq(token.balanceOf(fresh(1)), 9);
+        assertEq(token.balanceOf(fresh(2)), 9);
+        assertEq(token.balanceOf(relayer), 3);
+        assertEq(token.balanceOf(address(pool)), idle);
+        assertEq(aToken.scaledBalanceOf(address(pool)), scaled - 21);
+    }
+
+    function test_aave_ETH_unwraps_and_pays_both_legs_in_the_batch() public {
+        list(pool, address(0), 1);
+        vm.prank(alice);
+        (, uint256 shares) = pool.deposit{ value: E }(address(0), E, digest(nonce++), 1, bytes32(0));
+        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) =
+            build(one(row(idOf(address(0), 1), shares, fresh(1), fresh(2), E / 100)));
+        uint256 idle = address(pool).balance;
+        settle(pvs, slots);
+        assertEq(fresh(1).balance, E - E / 100);
+        assertEq(fresh(2).balance, E / 100);
+        assertEq(address(pool).balance, idle);
+        assertEq(weth.balanceOf(address(pool)), 0);
+        assertEq(pool.totalShares(idOf(address(0), 1)), 0);
+    }
+
     /// Reverts are functions of the calldata alone: a row that breaks one reverts the batch even
     /// when it would be skipped.
     function test_static_reverts() public {

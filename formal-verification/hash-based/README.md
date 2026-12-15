@@ -18,6 +18,20 @@ The model includes the following pool rules.
 * a pending note's nullifier key hashes its leaf index, `nkPend(pre, index, scope)`
   (OPEN_QUESTIONS Q10).
 
+
+## ERC-20 reserve payments
+
+[The fixed-index payout model](SealPool/AavePayout.lean) proves that a split
+can use the same scaled debit as a single withdrawal. It also proves the
+maximal recipient amount at a given fee, assuming the reserve uses ceiling
+rounding and the index stays at or above one ray throughout the payout.
+`reserve_debit` connects this result to the debit in `ScaledHistory`.
+[BatchPayout](SealPool/BatchPayout.lean) leaves pending fee groups unchanged
+when a reserve pays both beneficiaries. Its nominal ledger does not model
+the split adjustment to gross assets. The arithmetic proof and the fork
+tests cover different parts of the implementation. The proof assumes exact
+payments and does not cover token code or reserve upgrades.
+
 ## What is modelled
 
 * **State** (`State.lean`): leaves, the commitment of each root (`rootTime`, where 0 is unknown),

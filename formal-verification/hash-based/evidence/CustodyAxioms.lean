@@ -23,6 +23,11 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.ScaledReserve.afterSupply
 #print axioms SealPool.ScaledReserve.afterBurn
 #print axioms SealPool.ScaledReserve.debit_le
+#print axioms SealPool.ScaledReserve.Payout.gross_le
+#print axioms SealPool.ScaledReserve.Payout.maximal
+#print axioms SealPool.ScaledReserve.Payout.within_budget
+#print axioms SealPool.ScaledReserve.Payout.exact_debit
+#print axioms SealPool.ScaledReserve.Payout.reserve_debit
 #print axioms SealPool.ScaledReserve.History.bound
 #print axioms SealPool.ScaledReserve.History.exit
 #print axioms SealPool.AfterCommit.quote

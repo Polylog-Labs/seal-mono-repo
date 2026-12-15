@@ -40,8 +40,8 @@
     "gasLimit": 6466153
   },
   "SealPool": {
-    "creationSha256": "74d03882620069593d19cff880b9fa3f463d5ccac2f0a23bbdca455284942260",
-    "gasLimit": 34349294
+    "creationSha256": "c2d8f41cd3717a18439663ab1be13638eaa408bf1982c719ba0e6d1dda21c623",
+    "gasLimit": 36514865
   },
   "IntentAdapter": {
     "creationSha256": "04f23982a85689201fff260462d42777cde273b83acb85fd6d691216074d2cdf",

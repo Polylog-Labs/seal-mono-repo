@@ -13,6 +13,7 @@ import SealPool.AaveRate
 import SealPool.AaveStability
 import SealPool.ScaledReserve
 import SealPool.ScaledHistory
+import SealPool.AavePayout
 import SealPool.QuoteArithmetic
 import SealPool.DirectExit
 import SealPool.PreparedExit

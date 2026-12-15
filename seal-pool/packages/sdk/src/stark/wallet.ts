@@ -55,6 +55,7 @@ import {
   SEAL_POOL_ABI,
 } from "./abi.js";
 import { convertHash } from "./convert.js";
+import { payoutAssets, readPayoutQuote } from "./payout.js";
 import {
   KEPT_DEPTH,
   PoolHistory,
@@ -1998,7 +1999,8 @@ export class PositionWallet {
 
   /**
    * Withdraws `shares` of `position` to `recipient`. A relayed withdrawal pays the relayer's public
-   * fee out of the shares. `minAssets` bounds the payout (Aave positions convert at payout).
+   * fee from the payout. `minAssets` checks the gross quote before proving. The reserve
+   * may change before inclusion. The proof binds shares and the public fee.
    * `notes` names its one or two inputs by commitment (`partitionInputs`), else they are picked.
    */
   async withdraw(
@@ -2025,9 +2027,10 @@ export class PositionWallet {
       );
       const { view, inputs } = found;
       relay = found.relay;
-      const quote: bigint = await this.pool.previewRedeem(
-        BigInt(position),
-        shares,
+      const quote = payoutAssets(
+        await readPayoutQuote(this.options, position, shares),
+        recipient,
+        relay,
       );
       if (quote < minAssets)
         throw new Error(
@@ -2390,9 +2393,10 @@ export class PositionWallet {
       const owner = this.creditPre(inputs[0].nf);
       const action = convertHash(this.chainId, adapter, destination, owner);
       const { token, mode } = positionOf(destination);
-      const assets: bigint = await this.pool.previewRedeem(
-        BigInt(source),
-        shares,
+      const assets = payoutAssets(
+        await readPayoutQuote(this.options, source, shares),
+        adapter,
+        relay,
       );
       const fee = relay?.publicFee ?? 0n;
       if (relay && assets <= fee)

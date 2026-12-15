@@ -1,17 +1,10 @@
 /** Convert shares locally using the public pool totals at a single block. The RPC
  * sees the same reads for every account, regardless of the amount being valued. */
 import { en } from "../../shared/i18n/core";
-import {
-  Contract,
-  ZeroAddress,
-  getAddress,
-  toBeHex,
-  type BlockTag,
-  type Provider,
-} from "ethers";
+import type { BlockTag, Provider } from "ethers";
+import { AAVE_VIRTUAL_SHARES, readPositionTotals } from "@seal-pool/sdk/stark";
 
-/** Virtual shares in an Aave position. Idle positions use one share per asset unit. */
-export const VIRTUAL_SHARES = 10n ** 6n;
+export const VIRTUAL_SHARES = AAVE_VIRTUAL_SHARES;
 
 export interface VaultTotals {
   /** Assets backing this position. */
@@ -109,72 +102,12 @@ export function vaultTotals(
   const key = `${pool.toLowerCase()}:${position.toLowerCase()}:${String(blockTag ?? "latest")}`;
   const hit = entries.get(key);
   if (hit && (!latest || Date.now() - hit.at <= LATEST_MS)) return hit.totals;
-  const totals = sealTotals(provider, pool, position, blockTag);
+  const totals = readPositionTotals(provider, pool, position, blockTag);
   if (entries.size >= LIMIT) entries.clear();
   entries.set(key, { at: Date.now(), totals });
   // A failed read is tried again next time.
   totals.catch(() => entries!.delete(key));
   return totals;
-}
-
-const SEAL_POOL_TOTALS_ABI = [
-  "function totalShares(uint256) view returns(uint256)",
-  "function aTokenOf(address) view returns(address)",
-];
-const WETH_ABI = ["function weth() view returns(address)"];
-
-/**
- * The SealPool's public totals of one position (docs/hash-based/SPEC.md §4.10), in the vault form
- * the math above takes. An idle position's shares are its token's units, one for one. An Aave
- * position's are `shares × (aTokens + 1) / (totalShares + 10^6)`: the pool's aToken balance and
- * its virtual shares (`VIRTUAL_SHARES`), as `SealPool.previewRedeem` and `previewDeposit` compute.
- */
-async function sealTotals(
-  provider: Provider,
-  pool: string,
-  position: string,
-  blockTag?: BlockTag,
-): Promise<VaultTotals> {
-  const at = {
-    blockTag:
-      blockTag === undefined || blockTag === "latest"
-        ? await provider.getBlockNumber()
-        : blockTag,
-  };
-  const id = BigInt(position);
-  const contract = new Contract(
-    pool,
-    [...SEAL_POOL_TOTALS_ABI, ...WETH_ABI],
-    provider,
-  );
-  const shares = BigInt(await contract.totalShares(id, at));
-  if (id >> 160n === 0n)
-    return {
-      totalAssets: shares,
-      totalSupply: shares,
-      poolShares: shares,
-      virtualShares: 1n,
-    };
-  let token = getAddress(toBeHex(id & ((1n << 160n) - 1n), 20));
-  // Aave holds ETH as WETH.
-  if (token === ZeroAddress) token = await contract.weth(at);
-  const aToken: string = await contract.aTokenOf(token, at);
-  const assets =
-    aToken === ZeroAddress
-      ? 0n
-      : BigInt(
-          await new Contract(
-            aToken,
-            ["function balanceOf(address) view returns(uint256)"],
-            provider,
-          ).balanceOf(pool, at),
-        );
-  return {
-    totalAssets: assets,
-    totalSupply: shares,
-    poolShares: shares,
-    virtualShares: VIRTUAL_SHARES,
-  };
 }
 
 /** What a hash-based position holds in all, in its token, from the pool's public totals. */
@@ -184,7 +117,8 @@ export async function sealPositionAssets(
   position: string,
   blockTag?: BlockTag,
 ) {
-  return (await sealTotals(provider, pool, position, blockTag)).totalAssets;
+  return (await readPositionTotals(provider, pool, position, blockTag))
+    .totalAssets;
 }
 
 type At = { blockTag?: BlockTag } | undefined;

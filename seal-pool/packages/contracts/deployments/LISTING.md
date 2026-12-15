@@ -27,7 +27,10 @@ price lookups. Only the release profile supplies Ethereum launch registrations.
    Core reserve. A token is freezable when its issuer can blacklist, block, freeze, pause one
    account or claw back its balance. In idle mode the SEAL idle vault holds the tokens, so one
    action against that address would freeze every holder's balance; in Aave mode the tokens sit
-   in Aave's aToken contract, and withdrawals go from Aave to the recipient. A token whose
+   in Aave's aToken contract. The reserve pays ERC-20 recipients and fee beneficiaries
+   directly. Test both legs and the reserve's scaled rounding at a fixed fork block.
+   An issuer can still block the reserve, individual payees, deposits or an adapter.
+   A pause can still stop transfers. A token whose
    issuer can claw back or wipe balances directly (RLUSD's `clawback`, USDG's asset-protection
    wipe) is not listed, by owner decision, even with an Aave reserve.
 3. **Review each vault mode independently.** Aave mode requires an active, unfrozen Aave V3 Core reserve.

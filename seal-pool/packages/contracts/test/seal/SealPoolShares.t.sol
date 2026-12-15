@@ -114,9 +114,30 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 assets = pool.previewRedeem(id, minted);
         assertFloor(assets, minted * (held + 1), initial + minted + 1e6);
         uint256 fee = bound(feeSeed, 0, assets);
+        uint256 idx = aave.liquidityIndex(address(token));
+        uint256 scaled = aToken.scaledBalanceOf(address(pool));
+        uint256 maximum = (assets * RAY + idx - 1) / idx;
+        uint256 feeUnits = (fee * RAY + idx - 1) / idx;
+        if (assets > fee && maximum == feeUnits) {
+            // A split would consume the entire budget without paying the receiver.
+            TransactPV.Ctx memory c = ctxOf(recipient, relayer, fee);
+            uint256[76] memory pv = pvOf(stmt(id, minted), c);
+            vm.expectRevert(SealPool.AaveRedeemsZero.selector);
+            send(pv, c);
+            assertEq(aToken.scaledBalanceOf(address(pool)), scaled);
+            assertEq(pool.totalShares(id), initial + minted);
+            return;
+        }
+        uint256 paid = pool.previewPayout(id, minted, recipient, relayer, fee);
         withdraw(id, minted, recipient, relayer, fee);
-        assertEq(token.balanceOf(recipient), assets - fee);
+        assertEq(token.balanceOf(recipient), paid - fee);
         assertEq(token.balanceOf(relayer), fee);
+        assertLe(paid, assets);
+        assertLe(assets - paid, loss);
+        assertLe(scaled - aToken.scaledBalanceOf(address(pool)), maximum);
+        if (paid != assets) {
+            assertLt((maximum - feeUnits) * idx, (paid - fee + 1) * RAY, "largest payable net");
+        }
         assertEq(pool.totalShares(id), initial);
         assertLe(beforeBurn, pool.previewRedeem(id, initial) + loss, "incumbent after burn");
     }
@@ -145,8 +166,16 @@ contract SealPoolSharesTest is SealPoolBase {
             scaled = aToken.scaledBalanceOf(address(pool));
             uint256 debit = (paid * 1e27 + idx - 1) / idx;
             assertLe(debit, scaled);
-            withdraw(id, minted, bob, relayer, 0);
-            assertEq(aToken.scaledBalanceOf(address(pool)), scaled - debit);
+            uint256 fee = (r >> 128) % (paid / 2 + 1);
+            uint256 before = token.balanceOf(bob);
+            uint256 feeBefore = token.balanceOf(relayer);
+            withdraw(id, minted, bob, relayer, fee);
+            uint256 net = token.balanceOf(bob) - before;
+            assertLe(net + fee, paid);
+            assertEq(token.balanceOf(relayer) - feeBefore, fee);
+            assertGe(aToken.scaledBalanceOf(address(pool)), scaled - debit);
+            assertEq(scaled - aToken.scaledBalanceOf(address(pool)),
+                (net * RAY + idx - 1) / idx + (fee * RAY + idx - 1) / idx);
             cost += (idx + 1e27 - 1) / 1e27;
             assertLe(initial, pool.previewRedeem(id, fixedShares) + cost);
         }

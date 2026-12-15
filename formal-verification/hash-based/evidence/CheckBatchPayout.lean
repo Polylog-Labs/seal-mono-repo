@@ -79,7 +79,7 @@ private def compare (fixture : Json) (scenario : String) (expectedCount : Nat)
     if result != .settled then
       skipped := skipped.push s!"batch-skip {i} {result.code}"
     else if assets ≠ 0 then
-      rows := rows.push (Row.mk token recipient relayer assets fee)
+      rows := rows.push (Row.mk token recipient relayer assets fee false)
   let payments := (grouped empty rows.toList).filter (·.amount != 0)
   let done := real - skipped.size
   unless done == expectedCount do throw s!"{scenario}: unexpected settled count {done}"
