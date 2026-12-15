@@ -1,3 +1,4 @@
+import { depositRiskNotices } from "./deposit-risk";
 import {
   DepositFromExchange,
   depositAddressPosition,
@@ -405,7 +406,6 @@ import {
   type VaultTotals,
 } from "./vault-math";
 import { readRates, saveRates, savedBalances } from "./saved-balances";
-import { ISSUER_FREEZE_NOTE, issuerCanFreeze } from "./issuer-freeze";
 import {
   connectLocal,
   connectInjected,
@@ -2734,6 +2734,7 @@ export function PositionApp({
             en("Deposit terms"),
             en("Sign and deposit"),
           ),
+          noticesBeforeConfirm: depositRiskNotices(config, selected),
           relayed: true,
           details: [
             {
@@ -2829,6 +2830,7 @@ export function PositionApp({
           en("Deposit terms"),
           en("Confirm deposit"),
         ),
+        noticesBeforeConfirm: depositRiskNotices(config, selected),
         details: [
           {
             label: en("From"),
@@ -2843,17 +2845,9 @@ export function PositionApp({
           },
         ],
         note:
-          selected.mode !== "aave" ? (
-            en("Your deposit stays idle in your private account.")
-          ) : issuerCanFreeze(selected.symbol) ? (
-            <Live
-              text={() =>
-                `${t("Your deposit is supplied to Aave to earn variable yield.")} ${say(ISSUER_FREEZE_NOTE)}`
-              }
-            />
-          ) : (
-            en("Your deposit is supplied to Aave to earn variable yield.")
-          ),
+          selected.mode === "aave"
+            ? en("Your deposit is supplied to Aave to earn variable yield.")
+            : en("Your deposit stays idle in your private account."),
         terms: [
           {
             label: en("You receive"),
@@ -3886,7 +3880,7 @@ export function PositionApp({
               { label: en("To"), value: fromWallet(address) },
             ],
             note: WITHDRAWAL_PUBLIC,
-            privacyNotice: WITHDRAWAL_HISTORY_NOTICE,
+            noticesBeforeConfirm: [WITHDRAWAL_HISTORY_NOTICE],
             // The contract check asks the funding wallet's own node, never the app's RPC.
             recipientCheck: await recipientCheck(
               session,

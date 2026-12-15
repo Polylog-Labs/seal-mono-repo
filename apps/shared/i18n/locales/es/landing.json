@@ -307,7 +307,7 @@
   "Two playful seals holding Ethereum and USDC tokens in a blue pool": "Dos focas juguetonas con tokens de Ethereum y USDC en un pool azul",
   "Two seals sharing a token": "Dos focas compartiendo un token",
   "USDC": "USDC",
-  "USDC and USDT can be frozen by their issuers. Circle froze USDC in sanctioned Tornado Cash contracts in 2022. ETH, WETH and wstETH can't be frozen.": "USDC y USDT pueden ser congelados por sus emisores. Circle congeló USDC en contratos sancionados de Tornado Cash en 2022. ETH, WETH y wstETH no se pueden congelar.",
+  "Issuers can freeze USDC, USDT and EURC. If an issuer blocks the pool, idle withdrawals of that token can stop.": "Los emisores pueden congelar USDC, USDT y EURC. Si un emisor bloquea el fondo, los retiros del saldo inactivo de ese token pueden detenerse.",
   "United States Constitution": "Constitución de los Estados Unidos",
   "Use": "Usar",
   "Use a SEAL payment address for private transfers.": "Usa una dirección de pago de SEAL para transferencias privadas.",

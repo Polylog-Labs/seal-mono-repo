@@ -3,7 +3,7 @@ import { InfoTooltip } from "./InfoTooltip";
 import { ISSUER_FREEZE_NOTE, issuerCanFreeze } from "../issuer-freeze";
 import { say, t } from "../../../shared/i18n/core";
 
-/** An info tooltip on USDC and USDT: their issuers can freeze them. */
+/** Issuer controls on the selected stablecoin. */
 export function IssuerFreezeNote({ symbol }: { symbol: string | undefined }) {
   if (!issuerCanFreeze(symbol)) return null;
   return (

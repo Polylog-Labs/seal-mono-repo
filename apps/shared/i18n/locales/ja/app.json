@@ -4992,5 +4992,6 @@
   "Keep your 24 recovery words. You’ll need them if you lose this device.": "この端末を紛失した場合に備えて、復元用の単語24個を保管してください。",
   "Try your passkey again or restore with your 24 recovery words.": "パスキーでもう一度試すか、24個の単語でアカウントを復元してください。",
   "This passkey is the only way to unlock this account here.": "このブラウザでこのアカウントを開くには、このパスキーが必要です。",
-  "Your device password will unlock this account.": "デバイスのパスワードでこのアカウントを開けます。"
+  "Your device password will unlock this account.": "デバイスのパスワードでこのアカウントを開けます。",
+  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL は現状のまま提供され、一切の保証はありません。資金をすべて失う可能性があります。SEAL は損失を補償しません。"
 }

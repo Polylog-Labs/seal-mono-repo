@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Try SEAL on Sepolia</title>
+    <link rel="stylesheet" href="../style.css" />
+  </head>
+  <body>
+    <header><strong>SEAL</strong><span>Sepolia testnet</span></header>
+    <main>
+      <section>
+        <p class="eyebrow" id="stock">Checking availability…</p>
+        <h1>Try a private payment</h1>
+        <p class="intro">
+          Claim <b id="amount">test tokens</b> in the SEAL wallet. These test
+          tokens have no real value.
+        </p>
+        <div class="ticket" id="ticket">
+          <h2 id="state">Get a payment link</h2>
+          <p id="description">
+            Solve a short puzzle in your browser. It usually takes about five
+            seconds. You can stop at any time.
+          </p>
+          <progress
+            id="progress"
+            max="32"
+            value="0"
+            hidden
+            aria-label="Puzzle progress"
+          ></progress>
+          <p role="status" id="status"></p>
+          <button id="start" disabled>Start puzzle</button>
+          <button id="cancel" class="secondary" hidden>Cancel</button>
+          <a
+            class="button"
+            id="claim"
+            hidden
+            target="_blank"
+            rel="noreferrer noopener"
+            >Open SEAL and claim ↗</a
+          >
+          <button id="clear" class="secondary" hidden>Forget this link</button>
+          <small id="expiry"></small>
+        </div>
+      </section>
+      <aside>
+        <h2>What to try</h2>
+        <ol>
+          <li>Open the link and create or unlock a test account in SEAL.</li>
+          <li>
+            Choose Sepolia and check the amount and network fee before you
+            claim.
+          </li>
+          <li>Look for your new balance, then try sending a payment.</li>
+        </ol>
+        <p>
+          Tell the person who invited you where you got stuck and which browser
+          you used. Keep your payment link and recovery words private.
+        </p>
+      </aside>
+    </main>
+    <footer>For testing only · Each link can be used once.</footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

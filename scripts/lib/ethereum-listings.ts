@@ -27,7 +27,15 @@ export function ethereumLaunchPositions() {
       return mode;
     }),
   }));
-  return sealPositions(sealListings(assets, ethereumWeth));
+  const positions = sealPositions(sealListings(assets, ethereumWeth));
+  for (const { token, symbol, mode } of positions) {
+    if (mode === "aave")
+      assert.ok(
+        positions.some((p) => p.token === token && p.mode === "idle"),
+        `Missing idle launch position for ${symbol}`,
+      );
+  }
+  return positions;
 }
 
 /** Read the reviewed pool and produce the Safe's unsigned launch calls at one block. */

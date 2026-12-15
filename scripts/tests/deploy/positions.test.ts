@@ -11,6 +11,8 @@ import {
   ZeroAddress,
 } from "ethers";
 import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
+import profile from "../../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
+import { ethereumRelayOracles } from "../../lib/ethereum-relay-oracles.ts";
 import { ethereumLaunchPositions } from "../../lib/ethereum-listings.ts";
 import {
   registerTestPositions,
@@ -27,13 +29,42 @@ test("the Ethereum launch plan gives the Aave WETH reserve to native ETH", () =>
       ["ETH", "aave", 18],
       ["ETH", "idle", 18],
       ["USDC", "aave", 6],
+      ["USDC", "idle", 6],
       ["USDT", "aave", 6],
+      ["USDT", "idle", 6],
       ["WETH", "idle", 18],
       ["WBTC", "idle", 8],
       ["wstETH", "idle", 18],
+      ["wstETH", "aave", 18],
+      ["EURC", "idle", 6],
+      ["EURC", "aave", 6],
     ],
   );
   assert.equal(new Set(positions.map((p) => p.id)).size, positions.length);
+});
+
+test("launch listings pair each reserve with idle custody and a fee price", () => {
+  const positions = ethereumLaunchPositions();
+  const { assets } = ethereumRelayOracles();
+  const pins = new Set(Object.keys(profile.deployment.codeHashes.contracts));
+  const reserves = new Set<string>();
+  for (const asset of profile.assets) {
+    const price = assets[asset.address.toLowerCase()];
+    assert.ok(pins.has(asset.address), asset.symbol);
+    assert.equal(price.symbol, asset.symbol);
+    assert.equal(price.decimals, asset.decimals);
+    assert.ok(price.nativeWrapped || price.usd.length > 0, asset.symbol);
+    if (!asset.modes.includes("aave")) continue;
+    assert.ok(asset.aToken && pins.has(asset.aToken), asset.symbol);
+    assert.ok(!reserves.has(asset.aToken), asset.symbol);
+    reserves.add(asset.aToken);
+    const token = asset.symbol === "WETH" ? ZeroAddress : asset.address;
+    const modes = positions
+      .filter((p) => p.token === token)
+      .map((p) => p.mode)
+      .sort();
+    assert.deepEqual(modes, ["aave", "idle"], asset.symbol);
+  }
 });
 
 test("position IDs encode 12 mode bytes followed by the 20 token bytes", () => {

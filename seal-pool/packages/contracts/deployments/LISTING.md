@@ -1,17 +1,22 @@
 # Mainnet listing policy
 
-The [Ethereum release profile](profiles/ethereum.json) lists exactly five tokens in six vaults.
-The pool manager can add a vault for a new token or a new mode for an existing token using
-`registerPosition(token, mode)`. Every registered vault remains available at its original index
-in the pool's position list.
+The [Ethereum release profile](profiles/ethereum.json) produces twelve calls to
+`registerPosition(token, mode)`. Registrations are permanent. Only a new mode or
+asset needs a new registration. Aave lending is optional for each holder.
 
-| Token | Launch vaults |
-| --- | --- |
-| WETH | Idle and Aave V3 |
-| wstETH | Idle only |
-| USDC | Aave V3 only |
-| USDT | Aave V3 only |
-| WBTC | Idle only |
+| Asset | Idle | Aave V3 |
+| --- | --- | --- |
+| ETH | Yes | Yes, through WETH |
+| USDC | Yes | Yes |
+| USDT | Yes | Yes |
+| WETH | Yes | No separate reserve |
+| WBTC | Yes | No |
+| wstETH | Yes | Yes |
+| EURC | Yes | Yes |
+
+The ETH lending position wraps ETH for Aave. The pool rejects a second lending
+position backed by the same WETH reserve. Idle wstETH holds the wrapped token
+without additional Aave exposure.
 
 The separate [pricing metadata](ethereum-assets.json) covers additional assets used in demos and
 price lookups. Only the release profile supplies Ethereum launch registrations.
@@ -23,18 +28,16 @@ price lookups. Only the release profile supplies Ethereum launch registrations.
    the sender or receiver (ERC-777, a MiniMe controller) is not listed. Exclude a rebasing
    underlying in both modes. Evaluate a fixed-balance wrapper at its own contract address
    under all six rules.
-2. **A freezable token is listed in Aave mode only**, and not at all without an active Aave V3
-   Core reserve. A token is freezable when its issuer can blacklist, block, freeze, pause one
-   account or claw back its balance. In idle mode the SEAL idle vault holds the tokens, so one
-   action against that address would freeze every holder's balance; in Aave mode the tokens sit
-   in Aave's aToken contract. The reserve pays ERC-20 recipients and fee beneficiaries
-   directly. Test both legs and the reserve's scaled rounding at a fixed fork block.
-   An issuer can still block the reserve, individual payees, deposits or an adapter.
-   A pause can still stop transfers. A token whose
-   issuer can claw back or wipe balances directly (RLUSD's `clawback`, USDG's asset-protection
-   wipe) is not listed, by owner decision, even with an Aave reserve.
+2. **Review issuer controls separately for each mode.** USDC, USDT and EURC
+   have issuer controls. The idle pool holds the tokens. An issuer action against
+   the pool can stop all idle withdrawals for that token. In Aave mode the
+   reserve pays the recipient and fee beneficiary directly. A block on a payee
+   or the reserve, a pause or insufficient liquidity can still prevent a payout.
+   Check both legs and scaled rounding at a fixed block. Show the exposure
+   before depositing. Do not infer approval for another issuer-controlled token
+   from these listings.
 3. **Review each vault mode independently.** Aave mode requires an active, unfrozen Aave V3 Core reserve.
-4. **More than one vault mode.** When both modes are approved, each gets a separate registration.
+4. **Keep idle custody available.** Every Aave listing must have a separate idle registration for the same token.
 5. **Liquidity and price.** The token needs an on-chain market a swap can route through and a
    price source (Aave's oracle, or a Chainlink feed). A token with no Ethereum market is not
    listed.
@@ -48,6 +51,15 @@ A global pause stops transfers in both modes alike, so it does not decide the mo
 recorded as a risk. An upgradeable token can gain any of these functions later, so the check is
 repeated at every deployment against the pinned code hashes (for a proxy, also its current
 implementation).
+
+## Current dependencies
+
+The profile pins each underlying and Aave receipt, including the implementation
+of each proxy. The [Circle registry](https://developers.circle.com/stablecoins/eurc-contract-addresses)
+identifies Ethereum EURC. Check receipt mappings using the
+[Aave V3 Ethereum pool](https://github.com/aave-dao/aave-address-book/blob/main/src/AaveV3Ethereum.sol).
+Use the EURC/USD feed in the [fee policy](../../../config/relay-oracles.ethereum.json).
+The USD stablecoin rates do not price EURC. The profile adds no EURC swap pair.
 
 ## Historical candidate review
 
