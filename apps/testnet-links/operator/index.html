@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Prepare a SEAL test</title>
+    <link rel="stylesheet" href="../style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>SEAL</strong><span>Private operator · Sepolia</span>
+    </header>
+    <main>
+      <section>
+        <p class="eyebrow">Payment links</p>
+        <h1>Prepare a test</h1>
+        <p>
+          Fund this wallet with the selected Sepolia token. Send Sepolia ETH
+          only for the operator’s gas. Keep the account folder private.
+        </p>
+        <code id="address">Loading…</code>
+        <form id="settings">
+          <label
+            >Test token<select id="asset">
+              <option>USDC</option>
+              <option>USDT</option>
+            </select></label
+          >
+          <label
+            >Links<input
+              required
+              type="number"
+              min="1"
+              max="50"
+              value="50"
+              id="count"
+          /></label>
+          <label
+            >Tokens per link<input
+              required
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              value="10"
+              id="amount"
+          /></label>
+          <label
+            >Active for (hours)<input
+              required
+              type="number"
+              min="2"
+              max="144"
+              value="72"
+              id="hours"
+          /></label>
+          <button id="preview" disabled>Review funding</button>
+        </form>
+        <div class="ticket" id="review" hidden>
+          <h2 id="total"></h2>
+          <small>Sepolia token contract</small><code id="token"></code>
+          <dl>
+            <dt>Token balance</dt>
+            <dd id="balance"></dd>
+            <dt>Gas balance</dt>
+            <dd id="gasBalance"></dd>
+            <dt>Gas budget</dt>
+            <dd id="budget"></dd>
+            <dt>Deposit required</dt>
+            <dd id="required"></dd>
+            <dt>Claim by</dt>
+            <dd id="expires"></dd>
+          </dl>
+          <p id="hint">
+            This funds real Sepolia transactions. Check the amounts first.
+          </p>
+          <button id="confirm">Confirm and fund</button>
+        </div>
+        <p role="status" id="status"></p>
+      </section>
+      <aside>
+        <h2>Funding progress</h2>
+        <p class="number" id="prepared">0 / 50</p>
+        <progress
+          value="0"
+          max="50"
+          id="progress"
+          aria-label="Links funded"
+        ></progress>
+        <p id="next">
+          Preparation makes a deposit and a separate private transfer for each
+          link. Leave this process running.
+        </p>
+        <small>Configured Sepolia pool</small>
+        <code id="pool"></code>
+      </aside>
+    </main>
+    <footer>Local operator only · Never send mainnet assets.</footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
