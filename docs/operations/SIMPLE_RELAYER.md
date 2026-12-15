@@ -1000,13 +1000,34 @@ Neither says anything about a user.
   itself, the RPC, any sites the operator names, the onion mirror through tor, and the IPFS
   copy through this node and the public `dweb.link` gateway. Each entry is
   `{name, ok, latencyMs, checkedAt, detail}`, where `ok` is `null` for a mirror
-  that is turned off. The answer also gives the onion address and IPFS CID. Checks
-  run only while someone reads them, at most once a minute, so an idle service
-  sends no requests. `SEAL_STATUS_SITES` lists the sites to check as `name=url`
-  pairs separated by commas, such as
-  `app=https://app.sealpool.app,docs=https://docs.sealpool.app`. Unset or empty,
-  no site is checked, so a relayer never contacts a domain its operator did not
-  name and that domain's owner does not learn the relayer's address.
+  that is turned off or still being checked. The answer also gives the onion
+  address and IPFS CID. Checks run on demand at most once a minute.
+
+Set `SEAL_STATUS_SITES` in the relayer's private `.env` to monitor specific sites.
+The app recognizes the names `app`, `landing` and `docs`. For the hosted SEAL sites,
+use the following setting.
+
+```sh
+SEAL_STATUS_SITES=app=https://app.sealpool.app,landing=https://sealpool.app,docs=https://docs.sealpool.app
+```
+
+Leaving the setting empty skips all three sites. Each site you enable sees
+the relayer's IP address.
+
+For an optional second IPFS check, set `SEAL_STATUS_IPFS_FALLBACK` to a subdomain
+gateway suffix such as `ipfs.example.org`. The relayer tries
+`https://<cid>.ipfs.example.org/` only if the primary gateway fails. A successful
+retry sets `fallback` to `true` on the public gateway entry. Each gateway backs off
+independently after HTTP 429. The delay defaults to five minutes. A numeric
+`Retry-After` sets it to between one minute and one hour.
+
+The `history` field in `/relay/checks` reports the last finalized block indexed
+(`through`) and whether the last read failed or the index reached its size limit
+(`delayed`). It is `null` if the deployment block is unknown. A null `through`
+is normal until the first successful scan of finalized pool blocks. If progress
+stalls, check that `SEAL_RPC_URL` serves `eth_getLogs` from the pool's deployment
+block. A fresh chain head alone cannot establish that older logs are available.
+Restart the relayer after changing settings and verify both responses.
 
 ```sh
 curl --fail https://intent.sealpool.app/relay/health

@@ -61,6 +61,11 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
   private waitingRequests: Array<() => void> = [];
   private endpointFailures = new Map<string, number>();
 
+  /** Report failover without exposing endpoint URLs or credentials. */
+  get usingFallback(): boolean {
+    return this.selected !== 0;
+  }
+
   /** A caller detected an inconsistent public history despite valid RPC replies. */
   retryWithNextEndpoint() {
     this.qualified.delete(this.selected);

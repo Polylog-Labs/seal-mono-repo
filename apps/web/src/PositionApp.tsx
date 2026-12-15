@@ -9939,14 +9939,7 @@ export function PositionApp({
           </PoolOverview>
         )}
         {page === "relayers" && <RelayersPage config={config} />}
-        {page === "status" && (
-          <StatusPage
-            relayerUrl={config.relayerUrl}
-            rpcUrl={config.rpcUrl}
-            chainId={config.chainId}
-            pool={config.pool}
-          />
-        )}
+        {page === "status" && <StatusPage config={config} />}
         {page === "gas" && <GasStationPage config={config} />}
         {page === "aml" && (
           <AmlPage
