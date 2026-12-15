@@ -304,9 +304,10 @@ actions are delayed. Your funds are safe. The app reads the chain through its ow
 
 ## Issuer freeze
 
-A token's issuer blacklists or freezes an address SEAL uses (see the
-[listing policy](../../seal-pool/packages/contracts/deployments/LISTING.md): such tokens are listed
-in Aave mode only).
+Check the [listing policy](../../seal-pool/packages/contracts/deployments/LISTING.md)
+for each mode. For USDC, USDT and EURC, a freeze on the pool can stop idle
+payouts. Check Aave payouts, adapter flows and deposits separately before
+reporting availability.
 
 **Who acts:** the incident lead, communications; the pool manager signers for any listing decision.
 

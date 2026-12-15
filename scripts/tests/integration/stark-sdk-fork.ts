@@ -219,9 +219,12 @@ try {
   const USDC_IDLE = positionId(USDC, "idle");
   const USDC_AAVE = positionId(USDC, "aave");
   const aave = ids.has(ETH_AAVE) && ids.has(USDC_AAVE);
-  // Ethereum lists only Aave USDC. ETH has both modes for the conversion check.
+  // Exercise the Aave USDC path in the payment flow and both modes in the exit checks.
   if (rehearsal)
-    assert.ok(aave && ids.has(ETH), "Missing Ethereum launch position");
+    assert.ok(
+      aave && ids.has(ETH) && ids.has(USDC_IDLE),
+      "Missing Ethereum launch position",
+    );
   const usdcPosition = rehearsal ? USDC_AAVE : USDC_IDLE;
   console.log(
     `Positions: ${config.positions.map((p) => `${p.symbol} ${p.mode}`).join(", ")}`,
