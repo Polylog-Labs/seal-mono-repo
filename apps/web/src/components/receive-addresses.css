@@ -269,6 +269,22 @@
 .claim-link p {
   margin: 0;
 }
+.claim-link .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.claim-link .claim-spin {
+  animation: spin 900ms linear infinite;
+}
+.claim-link p.claim-link-wait {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  color: var(--text);
+}
 
 @media (max-width: 520px) {
   .receive-owners li {

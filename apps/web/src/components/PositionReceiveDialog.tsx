@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { ClipboardPaste, Link2 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Check, ClipboardPaste, Link2 } from "lucide-react";
 import { pasteText } from "../clipboard";
-import { paymentLinkFragment } from "../seal-payments";
+import { paymentLinkFragment, readPaymentLinkText } from "../seal-payments";
 import { TransferUpload } from "./TransferUpload";
 import { Modal } from "./Modal";
 import { AddressQr } from "./AddressQr";
@@ -44,6 +44,14 @@ export function PositionReceiveDialog({
   const [tab, setTab] = useState<"payment" | "address">(initialTab);
   const [text, setText] = useState("");
   const [fileProblem, setFileProblem] = useState("");
+  // A whole, readable link: shown as recognised before it's imported.
+  const linked = useMemo(() => {
+    try {
+      return readPaymentLinkText(text);
+    } catch {
+      return null;
+    }
+  }, [text]);
   const take = (file: File) => {
     setFileProblem("");
     onImport(file);
@@ -142,11 +150,12 @@ export function PositionReceiveDialog({
                   )}
                 </p>
                 {/* Open while the account syncs: only importing waits for it. */}
-                <div className="receive-link-field">
+                <div
+                  className={`receive-link-field${linked ? " is-link" : ""}`}
+                >
                   <textarea
                     aria-label={t("Payment link or file")}
                     placeholder={t("Paste a payment link or drop a file")}
-                    className="position-address-value"
                     rows={3}
                     value={text}
                     maxLength={16384}
@@ -168,21 +177,42 @@ export function PositionReceiveDialog({
                       else take(files[0]);
                     }}
                   />
-                  <button
-                    type="button"
-                    className="receive-link-paste"
-                    onClick={() =>
-                      void pasteText().then(
-                        (value) => {
-                          setText(value.trim().slice(0, 16384));
-                          setFileProblem("");
-                        },
-                        (failure) => setFileProblem((failure as Error).message),
-                      )
-                    }
-                  >
-                    <ClipboardPaste size={14} aria-hidden="true" /> {t("Paste")}
-                  </button>
+                  <div className="receive-link-footer">
+                    <span
+                      className={`receive-link-status${!linked && text.trim() && !text.trim().startsWith("{") ? " is-unknown" : ""}`}
+                      aria-live="polite"
+                    >
+                      {linked ? (
+                        <>
+                          <Check size={13} aria-hidden="true" />{" "}
+                          {t("Payment link")}
+                        </>
+                      ) : !text.trim() ? (
+                        t("Link or payment file")
+                      ) : text.trim().startsWith("{") ? (
+                        t("Payment file")
+                      ) : (
+                        t("Not a whole payment link")
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="receive-link-paste"
+                      onClick={() =>
+                        void pasteText().then(
+                          (value) => {
+                            setText(value.trim().slice(0, 16384));
+                            setFileProblem("");
+                          },
+                          (failure) =>
+                            setFileProblem((failure as Error).message),
+                        )
+                      }
+                    >
+                      <ClipboardPaste size={14} aria-hidden="true" />{" "}
+                      {t("Paste")}
+                    </button>
+                  </div>
                 </div>
                 <button
                   className="button primary"

@@ -968,7 +968,10 @@ export function PositionApp({
   const walletSessionNow = useRef(walletSession);
   walletSessionNow.current = walletSession;
   /** The open wallets by id, for the account and chain they were opened for. */
-  const openAppWallets = useRef({ context: "", byId: new Map<string, AppWallet>() });
+  const openAppWallets = useRef({
+    context: "",
+    byId: new Map<string, AppWallet>(),
+  });
   /** The kept wallets, as a key: a sync or a save that changes them opens or closes some. */
   const keptWalletsKey = keptWallets(walletSession?.vault.ethereumWallets)
     .map((record) => `${record.address}:${record.kind}`)
@@ -1028,7 +1031,12 @@ export function PositionApp({
     };
     // The account's identity and key and its kept wallets, not each new session object a sync makes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walletSession?.address, walletSession?.encryptionKey, config, keptWalletsKey]);
+  }, [
+    walletSession?.address,
+    walletSession?.encryptionKey,
+    config,
+    keptWalletsKey,
+  ]);
   useEffect(
     () => () => {
       for (const wallet of openAppWallets.current.byId.values())
@@ -1038,7 +1046,9 @@ export function PositionApp({
   );
   useEffect(() => {
     if (!appShell || !connection?.providerId?.startsWith("app:")) return;
-    if (!appWallets.some((wallet) => wallet.injected.id === connection.providerId))
+    if (
+      !appWallets.some((wallet) => wallet.injected.id === connection.providerId)
+    )
       setConnection(undefined);
   }, [appWallets, connection]);
   /** Deposit was asked for before an account was open: it opens once one is. */
@@ -5598,7 +5608,11 @@ export function PositionApp({
       if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
       return relay;
     };
-    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
+    return quoteSplit(
+      shares,
+      (amount) => wallet.commitsRoot(id, amount),
+      quote,
+    );
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`
@@ -6482,6 +6496,16 @@ export function PositionApp({
       };
     }, [en("Move to main balance"), en("Move terms")]);
   /** Claim the payment link this tab holds into the main balance. */
+  /** Claim was pressed while the account opened or synced: it starts once that's done. */
+  const [claimQueued, setClaimQueued] = useState(false);
+  useEffect(() => {
+    if (!claimQueued) return;
+    if (!claim) return setClaimQueued(false);
+    // `busy` changes when a job ends; one started right after (collecting a payment) goes first.
+    if (busy || working.current || !wallet || !session) return;
+    setClaimQueued(false);
+    claimPendingLink();
+  }, [claimQueued, busy, claim, wallet, session]);
   const claimPendingLink = () =>
     claim &&
     wallet &&
@@ -10357,15 +10381,20 @@ export function PositionApp({
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}
           accountOpen={Boolean(session && wallet)}
-          // The claim spends the link's own one-time wallet: it needs the main address, not the
-          // account's full sync, so it can start while that sync runs.
           busy={busy || access.state === "opening-local"}
+          // Opening or syncing the account holds it, and a review can't start meanwhile: Claim
+          // stays pressable and waits for it (`claimQueued`). Moving money still blocks it.
+          syncing={(busy && busyNavigable) || access.state === "opening-local"}
+          queued={claimQueued}
           error={claim.error && say(claim.error)}
           // The relayer claims it when it serves transfers; a wallet only when it doesn't.
           needsWallet={!relaySpends && !connection}
-          claim={() =>
-            !relaySpends && !connection ? connectWallet() : claimPendingLink()
-          }
+          claim={() => {
+            // Connecting a wallet doesn't wait for the sync.
+            if (!relaySpends && !connection) void connectWallet();
+            else if (working.current) setClaimQueued(true);
+            else claimPendingLink();
+          }}
           createAccount={() => setAccountPanel("create")}
           openAccount={unlock}
           close={() => {
@@ -10374,6 +10403,7 @@ export function PositionApp({
             } catch {
               /* Nothing kept. */
             }
+            setClaimQueued(false);
             setClaim(undefined);
           }}
         />
