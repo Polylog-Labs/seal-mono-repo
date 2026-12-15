@@ -2,6 +2,7 @@ module
 
 public import SealStark.FriRollIn
 public import SealStark.FriSoundness
+public import SealStark.OpeningLayout
 
 /-! Folding bound for the shared 8- and 16-slot settlement-root schedule,
 including the rounds in which a lower-height reduced word enters the fold. -/
@@ -38,7 +39,7 @@ theorem root_start (prev k hi : ℕ) (slot : Fin (2^hi)) :
   rw [widen _ _ _ slot.isLt, Nat.shiftRight_eq_div_pow, pow_add, Nat.mul_assoc]
   simp
 
-/-- At butterfly level l, the two fields of the root verifier's OR index are
+/-- In the general bit-reversed pair formula, the two fields of the OR index are
 disjoint. Its inverse-generator table selects exactly (s·ω^rev(pair))^(-2^l).
 Here W is the top subgroup generator, s is W^e and ω is W^(2^shift). -/
 theorem root_pair_inverse (W : Ext5) (shift e k l pair : ℕ)
@@ -58,6 +59,27 @@ theorem root_pair_inverse (W : Ext5) (shift e k l pair : ℕ)
   simp only [← pow_mul, ← pow_add]
   congr 2
   ring
+
+/-- The generated constants invert the order-four and order-eight domain
+generators. GI4 is also the square of GI8. -/
+theorem inverse_twiddles :
+    (KoalaDomains.root 2).val * VerifierMul.rootGi4 % fieldSize = 1 ∧
+    (KoalaDomains.root 3).val * VerifierMul.rootGi8 % fieldSize = 1 ∧
+    VerifierMul.rootGi8 ^ 2 % fieldSize = VerifierMul.rootGi4 := by decide
+
+/-- The stack schedule uses one table lookup for t. The two- and four-way
+prefixes are FriFold.fold2 and FriFold.fold4. The eight-way schedule reuses
+the order-four multiplier twice and obtains the last pair from t · GI8. -/
+theorem stack_fold8 (β t g4 g8 : Ext5) (h : g4 = g8^2) (v : Fin 8 → Ext5) :
+    let a := FriFold.butterfly β t (v 0) (v 1)
+    let b := FriFold.butterfly β (t*g4) (v 2) (v 3)
+    let ab := FriFold.butterfly (β^2) (t^2) a b
+    let c := FriFold.butterfly β (t*g8) (v 4) (v 5)
+    let d := FriFold.butterfly β (t*g8*g4) (v 6) (v 7)
+    let cd := FriFold.butterfly (β^2) (t^2*g4) c d
+    FriFold.butterfly (β^4) (t^4) ab cd * (8:Ext5)⁻¹ = FriFold.fold8 β t g8 v := by
+  dsimp only [FriFold.fold8]
+  rw [h, show t*g8*g8^2 = t*g8^3 by ring]
 
 /-- The three byte-indexed power tables in gipow reconstruct the inverse power
 at every 24-bit exponent, including exponents with leading zero bytes. -/

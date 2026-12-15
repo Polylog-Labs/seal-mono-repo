@@ -11,7 +11,7 @@ RETURN = bytes.fromhex("9056")
 PROFILES = (
     ("transact", "TransactVerifierP100T", 79, 2),
     ("consolidate", "ConsolidateVerifierP100T", 79, 2),
-    ("root", "RootVerifierTransact16P100", 71, 4),
+    ("root", "RootVerifierTransact16P100", 71, 2),
 )
 
 

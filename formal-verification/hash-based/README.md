@@ -1017,6 +1017,33 @@ It pins ArkLib and its dependencies in its Lake manifest.
   generated pair routines on raw limbs and packed field elements, respectively.
   With the challenge weight table in memory, `field_output` gives the
   unnormalized quintic butterfly. The lane bounds cover all four-byte inputs.
+  `RootFri.inverse_twiddles` checks the inverse domain constants, and
+  `stack_fold8` proves the eight-way schedule agrees with `FriFold.fold8`
+  when the order-four twiddle is the square of the order-eight twiddle.
+  `RootButterfly.horner_groups` proves the grouped fold agrees with scalar
+  Horner evaluation for any list length, including the last zero to three
+  entries. `horner_lane` checks the numerical bound for one group. The
+  source check covers the loop, power offsets and ladder boundary.
+  For the root constraint interpreter, `PackedProduct.linear_masks`
+  identifies the two alternating pairs of 51-bit coefficients.
+  `linear_sum_bound` and `linear_lanes` show that all prefixes fit in EVM
+  words and decoding the final sum recovers each ordinary dot product.
+  `linear_result` proves that reducing the three accumulator words and
+  packing the results yields the five sums modulo the field prime.
+  The source check compares the masks, both term updates and the reduction.
+  [RootLinear](arklib/SealStark/RootLinear.lean) extracts `ef_red`, `ef_add`
+  and `ef_sub` from the generated root verifier. For canonical packed inputs,
+  `add_correct` and `sub_correct` prove that the resulting word equals the
+  linear form with weights (1, 1) or (1, p − 1), respectively. `same_word`
+  compares both results to the three OP_LIN accumulators. The source
+  check pins the three lane constants and the two instruction handlers.
+  These results assume the compiler selects the right operands and the
+  interpreter loads canonical values from those slots.
+  For the direct verifiers,
+  `PackedProduct.periodic_block` combines two 16-term blocks. The
+  `full_round_lane`, `periodic_lane` and `fused_lane` lemmas check the
+  supplied term bounds and modular reduction. Connecting every input and
+  memory operation of the generated loops to these hypotheses remains open.
 
 * `SealStark.PackedProduct.ef_mul_correct` links the shared `ef_mul.yul` to
   CompPoly multiplication on all canonical pairs of packed quintics.

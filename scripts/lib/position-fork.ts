@@ -120,7 +120,7 @@ export interface ForkOptions {
   rehearsal?: RehearsalFork;
   /** Directory of the executables recorded when preparing this deployment. */
   rehearsalBinaries?: string;
-  /** Exercise specified service and prover binaries in a local timing run. */
+  /** Exercise specified service and prover binaries in a headless gas or timing run. */
   batchRehearsal?: BatchRehearsal;
   /** CLI, relayer and batch prover for a separate app fork with a live maker. */
   appBinaries?: AppBinaries;
@@ -315,7 +315,7 @@ export async function startForkEnvironment(
     (rehearsal || options.maker !== "off" || options.web !== false)
   )
     throw new Error(
-      "Use dedicated batch binaries only on the headless mixed batch fork",
+      "Use dedicated batch binaries only on a headless fork with the maker off",
     );
   const chainId = options.chainId ?? FORK_CHAIN_ID;
   if (

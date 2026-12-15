@@ -9,7 +9,7 @@ the Lean query proofs.
 | --- | ---: | ---: | ---: | --- |
 | TransactVerifierP100T | 2 | 134 | 79 | Reverse the low 19 bits |
 | ConsolidateVerifierP100T | 2 | 134 | 79 | Reverse the low 20 bits |
-| RootVerifierTransact16P100 | 4 | 123 | 71 | Reverse the low 32 bits |
+| RootVerifierTransact16P100 | 2 | 123 | 71 | Reverse the low 32 bits |
 
 ## Reproduce
 

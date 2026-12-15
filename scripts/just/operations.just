@@ -60,6 +60,11 @@ relayer-delivery-migrate *args:
 measure-gas *args: build-sdk build-contracts build-stark-cli
     {{node}} scripts/tests/integration/relayer-seal-fork.ts --write-gas "$@"
 
+# Measure gas with the native release from this checkout and no local Rust rebuild.
+[group('relayer')]
+measure-release-gas binaries *args: build-sdk build-contracts check-stark-prover
+    {{node}} scripts/tests/integration/relayer-seal-fork.ts --write-gas --binaries "$@"
+
 # Aggregate 2–16 wallet proofs live and verify the root. Pass --count N.
 [group('prover')]
 demo-batch *args:

@@ -137,14 +137,14 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
     ("CD_POW", layout.finalAt + 20 * layout.finalCount)]
   let extra := if root then [("P", 2130706433), ("CD_TERMINALS", layout.start), ("NUM_TERMINALS", layout.terminals),
     ("FINAL_LEN", layout.finalCount), ("R_MONTY",33554430), ("LOG_MAX",24), ("NUM_QUERIES",rootQueries), ("POW_BITS",rootPowBits),
-    ("SLOT_FRI0",24), ("NUM_FRI_ROUNDS",rootLogArities.length), ("NUM_HEIGHTS",rootHeights.length),
-    ("D_HEIGHT",15608), ("D_ARITY",15920), ("D_FRIRO",15984), ("DATA0_LEN",24575)] else [("OPENED_BYTES", 20 * layout.opened)]
+    ("GI4",rootGi4), ("GI8",rootGi8), ("SLOT_FRI0",24), ("NUM_FRI_ROUNDS",rootLogArities.length), ("NUM_HEIGHTS",rootHeights.length),
+    ("D_HEIGHT",12632), ("D_ARITY",12944), ("D_FRIRO",13008), ("DATA0_LEN",16384)] else [("OPENED_BYTES", 20 * layout.opened)]
   unless root || (layout.terminals == 0 && layout.finalCount == 1) do
     throw (IO.userError s!"unexpected layout of {name}")
   let lines := (key.splitOn "\n").map (·.trimAscii.toString)
   if root then
-    for (constant, addr) in [("M_ROW", rootRowBase), ("M_FV", rootFoldBase),
-        ("M_BW", rootWeightsBase)] do
+    for (constant, addr) in [("M_AW", rootAlphaBase), ("M_W", rootLadderBase),
+        ("M_ROW", rootRowBase), ("M_BW", rootWeightsBase)] do
       let hex := String.ofList (Nat.toDigits 16 addr)
       unless lines.contains s!"uint256 constant {constant} = 0x{hex};" do throw (IO.userError s!"{name}: unexpected root FRI memory layout")
   let direct : List (String × Nat) ← if root then pure [] else do
@@ -191,6 +191,7 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
     pure <| [("CD_QUERIES",queryOffset c), ("CD_PER_QUERY",queryStride c), ("CD_SIBLINGS",siblingOffset c),
       ("DATA_OOD_OFF",bif c then 9076 else 7012), ("D_QS",bif c then 10416 else 14768),
       ("D_QC",bif c then 10448 else 14800), ("D_QS_LEN",32), ("D_QC_LEN",32),
+      ("BABY",32), ("GIANT",bif c then 2 else 8), ("LOG_GIANT",bif c then 1 else 3),
       ("NUM_CHUNKS",8), ("W_CHUNK",10), ("OPEN_CHUNKS",bif c then 432 else 434),
       ("D_SEED_STARK",0), ("D_SEED_STARK_LEN",268), ("D_SEED_PCS",268), ("D_SEED_PCS_LEN",364),
       ("D_SEED_FRI",632), ("D_SEED_FRI_LEN",bif c then 236 else 220), ("POW_BITS",22), ("NUM_PUBLIC",bif c then 93 else 76),
@@ -205,13 +206,75 @@ private meta def checkRegions (name sol key : String) (profile : Profile) (root 
 
 private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO Unit := do
   let normalized := String.intercalate " " ((sol.splitToList Char.isWhitespace).filter (!·.isEmpty))
+  let linearTerm := String.intercalate " " [
+    "even := add(even, mul(c, and(x, LIN_EVEN)))",
+    "odd := add(odd, mul(c, and(x, LIN_ODD)))",
+    "last := add(last, mul(c, shr(204, x)))"]
+  unless (normalized.splitOn linearTerm).length == 3 do
+    throw (IO.userError s!"{stem}: expected both OP_LIN term accumulations")
   let sites := [
+    "uint256 internal constant EF_L1 = 0x1000000000000200000000000040000000000008000000000001;",
+    "uint256 internal constant EF_K32 = 0x80ffffff0000101fffffe0000203fffffc0000407fffff8000080ffffff;",
+    "uint256 internal constant EF_PL = 0x7f00000100000fe00000200001fc00000400003f800000800007f000001;",
+    "case 1 { mstore(vp(and(shr(40, w), 0xffff)), ef_add(mload(vp(and(shr(24, w), 0xffff))), mload(vp(and(shr(8, w), 0xffff))))) }",
+    "case 2 { mstore(vp(and(shr(40, w), 0xffff)), ef_sub(mload(vp(and(shr(24, w), 0xffff))), mload(vp(and(shr(8, w), 0xffff))))) }",
+    "uint256 internal constant LIN_EVEN = 0x0001ffffffffffffc0000000000007ffffffffffff;",
+    "uint256 internal constant LIN_ODD = 0xffffffffffffe0000000000003ffffffffffff8000000000000;",
+    "uint256 internal constant LIN_MASK = 0x3fffffffffffffffffffffffff;",
+    String.intercalate " " [
+      "let v := mod(and(even, LIN_MASK), P)",
+      "v := or(v, shl(51, mod(and(shr(51, odd), LIN_MASK), P)))",
+      "v := or(v, shl(102, mod(shr(102, even), P)))",
+      "v := or(v, shl(153, mod(shr(153, odd), P)))",
+      "v := or(v, shl(204, mod(last, P)))",
+      "mstore(vp(and(shr(40, w), 0xffff)), v)"],
     "function store_wide5(p, e) { let l0 := and(e, 0x7ffffffffffff) let l1 := and(shr(51, e), 0x7ffffffffffff) let l2 := and(shr(102, e), 0x7ffffffffffff) let l3 := and(shr(153, e), 0x7ffffffffffff) let l4 := shr(204, e) for { let end := add(p, 320) } lt(p, end) { p := add(p, 64) } { mstore(p, or(or(l0, shl(85, l1)), shl(170, l2))) mstore(add(p, 32), or(l3, shl(85, l4))) let t := l4 l4 := l3 l3 := l2 l2 := addmod(l1, sub(P, t), P) l1 := l0 l0 := t } }",
     "let b := mload(add(M_BETA, shl(5, r))) let la := tab(D_ARITY, r) for { let l := 0 } lt(l, la) { l := add(l, 1) } { store_wide5(add(M_BW, mul(320, add(mul(3, r), l))), b) b := ef_sqr(b) }",
     "let f := to_monty(mload(M_RO))",
     "uint256 internal constant P3 = 0x17d000003;",
     "calldatacopy(M_ROW, sp, mul(20, pos)) wr_le(add(M_ROW, mul(20, pos)), f) calldatacopy(add(M_ROW, mul(20, add(pos, 1))), add(sp, mul(20, pos)), mul(20, sub(sub(shl(la, 1), 1), pos)))",
-    "mstore(add(M_FV, shl(5, i)), fold2_raw(add(M_ROW, mul(40, i)), u, wp))",
+    "f := fri_fold(la, shr(la, revmax(idx)), add(M_BW, mul(960, r)))",
+    String.intercalate " " [
+      "for { let j := 1 } lt(j, 4) { j := add(j, 1) } {",
+      "let q := add(add(M_W, 64), shl(6, j))",
+      "store_wide5(add(M_AW, mul(320, j)), w2p(mload(q), mload(add(q, 32))))",
+      "}"],
+    String.intercalate " " [
+      "function horner_v(s, n) -> r {",
+      "let p := vp(s)",
+      "for { } gt(n, 3) { } {",
+      "n := sub(n, 4)",
+      "let q := add(p, shl(5, n))",
+      "let A, B := p2w(mload(q))",
+      "A, B := macw(mload(add(q, 32)), M_AW, A, B)",
+      "A, B := macw(mload(add(q, 64)), add(M_AW, 320), A, B)",
+      "A, B := macw(mload(add(q, 96)), add(M_AW, 640), A, B)",
+      "A, B := macw(r, add(M_AW, 960), A, B)",
+      "r := wide_red(A, B)",
+      "}",
+      "for { } n { } {",
+      "n := sub(n, 1)",
+      "let A, B := p2w(mload(add(p, shl(5, n))))",
+      "A, B := macw(r, M_AW, A, B)",
+      "r := wide_red(A, B)",
+      "}",
+      "}"],
+    String.intercalate " " [
+      "function fri_fold(la, e, wp) -> f {",
+      "let u := gipow(e)",
+      "let a := fold2_raw(M_ROW, u, wp)",
+      "if eq(la, 1) { f := ef_mulb(a, tab(D_INV2, 1)) leave }",
+      "let b := fold2_raw(add(M_ROW, 40), mulmod(u, GI4, P), wp)",
+      "let u2 := mulmod(u, u, P)",
+      "let ab := fold2(a, b, u2, add(wp, 320))",
+      "if eq(la, 2) { f := ef_mulb(ab, tab(D_INV2, 2)) leave }",
+      "if iszero(eq(la, 3)) { fail(7) }",
+      "let t := mulmod(u, GI8, P)",
+      "let c := fold2_raw(add(M_ROW, 80), t, wp)",
+      "let d := fold2_raw(add(M_ROW, 120), mulmod(t, GI4, P), wp)",
+      "let cd2 := fold2(c, d, mulmod(u2, GI4, P), add(wp, 320))",
+      "f := ef_mulb(fold2(ab, cd2, mulmod(u2, u2, P), add(wp, 640)), tab(D_INV2, 3))",
+      "}"],
     "extcodecopy(data0, add(M_DATA, 0), 1, DATA0_LEN)",
     "mstore(add(M_IDX, shl(5, q)), and(t_u32(), sub(shl(LOG_MAX, 1), 1)))",
     "let v := or(shl(8, mload(add(M_IDX, shl(5, i)))), i)",
@@ -244,15 +307,16 @@ private meta def checkRootRows (dir : System.FilePath) (stem sol : String) : IO 
     | throw (IO.userError s!"{stem}: missing first data literal")
   let [hex, tail] := lit.splitOn "\";" | throw (IO.userError s!"{stem}: unterminated data literal")
   unless head.contains ("contract " ++ stem ++ "Data0 {") && hex.startsWith "00" &&
-      hex.length == (24575+1)*2 &&
+      hex.length == (16384+1)*2 &&
       String.intercalate " " ((tail.splitToList Char.isWhitespace).filter (!·.isEmpty)) ==
         "assembly { return(add(d, 32), mload(d)) } } }" do
     throw (IO.userError s!"{stem}: unexpected first root data image")
   -- Each D_SLOT triple ends with a projection shift. Check every tree, including
   -- the four lower-height rows injected from the end of each query's calldata.
   let shifts := (List.range 4).flatMap fun t => rootHeights.zipIdx.map fun (h, i) =>
-    (15632 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
-  for (offset, entries) in [(15608,rootHeights),(15920,rootLogArities),(15984,rootRollIn)] ++ shifts do
+    (12656 + 4 * (3 * rootInputSlot t i + 2), [24 - h])
+  for (offset, entries) in [(12632,rootHeights),(12944,rootLogArities),(13008,rootRollIn),
+      (6524 + 32*4,[rootGi8]),(6524 + 64*4,[rootGi4])] ++ shifts do
     let expected := String.join (entries.map fun n =>
       let digits := Nat.toDigits 16 n
       String.ofList (List.replicate (8-digits.length) '0' ++ digits))
@@ -307,7 +371,7 @@ private meta def checkSplitRoot (dir templates : System.FilePath) : IO Unit := d
   for (name, value) in [("NUM_QUERIES", SealPool.SplitRoot.queries), ("LOG_MAX", 24),
       ("NUM_INPUT_SLOTS", SealPool.SplitRoot.columns false),
       ("SLOT_FRI0", SealPool.SplitRoot.columns false),
-      ("D_SLOT", 15632), ("D_SLOT_LEN", 12 * SealPool.SplitRoot.columns false),
+      ("D_SLOT", 12656), ("D_SLOT_LEN", 12 * SealPool.SplitRoot.columns false),
       ("NUM_FRI_ROUNDS", SealPool.SplitRoot.columns true),
       ("CD_QUERIES", rootQueryOffset), ("PER_QUERY", rootQueryStride),
       ("CD_SIBLINGS", SealPool.SplitRoot.prefixSize)] do

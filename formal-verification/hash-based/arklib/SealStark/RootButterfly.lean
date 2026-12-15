@@ -16,6 +16,31 @@ abbrev base := 2^85
 def first (d : Digits) := d 0 + d 1 * base + d 2 * base^2
 def last (d : Digits) := d 3 + d 4 * base
 
+/-- One four-entry block of horner_v accumulates four products, each with
+five canonical terms per lane, and one canonical constant. -/
+theorem horner_lane : fieldSize + 20 * fieldSize^2 < base := by decide
+
+theorem horner_block (α v₀ v₁ v₂ v₃ r : Ext5) :
+    v₀ + α*v₁ + α^2*v₂ + α^3*v₃ + α^4*r =
+      v₀ + α*(v₁ + α*(v₂ + α*(v₃ + α*r))) := by ring
+
+/-- Model the four-at-a-time loop on values read from highest to lowest.
+The last zero to three entries use the one-at-a-time tail. -/
+def hornerGroups (α : Ext5) : List Ext5 → Ext5 → Ext5
+  | v₃ :: v₂ :: v₁ :: v₀ :: rest, r =>
+    hornerGroups α rest (v₀ + α*v₁ + α^2*v₂ + α^3*v₃ + α^4*r)
+  | tail, r => tail.foldl (fun acc v => v + α*acc) r
+
+theorem horner_groups (α : Ext5) (xs : List Ext5) (r : Ext5) :
+    hornerGroups α xs r = xs.foldl (fun acc v => v + α*acc) r := by
+  match xs with
+  | [] | [_] | [_, _] | [_, _, _] => rfl
+  | v₃ :: v₂ :: v₁ :: v₀ :: rest =>
+    rw [hornerGroups, horner_block]
+    simp only [List.foldl_cons]
+    exact horner_groups α rest _
+termination_by structural xs
+
 /-- Ten consecutive words, two per column of the challenge multiplication matrix. -/
 def table (cols : Fin 5 → Coeffs) : Fin 10 → YulWord.Word :=
   let a i := word (first fun j => (cols i j).val)

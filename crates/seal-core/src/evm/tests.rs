@@ -79,11 +79,22 @@ fn norm_inversion_and_periodic_coefficients() {
     let cols = air.periodic_columns().into_owned();
     let log_n = air.layout.rows.ilog2() as usize;
     let coeffs = sol::periodic_coefficients(&cols, log_n);
-    let z = EF::from_basis_coefficients_fn(|i| F::from_u32(1000 + i as u32));
-    let direct = constraints::periodic_at(&cols, log_n, z);
-    for (c, d) in coeffs.iter().zip(&direct) {
-        let v = c.iter().rev().fold(EF::ZERO, |acc, x| acc * z + *x);
-        assert_eq!(v, *d);
+    let plan = verifier_sol::PeriodicPlan::new(&cols, 1 << log_n);
+    let points = [
+        EF::ZERO,
+        EF::from_basis_coefficients_fn(|i| F::from_u32(1000 + i as u32)),
+        EF::from_basis_coefficients_fn(|_| -F::ONE),
+    ];
+    for z in points
+        .into_iter()
+        .chain((0..5).map(|_| random_ef(&mut rng)))
+    {
+        let direct = constraints::periodic_at(&cols, log_n, z);
+        assert_eq!(plan.eval(&cols, log_n, z), direct);
+        for (c, d) in coeffs.iter().zip(&direct) {
+            let v = c.iter().rev().fold(EF::ZERO, |acc, x| acc * z + *x);
+            assert_eq!(v, *d);
+        }
     }
 }
 

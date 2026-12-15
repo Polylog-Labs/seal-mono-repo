@@ -9,8 +9,45 @@ import {
   batchRehearsal,
   batchTiming,
   checkSettlementBinaries,
+  gasBinaries,
   takeAppBinaries,
 } from "../../lib/batch-qualification.ts";
+
+test("only a new gas measurement selects release binaries outside a deployment rehearsal", () => {
+  const measure = { "write-gas": true, binaries: "build dir" };
+  assert.deepEqual(
+    gasBinaries({ ...measure, threads: "1" }),
+    batchRehearsal("build dir", "1"),
+  );
+  assert.equal(gasBinaries({}), undefined);
+  assert.equal(gasBinaries({ "write-gas": true }), undefined);
+  assert.equal(
+    gasBinaries({ rehearsal: "run", binaries: "build dir" }),
+    undefined,
+  );
+  assert.throws(
+    () => gasBinaries({ ...measure, rehearsal: "run" }),
+    /cannot overwrite/,
+  );
+  assert.throws(() => gasBinaries({ binaries: "build dir" }), /Use --binaries/);
+  assert.throws(
+    () => gasBinaries({ ...measure, binaries: "" }),
+    /release directory/,
+  );
+  assert.throws(
+    () => gasBinaries({ ...measure, threads: "0" }),
+    /Expected 1 to 64/,
+  );
+  assert.throws(
+    () => gasBinaries({ "write-gas": true, threads: "1" }),
+    /Use --threads/,
+  );
+  assert.throws(
+    () =>
+      gasBinaries({ rehearsal: "run", binaries: "build dir", threads: "1" }),
+    /Use --threads/,
+  );
+});
 
 test("settlement checks outlast the full default or configured proof attempt", () => {
   assert.equal(settlementWaitMs(), 35 * 60_000);

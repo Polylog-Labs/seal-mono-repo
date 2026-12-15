@@ -17,9 +17,9 @@ abstract contract TransactP100TConstants {
     uint256 internal constant LOG_LDE = 19;
     uint256 internal constant LOG_TRACE = 8;
     uint256 internal constant TRACE_N = 256;
-    uint256 internal constant BABY = 16;
-    uint256 internal constant GIANT = 16;
-    uint256 internal constant LOG_GIANT = 4;
+    uint256 internal constant BABY = 32;
+    uint256 internal constant GIANT = 8;
+    uint256 internal constant LOG_GIANT = 3;
     uint256 internal constant TRACE_WIDTH = 207;
     uint256 internal constant POW_BITS = 22;
     uint256 internal constant NUM_OPENED = 514;

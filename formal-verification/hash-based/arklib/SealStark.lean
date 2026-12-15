@@ -71,6 +71,7 @@ import SealStark.NonceSearch
 import SealStark.RootQueryRows
 import SealStark.CompiledIndex
 import SealStark.RootInputMmcs
+import SealStark.RootLinear
 import SealStark.RootSplit
 import SealStark.RootDuplicateRows
 import SealStark.RootFoldBytes
