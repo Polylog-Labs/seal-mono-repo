@@ -6,7 +6,7 @@ import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
 import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
-import { unlockAccount } from "./fixtures/account-setup";
+import { openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { testXWingKey } from "../test-support/xwing-key";
@@ -201,11 +201,7 @@ async function reviewTransfer(page: Page) {
     committed: true,
   });
   await page.reload();
-  const unlock = page
-    .getByRole("banner")
-    .getByRole("button", { name: "Unlock", exact: true });
-  await expect(unlock).toBeVisible({ timeout: 60_000 });
-  await unlockAccount(page, FIXTURE_PASSWORD, unlock);
+  await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await page
     .getByRole("navigation", { name: "Main navigation" })
@@ -233,14 +229,7 @@ async function gasPage(page: Page) {
   await ethereum(page);
   await installPool(page, deployment);
   await page.goto("/");
-  await page
-    .getByRole("banner")
-    .getByRole("button", { name: "More", exact: true })
-    .click();
-  await page
-    .getByRole("navigation", { name: "More pages" })
-    .getByRole("button", { name: "Gas" })
-    .click();
+  await openPage(page, "Gas");
   await expect(
     page.getByRole("heading", { name: "Gas station" }),
   ).toBeVisible();

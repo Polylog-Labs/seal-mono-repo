@@ -10,9 +10,9 @@ test.beforeEach(async ({ page }) => {
 
 async function nextFrameNavigation(page: Page, label: string) {
   return page.evaluate(async (label) => {
-    // The top bar's page links, or its settings button.
+    // Select the visible navigation directly without warming a route on hover.
     const button = document.querySelector<HTMLButtonElement>(
-      `header .topnav-tabs .nav-item[aria-label="${label}"], header .topnav-icon[aria-label="${label}"]`,
+      `.mac-sidebar button[aria-label="${label}"], header .topnav-tabs .nav-item[aria-label="${label}"], header .topnav-icon[aria-label="${label}"]`,
     )!;
     button.click();
     await new Promise(requestAnimationFrame);

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import config from "../test-support/sepolia-config.json" with { type: "json" };
+import { accountSignup } from "./fixtures/account-setup";
 import { serveAaveRates } from "./public-rates-fixture";
 import { serveSwapQuotes } from "./swap-quote-fixture";
 
@@ -56,11 +57,11 @@ async function firstFrames(page: Page, label: string) {
         loading: string[];
         title?: string | null;
       }[] = [];
-      // The top bar's links and settings icon, the pages and tools folded into
+      // The sidebar, top bar links and settings icon, pages and tools folded into
       // its "More" menu, and the phone's bottom bar and its "More" list.
       const named = [
         ...document.querySelectorAll<HTMLButtonElement>(
-          "header .topnav-tabs .nav-item, header .topnav-icon, .nav-menu-page, .nav-menu-row, .mobile-nav button, .mobile-more-pages button",
+          ".mac-sidebar button.nav-item, header .topnav-tabs .nav-item, header .topnav-icon, .nav-menu-page, .nav-menu-row, .mobile-nav button, .mobile-more-pages button",
         ),
       ].filter((button) =>
         [label, mobileLabel].some(
@@ -141,14 +142,12 @@ for (const path of ["/", "/sandbox"]) {
         ).toBe(true);
       }
       await firstFrames(page, "Overview");
-      if (path === "/" && width === 390) {
+      if (path === "/") {
         // An unopened account has no figures to project.
         await expect(
           page.locator(".overview-assets, .activity-panel"),
         ).toHaveCount(0);
-        await expect(
-          page.getByRole("button", { name: "Get started" }),
-        ).toBeVisible();
+        await expect(accountSignup(page)).toBeVisible();
       } else {
         // Check the projection in a populated sandbox too, on both layouts.
         await expect(

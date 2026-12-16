@@ -9478,7 +9478,9 @@ export function PositionApp({
               }
             }
       }
-      walletButton={desktop && !access.session ? null : walletButton}
+      walletButton={
+        appShell && desktop && !access.session ? null : walletButton
+      }
       notifications={
         <NotificationsMenu
           session={session}
