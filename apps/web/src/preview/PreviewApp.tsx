@@ -9,6 +9,7 @@ import {
 import { PaymentDocument } from "../components/PaymentDocument";
 import { AssetPage, useAssetPage } from "../components/AssetPage";
 import { QuickActions, useQuickActionPages } from "../components/QuickActions";
+import { DemoNotifications } from "./DemoNotifications";
 import { DemoLimitOrders, DemoLimitOrderDialog } from "./DemoLimitOrders";
 import { readLandingDraft } from "../landing-draft";
 import {
@@ -761,6 +762,12 @@ export default function PreviewApp({
           })
         }
         incoming={incoming.length}
+        notifications={
+          <DemoNotifications
+            incoming={incoming.length}
+            view={() => open("receive")}
+          />
+        }
         celebration={celebration}
         walletButton={
           appShell ? null : (
@@ -980,7 +987,7 @@ export default function PreviewApp({
             assets={(growthToggle) => (
               <AssetList
                 table
-                heading={t("Your positions")}
+                heading={t("Your assets")}
                 headerAction={
                   <>
                     <RefreshBalances

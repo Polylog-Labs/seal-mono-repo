@@ -12,8 +12,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { t, say } from "../../../shared/i18n/core";
 import { useMobileLayout } from "../../../shared/use-phone-layout";
 import { ASSETS } from "../assets";
-import { blendedAssetApy } from "../asset-yield";
-import { formatTokenAmount } from "../token-amount";
+import { blendedAssetApy, dailyAssetEarnings } from "../asset-yield";
+import { formatTokenAmount, formatTokenNumber } from "../token-amount";
 import type { TokenSymbol } from "../types";
 import { appShell } from "../platform/shell";
 import { TokenBadge } from "./TokenBadge";
@@ -124,6 +124,7 @@ export function AssetPage({
 }) {
   const idle = total - earning;
   const net = blendedAssetApy(total, earning, apy);
+  const daily = dailyAssetEarnings(earning, decimals, apy);
   const units = (value: bigint) =>
     hidden ? "••••" : formatTokenAmount(value, decimals, symbol, "down");
   const amount = (value: bigint) =>
@@ -166,6 +167,16 @@ export function AssetPage({
             {net === undefined
               ? t("Rate unavailable")
               : `${(net * 100).toFixed(2)}% ${t("Net APY")}`}
+          </div>
+          <div className="asset-page-daily">
+            <span>{t("Estimated per day")}</span>
+            <strong>
+              {hidden
+                ? "••••"
+                : daily === undefined
+                  ? "—"
+                  : `${formatTokenNumber(daily, symbol, "nearest")} ${symbol}`}
+            </strong>
           </div>
           {pending > 0n && (
             <small>{t("{amount} pending", { amount: amount(pending) })}</small>

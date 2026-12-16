@@ -7413,7 +7413,7 @@ export function PositionApp({
             {view === "pool"
               ? t("Pool assets")
               : session
-                ? t("Your positions")
+                ? t("Your assets")
                 : t("Supported assets")}
           </h2>
           {view === "account" && (
@@ -9692,7 +9692,7 @@ export function PositionApp({
                       else selectAsset("withdraw", symbol);
                     }}
                     onAction={selectAsset}
-                    heading={session ? t("Your positions") : t("Your assets")}
+                    heading={t("Your assets")}
                     headerAction={
                       <>
                         {session && (

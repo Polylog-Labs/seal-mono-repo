@@ -1,3 +1,4 @@
+import { DocumentationLink } from "../components/DocumentationLink";
 import { t } from "../../../shared/i18n/core";
 import { ArrowRight } from "lucide-react";
 import type { PreviewDialogKind } from "./PreviewDialog";
@@ -26,6 +27,7 @@ export function SandboxAbout({
           "Demo prices are fixed. Earnings while away use your last saved net rate.",
         )}
       </p>
+      <DocumentationLink />
       <div className="setting-row">
         <div>
           <strong>{t("Start fresh")}</strong>

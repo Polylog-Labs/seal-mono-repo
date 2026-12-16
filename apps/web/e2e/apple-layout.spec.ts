@@ -689,7 +689,7 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   const layout = async () => {
     await expect(actions).toBeVisible({ visible: !mac });
     await expect(
-      positions.getByRole("heading", { name: "Your positions" }),
+      positions.getByRole("heading", { name: "Your assets" }),
     ).toBeVisible();
     await expect(positions.locator(".position-refresh")).toHaveCount(
       mac ? 1 : 0,

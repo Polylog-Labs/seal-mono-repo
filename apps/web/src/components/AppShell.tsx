@@ -29,6 +29,8 @@ import { fitNav, fullNav, sameFit, type NavFit } from "./nav-fit";
 import type { Config } from "../types";
 import { useOnlineStatus } from "../use-online-status";
 import { registerDock } from "../dock";
+import { DOCS } from "./DocumentationLink";
+import { appShell } from "../platform/shell";
 import { XMark, X_URL } from "./XLink";
 import { AccountAvatar } from "./account/AccountAvatar";
 import { selectedAccount } from "../account-access";
@@ -374,7 +376,9 @@ export function AppShell({
                   labelled={!fit.mobile}
                   pages={more}
                   links={
-                    fit.mobile ? undefined : [{ label: t("Docs"), href: DOCS }]
+                    fit.mobile || appShell
+                      ? undefined
+                      : [{ label: t("Docs"), href: DOCS }]
                   }
                   page={destination}
                   incoming={incoming}
@@ -549,9 +553,11 @@ export function AppShell({
                 ) : (
                   <a href="/?page=gas">{t("Gas")}</a>
                 )}
-                <a href={DOCS} target="_blank" rel="noopener noreferrer">
-                  {t("Docs")} <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
+                {!appShell && (
+                  <a href={DOCS} target="_blank" rel="noopener noreferrer">
+                    {t("Docs")} <ArrowUpRight size={12} aria-hidden="true" />
+                  </a>
+                )}
                 <a
                   href={X_URL}
                   target="_blank"
@@ -597,7 +603,6 @@ const OPENING: Record<Page, string> = {
   status: en("Opening status…"),
   relayers: en("Opening relayers…"),
 };
-const DOCS = "https://docs.sealpool.app/";
 /**
  * Pages always in the top bar's "More ⌄" on wide screens (and in the bottom
  * bar's More on phones), after any tabs the bar has no room for. The sandbox

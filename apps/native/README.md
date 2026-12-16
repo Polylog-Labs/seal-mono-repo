@@ -61,10 +61,17 @@ made natively instead of in WebAssembly.
   Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
   until you choose Unlock or an action that requires the account. Both apps wait for WebKit
   to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
-- **Private exports.** WebKit writes each file to private temporary storage. `share/` presents a
-  system share sheet on iOS or a Save panel on macOS. The page receives completion, cancellation
-  or failure for that exact export. Saving recovery information to an external service or sharing
-  it gives that destination access to the account.
+- **Sharing payments.** On iPhone, use the system share sheet. On Mac, choose Share payment file
+  for AirDrop, Mail, an installed sharing extension, or Save. The Mac receipt also offers Telegram
+  when the desktop client is available. It opens a recipient chooser with the address payment link.
+  The sender still chooses a recipient and confirms. Bearer links have a separate expiry flow.
+- **Private exports.** WebKit writes each export to a private temporary directory. The app keeps the
+  file until the system reports completion, cancellation or failure. Recovery files use the Save
+  panel on Mac. Sharing recovery information gives the destination access to the account.
+- **Overview.** Tap a payment notice to open Activity. On iPhone it stays on Overview while you
+  scroll and can be swiped away sideways. Open an asset for its balance, APY, estimated daily
+  earnings in that token and available actions. Pull down on Overview to refresh.
+- **Documentation.** Open Docs from Settings in either installed app.
 - **Sandbox.** Gas, Proof of funds, Status and Relayers are available in the
   demo. Their example data is local and the sample report cannot be signed.
 - **Reading size.** The iPhone app and mobile Safari follow increases in the system body

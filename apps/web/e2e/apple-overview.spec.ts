@@ -2,6 +2,7 @@ import { xwingPublicKey } from "@seal-pool/sdk";
 import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
+import { checkOrderTabs } from "./fixtures/orders-layout";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { installPool } from "./fixtures/seal-pool";
 import { shot } from "./fixtures/account-setup";
@@ -10,6 +11,14 @@ import mock from "../test-support/fork-deployment.ts";
 
 test.beforeEach(async ({ page }, info) => {
   if (info.project.name !== "Safari") await mockAppleBridge(page);
+});
+
+test("five orders are visible before scrolling and switching tabs preserves the height @mac", async ({
+  page,
+}) => {
+  const orders = await checkOrderTabs(page);
+  await orders.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shot(page, "Mac-Orders");
 });
 
 async function sandbox(page: Page) {
@@ -91,6 +100,9 @@ test("asset actions keep the selected sandbox token", async ({
   await row.getByRole("button", { name: /^USDT/ }).click();
   const asset = page.locator(".asset-page");
   await expect(asset).toContainText("2,500");
+  const daily = asset.locator(".asset-page-daily");
+  await expect(daily).toContainText("Estimated per day");
+  await expect(daily.locator("strong")).toHaveText(/^0\.\d+ USDT$/);
   await shot(page, info.project.name + "-Tether");
   for (const label of ["Deposit", "Withdraw"]) {
     await asset.getByRole("button", { name: label, exact: true }).click();

@@ -5,6 +5,7 @@
  * that is running.
  */
 import { useEffect, useState } from "react";
+import { DocumentationLink } from "./DocumentationLink";
 import { LegalLinks } from "./LegalLinks";
 import { appShell } from "../platform/shell";
 import type { NativeInfo } from "../platform/native";
@@ -49,6 +50,7 @@ export function AboutPanel() {
       <div className="panel-heading">
         <h2 id="about-seal">{t("About SEAL")}</h2>
       </div>
+      <DocumentationLink />
       {appShell && (
         <div className="setting-row">
           <div>

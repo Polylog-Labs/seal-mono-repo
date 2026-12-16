@@ -106,9 +106,7 @@
     padding: 0 24px;
     justify-content: space-between;
     border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 90%, transparent);
-    -webkit-backdrop-filter: blur(24px);
-    backdrop-filter: blur(24px);
+    background: var(--bg);
   }
   .mac-sidebar + .main-column .topbar.topnav::before {
     content: none;
@@ -175,6 +173,18 @@
   }
   .app-shell[data-platform="macos"] .balance-label {
     margin-top: 20px;
+  }
+  /* Give the amount more breathing room as the window grows. Keep the
+     invitation and locked states compact and fixed through startup. */
+  .app-shell[data-platform="macos"] .overview-top > [data-overview-balance] {
+    --balance-space: clamp(6px, 1.2vh, 14px);
+    padding-block: calc(22px + var(--balance-space))
+      calc(18px + var(--balance-space));
+  }
+  .app-shell[data-platform="macos"]
+    [data-overview-balance]
+    :is(.balance-label, .balance-card-bottom) {
+    margin-top: calc(20px + var(--balance-space));
   }
   .app-shell[data-platform="macos"] .balance-card-bottom {
     margin-top: 20px;

@@ -269,6 +269,9 @@ export function BalanceCard(props: BalanceCardProps) {
     <section
       ref={highlight}
       className={`balance-card ${pool ? "pool-balance-card" : ""}`}
+      data-overview-balance={
+        (interactiveHighlight && !locked && !firstVisit) || undefined
+      }
       aria-busy={loading}
     >
       <FlowingBackground variant={pool ? "pool" : "account"} />

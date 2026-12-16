@@ -72,6 +72,21 @@
   font-size: 15px;
   font-weight: 600;
 }
+.asset-page-daily {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.asset-page-daily strong {
+  color: var(--text);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .asset-page-actions {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
