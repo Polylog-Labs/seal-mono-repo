@@ -28,9 +28,12 @@ export async function checkDesktopOverview(page: Page) {
       },
     ),
   );
-  const gaps = bounds
+  const [before, betweenIcons, after] = bounds
     .slice(1)
     .map((box, i) => box.x - bounds[i].x - bounds[i].width);
-  expect(Math.min(...gaps)).toBeGreaterThan(0);
-  expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1);
+  expect(before).toBeCloseTo(after, 0);
+  expect(betweenIcons).toBeGreaterThan(0);
+  expect(betweenIcons).toBeLessThan(before);
+  expect(bounds[1].width).toBeGreaterThanOrEqual(38);
+  expect(bounds[2].width).toBeGreaterThanOrEqual(38);
 }

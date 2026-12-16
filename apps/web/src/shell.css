@@ -173,11 +173,12 @@
   gap: 10px;
   flex-shrink: 0;
 }
-/* Parts of the bar that fold into the menu as a group. */
+/* Icon buttons already have space on both sides of the glyph. Keep them
+   closer together than the adjacent network and deposit buttons. */
 .topnav .topnav-fold {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
 }
 .topnav-icon {
   width: 38px;

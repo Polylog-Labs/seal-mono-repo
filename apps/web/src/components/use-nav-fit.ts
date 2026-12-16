@@ -58,7 +58,6 @@ export function useNavFit(
       if (language) {
         remembered.current.language =
           widthOf(language) +
-          (parseFloat(getComputedStyle(language).marginLeft) || 0) +
           (parseFloat(getComputedStyle(language.parentElement!).columnGap) ||
             0);
         remembered.current.tools -= remembered.current.language;
