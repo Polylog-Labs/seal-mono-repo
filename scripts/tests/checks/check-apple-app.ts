@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { walletBuildRecord } from "../../lib/wallet-inputs.ts";
 import {
-  checkAppleExecutable,
+  checkAppleBinary,
   checkAppleWallet,
 } from "../../release/apple-wallet.ts";
 
@@ -88,14 +88,6 @@ async function bundle(path: string) {
     mac ? join(contents, "MacOS") : contents,
     info.CFBundleExecutable,
   );
-  const version = execFileSync("xcrun", ["vtool", "-show-build", executable], {
-    encoding: "utf8",
-  });
-  assert.equal(
-    version.match(/minos\s+(\S+)/)?.[1],
-    minimum,
-    "Minimum OS differs in executable",
-  );
   const required = ["NSCameraUsageDescription"];
   if (!mac) {
     required.push("NSFaceIDUsageDescription");
@@ -136,8 +128,13 @@ async function bundle(path: string) {
   const build = await checkAppleWallet(root, site, record, release);
   // Xcode moves the debug build's code into a dylib for simulator previews.
   const debug = executable + ".debug.dylib";
-  const binary = !release && !mac && existsSync(debug) ? debug : executable;
-  checkAppleExecutable(readFileSync(binary), record);
+  const simulator =
+    !mac && info.CFBundleSupportedPlatforms?.[0] === "iPhoneSimulator";
+  const target = mac ? "MACOS" : simulator ? "IOSSIMULATOR" : "IOS";
+  const binary = simulator && existsSync(debug) ? debug : executable;
+  if (binary !== executable)
+    await checkAppleBinary(executable, target, minimum);
+  await checkAppleBinary(binary, target, minimum, record);
   if (values.signed) checkSignature(path, mac);
   console.log(
     `${mac ? "macOS" : "iOS"} ${config.version}, minimum ${minimum}, ${build.target}, ${build.commit}${build.modified ? " (modified)" : ""}`,

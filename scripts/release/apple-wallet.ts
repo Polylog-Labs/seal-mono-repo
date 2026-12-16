@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../lib/deploy-plan.ts";
 import { walletBuildRecord } from "../lib/wallet-inputs.ts";
@@ -16,6 +17,47 @@ export function checkAppleExecutable(executable: Buffer, record: Buffer) {
   );
   if (JSON.parse(record.toString()).target === "mainnet")
     assert.ok(!smoke, "The mainnet app contains the smoke test script");
+}
+
+/** A universal app has a separate copy of the wallet for each processor.
+ * Inspect them independently so a current build cannot mask a stale one. */
+export async function checkAppleBinary(
+  path: string,
+  platform: "MACOS" | "IOS" | "IOSSIMULATOR",
+  minimum: string,
+  record?: Buffer,
+) {
+  async function check(file: string, arch: string) {
+    const version = execFileSync("xcrun", ["vtool", "-show-build", file], {
+      encoding: "utf8",
+    });
+    assert.equal(
+      version.match(/^\s+platform\s+(\S+)/m)?.[1],
+      platform,
+      "Wrong Apple platform for " + arch,
+    );
+    assert.equal(
+      version.match(/^\s+minos\s+(\S+)/m)?.[1],
+      minimum,
+      "Minimum OS differs in executable for " + arch,
+    );
+    // A simulator's debug launcher can have a separate library with the UI.
+    if (record) checkAppleExecutable(await readFile(file), record);
+  }
+  const arches = execFileSync("lipo", ["-archs", path], { encoding: "utf8" })
+    .trim()
+    .split(/\s+/);
+  if (arches.length === 1) return check(path, arches[0]);
+  const dir = await mkdtemp(join(tmpdir(), "seal-apple-"));
+  try {
+    for (const arch of arches) {
+      const slice = join(dir, "slice");
+      execFileSync("lipo", [path, "-thin", arch, "-output", slice]);
+      await check(slice, arch);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** Compare the packaged record with the UI just built, then check the

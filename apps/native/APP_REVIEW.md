@@ -47,6 +47,17 @@ npm run build:release:ios
 npm run build:release:mac
 ```
 
+The Mac task above builds for the current processor. For a universal inspection bundle
+on Apple silicon, add the Intel Rust target and build both versions together. The package
+check verifies the platform, minimum OS and bundled UI for each processor.
+
+```sh
+rustup target add x86_64-apple-darwin
+npm run build:release:ui
+npx tauri build --bundles app --target universal-apple-darwin --no-sign -- --locked
+npm run check:apple -- --release target/universal-apple-darwin/release/bundle/macos/SEAL.app
+```
+
 Create the distribution archives from the same clean source and production UI with the
 approved signing workflow. The development tasks rebuild the UI for Sepolia. Keep
 `dist-app` from the release build for comparison. For each exported app, run
