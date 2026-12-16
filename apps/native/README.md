@@ -38,16 +38,17 @@ made natively instead of in WebAssembly.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
   backup relayer, go to Restore, which keeps their history.
-- **Its own wallets.** The app has no browser extensions, so Connect wallet uses the account's own
-  Ethereum wallets (`apps/web/src/ethereum-wallets.ts`, `app-wallet.ts`): a new one gets a 12-word
-  seed phrase of its own, BIP-85 child n of the recovery words (the words make it again, and
-  exporting it reveals nothing of them), or one is imported from a seed phrase or a private key.
-  They are saved in the account (`ethereumWallets` in the account document), so the account file,
-  its backups and every client carry them; the website's Settings lists and exports them. Their
-  keys are in memory only while the account is unlocked. Before signing, the app shows the
-  actual request for approval. Locking cancels pending approvals.
+- **Transparent EOA addresses.** Connect wallet uses the account’s own Ethereum addresses
+  (`apps/web/src/ethereum-wallets.ts`, `app-wallet.ts`). Each account can add up to three.
+  The HD number stays with the address even when another address is removed.
+  SEAL derives a separate 12-word phrase for each address it creates, using that HD number
+  as the BIP-85 child index. Imported addresses use a seed phrase or private key.
+  The account document stores these wallets in `ethereumWallets`, so the encrypted
+  account file and its backups include imported wallets. Keep a current backup to restore
+  imports. Settings on the website also lists saved addresses and supports export.
+  Before signing, the app shows the request for approval. Locking cancels pending approvals.
   Disconnecting leaves the wallet saved. To reconnect after unlocking, tap the wallet icon
-  in the header or select **Connect** in **Settings → Ethereum wallets**.
+  in the header or select **Connect** in **Settings → Transparent EOA addresses**.
 - **Share to another device, by QR codes.** Settings → Share to another device moves the account
   to SEAL on a phone or another computer through the screen and the camera, with no network
   (`apps/web/src/account-transfer.ts`). The receiving device (Restore → Receive from another
@@ -68,23 +69,23 @@ made natively instead of in WebAssembly.
 - **Private exports.** WebKit writes each export to a private temporary directory. The app keeps the
   file until the system reports completion, cancellation or failure. Recovery files use the Save
   panel on Mac. Sharing recovery information gives the destination access to the account.
-- **Overview.** Tap a payment notice to open Activity. On iPhone it stays on Overview while you
-  scroll and can be swiped away sideways. Open an asset for its balance, APY, estimated daily
-  earnings in that token and available actions. Pull down on Overview to refresh.
+- **Overview.** Small digits after the cents show estimated interest between syncs. A saved
+  balance stays still until the first successful sync. Open an asset for its balance, APY,
+  estimated daily earnings in that token and available actions. The balance card has a plain
+  edge on iPhone. On Mac its edge follows the pointer and respects Reduce Motion.
+  Tap a green payment notice to open Activity. On iPhone it stays visible while you scroll
+  and can be swiped away sideways.
+- **Refresh.** Pull down on Overview to refresh on iPhone. The ring around the seal gives
+  progressively stronger taps as you pull, then one firm tap when it fills. Holding or easing
+  back is silent.
 - **Documentation.** Open Docs from Settings in either installed app.
-- **Sandbox.** Gas, Proof of funds, Status and Relayers are available in the
-  demo. Their example data is local and the sample report cannot be signed.
+- **Sandbox.** Gas uses public Ethereum and Base fee readings and the chosen price source.
+  It falls back to labeled examples offline. The demo relayer markup is illustrative.
+  Proof of funds, Status and Relayers use local examples. The sample report cannot be signed.
 - **Reading size.** The iPhone app and mobile Safari follow increases in the system body
   size. Reading text can double in size. Headings and buttons scale in smaller steps, and
   the tabs and live amounts stay compact. The picker beside **Your experience** jumps
   directly to a Settings section.
-- **Overview.** Small digits after the cents show estimated interest between syncs. A saved
-  balance stays still until the first successful sync. Pull down to refresh on a phone.
-  On iPhone, the ring around the seal gives progressively stronger taps as you
-  pull, then one firm tap when it fills. Holding or easing back is silent.
-  Tap a position to see its balance and APY and start an action in that asset.
-  The balance card has a plain edge on iPhone. On Mac its edge follows the
-  pointer and respects Reduce Motion. Incoming payments have a solid green rim.
 - **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
   windows. The button beside Settings remembers your preference for labels
   or icons. Opening a panel keeps that choice. Use ⌘1–6 for primary pages, ⌘, for
