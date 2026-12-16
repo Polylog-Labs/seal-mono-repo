@@ -1,15 +1,17 @@
-import { expect, test, type Page } from "./fixtures/test";
+import { expect, test, type Locator, type Page } from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool } from "./fixtures/seal-pool";
+import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
-import { accountDock, DEVICE_PASSWORD } from "./fixtures/account-setup";
+import { accountDock, DEVICE_PASSWORD, shot } from "./fixtures/account-setup";
 
 // These cases reveal a synthetic recovery phrase. Keep it out of screenshots and traces.
 test.use({ trace: "off", screenshot: "off" });
-test.beforeEach(({ page }) => mockAppleBridge(page));
+test.beforeEach(async ({ page }, info) => {
+  if (info.project.name !== "Safari") await mockAppleBridge(page);
+});
 
 async function openSettings(page: Page, platform: string) {
   if (platform === "macOS")
@@ -20,6 +22,120 @@ async function openSettings(page: Page, platform: string) {
   else await navigateMobile(page, "Settings");
 }
 
+async function checkWordLayout(page: Page, count: number) {
+  const words = page.locator(".recovery-word");
+  await expect(words).toHaveCount(count);
+  // Report just the result, never the contents of the list.
+  expect(
+    await words.evaluateAll((nodes) =>
+      nodes.every((node) => {
+        const cell = node.parentElement!;
+        const box = cell.getBoundingClientRect();
+        const text = node.getBoundingClientRect();
+        return (
+          text.width > 0 &&
+          text.left >= box.left &&
+          text.right <= box.right &&
+          box.left >= 0 &&
+          box.right <= window.innerWidth
+        );
+      }),
+    ),
+  ).toBe(true);
+}
+
+// Check the first frame a user can act on. Scrolling first misses
+// controls covered by the fixed phone tabs.
+async function expectReachable(button: Locator) {
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      button.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return element.contains(
+          document.elementFromPoint(
+            rect.left + rect.width / 2,
+            rect.bottom - 2,
+          ),
+        );
+      }),
+    )
+    .toBe(true);
+}
+
+async function background(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+async function createAccount(page: Page) {
+  await page.getByRole("button", { name: "Get started", exact: true }).click();
+  const dock = accountDock(page);
+  const password = dock.getByRole("button", { name: "Use device password" });
+  if (await password.isVisible()) await password.click();
+  await dock
+    .getByLabel("Device password", { exact: true })
+    .fill(DEVICE_PASSWORD);
+  await dock
+    .getByLabel("Confirm device password", { exact: true })
+    .fill(DEVICE_PASSWORD);
+  await dock
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  return dock;
+}
+
+test("recovery stays available when the first network sync fails", async ({
+  page,
+}, info) => {
+  await installPool(page, mock);
+  let requests = 0;
+  let offline = true;
+  await page.route(rpcUrl, (route) => {
+    if (!offline) return route.fallback();
+    requests++;
+    return route.abort("internetdisconnected");
+  });
+  const dock = await createAccount(page);
+  await expect.poll(() => requests).toBeGreaterThan(0);
+  const browser = info.project.name === "Safari";
+  if (!browser)
+    await expect(page.locator("html")).toHaveAttribute("data-copies", /^[1-9]/);
+  const later = dock.getByRole("button", { name: "Do this later" });
+  const save = dock.getByRole("button", { name: /^Save recovery file/ });
+  await expect(later).toBeVisible();
+  await expect(dock.locator(".recovery-word")).toHaveCount(0);
+  await shot(page, info.project.name + "-Recovery");
+  await expectReachable(save);
+  await expectReachable(later);
+
+  await later.click({ timeout: 5000 });
+  await expect(dock).toBeHidden();
+  const retry = page.getByRole("button", { name: "Retry balance sync" });
+  await expect(retry).toBeVisible();
+  await expectReachable(retry);
+  await expect(
+    page.getByRole("dialog", { name: "Request status" }),
+  ).toHaveCount(0);
+  const details = page.locator(".balance-retry details");
+  await expect(details).toContainText(/RPC|network|request/i);
+  await shot(page, info.project.name + "-Retry");
+  await details.locator("summary").click();
+  await expect(details).toHaveAttribute("open", "");
+  await details.locator("summary").click();
+  offline = false;
+  await retry.click();
+  await expect(page.getByTestId("private-balance")).toContainText("$0");
+  await expect(details).toHaveCount(0);
+});
+
 test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
   test("a cancelled export preserves the reminder and the relayer waits for consent", async ({
     page,
@@ -27,43 +143,17 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     const store = fakeRelayer();
     await installBackupRelayer(page, store);
     await page.goto("/");
-    await page
-      .getByRole("button", { name: "Get started", exact: true })
-      .click();
-    const dock = accountDock(page);
-    await dock
-      .getByLabel("Device password", { exact: true })
-      .fill(DEVICE_PASSWORD);
-    await dock
-      .getByLabel("Confirm device password", { exact: true })
-      .fill(DEVICE_PASSWORD);
-    await dock
-      .getByRole("button", { name: "Create account", exact: true })
-      .click();
+    const dock = await createAccount(page);
     const reveal = dock.getByRole("button", { name: "Show my recovery words" });
-    await expect(reveal).toBeVisible();
-    await reveal.click();
-    await expect(
-      dock.locator(".recovery-words:not(.concealed) li"),
-    ).toHaveCount(24);
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hidden", {
-        configurable: true,
-        value: true,
-      });
-      document.dispatchEvent(new Event("visibilitychange"));
-      Reflect.deleteProperty(document, "hidden");
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect(reveal).toBeVisible();
-    expect(
-      await dock
-        .locator(".recovery-word")
-        .evaluateAll((words) =>
-          words.every((word) => /^•+$/.test(word.textContent ?? "")),
-        ),
-    ).toBe(true);
     const save = dock.getByRole("button", { name: "Save recovery file (PDF)" });
+    await expectReachable(reveal);
+    const words = dock.locator(".recovery-word");
+    await expect(words).toHaveCount(0);
+    await reveal.click();
+    await checkWordLayout(page, 24);
+    await background(page);
+    await expect(reveal).toBeVisible();
+    await expect(words).toHaveCount(0);
     await save.click();
     await expect(dock.getByRole("alert")).toContainText("Saving cancelled.");
     await expect(
@@ -97,6 +187,51 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       section.getByRole("button", { name: "Turn on", exact: true }),
     ).toBeVisible();
     expect(store.writes).toHaveLength(1);
+  });
+
+  test("wallet export reveals only the requested secret and conceals it on background", async ({
+    page,
+  }, info) => {
+    await installPool(page, mock);
+    const dock = await createAccount(page);
+    await dock.getByRole("button", { name: "Do this later" }).click();
+    const copies = page.locator("html");
+    await expect(copies).toHaveAttribute("data-copies", "1");
+    await page
+      .getByRole("button", { name: "Deposit assets", exact: true })
+      .click();
+    const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
+    await deposit.getByRole("button", { name: "Connect wallet" }).click();
+    const make = page.getByRole("button", { name: /^Make a new wallet/ });
+    await make.click();
+    await expect(make).toBeHidden();
+    await expect(copies).toHaveAttribute("data-copies", "2");
+    await deposit.getByRole("button", { name: "Close dialog" }).click();
+    await openSettings(page, info.project.name);
+    const wallets = page.getByRole("region", { name: /Ethereum wallets/ });
+    await wallets.getByRole("button", { name: "Export", exact: true }).click();
+    const show = wallets.getByRole("button", { name: "Show seed phrase" });
+    const key = wallets.locator(".wallet-export-key code");
+    const words = wallets.locator(".recovery-word");
+    await expect(show).toBeVisible();
+    await expect(words).toHaveCount(0);
+    await expect(key).toHaveCount(0);
+    await show.click();
+    await checkWordLayout(page, 12);
+    await expect(key).toHaveCount(0);
+    await wallets
+      .getByRole("button", { name: "Show the private key instead" })
+      .click();
+    await expect(words).toHaveCount(0);
+    await expect(key).toHaveCount(1);
+    await wallets.getByRole("button", { name: "Hide private key" }).click();
+    await expect(key).toHaveCount(0);
+    await show.click();
+    await checkWordLayout(page, 12);
+    await background(page);
+    await expect(show).toBeVisible();
+    await expect(words).toHaveCount(0);
+    await expect(key).toHaveCount(0);
   });
 
   test("biometric cancellation, locked launch, unlock and failed removal are recoverable", async ({

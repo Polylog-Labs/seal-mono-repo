@@ -365,6 +365,7 @@ export default function AppWalletPanel({
         </>
       ) : exporting ? (
         <EthereumWalletExport
+          key={exporting.address}
           record={exporting}
           records={records}
           done={() => setMode("list")}

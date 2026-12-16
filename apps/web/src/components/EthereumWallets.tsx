@@ -4,8 +4,9 @@
  * imports them (AppWalletPanel.tsx); the website shows those an account file brought.
  */
 import { useEffect, useState } from "react";
-import { Copy, Eye, EyeOff, KeyRound } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, KeyRound } from "lucide-react";
 import { AddressAvatar } from "./AddressAvatar";
+import { WordDisclosure } from "./account/WordDisclosure";
 import { CopyButton } from "./CopyButton";
 import {
   keptWallets,
@@ -29,40 +30,53 @@ export function EthereumWalletExport({
   records: EthereumWalletRecord[];
   done: () => void;
 }) {
-  const [secrets, setSecrets] = useState<ReturnType<typeof walletExport>>();
-  const [keyShown, setKeyShown] = useState(record.kind === "key");
-  const [copied, setCopied] = useState<"phrase" | "key">();
+  const [shown, setShown] = useState<{
+    kind: "phrase" | "key";
+    text: string;
+    accountNumber?: number;
+    copied?: boolean;
+  }>();
+  const copied = !!shown?.copied;
   const [error, setError] = useState("");
-  const words =
-    record.kind === "key" ? 0 : (record.phrase?.split(" ").length ?? 12);
-  const shown = secrets?.phrase?.split(" ");
+  const phrase = shown?.kind === "phrase" ? shown : undefined;
+  const key = shown?.kind === "key" ? shown.text : undefined;
+  const offerKey = record.kind !== "key" && !key;
 
+  function hide() {
+    setShown(undefined);
+    setError("");
+  }
   useEffect(() => {
-    const hide = () => {
-      if (!document.hidden) return;
-      setSecrets(undefined);
-      setCopied(undefined);
-      setKeyShown(record.kind === "key");
+    const conceal = () => {
+      if (document.hidden) hide();
     };
-    document.addEventListener("visibilitychange", hide);
-    return () => document.removeEventListener("visibilitychange", hide);
-  }, [record.kind]);
+    document.addEventListener("visibilitychange", conceal);
+    return () => document.removeEventListener("visibilitychange", conceal);
+  }, []);
 
-  function show() {
+  function show(kind: "phrase" | "key") {
+    hide();
     try {
-      setSecrets(walletExport(record));
-      setError("");
+      const exported = walletExport(record);
+      if (kind === "key") setShown({ kind, text: exported.privateKey });
+      else if (exported.phrase)
+        setShown({
+          kind,
+          text: exported.phrase,
+          accountNumber: exported.accountNumber,
+        });
     } catch (failure) {
       setError((failure as Error).message);
     }
   }
-  async function copy(what: "phrase" | "key") {
-    if (!secrets) return;
-    setCopied(undefined);
+  async function copy() {
+    if (!shown) return;
     setError("");
     try {
-      await copyText(what === "phrase" ? secrets.phrase! : secrets.privateKey);
-      setCopied(what);
+      await copyText(shown.text);
+      setShown((current) =>
+        current === shown ? { ...shown, copied: true } : current,
+      );
     } catch (failure) {
       setError((failure as Error).message);
     }
@@ -74,109 +88,71 @@ export function EthereumWalletExport({
         <strong>{say(walletName(record, records))}</strong>
         <span translate="no">{record.address}</span>
       </p>
-      {words > 0 && (
-        <div className="recovery-words-panel">
-          {shown && (
-            <div className="recovery-words-head">
-              <span>{t("Seed phrase, {count} words", { count: words })}</span>
-              <span className="recovery-words-tools">
-                <button
-                  type="button"
-                  className="recovery-words-toggle"
-                  onClick={() => void copy("phrase")}
-                >
-                  <Copy size={12} aria-hidden="true" /> {t("Copy")}
-                </button>
-                <button
-                  type="button"
-                  className="recovery-words-toggle"
-                  onClick={() => {
-                    setSecrets(undefined);
-                    setCopied(undefined);
-                  }}
-                >
-                  <EyeOff size={12} aria-hidden="true" /> {t("Hide")}
-                </button>
-              </span>
-            </div>
-          )}
-          <ol
-            className={`recovery-words${shown ? "" : " concealed"}`}
-            style={{
-              gridTemplateRows: `repeat(${Math.ceil(words / 3)}, auto)`,
-            }}
-            translate="no"
-            dir="ltr"
-            aria-hidden={!shown}
-          >
-            {Array.from({ length: words }, (_, index) => (
-              <li key={index}>
-                <span className="recovery-word-number">{index + 1}</span>
-                <span className="recovery-word">
-                  {shown?.[index] ?? "•".repeat(5)}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {!shown && (
-            <div className="recovery-words-cover">
-              <button
-                type="button"
-                className="button secondary small-button"
-                onClick={show}
-              >
-                <Eye size={14} aria-hidden="true" /> {t("Show seed phrase")}
-              </button>
-              <span>{t("Make sure no one can see your screen.")}</span>
-            </div>
-          )}
-        </div>
+      {record.kind !== "key" && (
+        <WordDisclosure
+          wallet
+          words={phrase?.text.split(" ")}
+          copied={copied}
+          onShow={() => show("phrase")}
+          onHide={hide}
+          onCopy={() => void copy()}
+        />
       )}
-      {secrets?.accountNumber !== undefined && (
+      {phrase?.accountNumber !== undefined && (
         <p className="field-note">
-          {secrets.accountNumber === 1
+          {phrase.accountNumber === 1
             ? t(
                 "In another wallet, import this seed phrase: this wallet is its first account.",
               )
             : t(
                 "In another wallet, import this seed phrase: this wallet is its account {number}.",
-                { number: secrets.accountNumber },
+                { number: phrase.accountNumber },
               )}
         </p>
       )}
-      {words > 0 && !keyShown ? (
+      <div
+        className={offerKey ? "wallet-export-key-toggle" : "wallet-export-key"}
+      >
+        {!offerKey && <span>{t("Private key")}</span>}
         <button
           type="button"
-          className="text-button wallet-export-key-toggle"
-          onClick={() => setKeyShown(true)}
+          className={offerKey ? "text-button" : "recovery-words-toggle"}
+          aria-expanded={!!key}
+          onClick={key ? hide : () => show("key")}
         >
-          {t("Show the private key instead")}
-        </button>
-      ) : (
-        <div className="wallet-export-key">
-          <span>{t("Private key")}</span>
-          {secrets ? (
+          {key ? (
             <>
-              <code translate="no">{secrets.privateKey}</code>
-              <button
-                type="button"
-                className="recovery-words-toggle"
-                onClick={() => void copy("key")}
-              >
-                <Copy size={12} aria-hidden="true" /> {t("Copy")}
-              </button>
+              <EyeOff size={16} aria-hidden="true" /> {t("Hide private key")}
             </>
           ) : (
+            <>
+              <Eye size={16} aria-hidden="true" />{" "}
+              {offerKey
+                ? t("Show the private key instead")
+                : t("Show private key")}
+            </>
+          )}
+        </button>
+        {key && (
+          <>
+            <code translate="no" dir="ltr">
+              {key}
+            </code>
             <button
               type="button"
-              className="button secondary small-button"
-              onClick={show}
+              className="recovery-words-toggle"
+              onClick={() => void copy()}
             >
-              <Eye size={14} aria-hidden="true" /> {t("Show private key")}
+              {copied ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Copy size={16} aria-hidden="true" />
+              )}{" "}
+              {copied ? t("Copied") : t("Copy")}
             </button>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
       {copied && (
         <p className="field-note" role="status">
           {t(
@@ -245,6 +221,7 @@ export function EthereumWalletsSettings({
       </p>
       {open ? (
         <EthereumWalletExport
+          key={open.address}
           record={open}
           records={records}
           done={() => setExporting(undefined)}

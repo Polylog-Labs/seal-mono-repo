@@ -1,50 +1,22 @@
 /**
  * The SEAL app's recovery step. The app keeps the account itself (account-folder-backup.ts), so
- * nothing has to be downloaded and nothing is checked: the 24 words show on screen, to copy or
+ * nothing has to be downloaded and nothing is checked: the 24 words open on request to copy or
  * write down, and the recovery PDF is one tap away. It is the website's own file, so it restores
  * the account on the website or in the app. Saving the PDF or copying the words records
  * `recoverySavedAt`, which ends the reminders (account-root.ts `recoveryKept`); the app never
  * holds a deposit back for it.
  */
 import { useEffect, useState } from "react";
-import {
-  Check,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  NotebookPen,
-  ShieldAlert,
-} from "lucide-react";
+import { Check, Download, NotebookPen, ShieldAlert } from "lucide-react";
 import type { Config, Session } from "../../types";
 import { recoveryPhrase } from "../../private-account";
 import { copyText } from "../../clipboard";
 import { downloadRecoveryFile, recordRecoverySaved } from "./CreateAccountFlow";
 import { accountError } from "./account-actions";
 import { Working } from "./AccountFlowParts";
+import { WordDisclosure } from "./WordDisclosure";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
-
-/** The 24 words as numbered tiles, down three columns; blank until shown. */
-function WordGrid({ words }: { words?: string[] }) {
-  return (
-    <ol
-      className={`recovery-words${words ? "" : " concealed"}`}
-      translate="no"
-      dir="ltr"
-      aria-hidden={!words}
-    >
-      {Array.from({ length: 24 }, (_, index) => (
-        <li key={index}>
-          <span className="recovery-word-number">{index + 1}</span>
-          <span className="recovery-word">
-            {words?.[index] ?? "•".repeat(5)}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 export function RecoveryWordsSteps({
   config,
@@ -94,6 +66,7 @@ export function RecoveryWordsSteps({
     });
   const savePdf = () =>
     void act(en("Preparing your recovery file…"), async () => {
+      setWords(undefined);
       const { savedAt } = await downloadRecoveryFile(session, config);
       await recordRecoverySaved(session, savedAt);
       setPdf(true);
@@ -124,58 +97,24 @@ export function RecoveryWordsSteps({
     </p>
   );
   return (
-    <div className="account-step recovery-words-step">
-      <span className="account-step-icon">
-        <NotebookPen size={22} />
-      </span>
-      <h3>{t("Your 24 recovery words")}</h3>
+    <div className="account-step recovery-step">
+      <h3>
+        <NotebookPen size={20} aria-hidden="true" />
+        {t("Your 24 recovery words")}
+      </h3>
       <p>
         {t(
           "They restore this account on any device, in the app or on the website. Save them as a PDF, or copy them somewhere safe.",
         )}
       </p>
-      <div className="recovery-words-panel">
-        {words && (
-          <div className="recovery-words-head">
-            <span>{t("In order, down each column")}</span>
-            <span className="recovery-words-tools">
-              <button
-                type="button"
-                className="recovery-words-toggle"
-                onClick={() => void copy()}
-              >
-                {copied ? (
-                  <Check size={14} aria-hidden="true" />
-                ) : (
-                  <Copy size={14} aria-hidden="true" />
-                )}{" "}
-                {copied ? t("Copied") : t("Copy")}
-              </button>
-              <button
-                type="button"
-                className="recovery-words-toggle"
-                onClick={() => setWords(undefined)}
-              >
-                <EyeOff size={14} aria-hidden="true" /> {t("Hide")}
-              </button>
-            </span>
-          </div>
-        )}
-        <WordGrid words={words} />
-        {!words && (
-          <div className="recovery-words-cover">
-            <button
-              type="button"
-              className="button secondary small-button"
-              disabled={!!working || session.locked}
-              onClick={show}
-            >
-              <Eye size={15} aria-hidden="true" /> {t("Show my recovery words")}
-            </button>
-            <span>{t("Make sure nobody can see your screen.")}</span>
-          </div>
-        )}
-      </div>
+      <WordDisclosure
+        words={words}
+        copied={copied}
+        disabled={!!working || session.locked}
+        onShow={show}
+        onHide={() => setWords(undefined)}
+        onCopy={() => void copy()}
+      />
       <p className="account-warning" role="note">
         <ShieldAlert size={16} aria-hidden="true" />
         <span>
@@ -214,7 +153,7 @@ export function RecoveryWordsSteps({
         {!kept && (
           <button
             type="button"
-            className="text-button recovery-later"
+            className="text-button"
             disabled={!!working}
             onClick={later ?? done}
           >

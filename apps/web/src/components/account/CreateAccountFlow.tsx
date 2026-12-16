@@ -205,7 +205,7 @@ function RecoveryPdfSteps({
   const skip = later && (
     <button
       type="button"
-      className="button secondary full-width"
+      className={step === 0 ? "text-button" : "button secondary full-width"}
       disabled={!!working}
       onClick={later}
     >
@@ -215,11 +215,11 @@ function RecoveryPdfSteps({
   return (
     <>
       {step === 0 && (
-        <div className="account-step">
-          <span className="account-step-icon">
-            <Download size={22} />
-          </span>
-          <h3>{t("Save your recovery file")}</h3>
+        <div className="account-step recovery-step">
+          <h3>
+            <Download size={20} aria-hidden="true" />
+            {t("Save your recovery file")}
+          </h3>
           <p>
             {t(
               "This PDF contains your 24 recovery words. Save it before receiving money. You’ll need to check it before your first deposit.",
@@ -234,15 +234,18 @@ function RecoveryPdfSteps({
               />
             </span>
           </p>
-          <button
-            type="button"
-            className="button primary full-width"
-            disabled={!!working || session.locked}
-            onClick={download}
-          >
-            <Download size={16} /> {t("Save recovery file")}
-          </button>
-          {skip}
+          <div className="recovery-actions">
+            <button
+              type="button"
+              className="button primary full-width"
+              disabled={!!working || session.locked}
+              onClick={download}
+            >
+              <Download size={16} aria-hidden="true" />{" "}
+              {t("Save recovery file")}
+            </button>
+            {skip}
+          </div>
         </div>
       )}
       {step === 1 && (

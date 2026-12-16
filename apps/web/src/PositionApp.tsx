@@ -2008,6 +2008,27 @@ export function PositionApp({
     if (!mount.current || next.locked) return;
     setActiveAccount({ session: next, wallet: client });
   }
+  function startBalanceSync(next: Session) {
+    syncAttempt.current = next;
+    setSyncing(true);
+    const task = syncAccount(next);
+    pendingSync.current = task;
+    void task
+      .catch((failure) => {
+        if (mount.current && !next.locked && syncAttempt.current === next)
+          showSyncError(failure);
+      })
+      .finally(() => {
+        if (pendingSync.current === task) pendingSync.current = undefined;
+        if (mount.current && syncAttempt.current === next) setSyncing(false);
+      });
+  }
+  function retryBalanceSync() {
+    const next = access.session;
+    if (!next || next.locked || working.current || pendingSync.current) return;
+    clearSyncError();
+    startBalanceSync(next);
+  }
   useEffect(() => {
     const next = access.session;
     if (syncAttempt.current !== next) clearSyncError();
@@ -2035,24 +2056,12 @@ export function PositionApp({
       setIntentRows([]);
       setUnsentOrders({});
     }
-    syncAttempt.current = next;
     setAccountSyncedAt(0);
     setBalances({});
     setInFlightFunds({});
     setBalancesKnown(false);
     setSavedNotes(undefined);
-    setSyncing(true);
-    const task = syncAccount(next);
-    pendingSync.current = task;
-    void task
-      .catch((failure) => {
-        if (mount.current && !next.locked && syncAttempt.current === next)
-          showSyncError(failure);
-      })
-      .finally(() => {
-        if (pendingSync.current === task) pendingSync.current = undefined;
-        if (mount.current && syncAttempt.current === next) setSyncing(false);
-      });
+    startBalanceSync(next);
   }, [access.session]);
   useEffect(() => {
     const kind = initialWallet?.kind;
@@ -7703,6 +7712,39 @@ export function PositionApp({
     const timer = setTimeout(() => setPricesSlow(true), SLOW_FIRST_PRICE_MS);
     return () => clearTimeout(timer);
   }, [awaitingFirstPrice]);
+  const status = overviewStatus({
+    locked: savedLocked,
+    open: Boolean(access.session),
+    synced: balancesShown,
+    syncing,
+    incoming: incoming.length,
+    update: appUpdate.update,
+    empty: positions.every((p) => (balances[p.id]?.assets ?? 0n) === 0n),
+  });
+  const inlineSyncError =
+    viewingPortfolio &&
+    status.kind === "retry" &&
+    typeof requestError !== "string"
+      ? requestError.sync
+      : "";
+  const balanceRetry = status.kind === "retry" && (
+    <div className="balance-retry">
+      <button
+        className="button primary"
+        disabled={accountBusy || refreshing}
+        onClick={retryBalanceSync}
+      >
+        <RefreshCw size={16} aria-hidden="true" />
+        {t("Retry balance sync")}
+      </button>
+      {inlineSyncError && (
+        <details>
+          <summary>{t("Details")}</summary>
+          {say(inlineSyncError)}
+        </details>
+      )}
+    </div>
+  );
   const accountBalance = (
     <BalanceCard
       balance={accountFigures.balance}
@@ -7718,6 +7760,7 @@ export function PositionApp({
       valuationComplete={accountFigures.valuationComplete}
       ratesLoading={accountFigures.ratesLoading}
       unavailable={accountFigures.unavailable}
+      unavailableAction={mobile && balanceRetry}
       loading={accountOpening || balancesLoading}
       valuationNote={
         !balancesShown || hidden
@@ -7801,15 +7844,6 @@ export function PositionApp({
       }
     />
   );
-  const status = overviewStatus({
-    locked: savedLocked,
-    open: Boolean(access.session),
-    synced: balancesShown,
-    syncing,
-    incoming: incoming.length,
-    update: appUpdate.update,
-    empty: positions.every((p) => (balances[p.id]?.assets ?? 0n) === 0n),
-  });
   const now = Date.now();
   const hint =
     notes?.since !== undefined && lastDeposit
@@ -7900,24 +7934,17 @@ export function PositionApp({
         }
       />
     ) : status.kind === "retry" ? (
-      <AccountWelcome
-        illustration={welcomeArt(illustrations.overview)}
-        badge={t("PRIVATE SAVINGS")}
-        title={t("Your private account")}
-        description={t(
-          "Your balances haven’t loaded. Try again to read them from the chain.",
-        )}
-        action={
-          <button
-            className="button primary"
-            disabled={accountBusy}
-            onClick={unlock}
-          >
-            <WalletIcon size={17} />
-            {t("Retry balance sync")}
-          </button>
-        }
-      />
+      mobile ? null : (
+        <AccountWelcome
+          illustration={welcomeArt(illustrations.overview)}
+          badge={t("PRIVATE SAVINGS")}
+          title={t("Your private account")}
+          description={t(
+            "Your balances haven’t loaded. Try again to read them from the chain.",
+          )}
+          action={balanceRetry}
+        />
+      )
     ) : status.kind === "collect" ? (
       <AccountWelcome
         badge={t("PAYMENT RECEIVED")}
@@ -10334,8 +10361,11 @@ export function PositionApp({
           close={() => setActionDialog(undefined)}
         />
       )}
+      {/* A background read must not cover setup or its own retry card. */}
       {!actionModal &&
         !receiveModal &&
+        !inlineSyncError &&
+        (!accountPanel || typeof requestError === "string") &&
         (feedbackError || (busy && progressTitle)) && (
           <Modal
             compact

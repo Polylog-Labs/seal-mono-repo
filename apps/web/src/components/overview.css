@@ -7,6 +7,46 @@
   }
 }
 
+.balance-retry {
+  margin-top: 16px;
+}
+.balance-retry details {
+  max-width: 32ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.balance-retry summary {
+  padding-block: 12px;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.balance-card .balance-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 4px 16px;
+}
+.balance-card .balance-retry .button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  background: #f4f8ff;
+  border: 0;
+  border-radius: 999px;
+  color: #0c3978;
+}
+.balance-card .balance-retry details {
+  color: #bad1ee;
+}
+.balance-card .balance-retry summary {
+  color: #ebf4ff;
+}
+
 .account-intro {
   grid-area: privacy;
   align-content: center;

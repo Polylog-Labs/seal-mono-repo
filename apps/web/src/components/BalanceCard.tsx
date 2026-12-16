@@ -73,6 +73,8 @@ export interface BalanceCardProps {
   ratesLoading?: boolean;
   unavailable?: boolean;
   unavailableLabel?: string;
+  /** A failed first sync needs a retry in reach of the missing balance. */
+  unavailableAction?: ReactNode;
   /** No account is open: the card keeps its layout, with a lock for figures. */
   locked?: boolean;
   /** Opens or unlocks the account from the locked balance. */
@@ -383,9 +385,10 @@ export function BalanceCard(props: BalanceCardProps) {
         )}
       </div>
       {invitation && <LegalLinks />}
-      {!compact && !((mobile || appShell) && locked) && (
-        <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
-      )}
+      {props.unavailableAction ||
+        (!compact && !((mobile || appShell) && locked) && (
+          <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
+        ))}
     </section>
   );
 }
