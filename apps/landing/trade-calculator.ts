@@ -150,14 +150,13 @@ function drawChart(chart: SVGSVGElement, { inputs, result }: TradeEstimate) {
       class: "trade-chart-liquidation",
     });
   }
-  for (const value of [minimum, 0, maximum]) {
-    if (value === 0 && (minimum === 0 || maximum === 0)) continue;
+  for (const value of new Set([minimum, 0, maximum])) {
     shape("line", {
       x1: left,
       x2: right,
       y1: y(value),
       y2: y(value),
-      class: "trade-chart-grid",
+      class: value === 0 ? "trade-chart-grid zero" : "trade-chart-grid",
     });
     shape(
       "text",
@@ -168,26 +167,6 @@ function drawChart(chart: SVGSVGElement, { inputs, result }: TradeEstimate) {
         class: "trade-chart-label",
       },
       `${value < 0 ? "−" : ""}$${compact.format(Math.abs(value))}`,
-    );
-  }
-  // A zero line is always present, including positions with no losses in the plot.
-  if (minimum === 0 || maximum === 0) {
-    shape("line", {
-      x1: left,
-      x2: right,
-      y1: y(0),
-      y2: y(0),
-      class: "trade-chart-grid",
-    });
-    shape(
-      "text",
-      {
-        x: left - 8,
-        y: y(0) + 4,
-        "text-anchor": "end",
-        class: "trade-chart-label",
-      },
-      "$0",
     );
   }
   shape("line", {
@@ -210,6 +189,14 @@ function drawChart(chart: SVGSVGElement, { inputs, result }: TradeEstimate) {
         `${index ? "L" : "M"}${x(point.price).toFixed(2)},${y(point.pnl).toFixed(2)}`,
     )
     .join(" ");
+  // Profit and loss meet at zero. Shade only the plotted, pre-liquidation prices.
+  chart
+    .querySelector("#trade-pnl-colors")!
+    .setAttribute("gradientTransform", `translate(0 ${y(0)})`);
+  shape("path", {
+    d: `${path} V${y(0)} H${x(outcomes[0].price)} Z`,
+    class: "trade-chart-area",
+  });
   shape("path", { d: path, class: "trade-chart-line" });
   if (!result.expected.liquidated) {
     shape("circle", {

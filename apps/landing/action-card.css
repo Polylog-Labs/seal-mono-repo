@@ -9,19 +9,21 @@
   --action-surface: var(--panel);
   --action-text: var(--ink);
   --action-muted: var(--muted);
+  --token-search-fill: var(--pale);
 }
 .hero-account {
+  --edge-accent: color-mix(in srgb, var(--blue) 45%, var(--edge));
   --card-edge-gradient: conic-gradient(
     from var(--card-edge-angle, 315deg),
-    var(--highlight),
+    var(--edge-accent),
     var(--edge) 28deg,
     var(--line) 72deg 135deg,
     var(--edge) 164deg,
-    var(--highlight) 180deg,
+    var(--edge-accent) 180deg,
     var(--edge) 208deg,
     var(--line) 252deg 315deg,
     var(--edge) 344deg,
-    var(--highlight)
+    var(--edge-accent)
   );
   position: relative;
   width: 100%;
@@ -30,17 +32,6 @@
   z-index: 2;
   min-width: 0;
   align-self: start;
-}
-.hero-account::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 22px;
-  background: var(--card-edge-gradient);
-  filter: blur(12px);
-  opacity: 0.18;
-  pointer-events: none;
 }
 .hero {
   align-items: start;
@@ -54,26 +45,21 @@
   .hero-account {
     margin-top: var(--hero-card-offset);
     max-height: calc(
-      100svh - var(--landing-header-height) - var(--hero-top-space) -
-        var(--hero-card-offset) - 8px
+      var(--hero-height) - var(--hero-top-space) - var(--hero-card-offset) - 8px
     );
   }
-  .landing-action-card {
+  .action-card.landing-action-card {
     max-height: inherit;
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
   }
 }
-/* Keep the decorative canvas allocation independent of a growing form. */
-.hero-flow {
-  height: max(1100px, 100vh);
-}
-.landing-action-card {
+.action-card.landing-action-card {
   position: relative;
   padding: 28px;
   border: 1px solid transparent;
-  border-radius: 22px;
+  border-radius: 18px;
   background:
     linear-gradient(var(--panel), var(--panel)) padding-box,
     var(--card-edge-gradient) border-box;
@@ -83,63 +69,87 @@
   text-align: left;
 }
 .landing-action-card .action-tabs {
-  padding: 4px;
-  border-color: var(--line);
-  box-shadow: inset 0 1px 4px #00000008;
+  position: relative;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
 }
-.landing-action-card .action-tabs button,
-.landing-action-card .action-tabs button:hover:not(:disabled) {
-  min-height: 38px;
-  font-size: 12px;
-  background: transparent;
+/* The four equal tab stops match both the static form and the interactive one. */
+.landing-action-card .action-tabs::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 25%;
+  height: 2px;
+  background: var(--blue);
+  transform: translateX(var(--tab-offset, 0%));
+  transition: transform 320ms var(--ease-out);
+}
+.action-tabs:has(:nth-child(2)[aria-selected="true"]) {
+  --tab-offset: 100%;
+}
+.action-tabs:has(:nth-child(3)[aria-selected="true"]) {
+  --tab-offset: 200%;
+}
+.action-tabs:has(:nth-child(4)[aria-selected="true"]) {
+  --tab-offset: 300%;
+}
+.landing-action-card .action-tabs button {
+  min-height: 44px;
+  padding: 4px 2px 14px;
+  font-size: 14px;
+  border-radius: 4px;
   color: var(--action-muted);
-  transition:
-    background-color 160ms,
-    box-shadow 160ms,
-    color 160ms;
+  transition: color 160ms;
+}
+.landing-action-card .action-tabs button:hover:not(:disabled) {
+  color: var(--ink);
+  background: transparent;
 }
 .landing-action-card .action-tabs button[aria-selected="true"],
 .landing-action-card
   .action-tabs
   button[aria-selected="true"]:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--button-top), var(--button));
-  color: #fff;
-  box-shadow:
-    inset 0 1px 0 #ffffff40,
-    0 0 0 1px #6ba6ff40,
-    0 2px 8px #2059e824;
+  color: var(--blue);
+  background: transparent;
+  box-shadow: none;
 }
 .landing-action-card .action-card-content {
-  padding-top: 28px;
+  padding-top: 21px;
 }
 .landing-action-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 .landing-action-heading h2 {
-  font-size: 25px;
-  letter-spacing: -0.025em;
+  font-size: 26px;
+  letter-spacing: -0.04em;
   margin: 0 0 6px;
   color: var(--action-text);
 }
 .landing-action-heading p {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
   margin: 0;
   color: var(--action-muted);
 }
 .landing-action-heading img {
-  width: 60px;
-  height: 60px;
+  width: 78px;
+  height: 78px;
   object-fit: contain;
+  flex: none;
 }
 .landing-amount-card {
   padding: 18px;
   border: 1px solid var(--action-border);
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--action-track);
   transition:
     border-color 160ms,
@@ -154,11 +164,21 @@
 }
 .landing-amount-row input::placeholder {
   color: var(--muted);
-  opacity: 0.75;
+  opacity: 0.85;
 }
 .landing-action-card .swap-token-select {
-  box-shadow: inset 0 1px 0 #ffffff08;
+  border-radius: 9px;
+  background: var(--panel);
   font-size: 14px;
+  transition:
+    background-color 180ms,
+    border-color 180ms;
+}
+.swap-token-select svg {
+  transition: transform 240ms var(--ease-out);
+}
+.swap-token-select[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .landing-action-card .swap-token-select:hover {
   border-color: var(--edge);
@@ -177,23 +197,31 @@
   color: var(--action-muted);
   margin-bottom: 16px;
 }
+/* Size the digits in the space left by the selected asset. A monospace digit
+   takes about 0.6em. Reserve room for the caret and keep native input scrolling. */
+.landing-amount-value {
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
 .landing-amount-row input {
+  display: block;
   min-width: 0;
   width: 100%;
   border: 0;
   outline: none;
   padding: 0;
   background: transparent;
-  font: inherit;
-  font-size: 36px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
+  font: 500 clamp(16px, 155cqi / var(--digits, 1), 36px) / 1.2 var(--mono);
+  letter-spacing: -0.045em;
+  caret-color: var(--blue);
   color: var(--action-text);
 }
 .landing-estimate {
   min-width: 0;
-  font-size: clamp(20px, 2vw, 28px);
-  font-weight: 600;
+  font-family: var(--mono);
+  font-size: clamp(16px, 155cqi / var(--digits, 1), 28px);
+  font-weight: 500;
   overflow-wrap: anywhere;
   color: var(--action-text);
 }
@@ -235,6 +263,13 @@
   background: var(--action-selected);
   color: var(--action-muted);
   cursor: pointer;
+  transition:
+    background-color 180ms,
+    color 180ms;
+}
+.landing-swap-divider button:hover {
+  color: var(--blue);
+  background: var(--action-hover);
 }
 .landing-price-note {
   margin: 12px 0 16px;
@@ -265,8 +300,7 @@
   color: var(--action-text);
   border: 1px solid var(--action-border);
   border-radius: 12px;
-  font: inherit;
-  font-size: 13px;
+  font: 14px/1.5 var(--mono);
   overflow-wrap: anywhere;
 }
 .landing-recipient p {
@@ -292,14 +326,8 @@
 :root[data-theme="dark"] .landing-action-error {
   color: #ff91a3;
 }
-.landing-amount-row input:focus-visible {
-  box-shadow: 0 2px 0 #6aaaff;
-}
-.landing-amount-row input[data-long="true"] {
-  font-size: clamp(22px, 2.1vw, 30px);
-}
 .landing-action-destination {
-  padding: 22px 2px;
+  padding: 23px 2px;
   font-size: 13px;
   color: var(--action-muted);
 }
@@ -313,7 +341,7 @@
   width: 100%;
   justify-content: center;
   min-height: 54px;
-  border-radius: 10px;
+  gap: 12px;
 }
 .landing-action-note {
   text-align: center;
@@ -325,21 +353,36 @@
   .hero-account {
     max-width: 450px;
   }
-  .landing-action-card {
+  .action-card.landing-action-card {
     padding: 20px;
+  }
+}
+@media (max-width: 800px) {
+  .hero-account {
+    justify-self: center;
+    margin-inline: auto;
   }
 }
 @media (max-width: 700px) {
   .hero-account {
-    justify-self: center;
-    margin: 28px auto 0;
+    margin-top: 8px;
     max-width: 450px;
   }
-  .landing-action-card {
+  .action-card.landing-action-card {
     padding: 16px;
   }
   .landing-action-heading h2 {
-    font-size: 20px;
+    font-size: 23px;
+  }
+  .landing-action-heading img {
+    width: 64px;
+    height: 64px;
+  }
+  .landing-action-heading p {
+    font-size: 13px;
+  }
+  .landing-recipient textarea {
+    font-size: 16px;
   }
   .landing-amount-card {
     padding: 16px;
@@ -371,9 +414,23 @@
   font-size: 28px;
   min-height: 44px;
 }
-@media (max-width: 480px) {
+@media (max-width: 480px), (min-width: 801px) and (max-width: 960px) {
   .landing-action-card .action-tabs button {
-    font-size: 12px;
-    padding-inline: 3px;
+    font-size: clamp(12px, 3.5vw, 13px);
+    padding-inline: 1px;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 370px) {
+  .landing-amount-row {
+    gap: 8px;
+  }
+  .landing-action-card .swap-token-select {
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  .landing-action-card .action-tabs {
+    margin-inline: -9px;
   }
 }

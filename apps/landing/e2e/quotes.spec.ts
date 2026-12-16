@@ -292,6 +292,28 @@ test("a mouse on a card decrypts its quote again, one wave at a time, the card k
   expect(await quoteState(figure)).toEqual(plain);
 });
 
+test("hovering a legal row animates all three cells and preserves the original citation", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await started(page);
+  const row = page.locator(".law-table tbody tr").first();
+  await row.scrollIntoViewIfNeeded();
+  const original = await row.innerHTML();
+  const height = await row.evaluate(
+    (row) => row.getBoundingClientRect().height,
+  );
+  await row.dispatchEvent("pointerenter", { pointerType: "touch" });
+  await expect(row.locator(".cipher")).toHaveCount(0);
+  await row.locator(".law-author").hover();
+  await expect(row.locator('td .cipher[aria-hidden="true"]')).toHaveCount(3);
+  expect(await row.evaluate((row) => row.getBoundingClientRect().height)).toBe(
+    height,
+  );
+  await expect(row.locator(".cipher")).toHaveCount(0);
+  expect(await row.innerHTML()).toBe(original);
+});
+
 test("with reduced motion the quotes show their text at once", async ({
   page,
 }) => {
@@ -311,6 +333,7 @@ test("with reduced motion the quotes show their text at once", async ({
   await expect(section.locator(".cipher")).toHaveCount(0);
   // Nor does a mouse on a card scramble it.
   await figures.first().hover();
+  await section.locator(".law-source").first().hover();
   await page.waitForTimeout(300);
   await expect(section.locator(".cipher")).toHaveCount(0);
 });

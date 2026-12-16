@@ -252,8 +252,10 @@ export function live(lines: Line[]) {
         const slot = element("span", "cipher-slot");
         const ghost = element("span", "cipher-ghost");
         ghost.textContent = letter;
+        const cell = element("span", "cipher-cell");
         const glyph = element("span", "cipher-glyph");
         glyph.textContent = letter;
+        cell.append(glyph);
         if (word.accent) {
           const along = position / Math.max(1, accented.length - 1);
           slot.style.setProperty(
@@ -262,7 +264,7 @@ export function live(lines: Line[]) {
           );
         }
         position += letter.length;
-        slot.append(ghost, glyph);
+        slot.append(ghost, cell);
         text.append(slot);
         slots.push(slot);
         return glyph;
@@ -321,12 +323,16 @@ export function scrambler(
 }
 
 /**
- * Gives `target` its plain text for screen readers only, and an empty stage for the cipher that
- * they skip. Restoring the target's HTML undoes it.
+ * Screen readers keep the original content or the supplied plain text, never the cipher.
+ * A table cell's original contents also keep its columns and line breaks in place.
  */
-export function cipherStage(target: HTMLElement, text: string) {
-  const label = element("span", "visually-hidden");
-  label.textContent = text;
+export function cipherStage(target: HTMLElement, text?: string) {
+  const label = element(
+    "span",
+    text === undefined ? "cipher-source" : "visually-hidden",
+  );
+  if (text === undefined) label.append(...target.childNodes);
+  else label.textContent = text;
   const stage = element("span", "cipher");
   stage.setAttribute("aria-hidden", "true");
   target.replaceChildren(label, stage);

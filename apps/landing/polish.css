@@ -1,6 +1,6 @@
 /* Landing composition and surface hierarchy. */
 :root {
-  --landing-header-height: 89px;
+  --landing-header-height: 81px;
   --landing-section-space: 104px;
   --landing-anchor-gap: 24px;
 }
@@ -26,35 +26,36 @@ details[id],
   width: min(1240px, calc(100% - 96px));
 }
 .nav-wrap {
-  height: 88px;
+  height: calc(var(--landing-header-height) - 1px);
 }
 .nav-wrap .landing-nav {
   gap: 8px;
-  padding: 4px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  font-size: 13px;
+  font-size: 14px;
 }
 .landing-nav a {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  padding: 6px 16px;
-  border-radius: 999px;
+  min-height: 40px;
+  padding: 6px 14px;
   color: var(--muted);
-  transition:
-    color 160ms ease,
-    background-color 160ms ease;
+  transition: color 160ms ease;
 }
-.landing-nav a[aria-current="location"] {
-  background: color-mix(in srgb, var(--blue) 12%, var(--surface));
-  color: var(--ink);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--blue) 24%, transparent);
+.landing-nav a::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 18px;
+  height: 2px;
+  background: var(--blue);
+  transform: scaleX(0);
+  transition: transform 260ms var(--ease-out);
 }
-.nav-wrap .landing-nav a:hover {
-  background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+.landing-nav a[aria-current="location"]::after {
+  transform: scaleX(1);
+}
+.nav-wrap .landing-nav a:is(:hover, [aria-current="location"]) {
   color: var(--ink);
 }
 .landing-nav a:focus-visible {
@@ -72,9 +73,6 @@ details[id],
   gap: 14px;
   padding-inline: 16px;
 }
-.header-actions .button-small:hover {
-  transform: none;
-}
 @media (pointer: coarse) {
   .header-actions .theme-toggle,
   .header-actions .button-small {
@@ -89,13 +87,16 @@ details[id],
   min-height: 780px;
 }
 .hero-copy {
+  container-type: inline-size;
   padding-top: 0;
 }
+/* Leave room for the longest rotating line and its cursor in each column. */
 .hero h1 {
-  font-size: clamp(44px, 4.8vw, 70px);
-  font-weight: 650;
-  line-height: 1.09;
-  letter-spacing: -0.05em;
+  --cipher-tracking: -0.047em;
+  font-size: clamp(32px, 11.45cqw, 78px);
+  font-weight: 665;
+  line-height: 1.055;
+  letter-spacing: var(--cipher-tracking);
 }
 .hero h1 .accent,
 .hero h1 .is-accent .cipher-size {
@@ -104,71 +105,85 @@ details[id],
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
+:root[data-theme="dark"] .hero h1 {
+  --highlight: #6bd9ff;
+  --blue: #298aff;
+}
 /* The heading's cipher (hero-cipher.ts), which the quotes share (quote-cipher.ts): every phrase
    is stacked, unseen, so the heading keeps the size of the largest; each live word keeps its plain
    text's box, so glyphs never move a line. */
-.hero h1 {
-  --cipher-tracking: -0.05em;
-}
-:is(.hero h1, .quote-text) .cipher {
+:is(.hero h1, .quote-text, .law-table td) .cipher {
   display: grid;
 }
 /* Not the site's blue for spans in headings: the plain words keep the heading's ink. */
-:is(.hero h1, .quote-text) .cipher,
-:is(.hero h1, .quote-text) .cipher span {
+:is(.hero h1, .quote-text, .law-table td) .cipher,
+:is(.hero h1, .quote-text, .law-table td) .cipher span {
   color: inherit;
 }
-:is(.hero h1, .quote-text) .cipher-phrase {
+:is(.hero h1, .quote-text, .law-table td) .cipher-phrase {
   grid-area: 1 / 1;
 }
-:is(.hero h1, .quote-text) .cipher-sizer {
+:is(.hero h1, .quote-text, .law-table td) .cipher-sizer {
   visibility: hidden;
 }
 /* A word shows its plain text once every letter reads plainly, and its letter slots before. */
-:is(.hero h1, .quote-text) .cipher-word:not(.is-plain) .cipher-size,
-:is(.hero h1, .quote-text) .cipher-word.is-plain .cipher-clip {
+:is(.hero h1, .quote-text, .law-table td)
+  .cipher-word:not(.is-plain)
+  .cipher-size,
+:is(.hero h1, .quote-text, .law-table td) .cipher-word.is-plain .cipher-clip {
   visibility: hidden;
 }
-:is(.hero h1, .quote-text) .cipher-line {
+:is(.hero h1, .quote-text, .law-table td) .cipher-line {
   display: block;
 }
-:is(.hero h1, .quote-text) .cipher-word {
+:is(.hero h1, .quote-text, .law-table td) .cipher-word {
   position: relative;
   display: inline-block;
 }
 /* Noise wider than its word is cut at the word's edge, never drawn over the next one. */
-:is(.hero h1, .quote-text) .cipher-clip {
+:is(.hero h1, .quote-text, .law-table td) .cipher-clip {
   position: absolute;
   inset: 0;
   overflow-x: clip;
   overflow-clip-margin: 0.04em;
 }
-:is(.hero h1, .quote-text) .cipher-text {
+:is(.hero h1, .quote-text, .law-table td) .cipher-text {
+  display: flex;
   white-space: nowrap;
 }
 /* Each letter's slot is the letter's own width; a scrambled glyph draws centred over it. */
-:is(.hero h1, .quote-text) .cipher-slot {
+:is(.hero h1, .quote-text, .law-table td) .cipher-slot {
   position: relative;
-  display: inline-block;
+  flex: none;
   /* The text's tracking as a margin: browsers differ on spacing after a box's last letter. */
   margin-right: var(--cipher-tracking);
   letter-spacing: 0;
 }
-:is(.hero h1, .quote-text) .cipher-ghost {
+/* Between plain letters, scrambled symbols share the remaining space evenly. */
+:is(.hero h1, .quote-text, .law-table td) .cipher-slot:has(.is-cipher) {
+  flex: 1;
+  min-width: 0;
+}
+:is(.hero h1, .quote-text, .law-table td) .cipher-ghost {
   visibility: hidden;
 }
-:is(.hero h1, .quote-text) .cipher-glyph {
+:is(.hero h1, .quote-text, .law-table td) .cipher-cell {
   position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  inset: 0;
+  container-type: inline-size;
+  display: grid;
+  place-items: center;
+}
+:is(.hero h1, .quote-text, .law-table td) .cipher-glyph {
   transition: color 0.2s ease-out;
 }
 .hero h1 .is-accent .cipher-glyph {
   color: color-mix(in srgb, var(--blue) var(--mix, 0%), var(--highlight));
 }
-:is(.hero h1, .quote-text) .cipher-glyph.is-cipher {
-  color: var(--highlight);
+:is(.hero h1, .quote-text, .law-table td) .cipher-glyph.is-cipher {
+  /* Even a wide symbol in the slot of an i or l stays clear of its neighbours. */
+  font: 400 min(0.72em, 140cqi) / 1 var(--mono);
+  color: var(--blue);
 }
 /* A terminal cursor: it follows the letters as they decode and blinks while the phrase holds.
    hero-cipher.ts moves it to the right edge of the last decoded letter, centred on its line. */
@@ -179,15 +194,14 @@ details[id],
   position: absolute;
   top: 0;
   left: 0;
-  width: 0.2em;
-  height: 0.92em;
-  margin: -0.46em 0 0 0.06em;
-  border-radius: 0.02em;
-  background: var(--highlight);
+  width: 0.055em;
+  height: 0.8em;
+  margin: -0.4em 0 0 0.04em;
+  background: var(--blue);
   pointer-events: none;
 }
 .hero h1 .cipher-cursor.is-before {
-  margin-left: -0.26em;
+  margin-left: -0.09em;
 }
 .hero h1 .cipher.is-idle .cipher-cursor {
   animation: cipher-blink 1.06s steps(1, end) infinite;
@@ -200,16 +214,12 @@ details[id],
 .hero-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 12px;
-  margin-bottom: 28px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--panel) 80%, transparent);
-  box-shadow: inset 0 1px 0 #ffffff08;
-  color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.025em;
+  gap: 10px;
+  margin-bottom: 26px;
+  color: var(--blue);
+  font: 500 12px/1.5 var(--mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
 }
 .hero-kicker svg {
   color: var(--blue);
@@ -218,14 +228,14 @@ details[id],
 .hero-principles {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 24px;
+  gap: 12px 26px;
   list-style: none;
   padding: 22px 0 0;
   margin: 36px 0 0;
   border-top: 1px solid var(--line);
   width: fit-content;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .hero-principles li {
   display: flex;
@@ -234,17 +244,18 @@ details[id],
 }
 .hero-principles span {
   color: var(--blue);
-  font: 10px var(--mono);
+  font: 11px var(--mono);
 }
 .hero-description {
-  max-width: 400px;
+  max-width: 500px;
   font-size: 19px;
-  line-height: 1.65;
-  margin-top: 26px;
-  color: var(--muted);
+  line-height: 1.55;
+  margin-top: 28px;
+  color: color-mix(in srgb, var(--muted) 80%, var(--ink));
+  text-wrap: balance;
 }
 .hero .actions {
-  margin-top: 30px;
+  margin-top: 34px;
 }
 .hero .actions .button {
   min-width: 160px;
@@ -266,59 +277,22 @@ details[id],
   max-width: 720px;
 }
 .section-intro h2 {
-  font-size: clamp(32px, 3.5vw, 48px);
-  line-height: 1.2;
+  font-size: clamp(32px, 3.8vw, 52px);
+  line-height: 1.13;
   text-wrap: balance;
 }
 .section-intro > p:last-child {
   max-width: 560px;
-  line-height: 1.8;
-  margin-top: 24px;
+  line-height: 1.65;
+  margin-top: 20px;
+  text-wrap: balance;
 }
 .section-intro .eyebrow {
   margin-bottom: 20px;
 }
-.account-comparison {
-  gap: 32px;
-  margin-top: 48px;
-}
-.account-card {
-  padding: 36px;
-  border-radius: 18px;
-  background: var(--panel);
-  box-shadow: var(--panel-shadow);
-}
-.private-account {
-  border-color: var(--edge);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--blue) 6%, var(--panel)),
-    var(--panel) 70%
-  );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--highlight) 24%, transparent),
-    var(--edge-shadow);
-}
-.account-card dl {
-  margin-top: 28px;
-}
-.account-card dl > div {
-  padding-block: 16px;
-}
-/* Two narrow cards side by side: each value sits under its label, so a long value never wraps
-   in one card only and the rows of both cards stay level. */
-@media (min-width: 701px) and (max-width: 840px) {
-  .account-card dl > div {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-  .account-card dd {
-    text-align: left;
-  }
-}
 .account-section.advantages-section {
-  padding-block: clamp(40px, 5vw, 64px) clamp(72px, 8vw, var(--landing-section-space));
+  padding-block: clamp(40px, 5vw, 64px)
+    clamp(72px, 8vw, var(--landing-section-space));
 }
 .advantages-header,
 .advantages-layout {
@@ -395,14 +369,8 @@ details[id],
   position: relative;
   padding: clamp(24px, 2.6vw, 32px);
   border: 1px solid var(--line);
-  border-radius: 22px;
-  background:
-    radial-gradient(
-      120% 70% at 100% 0%,
-      color-mix(in srgb, var(--blue) 9%, transparent),
-      transparent 62%
-    ),
-    var(--panel);
+  border-radius: 16px;
+  background: var(--panel);
   box-shadow: var(--edge-shadow);
 }
 .advantages-fees-head .eyebrow {
@@ -442,7 +410,7 @@ details[id],
   display: inline-block;
   min-width: 3.4ch;
   color: var(--blue);
-  font: 700 clamp(40px, 4.4vw, 56px) / 1 var(--display);
+  font: 500 clamp(30px, 4.1vw, 48px) / 1 var(--mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.05em;
   text-align: right;
@@ -456,12 +424,10 @@ details[id],
 }
 @keyframes fee-settle {
   from {
-    transform: scale(1.08);
-    text-shadow: 0 0 28px color-mix(in srgb, var(--blue) 70%, transparent);
+    transform: scale(1.045);
   }
   to {
     transform: none;
-    text-shadow: none;
   }
 }
 .advantages-note {
@@ -537,14 +503,6 @@ details[id],
   box-shadow:
     inset 0 1px 0 var(--line),
     inset 0 -1px 0 var(--line);
-}
-.trade-calculator {
-  border-color: var(--edge);
-  border-radius: 18px;
-  background: var(--panel);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--highlight) 20%, transparent),
-    var(--edge-shadow);
 }
 .trading-grid {
   gap: 56px;
@@ -683,7 +641,7 @@ details[id],
 .privacy-section {
   padding-block: var(--landing-section-space);
   border-block: 1px solid var(--line);
-  background: linear-gradient(145deg, var(--pale), var(--surface));
+  background: var(--pale);
 }
 .privacy-overview,
 .privacy-section .security-section {
@@ -726,16 +684,28 @@ details[id],
 .privacy-cryptography {
   padding: var(--privacy-inset);
   border: 1px solid var(--line);
-  border-radius: 20px;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--blue) 5%, var(--panel)),
-    var(--panel) 70%
-  );
+  border-radius: 16px;
+  background: var(--panel);
+}
+.privacy-cryptography article {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 20px;
+}
+.privacy-cryptography article > svg {
+  width: 100%;
+  grid-row: 1 / 4;
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 1.3;
+}
+.privacy-cryptography .nodes {
+  fill: var(--blue);
+  stroke: none;
 }
 .privacy-cryptography article + article {
-  margin-top: 18px;
-  padding-top: 18px;
+  margin-top: 24px;
+  padding-top: 24px;
   border-top: 1px solid var(--line);
 }
 .privacy-assurances {
@@ -755,6 +725,7 @@ details[id],
   max-width: 58ch;
   margin: 8px 0 12px;
   font-size: 15px;
+  text-wrap: pretty;
 }
 .privacy-facts p:last-child {
   margin-bottom: 0;
@@ -803,6 +774,75 @@ details[id],
   background: var(--pale);
   border-top: 1px solid var(--line);
 }
+/* All four endings share one centered line so the first line stays fixed. */
+#closing-title {
+  opacity: 1;
+  transform: none;
+}
+.closing-endings {
+  display: grid;
+  white-space: nowrap;
+  clip-path: inset(0 -0.1em);
+}
+.closing-endings > span {
+  grid-area: 1 / 1;
+}
+.closing-endings > [aria-hidden] {
+  opacity: 0;
+  user-select: none;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .closing-endings > span {
+    animation: closing-ending 8s ease-in-out infinite;
+  }
+  .closing-endings > :nth-child(2) {
+    animation-delay: -6s;
+  }
+  .closing-endings > :nth-child(3) {
+    animation-delay: -4s;
+  }
+  .closing-endings > :nth-child(4) {
+    animation-delay: -2s;
+  }
+  .reveal-pending:not(.is-visible) .closing-endings > span {
+    animation: none;
+  }
+  @keyframes closing-ending {
+    0%,
+    19%,
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+    24% {
+      opacity: 0;
+      transform: translateY(-0.68em);
+    }
+    95% {
+      opacity: 0;
+      transform: translateY(0.68em);
+      animation-timing-function: var(--ease-out);
+    }
+  }
+}
+@media (max-width: 700px) {
+  .closing-content {
+    container-type: inline-size;
+  }
+  #closing-title {
+    font-size: min(36px, 8cqi);
+  }
+  #closing-title:is(:lang(es), :lang(pt-BR)) {
+    font-size: min(36px, 6.9cqi);
+  }
+  #closing-title:lang(ru) {
+    font-size: min(36px, 6.3cqi);
+  }
+  #closing-title:is(:lang(ja), :lang(tr), :lang(ko), :lang(zh-CN)) {
+    font-size: min(36px, 10.5cqi);
+  }
+}
 .site-footer {
   padding-block: 48px;
 }
@@ -835,7 +875,7 @@ details[id],
 @media (forced-colors: active) {
   .hero h1 .accent,
   .hero h1 .is-accent .cipher-size,
-  :is(.hero h1, .quote-text) .cipher-glyph {
+  :is(.hero h1, .quote-text, .law-table td) .cipher-glyph {
     background: none;
     -webkit-text-fill-color: currentColor;
   }
@@ -849,12 +889,9 @@ details[id],
     width: calc(100% - 64px);
   }
   .hero.section-wrap {
-    grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 42vw, 430px);
     column-gap: 32px;
     padding-top: 80px;
-  }
-  .hero h1 {
-    font-size: clamp(40px, 4.8vw, 54px);
   }
   .features {
     gap: 28px;
@@ -877,17 +914,19 @@ details[id],
 /* Keep the main action within reach on shorter laptop displays. */
 @media (min-width: 801px) {
   .hero-section {
-    --hero-top-space: clamp(40px, calc(50svh - 340px), 88px);
-    --hero-card-offset: 40px;
+    /* On short landscape screens let the page scroll past the form and its cue. */
+    --hero-height: max(638px, 100svh - var(--landing-header-height));
+    --hero-top-space: clamp(28px, calc(50svh - 338px), 136px);
+    --hero-card-offset: 12px;
   }
   .hero.section-wrap {
-    height: calc(100svh - var(--landing-header-height));
+    height: var(--hero-height);
     min-height: 0;
     grid-template-rows: minmax(0, 1fr);
     padding-top: var(--hero-top-space);
   }
 }
-@media (min-width: 801px) and (max-height: 800px) {
+@media (min-width: 801px) and (max-height: 760px) {
   .hero-section {
     --hero-top-space: 24px;
     --hero-card-offset: 0px;
@@ -895,12 +934,11 @@ details[id],
 }
 @media (max-width: 800px) {
   :root {
-    --landing-header-height: 77px;
+    --landing-header-height: 69px;
     --landing-section-space: 72px;
   }
   .nav-wrap {
     grid-template-columns: auto 1fr;
-    height: 76px;
   }
   .nav-wrap nav {
     display: none;
@@ -919,7 +957,7 @@ details[id],
     padding: 0;
   }
   .hero h1 {
-    font-size: clamp(36px, 6.9vw, 60px);
+    font-size: clamp(32px, 11.45cqw, 60px);
   }
   .hero-account {
     justify-self: center;
@@ -971,12 +1009,6 @@ details[id],
       "art";
     grid-template-rows: auto;
   }
-  .account-comparison {
-    gap: 20px;
-  }
-  .account-card {
-    padding: 24px;
-  }
   .features {
     gap: 24px;
   }
@@ -995,14 +1027,14 @@ details[id],
   }
   .hero.section-wrap {
     gap: 32px;
-    padding-top: 48px;
+    padding-top: 40px;
   }
   .hero-description {
     font-size: 17px;
-    margin-top: 24px;
+    margin-top: 20px;
   }
   .hero .actions {
-    margin-top: 28px;
+    margin-top: 24px;
   }
   .hero .actions .button {
     min-width: 0;
@@ -1011,14 +1043,17 @@ details[id],
     font-size: 14px;
   }
   .hero-kicker {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
     font-size: 11px;
   }
   .hero-principles {
-    gap: 10px 16px;
+    gap: 10px;
     margin-top: 28px;
     padding-top: 18px;
     font-size: 11px;
+  }
+  .hero-principles li {
+    gap: 5px;
   }
   .section-intro .eyebrow {
     font-size: 10px;
@@ -1031,16 +1066,11 @@ details[id],
   .advantages-points {
     gap: 24px;
   }
-  .account-comparison,
   .features,
   .simple-steps,
   .security-facts {
     grid-template-columns: minmax(0, 1fr);
     margin-top: 36px;
-  }
-  /* Room for the longest row, "Market swaps & margin", on one line in both cards. */
-  .account-card {
-    padding-inline: 20px;
   }
   .features {
     gap: 48px;
@@ -1076,6 +1106,17 @@ details[id],
   .privacy-intro {
     display: block;
   }
+  .privacy-cryptography article {
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: 14px;
+  }
+  .privacy-cryptography article > svg {
+    grid-row: 1;
+    align-self: center;
+  }
+  .privacy-cryptography article > :is(p, a) {
+    grid-column: 1 / -1;
+  }
   .privacy-pool-art {
     width: min(100%, 280px);
     margin: 24px auto 0;
@@ -1097,6 +1138,16 @@ details[id],
   }
   .closing-section {
     padding-block: 64px;
+  }
+}
+@media (max-width: 370px) {
+  .hero .actions .button {
+    padding-inline: 12px;
+    gap: 10px;
+  }
+  .hero-principles li {
+    flex-direction: column;
+    align-items: start;
   }
 }
 /* Build: anyone can run a maker or a relayer, or build an app on the pool. */
@@ -1299,9 +1350,21 @@ details[id],
   text-transform: uppercase;
 }
 .law-table td {
+  --cipher-tracking: 0em;
+  position: relative;
   padding: 24px 28px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+}
+.law-table .cipher-source {
+  opacity: 0;
+}
+.law-table td > .cipher {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  overflow: hidden;
+  align-content: start;
 }
 .law-table tbody tr:last-child td {
   border-bottom: 0;
@@ -1311,12 +1374,13 @@ details[id],
   width: 52%;
 }
 .law-excerpt {
+  --cipher-tracking: -0.01em;
   color: var(--ink);
   font-family: var(--display);
   font-size: 17px;
   font-weight: 550;
   line-height: 1.6;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--cipher-tracking);
 }
 .law-author {
   color: var(--ink);
@@ -1414,6 +1478,7 @@ details[id],
   color: var(--ink);
   cursor: pointer;
   list-style: none;
+  transition: color 180ms;
 }
 .language-select summary::-webkit-details-marker {
   display: none;
@@ -1476,17 +1541,7 @@ details[id],
     justify-self: end;
   }
 }
-/* The English sizes scaled to the longest line of any other language. */
-:root:not([lang="en"]) .hero h1 {
-  font-size: clamp(37px, 4.2vw, 60px);
-}
-@media (max-width: 1100px) {
-  :root:not([lang="en"]) .hero h1 {
-    font-size: clamp(35px, 4.2vw, 46px);
-  }
-}
-@media (max-width: 800px) {
-  :root:not([lang="en"]) .hero h1 {
-    font-size: clamp(30px, 6vw, 52px);
-  }
+/* The wider translations need up to eleven em per line. */
+:root:is(:lang(es), :lang(pt-BR), :lang(ru), :lang(tr), :lang(ja)) .hero h1 {
+  font-size: clamp(25px, 8.9cqw, 62px);
 }

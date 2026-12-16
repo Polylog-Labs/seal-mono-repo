@@ -2,6 +2,7 @@ import { mountActionCard } from "./ActionCard";
 import { illustrations } from "../shared/illustrations";
 import { inject } from "@vercel/analytics";
 import { sanitizeAnalyticsEvent } from "../shared/analytics";
+import { mountWalletComparison } from "./wallet-comparison";
 import { mountHeroBackground } from "./hero-background";
 import { mountTradeCalculator } from "./trade-calculator";
 import { mountLandingMotion } from "./motion";
@@ -23,8 +24,12 @@ const disposeHero = mountHeroBackground(document.querySelector(".hero-flow"));
 import.meta.hot?.dispose(disposeHero);
 const disposeCipher = mountHeroCipher(document.querySelector("#hero-title"));
 import.meta.hot?.dispose(disposeCipher);
+const disposeComparison = mountWalletComparison(
+  document.querySelector("#why-seal"),
+);
+import.meta.hot?.dispose(disposeComparison);
 shuffleQuotes(document.querySelector("[data-quotes]"));
-const disposeQuotes = mountQuoteCipher(document.querySelector("[data-quotes]"));
+const disposeQuotes = mountQuoteCipher(document.querySelector("#quotes"));
 import.meta.hot?.dispose(disposeQuotes);
 const disposeCalculator = mountTradeCalculator(
   document.querySelector("[data-trade-calculator]"),
@@ -41,7 +46,11 @@ document
   .querySelectorAll<HTMLImageElement>("[data-seal-art]")
   .forEach((image) => {
     const key = image.dataset.sealArt as keyof typeof illustrations;
-    if (key in illustrations) image.src = illustrations[key];
+    if (key in illustrations && image.src !== illustrations[key]) {
+      // A preview of a different illustration must replace its high-density source too.
+      image.removeAttribute("srcset");
+      image.src = illustrations[key];
+    }
   });
 
 const appOrigin = import.meta.env.VITE_APP_URL || "https://app.sealpool.app";
@@ -76,7 +85,7 @@ try {
 function setTheme(theme: "light" | "dark") {
   document.documentElement.dataset.theme = theme;
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content =
-    theme === "dark" ? "#070e1b" : "#f8fafd";
+    theme === "dark" ? "#040910" : "#f8fafd";
   if (themeToggle) {
     themeToggle.hidden = false;
     themeToggle.setAttribute(
