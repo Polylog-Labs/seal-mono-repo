@@ -21,7 +21,7 @@
     "consolidate": 196608
   },
   "basis": {
-    "sourceDigest": "86ca0d840c4032336d2a3aaccb638c3be0b2771540e8e6abe2c9923a999a0a63",
+    "sourceDigest": "2594cd29ebc806c1c1ce93f50dbace2bbd6438fcd073455a3efad04004209772",
     "measurements": {
       "deposit": ["deposit-idle"],
       "transfer": ["transfer-2-relayed"],

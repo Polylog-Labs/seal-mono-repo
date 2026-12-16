@@ -24,12 +24,12 @@ LINK="$LINK -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base"
 EXTRA="-C target-feature=+simd128 ${SEAL_WASM_RUSTFLAGS:-}"
 cd "$ROOT/crates/seal-wasm"
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$EXTRA" \
-  wasm-pack build --release --target web --no-pack --out-dir "$ROOT/.local/hash-based/wasm/pkg"
+  wasm-pack build --release --target web --no-pack --out-dir "$ROOT/.local/hash-based/wasm/pkg" -- --locked
 # Other rustflags and build-std: its own target directory, so the two builds stay cached.
 CARGO_TARGET_DIR="$TARGET/wasm-threads" \
   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory $LINK $EXTRA" \
   wasm-pack build --release --target web --no-pack --out-dir "$ROOT/.local/hash-based/wasm/pkg-threads" \
-  -- --features threads -Z build-std=panic_abort,std
+  -- --locked --features threads -Z build-std=panic_abort,std
 # wasm-bindgen-rayon's worker imports the package as '../../..' (a bundler's package
 # resolution); point it at the module so any static server works.
 sed -i.bak "s|import('../../..')|import('../../../seal_wasm.js')|" "$ROOT"/.local/hash-based/wasm/pkg-threads/snippets/wasm-bindgen-rayon-*/src/workerHelpers.js

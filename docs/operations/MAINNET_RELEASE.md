@@ -8,7 +8,7 @@ Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-d
 
 ## Recursive Ethereum candidate
 
-Version `0.4.0-rc.1` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
+Version `0.4.0-rc.2` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 

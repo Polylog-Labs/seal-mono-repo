@@ -28,8 +28,8 @@ const BUILDS = ["pkg", "pkg-threads"] as const;
 const SERVED =
   /^(seal_wasm\.js|seal_wasm_bg\.wasm|snippets\/wasm-bindgen-rayon-[0-9a-f]+\/src\/workerHelpers\.js)$/;
 /**
- * What the WASM is compiled from: the crates it links (seal-agg for batch slots), the patches of
- * the vendored Plonky3 crates it links, the toolchain and the build script.
+ * Pin the staged workspace inputs, including Cargo target declarations, the
+ * vendored library sources and patches, the toolchain and the release scripts.
  */
 const SOURCE_CRATES = [
   "seal-air",
@@ -38,7 +38,19 @@ const SOURCE_CRATES = [
   "seal-agg",
   "seal-wasm",
 ];
+const VENDORED = [
+  "p3-fri-0.9.0-rc.2",
+  "p3-merkle-tree-0.9.0-rc.2",
+  "p3-recursion-3a69ba6",
+];
 const SOURCE_FILES = [
+  "scripts/build/release-stark-prover.ts",
+  "crates/seal-core/tests/hash.rs",
+  "crates/seal-core/tests/verify.rs",
+  "crates/seal-stark-cli/Cargo.toml",
+  "crates/seal-stark-cli/src/main.rs",
+  "vendor/p3-merkle-tree-0.9.0-rc.2/README.md",
+  "vendor/p3-fri-0.9.0-rc.2/README.md",
   "crates/Cargo.toml",
   "crates/Cargo.lock",
   "crates/rust-toolchain.toml",
@@ -87,6 +99,11 @@ export async function starkProverSources(): Promise<Record<string, string>> {
     paths.push(`crates/${crate}/Cargo.toml`);
     for (const file of await files(join(root, "crates", crate, "src")))
       paths.push(`crates/${crate}/src/${file}`);
+  }
+  for (const crate of VENDORED) {
+    paths.push(`vendor/${crate}/Cargo.toml`);
+    for (const file of await files(join(root, "vendor", crate, "src")))
+      paths.push(`vendor/${crate}/src/${file}`);
   }
   paths.sort();
   return Object.fromEntries(
@@ -146,6 +163,59 @@ function version(command: string, args: string[]) {
     .trim();
 }
 
+// Cargo derives crate identities for path dependencies outside the workspace
+// from their absolute paths, before rustc processes --remap-path-prefix.
+// Stage the same locked sources under crates/ so all three patches have stable
+// workspace-relative identities. Leave the developer's manifests untouched.
+export async function withProverWorkspace(
+  directory: string,
+  run: (source: string) => Promise<void>,
+) {
+  const sources = await starkProverSources();
+  await mkdir(directory, { recursive: true });
+  const stage = join(directory, "prover-workspace");
+  // Only remove a workspace we created. Concurrent builds use separate checkouts.
+  await mkdir(stage, { mode: 0o700 });
+  try {
+    for (const [file, digest] of Object.entries(sources)) {
+      let bytes = await readFile(join(root, file));
+      assert.equal(sha(bytes), digest, `Changed browser prover input: ${file}`);
+      if (file === "crates/Cargo.toml") {
+        const manifest = bytes.toString();
+        const patched = [
+          ...manifest.matchAll(/path = "\.\.\/vendor\/([^"]+)"/g),
+        ];
+        assert.deepEqual(patched.map((m) => m[1]).sort(), [...VENDORED].sort());
+        bytes = Buffer.from(
+          manifest.replaceAll('path = "../vendor/', 'path = "vendor/'),
+        );
+      }
+      const destination = join(
+        stage,
+        file.startsWith("vendor/") ? "crates" : "",
+        file,
+      );
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, bytes);
+    }
+    await run(stage);
+    assert.deepEqual(
+      await starkProverSources(),
+      sources,
+      "Browser prover inputs changed during the build",
+    );
+    const lock = await readFile(join(stage, "crates/Cargo.lock"));
+    assert.equal(
+      sha(lock),
+      sources["crates/Cargo.lock"],
+      "Browser prover build changed the dependency lock",
+    );
+    return sources;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
 async function build(compare: boolean) {
   const expected = compare ? await checkedStarkProver() : null;
   if (expected) {
@@ -153,15 +223,26 @@ async function build(compare: boolean) {
     assert.equal(version("wasm-pack", ["--version"]), expected.wasmPack);
   }
   const home = homedir();
-  const remap = [
-    [root.replace(/\/$/, ""), "/seal"],
-    [resolve(process.env.CARGO_HOME || join(home, ".cargo")), "/cargo"],
-    [resolve(process.env.RUSTUP_HOME || join(home, ".rustup")), "/rustup"],
-  ].map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
-  execFileSync(join(root, "scripts/hash-based/wasm.sh"), {
-    cwd: root,
-    stdio: "inherit",
-    env: { ...process.env, SEAL_WASM_RUSTFLAGS: remap.join(" ") },
+  const sources = await withProverWorkspace(dirname(built), async (stage) => {
+    const remap = [
+      [stage, "/seal"],
+      [resolve(process.env.CARGO_HOME || join(home, ".cargo")), "/cargo"],
+      [resolve(process.env.RUSTUP_HOME || join(home, ".rustup")), "/rustup"],
+    ].map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
+    execFileSync("bash", [join(stage, "scripts/hash-based/wasm.sh")], {
+      cwd: stage,
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        CARGO_TARGET_DIR: resolve(
+          root,
+          process.env.CARGO_TARGET_DIR || "crates/target",
+        ),
+        SEAL_WASM_RUSTFLAGS: remap.join(" "),
+      },
+    });
+    await rm(built, { recursive: true, force: true });
+    await cp(join(stage, ".local/hash-based/wasm"), built, { recursive: true });
   });
   const pinned: Record<string, StarkProverFile> = {};
   if (!compare) await rm(starkProverRelease, { recursive: true, force: true });
@@ -201,7 +282,7 @@ async function build(compare: boolean) {
     wasmPack: version("wasm-pack", ["--version"]),
     compilerHost: rustc.match(/^host: (.+)$/m)![1],
     files: Object.fromEntries(Object.entries(pinned).sort()),
-    sources: await starkProverSources(),
+    sources,
   };
   await writeFile(
     join(starkProverRelease, "manifest.json"),

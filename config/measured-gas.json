@@ -1,7 +1,7 @@
 {
   "version": 1,
   "notice": "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool and ConvertAdapter. Conversions use both ETH positions. All other actions use idle ETH. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
-  "measuredAt": "2026-12-16T11:56:53.142Z",
+  "measuredAt": "2026-12-16T14:42:37.316Z",
   "chain": {
     "kind": "anvil",
     "chainId": 31337,
@@ -111,9 +111,9 @@
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "86ca0d840c4032336d2a3aaccb638c3be0b2771540e8e6abe2c9923a999a0a63",
+    "digest": "2594cd29ebc806c1c1ce93f50dbace2bbd6438fcd073455a3efad04004209772",
     "files": {
-      "releases/prover/seal-wasm/manifest.json": "5ac4285264491eee195d76b2c8c651caa77f5237ffae06cb289df84796bbffd6",
+      "releases/prover/seal-wasm/manifest.json": "83708c353e7b54bde2e5ecee7c77e64e264d16de0ea4017dfd2d7c087581db23",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "d91d72029fb3871d8fcb90954c61594a01ba6ed62213dfa4085a89ffc82b018f",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/ConvertAdapter.sol": "484921f456a0c80b6cf4daa5b5688a99ab4e3c4b88809f0763c4e1a9a26b3b1a",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/DepositAdapter.sol": "08659b52031740c9fcd83360eeb4f14b2f7ecff486d0df67f786e3d3e3693efa",
@@ -176,8 +176,8 @@
       "operation": "transfer",
       "notes": 1,
       "relayed": true,
-      "gas": 4352077,
-      "calldataBytes": 81796
+      "gas": 4294803,
+      "calldataBytes": 79300
     },
     {
       "id": "transfer-2-relayed",
@@ -187,8 +187,8 @@
       "operation": "transfer",
       "notes": 2,
       "relayed": true,
-      "gas": 4490257,
-      "calldataBytes": 81412
+      "gas": 4502913,
+      "calldataBytes": 81796
     },
     {
       "id": "withdraw-2-relayed",
@@ -198,8 +198,8 @@
       "operation": "withdraw",
       "notes": 2,
       "relayed": true,
-      "gas": 4481270,
-      "calldataBytes": 82372
+      "gas": 4455931,
+      "calldataBytes": 81412
     },
     {
       "id": "convert-idle-aave-2-relayed",
@@ -209,8 +209,8 @@
       "operation": "convert",
       "notes": 2,
       "relayed": true,
-      "gas": 4874417,
-      "calldataBytes": 80836
+      "gas": 4884150,
+      "calldataBytes": 81316
     },
     {
       "id": "convert-aave-idle-2-relayed",
@@ -220,8 +220,8 @@
       "operation": "convert",
       "notes": 2,
       "relayed": true,
-      "gas": 4747857,
-      "calldataBytes": 81604
+      "gas": 4716243,
+      "calldataBytes": 80196
     },
     {
       "id": "consolidate-8",
@@ -230,8 +230,8 @@
       "action": "consolidate",
       "notes": 8,
       "relayed": true,
-      "gas": 4563602,
-      "calldataBytes": 88260
+      "gas": 4608295,
+      "calldataBytes": 90276
     },
     {
       "id": "consolidate-relayed",
@@ -241,8 +241,8 @@
       "operation": "consolidate",
       "notes": 2,
       "relayed": true,
-      "gas": 8980052,
-      "calldataBytes": 169928
+      "gas": 9000861,
+      "calldataBytes": 170920
     },
     {
       "id": "batch-3",
@@ -252,28 +252,28 @@
       "notes": 0,
       "relayed": true,
       "slots": 3,
-      "gas": 15487643,
-      "gasPerSlot": 5162548,
-      "calldataBytes": 214736,
+      "gas": 15521986,
+      "gasPerSlot": 5173996,
+      "calldataBytes": 215600,
       "transactions": [
         {
           "method": "authenticateCompact(inputs)",
-          "gas": 2663380,
-          "calldataBytes": 66340
+          "gas": 2673710,
+          "calldataBytes": 66596
         },
         {
           "method": "authenticateCompact(fri)",
-          "gas": 2412350,
-          "calldataBytes": 60068
+          "gas": 2437420,
+          "calldataBytes": 60676
         },
         {
           "method": "certify",
-          "gas": 9770805,
+          "gas": 9769760,
           "calldataBytes": 86308
         },
         {
           "method": "settle",
-          "gas": 641108,
+          "gas": 641096,
           "calldataBytes": 2020
         }
       ]

@@ -16,7 +16,7 @@ The root `VERSION` file identifies a source release. From a checkout or source a
 `just release-version` to print its version. Change that file in a reviewed PR for each new
 candidate or stable release. Every published version keeps its original tag.
 
-### 0.4.0-rc.1 Ethereum source candidate
+### 0.4.0-rc.2 Ethereum source candidate
 
 This revision selects 22 root queries with 24-bit query grinding for the 16-slot
 recursive Ethereum verifier. Use the matching CLI, relayer, root key, verifier
@@ -294,6 +294,20 @@ record independently. These checks cannot establish how or where a binary was bu
 Compare the complete manifest digest too. Resolve every difference before signing.
 
 #### Browser prover
+
+The browser builder stages the three vendored Plonky3 libraries under the
+Cargo workspace. Cargo includes absolute paths in the identities of external
+path dependencies before rustc remaps file names. This previously made both
+WASM files depend on the checkout path. The staged manifest changes only the
+three patch locations. The pin includes the input manifests, library sources,
+patches, release scripts and lockfile. Both editions build with the lockfile
+fixed. The builder checks for changes to the original inputs before writing a pin.
+
+Build in separate clean checkouts to compare results. Each checkout owns a
+temporary directory at `.local/hash-based/prover-workspace` during compilation.
+A second simultaneous build in that checkout stops without modifying the first
+build's files. After an interrupted build, confirm the process has stopped
+before moving a leftover directory aside.
 
 `just check-stark-prover` verifies the five **shipped** files and their input hashes.
 To rebuild them, install the toolchain in `crates/rust-toolchain.toml`
