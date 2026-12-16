@@ -112,7 +112,8 @@ npm run test:ios -- "$SIMULATOR_UDID"
 
 Set `SIMULATOR_UDID` to a **fresh test iPhone simulator** with no accounts. XCUITest launches
 the packaged web view, checks the first-run and settings flows, portrait and landscape, tap
-targets and the native share sheet. It saves screenshots in the test result. The separate
+targets and the native share sheet. It checks the keyboard’s Next key with two different
+letters and stops before creating an account. It saves screenshots in the test result. The separate
 Playwright suite runs WebKit against both app and website builds with a simulated native bridge.
 It tests phone layout parity, desktop resizing, menus, approvals, biometric cancellation,
 backup consent, encrypted copies after wallet changes, account removal and recovery during a

@@ -26,23 +26,58 @@ final class SEALUITests: XCTestCase {
   }
 
   @MainActor
+  private func launchAtWelcome() -> (XCUIApplication, XCUIElement, XCUIElement) {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launch()
+    let page = app.webViews.firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 20))
+    let start = page.buttons["Get started"].firstMatch
+    XCTAssertTrue(start.waitForExistence(timeout: 20))
+    // WKWebView can publish the accessibility label one frame before
+    // the control has an actionable frame.
+    XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    return (app, page, start)
+  }
+
+  @MainActor
+  func testPasswordConfirmationFromKeyboard() throws {
+    #if targetEnvironment(simulator)
+      let (app, page, start) = launchAtWelcome()
+      defer { app.terminate() }
+      start.tap()
+      let first = page.secureTextFields["Device password"].firstMatch
+      if !first.waitForExistence(timeout: 3) {
+        page.buttons["Use a password instead"].firstMatch.tap()
+      }
+      XCTAssertTrue(first.waitForExistence(timeout: 5))
+      first.tap()
+      first.typeText("a")
+      first.typeText("\n")
+      // The keyboard initially covers confirmation on an SE. Next must
+      // bring it into view and move input focus without a tap or a swipe.
+      let confirm = page.secureTextFields["Confirm device password"].firstMatch
+      XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      confirm.typeText("b")
+      XCTAssertTrue(page.staticTexts["Doesn’t match yet."].firstMatch.waitForExistence(timeout: 5))
+      let keyboard = app.keyboards.firstMatch
+      if keyboard.exists {
+        XCTAssertLessThanOrEqual(confirm.frame.maxY, keyboard.frame.minY)
+      }
+    #else
+      throw XCTSkip("Use an empty iPhone simulator.")
+    #endif
+  }
+
+  @MainActor
   func testWelcomeAndNavigation() throws {
     #if targetEnvironment(simulator)
-      continueAfterFailure = false
       let device = XCUIDevice.shared
-      device.orientation = .portrait
       defer { device.orientation = .portrait }
 
-      let app = XCUIApplication()
-      app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-      app.launch()
-      let page = app.webViews.firstMatch
-      XCTAssertTrue(page.waitForExistence(timeout: 20))
-      let start = page.buttons["Get started"].firstMatch
-      XCTAssertTrue(start.waitForExistence(timeout: 20))
-      // WKWebView can publish the accessibility label one frame before
-      // the control has an actionable frame.
-      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      let (app, page, start) = launchAtWelcome()
       XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
       for name in ["Overview", "Transfers", "Activity", "More"] {
         let tab = page.buttons[name].firstMatch
