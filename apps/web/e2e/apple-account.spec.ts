@@ -75,11 +75,54 @@ async function background(page: Page) {
   });
 }
 
-async function createAccount(page: Page) {
+async function startPasswordSetup(page: Page) {
   await page.getByRole("button", { name: "Get started", exact: true }).click();
   const dock = accountDock(page);
   const password = dock.getByRole("button", { name: "Use device password" });
   if (await password.isVisible()) await password.click();
+  return dock;
+}
+
+test("Next focuses password confirmation and leaving the app hides both fields", async ({
+  page,
+}, info) => {
+  if (info.project.name !== "macOS")
+    await page.setViewportSize({ width: 375, height: 667 });
+  await installPool(page, mock);
+  const dock = await startPasswordSetup(page);
+  const first = dock.getByLabel("Device password", { exact: true });
+  const confirm = dock.getByLabel("Confirm device password", { exact: true });
+  await first.fill(DEVICE_PASSWORD);
+  await first.press("Enter");
+  await expect(confirm).toBeFocused({ timeout: 2500 });
+  await expect(first).toHaveAttribute("enterkeyhint", "next");
+  await confirm.fill(DEVICE_PASSWORD);
+  const submit = dock.getByRole("button", {
+    name: "Create account",
+    exact: true,
+  });
+  await expect(submit).toBeEnabled();
+  await dock.getByRole("button", { name: "Show device password" }).click();
+  await dock
+    .getByRole("button", { name: "Show confirm device password" })
+    .click();
+  await expect(dock.locator('.secret-input input[type="text"]')).toHaveCount(2);
+  await background(page);
+  await expect(
+    dock.locator('.secret-input input[type="password"]'),
+  ).toHaveCount(2);
+  await expect(submit).toBeEnabled();
+  await dock.getByRole("button", { name: "Show device password" }).click();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pagehide", { persisted: true }),
+    );
+  });
+  await expect(first).toHaveAttribute("type", "password");
+});
+
+async function createAccount(page: Page) {
+  const dock = await startPasswordSetup(page);
   await dock
     .getByLabel("Device password", { exact: true })
     .fill(DEVICE_PASSWORD);

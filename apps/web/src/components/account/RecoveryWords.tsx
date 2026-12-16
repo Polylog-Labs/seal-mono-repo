@@ -6,7 +6,7 @@
  * `recoverySavedAt`, which ends the reminders (account-root.ts `recoveryKept`); the app never
  * holds a deposit back for it.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Download, NotebookPen, ShieldAlert } from "lucide-react";
 import type { Config, Session } from "../../types";
 import { recoveryPhrase } from "../../private-account";
@@ -15,6 +15,7 @@ import { downloadRecoveryFile, recordRecoverySaved } from "./CreateAccountFlow";
 import { accountError } from "./account-actions";
 import { Working } from "./AccountFlowParts";
 import { WordDisclosure } from "./WordDisclosure";
+import { useHideOnBackground } from "./use-hide-on-background";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
 
@@ -38,13 +39,7 @@ export function RecoveryWordsSteps({
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
   const kept = pdf || copied || !!session.vault.recoverySavedAt;
-  useEffect(() => {
-    const hide = () => {
-      if (document.hidden) setWords(undefined);
-    };
-    document.addEventListener("visibilitychange", hide);
-    return () => document.removeEventListener("visibilitychange", hide);
-  }, []);
+  useHideOnBackground(() => setWords(undefined));
   async function act(label: string, action: () => Promise<void>) {
     if (working || session.locked) return;
     setWorking(label);

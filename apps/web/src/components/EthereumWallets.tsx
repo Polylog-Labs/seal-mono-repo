@@ -3,10 +3,11 @@
  * them, and each exports its seed phrase or private key to another wallet. The SEAL app makes and
  * imports them (AppWalletPanel.tsx); the website shows those an account file brought.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Copy, Eye, EyeOff, KeyRound } from "lucide-react";
 import { AddressAvatar } from "./AddressAvatar";
 import { WordDisclosure } from "./account/WordDisclosure";
+import { useHideOnBackground } from "./account/use-hide-on-background";
 import { CopyButton } from "./CopyButton";
 import {
   keptWallets,
@@ -46,13 +47,7 @@ export function EthereumWalletExport({
     setShown(undefined);
     setError("");
   }
-  useEffect(() => {
-    const conceal = () => {
-      if (document.hidden) hide();
-    };
-    document.addEventListener("visibilitychange", conceal);
-    return () => document.removeEventListener("visibilitychange", conceal);
-  }, []);
+  useHideOnBackground(hide);
 
   function show(kind: "phrase" | "key") {
     hide();
