@@ -9,10 +9,10 @@ import { ActionReview } from "../../src/components/FundsReview";
 import { Modal } from "../../src/components/Modal";
 import {
   MakerFailedNotice,
-  RfqMakersPanel,
   darkPoolReview,
   type DarkPoolView,
 } from "../../src/components/RfqRoute";
+import { RfqMakersPanel } from "../../src/components/rfq/RfqMakersPanel";
 import { makerFailureText } from "../../src/rfq-client";
 import {
   offerLive,
@@ -29,6 +29,7 @@ import { rfqReceive } from "../../src/trade-receive";
 import { applyAppearance, readAppearance } from "../../src/use-theme";
 import type { TokenSymbol } from "../../src/types";
 // The application's stylesheets, in main.tsx's order.
+import "../../src/components/app-shell.css";
 import "../../src/styles.css";
 import "../../src/preview/preview.css";
 import "../../src/wallet-home.css";
@@ -37,9 +38,12 @@ import "../../src/transaction-layout.css";
 import "../../src/mobile-improvements.css";
 import "../../src/info-tooltip.css";
 import "../../src/swap-dialog.css";
+import "../../src/chips.css";
 import "../../src/compact-modals.css";
 import "../../src/account-polish.css";
 import "../../src/shell.css";
+import "../../src/mobile-fit.css";
+import "../../src/text-size.css";
 // PositionApp's own, which the Swap page loads with it.
 import "../../src/position-app.css";
 

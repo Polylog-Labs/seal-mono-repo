@@ -205,11 +205,8 @@ import {
   type SwapRelayFee,
   type TicketMode,
 } from "./components/PositionSwapTicket";
-import {
-  MakerFailedNotice,
-  RfqMakersPanel,
-  darkPoolReview,
-} from "./components/RfqRoute";
+import { MakerFailedNotice, darkPoolReview } from "./components/RfqRoute";
+import { RfqMakersPanel } from "./components/rfq/RfqMakersPanel";
 import { MAKER_DID_NOT_SETTLE, RFQ_STAGE_TEXT, offerLive } from "./rfq-route";
 import { RfqSteps } from "./components/RfqSteps";
 import { MarketSwapStatus } from "./components/MarketSwapStatus";

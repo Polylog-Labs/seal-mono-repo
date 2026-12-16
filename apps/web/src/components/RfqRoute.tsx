@@ -1,32 +1,24 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, LockKeyhole, RefreshCw, Users } from "lucide-react";
+import { LockKeyhole, RefreshCw, Users } from "lucide-react";
 import type { BigNumberish } from "ethers";
-import {
-  amountPlaces,
-  formatTokenAmount,
-  type AmountRounding,
-} from "../token-amount";
-import type { PoolPosition } from "../types";
-import { Modal } from "./Modal";
+import { formatTokenAmount, type AmountRounding } from "../token-amount";
+import type { PoolPosition, TokenSymbol } from "../types";
+import { shortAddress } from "./rfq/maker-terms";
+import { RfqMakerSummary } from "./rfq/RfqMakerSummary";
 import type { ActionReviewDetails } from "./FundsReview";
-import type { TokenSymbol } from "../types";
 import {
   ASK_AGAIN,
-  MAKER_SKIP_REFUSALS,
   RFQ_ASK_MAKERS,
   checkQuotes,
-  chosenMakers,
   countdown,
   darkPoolText,
   offerLive,
   outsideSlippageText,
-  pairListings,
   percentText,
   routeAmount,
   usableUntil,
   type ListedMaker,
   type QuoteDisplay,
-  type MakerChoice,
   type MakerOffer,
   type QuoteCheck,
 } from "../rfq-route";
@@ -39,18 +31,6 @@ import "./rfq-route.css";
 
 /** Where anyone can read how to run a maker. */
 export const RUN_A_MAKER_URL = "https://docs.sealpool.app/maker/";
-
-export const shortAddress = (address: string) =>
-  address.length > 16 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
-
-/** "All makers", "2 makers", "0x12ab…cdef". */
-export function makerChoiceLabel(choice: MakerChoice) {
-  return choice.kind === "all"
-    ? t("All makers")
-    : choice.kind === "one"
-      ? shortAddress(choice.maker)
-      : plural(choice.makers.length, "# maker", "# makers");
-}
 
 /** Seconds left until `until` (unix seconds), ticking; "Expired" after. */
 export function RouteCountdown({ until }: { until: number }) {
@@ -112,231 +92,6 @@ const amount = (
   symbol: string,
   rounding: AmountRounding,
 ) => formatTokenAmount(BigInt(value), decimals, symbol, rounding);
-
-/** "USDC → WETH", with Aave positions marked. */
-function pairText(
-  positions: readonly PoolPosition[],
-  sell: string,
-  buy: string,
-) {
-  const find = (id: string) =>
-    positions.find((p) => p.id.toLowerCase() === id.toLowerCase());
-  const name = (p?: PoolPosition) =>
-    p ? `${p.symbol}${p.mode === "aave" ? " (Aave)" : ""}` : t("Unknown");
-  return `${name(find(sell))} → ${name(find(buy))}`;
-}
-
-/** What a listing accepts, in the sold token. */
-export function listingSize(
-  listing: Pick<ListedMaker, "minShares" | "maxShares">,
-  position?: Pick<PoolPosition, "symbol" | "decimals"> &
-    Partial<Pick<PoolPosition, "id" | "mode">>,
-) {
-  if (!position) return undefined;
-  const shareDecimals =
-    position.decimals +
-    (position.id?.length === 66 && position.mode === "idle" ? 0 : 6);
-  const smallest =
-    10n **
-    BigInt(
-      shareDecimals -
-        Math.min(amountPlaces(position.symbol), position.decimals),
-    );
-  // The bounds of what the maker takes: never shown wider than they are.
-  const min =
-    listing.minShares >= smallest
-      ? amount(listing.minShares, shareDecimals, position.symbol, "up")
-      : undefined;
-  // Anything above a trillion tokens is no limit at all.
-  if (listing.maxShares >= 10n ** BigInt(shareDecimals + 12))
-    return min
-      ? t("From {min} {symbol}", { min, symbol: position.symbol })
-      : t("Any size");
-  const max = `${amount(listing.maxShares, shareDecimals, position.symbol, "down")} ${position.symbol}`;
-  return min ? `${min} – ${max}` : t("Up to {max}", { max });
-}
-
-export function refusalText(count: number) {
-  return count === 0
-    ? t("No refusals")
-    : count >= MAKER_SKIP_REFUSALS
-      ? plural(
-          count,
-          "{count} refusal · skipped",
-          "{count} refusals · skipped",
-          { count },
-        )
-      : plural(count, "{count} refusal", "{count} refusals", { count });
-}
-
-/**
- * The verified makers, in the side dock: what each quotes, how often it has
- * refused this device, and which of them a request for private quotes may go to.
- */
-export function RfqMakersPanel({
-  makers,
-  positions,
-  refusals,
-  choice,
-  onChoice,
-  close,
-}: {
-  makers: readonly ListedMaker[];
-  positions: readonly PoolPosition[];
-  /** Refusals per maker, by lowercase address. */
-  refusals: Record<string, number>;
-  choice: MakerChoice;
-  onChoice: (choice: MakerChoice) => void;
-  close: () => void;
-}) {
-  const asked = new Set(
-    chosenMakers(makers, choice, refusals).map((m) => m.maker.toLowerCase()),
-  );
-  const list = choice.kind === "list" ? choice.makers : [];
-  const toggle = (maker: string, on: boolean) => {
-    const rest = list.filter((m) => m.toLowerCase() !== maker.toLowerCase());
-    onChoice({ kind: "list", makers: on ? [...rest, maker] : rest });
-  };
-  return (
-    <Modal
-      title={t("Makers")}
-      compact
-      close={close}
-      className="rfq-makers-panel"
-    >
-      <div className="rfq-makers">
-        <div
-          className="segmented-control"
-          role="group"
-          aria-label={t("Ask which makers")}
-        >
-          {(
-            [
-              ["all", t("All makers")],
-              ["list", t("My list")],
-              ["one", t("One maker")],
-            ] as const
-          ).map(([kind, text]) => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={choice.kind === kind}
-              onClick={() =>
-                onChoice(
-                  kind === "all"
-                    ? { kind }
-                    : kind === "list"
-                      ? {
-                          kind,
-                          makers:
-                            choice.kind === "one"
-                              ? [choice.maker]
-                              : makers.map((m) => m.maker),
-                        }
-                      : {
-                          kind,
-                          maker:
-                            choice.kind === "one"
-                              ? choice.maker
-                              : (choice.kind === "list" && choice.makers[0]) ||
-                                makers[0]?.maker ||
-                                "",
-                        },
-                )
-              }
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-        <ul className="rfq-maker-list" aria-label={t("Listed makers")}>
-          {makers.map((listing) => {
-            const key = listing.maker.toLowerCase();
-            const count = refusals[key] ?? 0;
-            const sold = [
-              ...new Set(
-                listing.pairs.map((p) => p.sellPosition.toLowerCase()),
-              ),
-            ];
-            const sizes = sold
-              .map((id) =>
-                listingSize(
-                  listing,
-                  positions.find((p) => p.id.toLowerCase() === id),
-                ),
-              )
-              .filter(Boolean);
-            const control =
-              choice.kind === "list" ? (
-                <input
-                  type="checkbox"
-                  checked={list.some((m) => m.toLowerCase() === key)}
-                  onChange={(event) =>
-                    toggle(listing.maker, event.currentTarget.checked)
-                  }
-                  aria-label={t("Ask {maker}", {
-                    maker: shortAddress(listing.maker),
-                  })}
-                />
-              ) : choice.kind === "one" ? (
-                <input
-                  type="radio"
-                  name="rfq-maker"
-                  checked={choice.maker.toLowerCase() === key}
-                  onChange={() =>
-                    onChoice({ kind: "one", maker: listing.maker })
-                  }
-                  aria-label={t("Ask only {maker}", {
-                    maker: shortAddress(listing.maker),
-                  })}
-                />
-              ) : undefined;
-            return (
-              <li
-                key={key}
-                className={asked.has(key) ? undefined : "is-skipped"}
-              >
-                <label>
-                  {control}
-                  <span className="rfq-maker-body">
-                    <span className="rfq-maker-head">
-                      <strong title={listing.maker}>
-                        {shortAddress(listing.maker)}
-                      </strong>
-                      <span
-                        className={`rfq-maker-score${count ? " has-refusals" : ""}`}
-                      >
-                        {refusalText(count)}
-                      </span>
-                    </span>
-                    <small>
-                      {listing.pairs
-                        .map((p) =>
-                          pairText(positions, p.sellPosition, p.buyPosition),
-                        )
-                        .join(" · ")}
-                    </small>
-                    {sizes.length > 0 && (
-                      <small>{[...new Set(sizes)].join(" · ")}</small>
-                    )}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="fine-print">
-          {t(
-            "Only the selected trading desks receive the pair and rounded size. Up to {makers} desks are chosen at random per request.",
-            {
-              makers: RFQ_ASK_MAKERS,
-            },
-          )}
-        </p>
-      </div>
-    </Modal>
-  );
-}
 
 /** One line under the tabs: what Private quotes are for, and their catch. */
 export function DarkPoolIntro() {
@@ -793,11 +548,6 @@ export function DarkPoolQuotes({
         </fieldset>
       </>
     ) : null;
-  const listed = new Set(
-    pairListings(makers, sell.id, buyPositions).map((l) =>
-      l.maker.toLowerCase(),
-    ),
-  );
   return (
     <>
       {slippage && entered > 0n && view.account && (
@@ -809,39 +559,14 @@ export function DarkPoolQuotes({
         />
       )}
       {status}
-      <section className="dark-pool-makers" aria-label={t("Makers")}>
-        <div className="dark-pool-makers-head">
-          <span>
-            {plural(makers.length, "# maker listed", "# makers listed")}
-          </span>
-          <button
-            type="button"
-            className="text-button"
-            onClick={view.openMakers}
-            disabled={disabled}
-          >
-            {t("Makers")}
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-        <ul>
-          {makers.map((listing) => (
-            <li key={listing.maker.toLowerCase()}>
-              <span className="dark-pool-maker" title={listing.maker}>
-                {shortAddress(listing.maker)}
-              </span>
-              <span>
-                {listed.has(listing.maker.toLowerCase())
-                  ? listingSize(listing, sell)
-                  : t("Doesn’t quote {sell} → {buy}", {
-                      sell: sell.symbol,
-                      buy: buy.symbol,
-                    })}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <RfqMakerSummary
+        makers={makers}
+        sell={sell}
+        buy={buy}
+        buyPositions={buyPositions}
+        onOpen={view.openMakers}
+        disabled={disabled}
+      />
     </>
   );
 }

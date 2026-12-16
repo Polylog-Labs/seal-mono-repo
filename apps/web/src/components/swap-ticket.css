@@ -41,3 +41,21 @@
     overflow-wrap: break-word;
   }
 }
+
+/* Keep the same rhythm above and below quotes as a request changes state. */
+.dark-pool-details,
+.private-quotes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.private-quotes > .private-quote-list,
+.private-quotes > .fine-print {
+  margin: 0;
+  min-width: 0;
+}
+.private-quotes > .fine-print {
+  font-size: 12px;
+  line-height: 1.5;
+}

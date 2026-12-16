@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
 import { AbiCoder, formatUnits, id } from "ethers";
-import { fundedAccount, reviewWaits } from "./fixtures/phone-reviews";
+import {
+  closeButton,
+  fundedAccount,
+  reviewWaits,
+} from "./fixtures/phone-reviews";
 import { openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { layerPoolRpc } from "./fixtures/seal-pool";
@@ -252,9 +256,7 @@ for (const [name, viewport] of VIEWPORTS) {
     await shot(page, `rfq-review-${name}`);
     // The ticket (beside the review, or back from it on a phone) shows the same amount, exact.
     if (!(await ticket.isVisible())) {
-      await review
-        .getByRole("button", { name: "Close dialog", exact: true })
-        .click();
+      await closeButton(review).click();
       await expect(review).toHaveCount(0);
     }
     await expect(ticket.getByLabel("Estimated swap output")).toHaveText(

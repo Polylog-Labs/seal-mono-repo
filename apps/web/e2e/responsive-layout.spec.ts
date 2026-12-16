@@ -527,8 +527,15 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await makers.getByRole("button", { name: "Makers" }).click();
   const list = page.getByRole("dialog", { name: "Makers" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
-  await expect(list).toContainText("USDC → WETH · WETH → USDC");
-  await expect(list).toContainText("From 1 USDC · Up to 2.5 WETH");
+  const pairs = list.getByRole("listitem").first().locator(".rfq-maker-pair");
+  await expect(pairs.nth(0).locator("span")).toHaveText([
+    "USDC → WETH",
+    "From 1 USDC",
+  ]);
+  await expect(pairs.nth(1).locator("span")).toHaveText([
+    "WETH → USDC",
+    "Up to 2.5 WETH",
+  ]);
   await expect(list).toContainText("1 refusal");
   await list.getByRole("button", { name: "One maker" }).click();
   await expect(list.getByRole("radio")).toHaveCount(2);
