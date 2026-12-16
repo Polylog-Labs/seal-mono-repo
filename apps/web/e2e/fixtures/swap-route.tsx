@@ -266,6 +266,7 @@ function Fixture() {
           }
           // As in the app: an edit after review closes the review.
           onEdit={() => setPanel((open) => (open === "review" ? "" : open))}
+          book={() => ({ book: { bids: [], asks: [] } })}
           darkPool={darkPool}
         />
         {panel === "makers" ? (

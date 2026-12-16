@@ -32,9 +32,14 @@ async function limitTicket(page: Page, book: boolean) {
   await ticket.getByLabel("Swap amount", { exact: true }).fill("10");
   await ticket.getByLabel("Buy amount (minimum receive)").fill("9.9");
   const toggle = ticket.getByRole("button", { name: /^Order book and orders/ });
-  if (book) {
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const depth = page.getByRole("complementary", { name: "Order book" });
+  await expect(depth).toBeVisible();
+  if (!book) {
     await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(depth).toHaveCount(0);
+  } else {
     const orders = page.getByRole("region", { name: "Your limit orders" });
     await expect(
       orders.getByRole("tab", { name: "Open orders (1)" }),

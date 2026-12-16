@@ -400,7 +400,24 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   await expect(
     ticket.getByRole("button", { name: "Review limit order" }),
   ).toBeVisible();
+  const book = ticket.getByRole("complementary", { name: "Order book" });
+  const toggle = ticket.getByRole("button", { name: "Order book and orders" });
+  await expect(book).toContainText("No open limit orders for this pair yet.");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAttribute(
+    "aria-controls",
+    (await book.getAttribute("id"))!,
+  );
   await shot(page, info.outputPath("tab-limit-light.png"));
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(book).toHaveCount(0);
+  await tabs.getByRole("button", { name: "Private quotes" }).click();
+  await expect(toggle).toHaveCount(0);
+  await tabs.getByRole("button", { name: "Limit" }).click();
+  await expect(book).toHaveCount(0);
+  await toggle.click();
+  await expect(book).toBeVisible();
 
   await dark(page);
   await expect(tabs.getByRole("button", { name: "Swap" })).toHaveAttribute(
@@ -414,6 +431,10 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   // Three tabs fit a phone's ticket.
   await page.setViewportSize({ width: 390, height: 900 });
   await expectNoOverflow(page, "Swap tabs at 390px");
+  await expect(book).toBeVisible();
+  const bookBox = (await book.boundingBox())!;
+  const ticketBox = (await ticket.locator(".swap-page-ticket").boundingBox())!;
+  expect(bookBox.y).toBeGreaterThanOrEqual(ticketBox.y + ticketBox.height);
   const row = (await tabs.boundingBox())!;
   const card = (await ticket.locator(".swap-page-ticket").boundingBox())!;
   expect(row.x + row.width).toBeLessThanOrEqual(card.x + card.width);

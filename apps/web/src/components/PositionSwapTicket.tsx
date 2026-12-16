@@ -35,12 +35,7 @@ import {
   parseSlippageBps,
   SWAP_QUOTE_DEBOUNCE_MS,
 } from "../slippage";
-import {
-  Info,
-  LoaderCircle,
-  SlidersHorizontal,
-  TrendingUp,
-} from "lucide-react";
+import { Info, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import { TWO_PROOFS_TIP } from "../order-preparation";
 import { SwapSettingsPopover } from "./SwapSettingsPopover";
 import {
@@ -58,7 +53,6 @@ import {
 import { SwapAmountCards, SwapPrivacyNote, SwapQuoteRefresh } from "./SwapForm";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
 import { ExpiryChips } from "./trade/ExpiryChips";
-import { MarketPanel, MarketToggle } from "./trade/MarketPanel";
 import { inputNumber, type Book } from "./trade/order-book";
 import "./trade/trade.css";
 import { useSwapRefresh } from "../use-swap-refresh";
@@ -273,13 +267,6 @@ export function PositionSwapTicket({
     if (reviewedTerms.current !== edited) onEdit?.();
   }, [edited, reviewing, onEdit]);
   const [priceEdited, setPriceEdited] = useState(false);
-  const [showMarket, setShowMarket] = useState(false);
-  // A newly placed order opens the panel so it can be seen and managed.
-  const seenOrders = useRef(ordersCount);
-  useEffect(() => {
-    if (ordersCount > seenOrders.current) setShowMarket(true);
-    seenOrders.current = ordersCount;
-  }, [ordersCount]);
   const [revision, setRevision] = useState(0);
   const [quote, setQuote] = useState<{
     key: string;
@@ -682,15 +669,10 @@ export function PositionSwapTicket({
     }
     select(nextSell, nextBuy);
   };
-  // The book shows resting limit orders. A market swap is filled by solvers
-  // against outside liquidity, not against these, so it is a limit-only view.
-  const marketData =
-    mode === "limit" && showMarket && book
-      ? book(sell.symbol as TokenSymbol, buy.symbol as TokenSymbol)
-      : undefined;
   return (
     <SwapTicket
       orders={orders}
+      ordersCount={ordersCount}
       mode={
         <div
           className="swap-order-tabs"
@@ -758,34 +740,21 @@ export function PositionSwapTicket({
               earn={{ value: earnYield, onChange: setEarnYield }}
             />
           )}
-          {book && mode === "limit" && (
-            <MarketToggle
-              open={showMarket}
-              toggle={() => setShowMarket(!showMarket)}
-              orders={ordersCount}
-              icon={<TrendingUp size={20} />}
-            />
-          )}
         </>
       }
       market={
-        showMarket && marketData ? (
-          <MarketPanel
-            base={sell.symbol}
-            quote={buy.symbol}
-            price={marketPrice}
-            book={marketData.book}
-            note={marketData.note}
-            onPrice={
-              busy
+        mode === "limit" && book
+          ? {
+              base: sell.symbol,
+              quote: buy.symbol,
+              price: marketPrice,
+              readBook: () =>
+                book(sell.symbol as TokenSymbol, buy.symbol as TokenSymbol),
+              onPrice: busy
                 ? undefined
-                : (price) => {
-                    setMode("limit");
-                    changePrice(inputNumber(price, 12));
-                  }
+                : (price) => changePrice(inputNumber(price, 12)),
             }
-          />
-        ) : undefined
+          : undefined
       }
     >
       {rfq && <DarkPoolIntro />}

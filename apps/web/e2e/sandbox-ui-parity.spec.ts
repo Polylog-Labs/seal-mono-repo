@@ -91,6 +91,16 @@ for (const width of [390, 1440]) {
     await expect(ticket).toBeVisible();
     await expect(orders).toHaveCount(0);
     await ticket.getByRole("button", { name: "Limit", exact: true }).click();
+    const depth = page.getByRole("complementary", { name: "Order book" });
+    const toggle = ticket.getByRole("button", {
+      name: "Order book and orders",
+    });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(depth.locator(".book-depth").first()).toBeVisible();
+    await expect(orders).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(depth).toHaveCount(0);
     await expect(orders).toHaveCount(0);
     const review = ticket.getByRole("button", { name: "Review limit order" });
     const sell = ticket.getByLabel("Swap amount", { exact: true });
@@ -204,9 +214,10 @@ for (const width of [390, 1440]) {
     await expect(orders).toBeFocused();
     await page.reload();
     await ticket.getByRole("button", { name: "Limit", exact: true }).click();
-    await ticket
-      .getByRole("button", { name: "Order book and orders, 1 open" })
-      .click();
+    await expect(
+      ticket.getByRole("button", { name: "Order book and orders, 1 open" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(depth).toBeVisible();
     await expect(orders).toContainText("Open");
     await orders.getByRole("button", { name: "Simulate fill" }).click();
     await orders.getByRole("tab", { name: "Order history" }).click();

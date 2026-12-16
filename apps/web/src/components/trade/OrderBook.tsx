@@ -96,7 +96,9 @@ export function OrderBook({
         <span>{t("Total ({asset})", { asset: base })}</span>
       </div>
       {empty ? (
-        <p className="book-empty">{t("No open orders for this pair yet.")}</p>
+        <p className="book-empty">
+          {t("No open limit orders for this pair yet.")}
+        </p>
       ) : (
         <>
           <div className="book-side book-asks" ref={side}>
