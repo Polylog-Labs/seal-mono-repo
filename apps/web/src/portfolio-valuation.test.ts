@@ -357,7 +357,9 @@ describe("the Overview's valuation", () => {
       );
     const locked = card({});
     expect(locked).toContain("Balance locked");
-    expect(locked).toContain("Locked");
+    expect(locked).toContain('class="balance-locked"');
+    expect(locked).not.toContain("balance-card-bottom");
+    expect(locked).not.toContain("yield-disclosure");
     expect(locked).not.toContain("Valuation unavailable");
     expect(locked).not.toContain("balance-sync");
     expect(card({ unavailableLabel: "Open an account" })).toContain(
