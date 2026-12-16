@@ -133,7 +133,7 @@
   margin: 0;
   border-radius: var(--radius-xl);
 }
-.swap-market-toggle[aria-pressed="true"] {
+.swap-market-toggle[aria-expanded="true"] {
   color: var(--blue);
   background: var(--blue-soft);
 }
@@ -403,7 +403,7 @@
   }
 }
 
-/* ---------- open-order count on the chart button ---------- */
+/* ---------- open-order count on the book toggle ---------- */
 .swap-market-toggle {
   position: relative;
 }

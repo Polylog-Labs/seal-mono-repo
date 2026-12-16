@@ -1,6 +1,6 @@
 import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { SlidersHorizontal, TrendingUp } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import type { Config, TokenSymbol } from "../types";
 import { money, units, normalizeAmountInput, parseAmount } from "../math";
 import { networkName } from "../network";
@@ -21,7 +21,6 @@ import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
 import { ExpiryChips } from "./trade/ExpiryChips";
-import { MarketPanel, MarketToggle } from "./trade/MarketPanel";
 import { inputNumber, type Book } from "./trade/order-book";
 import "./trade/trade.css";
 // The Private quotes list uses the send card's choice rows.
@@ -130,13 +129,6 @@ export function SwapPage({
   const [priceEdited, setPriceEdited] = useState(
     Boolean(initialDraft?.minimum),
   );
-  const [showMarket, setShowMarket] = useState(false);
-  // A newly placed order opens the panel so it can be seen and managed.
-  const seenOrders = useRef(ordersCount);
-  useEffect(() => {
-    if (ordersCount > seenOrders.current) setShowMarket(true);
-    seenOrders.current = ordersCount;
-  }, [ordersCount]);
   const [expiry, setExpiry] = useState<OrderExpiry>(
     initialDraft?.expiryMinutes
       ? orderExpiryFromMinutes(initialDraft.expiryMinutes)
@@ -370,15 +362,10 @@ export function SwapPage({
     Number.isFinite(value) && prices[symbol]
       ? money(value * prices[symbol]!.usd)
       : undefined;
-  // The book shows resting limit orders. A market swap is filled by solvers
-  // against outside liquidity, not against these, so it is a limit-only view.
-  const marketData =
-    limitMode && showMarket && book
-      ? book(source, destination, marketPrice)
-      : undefined;
   return (
     <SwapTicket
       orders={orders}
+      ordersCount={ordersCount}
       mode={
         <div
           className="swap-order-tabs"
@@ -427,23 +414,17 @@ export function SwapPage({
         </div>
       }
       market={
-        showMarket && marketData ? (
-          <MarketPanel
-            base={source}
-            quote={destination}
-            price={marketPrice}
-            book={marketData.book}
-            note={marketData.note}
-            onPrice={
-              disabled
+        limitMode && book
+          ? {
+              base: source,
+              quote: destination,
+              price: marketPrice,
+              readBook: () => book(source, destination, marketPrice),
+              onPrice: disabled
                 ? undefined
-                : (price) => {
-                    setKind("limit");
-                    changePrice(inputNumber(price, 12));
-                  }
+                : (price) => changePrice(inputNumber(price, 12)),
             }
-          />
-        ) : undefined
+          : undefined
       }
       controls={
         <>
@@ -475,14 +456,6 @@ export function SwapPage({
               close={() => setSettings(false)}
               slippage={!limitMode}
               earn={{ value: earnYield, onChange: setEarnYield }}
-            />
-          )}
-          {book && limitMode && (
-            <MarketToggle
-              open={showMarket}
-              toggle={() => setShowMarket(!showMarket)}
-              orders={ordersCount}
-              icon={<TrendingUp size={20} />}
             />
           )}
         </>
