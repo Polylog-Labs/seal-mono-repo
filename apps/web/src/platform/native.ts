@@ -8,6 +8,51 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { StarkProofKind } from "../stark-prover";
 
+export type OpenedPayment = { id: number; text: string | null };
+
+/** Subscribe first, then check for an attachment delivered before the web view was ready.
+ * Acknowledge a document by id only after handling it. No path ever crosses this bridge. */
+export function watchPaymentFiles(
+  show: (payment: OpenedPayment | null) => void,
+) {
+  let live = true;
+  let stop: (() => void) | undefined;
+  let pending = Promise.resolve();
+  function read(received?: number) {
+    pending = pending
+      .then(async () => {
+        if (!live && received === undefined) return;
+        const file = await call<OpenedPayment | null>("payment_file", {
+          received: received ?? null,
+        });
+        if (live) show(file);
+      })
+      .catch(() => {
+        // Older native hosts do not expose the document inbox.
+      });
+    return pending;
+  }
+  void listen("seal-payment-ready", () => {
+    void read();
+  }).then(
+    (unlisten) => {
+      if (!live) return unlisten();
+      stop = unlisten;
+      void read();
+    },
+    () => {
+      void read();
+    },
+  );
+  return {
+    received: (id: number) => read(id),
+    close: () => {
+      live = false;
+      stop?.();
+    },
+  };
+}
+
 type FileExport = {
   url: string;
   status: "completed" | "cancelled" | "failed";

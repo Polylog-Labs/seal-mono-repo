@@ -68,7 +68,11 @@ function createAccountRpc(config: Config): providers.JsonRpcProvider {
     return new GuardedRpcProvider(
       [config.rpcUrl, ...(config.rpcFallbacks ?? [])],
       config.chainId,
-      config.rpcPolicy,
+      config.chainId === 11155111 &&
+      !config.local &&
+      config.rpcFallbacks?.length
+        ? { ...config.rpcPolicy, readTimeoutMs: 4000 }
+        : config.rpcPolicy,
     );
   // A cold Anvil fork fetches upstream storage during a single QuoterV2
   // simulation. Bound the whole simulation, including those reads.

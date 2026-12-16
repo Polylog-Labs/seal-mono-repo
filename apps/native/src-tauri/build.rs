@@ -31,6 +31,7 @@ fn main() {
             "native_info",
             "first_frame",
             "refresh_feedback",
+            "payment_file",
             "bench_prove",
             "biometric_status",
             "biometric_create",

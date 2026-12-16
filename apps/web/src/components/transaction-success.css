@@ -150,6 +150,11 @@
   font: 12px var(--mono);
   text-overflow: ellipsis;
 }
+.transaction-payment-link > .button.full-width {
+  min-height: 48px;
+  margin-top: 6px;
+  white-space: normal;
+}
 .transaction-payment-link .copy-control {
   flex: none;
 }
@@ -212,4 +217,23 @@
   to {
     transform: scaleX(0);
   }
+}
+
+.payment-document-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 16px;
+  color: var(--text);
+  background: var(--blue-soft);
+  border-radius: 14px;
+  font-size: 14px;
+}
+.payment-document-notice > span {
+  flex: 1 1 190px;
+}
+.payment-document-notice .text-button {
+  min-height: 44px;
+  font-size: inherit;
 }

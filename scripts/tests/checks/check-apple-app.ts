@@ -88,6 +88,23 @@ async function bundle(path: string) {
     mac ? join(contents, "MacOS") : contents,
     info.CFBundleExecutable,
   );
+  // The wallet should open SEAL payments without taking over ordinary JSON files.
+  assert.deepEqual(info.CFBundleDocumentTypes, [
+    {
+      CFBundleTypeName: "SEAL payment",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Owner",
+      LSItemContentTypes: ["app.sealpool.payment"],
+    },
+  ]);
+  const payment = info.UTExportedTypeDeclarations?.[0];
+  assert.equal(payment?.UTTypeIdentifier, "app.sealpool.payment");
+  assert.deepEqual(payment.UTTypeTagSpecification, {
+    "public.filename-extension": ["sealpayment"],
+    "public.mime-type": ["application/vnd.sealpool.payment+json"],
+  });
+  for (const type of ["public.json", "public.data", "public.content"])
+    assert.ok(payment.UTTypeConformsTo.includes(type));
   const required = ["NSCameraUsageDescription"];
   if (!mac) {
     required.push("NSFaceIDUsageDescription");

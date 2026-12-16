@@ -3,6 +3,8 @@
 //! native side only through the commands below (apps/web/src/platform/native.ts).
 
 mod copies;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod payments;
 #[cfg(target_os = "macos")]
 mod zoom;
 
@@ -428,6 +430,15 @@ fn downloaded(webview: tauri::Webview, export: Export, url: String) {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[tauri::command]
+fn payment_file(
+    inbox: tauri::State<'_, payments::Inbox>,
+    received: Option<u64>,
+) -> Option<payments::Payment> {
+    inbox.next(received)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Don't open the user's regular window if the wrong binary was used for a test.
@@ -440,6 +451,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(navigation_guard());
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.manage(payments::Inbox::default());
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(Mutex::new(zoom::Zoom::default()))
@@ -470,6 +483,8 @@ pub fn run() {
             native_info,
             #[cfg(any(target_os = "ios", target_os = "macos"))]
             first_frame,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            payment_file,
             #[cfg(target_os = "ios")]
             refresh_feedback,
             bench_prove,
@@ -484,6 +499,12 @@ pub fn run() {
             #[cfg(feature = "smoke")]
             smoke_report
         ])
-        .run(tauri::generate_context!())
-        .expect("the SEAL app failed to start");
+        .build(tauri::generate_context!())
+        .expect("the SEAL app failed to start")
+        .run(|_app, _event| {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                payments::opened(_app, &urls);
+            }
+        });
 }

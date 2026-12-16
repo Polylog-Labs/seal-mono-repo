@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-payment-file"
+description = "Enables the payment_file command without any pre-configured scope."
+commands.allow = ["payment_file"]
+
+[[permission]]
+identifier = "deny-payment-file"
+description = "Denies the payment_file command without any pre-configured scope."
+commands.deny = ["payment_file"]

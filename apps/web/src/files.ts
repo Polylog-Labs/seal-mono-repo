@@ -170,7 +170,7 @@ export function datedDownloadName(
   kind: "account" | "transfer",
   label: string | undefined,
   at: number,
-  extension: "pdf" | "json",
+  extension: "pdf" | "json" | "sealpayment",
 ) {
   const trimmed = label
     ?.normalize("NFKC")

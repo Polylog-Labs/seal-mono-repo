@@ -7,6 +7,21 @@ type Action = { onmessage: (id: string) => void };
 const actions = new Map<string, Action>();
 const copies = new Map<string, string>();
 const device = document.documentElement.dataset;
+// Only synthetic payment documents enter this mocked inbox.
+let sequence = 0;
+const documents: { id: number; text: string | null }[] = [];
+const cold = sessionStorage.getItem("fixture-attachment");
+if (cold) {
+  documents.push({ id: ++sequence, text: cold });
+  sessionStorage.removeItem("fixture-attachment");
+}
+window.addEventListener("mock-payment", (event) => {
+  documents.push({
+    id: ++sequence,
+    text: (event as CustomEvent<string | null>).detail,
+  });
+  void emit("seal-payment-ready");
+});
 // Resolve the same object URL as the native sheet. Do not save a test PDF
 // (which contains synthetic recovery words) in the browser's downloads.
 document.addEventListener("click", (event) => {
@@ -68,6 +83,14 @@ mockIPC(
       case "plugin:menu|set_as_app_menu":
         document.documentElement.dataset.menu = "installed";
         return null;
+      case "payment_file":
+        if (
+          documents.length &&
+          documents[0].id === (payload as { received: number | null }).received
+        ) {
+          device.consumed = String(documents.shift()!.id);
+        }
+        return documents[0] ?? null;
       case "first_frame":
         document.documentElement.dataset.firstFrame = String(
           Number(document.documentElement.dataset.firstFrame ?? 0) + 1,

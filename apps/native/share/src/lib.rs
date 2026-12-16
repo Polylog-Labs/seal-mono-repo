@@ -4,6 +4,26 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Run a bounded read while an Apple file provider grants access. Files copied
+/// into the app's own inbox may already be readable without a security scope.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn with_document<T>(path: &Path, read: impl FnOnce() -> T) -> T {
+    use objc2_foundation::{NSString, NSURL};
+
+    struct Access<'a>(&'a NSURL);
+    impl Drop for Access<'_> {
+        fn drop(&mut self) {
+            // SAFETY: the retained URL outlives this guard, paired once with a successful start.
+            unsafe { self.0.stopAccessingSecurityScopedResource() }
+        }
+    }
+    let url =
+        NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&path.to_string_lossy()), false);
+    // SAFETY: the URL is a valid local file URL. A false result acquires no scope.
+    let _access = unsafe { url.startAccessingSecurityScopedResource() }.then(|| Access(&url));
+    read()
+}
+
 /// Keep one private directory per download. Concurrent exports may have the same
 /// suggested name. Dropping the last reference also cleans up partial downloads.
 pub struct Export {

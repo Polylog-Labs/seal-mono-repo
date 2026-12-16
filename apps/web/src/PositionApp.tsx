@@ -1,4 +1,4 @@
-import { isRpcReadHeadLag } from "@seal-pool/sdk/rpc-retry";
+import { syncBalances } from "./balance-sync";
 import { CloseLabel } from "./components/CloseLabel";
 import { depositRiskNotices } from "./deposit-risk";
 import {
@@ -136,7 +136,11 @@ import {
 } from "./components/FundsReview";
 import { CopyButton } from "./components/CopyButton";
 import { ShareButton } from "./components/ShareButton";
-import { paymentFileDownload, type PaymentFileDownload } from "./payment-share";
+import {
+  paymentFileDownload,
+  sharePaymentFile,
+  type PaymentFileDownload,
+} from "./payment-share";
 import {
   TransfersPage,
   type TransferRow,
@@ -302,7 +306,6 @@ import {
   ArrowRight,
   ChevronDown,
   Clock3,
-  Download,
   KeyRound,
   Link2,
   LockKeyhole,
@@ -464,7 +467,8 @@ import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
-import { FileExportButton } from "./components/FileExportButton";
+import { PaymentFileButton } from "./components/PaymentFileButton";
+import { PaymentDocument } from "./components/PaymentDocument";
 import { appShell } from "./platform/shell";
 import { useMacApp } from "./platform/use-mac-app";
 import { useMobileLayout, usePhoneLayout } from "../../shared/use-phone-layout";
@@ -1622,38 +1626,27 @@ export function PositionApp({
       mount.current = false;
     };
   }, []);
-  async function refresh(client = wallet, owner = session) {
+  async function refresh(
+    client = wallet,
+    owner = session,
+    signal?: AbortSignal,
+  ) {
     if (!client) return;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await client.sync();
-        break;
-      } catch (failure) {
-        // Public Sepolia nodes can disagree on the latest block for a moment.
-        if (
-          config.chainId !== 11155111 ||
-          (!isRpcReadHeadLag("eth_getLogs", failure) &&
-            !(
-              failure instanceof Error &&
-              /block range extends beyond current head block/i.test(
-                failure.message,
-              )
-            ))
-        )
-          throw failure;
-        if (attempt >= 2)
-          throw new Error(
-            en(
-              "The Sepolia RPC is catching up. Try opening or refreshing the account again.",
-            ),
-          );
-        setMessage(en("Waiting for the network RPC to catch up…"));
-        await new Promise((resolve) =>
-          setTimeout(resolve, 500 * (attempt + 1)),
-        );
-      }
-    }
-    await showBalances(client, owner, client.view);
+    const read = async () => {
+      await client.sync();
+      await showBalances(client, owner, client.view);
+    };
+    if (config.chainId === 11155111 && !config.local) {
+      await syncBalances(
+        read,
+        () =>
+          mount.current &&
+          !owner?.locked &&
+          !signal?.aborted &&
+          (!owner || syncAttempt.current === owner),
+        () => setMessage(en("Waiting for the network RPC to catch up…")),
+      );
+    } else await read();
     if (owner && !owner.locked && syncAttempt.current === owner)
       clearSyncError();
   }
@@ -2880,7 +2873,10 @@ export function PositionApp({
       now: Date.now(),
       order: operation === "order",
     });
-    const synced = syncPlan === "before" ? refresh() : Promise.resolve();
+    const synced =
+      syncPlan === "before"
+        ? refresh(wallet, session, reviewSignal)
+        : Promise.resolve();
     synced.catch(() => {});
     if (syncPlan === "before") {
       // The review on screen says what it waits for: the sync, then what its draft named.
@@ -4451,8 +4447,7 @@ export function PositionApp({
                     paying,
                   );
               if (!sent.batch) playPaymentSound("sent");
-              // The receipt shows its link to copy and send them, or else its file. Sent is sent:
-              // nothing here throws.
+              // Keep the shareable file even when the compact link works.
               const link = (() => {
                 try {
                   return paymentLinkUrl(sent.file);
@@ -4462,14 +4457,8 @@ export function PositionApp({
               })();
               return {
                 hash: sent.transactionHash,
-                ...(link
-                  ? { link }
-                  : {
-                      paymentFile: paymentFileDownload(
-                        sent.file,
-                        direct ? "Direct payment" : "Payment",
-                      ),
-                    }),
+                link,
+                paymentFile: paymentFileDownload(sent.file),
                 // Queued for a batch: what it carries, recorded once it settles.
                 ...(sent.batch
                   ? {
@@ -4677,7 +4666,6 @@ export function PositionApp({
           typeof result.link === "string"
             ? result.link
             : undefined;
-        // No link can carry it: the receipt offers its file instead.
         const sharedFile =
           result && typeof result === "object" && "paymentFile" in result
             ? (result.paymentFile as PaymentFileDownload)
@@ -4852,9 +4840,12 @@ export function PositionApp({
     });
   }
   /** Records a payment to this account from its file or link: what it was, and its amount. */
-  async function importPaymentFile(
-    payment: SealPaymentFile,
-  ): Promise<{ kind: "direct" | "transfer"; asset?: bigint; value?: bigint }> {
+  async function importPaymentFile(payment: SealPaymentFile): Promise<{
+    kind: "direct" | "transfer";
+    asset?: bigint;
+    value?: bigint;
+    onChain: boolean;
+  }> {
     // A payment is claimed on the network it was sent on, with the same account.
     if (payment.chainId !== config.chainId) {
       const network =
@@ -4873,8 +4864,9 @@ export function PositionApp({
     const vault = session?.vault;
     const commitment = BigInt(payment.commitment);
     const marked = vault && markPaymentsSeen(vault, [commitment]);
+    let onChain: boolean;
     try {
-      await wallet.importPayment(payment);
+      ({ onChain } = await wallet.importPayment(payment));
     } catch (failure) {
       if (marked) unmarkPaymentSeen(vault, commitment);
       throw failure;
@@ -4882,6 +4874,7 @@ export function PositionApp({
     if (marked && session) await saveVault(session).catch(() => {});
     return {
       kind: payment.kind === "direct" ? "direct" : "transfer",
+      onChain,
       asset: BigInt(payment.position),
       value: BigInt(payment.shares),
     };
@@ -4986,8 +4979,12 @@ export function PositionApp({
     void run(
       async () => {
         // An earlier stack's file is refused with its own message (`seal-errors.ts`).
-        await importPaymentFile(readPaymentText(text).file);
-        playPaymentSound("received");
+        const { onChain } = await importPaymentFile(readPaymentText(text).file);
+        if (onChain) playPaymentSound("received");
+        else
+          setCollectNotice(
+            en("Payment file saved. Waiting for network confirmation."),
+          );
         navigate("notes");
       },
       true,
@@ -5021,21 +5018,29 @@ export function PositionApp({
     } catch {
       /* Nothing was kept. */
     }
-    receiveLinked(text);
+    void receiveLinked(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedPayment, wallet, busy, access.session, access.state]);
   /**
    * A payment link a sender sent: a direct payment is in the balance at once; a transfer waits in
    * Transfers for its claim.
    */
-  function receiveLinked(text: string) {
-    void run(
+  async function receiveLinked(text: string) {
+    let imported = false;
+    await run(
       async () => {
-        const { kind, asset, value } = await importPaymentFile(
+        const { kind, asset, value, onChain } = await importPaymentFile(
           readPaymentText(text).file,
         );
-        playPaymentSound("received");
+        imported = true;
         navigate("notes");
+        if (!onChain) {
+          setCollectNotice(
+            en("Payment file saved. Waiting for network confirmation."),
+          );
+          return;
+        }
+        playPaymentSound("received");
         setCompleted({
           title: en("Payment received"),
           amountLabel: kind === "direct" ? en("Received") : en("To claim"),
@@ -5054,6 +5059,7 @@ export function PositionApp({
       true,
       en("Importing payment"),
     );
+    return imported;
   }
   async function disconnect() {
     ++walletSelection.current;
@@ -5217,26 +5223,17 @@ export function PositionApp({
       )
     );
   };
-  /** The link, or else, when no link can carry it, the payment's file to send them. */
-  const sharePayment = (commitment: bigint, index: number, direct = false) => {
-    const link = sentPaymentLink(commitment, direct);
-    if (link) return link;
+  /** An address payment can be shared again from its history. A bearer link keeps its expiry. */
+  const sharePayment = (commitment: bigint, direct = false) => {
     const file = savedPaymentFile(commitment, direct);
+    if (!file) return;
     return (
-      file && (
-        <FileExportButton
-          className="button secondary small-button"
-          file={() =>
-            paymentFileDownload(
-              file,
-              direct ? `Direct payment ${index + 1}` : `Payment ${index + 1}`,
-            )
-          }
-        >
-          <Download size={16} aria-hidden="true" />
-          {t("Download file")}
-        </FileExportButton>
-      )
+      <>
+        {sentPaymentLink(commitment, direct)}
+        {file.kind !== "link" && (
+          <PaymentFileButton file={paymentFileDownload(file)} compact />
+        )}
+      </>
     );
   };
   /** Sent payments still in flight: claimed or reclaimed ones are in Activity, not here. */
@@ -5280,6 +5277,8 @@ export function PositionApp({
               void run(
                 async () => {
                   const file = await wallet!.exportPayment(payment.commitment);
+                  if (file.kind !== "link")
+                    return sharePaymentFile(paymentFileDownload(file));
                   await downloadText(
                     datedDownloadName(
                       "transfer",
@@ -5542,7 +5541,7 @@ export function PositionApp({
                 </button>
               )}
               {(state === "pending" || state === "reclaimable") &&
-                sharePayment(payment.commitment, index)}
+                sharePayment(payment.commitment)}
             </>
           ),
         };
@@ -5603,7 +5602,7 @@ export function PositionApp({
         ),
       };
     }),
-    ...(wallet?.directs ?? []).map((sent, index) => {
+    ...(wallet?.directs ?? []).map((sent) => {
       const to = knownRecipient(known, {
         spendKeyHash: sent.recipientPk ? BigInt(sent.recipientPk) : 0n,
       });
@@ -5626,8 +5625,7 @@ export function PositionApp({
         )[sent.delivery],
         // Once final, only its file can fix a delivery that never arrived.
         actions:
-          sent.delivery === "final" &&
-          sharePayment(sent.commitment, index, true),
+          sent.delivery === "final" && sharePayment(sent.commitment, true),
       };
     }),
   ].reverse();
@@ -9507,6 +9505,26 @@ export function PositionApp({
       celebration={celebration}
     >
       <>
+        <PaymentDocument
+          target={{
+            chainId: config.chainId,
+            pool: config.pool,
+            unlocked: !!wallet && !!access.session?.vault.access,
+            busy: !!(
+              busy ||
+              syncing ||
+              review ||
+              completed ||
+              claim ||
+              linkedPayment ||
+              actionDialog ||
+              accountPanel ||
+              appWalletPanel ||
+              working.current
+            ),
+            receive: receiveLinked,
+          }}
+        />
         {paymentAlerts.notice && (
           <AccountNotification
             message={say(paymentsTitle(paymentAlerts.notice))}

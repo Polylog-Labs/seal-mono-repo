@@ -64,6 +64,7 @@ describe("hash-based payment links", () => {
         link,
       ),
     ).toThrow("expired");
+    expect(paymentFileDownload(link).name).toMatch(/\.json$/);
     expect(readPaymentFile(paymentFileDownload(link, "Payment").text)).toEqual(
       link,
     );
@@ -94,6 +95,14 @@ describe("hash-based payment links", () => {
     expect(
       readPaymentText(paymentLinkUrl(direct, undefined, "http://x.test/")),
     ).toEqual({ file: direct });
+    for (const payment of [pending, direct]) {
+      const download = paymentFileDownload(payment);
+      expect(download.name).toMatch(
+        /^seal-transfer-Payment-[A-Za-z]{3}-\d{1,2}-\d{4}\.sealpayment$/,
+      );
+      expect(readPaymentFile(download.text)).toEqual(payment);
+      expect(download.text).not.toContain("linkSk");
+    }
     // A direct payment's code without its blind is not sent.
     expect(() =>
       paymentLinkUrl(

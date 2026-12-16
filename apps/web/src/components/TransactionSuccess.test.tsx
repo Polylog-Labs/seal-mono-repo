@@ -13,14 +13,14 @@ const render = (props: Partial<Parameters<typeof TransactionSuccess>[0]>) =>
     />,
   );
 
-it("shows a payment's link to copy", () => {
+it("offers both the link and payment file", () => {
   const html = render({
     paymentLink: "https://app.example/#payment=abc",
     paymentFile: { name: "p.json", text: "{}" },
   });
   expect(html).toContain("Copy link");
   expect(html).toContain("https://app.example/#payment=abc");
-  expect(html).not.toContain("Download payment file");
+  expect(html).toContain("Download payment file");
 });
 
 it("offers the payment's file when no link can carry it", () => {

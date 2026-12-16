@@ -61,7 +61,7 @@ test("a payment no link carries is offered as its file on the receipt", async ({
   await dialog.getByRole("button", { name: "Download payment file" }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe(
-    "seal-transfer-Payment-2026-12-04.json",
+    "seal-transfer-Payment-2026-12-04.sealpayment",
   );
   const path = await saved.path();
   const { readFile } = await import("node:fs/promises");

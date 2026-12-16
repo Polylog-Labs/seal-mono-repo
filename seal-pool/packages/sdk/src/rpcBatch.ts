@@ -42,22 +42,32 @@ async function readBatch(request: FetchRequest) {
 }
 
 /** Small read batches only. Endpoint qualification and retry policy belong to the caller. */
-export function boundedRpcTransport(timeoutMs: number) {
+export function boundedRpcTransport(
+  timeoutMs: number,
+  readTimeoutMs = timeoutMs,
+) {
+  if (!Number.isSafeInteger(readTimeoutMs) || readTimeoutMs < 1)
+    throw new Error("Invalid RPC read timeout");
   let id = 0;
   const queues = new Map<string, Pending[]>();
   async function flush(url: string, batch: Pending[]) {
     try {
       const request = new FetchRequest(url);
-      request.timeout = timeoutMs;
+      // Keep the normal budget for writes and larger history queries. A short read can
+      // fail over sooner without changing the deadline for a signed transaction.
+      const read = reads.test(batch[0].payload.method);
+      const history = batch.some(
+        ({ payload }) => payload.method === "eth_getLogs",
+      );
+      request.timeout =
+        read && !history ? Math.min(readTimeoutMs, timeoutMs) : timeoutMs;
       request.body = JSON.stringify(
         batch.length === 1
           ? batch[0].payload
           : batch.map((item) => item.payload),
       );
       request.setHeader("Content-Type", "application/json");
-      const reply = await (reads.test(batch[0].payload.method)
-        ? readBatch(request)
-        : request.send());
+      const reply = await (read ? readBatch(request) : request.send());
       reply.assertOk();
       const responses = Array.isArray(reply.bodyJson)
         ? reply.bodyJson

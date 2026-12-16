@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window can reveal its first frame, run proofs, request biometric unlock and iPhone refresh feedback, manage account copies in the app's folder, open https links in the system browser and read the clipboard when the person taps Paste. No other file, shell or HTTP access from the page.",
+  "description": "The main window can reveal its first frame, run proofs, request biometric unlock and iPhone refresh feedback, receive SEAL payment documents opened by the OS, manage account copies in the app's folder, open https links in the system browser and read the clipboard when the person taps Paste. No other file, shell or HTTP access from the page.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -9,6 +9,7 @@
     "allow-native-info",
     "allow-first-frame",
     "allow-refresh-feedback",
+    "allow-payment-file",
     "allow-bench-prove",
     "allow-biometric-status",
     "allow-biometric-create",

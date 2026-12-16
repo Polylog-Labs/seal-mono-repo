@@ -31,6 +31,31 @@ async function endpoint(reply: (requests: any[]) => unknown, bodies: any[]) {
   servers.push(server);
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
+it("a short read deadline leaves history queries and submissions their full timeout", async () => {
+  const seen: string[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { id, method } = JSON.parse(raw);
+    seen.push(method);
+    setTimeout(
+      () => res.end(JSON.stringify({ id, jsonrpc: "2.0", result: method })),
+      250,
+    );
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const rpc = boundedRpcTransport(2000, 100);
+  await expect(rpc(url, "eth_call", [])).rejects.toThrow(/timed? out|timeout/i);
+  await expect(rpc(url, "eth_getLogs", [{}])).resolves.toBe("eth_getLogs");
+  await expect(rpc(url, "eth_sendRawTransaction", ["signed"])).resolves.toBe(
+    "eth_sendRawTransaction",
+  );
+  expect(seen).toEqual(["eth_call", "eth_getLogs", "eth_sendRawTransaction"]);
+  expect(() => boundedRpcTransport(1000, -1)).toThrow(/read timeout/);
+});
+
 it("bounds a batch even when a node sends headers but stalls the body", async () => {
   const server = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });

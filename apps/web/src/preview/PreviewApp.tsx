@@ -6,6 +6,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "../components/AccountSurfaces";
+import { PaymentDocument } from "../components/PaymentDocument";
 import { AssetPage, useAssetPage } from "../components/AssetPage";
 import { QuickActions, useQuickActionPages } from "../components/QuickActions";
 import { DemoLimitOrders, DemoLimitOrderDialog } from "./DemoLimitOrders";
@@ -767,6 +768,7 @@ export default function PreviewApp({
           )
         }
       >
+        <PaymentDocument />
         {requestError && (
           <div className="form-error" role="alert">
             {say(requestError)}

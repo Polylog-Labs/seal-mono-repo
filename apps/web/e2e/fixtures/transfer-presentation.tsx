@@ -24,10 +24,14 @@ const receipt = (
       description="Share the link with your recipient."
       // `file`: a payment no link carries, offered as its file instead.
       paymentLink={mode === "file" ? undefined : paymentLink}
-      paymentFile={{
-        name: "seal-transfer-Payment-2026-12-04.json",
-        text: JSON.stringify({ version: 1, payload: "0x01" }),
-      }}
+      paymentFile={
+        mode === "claim"
+          ? undefined
+          : {
+              name: "seal-transfer-Payment-2026-12-04.sealpayment",
+              text: JSON.stringify({ version: 1, payload: "0x01" }),
+            }
+      }
       autoCloseMs={0}
       close={() => {}}
     />

@@ -5,10 +5,12 @@ import { say, t } from "../../../shared/i18n/core";
 /** A payment remains available for another attempt if a share fails. */
 export function FileExportButton({
   file,
+  onExport,
   className,
   children,
 }: {
   file: { name: string; text: string } | (() => { name: string; text: string });
+  onExport?: (file: { name: string; text: string }) => Promise<void>;
   className: string;
   children: ReactNode;
 }) {
@@ -19,7 +21,8 @@ export function FileExportButton({
     setSaving(true);
     try {
       const { name, text } = typeof file === "function" ? file() : file;
-      await downloadText(name, text);
+      if (onExport) await onExport({ name, text });
+      else await downloadText(name, text);
     } catch (failure) {
       if (failure instanceof Error && failure.name !== "AbortError")
         setError(failure.message);

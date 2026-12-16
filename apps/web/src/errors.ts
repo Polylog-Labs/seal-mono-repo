@@ -8,7 +8,7 @@ import { ProofOutOfMemory, ProofWorkerUnavailable } from "./stark-prover";
 import { sealErrorText } from "./seal-errors";
 
 /** Ethers can wrap RPC outages as CALL_EXCEPTION with empty revert data. */
-function rpcFailureText(error: unknown): string | undefined {
+function rpcFailure(error: unknown) {
   const visited = new Set<unknown>();
   let unavailableState = false;
   let interrupted = false;
@@ -22,6 +22,8 @@ function rpcFailureText(error: unknown): string | undefined {
       .filter((text): text is string => typeof text === "string")
       .join(" ");
     if (isRpcReadHeadLag("eth_getLogs", value)) interrupted = true;
+    if (value instanceof TypeError && /^Load failed$/i.test(message))
+      interrupted = true;
     if (fields.code === 4444 || /pruned history unavailable/i.test(message))
       pruned = true;
     if (
@@ -37,6 +39,7 @@ function rpcFailureText(error: unknown): string | undefined {
         "ECONNRESET",
         "ECONNREFUSED",
         "ETIMEDOUT",
+        "ECONNABORTED",
       ].includes(String(fields.code)) ||
       [429, 502, 503, 504].includes(Number(fields.status)) ||
       /timed? out|timeout|rate limit|too many requests|failed to fetch|network request failed/i.test(
@@ -56,15 +59,27 @@ function rpcFailureText(error: unknown): string | undefined {
     }
   }
   read(error);
-  if (pruned)
+  if (pruned) return "pruned";
+  if (unavailableState) return "unavailable";
+  if (interrupted) return "interrupted";
+}
+
+/** Only used for the read-only balance refresh, never transaction submission. */
+export function interruptedBalanceRead(error: unknown) {
+  return rpcFailure(error) === "interrupted";
+}
+
+function rpcFailureText(error: unknown): string | undefined {
+  const failure = rpcFailure(error);
+  if (failure === "pruned")
     return en(
       "Your RPC no longer keeps the pool’s older history, so your account couldn’t sync. Try again in a moment, or choose an RPC with full history in Settings → RPC connection.",
     );
-  if (unavailableState)
+  if (failure === "unavailable")
     return en(
       "The RPC could not read the requested block state. Refresh and try again; the local fork may need recovery.",
     );
-  if (interrupted)
+  if (failure === "interrupted")
     return en(
       "The RPC connection timed out or is temporarily unavailable. Check your connection and refresh. If you submitted a transaction, check its status before retrying.",
     );

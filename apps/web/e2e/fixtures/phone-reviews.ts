@@ -287,10 +287,12 @@ export async function fundedAccount(
   page: Page,
   {
     openOrder = false,
+    incomingDocument = false,
     aaveAprBps,
     recoveryChecked = true,
   }: {
     openOrder?: boolean;
+    incomingDocument?: boolean;
     aaveAprBps?: number;
     recoveryChecked?: boolean;
   } = {},
@@ -311,9 +313,20 @@ export async function fundedAccount(
   await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position, shares, recoveryChecked, order }) => {
+    async ({
+      config,
+      position,
+      shares,
+      recoveryChecked,
+      order,
+      incomingDocument,
+    }) => {
       const path = "/e2e/fixtures/funded-account.ts";
-      const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
+      const { fundedAccountFixture, paymentDocumentFixture } = await import(
+        /* @vite-ignore */ path
+      );
+      if (incomingDocument)
+        return paymentDocumentFixture(config, position, shares);
       return fundedAccountFixture(
         config,
         position,
@@ -323,6 +336,7 @@ export async function fundedAccount(
       );
     },
     {
+      incomingDocument,
       config: { ...deployment, rpcUrl },
       position: position("USDC", aaveAprBps === undefined ? "idle" : "aave").id,
       shares: aaveAprBps === undefined ? "25000000" : "25000000000000",
@@ -350,7 +364,12 @@ export async function fundedAccount(
   );
   await chain(page);
   await page.reload();
+  if (incomingDocument)
+    await expect(
+      page.getByText("Open your account to import this payment."),
+    ).toBeVisible();
   await unlockAccount(page, FIXTURE_PASSWORD);
+  if (incomingDocument) return pool;
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   return pool;
 }

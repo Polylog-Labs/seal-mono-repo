@@ -44,6 +44,18 @@ targets:
     info:
       path: seal-app_iOS/Info.plist
       properties:
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SEAL payment
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.sealpool.payment]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.sealpool.payment
+            UTTypeDescription: SEAL payment
+            UTTypeConformsTo: [public.json, public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [sealpayment]
+              public.mime-type: [application/vnd.sealpool.payment+json]
         LSRequiresIPhoneOS: true
         NSCameraUsageDescription: "Scan a QR code to receive an address, a payment link, or an account from another device. Camera images stay on this device."
         NSFaceIDUsageDescription: "Use Face ID to unlock your SEAL account on this device. SEAL never receives your facial data."
