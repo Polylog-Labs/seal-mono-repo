@@ -800,8 +800,19 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   await expect(
     page.getByTestId("asset-USDC").getByText("4.60%", { exact: true }),
   ).toBeVisible();
+  const balanceCard = page.locator(".balance-card");
+  const account = balanceCard.locator(".card-top");
+  await expect(account).toContainText("2 assets · Demo account");
   await resetSandbox(page, true);
   await expect(page.getByTestId("private-balance")).toContainText("$0.00");
+  await expect(account).toContainText("0 assets · Demo account");
+  await expect(page.getByTestId("private-balance")).toHaveAccessibleName(
+    "Your example balance",
+  );
+  if (phone)
+    await expect(balanceCard.locator(".balance-summary")).toHaveCount(0);
+  await expect(balanceCard).toContainText("Demo funds only.");
+  await expect(balanceCard).not.toContainText("Earnings while away");
   await nav(page, "Shielded transfers");
   await expect(
     page
@@ -810,6 +821,8 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   ).toBeVisible();
   await nav(page, "Overview");
   await resetSandbox(page);
+  await expect(account).toContainText("2 assets · Demo account");
+  await expect(balanceCard).toContainText("earning an illustrative yield");
   await nav(page, "Shielded transfers");
   await expect(
     page.getByRole("region", { name: "Your transfers" }).getByRole("listitem"),

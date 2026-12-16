@@ -154,6 +154,7 @@ export function BalanceCard(props: BalanceCardProps) {
     !disconnected &&
     (loading || (!unavailable && (ratesLoading || apr !== undefined)));
   const showStatus = !loading || (compact && demo);
+  const simulatedEarnings = demo && balance > 0 && (apr ?? 0) > 0;
   const priceNotice =
     compact && !valuationComplete && !hidden && !loading && valuationNote;
   const skeleton = (
@@ -243,9 +244,11 @@ export function BalanceCard(props: BalanceCardProps) {
             ? demo
               ? t("Example pool value")
               : t("Total pool balance")
-            : demo
+            : simulatedEarnings
               ? t("Example balance with simulated earnings")
-              : undefined
+              : demo
+                ? t("Your example balance")
+                : undefined
         }
         testId={pool ? "pool-balance" : "private-balance"}
       />
@@ -340,7 +343,7 @@ export function BalanceCard(props: BalanceCardProps) {
       ) : (
         figure
       )}
-      {compact && (
+      {compact && (!demo || balance > 0) && (
         <MobileBalanceSummary
           rate={loading || ratesLoading ? undefined : rate}
           daily={daily}
@@ -377,7 +380,7 @@ export function BalanceCard(props: BalanceCardProps) {
             {!demo && !unavailable && !locked && balance > 0 && (
               <span className="estimated-label">{t("estimated balance")}</span>
             )}
-            {demo && !unavailable && balance > 0 && (apr || 0) > 0 && (
+            {simulatedEarnings && !unavailable && (
               <span className="estimated-label">{t("simulated earnings")}</span>
             )}
           </>

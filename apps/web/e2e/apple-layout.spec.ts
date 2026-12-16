@@ -197,6 +197,9 @@ test("a first visit can try a demo without a wallet or network access", async ({
     "Example balance with simulated earnings",
   );
   await expect(balance).toContainText("$31,415.92");
+  await expect(page.locator(".balance-card .card-top")).toContainText(
+    "2 assets · Demo account",
+  );
   await page.getByRole("button", { name: "Hide balance" }).click();
   await expect(balance).toHaveAccessibleName("Balance hidden");
   await expect(balance).toHaveText("••••••");

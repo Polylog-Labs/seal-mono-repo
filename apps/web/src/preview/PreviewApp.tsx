@@ -598,8 +598,12 @@ export default function PreviewApp({
         : en`Sandbox ${token} returned to your private balance`,
     );
   }
+  const heldTokens = demoTokens.filter(
+    ({ symbol }) => account.balances[symbol] > 0n,
+  );
+  const earning = (apr ?? 0) > 0;
   const assets = () =>
-    demoTokens.map((token) => ({
+    heldTokens.map((token) => ({
       symbol: token.symbol,
       balance: demoUnits(account.balances[token.symbol], token.symbol),
       rate:
@@ -652,27 +656,29 @@ export default function PreviewApp({
       simulation={accountSimulation}
       hidden={hidden}
       onToggle={() => setHidden(!hidden)}
-      assetLabel={plural(demoTokens.length, "# asset", "# assets")}
+      assetLabel={plural(heldTokens.length, "# asset", "# assets")}
       rateSource={
         accountYield.fallback
           ? t("Includes example Aave rates")
           : `Aave V3 · ${config.chainName}`
       }
       demo
-      valuationNote={t(
-        "Demo prices are fixed. Earnings while away use your last saved net rate.",
-      )}
-      sync={
-        demoSync.syncing
-          ? "syncing"
-          : apr !== undefined && apr !== 0
-            ? "synced"
-            : "none"
+      valuationNote={
+        earning
+          ? t(
+              "Demo prices are fixed. Earnings while away use your last saved net rate.",
+            )
+          : heldTokens.length
+            ? t("Demo estimate · Example prices")
+            : undefined
       }
+      sync={demoSync.syncing ? "syncing" : earning ? "synced" : "none"}
       status={
-        accountYield.fallback
-          ? t("Demo assets · using an example yield")
-          : t("Demo assets · earning an illustrative yield")
+        !earning
+          ? t("Demo funds only.")
+          : accountYield.fallback
+            ? t("Demo assets · using an example yield")
+            : t("Demo assets · earning an illustrative yield")
       }
     />
   );
