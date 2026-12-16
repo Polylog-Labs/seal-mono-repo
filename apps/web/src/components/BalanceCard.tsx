@@ -182,7 +182,7 @@ export function BalanceCard(props: BalanceCardProps) {
     disconnected && !hidden && !pool ? (
       <LiveBalance
         value={0}
-        centsOnly={mobile || appShell}
+        compact={mobile || appShell}
         hidden={false}
         label={t("Available private balance")}
       />
@@ -229,7 +229,7 @@ export function BalanceCard(props: BalanceCardProps) {
       skeleton
     ) : (
       <AnimatedBalance
-        centsOnly={mobile || appShell}
+        compact={mobile || appShell}
         balance={balance}
         apr={displayApr ?? apr ?? 0}
         fetchedAt={fetchedAt}

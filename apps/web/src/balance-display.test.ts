@@ -3,7 +3,7 @@ import {
   BalanceDisplay,
   SimulatedBalanceDisplay,
   balanceDigits,
-  compactBalance,
+  compactDigits,
   type BalanceQuote,
 } from "./balance-display";
 import { extrapolate } from "./math";
@@ -177,13 +177,35 @@ it("waits for subprecision yield to accumulate instead of inventing a tick", () 
 });
 
 it("a compact amount keeps the same cents and distinguishes dust from zero", () => {
-  expect(compactBalance(0)).toBe("$0.00");
-  expect(compactBalance(0.000001)).toBe("<$0.01");
-  expect(compactBalance(0.009999)).toBe("<$0.01");
-  expect(compactBalance(0.01)).toBe("$0.01");
-  expect(compactBalance(1e21)).toBe("$1,000,000,000,000,000,000,000.00");
-  expect(compactBalance(Number.NaN)).toBe("—");
+  expect(compactDigits(0).main).toBe("$0.00");
+  expect(compactDigits(0.000001).main).toBe("<$0.01");
+  expect(compactDigits(0.009999).main).toBe("<$0.01");
+  expect(compactDigits(0.01).main).toBe("$0.01");
+  expect(compactDigits(1e21).main).toBe("$1,000,000,000,000,000,000,000.00");
+  expect(compactDigits(Number.NaN).main).toBe("—");
   for (const value of [5.019, 2000, 34567899.899999]) {
-    expect(compactBalance(value)).toBe(balanceDigits(value).main);
+    expect(compactDigits(value).main).toBe(balanceDigits(value).main);
   }
+});
+
+it("shows sub-cent growth only for a live amount and carries into the same cents", () => {
+  const display = new BalanceDisplay({
+    ...initial,
+    balance: 1488,
+    apr: 0.05,
+    fetchedAt: 0,
+  });
+  const start = compactDigits(display.value(0), true);
+  const next = compactDigits(display.value(1000), true);
+  expect(start.main).toBe("$1,488.00");
+  expect(next.main).toBe(start.main);
+  expect(Number(next.extra)).toBeGreaterThan(Number(start.extra));
+  expect(compactDigits(9.999999999, true)).toEqual({
+    main: "$10.00",
+    extra: "000000",
+  });
+  expect(compactDigits(1488).extra).toBe("");
+  expect(compactDigits(0, true).extra).toBe("");
+  expect(compactDigits(0.001, true)).toEqual({ main: "<$0.01", extra: "" });
+  expect(compactDigits(NaN, true).extra).toBe("");
 });

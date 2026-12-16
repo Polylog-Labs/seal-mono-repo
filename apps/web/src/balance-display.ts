@@ -69,9 +69,11 @@ export function balanceDigits(value: number) {
   };
 }
 
-/** Use the same leading digits as the full estimate. Keep dust distinct from zero. */
-export function compactBalance(value: number) {
-  return value > 0 && value < 0.01 ? "<$0.01" : balanceDigits(value).main;
+/** Keep dust distinct from zero. Only a live estimate needs digits after the cents. */
+export function compactDigits(value: number, accruing = false) {
+  if (value > 0 && value < 0.01) return { main: "<$0.01", extra: "" };
+  const { main, extra } = balanceDigits(value);
+  return { main, extra: accruing && value > 0 ? extra : "" };
 }
 
 /** Display-only yield estimate between checks. Spending uses confirmed token integers. */

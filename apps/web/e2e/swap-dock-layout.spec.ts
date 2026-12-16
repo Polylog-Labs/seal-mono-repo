@@ -25,7 +25,7 @@ async function limitTicket(page: Page, book: boolean) {
   await page.setViewportSize({ width: 1100, height: HEIGHT });
   // The proof waits at its start: its worker's script never loads.
   await page.route("**/prover/*/stark-prover.js", () => {});
-  await fundedAccount(page, true);
+  await fundedAccount(page, { openOrder: true });
   await openPage(page, "Swap");
   const ticket = page.locator(".swap-page-ticket");
   await ticket.getByRole("button", { name: "Limit", exact: true }).click();

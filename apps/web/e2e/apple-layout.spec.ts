@@ -10,7 +10,8 @@ import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
-import { accountDock, shot } from "./fixtures/account-setup";
+import { accountDock, shot, unlockAccount } from "./fixtures/account-setup";
+import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 
 test.beforeEach(async ({ page }, info) => {
   if (info.project.name === "Safari") return;
@@ -169,6 +170,7 @@ test("network picker only offers usable destinations and can return from the dem
     ).toBeVisible();
     await expect(page.locator(".environment-mode-pill")).toHaveCount(0);
   }
+  await expect(balance.locator(".balance-fraction")).toHaveText(/^\d{6}$/);
   await shot(page, info.project.name + "-Demo");
   await network("Sandbox").click();
   await expect(options).toHaveCount(2);
@@ -197,18 +199,26 @@ test("a first visit can try a demo without a wallet or network access", async ({
     "Example balance with simulated earnings",
   );
   await expect(balance).toContainText("$31,415.92");
+  const fraction = balance.locator(".balance-fraction");
+  await expect(fraction).toHaveAttribute("aria-hidden", "true");
+  await expect(fraction).toHaveText(/^\d{6}$/);
+  const initial = await fraction.textContent();
+  await expect(fraction).not.toHaveText(initial!);
+  await expect(balance).toContainText("$31,415.92");
+  expect(await balance.ariaSnapshot()).not.toMatch(/\.\d{8}/);
   await expect(page.locator(".balance-card .card-top")).toContainText(
     "2 assets · Demo account",
   );
   await page.getByRole("button", { name: "Hide balance" }).click();
   await expect(balance).toHaveAccessibleName("Balance hidden");
   await expect(balance).toHaveText("••••••");
+  await expect(fraction).toHaveCount(0);
   expect(await balance.ariaSnapshot()).not.toMatch(/[0-9$•]/);
   await page.getByRole("button", { name: "Show balance" }).click();
   await expect(balance).toHaveAccessibleName(
     "Example balance with simulated earnings",
   );
-  await expect(balance).toContainText(/^\$31,\d{3}\.\d{2}/);
+  await expect(balance).toHaveText(/^\$31,\d{3}\.\d{8}$/);
   await expect(page.locator(".overview-assets")).toBeVisible();
   await expect(demo).toHaveCount(0);
   await page.goBack();
@@ -444,6 +454,34 @@ test("payment and yield labels are readable in both appearances", async ({
     );
     await expectReadable(statuses);
   }
+});
+
+test("a synced Aave balance grows below a cent while a saved balance waits", async ({
+  page,
+}, info) => {
+  const pool = await fundedAccount(page, { aaveAprBps: 500 });
+  const amount = page.getByTestId("private-balance");
+  const digits = amount.locator(".balance-fraction");
+  const grows = async () => {
+    await expect(amount).toHaveText(/^\$25\.00\d{6}$/);
+    const value = async () => Number(await digits.textContent());
+    await expect.poll(value).toBeGreaterThan(await value());
+  };
+  await grows();
+  await shot(page, info.project.name + "-Earning");
+  if (info.project.name === "Safari") return;
+  pool.hold();
+  try {
+    await page.reload();
+    await unlockAccount(page, FIXTURE_PASSWORD);
+    await expect(page.getByTestId("balance-sync")).toBeVisible();
+    await expect(amount).toHaveText("$25.00");
+    await expect(digits).toBeEmpty();
+  } finally {
+    pool.release();
+  }
+  await expect(page.getByTestId("balance-sync")).toHaveCount(0);
+  await grows();
 });
 
 test(

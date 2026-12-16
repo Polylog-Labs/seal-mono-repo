@@ -929,16 +929,19 @@ test("sandbox uses the favicon logo, matching theme colors and continuously earn
   await expect(
     page.getByTestId("asset-USDC").getByText("4.60%", { exact: true }),
   ).toBeVisible();
+  const phone = page.viewportSize()!.width <= 760;
+  // Wait until the opening sync finishes before sampling a live estimate.
+  if (phone) await expect(balance).toHaveText(/^\$31,415\.92\d{6}$/);
   const first = await balance.innerText();
   await page.clock.runFor(1200);
-  if (page.viewportSize()!.width <= 760) {
-    // The starting amount is $31,415.926535. Six minutes at the fixture
-    // rate adds about $0.016. Only whole cents appear on phones.
-    expect(first).toBe("$31,415.92");
-    await expect(balance).toHaveText(first);
+  if (phone) {
+    // The starting amount is $31,415.926535. Growth is visible well before
+    // six minutes at the fixture rate adds about $0.016.
+    await expect(balance).not.toHaveText(first);
+    await expect(balance).toHaveText(/^\$31,415\.92\d{6}$/);
     await page.clock.fastForward(360_000);
     await page.clock.runFor(1200);
-    await expect(balance).toHaveText("$31,415.94");
+    await expect(balance).toHaveText(/^\$31,415\.94\d{6}$/);
   } else {
     expect(await balance.innerText()).not.toBe(first);
     await page.clock.fastForward(60000);

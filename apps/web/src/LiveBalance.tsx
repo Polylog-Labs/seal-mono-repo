@@ -3,7 +3,7 @@ import {
   BalanceDisplay,
   SimulatedBalanceDisplay,
   balanceDigits,
-  compactBalance,
+  compactDigits,
   type BalanceQuote,
 } from "./balance-display";
 import {
@@ -17,7 +17,7 @@ import { en, say, t } from "../../shared/i18n/core";
 
 type AnimatedBalanceProps = BalanceQuote & {
   enabled: boolean;
-  centsOnly?: boolean;
+  compact?: boolean;
   hidden: boolean;
   /** A sync is confirming the balance: a figure that would hold still creeps, then rolls to the
    * confirmed one (balance-motion.ts). */
@@ -54,7 +54,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   fetchedAt,
   holdingsKey,
   enabled,
-  centsOnly = false,
+  compact = false,
   hidden,
   syncing = false,
   simulated = false,
@@ -63,12 +63,15 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   testId = "private-balance",
 }: AnimatedBalanceProps) {
   // Render known principal even before effects run.
-  const digits = balanceDigits(balance);
-  const amount = centsOnly ? compactBalance(balance) : "";
+  const accrue = enabled && balance > 0 && apr !== 0;
+  const digits = compact
+    ? compactDigits(balance, accrue)
+    : balanceDigits(balance);
   const model = useRef<Pick<BalanceDisplay, "value"> | null>(null);
   /** What the figure shows over time; the loop paints it. */
   const motion = useRef<BalanceMotion | null>(null);
   const container = useRef<HTMLDivElement>(null);
+  const compactAmount = useRef<HTMLSpanElement>(null);
   const main = useRef<HTMLSpanElement>(null);
   const extra = useRef<HTMLSpanElement>(null);
   /** The account the figure shows: another one shows at once, never rolls from this one. */
@@ -78,21 +81,27 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     extra: new OdometerText(),
   }));
   const inViewport = useRef(false);
-  const displayed = useRef({ balance, accrue: enabled && apr !== 0 });
+  const displayed = useRef({ balance, accrue });
   /** Restarts the animation loop once the motion changes (it stops while the figure holds still). */
   const wake = useRef(() => {});
 
   const paint = (at: Moment) => {
     const current = motion.current;
     if (!current) return;
-    if (centsOnly) {
-      const text = compactBalance(
+    if (compact) {
+      const next = compactDigits(
         model.current?.value(at.wall) ?? displayed.current.balance,
+        displayed.current.accrue,
       );
-      if (main.current && main.current.textContent !== text) {
-        main.current.textContent = text;
-        main.current.style.setProperty("--amount-chars", String(text.length));
+      if (main.current && main.current.textContent !== next.main) {
+        main.current.textContent = next.main;
+        compactAmount.current?.style.setProperty(
+          "--amount-chars",
+          String(next.main.length),
+        );
       }
+      if (extra.current && extra.current.textContent !== next.extra)
+        extra.current.textContent = next.extra;
       return;
     }
     // No geometry reads or React state updates in the animation loop.
@@ -104,7 +113,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
 
   useLayoutEffect(() => {
     const at = moment();
-    displayed.current = { balance, accrue: enabled && apr !== 0 };
+    displayed.current = { balance, accrue };
     // The figure on screen before this change (read before the estimate updates): a change that
     // would make it jump rolls from here. Another account's figure shows at once.
     const before = motion.current;
@@ -149,7 +158,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     wake.current();
   }, [
     balance,
-    centsOnly,
+    compact,
     apr,
     fetchedAt,
     holdingsKey,
@@ -189,12 +198,15 @@ export const AnimatedBalance = memo(function AnimatedBalance({
       window.clearInterval(timer);
       lastPaint = -Infinity;
       if (!visible || document.hidden) return;
-      // A phone shows cents. Read the current estimate once a second while it
-      // is visible, without running a frame loop or rolling digits.
-      if (centsOnly) {
+      // The compact amount updates in place while visible. A few samples
+      // per second show small gains without running an odometer frame loop.
+      if (compact) {
         paint(moment());
         if (displayed.current.accrue)
-          timer = window.setInterval(() => paint(moment()), 1000);
+          timer = window.setInterval(
+            () => paint(moment()),
+            reduced.matches ? 1000 : 250,
+          );
       } else if (!reduced.matches) request = requestAnimationFrame(tick);
     };
     // No polling or offscreen work; resume from the current estimate, not a
@@ -217,7 +229,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
       document.removeEventListener("visibilitychange", resume);
       reduced.removeEventListener("change", resume);
     };
-  }, [hidden, centsOnly]);
+  }, [hidden, compact]);
 
   return (
     <div
@@ -229,13 +241,18 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     >
       {hidden ? (
         <span aria-hidden="true">••••••</span>
-      ) : centsOnly ? (
+      ) : compact ? (
         <span
           className="balance-cents"
-          ref={main}
-          style={{ "--amount-chars": amount.length } as React.CSSProperties}
+          ref={compactAmount}
+          style={
+            { "--amount-chars": digits.main.length } as React.CSSProperties
+          }
         >
-          {amount}
+          <span ref={main}>{digits.main}</span>
+          <span ref={extra} className="balance-fraction" aria-hidden="true">
+            {digits.extra}
+          </span>
         </span>
       ) : (
         <>
@@ -253,13 +270,13 @@ export const AnimatedBalance = memo(function AnimatedBalance({
 
 export function LiveBalance({
   value,
-  centsOnly = false,
+  compact = false,
   hidden,
   label = en("Estimated private balance"),
   testId = "private-balance",
 }: {
   value: number;
-  centsOnly?: boolean;
+  compact?: boolean;
   hidden: boolean;
   label?: string;
   testId?: string;
@@ -274,8 +291,8 @@ export function LiveBalance({
     >
       {hidden ? (
         <span aria-hidden="true">••••••</span>
-      ) : centsOnly ? (
-        <span>{compactBalance(value)}</span>
+      ) : compact ? (
+        <span>{compactDigits(value).main}</span>
       ) : (
         <>
           <span>{digits.main}</span>

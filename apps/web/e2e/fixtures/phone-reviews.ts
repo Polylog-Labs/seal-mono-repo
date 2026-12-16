@@ -284,11 +284,17 @@ async function browserWallet(context: BrowserContext) {
 }
 
 /**
- * An unlocked account holding 25 USDC of idle USDC, on the phone's Overview. Its recovery file is
+ * An unlocked account holding 25 USDC, idle unless an Aave rate is supplied. Its recovery file is
  * saved and checked, as deposits need. With `openOrder`, it also has one open limit order, of
  * 5 USDC for USDT, in its Open orders (fixtures/funded-account.ts).
  */
-export async function fundedAccount(page: Page, openOrder = false) {
+export async function fundedAccount(
+  page: Page,
+  {
+    openOrder = false,
+    aaveAprBps,
+  }: { openOrder?: boolean; aaveAprBps?: number } = {},
+) {
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
       json: {
@@ -305,14 +311,15 @@ export async function fundedAccount(page: Page, openOrder = false) {
   await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position, order }) => {
+    async ({ config, position, shares, order }) => {
       const path = "/e2e/fixtures/funded-account.ts";
       const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, "25000000", true, order);
+      return fundedAccountFixture(config, position, shares, true, order);
     },
     {
       config: { ...deployment, rpcUrl },
-      position: position("USDC", "idle").id,
+      position: position("USDC", aaveAprBps === undefined ? "idle" : "aave").id,
+      shares: aaveAprBps === undefined ? "25000000" : "25000000000000",
       order: openOrder
         ? {
             buyPosition: position("USDT", "idle").id,
@@ -324,13 +331,21 @@ export async function fundedAccount(page: Page, openOrder = false) {
   );
   // The orders layout test places a second limit order without a connected wallet.
   // Its funds must already have a committed root to reach the proof panel.
-  await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
-    committed: openOrder,
-  });
+  const pool = await fundedSealPool(
+    page,
+    deployment,
+    BigInt(commitment),
+    undefined,
+    {
+      committed: openOrder,
+      aaveAprBps,
+    },
+  );
   await chain(page);
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  return pool;
 }
 
 /** The shell's dock: on a phone, a page of its own in the page's place. */
