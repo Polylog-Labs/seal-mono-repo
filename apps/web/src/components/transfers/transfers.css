@@ -460,6 +460,33 @@
     flex-basis: 100%;
   }
 }
+/* On small phones a translated status can take most of the row. Give
+   recipients, amounts and the status separate lines. */
+@media (max-width: 440px) {
+  .transfer-list li {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "icon main"
+      ". status"
+      "detail detail"
+      "actions actions";
+  }
+  .transfer-row-main,
+  .transfer-row-state > .transfer-status,
+  .transfer-row-main .seal-address-chip-text > :is(strong, small) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .transfer-address-book-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 8px;
+  }
+  .transfer-address-book .text-button {
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .transfer-file-icon {
   display: grid;
   place-items: center;

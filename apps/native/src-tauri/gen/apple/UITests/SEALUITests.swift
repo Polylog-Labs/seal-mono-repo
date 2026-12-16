@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// A fresh simulator with no saved accounts. No credentials, permissions or
@@ -23,7 +24,8 @@ final class SEALUITests: XCTestCase {
   @MainActor
   private func reveal(_ element: XCUIElement, in page: XCUIElement) {
     XCTAssertTrue(element.waitForExistence(timeout: 10))
-    for _ in 0..<10 {
+    // Larger Text can add several screens between settings sections on an SE.
+    for _ in 0..<28 {
       if element.isHittable && element.frame.midY < page.frame.maxY - 96 {
         return
       }
@@ -62,6 +64,11 @@ final class SEALUITests: XCTestCase {
         page.buttons["Use a password instead"].firstMatch.tap()
       }
       XCTAssertTrue(first.waitForExistence(timeout: 5))
+      let label = page.staticTexts["Device password"].firstMatch
+      XCTAssertTrue(label.waitForExistence(timeout: 5))
+      // The web view follows Larger Text up to twice the default body size.
+      let body = UIFont.preferredFont(forTextStyle: .body).pointSize
+      XCTAssertGreaterThanOrEqual(label.frame.height, min(body, 34) * 0.9)
       first.tap()
       first.typeText("a")
       first.typeText("\n")
@@ -151,9 +158,18 @@ final class SEALUITests: XCTestCase {
       let close = page.buttons["Close dialog"].firstMatch
       XCTAssertTrue(close.waitForExistence(timeout: 5))
       XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      let ownWords = "Advanced: use my own recovery words"
-      checkTarget(page.buttons[ownWords].firstMatch, ownWords)
       capture("Create")
+      let ownWords = "Advanced: use my own recovery words"
+      let disclosure = page.buttons[ownWords].firstMatch
+      reveal(disclosure, in: page)
+      checkTarget(disclosure, ownWords)
+      disclosure.tap()
+      let words = controls.matching(
+        NSPredicate(format: "label == '24 recovery words (BIP39), in order'")
+      ).firstMatch
+      XCTAssertTrue(words.waitForExistence(timeout: 5))
+      if !close.isHittable { page.swipeDown() }
+      XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
       close.tap()
       XCTAssertTrue(start.waitForExistence(timeout: 5))
       device.orientation = .landscapeLeft
@@ -194,8 +210,13 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(files.waitForExistence(timeout: 10))
       XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 5))
       capture("Share")
-      // The compact system sheet dismisses on a tap above it.
-      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)).tap()
+      // With Larger Text the share sheet can fill the entire display.
+      let dismiss = app.buttons["Close"].firstMatch
+      if dismiss.isHittable {
+        dismiss.tap()
+      } else {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17)).tap()
+      }
       XCTAssertTrue(files.waitForNonExistence(timeout: 5))
       XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 5))
       page.buttons["Overview"].firstMatch.tap()

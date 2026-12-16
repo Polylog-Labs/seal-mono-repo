@@ -12,7 +12,8 @@
 }
 
 /* Keep a large balance inside its card without rounding it to a shorthand. */
-.overview-top > .balance-card {
+.overview-top > .balance-card,
+.pool-balance-card {
   container-type: inline-size;
 }
 .balance-cents {
@@ -221,6 +222,11 @@
   .overview-top > .balance-card .estimated-label,
   .pool-balance-card .estimated-label {
     display: none;
+  }
+  /* Keep the status dot with its first line even in long translations. */
+  .balance-card .earning-status {
+    flex-wrap: nowrap;
+    overflow-wrap: anywhere;
   }
   .overview-top > .balance-card .live-balance:not(.balance-unavailable) {
     font-size: clamp(32px, 12cqi, 48px);

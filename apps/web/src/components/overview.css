@@ -196,6 +196,8 @@
   .overview-top > .peace-card .peace-text .text-button {
     font-size: 15px;
     font-weight: 650;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   :root .overview-top > .peace-card .privacy-mascot {
     position: static;

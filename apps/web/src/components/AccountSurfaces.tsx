@@ -24,6 +24,7 @@ import { Modal } from "./Modal";
 import { IntentTimeoutSetting } from "./IntentTimeoutSetting";
 import { PaymentSoundSetting } from "./PaymentSoundSetting";
 import { AutoCollectSetting } from "./AutoCollectSetting";
+import { SettingsSections } from "./SettingsPage";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
@@ -390,6 +391,7 @@ export function AccountPreferences({
     <section className="panel settings-panel" aria-label={t("Your experience")}>
       <div className="panel-heading">
         <h2>{t("Your experience")}</h2>
+        <SettingsSections />
       </div>
       <div className="setting-row">
         <div>

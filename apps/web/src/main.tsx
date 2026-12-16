@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { followTextSize } from "./text-size";
 import { Bootstrap } from "./Bootstrap";
 import { applyAppearance, readAppearance } from "./use-theme";
 import {
@@ -28,6 +29,8 @@ import "./compact-modals.css";
 import "./account-polish.css";
 import "./shell.css";
 import "./mobile-fit.css";
+import "./text-size.css";
+followTextSize();
 applyAppearance(readAppearance());
 // What earlier releases kept outside the account vault, where removing an account can't reach.
 forgetRetiredKeys();

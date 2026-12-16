@@ -13,6 +13,39 @@
 .settings-page > .advanced-settings {
   align-self: stretch;
 }
+.settings-sections {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 50px;
+  height: 44px;
+  margin-block: -8px;
+  border-radius: 12px;
+  color: var(--blue);
+}
+.settings-sections select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+.settings-sections:is(:hover, :focus-within) {
+  background: var(--blue-soft);
+}
+.settings-sections:has(:focus-visible) {
+  outline: 2px solid currentColor;
+}
+@media (min-width: 761px) and (pointer: fine) {
+  .settings-page > :is(section, details) {
+    scroll-margin-block-start: calc(var(--nav-height) + 12px);
+  }
+}
 
 .settings-page .panel-heading + .demo-settings-description {
   margin-top: 0;
@@ -81,14 +114,16 @@
   }
   .settings-page .settings-panel .appearance-control {
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     border: 0;
     border-radius: 14px;
     padding: 3px;
     background: var(--bg);
   }
   .settings-page .appearance-control button {
+    flex: 1 1 0;
+    min-width: max-content;
     min-height: 44px;
     justify-content: center;
     padding-inline: 4px;
@@ -103,7 +138,7 @@
 }
 @media (max-width: 640px) {
   .settings-page .protocol-fees > .panel-heading {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: flex-start;
   }
 }

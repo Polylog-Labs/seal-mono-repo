@@ -34,4 +34,10 @@
   .swap-ticket-header .swap-order-tabs button {
     padding: 6px 8px;
   }
+  /* Give the longer Private quotes label a second line before
+     breaking short words in the Swap and Limit tabs. */
+  .swap-ticket-header .swap-order-tabs button:nth-child(3) {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
 }

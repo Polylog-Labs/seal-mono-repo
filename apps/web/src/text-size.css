@@ -1,0 +1,187 @@
+.system-text-size {
+  position: fixed;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  width: 1em;
+  height: 1em;
+  font: -apple-system-body;
+}
+
+/* Larger Text in Safari and the iPhone app. Let reading text double. Use
+   smaller steps on controls and keep the tab bar and live figures fitted. */
+:root[data-text-size] {
+  --control-size: min(135%, var(--reading-size));
+  :is(
+      p,
+      .account-steps-list,
+      .account-note,
+      .secret-field > label,
+      .own-recovery-words label,
+      .account-intro,
+      .transfer-steps,
+      .shield-warnings,
+      .shield-amount-label > label,
+      .transfer-recipient > span,
+      .setting-row > div > strong,
+      .protocol-fees-summary,
+      .protocol-fee-details > summary,
+      .review-step-text,
+      .recovery-words
+    ) {
+    -webkit-text-size-adjust: var(--reading-size);
+    text-size-adjust: var(--reading-size);
+    overflow-wrap: anywhere;
+  }
+  :is(
+      .balance-welcome,
+      .earning-status,
+      .legal-links,
+      .balance-summary,
+      .account-flow button,
+      .shield-cta,
+      .transfer-mode,
+      .action-tabs,
+      .account-activity-filters,
+      .transfer-list li,
+      .settings-page .appearance-control,
+      .settings-page .setting-row button,
+      .settings-page .protocol-fees-pool,
+      .settings-page .protocol-fees-table,
+      .settings-page .intent-timeout-presets,
+      .mobile-more-pages,
+      .asset-table-name,
+      .asset-table-number,
+      .quick-actions,
+      .swap-card-label,
+      .swap-page-review,
+      .swap-privacy-note,
+      .swap-ticket-rate,
+      .funds-review dl
+    ) {
+    -webkit-text-size-adjust: var(--control-size);
+    text-size-adjust: var(--control-size);
+  }
+  :is(
+      .account-intro h2,
+      .card-top h2,
+      .peace-card h2,
+      .account-flow h3,
+      .modal-header h2,
+      .panel-heading h2,
+      .shield-card-heading h3,
+      .shield-panel-head h3
+    ) {
+    -webkit-text-size-adjust: min(160%, var(--reading-size));
+    text-size-adjust: min(160%, var(--reading-size));
+    overflow-wrap: anywhere;
+  }
+  :is(
+      .account-flow,
+      .account-intro,
+      .balance-welcome,
+      .transfer-mode,
+      .account-activity-filters
+    )
+    button,
+  .balance-restore {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+    min-height: 44px;
+  }
+  .recovery-words {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-flow: row;
+  }
+  .panel-heading {
+    flex-wrap: wrap;
+  }
+  .shield-card-heading > div,
+  .shield-panel-head > h3 {
+    min-width: 0;
+  }
+  .protocol-fees-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .protocol-fees-summary dd {
+    white-space: normal;
+  }
+  .protocol-fees-table {
+    overflow-wrap: anywhere;
+  }
+  .funds-review .action-fields dl > div {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 760px) {
+    .overview-top > .peace-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .overview-top > .peace-card .privacy-mascot {
+      display: none;
+    }
+    .overview-top > .peace-card h2 {
+      padding-inline-end: 32px;
+    }
+    .quick-action {
+      width: 33.333%;
+    }
+    .asset-table-number {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .account-activity-filters button {
+      padding-block: 5px;
+    }
+    .swap-ticket-rate {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .account-activity-list .activity-row {
+      -webkit-text-size-adjust: var(--reading-size);
+      text-size-adjust: var(--reading-size);
+      overflow-wrap: anywhere;
+      grid-template-areas:
+        "icon description description"
+        "amount amount date";
+      row-gap: 8px;
+    }
+    .account-activity-list.with-open .activity-row {
+      grid-template-areas:
+        "icon description description chevron"
+        "amount amount date chevron";
+    }
+    .account-activity-list .activity-row > .activity-description > span,
+    .account-activity-list .activity-row > .activity-amount :is(strong, span) {
+      white-space: normal;
+    }
+    .account-activity-list .activity-row > .activity-amount {
+      text-align: left;
+      min-width: 0;
+    }
+    .account-activity-list .activity-swap-amounts strong {
+      align-items: start;
+    }
+    .account-activity-list .activity-row > .activity-date {
+      -webkit-text-size-adjust: var(--control-size);
+      text-size-adjust: var(--control-size);
+      align-self: center;
+    }
+  }
+}
+:root[data-text-size="accessibility"]
+  :is(.funds-review .action-fields, .protocol-fees)
+  dl
+  > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+}
+:root[data-text-size="accessibility"]
+  :is(.funds-review .action-fields, .protocol-fees)
+  dd {
+  max-width: none;
+  text-align: left;
+}

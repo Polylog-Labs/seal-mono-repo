@@ -229,7 +229,7 @@ export function BalanceCard(props: BalanceCardProps) {
       skeleton
     ) : (
       <AnimatedBalance
-        centsOnly={(mobile || appShell) && !pool}
+        centsOnly={mobile || appShell}
         balance={balance}
         apr={displayApr ?? apr ?? 0}
         fetchedAt={fetchedAt}

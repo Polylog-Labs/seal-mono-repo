@@ -187,6 +187,89 @@ test("a first visit can try a demo without a wallet or network access", async ({
   );
 });
 
+test(
+  "Larger Text reflows activity and fees without reopening the wallet",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await installPool(page, mock);
+    await page
+      .getByRole("button", { name: "Try sandbox", exact: true })
+      .click();
+    await navigateMobile(page, "Activity");
+    const row = page.locator(".account-activity-list .activity-row").first();
+    const stacked = () =>
+      row.evaluate((item) => {
+        const description = item.querySelector(".activity-description")!;
+        const amount = item.querySelector(".activity-amount")!;
+        return (
+          amount.getBoundingClientRect().top >=
+          description.getBoundingClientRect().bottom
+        );
+      });
+    await expect(row).toBeVisible();
+    expect(await stacked()).toBe(false);
+
+    // Playwright's desktop WebKit has no iOS Settings app. Change the
+    // measured system font while the page is open, as Dynamic Type does.
+    const size = (points: number) =>
+      page.locator(".system-text-size").evaluate((probe, value) => {
+        (probe as HTMLElement).style.fontSize = value + "px";
+      }, points);
+    const readingSize = () =>
+      page.evaluate(() =>
+        document.documentElement.style.getPropertyValue("--reading-size"),
+      );
+    await size(23);
+    await expect.poll(readingSize).toBe("135%");
+    await size(53);
+    await expect.poll(readingSize).toBe("200%");
+    await expect.poll(stacked).toBe(true);
+    await expect(row.locator(".activity-description span").first()).toHaveCSS(
+      "white-space",
+      "normal",
+    );
+    await expect(page.locator(".mobile-tabs")).toBeInViewport({ ratio: 1 });
+    await size(17);
+    await expect.poll(readingSize).toBe("");
+    await expect.poll(stacked).toBe(false);
+    await expect(page.locator(".mobile-tabs .active")).toHaveAccessibleName(
+      "Activity",
+    );
+
+    await navigateMobile(page, "Settings");
+    const fee = page.locator(".protocol-fees-summary > div").first();
+    await expect(fee).toBeVisible();
+    await size(53);
+    await expect.poll(readingSize).toBe("200%");
+    const name = (await fee.locator("dt").boundingBox())!;
+    const value = (await fee.locator("dd").boundingBox())!;
+    expect(value.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(value.x).toBeCloseTo(name.x);
+  },
+);
+
+test(
+  "the pool total fits in its card down to a narrow phone",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await installPool(page, mock);
+    await page
+      .getByRole("button", { name: "Try sandbox", exact: true })
+      .click();
+    await navigateMobile(page, "Pool");
+    const total = page.getByTestId("pool-balance");
+    await expect(total).toHaveText(/^\$[\d,]+\.\d{2}$/);
+    await expect(total).toBeInViewport({ ratio: 1 });
+    expect(
+      await total.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+  },
+);
+
 test("the account name and full address have separate tap targets and copy works offline", async ({
   page,
 }, info) => {
@@ -691,6 +774,83 @@ test(
   },
 );
 
+async function changeLanguage(page: Page, locale: string) {
+  await page.evaluate(async (locale) => {
+    const modulePath = "/src/language.ts";
+    const { showLanguage } = await import(/* @vite-ignore */ modulePath);
+    await showLanguage(locale);
+    await document.fonts.ready;
+  }, locale);
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+}
+
+test("Settings jumps to the selected section and moves keyboard focus", async ({
+  page,
+}, info) => {
+  await fundedAccount(page);
+  if (info.project.name === "macOS")
+    await page
+      .locator(".mac-sidebar")
+      .getByRole("button", { name: "Settings" })
+      .click();
+  else await navigateMobile(page, "Settings");
+  const picker = page.getByRole("combobox", { name: "Jump to section" });
+  await expect(picker).toBeVisible();
+  const heading = page.getByRole("heading", { name: "Account and backup" });
+  await picker.selectOption({ label: "Account and backup" });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  const bar = (await page.locator(".topnav").boundingBox())!;
+  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(
+    bar.y + bar.height,
+  );
+  await expect(picker.locator("option:checked")).toHaveText("Your experience");
+
+  await picker.selectOption({ label: "Advanced" });
+  await expect(page.locator(".advanced-settings")).toHaveAttribute("open", "");
+  await expect(page.locator(".advanced-settings > summary")).toBeFocused();
+});
+
+test(
+  "long translations keep the order tabs, transfer recipients and settings readable",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await installPool(page, mock);
+    await page
+      .getByRole("button", { name: "Try sandbox", exact: true })
+      .click();
+    for (const [name, selector] of [
+      ["Swap", ".swap-order-tabs"],
+      ["Transfers", ".transfer-row-main"],
+      ["Settings", ".intent-timeout-presets"],
+    ]) {
+      await navigateMobile(page, name);
+      const group = page.locator(selector).first();
+      await expect(group).toBeVisible();
+      for (const locale of ["es", "ru", "pt-BR", "en"]) {
+        await changeLanguage(page, locale);
+        const overflows = await group.evaluate((element) =>
+          [element, ...element.querySelectorAll("button, label, strong, small")]
+            .filter((part) => part.scrollWidth > part.clientWidth + 1)
+            .map((part) => part.className),
+        );
+        expect.soft(overflows, name + " " + locale).toEqual([]);
+        if (name === "Swap") {
+          const lines = await group.locator("button").evaluateAll((buttons) =>
+            buttons.slice(0, 2).map((button) => {
+              const text = document.createRange();
+              text.selectNodeContents(button);
+              return text.getClientRects().length;
+            }),
+          );
+          expect.soft(lines, locale).toEqual([1, 1]);
+        }
+      }
+    }
+  },
+);
+
 test(
   "mobile languages keep tabs, actions and setup on screen",
   { tag: "@phone" },
@@ -706,13 +866,7 @@ test(
       "tr",
       "en",
     ]) {
-      await page.evaluate(async (locale) => {
-        const modulePath = "/src/language.ts";
-        const { showLanguage } = await import(/* @vite-ignore */ modulePath);
-        await showLanguage(locale);
-        await document.fonts.ready;
-      }, locale);
-      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await changeLanguage(page, locale);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 780 });
         await expect(page.getByTestId("asset-USDC")).toBeVisible();
