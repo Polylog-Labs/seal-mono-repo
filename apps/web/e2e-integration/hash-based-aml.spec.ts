@@ -15,11 +15,13 @@ import { watchProblems } from "./fixtures/app";
 import { fundedWallet } from "./fixtures/environment";
 
 async function openAml(page: Page) {
-  const more = page.getByRole("banner").getByRole("button", { name: "More", exact: true });
+  const more = page
+    .getByRole("banner")
+    .getByRole("button", { name: "More", exact: true });
   await more.click();
   await page
     .locator(`#${await more.getAttribute("aria-controls")}`)
-    .getByRole("button", { name: "AML", exact: true })
+    .getByRole("button", { name: "Proof of funds", exact: true })
     .click();
   await expect(
     page.getByRole("heading", {
@@ -33,9 +35,13 @@ async function openAml(page: Page) {
 
 /** The statement's entries of `type`: the type leads each row's "Type and counterparty" cell. */
 const entries = (statement: Locator, type: string) =>
-  statement.getByRole("row").filter({ has: statement.page().getByText(type, { exact: true }) });
+  statement
+    .getByRole("row")
+    .filter({ has: statement.page().getByText(type, { exact: true }) });
 
-test("a new account explains why it cannot download a proof of funds yet", async ({ page }) => {
+test("a new account explains why it cannot download a proof of funds yet", async ({
+  page,
+}) => {
   await page.goto("/");
   await createAccount(page);
   const aml = await openAml(page);
@@ -46,12 +52,19 @@ test("a new account explains why it cannot download a proof of funds yet", async
     downloaded = true;
   });
   await yours.getByRole("button", { name: "Generate report" }).click();
-  await expect(yours.getByRole("alert")).toContainText("Include a deposit or a claimed payment.", { timeout: 60_000 });
-  await expect(aml.getByRole("region", { name: "What your report contains" })).toHaveCount(0);
+  await expect(yours.getByRole("alert")).toContainText(
+    "Include a deposit or a claimed payment.",
+    { timeout: 60_000 },
+  );
+  await expect(
+    aml.getByRole("region", { name: "What your report contains" }),
+  ).toHaveCount(0);
   expect(downloaded).toBe(false);
 });
 
-test("an AML report made in the app verifies on /verify, and a changed copy doesn't", async ({ browser }, info) => {
+test("an AML report made in the app verifies on /verify, and a changed copy doesn't", async ({
+  browser,
+}, info) => {
   test.setTimeout(900_000);
   const context = await browser.newContext({ acceptDownloads: true });
   const page = await context.newPage();
@@ -147,7 +160,9 @@ test("an AML report made in the app verifies on /verify, and a changed copy does
   const recipient = await browser.newContext();
   const check = await recipient.newPage();
   await check.goto("/verify");
-  await expect(check.getByRole("heading", { level: 1 })).toContainText("AML");
+  await expect(check.getByRole("heading", { level: 1 })).toContainText(
+    "Proof of funds",
+  );
   const choose = check.getByLabel("Choose a report");
   await choose.setInputFiles((await download.path())!);
   await check.getByRole("button", { name: "Verify", exact: true }).click();

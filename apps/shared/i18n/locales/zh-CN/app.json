@@ -5225,5 +5225,19 @@
   "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.": "Binance 可以看到你的 IP 地址。SEAL 只发送固定的交易对列表，不会发送你的钱包地址或余额。估算时按 1 USDT 等于 1 美元计算，WETH 采用 ETH 的价格。",
   "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.": "请在本设备上设置 SEAL 专用密码。妥善保存 24 个助记词，以便在其他设备上恢复账户。",
   "Your SEAL password": "你的 SEAL 密码",
-  "Check the report against the blockchain. Funding addresses aren’t screened.": "对照区块链核实报告。此处不筛查资金来源地址。"
+  "Check the report against the blockchain. Funding addresses aren’t screened.": "对照区块链核实报告。此处不筛查资金来源地址。",
+  "{amount} pending": "{amount} 待处理",
+  "Report preview": "报告预览",
+  "All activity": "全部活动",
+  "Collapse sidebar": "收起侧边栏",
+  "Expand sidebar": "展开侧边栏",
+  "Opening proof of funds…": "正在打开资金证明…",
+  "To make your own, open <a>Proof of funds</a> and choose Generate report.": "如需生成自己的报告，请打开<a>资金证明</a>并选择“生成报告”。",
+  "Example fees": "费用示例",
+  "Example relayer fee in {asset}.": "以 {asset} 计价的中继器费用示例。",
+  "Compare example fees on Ethereum and Base. No funds are spent.": "比较 Ethereum 和 Base 上的费用示例。不会扣款。",
+  "This preview uses demo activity. It can’t be signed or used as proof of funds.": "此预览使用演示活动，无法签名，也不能用作资金证明。",
+  "Sandbox data only. Live services aren’t contacted.": "仅使用沙盒数据，不连接实际服务。",
+  "Waiting for the network RPC to catch up…": "正在等待 RPC 同步到最新区块…",
+  "Share your address as often as you like: each payment to it is private.": "地址可以多次分享，每笔收款均保持私密。"
 }

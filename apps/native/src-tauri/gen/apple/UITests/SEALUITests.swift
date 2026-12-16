@@ -181,7 +181,7 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertGreaterThan(more.frame.midY, page.frame.midY)
       more.tap()
-      XCTAssertTrue(page.buttons["AML"].firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(page.buttons["Proof of funds"].firstMatch.waitForExistence(timeout: 5))
       let settings = page.buttons["Settings"].firstMatch
       XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
       capture("More")

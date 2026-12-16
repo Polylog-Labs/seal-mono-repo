@@ -1,6 +1,8 @@
 import { appShell } from "../platform/shell";
 import { useEffect, useRef, useState } from "react";
-import { Camera, X } from "lucide-react";
+import { Camera } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
+
 import { scanAddress } from "../address-link";
 import { FrameReader, frameAddress, isFrame } from "../address-qr";
 import type { Config } from "../types";
@@ -189,7 +191,7 @@ export default function AddressScanner({
           onClick={close}
           aria-label={t("Close camera")}
         >
-          <X size={20} />
+          <CloseLabel size={20} />
         </button>
       </div>
       <video

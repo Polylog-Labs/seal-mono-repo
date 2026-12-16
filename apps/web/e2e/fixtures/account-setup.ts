@@ -263,6 +263,16 @@ export async function openAssetAction(
   symbol: string,
   action: "Deposit" | "Withdraw" | "Send",
 ) {
+  const detail = page.locator(".asset-page");
+  if (await detail.isVisible()) {
+    if (
+      (await detail.locator(".asset-page-identity").innerText()).includes(
+        symbol,
+      )
+    )
+      return detail.getByRole("button", { name: action, exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  }
   const row = page.getByTestId(`asset-${symbol}`).first();
   await expect(row).toBeVisible();
   const own = row.getByRole("button", {
@@ -271,7 +281,9 @@ export async function openAssetAction(
   });
   if (await own.isVisible()) return own.click();
   await row.getByRole("button", { name: new RegExp(`^${symbol}`) }).click();
-  const panel = page.getByRole("dialog", { name: symbol, exact: true });
+  const panel = page
+    .getByRole("dialog", { name: symbol, exact: true })
+    .or(detail);
   const opened = page.getByRole("dialog", { name: action, exact: true });
   await expect(panel.or(opened).first()).toBeVisible();
   if (await panel.isVisible())

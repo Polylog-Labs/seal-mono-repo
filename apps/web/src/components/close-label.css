@@ -1,0 +1,49 @@
+button > .phone-close {
+  display: none;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  button > .desktop-close {
+    display: none;
+  }
+  button > .phone-close {
+    display: inline;
+    overflow-wrap: anywhere;
+    font: 550 15px/1.18 var(--sans);
+    letter-spacing: -0.015em;
+    text-align: center;
+    color: var(--blue);
+  }
+  :root button:is(.icon-button, .webkit-notice-close):has(> .phone-close) {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    width: max-content;
+    max-width: 86px;
+    padding-inline: 4px;
+    border-radius: 10px;
+    background: transparent;
+  }
+  :root
+    button:is(.icon-button, .webkit-notice-close):has(
+      > .phone-close
+    ):active:not(:disabled) {
+    opacity: 0.6;
+  }
+  :root
+    .app-shell
+    .side-dock
+    .dock-panel
+    > .modal:has(> .close-modal .phone-close) {
+    & > .modal-header h2 {
+      padding-inline-end: 70px;
+    }
+    & > .action-tabs {
+      margin-inline-end: 70px;
+    }
+    &.mobile-unlock > .modal-header h2 {
+      padding-inline-start: 0;
+      text-align: left;
+    }
+  }
+}

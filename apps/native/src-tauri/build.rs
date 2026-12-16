@@ -29,6 +29,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "prove",
             "native_info",
+            "first_frame",
             "refresh_feedback",
             "bench_prove",
             "biometric_status",

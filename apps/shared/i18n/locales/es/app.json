@@ -5427,5 +5427,19 @@
   "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.": "Binance ve tu dirección IP. SEAL envía una lista fija de mercados, sin la dirección ni el saldo de tu billetera. Los cálculos usan 1 USDT por dólar y el precio de ETH para WETH.",
   "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.": "Elige una contraseña solo para SEAL en este dispositivo. Guarda tus 24 palabras de recuperación para usar SEAL en otros dispositivos.",
   "Your SEAL password": "Tu contraseña de SEAL",
-  "Check the report against the blockchain. Funding addresses aren’t screened.": "Contrasta el informe con la cadena de bloques. No se revisan las direcciones de fondeo."
+  "Check the report against the blockchain. Funding addresses aren’t screened.": "Contrasta el informe con la cadena de bloques. No se revisan las direcciones de fondeo.",
+  "{amount} pending": "{amount} pendiente",
+  "Report preview": "Vista previa del informe",
+  "All activity": "Toda la actividad",
+  "Collapse sidebar": "Contraer barra lateral",
+  "Expand sidebar": "Expandir barra lateral",
+  "Opening proof of funds…": "Abriendo el justificante de fondos…",
+  "To make your own, open <a>Proof of funds</a> and choose Generate report.": "Para crear el tuyo, abre <a>Justificante de fondos</a> y elige Generar informe.",
+  "Example fees": "Comisiones de ejemplo",
+  "Example relayer fee in {asset}.": "Ejemplo de comisión del relayer en {asset}.",
+  "Compare example fees on Ethereum and Base. No funds are spent.": "Compara comisiones de ejemplo en Ethereum y Base. No se gastan fondos.",
+  "This preview uses demo activity. It can’t be signed or used as proof of funds.": "Esta vista previa usa actividad de demostración. No se puede firmar ni usar como justificante de fondos.",
+  "Sandbox data only. Live services aren’t contacted.": "Solo se usan datos del sandbox. No se contactan los servicios reales.",
+  "Waiting for the network RPC to catch up…": "Esperando que el RPC se ponga al día con la red…",
+  "Share your address as often as you like: each payment to it is private.": "Puedes compartir tu dirección cuantas veces quieras. Cada pago es privado."
 }

@@ -25,8 +25,32 @@
 }
 @end
 
+// Keep the storyboard artwork in place while WebKit starts. A launch cover
+// is never the privacy cover. A late first frame must not expose a scene
+// while Face ID is up or iOS is taking the app switcher snapshot.
+static const NSInteger launchTag = 0x5345414C; // "SEAL", see first_frame in lib.rs
+
 static void observeWalletScenes(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UIWindowDidBecomeVisibleNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      UIWindow *window = note.object;
+                      if (window.windowLevel != UIWindowLevelNormal || !window.rootViewController)
+                          return;
+                      static dispatch_once_t once;
+                      dispatch_once(&once, ^{
+                        SEALPrivacyCover *launch = [[SEALPrivacyCover alloc] initWithFrame:window.bounds];
+                        launch.tag = launchTag;
+                        [window addSubview:launch];
+                        // A bridge failure must not obscure WebKit's error or reload controls.
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 7 * NSEC_PER_SEC),
+                                       dispatch_get_main_queue(), ^{
+                                         [launch removeFromSuperview];
+                                       });
+                      });
+                    }];
     for (NSNotificationName name in @[
              UISceneWillDeactivateNotification, UISceneDidEnterBackgroundNotification,
              UISceneDidActivateNotification
@@ -44,7 +68,7 @@ static void observeWalletScenes(void) {
                                   continue;
                               SEALPrivacyCover *cover = nil;
                               for (UIView *view in window.subviews) {
-                                  if ([view isKindOfClass:SEALPrivacyCover.class]) {
+                                  if ([view isKindOfClass:SEALPrivacyCover.class] && view.tag != launchTag) {
                                       cover = (SEALPrivacyCover *)view;
                                       break;
                                   }

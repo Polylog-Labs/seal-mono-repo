@@ -12,7 +12,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isTopModal, ModalScope, registerModal } from "../modal-state";
-import { X, ShieldCheck, Minimize2 } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
+import { ShieldCheck, Minimize2 } from "lucide-react";
 import { useCardHighlight } from "../use-card-highlight";
 import { useDock } from "../dock";
 import { useSmoothHeight } from "../smooth-height";
@@ -95,6 +96,9 @@ export function Modal({
     (selected ?? dialog).focus({ preventScroll: true });
     // Panels sit in the page, not over it: bring a new one into view.
     const reveal = requestAnimationFrame(() => {
+      // On phones the dock scrolls independently. Scrolling the hidden
+      // Overview underneath it would move the opener on return.
+      if (dock && getComputedStyle(dock).position === "fixed") return;
       const top = dialog.getBoundingClientRect().top;
       const nav =
         parseFloat(
@@ -155,7 +159,7 @@ export function Modal({
             disabled={locked}
             onClick={close}
           >
-            {minimizable ? <Minimize2 size={20} /> : <X size={20} />}
+            {minimizable ? <Minimize2 size={20} /> : <CloseLabel size={20} />}
           </button>
           {showActions && (
             <ActionTabs

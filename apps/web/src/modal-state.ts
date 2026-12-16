@@ -27,6 +27,15 @@ export function dismissModals() {
     });
 }
 
+/** One Back action goes up one step, including from review to the form.
+ * A locked panel consumes Back without allowing navigation behind it. */
+export function backFromPanel() {
+  const dialog = getSnapshot();
+  if (!dialog) return false;
+  dismissals.get(dialog)?.();
+  return true;
+}
+
 /** Tracks the stack of docked panels; only the newest one is shown. `dismiss` presses its ✕. */
 export function registerModal(dialog: HTMLElement, dismiss: () => void) {
   dialogs.push(dialog);

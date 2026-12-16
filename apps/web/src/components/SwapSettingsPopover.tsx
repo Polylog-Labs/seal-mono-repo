@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { X } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
 import { SlippageSettings } from "./SwapSlippage";
 import { EarnYieldToggle } from "./EarnYieldToggle";
 import { t } from "../../../shared/i18n/core";
@@ -72,7 +72,7 @@ export function SwapSettingsPopover({
           aria-label={t("Close swap settings")}
           onClick={dismiss}
         >
-          <X size={16} />
+          <CloseLabel size={16} />
         </button>
       </div>
       {slippage && (

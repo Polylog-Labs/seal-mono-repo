@@ -5326,5 +5326,19 @@
   "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.": "Binance IP adresinizi görür. SEAL sabit bir piyasa listesi gönderir. Cüzdan adresinizi veya bakiyenizi göndermez. Tahminlerde 1 USDT 1 dolar kabul edilir ve WETH için ETH fiyatı kullanılır.",
   "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.": "Bu cihazda yalnızca SEAL için bir parola oluşturun. Diğer cihazlarda kullanmak üzere 24 kurtarma kelimenizi saklayın.",
   "Your SEAL password": "SEAL parolanız",
-  "Check the report against the blockchain. Funding addresses aren’t screened.": "Raporu blok zinciriyle karşılaştırın. Fonların geldiği adresler taranmaz."
+  "Check the report against the blockchain. Funding addresses aren’t screened.": "Raporu blok zinciriyle karşılaştırın. Fonların geldiği adresler taranmaz.",
+  "{amount} pending": "{amount} beklemede",
+  "Report preview": "Rapor önizlemesi",
+  "All activity": "Tüm hareketler",
+  "Collapse sidebar": "Kenar çubuğunu daralt",
+  "Expand sidebar": "Kenar çubuğunu genişlet",
+  "Opening proof of funds…": "Fon kaynağı belgesi açılıyor…",
+  "To make your own, open <a>Proof of funds</a> and choose Generate report.": "Kendi raporunuzu oluşturmak için <a>Fon kaynağı belgesi</a> sayfasını açın ve Rapor oluştur seçeneğini seçin.",
+  "Example fees": "Örnek ücretler",
+  "Example relayer fee in {asset}.": "{asset} cinsinden örnek aktarıcı ücreti.",
+  "Compare example fees on Ethereum and Base. No funds are spent.": "Ethereum ve Base için örnek ücretleri karşılaştırın. Para harcanmaz.",
+  "This preview uses demo activity. It can’t be signed or used as proof of funds.": "Bu önizleme örnek hareketleri kullanır. İmzalanamaz ve fon kaynağı belgesi olarak kullanılamaz.",
+  "Sandbox data only. Live services aren’t contacted.": "Yalnızca deneme ortamı verileri kullanılır. Canlı servislere bağlanılmaz.",
+  "Waiting for the network RPC to catch up…": "RPC’nin ağ ile eşitlenmesi bekleniyor…",
+  "Share your address as often as you like: each payment to it is private.": "Adresinizi istediğiniz kadar paylaşın. Bu adrese gelen her ödeme gizlidir."
 }

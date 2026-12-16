@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window can run proofs, request biometric unlock and iPhone refresh feedback, manage account copies in the app's folder, open https links in the system browser and read the clipboard when the person taps Paste. No other file, shell or HTTP access from the page.",
+  "description": "The main window can reveal its first frame, run proofs, request biometric unlock and iPhone refresh feedback, manage account copies in the app's folder, open https links in the system browser and read the clipboard when the person taps Paste. No other file, shell or HTTP access from the page.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "allow-prove",
     "allow-native-info",
+    "allow-first-frame",
     "allow-refresh-feedback",
     "allow-bench-prove",
     "allow-biometric-status",

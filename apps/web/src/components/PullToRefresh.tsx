@@ -5,6 +5,8 @@ import "./pull-to-refresh.css";
 
 /** How far the page moves down (after resistance) for the ring to close. */
 const THRESHOLD = 116;
+/** Seven progressively stronger detents, then one firm impact at a full ring. */
+const IMPACTS = [0.12, 0.17, 0.23, 0.29, 0.36, 0.44, 0.54, 1];
 /** Where the page rests, the seal spinning, while the account syncs. */
 const REST = 76;
 /** The finger travels twice as far as the page: a pull, not a scroll. */
@@ -35,23 +37,32 @@ export function PullToRefresh({
     let done = false;
     let disposed = false;
     let armed = false;
-    let signalled = false;
+    let furthest = 0;
+    // Resolve the bridge before the gesture. Never queue up missed bumps to
+    // play after a fast swipe, a pause, or a cancellation.
+    let impact: ((intensity: number) => Promise<void>) | undefined;
+    if (import.meta.env.VITE_SHELL === "app") {
+      void import("../platform/native")
+        .then(async (native) => {
+          if ((await native.nativeInfo()).os === "ios" && !disposed)
+            impact = native.refreshFeedback;
+        })
+        .catch(() => {});
+    }
+    const tick = (distance: number) => {
+      const step = Math.floor(
+        Math.min(1, distance / THRESHOLD) * IMPACTS.length,
+      );
+      if (step <= furthest) return;
+      furthest = step;
+      if (impact) void impact(IMPACTS[step - 1]).catch(() => {});
+      else if (import.meta.env.VITE_SHELL !== "app" && step === IMPACTS.length)
+        navigator.vibrate?.(10);
+    };
     const arm = (on: boolean) => {
       if (on === armed) return;
       armed = on;
       setReady(on);
-      // A finger can cross the threshold several times on the same pull.
-      if (!on || signalled) return;
-      signalled = true;
-      if (import.meta.env.VITE_SHELL === "app") {
-        void import("../platform/native")
-          .then((native) => native.refreshFeedback())
-          .catch(() => {
-            // Feedback is optional. Releasing the gesture still refreshes.
-          });
-      } else {
-        navigator.vibrate?.(10);
-      }
     };
     // "drag" follows the finger exactly; "settle" eases to where the page rests.
     const show = (distance: number, mode: "drag" | "settle" = "drag") => {
@@ -88,7 +99,7 @@ export function PullToRefresh({
       const go = armed && !done;
       start = undefined;
       vertical = undefined;
-      signalled = false;
+      furthest = 0;
       arm(false);
       if (go) sync();
       else if (!done && root.dataset.pull === "drag") close();
@@ -131,6 +142,7 @@ export function PullToRefresh({
           : Math.min(THRESHOLD * 1.25, THRESHOLD + (pulled - THRESHOLD) * 0.4);
       show(distance);
       arm(distance >= THRESHOLD);
+      tick(distance);
     };
     window.addEventListener("touchstart", down, { passive: true });
     // Not passive: a pull under way keeps the page from scrolling (above).

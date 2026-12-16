@@ -12,7 +12,7 @@ import "./statements.css";
 export type AmlAccount = "open" | "locked" | "none";
 
 /**
- * The app's AML page (More → AML). In the centre, your own report: made and downloaded here when
+ * The Proof of funds page. In the centre, your own report: made and downloaded here when
  * the account is open, with what it contains below. Generation starts with account setup or unlock
  * when needed. The verifier is available to anyone, here and on /verify.
  */

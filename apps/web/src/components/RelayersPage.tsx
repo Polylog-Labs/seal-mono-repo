@@ -1,3 +1,4 @@
+import { CloseLabel } from "./CloseLabel";
 import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -6,7 +7,6 @@ import {
   ChevronRight,
   Layers,
   Radio,
-  X,
 } from "lucide-react";
 import { shortAddress } from "./AddressAvatar";
 import type { Config } from "../types";
@@ -97,7 +97,7 @@ function FillEvidence({
           type="button"
           onClick={close}
         >
-          <X size={18} />
+          <CloseLabel size={18} />
         </button>
       </header>
       <div className="relay-evidence-body">
@@ -365,6 +365,51 @@ export function RelayersPage({ config }: { config: Config }) {
       ]
     : [];
   return (
+    <RelayDirectory
+      rows={rows.map(({ endpoint, primary, status }) => ({
+        url: endpoint.url,
+        primary,
+        status: say(status),
+        live: status === "Reachable" || status === "Connected to hub",
+        stats: (
+          <StatsCells
+            config={config}
+            endpoint={endpoint}
+            primary={primary}
+            directory={directory}
+            inspect={setInspection}
+          />
+        ),
+      }))}
+    >
+      {inspection && (
+        <FillEvidence
+          config={config}
+          inspection={inspection}
+          close={() => setInspection(undefined)}
+        />
+      )}
+    </RelayDirectory>
+  );
+}
+
+/** The sandbox supplies its own cells and never mounts the live readers. */
+export function RelayDirectory({
+  rows,
+  example,
+  children,
+}: {
+  rows: {
+    url: string;
+    primary: boolean;
+    status: string;
+    live?: boolean;
+    stats: React.ReactNode;
+  }[];
+  example?: string;
+  children?: React.ReactNode;
+}) {
+  return (
     <section className="intent-directory" aria-labelledby="relay-heading">
       <header className="relay-heading">
         <h2 id="relay-heading">{t("Relayers")}</h2>
@@ -387,22 +432,24 @@ export function RelayersPage({ config }: { config: Config }) {
               <th scope="col">{t("Status")}</th>
               <th scope="col">
                 {t("zkIntents filled")}
-                <span className="relay-fill-window">{fillWindow()}</span>
+                <span className="relay-fill-window">
+                  {example ? t("Demo") : fillWindow()}
+                </span>
               </th>
               <th scope="col">{t("Open orders")}</th>
               <th scope="col">{t("Gas markup")}</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ endpoint, primary, status }) => (
-              <tr key={endpoint.url}>
+            {rows.map(({ url, primary, status, stats, live }) => (
+              <tr key={url}>
                 <th scope="row">
                   <div className="relay-identity">
                     <span className="relay-icon">
                       <Radio size={18} />
                     </span>
                     <div>
-                      <span className="relay-url">{endpoint.url}</span>
+                      <span className="relay-url">{url}</span>
                       <small>
                         {primary ? t("Primary hub") : t("Fallback")}
                       </small>
@@ -410,22 +457,11 @@ export function RelayersPage({ config }: { config: Config }) {
                   </div>
                 </th>
                 <td className="relay-status-cell">
-                  <span
-                    className="relay-status"
-                    data-live={
-                      status === "Reachable" || status === "Connected to hub"
-                    }
-                  >
-                    {say(status)}
+                  <span className="relay-status" data-live={live ?? false}>
+                    {status}
                   </span>
                 </td>
-                <StatsCells
-                  config={config}
-                  endpoint={endpoint}
-                  primary={primary}
-                  directory={directory}
-                  inspect={setInspection}
-                />
+                {stats}
               </tr>
             ))}
             {!rows.length && (
@@ -441,19 +477,19 @@ export function RelayersPage({ config }: { config: Config }) {
           <p className="relay-source-note">
             <Layers size={14} aria-hidden="true" />
             <span>
-              {t("Fills verified onchain.")}{" "}
-              <span>{t("Relayers report open orders and gas markup.")}</span>
+              {example ?? (
+                <>
+                  {t("Fills verified onchain.")}{" "}
+                  <span>
+                    {t("Relayers report open orders and gas markup.")}
+                  </span>
+                </>
+              )}
             </span>
           </p>
         )}
       </div>
-      {inspection && (
-        <FillEvidence
-          config={config}
-          inspection={inspection}
-          close={() => setInspection(undefined)}
-        />
-      )}
+      {children}
     </section>
   );
 }

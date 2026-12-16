@@ -80,7 +80,9 @@
       );
       await check("nativeInfo", () => invoke("native_info"));
       if (report.checks.nativeInfo.value?.os === "ios")
-        await check("refreshFeedback", () => invoke("refresh_feedback"));
+        await check("refreshFeedback", () =>
+          invoke("refresh_feedback", { intensity: 0.2 }),
+        );
       await check("navigation", async () => {
         const { os } = report.checks.nativeInfo.value;
         const phone = innerWidth <= 760;

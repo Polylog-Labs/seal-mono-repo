@@ -1,4 +1,6 @@
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
+
 import { stableCentsText } from "../assets";
 import type { ArrivedPayment } from "../payment-arrivals";
 import { SealMascot } from "../SealMascot";
@@ -27,7 +29,7 @@ export function AccountNotification({
       onClick={dismiss}
       aria-label={t("Dismiss notification")}
     >
-      <X size={15} />
+      <CloseLabel size={15} dismiss />
     </button>
   );
   if (payments?.length) {

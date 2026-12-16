@@ -53,13 +53,70 @@ async fn prove(kind: ProofKind, witness: String) -> Result<Proof, String> {
         .map_err(|error| format!("{error:#}"))
 }
 
-/// A light impact when the Overview's pull-to-refresh ring closes.
+/// Only the launch cover has this tag (main.mm). This command can never
+/// remove the separate privacy cover used when the app is inactive.
 #[cfg(target_os = "ios")]
 #[tauri::command]
-fn refresh_feedback(app: tauri::AppHandle) -> Result<(), String> {
+fn first_frame(app: tauri::AppHandle) -> Result<(), String> {
+    use objc2_ui_kit::{UIApplication, UIWindowScene};
+
     app.run_on_main_thread(|| {
+        let Some(main) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        for scene in UIApplication::sharedApplication(main)
+            .connectedScenes()
+            .iter()
+        {
+            if let Some(scene) = scene.downcast_ref::<UIWindowScene>() {
+                for window in scene.windows().iter() {
+                    if let Some(launch) = window.viewWithTag(0x5345_414C) {
+                        launch.removeFromSuperview();
+                    }
+                }
+            }
+        }
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Open the Mac window once the sidebar, theme and initial account state
+/// have been laid out. Reloading or switching networks shouldn't raise it.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn first_frame(window: tauri::WebviewWindow) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if !SHOWN.swap(true, Ordering::Relaxed)
+        && let Err(error) = window.show()
+    {
+        SHOWN.store(false, Ordering::Relaxed);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// One detent on the Overview ring. Preparing the same generator between
+/// detents reduces latency without playing anything while the finger rests.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+fn refresh_feedback(app: tauri::AppHandle, intensity: f64) -> Result<(), String> {
+    use objc2::rc::Retained;
+    use objc2_ui_kit::UIImpactFeedbackGenerator;
+    use std::cell::OnceCell;
+
+    thread_local! {
+        static GENERATOR: OnceCell<Retained<UIImpactFeedbackGenerator>> = const { OnceCell::new() };
+    }
+    app.run_on_main_thread(move || {
         if let Some(main) = objc2::MainThreadMarker::new() {
-            objc2_ui_kit::UIImpactFeedbackGenerator::new(main).impactOccurredWithIntensity(0.4);
+            GENERATOR.with(|cell| {
+                let impact = cell.get_or_init(|| UIImpactFeedbackGenerator::new(main));
+                impact.impactOccurredWithIntensity(intensity.clamp(0.0, 1.0));
+                if intensity < 1.0 {
+                    impact.prepare();
+                }
+            });
         }
     })
     .map_err(|error| error.to_string())
@@ -285,7 +342,10 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
         .expect("tauri.conf.json defines the main window");
     // WebKit reports the URL but no path when a download finishes.
     let pending = Mutex::new(HashMap::<String, Export>::new());
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+    let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible(false);
+    let _window = builder
         .incognito(smoke_run())
         .on_download(move |webview, event| {
             match event {
@@ -319,6 +379,12 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
             true
         })
         .build()?;
+    // Surface even a startup failure if the page never reaches the bridge.
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        let _ = first_frame(_window);
+    });
     Ok(())
 }
 
@@ -402,6 +468,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             prove,
             native_info,
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
+            first_frame,
             #[cfg(target_os = "ios")]
             refresh_feedback,
             bench_prove,

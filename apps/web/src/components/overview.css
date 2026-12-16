@@ -324,6 +324,13 @@
     height: 44px;
     flex-basis: 44px;
   }
+  .app-shell
+    .overview-assets
+    .asset-table
+    tr:active:not(:has(.earn-yield-nudge:active)) {
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--blue) 7%, transparent);
+  }
   .app-shell .overview-assets .asset-table-name {
     gap: 14px;
   }

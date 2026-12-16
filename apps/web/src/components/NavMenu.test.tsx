@@ -19,5 +19,5 @@ it("lists its pages alphabetically, so the grid reads left to right, top to bott
   const order = [...html.matchAll(/data-page="([a-z]+)"/g)].map(
     ([, page]) => page,
   );
-  expect(order).toEqual(["aml", "gas", "relayers", "status"]);
+  expect(order).toEqual(["gas", "aml", "relayers", "status"]);
 });

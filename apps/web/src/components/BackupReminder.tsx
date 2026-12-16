@@ -1,12 +1,6 @@
+import { CloseLabel } from "./CloseLabel";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import {
-  CloudUpload,
-  FileDown,
-  FolderOpen,
-  Info,
-  Share,
-  X,
-} from "lucide-react";
+import { CloudUpload, FileDown, FolderOpen, Info, Share } from "lucide-react";
 import {
   forgetBackupRecord,
   hasRecoveryContent,
@@ -112,7 +106,7 @@ export function BackupReminder({
             store(TIP_DISMISSED, String(Date.now()));
           }}
         >
-          <X size={16} aria-hidden="true" />
+          <CloseLabel size={16} dismiss />
         </button>
       </Reminder>
     );

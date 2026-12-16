@@ -84,9 +84,14 @@ export function nativeInfo(): Promise<NativeInfo> {
   return (info ??= call<NativeInfo>("native_info"));
 }
 
-/** A compact Mac window can show the same ring. Only iOS has this command. */
-export async function refreshFeedback() {
-  if ((await nativeInfo()).os === "ios") await call<void>("refresh_feedback");
+/** Signal the initial paint once, without sending any account state. */
+export function firstFrame() {
+  return call<void>("first_frame");
+}
+
+/** iOS only. The caller resolves the platform before the gesture starts. */
+export function refreshFeedback(intensity: number) {
+  return call<void>("refresh_feedback", { intensity });
 }
 
 /** Opens an http(s) URL in the system browser (tauri-plugin-opener; the capability allows https). */

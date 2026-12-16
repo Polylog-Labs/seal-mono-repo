@@ -874,20 +874,41 @@
     margin: 0;
   }
   .shield-card .submission-options {
-    gap: 0;
+    /* Keep the hairline outside both tappable radio labels. */
+    gap: 9px;
     border-radius: 16px;
     background: var(--surface);
+    -webkit-tap-highlight-color: transparent;
   }
   .shield-card .submission-options label {
-    min-height: 58px;
-    padding: 10px 14px;
+    position: relative;
+    min-height: 54px;
+    padding: 8px 14px;
     gap: 10px;
     border: 0;
-    background: none;
+    background: var(--surface);
     border-radius: 0;
   }
-  .shield-card .submission-options label + label {
-    border-top: 1px solid var(--border);
+  .shield-card .submission-options label + label::before {
+    content: "";
+    position: absolute;
+    inset: -5px 0 auto;
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+  }
+  .shield-card .submission-options label:first-child {
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+  .shield-card .submission-options label:last-child {
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+  }
+  .shield-card
+    .submission-options
+    label:focus-within:not(:has(:focus-visible)) {
+    outline: none;
   }
   .shield-card .submission-options label > svg {
     color: var(--muted);

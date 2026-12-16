@@ -65,7 +65,7 @@ export const navigation = [
   },
   {
     page: "aml",
-    label: en("AML"),
+    label: en("Proof of funds"),
     description: en("Source of funds report"),
     icon: FileCheck,
   },

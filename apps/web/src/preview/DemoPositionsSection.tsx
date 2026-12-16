@@ -2,7 +2,7 @@ import { en, plural, say, t } from "../../../shared/i18n/core";
 import { useState } from "react";
 import { formatUnits, parseUnits } from "ethers";
 import type { PoolPosition } from "../types";
-import { X } from "lucide-react";
+import { CloseLabel } from "../components/CloseLabel";
 import { CombineNotesCard } from "../components/CombineNotesCard";
 import {
   ActionReview,
@@ -222,7 +222,7 @@ export function DemoPositionsSection({
                   aria-label={t("Close")}
                   onClick={close}
                 >
-                  <X size={18} />
+                  <CloseLabel size={18} />
                 </button>
               )}
             </div>

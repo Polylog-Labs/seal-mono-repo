@@ -139,7 +139,7 @@ export function BalanceCard(props: BalanceCardProps) {
     account,
     sync,
   } = props;
-  const highlight = useCardHighlight<HTMLElement>(interactiveHighlight);
+  const highlight = useCardHighlight<HTMLElement>(interactiveHighlight, true);
   const syncing = sync === "syncing" && !locked;
   const live = sync ? sync === "synced" : fresh;
   const animate =

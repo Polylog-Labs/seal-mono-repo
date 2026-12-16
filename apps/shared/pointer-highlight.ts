@@ -3,16 +3,18 @@ export function mountPointerHighlight(
   host: HTMLElement,
   region: HTMLElement = host,
   followMilliseconds = 300,
+  touch = false,
 ) {
   const motion = matchMedia(
     "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)",
   );
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const restingAngle = 315;
   let current = restingAngle;
   let target = restingAngle;
   let frame: number | undefined;
   let previousFrame: number | undefined;
-  let pointer: { x: number; y: number } | undefined;
+  let pointer: { x: number; y: number; touch: boolean } | undefined;
 
   const render = (now: number) => {
     frame = undefined;
@@ -29,6 +31,9 @@ export function mountPointerHighlight(
       if (Math.hypot(x, y) > 8)
         target = ((Math.atan2(y, x) * 180) / Math.PI + 450) % 360;
     }
+    // For direct touch, update only on contact. No motion sensors or
+    // trailing animation while the finger rests or the page is idle.
+    if (pointer?.touch) current = target;
     const distance = ((target - current + 540) % 360) - 180;
     // Keep the gentle follow speed consistent across display refresh rates.
     const follow = 1 - Math.exp(-elapsed / followMilliseconds);
@@ -45,7 +50,13 @@ export function mountPointerHighlight(
   };
   const move = (event: PointerEvent) => {
     if (!motion.matches || event.pointerType !== "mouse") return;
-    pointer = { x: event.clientX, y: event.clientY };
+    pointer = { x: event.clientX, y: event.clientY, touch: false };
+    schedule();
+  };
+  const contact = (event: PointerEvent) => {
+    if (event.pointerType !== "touch" || !event.isPrimary || reduced.matches)
+      return;
+    pointer = { x: event.clientX, y: event.clientY, touch: true };
     schedule();
   };
   const leave = () => {
@@ -64,12 +75,22 @@ export function mountPointerHighlight(
   };
   region.addEventListener("pointermove", move, { passive: true });
   region.addEventListener("pointerleave", leave);
+  if (touch) {
+    host.addEventListener("pointerdown", contact, { passive: true });
+    host.addEventListener("pointermove", contact, { passive: true });
+    reduced.addEventListener("change", reset);
+  }
   motion.addEventListener("change", reset);
 
   return () => {
     reset();
     region.removeEventListener("pointermove", move);
     region.removeEventListener("pointerleave", leave);
+    if (touch) {
+      host.removeEventListener("pointerdown", contact);
+      host.removeEventListener("pointermove", contact);
+      reduced.removeEventListener("change", reset);
+    }
     motion.removeEventListener("change", reset);
   };
 }

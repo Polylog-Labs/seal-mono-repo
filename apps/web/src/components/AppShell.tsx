@@ -10,7 +10,10 @@ import {
 } from "react";
 import {
   ArrowUpRight,
+  ChevronLeft,
   LockKeyhole,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   ShieldCheck,
   WifiOff,
@@ -30,6 +33,8 @@ import { XMark, X_URL } from "./XLink";
 import { AccountAvatar } from "./account/AccountAvatar";
 import { selectedAccount } from "../account-access";
 import { useUnlockTarget } from "../saved-accounts";
+import { backFromPanel } from "../modal-state";
+import { FirstFrame } from "../platform/FirstFrame";
 import { BootScreen } from "./BootScreen";
 import { useMacApp } from "../platform/use-mac-app";
 import type { MacAction } from "../platform/mac-menu";
@@ -38,6 +43,7 @@ import "./app-shell.css";
 export function AppShell({
   config,
   page,
+  asset,
   onNavigate,
   navigationLocked = false,
   onNavigateIntent,
@@ -56,6 +62,7 @@ export function AppShell({
 }: {
   config: Config;
   page: Page;
+  asset?: { symbol: string; back: () => void };
   onNavigate: (page: Page) => void;
   /** An action is running that the page can't be left during: a click must not paint a page that won't open. */
   navigationLocked?: boolean;
@@ -100,8 +107,7 @@ export function AppShell({
   const scrollPositions = useRef(new Map<Page, number>());
   const activePage = useRef(page);
   const restoringScroll = useRef(false);
-  // AML, Status and Gas are pages of the account app: a shell that doesn't
-  // list its pages (the sandbox) links to the app's instead.
+  // A restricted deployment may expose just the primary pages.
   const items = pages
     ? navigation.filter((item) => pages.includes(item.page))
     : navigation.filter((item) => !SECONDARY.includes(item.page));
@@ -113,7 +119,8 @@ export function AppShell({
   );
   /** "More ⌄": the bar's secondary pages, always there on wide screens. */
   const secondary = items.filter((item) => SECONDARY.includes(item.page));
-  const { mac, sidebar } = useMacLayout();
+  const { mac, sidebar, collapsed, toggle } = useMacLayout();
+  const sidebarAction = collapsed ? t("Expand sidebar") : t("Collapse sidebar");
   // Wait for the host before showing a toolbar that would move to the sidebar.
   const held = bootHeld || mac === undefined;
   // With the Mac sidebar the network button is always visible and labels the demo.
@@ -168,6 +175,7 @@ export function AppShell({
   function navigate(next: Page) {
     if (navigationLocked) return;
     if (next === destination) {
+      if (asset && next === "overview") return asset.back();
       if (fit.mobile && !navigating)
         window.scrollTo({ top: 0, behavior: "instant" });
       return;
@@ -281,15 +289,32 @@ export function AppShell({
   return (
     <div
       data-platform={mac ? "macos" : undefined}
+      data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
-      {held && <BootScreen cover />}
+      {held ? <BootScreen cover /> : <FirstFrame />}
       <a className="skip-link" href="#main-content">
         {t("Skip to content")}
       </a>
       {sidebar && (
         <nav className="mac-sidebar" aria-label={t("Main navigation")}>
-          {brand}
+          <header className="sidebar-header">
+            {brand}
+            <button
+              type="button"
+              className="icon-button sidebar-toggle"
+              aria-expanded={!collapsed}
+              aria-label={sidebarAction}
+              title={sidebarAction}
+              onClick={toggle}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={17} />
+              ) : (
+                <PanelLeftClose size={17} />
+              )}
+            </button>
+          </header>
           <div>{tabs.map(itemButton)}</div>
           {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
           {settings && (
@@ -301,9 +326,29 @@ export function AppShell({
         <header
           className="topbar topnav"
           ref={fit.bar}
-          data-section={destination === "overview" ? undefined : destination}
+          data-section={
+            asset
+              ? "asset"
+              : destination === "overview"
+                ? undefined
+                : destination
+          }
         >
-          {!sidebar && brand}
+          {!sidebar &&
+            (asset ? (
+              <button
+                className="brand asset-back"
+                type="button"
+                aria-label={t("Back")}
+                onClick={() => {
+                  if (!backFromPanel()) asset.back();
+                }}
+              >
+                <ChevronLeft size={24} aria-hidden="true" />
+              </button>
+            ) : (
+              brand
+            ))}
           {!sidebar && (
             <div className="topnav-links">
               <nav className="topnav-tabs" aria-label={t("Main navigation")}>
@@ -364,7 +409,7 @@ export function AppShell({
             ))}
           </div>
           <h1 ref={heading} tabIndex={-1} className="topnav-title">
-            {say(title)}
+            {asset?.symbol ?? say(title)}
           </h1>
           <div className="topbar-actions">
             {!online && (
@@ -437,7 +482,7 @@ export function AppShell({
           </div>
         </header>
         <div className="app-body">
-          {page === "overview" && onRefresh && (
+          {page === "overview" && !asset && onRefresh && (
             <PullToRefresh onRefresh={onRefresh} />
           )}
           <main id="main-content" aria-busy={navigating}>
@@ -533,7 +578,7 @@ const OPENING: Record<Page, string> = {
   pool: en("Opening pool…"),
   settings: en("Opening settings…"),
   gas: en("Opening gas…"),
-  aml: en("Opening aml…"),
+  aml: en("Opening proof of funds…"),
   status: en("Opening status…"),
   relayers: en("Opening relayers…"),
 };
@@ -670,16 +715,32 @@ function useNavFit(
   };
 }
 
+const SIDEBAR_KEY = "seal:sidebar";
 function useMacLayout() {
   const mac = useMacApp();
   const [wide, setWide] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const toggle = () => {
+    setCollapsed(!collapsed);
+    try {
+      if (collapsed) localStorage.removeItem(SIDEBAR_KEY);
+      else localStorage.setItem(SIDEBAR_KEY, "collapsed");
+    } catch {
+      // The control remains usable when preferences cannot be saved.
+    }
+  };
   useLayoutEffect(() => {
     if (!mac) return;
+    try {
+      setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "collapsed");
+    } catch {
+      // Start with labels if local preferences are unavailable.
+    }
     const query = matchMedia("(min-width: 1021px)");
     const update = () => setWide(query.matches);
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, [mac]);
-  return { mac, sidebar: mac === true && wide };
+  return { mac, sidebar: mac === true && wide, collapsed, toggle };
 }

@@ -131,6 +131,11 @@
   margin-top: 6px;
   margin-bottom: -8px;
 }
+/* Reserve the seal's square while WebKit decodes it on a cold launch. */
+.balance-welcome-art {
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
 .balance-card .legal-links a {
   color: inherit;
 }
@@ -204,11 +209,13 @@
   }
   .overview-top > .balance-card {
     min-height: 0;
-    padding: 16px 18px 18px;
+    padding: 15px 17px 17px;
     border-radius: 24px;
-    border: 0;
-    background: linear-gradient(130deg, #142c4b, #0e1e34 60%, #0a172a);
-    box-shadow: inset 0 0 0 1px #8dc2ff1c;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(130deg, #142c4b, #0e1e34 60%, #0a172a) padding-box,
+      var(--card-edge-gradient) border-box;
+    box-shadow: none;
     container-type: inline-size;
   }
   .overview-top > .balance-card .card-top {

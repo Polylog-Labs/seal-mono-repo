@@ -1,3 +1,4 @@
+import { CloseLabel } from "./CloseLabel";
 import { useId, useState, type ReactNode } from "react";
 import {
   ArrowDownLeft,
@@ -12,7 +13,6 @@ import {
   Lock,
   ShieldCheck,
   TrendingUp,
-  X,
 } from "lucide-react";
 import { illustrations } from "../../../shared/illustrations";
 import { SealMascot } from "../SealMascot";
@@ -83,7 +83,7 @@ export function AccountWelcome({
             aria-label={t("Dismiss")}
             onClick={onDismiss}
           >
-            <X size={16} />
+            <CloseLabel size={16} dismiss />
           </button>
         )}
         <h2>{say(title)}</h2>

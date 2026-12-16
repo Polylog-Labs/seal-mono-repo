@@ -225,7 +225,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await page.keyboard.press("Tab");
   // Pages are listed alphabetically.
   await expect(
-    dialog.getByRole("button", { name: "Pool", exact: true }),
+    dialog.getByRole("button", { name: "Gas", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -247,7 +247,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
     .getByRole("button")
     .count();
   expect(shown).toBeGreaterThan(0);
-  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(6);
+  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(10);
   await header.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),

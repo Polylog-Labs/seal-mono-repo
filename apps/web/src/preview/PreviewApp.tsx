@@ -6,6 +6,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "../components/AccountSurfaces";
+import { AssetPage, useAssetPage } from "../components/AssetPage";
 import { QuickActions, useQuickActionPages } from "../components/QuickActions";
 import { DemoLimitOrders, DemoLimitOrderDialog } from "./DemoLimitOrders";
 import { readLandingDraft } from "../landing-draft";
@@ -131,6 +132,10 @@ const PreviewDialog = deferred<
     })),
   en("Opening action…"),
 );
+const SandboxServices = deferred<
+  ComponentProps<typeof import("./SandboxServices").default>
+>(() => import("./SandboxServices"), en("Loading…"));
+const sandboxPages = navigation.map(({ page }) => page);
 const PreviewTransfers = deferred<
   ComponentProps<typeof import("./PreviewTransfers").PreviewTransfers>
 >(
@@ -177,6 +182,10 @@ export default function PreviewApp({
   const [page, setPage] = useState<Page>(pageFromHash);
   const accrualScope = `${config.chainId}:${config.deploymentId}:${demoTokens.map((token) => token.symbol).join(",")}`;
   const symbols = demoTokens.map((token) => token.symbol);
+  const detail = useAssetPage(page === "overview" ? accrualScope : undefined);
+  const detailToken =
+    detail.symbol && demoTokens.find((token) => token.symbol === detail.symbol);
+  const [assetSwap, setAssetSwap] = useState<SwapDraft>();
   const [snapshot, setSnapshot] = useState(
     () => readDemoAccount(accrualScope, symbols) ?? newDemoAccount(symbols),
   );
@@ -511,6 +520,7 @@ export default function PreviewApp({
   // there, with its proof still running, while other pages are open.
   const swapPanel = dialog?.kind === "swap" && Boolean(swapDraft);
   function navigate(next: Page) {
+    if (next !== "swap") setAssetSwap(undefined);
     if (!swapPanel) proving.cancel();
     if (page !== next) history.pushState(null, "", "#" + next);
     setPage(next);
@@ -717,6 +727,12 @@ export default function PreviewApp({
       <AppShell
         config={config}
         page={page}
+        pages={sandboxPages}
+        asset={
+          detailToken
+            ? { symbol: detailToken.symbol, back: detail.back }
+            : undefined
+        }
         onNavigate={navigate}
         onRefresh={refreshDemo}
         onNavigateIntent={(next) => {
@@ -729,7 +745,12 @@ export default function PreviewApp({
                   ? PreviewTransfers
                   : next === "settings"
                     ? PreviewSettingsPage
-                    : undefined;
+                    : next === "gas" ||
+                        next === "aml" ||
+                        next === "status" ||
+                        next === "relayers"
+                      ? SandboxServices
+                      : undefined;
           if (pane) void pane.preload().catch(() => {});
         }}
         onDeposit={() =>
@@ -760,10 +781,55 @@ export default function PreviewApp({
             </button>
           </div>
         )}
+        {detailToken && (
+          <AssetPage
+            symbol={detailToken.symbol}
+            decimals={detailToken.decimals}
+            total={account.balances[detailToken.symbol]}
+            earning={
+              detailToken.mode === "aave"
+                ? earningBalance(detailToken.symbol)
+                : 0n
+            }
+            apy={aaveApy(detailToken.symbol)}
+            rate={
+              detailToken.mode === "aave"
+                ? rateText(detailToken.symbol)
+                : undefined
+            }
+            network={t("Sandbox")}
+            hidden={hidden}
+            toggle={() => setHidden(!hidden)}
+            busy={proving.running}
+            canSwap={symbols.length > 1 && !swapPanel}
+            action={(kind) => {
+              if (kind === "swap") {
+                const destination = symbols.find(
+                  (symbol) => symbol !== detailToken.symbol,
+                );
+                if (!destination) return;
+                setAssetSwap({
+                  source: detailToken.symbol,
+                  destination,
+                  amount: "",
+                });
+                navigate("swap");
+              } else {
+                delete actionDrafts.current[kind];
+                open(kind, detailToken.symbol);
+              }
+            }}
+            convert={
+              detailToken.mode === "aave"
+                ? (earn) => setAssetYield({ token: detailToken.symbol, earn })
+                : undefined
+            }
+          />
+        )}
         {page === "swap" && (
           <>
             <SwapPage
-              initialDraft={swapPanel ? swapDraft : undefined}
+              initialDraft={swapPanel ? swapDraft : assetSwap}
               config={config}
               balances={Object.fromEntries(
                 demoTokens.map((t) => [
@@ -837,7 +903,7 @@ export default function PreviewApp({
             />
           </>
         )}
-        {page === "overview" && (
+        {page === "overview" && !detailToken && (
           <AccountOverview
             balance={accountBalanceCard}
             quickActions={
@@ -932,6 +998,7 @@ export default function PreviewApp({
                   setAssetYield({ token: symbol, earn: true, all: true })
                 }
                 onSelect={(symbol) => {
+                  if (detail.open(symbol)) return;
                   const token = demoTokens.find(
                     (item) => item.symbol === symbol,
                   );
@@ -961,7 +1028,7 @@ export default function PreviewApp({
             }
           />
         )}
-        {page === "overview" && (
+        {page === "overview" && !detailToken && (
           <DemoPositionsSection
             positions={demoPositions(account, demoTokens)}
             notes={followDemoNotes(
@@ -1167,6 +1234,18 @@ export default function PreviewApp({
               "APYs use available Aave V3 supply rates from {network}, with no SEAL fee on yield. Missing rates use a 3.14% example APY. Embedded wstETH staking appreciation is separate. Dollar values use fixed example prices while balances and trades are simulated.",
               { network: config.chainName },
             )}
+          />
+        )}
+        {(page === "gas" ||
+          page === "aml" ||
+          page === "status" ||
+          page === "relayers") && (
+          <SandboxServices
+            page={page}
+            symbols={symbols}
+            account={account}
+            hidden={hidden}
+            onDeposit={() => open("deposit")}
           />
         )}
         {page === "settings" && (

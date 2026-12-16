@@ -5529,5 +5529,19 @@
   "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.": "Binance видит ваш IP-адрес. Сил отправляет фиксированный список торговых пар без адреса кошелька и баланса. При расчёте 1 USDT считается равным 1 доллару, а для WETH используется цена ETH.",
   "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.": "Придумайте отдельный пароль для Сил на этом устройстве. Сохраните 24 слова восстановления для других устройств.",
   "Your SEAL password": "Ваш пароль для Сил",
-  "Check the report against the blockchain. Funding addresses aren’t screened.": "Сверьте отчёт с блокчейном. Адреса поступления средств по спискам не проверяются."
+  "Check the report against the blockchain. Funding addresses aren’t screened.": "Сверьте отчёт с блокчейном. Адреса поступления средств по спискам не проверяются.",
+  "{amount} pending": "{amount} в обработке",
+  "Report preview": "Предпросмотр отчёта",
+  "All activity": "Вся история",
+  "Collapse sidebar": "Свернуть боковую панель",
+  "Expand sidebar": "Развернуть боковую панель",
+  "Opening proof of funds…": "Открываем подтверждение происхождения средств…",
+  "To make your own, open <a>Proof of funds</a> and choose Generate report.": "Чтобы сделать свой отчёт, откройте <a>Подтверждение происхождения средств</a> и выберите «Создать отчёт».",
+  "Example fees": "Примеры комиссий",
+  "Example relayer fee in {asset}.": "Пример комиссии релейера в {asset}.",
+  "Compare example fees on Ethereum and Base. No funds are spent.": "Сравните примеры комиссий в Ethereum и Base. Средства не списываются.",
+  "This preview uses demo activity. It can’t be signed or used as proof of funds.": "Здесь показаны операции демоаккаунта. Подписать этот пример или подтвердить им происхождение средств нельзя.",
+  "Sandbox data only. Live services aren’t contacted.": "Здесь только данные песочницы. Запросы в действующие сервисы не отправляются.",
+  "Waiting for the network RPC to catch up…": "Ждём, пока RPC догонит сеть…",
+  "Share your address as often as you like: each payment to it is private.": "Делитесь адресом сколько угодно. Каждый платёж на него приватен."
 }

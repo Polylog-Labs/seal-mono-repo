@@ -28,6 +28,7 @@ import { intentDirectory } from "./intent-directory";
 import { withCustomRelayer } from "./relayer-preferences";
 import { PendingContent } from "./components/PendingContent";
 import { sealAppConfig } from "./seal-config";
+import { FirstFrame } from "./platform/FirstFrame";
 import { BootScreen } from "./components/BootScreen";
 import { RelayerStatusProvider } from "./components/RelayerStatus";
 import { GasLevelConfig } from "./gas-level-config";
@@ -59,6 +60,7 @@ class AppBoundary extends Component<
   render() {
     return this.state.failed ? (
       <div className="boot-screen">
+        <FirstFrame />
         <strong>{t("Let’s try that again.")}</strong>
         <p>
           {t(
@@ -337,6 +339,7 @@ export function Bootstrap() {
   if (error)
     return (
       <div className="boot-screen">
+        <FirstFrame />
         <strong>{t("Connection interrupted")}</strong>
         <p role="alert">{say(error)}</p>
         <button
@@ -413,6 +416,7 @@ export function Bootstrap() {
               </RelayerStatusProvider>
             ) : (
               <div className="boot-screen">
+                <FirstFrame />
                 <strong>{t("Deployment not supported")}</strong>
                 <p role="alert">
                   {t(

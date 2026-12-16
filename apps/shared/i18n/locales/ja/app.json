@@ -5225,5 +5225,19 @@
   "Binance sees your IP address. SEAL sends a fixed list of markets, never your wallet address or balance. Estimates use 1 USDT per dollar and the ETH price for WETH.": "Binance に IP アドレスが伝わります。SEAL が送信するのは固定の取引ペア一覧で、ウォレットのアドレスや残高は含みません。概算では 1 USDT を 1 米ドルとし、WETH には ETH の価格を使います。",
   "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.": "この端末で使う SEAL 専用のパスワードを設定してください。別の端末で使えるよう、24 語のリカバリーフレーズを保管してください。",
   "Your SEAL password": "SEAL のパスワード",
-  "Check the report against the blockchain. Funding addresses aren’t screened.": "レポートをブロックチェーンと照合します。入金元アドレスの審査は行いません。"
+  "Check the report against the blockchain. Funding addresses aren’t screened.": "レポートをブロックチェーンと照合します。入金元アドレスの審査は行いません。",
+  "{amount} pending": "{amount} 保留中",
+  "Report preview": "レポートのプレビュー",
+  "All activity": "すべての履歴",
+  "Collapse sidebar": "サイドバーを折りたたむ",
+  "Expand sidebar": "サイドバーを広げる",
+  "Opening proof of funds…": "資金証明を開いています…",
+  "To make your own, open <a>Proof of funds</a> and choose Generate report.": "自分のレポートを作成するには、<a>資金証明</a>を開いて「レポートを作成」を選んでください。",
+  "Example fees": "手数料の例",
+  "Example relayer fee in {asset}.": "{asset} で支払うリレイヤー手数料の例です。",
+  "Compare example fees on Ethereum and Base. No funds are spent.": "Ethereum と Base の手数料の例を比較できます。資金は使われません。",
+  "This preview uses demo activity. It can’t be signed or used as proof of funds.": "このプレビューはデモ用の履歴を使っています。署名したり、資金証明として使用したりすることはできません。",
+  "Sandbox data only. Live services aren’t contacted.": "サンドボックスのデータのみを表示しています。実際のサービスには接続しません。",
+  "Waiting for the network RPC to catch up…": "RPC がネットワークに同期するのを待っています…",
+  "Share your address as often as you like: each payment to it is private.": "アドレスは何度でも共有できます。受け取る支払いはすべて非公開です。"
 }

@@ -1,3 +1,5 @@
+import { isRpcReadHeadLag } from "@seal-pool/sdk/rpc-retry";
+import { CloseLabel } from "./components/CloseLabel";
 import { depositRiskNotices } from "./deposit-risk";
 import {
   DepositFromExchange,
@@ -35,6 +37,7 @@ import {
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { AssetPage, useAssetPage } from "./components/AssetPage";
 import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
@@ -301,7 +304,6 @@ import {
   QrCode,
   RefreshCw,
   Wallet as WalletIcon,
-  X,
 } from "lucide-react";
 import { illustrations } from "../../shared/illustrations";
 import { AppShell } from "./components/AppShell";
@@ -648,9 +650,12 @@ function shareDecimalsOf(position: PoolPosition) {
 }
 
 /** The ticket chooses idle or Aave for each asset once it knows the balances. */
-function defaultSwapPair(positions: readonly PoolPosition[]) {
+function defaultSwapPair(
+  positions: readonly PoolPosition[],
+  from: string = "USDC",
+) {
   const sell =
-    positions.find((p) => p.symbol === "USDC") ??
+    positions.find((p) => p.symbol === from) ??
     positions.find((p) => p.symbol !== "ETH") ??
     positions[0];
   const others = positions.filter((p) => p.symbol !== sell.symbol);
@@ -807,6 +812,7 @@ export function PositionApp({
   const active =
     activeAccount?.session === access.session ? activeAccount : undefined;
   const session = active?.session;
+  const detail = useAssetPage(page === "overview" ? session : undefined);
   const wallet = active?.wallet;
   // Wallets this account withdrew to lately: in its vault, never shared with another account.
   const recentDestinations =
@@ -1620,15 +1626,20 @@ export function PositionApp({
         // Public Sepolia nodes can disagree on the latest block for a moment.
         if (
           config.chainId !== 11155111 ||
-          !(failure instanceof Error) ||
-          !/block range extends beyond current head block/i.test(
-            failure.message,
-          )
+          (!isRpcReadHeadLag("eth_getLogs", failure) &&
+            !(
+              failure instanceof Error &&
+              /block range extends beyond current head block/i.test(
+                failure.message,
+              )
+            ))
         )
           throw failure;
         if (attempt >= 2)
           throw new Error(
-            "The Sepolia RPC is catching up. Try opening or refreshing the account again.",
+            en(
+              "The Sepolia RPC is catching up. Try opening or refreshing the account again.",
+            ),
           );
         setMessage(en("Waiting for the network RPC to catch up…"));
         await new Promise((resolve) =>
@@ -8693,6 +8704,14 @@ export function PositionApp({
         p.mode === "idle" &&
         p.underlying.toLowerCase() === aave.underlying.toLowerCase(),
     );
+  const detailToken =
+    detail.symbol &&
+    config.tokens.find((token) => token.symbol === detail.symbol);
+  const detailPositions = positions.filter(
+    (p) => p.symbol === detailToken?.symbol,
+  );
+  const detailAave = detailToken && aaveFor(detailToken.symbol);
+  const detailIdle = detailAave && idleFor(detailAave);
   const yieldVault = yieldAsset && aaveFor(yieldAsset);
   const idleVault = yieldVault && idleFor(yieldVault);
   function startYieldConversion(
@@ -9413,7 +9432,7 @@ export function PositionApp({
             aria-label={t("Close")}
             onClick={reviewOpen ? closeReview : closeTransaction}
           >
-            <X size={18} />
+            <CloseLabel size={18} />
           </button>
         )}
       </div>
@@ -9425,6 +9444,11 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      asset={
+        detailToken
+          ? { symbol: detailToken.symbol, back: detail.back }
+          : undefined
+      }
       onRefresh={session ? refreshQuietly : undefined}
       onLock={session && !busy ? lockAccount : undefined}
       pages={pages}
@@ -9484,7 +9508,52 @@ export function PositionApp({
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
         {protectFunds && !phoneOverview && recoveryNotice}
-        {page === "overview" && (
+        {detailToken && (
+          <AssetPage
+            symbol={detailToken.symbol}
+            decimals={detailToken.decimals}
+            total={detailPositions.reduce(
+              (sum, p) => sum + (overviewBalances[p.id]?.assets ?? 0n),
+              0n,
+            )}
+            earning={
+              detailAave ? (overviewBalances[detailAave.id]?.assets ?? 0n) : 0n
+            }
+            pending={detailPositions.reduce(
+              (sum, p) => sum + leavingOf(inFlightFunds[p.id]),
+              0n,
+            )}
+            apy={aaveApy(detailAave)}
+            rate={detailAave && formatAssetApy(aaveApy(detailAave))}
+            network={networkName(config)}
+            hidden={hidden}
+            toggle={toggleBalance}
+            busy={accountBusy || !balancesShown}
+            canSwap={
+              privateTokens.length > 1 &&
+              !(panelPage === "swap" && (review || completed))
+            }
+            action={(kind) => {
+              if (kind === "swap") {
+                lastSwap.current = defaultSwapPair(
+                  positions,
+                  detailToken.symbol,
+                );
+                navigate("swap");
+              } else selectAsset(kind, detailToken.symbol);
+            }}
+            convert={
+              detailIdle && detailAave
+                ? (earn) =>
+                    startYieldConversion(
+                      earn ? detailIdle : detailAave,
+                      earn ? detailAave : detailIdle,
+                    )
+                : undefined
+            }
+          />
+        )}
+        {page === "overview" && !detailToken && (
           <>
             <AccountOverview
               balance={accountBalance}
@@ -9581,7 +9650,7 @@ export function PositionApp({
                     }
                     loading={balancesLoading}
                     onSelect={(symbol) => {
-                      if (busy) return;
+                      if (busy || detail.open(symbol)) return;
                       const aave = aaveFor(symbol);
                       if (aave && idleFor(aave)) setYieldAsset(symbol);
                       else selectAsset("withdraw", symbol);

@@ -870,7 +870,7 @@ test("dialogs retain input focus and restore the trigger; preview omits wallet/p
   await trigger.focus();
   await page.keyboard.press("Enter");
   if (phone) {
-    const detail = page.getByRole("dialog", { name: "USDC", exact: true });
+    const detail = page.locator(".asset-page");
     await detail
       .getByRole("button", { name: "Deposit", exact: true })
       .press("Enter");
@@ -882,6 +882,14 @@ test("dialogs retain input focus and restore the trigger; preview omits wallet/p
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
+  if (phone) {
+    await expect(
+      page
+        .locator(".asset-page")
+        .getByRole("button", { name: "Deposit", exact: true }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  }
   await expect(trigger).toBeFocused();
   await expect(page.locator(".app-shell")).toHaveJSProperty("inert", false);
   const names = [...scripts].map((url) => url.split("/").pop());

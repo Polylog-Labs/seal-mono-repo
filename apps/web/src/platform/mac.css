@@ -25,11 +25,26 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  .mac-sidebar .brand {
+  .sidebar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     min-height: 66px;
+    margin-bottom: 12px;
+  }
+  .mac-sidebar .brand {
     gap: 8px;
-    margin: 0 0 12px;
-    padding: 0 10px;
+    padding-inline-start: 10px;
+  }
+  .mac-sidebar .sidebar-toggle {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+  .mac-sidebar .sidebar-toggle:hover {
+    background: var(--blue-soft);
+    color: var(--blue);
   }
   .mac-sidebar .brand > span {
     font:
@@ -151,7 +166,9 @@
   .app-shell[data-platform="macos"] .overview-top > .balance-card {
     min-height: 0;
     padding: 22px 24px 18px;
-    background: linear-gradient(125deg, #142d4c, #0d1a2f 76%);
+    background:
+      linear-gradient(125deg, #142d4c, #0d1a2f 76%) padding-box,
+      var(--card-edge-gradient) border-box;
     box-shadow: none;
   }
   .app-shell[data-platform="macos"] .balance-label {
@@ -296,20 +313,40 @@
   }
 }
 
-@media (min-width: 1021px) and (max-width: 1480px) {
-  .app-shell[data-platform="macos"]:has(.dock-panel:not([hidden])):not(
-      :has(.overview-top :is(.balance-locked, .balance-welcome))
-    ) {
+/* A docked sheet never changes the user's sidebar preference. */
+@media (min-width: 1021px) {
+  .app-shell[data-platform="macos"][data-sidebar="collapsed"] {
     --sidebar: 72px;
     & .mac-sidebar .nav-item,
-    & .mac-sidebar .brand {
+    & .sidebar-header {
       justify-content: center;
       width: 100%;
       padding-inline: 0;
     }
     & .mac-sidebar .nav-item span,
-    & .mac-sidebar .brand > span:not(.seal-avatar) {
+    & .mac-sidebar .brand {
       display: none;
+    }
+  }
+
+  /* The address already has a slot beside Receive. Let the QR renderer
+     choose whole device pixels per module within a smaller square. */
+  .app-shell[data-platform="macos"] .transfers-page {
+    & .shield-main {
+      grid-template-columns: minmax(0, min(470px, 48%)) minmax(0, 1fr);
+    }
+    & .shield-dock .modal.position-receive-dialog {
+      padding: 18px 20px;
+    }
+    & .position-receive-dialog .address-qr {
+      width: min(100%, clamp(224px, 31vh, 288px));
+      justify-self: center;
+      gap: 5px;
+      margin-inline: auto;
+    }
+    & .position-receive-dialog .receive-addresses,
+    & .position-receive-dialog .receive-share {
+      gap: 10px;
     }
   }
 }

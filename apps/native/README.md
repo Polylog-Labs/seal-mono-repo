@@ -58,20 +58,29 @@ made natively instead of in WebAssembly.
   large for 255 codes (about 70 kB compressed) is moved with its account file instead.
 - **Locked at launch.** With an account saved, the app opens on the locked overview, never on
   the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
-  payment link, needs the account).
+  payment link, needs the account). iPhone keeps the launch artwork visible and
+  Mac waits to show the window until WebKit has laid out the first screen. Both
+  have a seven-second fallback so a launch failure can still be seen.
 - **Private exports.** WebKit writes each file to private temporary storage. `share/` presents a
   system share sheet on iOS or a Save panel on macOS. The page receives completion, cancellation
   or failure for that exact export. Saving recovery information to an external service or sharing
   it gives that destination access to the account.
+- **Sandbox.** Gas, Proof of funds, Status and Relayers are available in the
+  demo. Their example data is local and the sample report cannot be signed.
 - **Reading size.** The iPhone app and mobile Safari follow increases in the system body
   size. Reading text can double in size. Headings and buttons scale in smaller steps, and
   the tabs and live amounts stay compact. The picker beside **Your experience** jumps
   directly to a Settings section.
 - **Overview.** Small digits after the cents show estimated interest between syncs. A saved
   balance stays still until the first successful sync. Pull down to refresh on a phone.
-  On iPhone, the app requests one light haptic when the ring around the seal closes.
+  On iPhone, the ring around the seal gives progressively stronger taps as you
+  pull, then one firm tap when it fills. Holding or easing back is silent.
+  Tap a position to see its balance and APY and start an action in that asset.
+  Edge lighting follows touch on iPhone and the pointer on Mac. It respects
+  Reduce Motion and uses no motion sensors.
 - **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
-  windows, with a compact toolbar or tabs as space shrinks. Use ⌘1–6 for primary pages, ⌘, for
+  windows. The button beside the logo remembers your preference for labels
+  or icons. Opening a panel keeps that choice. Use ⌘1–6 for primary pages, ⌘, for
   Settings, ⌘R to refresh and ⌘L to lock. Zoom with ⌘+ or ⌘− and reset with ⌘0. Narrowing
   the window can temporarily reduce zoom. Widen it again to restore the chosen size.
   The window stays on bundled pages. External HTTPS links open in the system browser.
