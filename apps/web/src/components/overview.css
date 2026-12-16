@@ -223,6 +223,39 @@
     right: 8px;
   }
 
+  /* The locked balance itself is a second way to open the account. */
+  .overview-top > .balance-card .balance-locked {
+    min-height: 44px;
+    margin-block: 6px 3px;
+  }
+  /* Leave the unlock action above the tabs even with two rows of shortcuts. */
+  @media (max-width: 355px), (max-height: 640px) {
+    .overview-top:has(.balance-locked) {
+      gap: 12px;
+    }
+    .overview-top > .balance-card:has(.balance-locked) .card-top {
+      margin-bottom: 6px;
+    }
+    .overview-top > .balance-card .balance-locked {
+      margin-block: 0;
+    }
+    .overview-top:has(.balance-locked) .quick-actions-row {
+      row-gap: 8px;
+    }
+    .overview-top:has(.balance-locked) > .peace-card {
+      grid-template-columns: minmax(0, 1fr) 58px;
+      gap: 8px;
+      padding: 12px 16px;
+    }
+    :root .overview-top:has(.balance-locked) > .peace-card .privacy-mascot {
+      width: 58px;
+      height: 58px;
+    }
+    :root .overview-top:has(.balance-locked) > .peace-card .peace-text p {
+      display: none;
+    }
+  }
+
   /* Assets: a flat list of tokens. A row opens the asset; the tiles above do the rest, so a row
      has no buttons, and the leaf on the logo says it earns. */
   .app-shell .overview-assets > * {

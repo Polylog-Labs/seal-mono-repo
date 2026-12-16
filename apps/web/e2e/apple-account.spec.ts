@@ -265,6 +265,9 @@ for (const method of ["Face ID", "password"]) {
       }
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
+      // With two rows of actions, even a small overlap with the tab bar
+      // would scroll the page before the unlock panel opens.
+      if (!biometric) await page.setViewportSize({ width: 320, height: 568 });
       await page.addInitScript(() => {
         const frames = new Map<string, Set<string>>();
         const measure = (name: string, selector: string) => {
@@ -298,9 +301,15 @@ for (const method of ["Face ID", "password"]) {
       await page.evaluate(() => {
         document.documentElement.dataset.waitForBiometry = "1";
       });
-      await page
-        .getByRole("button", { name: "Unlock account", exact: true })
-        .click();
+      const unlock = page.getByRole("button", {
+        name: "Unlock account",
+        exact: true,
+      });
+      const balance = page.getByRole("button", { name: "Balance locked" });
+      await expectReachable(balance);
+      expect((await balance.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expectReachable(unlock);
+      await unlock.click();
       await expect(html).toHaveAttribute("data-unlock-options", "1");
       await page.evaluate(() => window.dispatchEvent(new Event("mock-ready")));
       if (biometric) {
