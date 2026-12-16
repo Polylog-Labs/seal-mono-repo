@@ -57,44 +57,41 @@
   background: var(--surface);
   color-scheme: light;
   font-synthesis: none;
-  --blue: #1764d9;
-  --ink: #10243c;
-  --muted: #536780;
-  --pale: #edf3fa;
-  --line: #d6e1ee;
+  --blue: #105ad6;
+  --ink: #0a1a30;
+  --muted: #50637c;
+  --pale: #eef3fa;
+  --line: #d5dfec;
   --surface: #f8fafd;
   --panel: #ffffff;
-  --button: #2059e8;
-  --button-top: #2869e8;
-  --button-edge: #649bf4;
-  --highlight: #228cda;
-  --edge: #91b6e5;
-  --panel-shadow: 0 16px 48px #193d6b0a;
-  --edge-shadow: 0 0 0 1px #4689ed0a, 0 16px 48px #193d6b12;
-  --hero-glow: #f8fafd;
-  --hero-wave: #79b4f014;
-  --hero-highlight: #82c6fa28;
+  --button: #1056e3;
+  --button-top: #1665f1;
+  --button-edge: #135ded;
+  --highlight: #0876d9;
+  --edge: #a7bfdc;
+  --panel-shadow: 0 8px 28px #193d6b08;
+  --edge-shadow: 0 18px 56px -20px #123e7a35, 0 3px 8px #12284c06;
+  --hero-light: #c9e5ff;
+  --current: #186ce461;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #070e1b;
-  --ink: #edf3fc;
-  --muted: #99abc3;
-  --blue: #69a7ff;
-  --pale: #0b1525;
-  --line: #203149;
-  --panel: #0d192b;
-  --button: #2455e8;
-  --button-top: #2c6de6;
-  --button-edge: #5c9cf5;
-  --highlight: #6bcaff;
-  --edge: #355e8f;
-  --panel-shadow: 0 16px 48px #00000020;
-  --edge-shadow: 0 0 0 1px #69a7ff08, 0 0 32px #2974e910, 0 24px 64px #00000030;
-  --hero-glow: #070e1b;
-  --hero-wave: #16478518;
-  --hero-highlight: #2867b92b;
+  --surface: #040910;
+  --ink: #f1f6ff;
+  --muted: #a1b2c9;
+  --blue: #509dff;
+  --pale: #070f1a;
+  --line: #202f42;
+  --panel: #0b1421;
+  --button-edge: #307aff;
+  --highlight: #60d1ff;
+  --edge: #304b6c;
+  --panel-shadow: 0 8px 28px #00000012;
+  --edge-shadow: 0 24px 64px -16px #00000070;
+  --hero-light: #063b75;
+  --current: #269dff97;
 }
 * {
   box-sizing: border-box;
@@ -181,8 +178,7 @@ h3 {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(18px);
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 .nav-wrap {
@@ -223,34 +219,58 @@ h3 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 26px;
+  gap: 22px;
   min-height: 54px;
   padding: 15px 25px;
   background: linear-gradient(180deg, var(--button-top), var(--button));
   color: white;
   border: 1px solid var(--button-edge);
-  border-radius: 10px;
+  border-radius: 9px;
   box-shadow:
-    inset 0 1px 0 #ffffff26,
-    0 4px 16px #2059e81a;
+    inset 0 1px 0 #ffffff25,
+    0 3px 8px #003bb314;
+  font-family: var(--sans);
   font-size: 15px;
   font-weight: 650;
+  cursor: pointer;
   transition:
-    box-shadow 0.2s,
-    border-color 0.2s,
-    transform 0.2s;
-  white-space: nowrap;
+    background-color 180ms,
+    box-shadow 180ms,
+    border-color 180ms,
+    transform 240ms var(--ease-out);
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
 }
 .button:hover {
-  border-color: var(--highlight);
+  border-color: #4488ff;
   box-shadow:
-    inset 0 1px 0 #ffffff38,
-    0 0 22px #3278ef30;
-  transform: translateY(-1px);
+    inset 0 0 0 50px #ffffff0c,
+    0 4px 14px #003bb328;
 }
 .button span {
-  font-size: 20px;
-  line-height: 1;
+  font:
+    500 18px/1 system-ui,
+    sans-serif;
+  transition: transform 300ms var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .button:active {
+    transform: scale(0.98);
+    transition-duration: 90ms;
+  }
+  .button:hover span {
+    transform: translateX(3px);
+  }
+  .button[data-app-link]:hover span {
+    transform: translate(2px, -2px);
+  }
+  .button[href^="#"]:hover span {
+    transform: translateY(3px);
+  }
+}
+.button-small span {
+  font-size: 16px;
 }
 .button-small {
   min-height: 43px;
@@ -284,34 +304,67 @@ h3 {
   overflow: hidden;
   background: var(--surface);
 }
-.hero-section:before {
+.hero-section::before,
+.hero-section::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -2;
   pointer-events: none;
+}
+.hero-section::before {
   background: radial-gradient(
-      ellipse at 75% 32%,
-      var(--hero-highlight),
-      transparent 65%
-    ),
-    radial-gradient(ellipse at 20% 70%, var(--hero-wave), transparent 65%),
-    linear-gradient(145deg, transparent 10%, var(--hero-glow) 55%, transparent);
-  opacity: 0.7;
-  mask-image: linear-gradient(
-    180deg,
-    transparent,
-    #000 20%,
-    #000 80%,
+    ellipse 56% 60% at 76% 40%,
+    var(--hero-light),
     transparent
   );
 }
-.hero-flow {
+/* The engraved lines stay visible without WebGPU and with reduced motion. */
+.hero-section::after {
+  inset-inline: -5%;
+  z-index: -1;
+  background: linear-gradient(
+    99deg,
+    transparent 24%,
+    var(--current) 56%,
+    color-mix(in srgb, var(--current) 70%, transparent)
+  );
+  mask:
+    url("./currents.svg") center / 100% 100% no-repeat,
+    linear-gradient(transparent, black 14%, black 77%, transparent);
+  mask-composite: intersect;
+}
+@media (max-width: 800px) {
+  .hero-section::before {
+    background: radial-gradient(
+      ellipse 80% 40% at 95% 42%,
+      var(--hero-light),
+      transparent
+    );
+  }
+  .hero-section::after {
+    inset: 14% -44% auto auto;
+    width: max(160%, 800px);
+    height: 480px;
+    opacity: 0.72;
+  }
+}
+/* Let the original moving wave take over once its first frame is ready. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-section::after {
+    transition: opacity 900ms ease;
+  }
+  .hero-section:has(.hero-flow[data-ready="true"])::after {
+    opacity: 0;
+  }
+}
+.hero-flow,
+.hero-particles {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: -1;
+  z-index: -2;
   pointer-events: none;
   opacity: 0;
   mask-image: linear-gradient(
@@ -326,8 +379,23 @@ h3 {
 .hero-flow[data-ready="true"] {
   opacity: 0.38;
 }
+.hero-flow[data-ready="true"] + .hero-particles {
+  opacity: 1;
+}
+:root[data-theme="dark"] .hero-flow[data-ready="true"] {
+  opacity: 0.5;
+  filter: saturate(1.25) contrast(1.08);
+}
+/* Keep the canvas allocation stable when the stacked form changes height. */
+@media (max-width: 800px) {
+  .hero-flow,
+  .hero-particles {
+    height: 960px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .hero-flow {
+  .hero-flow,
+  .hero-particles {
     visibility: hidden;
     transition: none;
   }
@@ -415,6 +483,13 @@ h3 {
   height: 33px;
   color: var(--blue);
   font-size: 19px;
+  transition:
+    border-color 180ms,
+    background-color 180ms;
+}
+.scroll-cue:hover > span {
+  border-color: var(--edge);
+  background: var(--pale);
 }
 .possibilities {
   padding-block: 120px;
@@ -610,6 +685,7 @@ details p {
 }
 .site-footer nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 27px;
   font-size: 13px;
   padding-top: 12px;
@@ -862,6 +938,9 @@ details p {
   color: var(--ink);
   font: 550 13px var(--sans);
   cursor: pointer;
+  transition:
+    background-color 180ms,
+    border-color 180ms;
 }
 .theme-toggle[hidden],
 .theme-sun {
@@ -869,6 +948,15 @@ details p {
 }
 .theme-toggle:hover {
   background: var(--pale);
+  border-color: var(--edge);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .theme-toggle svg {
+    transition: transform 360ms var(--ease-out);
+  }
+  .theme-toggle:hover svg {
+    transform: rotate(22deg);
+  }
 }
 [data-theme="dark"] .theme-sun {
   display: block;
@@ -954,7 +1042,7 @@ details[id] {
   flex-wrap: wrap;
 }
 .feature-art img[data-seal-art="transfer"] {
-  transform: scale(1.12);
+  scale: 1.12;
 }
 .closing-section {
   padding: 64px 0;
@@ -1005,34 +1093,6 @@ details[id] {
 .account-section {
   padding-block: 80px;
 }
-.account-comparison {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  margin-top: 38px;
-}
-.account-card {
-  padding: 30px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface);
-}
-.private-account {
-  background: var(--pale);
-  border-color: var(--blue);
-}
-.account-card-heading {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.account-card-heading .eyebrow {
-  margin: 0 0 5px;
-  font-size: 10px;
-}
-.account-card-heading h3 {
-  font-size: 18px;
-}
 .account-symbol {
   display: grid;
   place-items: center;
@@ -1061,33 +1121,6 @@ details[id] {
 }
 .visibility-tag {
   margin-left: auto;
-}
-.account-card dl {
-  margin: 22px 0 0;
-}
-.account-card dl > div {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 20px;
-  padding: 13px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
-}
-.account-card dl > div:last-child {
-  border: 0;
-  padding-bottom: 0;
-}
-.account-card dt {
-  color: var(--muted);
-}
-.account-card dd {
-  margin: 0;
-  font-weight: 650;
-  text-align: right;
-}
-.private-account dd {
-  color: var(--blue);
 }
 .section-footnote {
   max-width: 820px;
@@ -1247,18 +1280,11 @@ details[id] {
   .recovery-section {
     gap: 32px;
   }
-  .account-card {
-    padding: 22px;
-  }
-  .account-card-heading {
-    flex-wrap: wrap;
-  }
 }
 @media (max-width: 700px) {
   .account-section {
     padding-block: 52px;
   }
-  .account-comparison,
   .recovery-section,
   .simple-steps,
   .security-facts {
@@ -1267,13 +1293,6 @@ details[id] {
   .support-section {
     grid-template-columns: 1fr;
     padding: 24px 20px;
-  }
-  .account-card dl > div {
-    gap: 12px;
-    font-size: 12px;
-  }
-  .account-card-heading h3 {
-    font-size: 16px;
   }
   .visibility-tag {
     font-size: 9px;
@@ -1288,14 +1307,14 @@ details[id] {
 
 /* Trading stays part of the private account, with an illustrative calculator. */
 .trading-section {
-  --trade-profit: #137b5d;
-  --trade-loss: #bc354a;
+  --trade-profit: #007253;
+  --trade-loss: #bb2945;
   padding-block: 88px;
   background: var(--pale);
 }
 [data-theme="dark"] .trading-section {
-  --trade-profit: #70dfb8;
-  --trade-loss: #ff9aab;
+  --trade-profit: #47dfb6;
+  --trade-loss: #ff8298;
 }
 .trading-section .section-intro > p:last-child {
   max-width: 570px;
@@ -1312,7 +1331,7 @@ details[id] {
 }
 .trading-capability {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   gap: 16px;
   padding-bottom: 24px;
   margin-bottom: 24px;
@@ -1374,15 +1393,9 @@ details[id] {
   color: var(--blue);
 }
 .trading-number {
-  display: grid;
-  place-items: center;
-  height: 36px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  line-height: 30px;
   color: var(--blue);
-  background: var(--surface);
   font-size: 12px;
-  font-weight: 650;
 }
 .trading-capability h3 {
   font-size: 22px;
@@ -1397,14 +1410,12 @@ details[id] {
   font-size: 13px;
 }
 .trading-boundary {
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--edge);
   font-size: 14px;
 }
 .trading-boundary p {
-  margin-top: 10px;
+  margin-top: 6px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -1416,9 +1427,9 @@ details[id] {
   --leverage-calc-border: var(--line);
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--surface);
-  box-shadow: 0 12px 40px #07132308;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--edge-shadow);
 }
 .trade-calculator-heading {
   display: flex;
@@ -1427,10 +1438,39 @@ details[id] {
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
 .trade-calculator-heading .eyebrow {
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
+}
+.trade-calculator-heading .inline-status {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 500 13px var(--mono);
+}
+.trade-calculator .leverage-calc-pnl,
+.trade-calculator .leverage-calc-return,
+.trade-position-summary dd,
+.trade-input,
+.trade-leverage output,
+.trade-leverage-ticks {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.trade-calculator .leverage-calc-pnl {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.trade-calculator .leverage-calc-return {
+  padding: 0;
+  background: none;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
 .trade-form {
   min-width: 0;
@@ -1438,12 +1478,13 @@ details[id] {
 .trade-direction {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  margin: 0 0 16px;
-  padding: 4px;
+  gap: 0;
+  margin: 0 0 20px;
+  padding: 0;
+  min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--pale);
+  border-radius: 8px;
+  background: var(--surface);
 }
 .trade-direction label {
   position: relative;
@@ -1464,19 +1505,29 @@ details[id] {
 .trade-direction label > span {
   display: grid;
   place-items: center;
-  min-height: 36px;
-  border-radius: 8px;
+  min-height: 40px;
+  border-radius: 7px;
   color: var(--muted);
   font-size: 14px;
   font-weight: 650;
+  transition:
+    color 160ms,
+    background-color 160ms,
+    box-shadow 160ms;
+}
+.trade-direction input[value="long"] + span {
+  --side: var(--trade-profit);
+}
+.trade-direction input[value="short"] + span {
+  --side: var(--trade-loss);
+}
+.trade-direction label:hover span {
+  color: var(--side);
 }
 .trade-direction input:checked + span {
-  background: var(--surface);
-  color: var(--trade-profit);
-  box-shadow: 0 1px 5px #07132312;
-}
-.trade-direction input[value="short"]:checked + span {
-  color: var(--trade-loss);
+  background: color-mix(in srgb, var(--side) 11%, transparent);
+  color: var(--side);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--side) 30%, transparent);
 }
 .trade-direction input:focus-visible + span {
   outline: 2px solid var(--blue);
@@ -1496,11 +1547,18 @@ details[id] {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 40px;
+  height: 44px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--pale);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 11px;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.trade-input:hover {
+  border-color: var(--edge);
 }
 .trade-input:focus-within {
   border-color: var(--blue);
@@ -1521,12 +1579,12 @@ details[id] {
   color: var(--ink);
   font: inherit;
   font-size: 16px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  caret-color: var(--blue);
   text-align: right;
 }
 .trade-leverage {
-  margin-top: 16px;
+  margin-top: 20px;
 }
 .trade-leverage > div:first-child {
   display: flex;
@@ -1539,7 +1597,7 @@ details[id] {
 .trade-leverage output {
   color: var(--blue);
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 500;
 }
 .trade-leverage input[type="range"] {
   --leverage-fill: 25%;
@@ -1599,21 +1657,24 @@ details[id] {
   justify-content: space-between;
 }
 .trade-leverage-ticks button {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
+  transition:
+    color 160ms,
+    background-color 160ms;
 }
+.trade-leverage-ticks button:hover,
 .trade-leverage-ticks button[aria-pressed="true"] {
   color: var(--blue);
-  background: var(--pale);
-  font-weight: 650;
+  background: var(--action-hover);
 }
 .trade-error {
   margin-top: 12px;
@@ -1640,7 +1701,7 @@ details[id] {
 }
 .trade-position-summary {
   margin: 14px 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 .trade-position-summary > div {
   display: flex;
@@ -1654,8 +1715,8 @@ details[id] {
 .trade-position-summary dd {
   margin: 0;
   text-align: right;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .trade-chart {
   display: block;
@@ -1674,6 +1735,9 @@ details[id] {
   stroke: var(--line);
   stroke-width: 1;
 }
+.trade-chart-grid.zero {
+  stroke: var(--edge);
+}
 .trade-chart-entry {
   stroke: var(--muted);
   stroke-width: 1;
@@ -1690,30 +1754,34 @@ details[id] {
   stroke-dasharray: 3 3;
 }
 .trade-chart-risk-zone {
-  fill: color-mix(in srgb, var(--trade-loss) 9%, transparent);
+  fill: color-mix(in srgb, var(--trade-loss) 7%, transparent);
+}
+.trade-chart-area {
+  fill: url(#trade-pnl-colors);
+  fill-opacity: 0.12;
 }
 .trade-chart-line {
-  stroke: var(--ink);
-  stroke-width: 1.8;
+  stroke: url(#trade-pnl-colors);
+  stroke-width: 2;
   fill: none;
   stroke-linejoin: round;
 }
 .trade-chart-point {
   fill: var(--blue);
-  stroke: var(--surface);
+  stroke: var(--panel);
   stroke-width: 2;
 }
 .trade-chart-label {
   fill: var(--muted);
-  font-family: var(--sans);
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 12px;
 }
 .trade-chart-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .trade-chart-legend .entry::before,
 .trade-chart-legend .target::before,
@@ -1754,11 +1822,7 @@ details[id] {
     padding: 22px;
   }
   .trading-capability {
-    grid-template-columns: 30px minmax(0, 1fr);
     gap: 12px;
-  }
-  .trading-number {
-    height: 30px;
   }
   .trading-capability h3 {
     font-size: 20px;
@@ -1777,15 +1841,14 @@ details[id] {
     padding-top: 0;
   }
   .trade-calculator {
-    padding: 20px;
-    border-radius: 20px;
+    padding: 18px;
   }
-  .trade-input {
-    height: 44px;
-    padding-inline: 10px;
+  .trade-calculator-heading .eyebrow,
+  .trade-calculator-heading .inline-status {
+    font-size: 11px;
   }
   .trade-direction label > span {
-    min-height: 40px;
+    min-height: 44px;
   }
   .trade-leverage input[type="range"] {
     height: 44px;

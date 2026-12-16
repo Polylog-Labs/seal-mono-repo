@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800" preserveAspectRatio="none" fill="none" stroke="black">
+  <defs>
+    <path id="swell" d="M-200 450 C220 580 368 950 718 480 S980 -6 1220 63 S1470 168 1800 -240"/>
+    <g id="lines">
+      <use href="#swell"/>
+      <use href="#swell" transform="matrix(1 .003 0 .996 2 3)"/>
+      <use href="#swell" transform="matrix(1 .006 0 .992 4 6)"/>
+      <use href="#swell" transform="matrix(1 .009 0 .988 6 9)"/>
+    </g>
+    <g id="ribbon">
+      <use href="#lines"/>
+      <use href="#lines" transform="matrix(1 .012 0 .984 8 12)"/>
+      <use href="#lines" transform="matrix(1 .024 0 .968 16 24)"/>
+      <use href="#lines" transform="matrix(1 .036 0 .952 24 36)"/>
+    </g>
+    <g id="points" stroke-dasharray=".5 5.5" stroke-linecap="round" stroke-width="1.2">
+      <use href="#ribbon" opacity=".35" transform="matrix(1 -.048 0 1.064 -32 -48)"/>
+      <use href="#ribbon" opacity=".72"/>
+      <use href="#ribbon" opacity=".28" transform="matrix(1 .048 0 .936 32 48)"/>
+    </g>
+  </defs>
+  <use href="#points" transform="translate(-30 -32)"/>
+  <use href="#ribbon" opacity=".48"/>
+  <use href="#ribbon" opacity=".19" transform="matrix(1 .048 0 .936 32 48)"/>
+  <use href="#points" opacity=".65" transform="matrix(1.25 .19 0 .71 -195 293)"/>
+</svg>

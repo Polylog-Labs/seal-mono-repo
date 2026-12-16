@@ -1,4 +1,5 @@
 import type { FlowRenderer } from "../web/src/components/flow-renderer";
+import { mountParticles } from "./hero-particles";
 
 /** Load the small shared shader after first paint, independently of hero content. */
 export function mountHeroBackground(canvas: HTMLCanvasElement | null) {
@@ -13,6 +14,7 @@ export function mountHeroBackground(canvas: HTMLCanvasElement | null) {
   let idle: number | undefined;
   let timer: number | undefined;
   let renderer: FlowRenderer | undefined;
+  let particles: ReturnType<typeof mountParticles>;
   const active = () =>
     visible && pageActive && !document.hidden && !motion.matches;
   const updateTheme = () =>
@@ -37,8 +39,11 @@ export function mountHeroBackground(canvas: HTMLCanvasElement | null) {
       renderer = await createFlowRenderer(canvas, 1.8, controller.signal, {
         palette: "hero",
       });
+      if (!renderer || controller.signal.aborted) return;
+      particles = mountParticles(canvas, controller.signal);
+      particles?.(active());
       updateTheme();
-      renderer?.setActive(active());
+      renderer.setActive(active());
     } catch {
       // Unsupported graphics or a failed download leaves the CSS gradient visible.
       failed = true;
@@ -48,6 +53,7 @@ export function mountHeroBackground(canvas: HTMLCanvasElement | null) {
   };
   const update = () => {
     renderer?.setActive(active());
+    particles?.(active());
     if (!active()) cancel();
     else if (
       !renderer &&

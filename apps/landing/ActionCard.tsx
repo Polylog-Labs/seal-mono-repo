@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ArrowDownUp } from "lucide-react";
@@ -84,24 +84,32 @@ function AmountCard({
         {compact && !onAsset && fixedAsset}
       </div>
       <div className="landing-amount-row">
-        {onAmount ? (
-          <input
-            id={id}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0"
-            value={amount}
-            data-long={amount.length > 8 || undefined}
-            onChange={(event) => {
-              const value = amountInput(event.target.value);
-              if (value !== undefined) onAmount(value);
-            }}
-          />
-        ) : (
-          <output id={id} className="landing-estimate" aria-label={label}>
-            {output ?? "—"}
-          </output>
-        )}
+        <div
+          className="landing-amount-value"
+          style={
+            {
+              "--digits": Math.max(1, (output ?? amount).length),
+            } as CSSProperties
+          }
+        >
+          {onAmount ? (
+            <input
+              id={id}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              value={amount}
+              onChange={(event) => {
+                const value = amountInput(event.target.value);
+                if (value !== undefined) onAmount(value);
+              }}
+            />
+          ) : (
+            <output id={id} className="landing-estimate" aria-label={label}>
+              {output ?? "—"}
+            </output>
+          )}
+        </div>
         {onAsset ? (
           <TokenSelect
             label={t("{label} asset", { label })}

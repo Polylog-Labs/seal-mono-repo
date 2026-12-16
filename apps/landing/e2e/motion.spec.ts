@@ -72,6 +72,53 @@ test("comparison rows reveal once, stay visible on return, and navigation follow
   );
 });
 
+test("only the SEAL figures encrypt once, and either perspective can be revisited", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const section = page.locator("#why-seal");
+  const world = section.getByRole("radio", { name: "What the world sees" });
+  const owner = section.getByRole("radio", { name: "What you see" });
+  await expect(world).toBeChecked();
+  const wallet = section.locator(".public-account .account-amount");
+  const seal = section.locator(".private-account");
+  const values = seal.locator(".account-amount");
+  const example = [
+    "$183,422.00",
+    "+10,000 USDC",
+    "−500 USDC",
+    "24.8 ETH → USDC",
+    "3× LONG ETH",
+  ];
+  const masked = [
+    "$•••,•••.••",
+    "••,••• ••••",
+    "••• ••••",
+    "••.• ••• → ••••",
+    "3× LONG ETH",
+  ];
+  await expect(wallet).toHaveText(example);
+  await seal.evaluate((card) =>
+    card.scrollIntoView({ behavior: "instant", block: "center" }),
+  );
+  await expect(values).toHaveText(example);
+  await expect(seal.locator("[data-scrambling]").first()).toBeVisible();
+  await expect(wallet).toHaveText(example);
+  await expect(seal).toHaveAttribute("data-locked", "");
+  await expect(values).toHaveText(masked);
+  await expect(seal).toContainText("No account shown");
+
+  await page.locator("#trading").scrollIntoViewIfNeeded();
+  await seal.scrollIntoViewIfNeeded();
+  await world.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(owner).toBeChecked();
+  await expect(values).toHaveText(example);
+  await world.check();
+  await expect(values).toHaveText(masked);
+  await expect(wallet).toHaveText(example);
+});
+
 test("reduced motion shows all comparison content immediately", async ({
   page,
 }) => {
@@ -80,6 +127,103 @@ test("reduced motion shows all comparison content immediately", async ({
   await expect(page.locator(".reveal-pending")).toHaveCount(0);
   for (const row of await page.locator(".private-account dl > div").all())
     await expect(row).toHaveCSS("opacity", "1");
+  const balance = page.locator(
+    ".private-account .wallet-balance .account-amount",
+  );
+  await expect(balance).toHaveText("$•••,•••.••");
+  await page.getByRole("radio", { name: "What you see" }).check();
+  expect(await balance.textContent()).toBe("$183,422.00");
+  await page.getByRole("radio", { name: "What the world sees" }).check();
+  expect(await balance.textContent()).toBe("$•••,•••.••");
+});
+
+test("small screens keep amounts legible and both accounts aligned", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const path of ["/", "/ru", "/ja"]) {
+    await page.goto(path);
+    await expect(page.locator(".account-view")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const input = page.locator("#landing-amount");
+    await input.fill("25.123456");
+    expect(
+      await input.evaluate(
+        (amount) => amount.scrollWidth <= amount.clientWidth,
+      ),
+    ).toBe(true);
+    await page.locator('.account-view [value="owner"]').check();
+    const positions = await page.locator(".account-card").evaluateAll((cards) =>
+      cards.map((card) =>
+        [...card.querySelectorAll(".account-amount")].map((amount) => {
+          const box = amount.getBoundingClientRect();
+          if (box.right > card.getBoundingClientRect().right)
+            throw Error("Clipped amount");
+          return Math.round(box.top);
+        }),
+      ),
+    );
+    expect(positions[0]).toEqual(positions[1]);
+    await page.setViewportSize({ width: 844, height: 390 });
+    const copy = (await page.locator(".hero-copy").boundingBox())!;
+    const cue = (await page.locator(".scroll-cue").boundingBox())!;
+    expect(cue.y).toBeGreaterThan(copy.y + copy.height);
+    await page.setViewportSize({ width: 320, height: 740 });
+  }
+});
+
+test("the closing headline keeps two fixed, centered lines through every ending", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const title = page.locator("#closing-title");
+  await title.scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.fonts.ready);
+  const endings = title.locator(".closing-endings > span");
+  const phrases = ["the default.", "permissionless.", "easy.", "for all."];
+  await expect(endings).toHaveText(phrases);
+  await expect(title).toHaveAccessibleName(
+    "Financial freedom should be the default.",
+  );
+  await expect(endings.first()).toHaveCSS("animation-name", "closing-ending");
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const samples = await title.evaluate((heading) => {
+      const line = heading.querySelector(".closing-endings")!;
+      const animations = line.getAnimations({ subtree: true });
+      const range = document.createRange();
+      range.selectNodeContents(heading.firstChild!);
+      return [0, 3000, 6000, 9000, 12000].map((ms) => {
+        for (const animation of animations) {
+          animation.pause();
+          animation.currentTime = ms;
+        }
+        const current = [...line.children].find(
+          (el) => getComputedStyle(el).opacity === "1",
+        )!;
+        const box = heading.getBoundingClientRect();
+        return {
+          phrase: current.textContent,
+          first: range.getBoundingClientRect().toJSON(),
+          centered: getComputedStyle(current).textAlign,
+          lines: Math.round(
+            box.height / parseFloat(getComputedStyle(heading).lineHeight),
+          ),
+        };
+      });
+    });
+    expect(samples.map((s) => s.phrase)).toEqual([...phrases, phrases[0]]);
+    for (const sample of samples) {
+      expect(sample.first).toEqual(samples[0].first);
+      expect(sample.centered).toBe("center");
+      expect(sample.lines).toBe(2);
+    }
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(endings.first()).toHaveCSS("animation-name", "none");
+  await expect(endings.first()).toHaveCSS("opacity", "1");
+  await expect(endings.nth(1)).toHaveCSS("opacity", "0");
 });
 
 test("card edge follows the pointer without disturbing input and respects reduced motion", async ({

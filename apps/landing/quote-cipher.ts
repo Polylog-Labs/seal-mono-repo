@@ -6,7 +6,7 @@
  * a mouse or pen moving onto its card does, and the same wave decrypts it. The page's HTML holds
  * every quote, so it reads without JavaScript and to search engines; screen readers hear the
  * text, never the noise, and with reduced motion nothing moves. Each visit shows the quotes in a
- * new random order, so none always leads.
+ * new random order, so none always leads. Legal excerpts stay in order and are plain until hover.
  */
 import {
   DECRYPT_STEP,
@@ -57,22 +57,22 @@ export const hoverReplays = (state: QuoteState, pointerType: string) =>
  * Scrambles a quote until `play`, which decrypts it and then restores its HTML. `replay`
  * scrambles a plain quote again and decrypts it at once, with fresh noise.
  */
-function arm(text: HTMLElement) {
+function arm(text: HTMLElement, onEntry: boolean) {
   const original = text.innerHTML;
   const raw = text.textContent ?? "";
-  let state: QuoteState = "sealed";
+  let state: QuoteState = onEntry ? "sealed" : "plain";
   let frame: number | undefined;
   /** Puts the scrambled quote in place of its text, ready to decrypt. */
   const seal = () => {
     const { lines, timing } = quotePlan(raw);
-    const stage = cipherStage(text, quoteText(raw));
+    const stage = cipherStage(text, onEntry ? quoteText(raw) : undefined);
     const phrase = live(lines);
     stage.append(phrase.phrase);
     const show = scrambler(phrase, timing);
     show(decodedView, 0);
     return { show, timing };
   };
-  let sealed = seal();
+  let sealed = onEntry ? seal() : undefined;
   const restore = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
@@ -80,9 +80,10 @@ function arm(text: HTMLElement) {
     state = "plain";
   };
   const play = (delay: number) => {
-    if (state !== "sealed") return;
+    if (!sealed || state !== "sealed") return;
     state = "decrypting";
     const { show, timing } = sealed;
+    sealed = undefined;
     let elapsed = -delay;
     let last: number | undefined;
     const loop = (now: number) => {
@@ -127,12 +128,7 @@ export function mountQuoteCipher(root: ParentNode | null) {
   if (!root || !("IntersectionObserver" in window)) return () => {};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   if (reduce.matches) return () => {};
-  const quotes = new Map(
-    [...root.querySelectorAll<HTMLElement>(".quote-text")].map((text) => [
-      text as Element,
-      arm(text),
-    ]),
-  );
+  const quotes = new Map<Element, ReturnType<typeof arm>>();
   const seen = new IntersectionObserver(
     (entries) => {
       let order = 0;
@@ -144,13 +140,17 @@ export function mountQuoteCipher(root: ParentNode | null) {
     },
     { threshold: 0.6 },
   );
-  for (const text of quotes.keys()) seen.observe(text);
-  // A mouse or pen moving onto a card decrypts its quote again; the card is not a tab stop, so
-  // the keyboard has nothing to focus.
+  // The entire card or row is the hover target.
   const hover = new AbortController();
-  for (const [text, quote] of quotes) {
+  for (const text of root.querySelectorAll<HTMLElement>(
+    ".quote-text, .law-table td",
+  )) {
+    const onEntry = text.matches(".quote-text");
+    const quote = arm(text, onEntry);
+    quotes.set(text, quote);
+    if (onEntry) seen.observe(text);
     text
-      .closest<HTMLElement>(".quote")
+      .closest<HTMLElement>(".quote, tr")
       ?.addEventListener(
         "pointerenter",
         (event) => quote.replay(event.pointerType),
