@@ -71,6 +71,8 @@ test("all secondary pages stay in sandbox and work offline", async ({
   await go("Gas");
   const fees = page.locator(".gas-table");
   await expect(fees).toContainText("Example relayer fee in USDC.");
+  await expect(page.locator(".gas-station")).toContainText("0.14 gwei");
+  await expect(fees).not.toContainText("Relayed: signed with a permit");
   await page.getByRole("radio", { name: "USDT", exact: true }).click();
   await expect(fees).toContainText("Example relayer fee in USDT.");
   await layout("Gas");

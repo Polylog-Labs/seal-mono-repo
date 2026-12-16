@@ -1,3 +1,5 @@
+import { AbiCoder } from "ethers";
+import ethereumOracles from "../../../config/relay-oracles.ethereum.json" with { type: "json" };
 import { xwingPublicKey } from "@seal-pool/sdk";
 import gasReport from "../../../config/measured-gas.json" with { type: "json" };
 import { paymentAddress } from "../src/files";
@@ -30,8 +32,8 @@ const GWEI = 1_000_000_000n;
 const MEDIAN = 9_100_000_000n;
 const HIGH = /Gas is high\s*12 gwei\s*36% above the 30-day median of 9\.1 gwei/;
 
-/** Ethereum mainnet's next block for the Gas page's own reading; it serves no fee history. */
-async function ethereum(page: Page) {
+/** Ethereum fee history and optional Chainlink ETH price, independent of the relayer. */
+async function ethereum(page: Page, ethUsd?: number) {
   const hex = (value: bigint | number) => `0x${value.toString(16)}`;
   const answer = (call: { id: number; method: string; params: unknown[] }) => {
     const result = (value: unknown) => ({
@@ -40,6 +42,20 @@ async function ethereum(page: Page) {
       result: value,
     });
     if (call.method === "eth_chainId") return result("0x1");
+    const feed = ethereumOracles.nativeUsd;
+    if (
+      ethUsd &&
+      call.method === "eth_call" &&
+      (call.params[0] as { to: string }).to === feed.address.toLowerCase()
+    ) {
+      const now = Math.floor(Date.now() / 1000);
+      return result(
+        AbiCoder.defaultAbiCoder().encode(
+          ["uint80", "int256", "uint256", "uint256", "uint80"],
+          [1, BigInt(ethUsd) * 10n ** BigInt(feed.decimals), now, now, 1],
+        ),
+      );
+    }
     if (call.method === "eth_getBlockByNumber")
       return result({
         number: hex(24_000_000),
@@ -231,6 +247,32 @@ async function gasPage(page: Page) {
 }
 
 const shots = process.env.SEAL_GAS_LEVEL_SHOTS;
+
+test("sandbox gas prices a measured send from the network tip and ETH price", async ({
+  page,
+}) => {
+  await ethereum(page, 2500);
+  await page.goto("/sandbox?network=ethereum#gas");
+  const gas = page.locator(".gas-station");
+  await expect(gas).toContainText("Block 24,000,000");
+  await expect(gas).toContainText("9 gwei");
+  await expect(gas).toContainText("$2,500.00");
+  const send = gas.getByRole("row").filter({ hasText: "Send (reclaimable)" });
+  const units = gasReport.measurements.find(
+    (row) => row.id === "transfer-2-relayed",
+  )!.gas;
+  const cents = Math.ceil((units * 9 * 2500 * 100) / 1e9);
+  await expect(send.locator('td[data-label="Ethereum"]')).toContainText(
+    `$${(cents / 100).toFixed(2)}`,
+  );
+  const fee = send.locator(".gas-fee strong");
+  const usdc = Number.parseFloat(await fee.innerText());
+  expect(usdc).toBeGreaterThan(cents / 100);
+  await gas.getByRole("radio", { name: "WETH" }).click();
+  await expect(fee).toContainText("WETH");
+  // The table rounds token costs up to three significant figures below one.
+  expect(Number.parseFloat(await fee.innerText())).toBeCloseTo(usdc / 2500, 3);
+});
 
 test("a relayed review says when gas is more than 20% over the relayer's 30-day median", async ({
   page,

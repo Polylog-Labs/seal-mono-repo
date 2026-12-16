@@ -265,6 +265,11 @@ export function gasRows(data: MeasuredGas = MEASURED): GasRow[] {
   // A row whose action has no measurement in `data` is left out, and so is a missing variant.
   return ROWS.filter((row) => has(row.gas)).map((row) => ({
     ...row,
+    // A permit is only an option when we can actually quote the relayed deposit.
+    detail:
+      row.relay?.operation === "deposit" && !has(row.relay.gas)
+        ? undefined
+        : row.detail,
     gas: estimate(row.gas),
     oneNote:
       row.oneNote && has(row.oneNote) ? estimate(row.oneNote) : undefined,
