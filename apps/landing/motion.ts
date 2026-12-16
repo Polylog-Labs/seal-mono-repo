@@ -66,7 +66,7 @@ export function mountLandingMotion() {
     element: document.getElementById(id)!,
     index,
   }));
-  let navigation: IntersectionObserver;
+  let navigation: IntersectionObserver | undefined;
   const alignmentLine = () => {
     const offset = parseFloat(
       getComputedStyle(document.documentElement).scrollPaddingTop,
@@ -86,8 +86,15 @@ export function mountLandingMotion() {
     });
   };
   const observeNavigation = () => {
-    navigation?.disconnect();
     const line = Math.round(alignmentLine());
+    // WebKit can run the module before the stylesheet sets scroll-padding-top.
+    // Wait for the layout instead of passing "auto" through as a pixel offset.
+    if (!Number.isFinite(line)) {
+      if (document.readyState !== "complete")
+        window.addEventListener("load", observeNavigation, { once: true });
+      return;
+    }
+    navigation?.disconnect();
     navigation = new IntersectionObserver(update, {
       rootMargin: `-${line}px 0px -${Math.max(0, innerHeight - line - 1)}px 0px`,
     });
@@ -98,7 +105,8 @@ export function mountLandingMotion() {
   window.addEventListener("resize", observeNavigation);
   return () => {
     reveals.disconnect();
-    navigation.disconnect();
+    navigation?.disconnect();
+    window.removeEventListener("load", observeNavigation);
     preference.removeEventListener("change", revealAll);
     document.removeEventListener("focusin", focus);
     window.removeEventListener("resize", observeNavigation);

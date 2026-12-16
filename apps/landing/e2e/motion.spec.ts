@@ -1,5 +1,27 @@
 import { expect, test } from "@playwright/test";
 
+test("navigation recovers when the stylesheet arrives after the module", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    // WebKit can still report the initial scroll padding while loading the CSS.
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState === "interactive")
+        document.documentElement.style.scrollPaddingTop = "auto";
+    });
+    window.addEventListener("load", () =>
+      document.documentElement.style.removeProperty("scroll-padding-top"),
+    );
+  });
+  await page.goto("/");
+  const trade = page.locator('.landing-nav a[href="#trading"]');
+  await trade.click();
+  expect(errors).toEqual([]);
+  await expect(trade).toHaveAttribute("aria-current", "location");
+});
+
 test("comparison rows reveal once, stay visible on return, and navigation follows sections", async ({
   page,
 }) => {
