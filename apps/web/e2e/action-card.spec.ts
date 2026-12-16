@@ -61,7 +61,10 @@ for (const width of [390, 1440]) {
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
     await dialog
-      .getByRole("button", { name: "Close dialog", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     expect(

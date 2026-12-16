@@ -159,7 +159,12 @@ for (const path of ["/", "/sandbox"]) {
           .click();
         const growth = page.getByRole("dialog", { name: "Projected balance" });
         await expect(growth.locator(".growth-panel")).toBeVisible();
-        await growth.getByRole("button", { name: "Close dialog" }).click();
+        await growth
+          .getByRole("button", {
+            name: width <= 760 ? "Back" : "Close dialog",
+            exact: true,
+          })
+          .click();
         await expect(growth).toHaveCount(0);
       }
       expect(errors).toEqual([]);
