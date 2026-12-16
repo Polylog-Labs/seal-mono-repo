@@ -676,10 +676,10 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("a payment link naming /app opens the app at the root with its query and fragment unchanged", async ({
-  page,
-}) => {
+async function claimLink(page: Page) {
   await installPool(page, mock);
+  // Let the initial page load its modules before following the link in WebKit.
+  await expect(page.locator(".balance-welcome")).toBeVisible();
   const { paymentLinkUrl } = await import("../src/seal-payments");
   const { examplePaymentFile } = await import(
     "../test-support/payment-recipient"
@@ -689,7 +689,37 @@ test("a payment link naming /app opens the app at the root with its query and fr
     Date.now() + 86_400_000,
     page.url(),
   );
-  const link = new URL(urlText);
+  return new URL(urlText);
+}
+
+test("a transfer review keeps its column height without a resize loop", async ({
+  page,
+}) => {
+  await page.goto((await claimLink(page)).href);
+  const panel = page.getByRole("dialog", { name: "Claim a payment" });
+  await expect(panel).toBeVisible();
+  // Reproduce a fractional row height during expansion, independent of font metrics.
+  const result = await panel.evaluate(async (element) => {
+    const column = element.closest<HTMLElement>(".shield-side")!;
+    const errors: string[] = [];
+    window.addEventListener("error", (event) => {
+      if (event.message.includes("ResizeObserver")) errors.push(event.message);
+    });
+    const height = Math.ceil(column.getBoundingClientRect().height) + 320.75;
+    column.style.minHeight = height + "px";
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+    return { height, actual: element.getBoundingClientRect().height, errors };
+  });
+  expect(result.errors).toEqual([]);
+  expect(result.actual).toBe(result.height);
+});
+
+test("a payment link naming /app opens the app at the root with its query and fragment unchanged", async ({
+  page,
+}) => {
+  const link = await claimLink(page);
   // New links open the app at the root.
   expect(link.pathname).toBe("/");
   // Older links name /app, sometimes with a query.

@@ -82,14 +82,16 @@ export function usePageDock() {
         floor = 0;
         if (panel) resize.observe(panel);
       }
-      const height = panel?.offsetHeight ?? 0;
+      // offsetHeight rounds up some rows. Writing that back as a minimum
+      // would grow the observed panel during its own resize notification.
+      const height = panel?.getBoundingClientRect().height ?? 0;
       if (panel && height > floor) {
         floor = height;
         panel.style.setProperty("--panel-floor", `${height}px`);
       }
       page.style.setProperty(
         "--dock-overflow",
-        `${Math.max(0, height - dock!.clientHeight)}px`,
+        `${Math.max(0, height - dock!.getBoundingClientRect().height)}px`,
       );
     }
     const panels = new MutationObserver(() => measure());
