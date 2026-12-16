@@ -626,20 +626,24 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   // must not be a form of its own: a nested form's submit never reaches the app.
   await withdraw.getByText("Choose a wallet").click();
   await withdraw.getByRole("button", { name: "Another address" }).click();
+  const destination = "0x000000000000000000000000000000000000dead";
   await withdraw
     .getByLabel("Wallet address", { exact: true })
-    .fill("0x000000000000000000000000000000000000dead");
+    .fill(destination);
   await withdraw.getByRole("button", { name: "Use", exact: true }).click();
   await expect(withdraw.getByLabel("Wallet address")).toHaveCount(0);
   await expect(withdraw).not.toContainText("Choose a wallet");
-  // Kept in the account's encrypted vault: nothing in this browser's storage names it.
+  // Search both keys and values for the destination, with or without its 0x
+  // prefix. Four hex digits like "dead" occur by chance in encrypted data.
   expect(
-    await page.evaluate(() =>
-      Object.keys(localStorage).filter((key) =>
-        localStorage.getItem(key)!.toLowerCase().includes("dead"),
-      ),
+    await page.evaluate(
+      (address) =>
+        Object.entries(localStorage).some(([key, value]) =>
+          [key, value].some((part) => part.toLowerCase().includes(address)),
+        ),
+      destination.slice(2),
     ),
-  ).toEqual([]);
+  ).toBe(false);
   await expect(page).toHaveURL(/:\d+\/$/);
 
   // A deposit draft shows the recovery-file check before the filled form.
