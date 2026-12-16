@@ -56,6 +56,20 @@ impl Export {
             .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
     }
 
+    /// Only validated address-payment documents may go to sharing services.
+    /// All other Mac exports use the Save panel and never enter this picker.
+    #[cfg(target_os = "macos")]
+    pub fn present_payment(self, done: impl FnOnce(ShareOutcome) + Send + 'static) -> bool {
+        let path = self.path.clone();
+        payment_picker::present(
+            path,
+            Box::new(move |outcome| {
+                drop(self);
+                done(outcome);
+            }),
+        )
+    }
+
     pub fn present(self, done: impl FnOnce(ShareOutcome) + Send + 'static) -> bool {
         let path = self.path.clone();
         share_file(&path, move |result| {
@@ -138,6 +152,10 @@ pub use ios::clear_leftovers;
 use ios::share_file;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod payment_picker;
+#[cfg(target_os = "macos")]
+pub mod telegram;
 #[cfg(target_os = "macos")]
 use macos::share_file;
 

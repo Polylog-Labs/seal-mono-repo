@@ -5419,6 +5419,7 @@
   "Add address": "Добавить адрес",
   "You can reconnect in Settings → Transparent EOA addresses.": "Подключиться снова можно в разделе «Настройки» → «Прозрачные адреса EOA».",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "Прозрачные адреса EOA используются для оплаты газа и пополнения счёта. На один аккаунт можно сохранить до трёх адресов.",
+  "Couldn’t open Telegram. Copy the payment link instead.": "Не удалось открыть Telegram. Скопируйте ссылку на платёж.",
   "Share payment file": "Поделиться файлом платежа",
   "or choose a .sealpayment or .json file": "или выберите файл .sealpayment или .json",
   "Payment file saved. Waiting for network confirmation.": "Файл платежа сохранён. Ожидаем подтверждения сети.",

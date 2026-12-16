@@ -1,42 +1,55 @@
 use super::ShareOutcome;
 use block2::RcBlock;
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSModalResponseCancel, NSModalResponseOK, NSSavePanel};
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{
+    NSApplication, NSModalResponseCancel, NSModalResponseOK, NSSavePanel, NSWindow,
+};
 use objc2_foundation::NSString;
 use std::cell::Cell;
 use std::fs::File;
 use std::io;
 use std::path::Path;
 
+/// An export can finish after switching apps, when AppKit clears mainWindow.
+pub(super) fn export_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    let app = NSApplication::sharedApplication(mtm);
+    app.mainWindow()
+        .or_else(|| {
+            app.windows()
+                .iter()
+                .find(|window| window.isVisible() && window.canBecomeMainWindow())
+        })
+        .filter(|window| window.attachedSheet().is_none())
+}
+
 /// A sheet on SEAL's own window, so the user decides where to keep sensitive
 /// files. Cancel, an unavailable volume and an actual save have different outcomes.
 pub fn share_file(path: &Path, done: impl FnOnce(ShareOutcome) + Send + 'static) -> bool {
+    try_save(path, done).is_ok()
+}
+
+/// If the sheet cannot open, return the callback to the caller. Otherwise
+/// the sheet owns it until the user cancels or the file has been saved.
+pub(super) fn try_save<F: FnOnce(ShareOutcome) + Send + 'static>(
+    path: &Path,
+    done: F,
+) -> Result<(), F> {
     let Some(mtm) = MainThreadMarker::new() else {
-        return false;
+        return Err(done);
     };
-    let app = NSApplication::sharedApplication(mtm);
-    // AppKit clears mainWindow while another app is active. An export can
-    // finish generating after that switch, so look for SEAL's visible window.
-    let Some(window) = app.mainWindow().or_else(|| {
-        app.windows()
-            .iter()
-            .find(|window| window.isVisible() && window.canBecomeMainWindow())
-    }) else {
-        return false;
+    let Some(window) = export_window(mtm) else {
+        return Err(done);
     };
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
+        return Err(done);
     };
-    if window.attachedSheet().is_some() {
-        return false;
-    }
     let Ok(file) = File::open(path) else {
-        return false;
+        return Err(done);
     };
     // Keep an open descriptor instead of an extra recovery file on disk while
     // the sheet is open, even if the app is terminated before a choice is made.
     if std::fs::remove_file(path).is_err() {
-        return false;
+        return Err(done);
     }
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(&NSString::from_str(name));
@@ -66,7 +79,7 @@ pub fn share_file(path: &Path, done: impl FnOnce(ShareOutcome) + Send + 'static)
         }
     });
     panel.beginSheetModalForWindow_completionHandler(&window, &complete);
-    true
+    Ok(())
 }
 
 /// The save panel handles confirmation for an existing name. Commit only a

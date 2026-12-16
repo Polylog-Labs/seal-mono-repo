@@ -5216,6 +5216,7 @@
   "Add address": "Adres ekle",
   "You can reconnect in Settings → Transparent EOA addresses.": "Ayarlar → Şeffaf EOA adresleri bölümünden yeniden bağlanabilirsiniz.",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "Şeffaf EOA adresleri gas ödemeleri ve para yatırma için kullanılır. Her hesapta en fazla üç adres tutabilirsiniz.",
+  "Couldn’t open Telegram. Copy the payment link instead.": "Telegram açılamadı. Bunun yerine ödeme bağlantısını kopyalayın.",
   "Share payment file": "Ödeme dosyasını paylaş",
   "or choose a .sealpayment or .json file": "veya bir .sealpayment ya da .json dosyası seçin",
   "Payment file saved. Waiting for network confirmation.": "Ödeme dosyası kaydedildi. Ağ onayı bekleniyor.",

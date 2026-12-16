@@ -5317,6 +5317,7 @@
   "Add address": "Adicionar endereço",
   "You can reconnect in Settings → Transparent EOA addresses.": "Reconecte em Ajustes → Endereços EOA transparentes.",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "Os endereços EOA transparentes pagam o gás e permitem fazer depósitos. Guarde até três por conta.",
+  "Couldn’t open Telegram. Copy the payment link instead.": "Não foi possível abrir o Telegram. Copie o link de pagamento.",
   "Share payment file": "Compartilhar arquivo de pagamento",
   "or choose a .sealpayment or .json file": "ou selecione um arquivo .sealpayment ou .json",
   "Payment file saved. Waiting for network confirmation.": "Arquivo de pagamento salvo. Aguardando confirmação da rede.",

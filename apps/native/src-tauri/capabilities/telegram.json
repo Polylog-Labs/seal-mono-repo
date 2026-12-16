@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mac-payment-link",
+  "description": "Offer the installed Telegram client a SEAL address-payment link after an explicit share action.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["allow-telegram-payment"]
+}

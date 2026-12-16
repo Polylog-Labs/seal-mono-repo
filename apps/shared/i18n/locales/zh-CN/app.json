@@ -5115,6 +5115,7 @@
   "Add address": "添加地址",
   "You can reconnect in Settings → Transparent EOA addresses.": "你可以在“设置”→“透明 EOA 地址”中重新连接。",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "透明 EOA 地址用于支付燃料费和存款。每个账户最多可保存三个地址。",
+  "Couldn’t open Telegram. Copy the payment link instead.": "无法打开 Telegram。请复制付款链接。",
   "Share payment file": "分享付款文件",
   "or choose a .sealpayment or .json file": "或选择 .sealpayment 或 .json 文件",
   "Payment file saved. Waiting for network confirmation.": "付款文件已保存。正在等待网络确认。",

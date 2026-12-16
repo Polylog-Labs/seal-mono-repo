@@ -53,6 +53,10 @@ export function watchPaymentFiles(
   };
 }
 
+/** A null code only checks for an installed desktop client. */
+export const telegramPayment = (code: string | null) =>
+  call<boolean>("telegram_payment", { code });
+
 type FileExport = {
   url: string;
   status: "completed" | "cancelled" | "failed";

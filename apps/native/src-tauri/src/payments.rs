@@ -81,6 +81,13 @@ fn local_path(url: &Url) -> Option<PathBuf> {
     Some(path)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn shareable_document(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("sealpayment"))
+        && read_document(path).is_some()
+}
+
 fn read_document(path: &Path) -> Option<String> {
     let metadata = path.symlink_metadata().ok()?;
     if !metadata.is_file() || !(1..=MAX_BYTES).contains(&metadata.len()) {

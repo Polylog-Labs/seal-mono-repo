@@ -16,10 +16,16 @@ block2 = "=0.6.2"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSString", "NSURL", "NSSet"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+base64 = "=0.23.1"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
     "block2",
     "NSApplication",
+    "NSImage",
+    "NSSharingService",
+    "NSRunningApplication",
+    "NSWorkspace",
+    "NSView",
     "NSPanel",
     "NSResponder",
     "NSSavePanel",

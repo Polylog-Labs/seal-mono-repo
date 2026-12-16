@@ -405,6 +405,8 @@ fn downloaded(webview: tauri::Webview, export: Export, url: String) {
         return;
     }
     use tauri::Manager;
+    #[cfg(target_os = "macos")]
+    let payment = payments::shareable_document(export.path());
     let view = webview.clone();
     let id = url.clone();
     if webview
@@ -412,14 +414,22 @@ fn downloaded(webview: tauri::Webview, export: Export, url: String) {
         .run_on_main_thread(move || {
             let callback = view.clone();
             let key = id.clone();
-            let presented = export.present(move |outcome| {
+            let done = move |outcome| {
                 let status = match outcome {
                     ShareOutcome::Completed => "completed",
                     ShareOutcome::Cancelled => "cancelled",
                     ShareOutcome::Failed => "failed",
                 };
                 export_result(&callback, &key, status);
-            });
+            };
+            #[cfg(target_os = "macos")]
+            let presented = if payment {
+                export.present_payment(done)
+            } else {
+                export.present(done)
+            };
+            #[cfg(not(target_os = "macos"))]
+            let presented = export.present(done);
             if !presented {
                 export_result(&view, &id, "failed");
             }
@@ -428,6 +438,23 @@ fn downloaded(webview: tauri::Webview, export: Export, url: String) {
     {
         export_result(&webview, &url, "failed");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn telegram_payment(code: Option<String>) -> bool {
+    use seal_app_share::telegram;
+    if smoke_run() {
+        return false;
+    }
+    let Some(code) = code else {
+        return telegram::available();
+    };
+    let (opened, mut result) = tauri::async_runtime::channel(1);
+    telegram::compose(&code, move |success| {
+        let _ = opened.try_send(success);
+    });
+    result.recv().await.unwrap_or(false)
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -485,6 +512,8 @@ pub fn run() {
             first_frame,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             payment_file,
+            #[cfg(target_os = "macos")]
+            telegram_payment,
             #[cfg(target_os = "ios")]
             refresh_feedback,
             bench_prove,

@@ -6,7 +6,6 @@ import {
   type PaymentFileDownload,
 } from "../payment-share";
 import { appShell } from "../platform/shell";
-import { useMacApp } from "../platform/use-mac-app";
 import { FileExportButton } from "./FileExportButton";
 
 export function PaymentFileButton({
@@ -16,8 +15,7 @@ export function PaymentFileButton({
   file: PaymentFileDownload;
   compact?: boolean;
 }) {
-  const mac = useMacApp();
-  const share = appShell ? !mac : !!browserPaymentShare(file);
+  const share = appShell || !!browserPaymentShare(file);
   const Icon = share ? Share : Download;
   return (
     <FileExportButton

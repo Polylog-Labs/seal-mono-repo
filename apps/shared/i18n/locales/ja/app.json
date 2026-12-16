@@ -5115,6 +5115,7 @@
   "Add address": "アドレスを追加",
   "You can reconnect in Settings → Transparent EOA addresses.": "「設定」→「透明なEOAアドレス」から再接続できます。",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "透明なEOAアドレスはガス代の支払いや入金に使用します。アカウントごとに3つまで保存できます。",
+  "Couldn’t open Telegram. Copy the payment link instead.": "Telegram を開けませんでした。代わりに支払いリンクをコピーしてください。",
   "Share payment file": "支払いファイルを共有",
   "or choose a .sealpayment or .json file": ".sealpayment または .json ファイルを選択",
   "Payment file saved. Waiting for network confirmation.": "支払いファイルを保存しました。ネットワークの承認を待っています。",

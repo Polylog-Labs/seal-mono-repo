@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { ArrowRight, Check, Clock, ShieldCheck } from "lucide-react";
 import type { ProofTiming } from "./ProofStatus";
 import { CopyButton } from "./CopyButton";
+import { TelegramPayment } from "./TelegramPayment";
 import { PaymentFileButton } from "./PaymentFileButton";
 import { say, t } from "../../../shared/i18n/core";
 import "./transaction-success.css";
@@ -96,6 +97,9 @@ export function TransactionSuccess({
             </p>
           )}
           {paymentFile && <PaymentFileButton file={paymentFile} />}
+          {import.meta.env.VITE_SHELL === "app" && paymentLink && (
+            <TelegramPayment link={paymentLink} />
+          )}
         </div>
       )}
       {notice && (

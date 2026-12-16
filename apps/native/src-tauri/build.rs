@@ -32,6 +32,7 @@ fn main() {
             "first_frame",
             "refresh_feedback",
             "payment_file",
+            "telegram_payment",
             "bench_prove",
             "biometric_status",
             "biometric_create",

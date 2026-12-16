@@ -83,6 +83,12 @@ mockIPC(
       case "plugin:menu|set_as_app_menu":
         document.documentElement.dataset.menu = "installed";
         return null;
+      case "telegram_payment": {
+        const { code } = payload as { code: string | null };
+        if (code === null) return !device.noTelegram;
+        device.telegramOpened = String(code.length);
+        return !device.telegramFailed;
+      }
       case "payment_file":
         if (
           documents.length &&

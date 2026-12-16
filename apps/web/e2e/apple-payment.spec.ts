@@ -11,10 +11,7 @@ test("a receipt offers a file alongside Copy link and survives share sheet cance
   await mockAppleBridge(page);
   await page.goto(receipt);
   const button = page.getByRole("button", {
-    name:
-      info.project.name === "iPhone"
-        ? "Share payment file"
-        : "Download payment file",
+    name: "Share payment file",
   });
   await expect(button).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
@@ -59,6 +56,31 @@ test("a receipt offers a file alongside Copy link and survives share sheet cance
   await button.click();
   await expect(button).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Telegram only receives a compact payment code after a Mac user chooses it @mac", async ({
+  page,
+}) => {
+  await mockAppleBridge(page);
+  await page.goto(receipt + "&compact");
+  const html = page.locator("html");
+  const telegram = page.getByRole("button", { name: "Telegram" });
+  await expect(telegram).toBeVisible();
+  await expect(html).not.toHaveAttribute("data-telegram-opened");
+  await page.evaluate(
+    () => (document.documentElement.dataset.telegramFailed = "1"),
+  );
+  await telegram.click();
+  await expect(html).toHaveAttribute("data-telegram-opened", "226");
+  await expect(page.getByRole("alert")).toContainText("Copy the payment link");
+  await page.evaluate(
+    () => delete document.documentElement.dataset.telegramFailed,
+  );
+  await telegram.click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto(receipt.replace("mode=payment", "mode=claim") + "&compact");
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expect(telegram).toHaveCount(0);
 });
 
 test("mobile web shares only the selected attachment and respects cancellation @phone", async ({

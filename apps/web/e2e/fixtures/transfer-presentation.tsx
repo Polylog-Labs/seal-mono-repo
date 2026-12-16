@@ -8,7 +8,9 @@ import "../../src/account-polish.css";
 import "../../src/shell.css";
 
 const mode = new URLSearchParams(location.search).get("mode");
-const paymentLink = `${location.origin}/?deployment=sepolia#${mode}=${"Aa9_-".repeat(900)}`;
+const paymentLink = new URLSearchParams(location.search).has("compact")
+  ? `https://app.sealpool.app/#${mode}=Ew${"A".repeat(224)}`
+  : `${location.origin}/?deployment=sepolia#${mode}=${"Aa9_-".repeat(900)}`;
 const quote = (usd: number) => ({ usd, updatedAt: Date.now() });
 
 const receipt = (

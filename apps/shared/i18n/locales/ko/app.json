@@ -5115,6 +5115,7 @@
   "Add address": "주소 추가",
   "You can reconnect in Settings → Transparent EOA addresses.": "설정 → 공개 EOA 주소에서 다시 연결할 수 있습니다.",
   "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.": "공개 EOA 주소는 가스비 결제와 입금에 사용됩니다. 계정당 최대 3개까지 보관할 수 있습니다.",
+  "Couldn’t open Telegram. Copy the payment link instead.": "Telegram을 열 수 없어요. 대신 결제 링크를 복사하세요.",
   "Share payment file": "결제 파일 공유",
   "or choose a .sealpayment or .json file": "또는 .sealpayment 또는 .json 파일 선택",
   "Payment file saved. Waiting for network confirmation.": "결제 파일을 저장했습니다. 네트워크 확인을 기다리는 중입니다.",
