@@ -171,6 +171,9 @@ final class SEALUITests: XCTestCase {
       capture("More")
       settings.tap()
       XCTAssertTrue(page.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
+      let help = page.links["Learn more"].firstMatch
+      reveal(help, in: page)
+      checkTarget(help, "Learn more")
       let advanced = page.descendants(matching: .any).matching(
         NSPredicate(format: "label == 'Advanced'")
       ).firstMatch

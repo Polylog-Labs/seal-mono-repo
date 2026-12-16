@@ -359,6 +359,26 @@ test(
   },
 );
 
+async function checkCollectionHelp(page: Page, native: boolean) {
+  const help = page.getByRole("link", { name: "Learn more", exact: true });
+  const url = "https://docs.sealpool.app/send-receive/#receive-and-use-funds";
+  await expect(help).toHaveAttribute("href", url);
+  await expect(help).toHaveAttribute("target", "_blank");
+  if (page.viewportSize()!.width <= 760) {
+    const bounds = await help.boundingBox();
+    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    expect(bounds!.width).toBeGreaterThanOrEqual(44);
+  }
+  if (!native) return;
+  const toggle = page.getByRole("switch", {
+    name: "Collect received payments automatically",
+  });
+  await expect(toggle).toBeChecked();
+  await help.click();
+  await expect(page.locator("html")).toHaveAttribute("data-external", url);
+  await expect(toggle).toBeChecked();
+}
+
 test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   await fundedAccount(page);
   await expect(page.getByTestId("asset-USDC")).toBeVisible();
@@ -379,6 +399,7 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
     page.getByRole("link", { name: "Privacy policy" }),
   ).toBeVisible();
   await shot(page, info.project.name + "-Settings");
+  await checkCollectionHelp(page, true);
   await sidebar.getByRole("button", { name: "Swap" }).click();
   await expect(page.locator(".topnav-title")).toHaveText("Swap");
   await page.emulateMedia({ colorScheme: "dark" });
@@ -534,6 +555,7 @@ for (const [width, height, scheme] of [
           await expect(
             page.getByRole("group", { name: "Appearance" }),
           ).toBeVisible();
+          await checkCollectionHelp(page, info.project.name === "iPhone");
           if (info.project.name === "iPhone")
             await expect(
               page.getByText("App version", { exact: true }),
