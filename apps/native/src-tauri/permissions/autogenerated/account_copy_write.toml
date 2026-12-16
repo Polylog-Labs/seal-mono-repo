@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-copy-write"
+description = "Enables the account_copy_write command without any pre-configured scope."
+commands.allow = ["account_copy_write"]
+
+[[permission]]
+identifier = "deny-account-copy-write"
+description = "Denies the account_copy_write command without any pre-configured scope."
+commands.deny = ["account_copy_write"]

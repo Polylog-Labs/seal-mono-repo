@@ -23,10 +23,16 @@
  * this bundle carries, before it is compiled. The build serves the worker and the runtime under
  * /prover/<version>/, a hash of those pins and of the worker (scripts/build/stark-prover-version.ts),
  * so a page left open across a deploy loads its own prover or none, never a newer one.
+ *
+ * In the SEAL app (`appShell`, platform/shell.ts) the same proofs run natively on every core
+ * (apps/native/core: the same Rust functions, checked by the same verifiers), no worker is
+ * warmed, and `loadHelpers` still loads the pinned single-threaded build for its synchronous
+ * helpers.
  */
 import { en } from "../../shared/i18n/core";
 import { appleWebKit } from "./browser-support";
 import { proofEnded, proofRunning, proofStarted } from "./proof-activity";
+import { appShell } from "./platform/shell";
 import manifest from "../../../releases/prover/seal-wasm/manifest.json" with { type: "json" };
 import type {
   BatchSlotResult,
@@ -61,7 +67,8 @@ export const starkProverRoot = () =>
 
 /** A direct transact, a batch slot of a transact witness, or a consolidation. */
 export type StarkProofKind = "transact" | "batch" | "consolidate";
-type Build = "pkg" | "pkg-threads";
+/** The WASM build a worker loaded, or `native` in the SEAL app. */
+type Build = "pkg" | "pkg-threads" | "native";
 
 /**
  * Why a proof runs on one thread, when it does: the page is not cross-origin isolated, the
@@ -264,14 +271,25 @@ function rememberThreadsFailed(
 
 /** Proving times measured on this device, by circuit and threads (`estimatedProvingMs`). */
 const TIMINGS_KEY = "seal:proof-timings";
+/** The timings slot of native proofs in the SEAL app, beside the WASM thread counts. */
+const NATIVE = "native";
+/**
+ * A cautious first estimate of a native proof, before this device has timed one: a few times
+ * the desktop figures of docs/protocol/WHITEPAPER.md (Table 2, the batch client proof).
+ */
+const NATIVE_MS: Record<StarkProofKind, number> = {
+  transact: 1_500,
+  batch: 2_500,
+  consolidate: 2_500,
+};
 
 /**
  * How long proving and its local check take on this device: the last proof (or benchmark) of
- * the circuit on as many threads, else a cautious default from the thread count.
+ * the circuit on as many threads (or natively, `"native"`), else a cautious default.
  */
 export function estimatedProvingMs(
   kind: StarkProofKind,
-  threads: number,
+  threads: number | typeof NATIVE,
 ): number {
   try {
     const saved = JSON.parse(localStorage.getItem(TIMINGS_KEY) ?? "{}")?.[
@@ -282,13 +300,18 @@ export function estimatedProvingMs(
   } catch {
     // No storage, or something else in it: the default.
   }
+  if (threads === NATIVE) return NATIVE_MS[kind];
   // A batch slot takes about 3.5 times a direct transact (Poseidon1 Merkle trees, blowup 2^9).
   const single =
     kind === "consolidate" ? 24_000 : kind === "batch" ? 42_000 : 12_000;
   return threads > 1 ? single / (0.75 * threads) : single;
 }
 
-function recordProvingMs(kind: StarkProofKind, threads: number, ms: number) {
+function recordProvingMs(
+  kind: StarkProofKind,
+  threads: number | typeof NATIVE,
+  ms: number,
+) {
   try {
     const saved = JSON.parse(localStorage.getItem(TIMINGS_KEY) ?? "{}");
     localStorage.setItem(
@@ -554,8 +577,9 @@ function startWarmWhenIdle() {
  * terminates the unused worker after a short grace, so moving between pages reuses it.
  */
 export function warmStarkProver(): () => void {
-  // No spare worker on iOS, including the automatic replacement after a send.
-  if (mobileWebKit()) return () => {};
+  // No spare worker on iOS, including the automatic replacement after a send; none in the app,
+  // which proves natively.
+  if (appShell || mobileWebKit()) return () => {};
   holders++;
   clearTimeout(releaseTimer);
   startWarm();
@@ -601,6 +625,9 @@ async function prove<R>(
   idle?.();
   idle = undefined;
   try {
+    // The build-time comparison itself (platform/shell.ts), so a website build drops the app's code.
+    if (import.meta.env.VITE_SHELL === "app")
+      return await proveInApp<R>(kind, witness, progress, signal);
     const run = () => proveInWorker<R>(kind, witness, progress, signal);
     // A second request must wait for the first worker to terminate, even across tabs.
     // Web Locks also removes a cancelled request from the queue before it allocates.
@@ -755,6 +782,79 @@ async function proveInWorker<R>(
     );
     throw error;
   }
+}
+
+/**
+ * A proof in the SEAL app: native, on every core, checked by the worker's verifiers before it
+ * returns (apps/native/core). Cancelling stops the wait at once; the native proof, well under a
+ * second on a desktop, finishes in the background and its result is dropped.
+ */
+async function proveInApp<R>(
+  kind: StarkProofKind,
+  witness: unknown,
+  progress?: StarkProgress,
+  signal?: AbortSignal,
+): Promise<StarkProof<R>> {
+  signal?.throwIfAborted();
+  const id = crypto.randomUUID();
+  const started = performance.now();
+  let threads = Math.max(
+    1,
+    Math.floor(Number(navigator.hardwareConcurrency) || 1),
+  );
+  const report = (message: string, status: StarkProofProgress["status"]) =>
+    progress?.(message, {
+      id,
+      kind,
+      status,
+      phase: "proving",
+      elapsedMs: performance.now() - started,
+      provingElapsedMs: performance.now() - started,
+      estimatedComputeMs: estimatedProvingMs(kind, NATIVE),
+      threads,
+      build: "native",
+    });
+  report(PROVING_MESSAGE, "generating");
+  try {
+    const { proveNatively } = await import("./platform/native");
+    const text =
+      typeof witness === "string" ? witness : JSON.stringify(witness);
+    const proof = await untilAborted(proveNatively<R>(kind, text), signal);
+    threads = proof.threads;
+    recordProvingMs(kind, NATIVE, proof.ms);
+    report(en("Private proof generated and checked."), "complete");
+    return {
+      result: proof.result,
+      ms: proof.ms,
+      memoryBytes: 0,
+      threads: proof.threads,
+      build: "native",
+    };
+  } catch (error) {
+    report(
+      signal?.aborted
+        ? en("Proof generation cancelled.")
+        : en("Proof generation failed."),
+      "failed",
+    );
+    throw error;
+  }
+}
+
+/** `promise`, or `signal`'s reason as soon as it aborts. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
 }
 
 /**

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { appShell } from "../../platform/shell";
 import { FileUp, KeyRound, Plus } from "lucide-react";
 import {
   adoptDeviceKey,
@@ -154,9 +155,26 @@ export function UnlockAccount({
       return attempt();
     }
   }
+  // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
+  // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
+  // The screen shows only when asked for (Unlock, a deposit, a payment link), never at launch:
+  // the app opens on the locked overview.
+  const prompted = useRef(false);
+  useEffect(() => {
+    if (!appShell || prompted.current || !passkey || !account || working)
+      return;
+    prompted.current = true;
+    void unlockWithPasskey();
+    // unlockWithPasskey reads the current account and passkey: once both are known, ask once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkey, account?.id]);
   async function unlockWithPasskey() {
     if (!account || !saved || working) return;
-    setWorking(en("Waiting for your passkey…"));
+    setWorking(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+    );
     setError("");
     setMismatch(undefined);
     onBusy(true);
@@ -187,11 +205,23 @@ export function UnlockAccount({
           (failure instanceof PasskeyCancelledError ||
             failure instanceof PasskeyUnsupportedError ||
             failure instanceof PasskeyMismatchError)
-          ? en("Try your passkey again or restore with your 24 recovery words.")
-          : failure instanceof PasskeyCancelledError
-            ? en(
-                "Passkey unlock was cancelled. Enter your device password instead.",
+          ? appShell
+            ? failure instanceof PasskeyCancelledError
+              ? en(
+                  "Try Face ID or Touch ID again, or restore with your 24 recovery words.",
+                )
+              : accountError(failure)
+            : en(
+                "Try your passkey again or restore with your 24 recovery words.",
               )
+          : failure instanceof PasskeyCancelledError
+            ? appShell
+              ? en(
+                  "Face ID or Touch ID was cancelled. Enter your password instead.",
+                )
+              : en(
+                  "Passkey unlock was cancelled. Enter your device password instead.",
+                )
             : accountError(failure),
       );
     } finally {
@@ -339,9 +369,13 @@ export function UnlockAccount({
           </button>
         ) : (
           <p role="alert">
-            {t(
-              "Try your passkey again or restore with your 24 recovery words.",
-            )}
+            {appShell
+              ? t(
+                  "Face ID or Touch ID isn’t available right now. Turn it on in the device’s settings, or restore with your 24 recovery words.",
+                )
+              : t(
+                  "Try your passkey again or restore with your 24 recovery words.",
+                )}
           </p>
         ))
       ) : phone ? (

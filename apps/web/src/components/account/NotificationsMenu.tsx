@@ -25,6 +25,8 @@ import {
 import { accountLabel, useSavedAccounts } from "../../saved-accounts";
 import { useWeakDevicePassword } from "../../weak-device-password";
 import { plural, say, t } from "../../../../shared/i18n/core";
+import { recoveryKept } from "../../account-root";
+import { appShell } from "../../platform/shell";
 import "./notifications.css";
 import "./auto-backup.css";
 
@@ -93,7 +95,7 @@ export function NotificationsMenu({
   // Backup keys derive from the recovery words, so automatic backup works on every SEAL site.
   const offerAutomatic = openBackup && automaticOff;
   const due = password && passwordCheckDue(session.address);
-  const recovery = !session.vault.recoveryVerifiedAt && openRecovery;
+  const recovery = !recoveryKept(session.vault) && openRecovery;
   const count =
     (recovery ? 1 : 0) +
     (payments.length ? 1 : 0) +
@@ -147,7 +149,11 @@ export function NotificationsMenu({
                 aria-hidden="true"
               />
               <div>
-                <strong>{t("Save your recovery file")}</strong>
+                <strong>
+                  {appShell
+                    ? t("Back up your recovery words")
+                    : t("Save your recovery file")}
+                </strong>
                 <p>
                   {t(
                     "Keep your 24 recovery words. You’ll need them if you lose this device.",
@@ -161,7 +167,7 @@ export function NotificationsMenu({
                     recovery();
                   }}
                 >
-                  {t("Save and check")}
+                  {appShell ? t("Back up") : t("Save and check")}
                 </button>
               </div>
             </div>

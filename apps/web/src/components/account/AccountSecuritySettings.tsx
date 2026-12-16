@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, FileUp, KeyRound, Lock } from "lucide-react";
+import { Download, FileUp, KeyRound, Lock, QrCode } from "lucide-react";
 import { backupAge, useBackupState } from "../../account-backup-status";
 import {
   AUTO_LOCK_CHOICES,
@@ -17,6 +17,8 @@ import { accountLabel, useSavedAccounts } from "../../saved-accounts";
 import { useWeakDevicePassword } from "../../weak-device-password";
 import type { Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
+import { recoveryKept } from "../../account-root";
+import { appShell } from "../../platform/shell";
 import "./account-dock.css";
 
 /**
@@ -44,6 +46,7 @@ export function AccountSecuritySettings({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const privateSession = session?.vault.access ? session : null;
+  const kept = recoveryKept(privateSession?.vault);
   const persistent = usePersistentStorage();
   const { accounts } = useSavedAccounts();
   const account = accounts.find(
@@ -135,14 +138,10 @@ export function AccountSecuritySettings({
           )}
           <div className="setting-row">
             <div>
-              <strong>{t("Recovery file")}</strong>
-              <p
-                className={
-                  privateSession.vault.recoveryVerifiedAt
-                    ? undefined
-                    : "backup-outdated"
-                }
-              >
+              <strong>
+                {appShell ? t("Recovery words") : t("Recovery file")}
+              </strong>
+              <p className={kept ? undefined : "backup-outdated"}>
                 {privateSession.vault.recoveryVerifiedAt
                   ? t(
                       "Checked {age}. Your 24 words restore this account anywhere.",
@@ -152,22 +151,39 @@ export function AccountSecuritySettings({
                         ),
                       },
                     )
-                  : t(
-                      "Save and check your recovery file before your first deposit.",
-                    )}
+                  : kept
+                    ? t(
+                        "Saved {age}. Your 24 words restore this account anywhere.",
+                        {
+                          age: say(
+                            backupAge(privateSession.vault.recoverySavedAt!),
+                          ),
+                        },
+                      )
+                    : appShell
+                      ? t(
+                          "Save them as a PDF or copy them. They restore this account on any device.",
+                        )
+                      : t(
+                          "Save and check your recovery file before your first deposit.",
+                        )}
               </p>
             </div>
             <div className="account-setting-actions">
               <button
                 type="button"
-                className={`button ${privateSession.vault.recoveryVerifiedAt ? "secondary" : "primary"}`}
+                className={`button ${kept ? "secondary" : "primary"}`}
                 disabled={busy}
                 onClick={() => openPanel("recovery-file")}
               >
                 <Download size={15} />{" "}
-                {privateSession.vault.recoveryVerifiedAt
-                  ? t("Save or check again")
-                  : t("Save and check")}
+                {appShell
+                  ? kept
+                    ? t("Show or save again")
+                    : t("Back up")
+                  : kept
+                    ? t("Save or check again")
+                    : t("Save and check")}
               </button>
             </div>
           </div>
@@ -350,6 +366,26 @@ export function AccountSecuritySettings({
               <FileUp size={15} /> {t("Restore")}
             </button>
           </div>
+          {appShell && session && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Share to another device")}</strong>
+                <p>
+                  {t(
+                    "Moves this account to SEAL on your phone or another computer by QR codes, with no network. The other device chooses Receive from another device.",
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("share")}
+              >
+                <QrCode size={15} /> {t("Share")}
+              </button>
+            </div>
+          )}
         </>
       )}
       {error && (

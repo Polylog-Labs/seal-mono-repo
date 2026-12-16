@@ -75,8 +75,13 @@ import { ProtocolFeesPanel } from "./components/ProtocolFeesPanel";
 import { PriceSettings } from "./components/PriceSettings";
 import { RpcSettings } from "./components/RpcSettings";
 import { SettingsPage } from "./components/SettingsPage";
+import { AboutPanel } from "./components/AboutPanel";
+import { EthereumWalletsSettings } from "./components/EthereumWallets";
+import { keptWallets } from "./ethereum-wallets";
 import { playPaymentSound, usePaymentSounds } from "./payment-sounds";
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -84,6 +89,33 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { AppWallet } from "./app-wallet";
+import { WALLET_CONNECTION_KEY } from "./wallet-cache";
+
+/**
+ * The SEAL app's own wallets (app-wallet.ts): "Connect wallet" there has no extension to reach.
+ * The literal test keeps the panel out of the website's bundle (platform/shell.ts).
+ */
+const AppWalletPanel =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() => import("./components/AppWalletPanel"))
+    : undefined;
+
+/** The wallet this network's account had connected last (wallet-connection.ts), if any. */
+function rememberedWalletId(config: Config): string | undefined {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(WALLET_CONNECTION_KEY) || "null",
+    );
+    return saved?.chainId === config.chainId &&
+      saved?.deploymentId === config.deploymentId &&
+      typeof saved.providerId === "string"
+      ? saved.providerId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 import {
   PositionFundsEntry,
   fundsActionTitles,
@@ -389,7 +421,7 @@ import {
   reviewSealSponsoredDeposit,
 } from "./seal-sponsored-deposit";
 import { checkDepositAddresses } from "./deposit-screening";
-import { depositGate } from "./account-root";
+import { depositGate, recoveryKept } from "./account-root";
 import { landingDraftStep, readLandingDraft } from "./landing-draft";
 import { recipientCheck } from "./recipient-checks";
 import { recentWithdrawDestinations } from "./withdraw-destination-list";
@@ -423,6 +455,7 @@ import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
+import { appShell } from "./platform/shell";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -871,6 +904,11 @@ export function PositionApp({
     config,
   );
   const [connection, setConnection] = useState<ConnectedWallet>();
+  /** The SEAL app's wallets, open while the account is unlocked, and their panel. */
+  const [appWallets, setAppWallets] = useState<AppWallet[]>([]);
+  const [appWalletPanel, setAppWalletPanel] = useState(false);
+  const connectionNow = useRef(connection);
+  connectionNow.current = connection;
   // Public pool activity for Shield and Activity, independent of an open account.
   // This account's own deposits and actions, known locally: SealEth deposits and ETH exits name
   // the application in pool logs, not the user.
@@ -900,6 +938,119 @@ export function PositionApp({
   );
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
+  /**
+   * The SEAL app: how many account copies it keeps (account-folder-backup.ts). A copy with no
+   * saved account (the app's web storage was cleared) still counts as an account here.
+   */
+  const [appCopies, setAppCopies] = useState<number>();
+  const savedCount = access.accounts.length;
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    let live = true;
+    void import("./platform/native")
+      .then((native) => native.accountCopies())
+      .then(
+        (names) => live && setAppCopies(names?.length ?? 0),
+        () => live && setAppCopies(0),
+      );
+    return () => {
+      live = false;
+    };
+  }, [savedCount]);
+  /**
+   * The SEAL app's wallets open with the account and close when it locks (app-wallet.ts); the
+   * one connected before connects again. A closed one's connection drops, and is remembered.
+   */
+  const walletSession =
+    access.session?.vault.access && !access.session.locked
+      ? access.session
+      : undefined;
+  const walletSessionNow = useRef(walletSession);
+  walletSessionNow.current = walletSession;
+  /** The open wallets by id, for the account and chain they were opened for. */
+  const openAppWallets = useRef({
+    context: "",
+    byId: new Map<string, AppWallet>(),
+  });
+  /** The kept wallets, as a key: a sync or a save that changes them opens or closes some. */
+  const keptWalletsKey = keptWallets(walletSession?.vault.ethereumWallets)
+    .map((record) => `${record.address}:${record.kind}`)
+    .join(",");
+  const [, setWalletRevision] = useState(0);
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    const session = walletSessionNow.current;
+    const open = openAppWallets.current;
+    const context = session ? `${session.address}:${config.chainId}` : "";
+    if (open.context !== context || !session) {
+      for (const wallet of open.byId.values()) wallet.injected.provider.close();
+      open.byId.clear();
+      open.context = context;
+      setAppWallets([]);
+    }
+    if (!session) return;
+    let live = true;
+    void Promise.all([import("./app-wallet"), import("./private-account")])
+      .then(async ([wallets, account]) => {
+        await wallets
+          .adoptEarlyWallets(session, () => account.recoveryPhrase(session))
+          .catch(() => {});
+        if (!live || open.context !== context) return;
+        const records = session.vault.ethereumWallets ?? [];
+        const list: AppWallet[] = [];
+        for (const record of keptWallets(records)) {
+          const id = wallets.appWalletId(record.address);
+          let wallet = open.byId.get(id);
+          if (!wallet)
+            try {
+              wallet = wallets.openWallet(record, records, config.chainId, () =>
+                accountRpc(config),
+              );
+              open.byId.set(id, wallet);
+            } catch {
+              continue;
+            }
+          list.push(wallet);
+        }
+        for (const [id, wallet] of open.byId)
+          if (!list.includes(wallet)) {
+            wallet.injected.provider.close();
+            open.byId.delete(id);
+          }
+        setAppWallets(list);
+        const again = list.find(
+          (wallet) => wallet.injected.id === rememberedWalletId(config),
+        );
+        if (again && !connectionNow.current) connectWallet(again.injected);
+      })
+      .catch(() => {
+        /* No wallets until the next unlock. */
+      });
+    return () => {
+      live = false;
+    };
+    // The account's identity and key and its kept wallets, not each new session object a sync makes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    walletSession?.address,
+    walletSession?.encryptionKey,
+    config,
+    keptWalletsKey,
+  ]);
+  useEffect(
+    () => () => {
+      for (const wallet of openAppWallets.current.byId.values())
+        wallet.injected.provider.close();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!appShell || !connection?.providerId?.startsWith("app:")) return;
+    if (
+      !appWallets.some((wallet) => wallet.injected.id === connection.providerId)
+    )
+      setConnection(undefined);
+  }, [appWallets, connection]);
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
@@ -924,6 +1075,10 @@ export function PositionApp({
   }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
   const [busyNavigable, setBusyNavigable] = useState(false);
+  /** `busyNavigable` for code that runs before the next render (`prepareReview`). */
+  const busyNavigableRef = useRef(false);
+  /** A review asked for while the account opened or synced: prepared once that job ends. */
+  const reviewAfterJob = useRef<() => void>(undefined);
   const { balances: walletBalances, status: walletBalanceStatus } =
     useWalletBalances(
       connection,
@@ -1667,6 +1822,7 @@ export function PositionApp({
     setProgressTitle(title);
     setBusy(true);
     setBusyNavigable(navigable);
+    busyNavigableRef.current = navigable;
     setError("");
     setMessage("");
     setProofs([]);
@@ -1703,7 +1859,11 @@ export function PositionApp({
         setError(errorText(failure));
     } finally {
       working.current = false;
+      busyNavigableRef.current = false;
       workDone?.();
+      const waitingReview = reviewAfterJob.current;
+      reviewAfterJob.current = undefined;
+      if (waitingReview) window.setTimeout(waitingReview, 0);
       if (mount.current) {
         setMessage("");
         setProofs([]);
@@ -1720,6 +1880,11 @@ export function PositionApp({
    */
   function connectWallet(chosen?: InjectedWallet) {
     if (walletConnecting) return;
+    // The app has no extensions: its own wallets are chosen, made or imported in their panel.
+    if (appShell && !chosen) {
+      setAppWalletPanel(true);
+      return;
+    }
     const wallet =
       chosen ??
       selectedInjectedWallet(
@@ -2261,8 +2426,42 @@ export function PositionApp({
     action: () => Promise<unknown>,
     inPanel = false,
     draft?: NonNullable<typeof review>,
+    /** It waited for a job already: it waits for whatever runs now, too. */
+    waited = false,
   ) {
-    if (working.current) return;
+    if (working.current) {
+      // Opening or syncing the account holds it, and a review must see every note: the review
+      // opens now, says what it waits for, and is prepared when that ends. Closed meanwhile, it
+      // stays closed. An action moving money still refuses a new review.
+      if (!busyNavigableRef.current && !waited) return;
+      const shown = draft ?? shownReview.current;
+      if (!shown) return;
+      setReviewInPanel(inPanel);
+      setCompleted(undefined);
+      rfq.setMakersOpen(false);
+      setPanelPage(page);
+      const waiting = {
+        closed: false,
+        label: draft?.pending ?? en("Updating…"),
+      };
+      preparation.current = waiting;
+      setReviewState({
+        ...shown,
+        execute: undefined,
+        pending: en("Syncing your account…"),
+      });
+      reviewAfterJob.current = () => {
+        if (waiting.closed || preparation.current !== waiting) return;
+        preparation.current = undefined;
+        prepareReview(
+          action,
+          inPanel,
+          { ...shown, pending: waiting.label },
+          true,
+        );
+      };
+      return;
+    }
     const shown = draft ?? shownReview.current;
     if (!shown) return;
     const label = draft?.pending ?? en("Updating…");
@@ -4841,7 +5040,11 @@ export function PositionApp({
       access.state === "in-use-elsewhere"
     ) {
       retrySavedAccess();
-    } else setAccountPanel("open");
+    }
+    // The SEAL app with only its own copies left (its web storage was cleared): the restore
+    // steps read them.
+    else if (appShell && !savedCount && appCopies) setAccountPanel("restore");
+    else setAccountPanel("open");
   };
   const accountBusy = busy || syncing || access.state === "opening-local";
   const accountNeeded = (title: string, description: string) => (
@@ -5448,7 +5651,11 @@ export function PositionApp({
       if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
       return relay;
     };
-    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
+    return quoteSplit(
+      shares,
+      (amount) => wallet.commitsRoot(id, amount),
+      quote,
+    );
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`
@@ -7342,8 +7549,7 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
-  const needsRecovery =
-    session?.vault.access && !session.vault.recoveryVerifiedAt;
+  const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
     incoming.length > 0 ||
     (balancesShown &&
@@ -7446,10 +7652,14 @@ export function PositionApp({
    * A saved account is still opening (page load): show its loading state, not
    * the signed-out invitation, so the page doesn't flash before the overview.
    */
-  const accountOpening = !access.session && access.state === "opening-local";
+  const accountOpening =
+    !access.session &&
+    (access.state === "opening-local" || (appShell && appCopies === undefined));
   /** An account is saved here but locked: the overview keeps its layout. */
   const savedLocked =
-    !access.session && !accountOpening && access.accounts.length > 0;
+    !access.session &&
+    !accountOpening &&
+    (access.accounts.length > 0 || (appShell && !!appCopies));
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
@@ -8639,6 +8849,12 @@ export function PositionApp({
     rfq.setMakersOpen(false);
     setOrderType("market");
   };
+  /** What holds the account while a form is locked: the running job's step, else its title. */
+  const busyReason = busy
+    ? say(message || progressTitle || en("Finishing the last action…"))
+    : access.state === "opening-local"
+      ? t("Opening your account on this device…")
+      : undefined;
   const transactionProgress = (
     <div>
       {actionProgress && submission?.phase !== "ready" ? (
@@ -9456,8 +9672,12 @@ export function PositionApp({
                     )
                   : undefined
               }
-              // Typing never waits for the account's sync; a review does.
-              busy={busy || access.state === "opening-local"}
+              // Typing never waits for the account's sync, nor for a sync or an open run as a job
+              // (an unlock): a review does (`prepareReview`).
+              busy={
+                (busy && !busyNavigable) || access.state === "opening-local"
+              }
+              waiting={busyReason}
               opened={!!session}
               open={unlock}
               // Without an account, a market quote still previews the swap.
@@ -10014,6 +10234,8 @@ export function PositionApp({
               <RelayerSettings config={config} locked={busy} />
               <GasStationRpcSettings config={config} />
             </AdvancedProofBenchmarks>
+            <EthereumWalletsSettings session={access.session} />
+            <AboutPanel />
           </SettingsPage>
         )}
       </>
@@ -10202,12 +10424,15 @@ export function PositionApp({
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}
           accountOpen={Boolean(session && wallet)}
-          // The claim spends the link's own one-time wallet: it needs the main address, not the
-          // account's full sync, so it can start while that sync runs.
           busy={busy || access.state === "opening-local"}
+          // Opening or syncing the account holds it, and a review can't start meanwhile: Claim
+          // stays pressable and waits for it (`claimQueued`). Moving money still blocks it.
+          syncing={(busy && busyNavigable) || access.state === "opening-local"}
+          waiting={busyReason}
           error={claim.error && say(claim.error)}
           // The relayer claims it when it serves transfers; a wallet only when it doesn't.
           needsWallet={!relaySpends && !connection}
+          // Connecting a wallet doesn't wait for the sync; the claim's review does, by itself.
           claim={() =>
             !relaySpends && !connection ? connectWallet() : claimPendingLink()
           }
@@ -10222,6 +10447,47 @@ export function PositionApp({
             setClaim(undefined);
           }}
         />
+      )}
+      {AppWalletPanel && appWalletPanel && (
+        <Suspense fallback={null}>
+          <AppWalletPanel
+            config={config}
+            session={walletSession}
+            hasAccount={access.accounts.length > 0 || !!appCopies}
+            wallets={appWallets}
+            connectedId={connection?.providerId}
+            onAdded={(wallet) => {
+              const open = openAppWallets.current.byId;
+              open.get(wallet.injected.id)?.injected.provider.close();
+              open.set(wallet.injected.id, wallet);
+              setAppWallets((list) => [
+                ...list.filter((old) => old.address !== wallet.address),
+                wallet,
+              ]);
+              setWalletRevision((revision) => revision + 1);
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onConnect={(wallet) => {
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onRemoved={(wallet) => {
+              wallet.injected.provider.close();
+              openAppWallets.current.byId.delete(wallet.injected.id);
+              setAppWallets((list) => list.filter((old) => old !== wallet));
+              setWalletRevision((revision) => revision + 1);
+              if (connection?.providerId === wallet.injected.id)
+                void disconnect();
+            }}
+            openAccount={() => {
+              setAppWalletPanel(false);
+              if (access.accounts.length > 0 || appCopies) unlock();
+              else setAccountPanel("create");
+            }}
+            close={() => setAppWalletPanel(false)}
+          />
+        </Suspense>
       )}
       <AccountDock
         config={config}

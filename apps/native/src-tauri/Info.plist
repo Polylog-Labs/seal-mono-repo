@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>SEAL uses the camera only to scan QR codes: an address, a payment link, or your account shown by SEAL on another device. Nothing it sees leaves this device.</string>
+</dict>
+</plist>

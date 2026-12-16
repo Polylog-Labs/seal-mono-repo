@@ -1,0 +1,18 @@
+{
+  "name": "@seal/native",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "build:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app",
+    "build:mac": "npm run build:ui && tauri build --bundles app",
+    "smoke:mac": "SEAL_APP_SMOKE=1 target/release/bundle/macos/SEAL.app/Contents/MacOS/seal-app",
+    "build:ios": "npm run build:ui && tauri ios build",
+    "dev:ios": "npm run build:ui && tauri ios dev --no-dev-server-wait"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

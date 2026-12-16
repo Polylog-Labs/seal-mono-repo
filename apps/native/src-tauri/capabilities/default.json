@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: SEAL's own commands (proofs, Face ID or Touch ID unlock, account copies in the app's own folder) opening https links in the system browser, and reading the clipboard when the person taps Paste. No other file, shell or HTTP access from the page.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-prove",
+    "allow-native-info",
+    "allow-bench-prove",
+    "allow-biometric-status",
+    "allow-biometric-create",
+    "allow-biometric-unlock",
+    "allow-biometric-forget",
+    "allow-account-copy-read",
+    "allow-account-copy-write",
+    "allow-account-copies",
+    "allow-account-copies-forget",
+    "allow-smoke-report",
+    "clipboard-manager:allow-read-text",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        }
+      ]
+    }
+  ]
+}

@@ -45,6 +45,13 @@ import {
   type NewPassword,
 } from "./PasswordFields";
 import type { DeviceKey } from "../../account-session";
+import { appShell } from "../../platform/shell";
+import { RecoveryWordsSteps } from "./RecoveryWords";
+import {
+  OwnRecoveryWords,
+  broughtWords,
+  savedAccountFor,
+} from "./OwnRecoveryWords";
 import { noteDevicePassword } from "../../weak-device-password";
 import { accountError, readRecoveryBytes } from "./account-actions";
 import {
@@ -101,18 +108,7 @@ export async function recordRecoverySaved(session: Session, savedAt: number) {
   }
 }
 
-/**
- * Optional after creation. The code lets people check their download without selecting a file
- * or entering any recovery words. Previously issued sheets still work through the file picker.
- */
-export function RecoveryFileSteps({
-  config,
-  session,
-  onBusy,
-  done,
-  later,
-  start = 0,
-}: {
+type RecoveryStepsProps = {
   config: Config;
   session: Session;
   onBusy: (busy: boolean) => void;
@@ -120,7 +116,29 @@ export function RecoveryFileSteps({
   /** Leave setup now; the deposit gate asks again. */
   later?: () => void;
   start?: 0 | 1;
-}) {
+};
+
+/**
+ * Saving the recovery words. The SEAL app keeps the account itself, so it downloads nothing: the
+ * words are written down from the screen and some typed back (RecoveryWords.tsx).
+ */
+export function RecoveryFileSteps(props: RecoveryStepsProps) {
+  if (appShell) return <RecoveryWordsSteps {...props} />;
+  return <RecoveryPdfSteps {...props} />;
+}
+
+/**
+ * Optional after creation. The code lets people check their download without selecting a file
+ * or entering any recovery words. Previously issued sheets still work through the file picker.
+ */
+function RecoveryPdfSteps({
+  config,
+  session,
+  onBusy,
+  done,
+  later,
+  start = 0,
+}: RecoveryStepsProps) {
   /** 2: the check passed; print the file and delete the download. */
   const [step, setStep] = useState<0 | 1 | 2>(start);
   const [working, setWorking] = useState("");
@@ -415,8 +433,11 @@ export function CreateAccountFlow({
   onBusy,
   onCreated,
   done,
+  restore,
 }: {
   config: Config;
+  /** Words brought at signup already have an account: restore it from them instead. */
+  restore?: (words: string) => void;
   /** The device password's key, held while an account is unlocked: nothing to type. */
   device: DeviceKey | null;
   /**
@@ -459,6 +480,26 @@ export function CreateAccountFlow({
   const session = created && open?.address === created.address ? open : created;
   const account = useRef<NewAccount | undefined>(undefined);
   useEffect(() => () => discardNewAccount(account.current), []);
+  /** The app's advanced signup: recovery words the person brings (OwnRecoveryWords.tsx). */
+  const [own, setOwn] = useState("");
+  const brought = appShell ? broughtWords(own) : {};
+  const ownInvalid = appShell && !!own.trim() && !brought.phrase;
+  /** The brought words already have a SEAL account: Restore keeps its history. */
+  const [existing, setExisting] = useState(false);
+  /** Brought words with saved copies stop here, for Restore. */
+  async function freshForBrought() {
+    if (!brought.phrase) return true;
+    setWorking(en("Looking for an account with these words…"));
+    if (!(await savedAccountFor(config, brought.phrase))) return true;
+    setExisting(true);
+    return false;
+  }
+  /** Brought words are kept already: no reminder to save them. */
+  async function keepBrought(session: Session) {
+    if (!brought.phrase) return;
+    await recordRecoverySaved(session, Date.now()).catch(() => {});
+    setOwn("");
+  }
   // A cancelled second prompt can be retried with a fresh tap on iOS. Only
   // abandon an unsaved credential, never one that already protects a wallet.
   const waiting = useRef<RegisteredPasskey | undefined>(undefined);
@@ -470,21 +511,29 @@ export function CreateAccountFlow({
   useEffect(() => abandonPending, []);
   async function createWithPasskey() {
     if (working) return;
-    setWorking(en("Waiting for your passkey…"));
+    setWorking(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+    );
     setError("");
     onBusy(true);
     let made = waiting.current;
     waiting.current = undefined;
     try {
+      // Only the app takes brought words, and its Face ID prompt needs no fresh tap.
+      if (!made && !(await freshForBrought())) return;
       // Keep WebAuthn directly on the tap. No password, KDF or storage reads first.
       made ??= await registerPasskey(nextName);
       const { session, vaultKey } = await finishPasskeyAccount(
         config,
         nextName,
         made,
+        brought.phrase,
       );
       made = undefined;
       setPending(undefined);
+      await keepBrought(session);
       await onCreated(session, vaultKey);
       setCreated(session);
     } catch (failure) {
@@ -495,12 +544,14 @@ export function CreateAccountFlow({
         if (made) void forgetPasskeyCredential(made.credentialId);
         setPending(undefined);
         setError(
-          failure instanceof PasskeyUnsupportedError ||
-            failure instanceof PasskeyMismatchError
-            ? en(
-                "This passkey can’t unlock a wallet here. Use a device password instead.",
-              )
-            : accountError(failure),
+          appShell
+            ? accountError(failure)
+            : failure instanceof PasskeyUnsupportedError ||
+                failure instanceof PasskeyMismatchError
+              ? en(
+                  "This passkey can’t unlock a wallet here. Use a device password instead.",
+                )
+              : accountError(failure),
         );
       }
     } finally {
@@ -522,14 +573,19 @@ export function CreateAccountFlow({
           <p className="account-lede">
             {pending
               ? t("One more check: confirm the new passkey.")
-              : t(
-                  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                )}
+              : appShell
+                ? t(
+                    "{method} unlocks SEAL on this device. Your 24 recovery words restore your account on another one.",
+                    { method: method ?? "Face ID" },
+                  )
+                : t(
+                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                  )}
           </p>
           <button
             type="button"
             className="button primary full-width"
-            disabled={!!working}
+            disabled={!!working || ownInvalid}
             onClick={() => void createWithPasskey()}
           >
             {pending ? t("Confirm") : passkeyLabel}
@@ -545,7 +601,7 @@ export function CreateAccountFlow({
               setError("");
             }}
           >
-            {t("Use device password")}
+            {appShell ? t("Use a password instead") : t("Use device password")}
           </button>
         </div>
       )}
@@ -559,6 +615,8 @@ export function CreateAccountFlow({
             onBusy(true);
             void (async () => {
               try {
+                if (!(await freshForBrought())) return;
+                setWorking(en("Creating your account…"));
                 discardNewAccount(account.current);
                 const typed =
                   !device && asks === "current"
@@ -569,6 +627,7 @@ export function CreateAccountFlow({
                 const access = device ?? typed ?? chosen.password;
                 const pending = await prepareNewAccount(config, access, {
                   name: nextAccountName(await listAccountRecords()),
+                  phrase: brought.phrase,
                 });
                 account.current = pending;
                 const created = await finishNewAccount(pending);
@@ -578,6 +637,7 @@ export function CreateAccountFlow({
                 recordPasswordCheck(created.address);
                 account.current = undefined;
                 setCurrent("");
+                await keepBrought(created);
                 await onCreated(created, pending.rawKey, pending.device);
                 setCreated(created);
               } catch (failure) {
@@ -628,7 +688,7 @@ export function CreateAccountFlow({
           )}
           <button
             className="button primary full-width"
-            disabled={!ready || !!working}
+            disabled={!ready || !!working || ownInvalid}
           >
             {t("Create account")}
           </button>
@@ -648,6 +708,36 @@ export function CreateAccountFlow({
             </button>
           )}
         </form>
+      )}
+      {appShell && !created && mobilePasskeys !== undefined && !pending && (
+        <OwnRecoveryWords
+          value={own}
+          onChange={(value) => {
+            setOwn(value);
+            setExisting(false);
+            setError("");
+          }}
+          disabled={!!working}
+        />
+      )}
+      {existing && brought.phrase && !created && (
+        <div className="account-note" role="alert">
+          <p>
+            {t(
+              "These words already have a SEAL account. Restore it, to keep its payments and history.",
+            )}
+          </p>
+          {restore && (
+            <button
+              type="button"
+              className="button secondary full-width"
+              disabled={!!working}
+              onClick={() => restore(brought.phrase!)}
+            >
+              {t("Restore with these words")}
+            </button>
+          )}
+        </div>
       )}
       {session && (
         <RecoveryFileSteps

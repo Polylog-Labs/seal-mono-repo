@@ -1,4 +1,5 @@
 import { en } from "../../shared/i18n/core";
+import { appShell } from "./platform/shell";
 
 /**
  * SEAL runs in current desktop and Android browsers, and in Safari and every other browser on
@@ -81,12 +82,15 @@ export function standaloneApp(
   }
 }
 
-/** The WebKit storage notice for this browser, or nothing (other engines, Home Screen apps). */
+/**
+ * The WebKit storage notice for this browser, or nothing (other engines, Home Screen apps, the
+ * SEAL app, whose storage no browser policy clears).
+ */
 export function browserNotice(
   nav: NavigatorLike | undefined = typeof navigator === "undefined"
     ? undefined
     : navigator,
-  standalone = standaloneApp(),
+  standalone = appShell || standaloneApp(),
 ): BrowserNotice | undefined {
   const apple = appleWebKit(nav);
   if (!apple || standalone) return undefined;

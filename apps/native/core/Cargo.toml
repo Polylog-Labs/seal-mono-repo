@@ -1,0 +1,27 @@
+[package]
+name = "seal-app-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The SEAL app's native core: the browser prover's functions, run natively on every core and checked like the proof worker checks them"
+
+[dependencies]
+# The browser prover's own entry points (prove_transact_json, prove_batch_json,
+# prove_consolidate_json, verifies_batch): the page and the app call one function. Its
+# wasm-bindgen exports are unused off wasm32.
+seal-wasm = { path = "../../../crates/seal-wasm" }
+seal-core = { path = "../../../crates/seal-core" }
+seal-client = { path = "../../../crates/seal-client" }
+# Plonky3's `parallel` for every crate of the prover: native proofs use all cores.
+seal-agg = { path = "../../../crates/seal-agg", default-features = false, features = ["parallel"] }
+p3-maybe-rayon = { version = "=0.9.0-rc.2", features = ["parallel"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The seeded sample witness (src/sample.rs).
+rand = { version = "0.10.1", default-features = false, features = ["std_rng", "sys_rng"] }
+
+[lints.rust]
+unsafe_code = "forbid"

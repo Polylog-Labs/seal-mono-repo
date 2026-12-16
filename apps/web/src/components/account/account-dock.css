@@ -453,6 +453,32 @@
 .unlock-help strong {
   color: var(--text);
 }
+.own-recovery-words {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.own-recovery-words summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+.own-recovery-words label {
+  display: grid;
+  gap: 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.own-recovery-words textarea {
+  font: 500 14px/1.5 var(--sans);
+}
+.account-flow .own-recovery-words > p {
+  margin: 10px 0 0;
+}
 .unlock-or {
   display: flex;
   align-items: center;
@@ -602,4 +628,136 @@ main > .recovery-notice {
   min-height: 48px;
   border-radius: 15px;
   font-size: 16px;
+}
+
+/* The SEAL app's recovery words (RecoveryWords.tsx): numbered tiles reading down three columns,
+   as on the recovery PDF. Blank under a cover until shown. */
+.recovery-words-panel {
+  position: relative;
+  container-type: inline-size;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--input);
+}
+.recovery-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(8, auto);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recovery-words li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.recovery-word-number {
+  flex: none;
+  min-width: 2ch;
+  color: var(--muted);
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+/* Never cut a recovery word short: narrow panels shrink the tiles, then go to two columns. */
+.recovery-word {
+  color: var(--text);
+  font: 600 14px/1.2 var(--sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: text;
+}
+.recovery-words.concealed .recovery-word {
+  color: var(--muted);
+  filter: blur(3px);
+  opacity: 0.5;
+  user-select: none;
+}
+.recovery-words-cover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--input) 55%, transparent);
+  backdrop-filter: blur(2px);
+}
+.recovery-words-cover span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.recovery-words-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.recovery-words-tools {
+  display: inline-flex;
+  gap: 6px;
+}
+.recovery-words-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 11px/1.4 var(--sans);
+}
+.recovery-words-toggle:hover {
+  color: var(--text);
+}
+.recovery-actions {
+  display: grid;
+  gap: 8px;
+}
+.recovery-actions .text-button {
+  justify-self: center;
+}
+.account-flow .recovery-pdf-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+}
+.account-flow .recovery-pdf-note span {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 380px) {
+  .recovery-words {
+    gap: 5px;
+  }
+  .recovery-words li {
+    gap: 6px;
+    padding: 7px 7px;
+  }
+  .recovery-word-number {
+    font-size: 10px;
+  }
+  .recovery-word {
+    font-size: 13px;
+  }
+}
+@container (max-width: 300px) {
+  .recovery-words {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(12, auto);
+  }
 }

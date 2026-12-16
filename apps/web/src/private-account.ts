@@ -756,6 +756,8 @@ export async function finishPasskeyAccount(
   config: Config,
   name: string,
   { credentialId, salt, prf: registrationPrf }: RegisteredPasskey,
+  /** Recovery words the person brought (the app's advanced signup); fresh ones otherwise. */
+  phrase?: string,
 ) {
   // Creation can return a PRF result even if the next sign-in will fail. Exercise
   // the same verified assertion as a future unlock before creating any wallet.
@@ -763,7 +765,7 @@ export async function finishPasskeyAccount(
   const prf = await newPasskeyPrf({ credentialId, salt });
   let account: NewVault | undefined;
   try {
-    account = await prepareVault(config, { name });
+    account = await prepareVault(config, { name, phrase });
     const passkey = await wrapWithPrf(
       prf,
       account.rawKey,

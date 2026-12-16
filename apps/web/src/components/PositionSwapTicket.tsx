@@ -34,7 +34,12 @@ import {
   parseSlippageBps,
   SWAP_QUOTE_DEBOUNCE_MS,
 } from "../slippage";
-import { Info, SlidersHorizontal, TrendingUp } from "lucide-react";
+import {
+  Info,
+  LoaderCircle,
+  SlidersHorizontal,
+  TrendingUp,
+} from "lucide-react";
 import { TWO_PROOFS_TIP } from "../order-preparation";
 import { SwapSettingsPopover } from "./SwapSettingsPopover";
 import {
@@ -98,6 +103,8 @@ interface Props {
   busy: boolean;
   opened: boolean;
   open: () => void;
+  /** While `busy`: what the account is busy with, so a locked form says why. */
+  waiting?: string;
   marketAvailable: boolean;
   relayAvailable: boolean;
   /**
@@ -179,6 +186,7 @@ export function PositionSwapTicket({
   sendNow,
   opened,
   open,
+  waiting,
   marketAvailable,
   relayAvailable,
   review,
@@ -1134,6 +1142,16 @@ export function PositionSwapTicket({
                       : t("Get best quote")
                   : t("Review swap")}
       </button>
+      {busy && waiting && (
+        <p className="swap-waiting" role="status">
+          <LoaderCircle
+            size={14}
+            className="swap-waiting-spin"
+            aria-hidden="true"
+          />
+          <span>{waiting}</span>
+        </p>
+      )}
       <SwapPrivacyNote />
     </SwapTicket>
   );

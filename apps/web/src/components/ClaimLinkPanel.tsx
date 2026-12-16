@@ -16,6 +16,8 @@ export function ClaimLinkPanel({
   accountOpen,
   recoveryNotice,
   busy,
+  syncing = false,
+  waiting,
   progress,
   error,
   needsWallet,
@@ -32,6 +34,10 @@ export function ClaimLinkPanel({
   accountOpen: boolean;
   recoveryNotice?: ReactNode;
   busy: boolean;
+  /** `busy` only opening or syncing the account: Claim waits for it rather than being blocked. */
+  syncing?: boolean;
+  /** What the account is busy with, when that blocks Claim. */
+  waiting?: string;
   progress?: ReactNode;
   error?: string;
   /** No relayer: the claim needs a connected wallet to pay the gas. */
@@ -77,13 +83,27 @@ export function ClaimLinkPanel({
               {needsWallet && <RelayerDownNotice />}
               <button
                 className="button primary full-width"
-                disabled={busy}
+                disabled={busy && !syncing}
                 onClick={claim}
               >
                 {needsWallet
                   ? t("Connect wallet to claim")
                   : t("Claim to my balance")}
               </button>
+              {syncing && (
+                <p className="claim-link-wait" role="status">
+                  {t(
+                    "Your account is still syncing. Press Claim now and its review opens as soon as that's done.",
+                  )}
+                </p>
+              )}
+              {busy && !syncing && (
+                <p className="claim-link-wait" role="status">
+                  {waiting
+                    ? t("Waiting for: {task}", { task: waiting })
+                    : t("Another action is finishing. Claim when it's done.")}
+                </p>
+              )}
               <p>
                 {t("Anyone with this link can claim it, so claim it now.")}{" "}
                 {needsWallet

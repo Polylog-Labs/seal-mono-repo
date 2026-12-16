@@ -195,4 +195,7 @@ export async function clearAccountData(verification: RemovalVerification) {
   await (await import("./account-session")).clearUnlockSession();
   for (const storage of webStorages()) clearStorage(storage);
   await Promise.all((await sealDatabases()).map(deleteDatabase));
+  // The SEAL app's own copies of every account, too.
+  if (import.meta.env.VITE_SHELL === "app")
+    await (await import("./platform/native")).forgetAccountCopies();
 }

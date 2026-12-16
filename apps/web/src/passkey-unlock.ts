@@ -15,8 +15,15 @@
  *
  * The 24 words are never derived from or kept by the passkey. No assertion, PRF output or key
  * leaves the browser; there is no server to check the signature, so the PRF output is the secret.
+ *
+ * The SEAL app's pages aren't a website a passkey could name. There the same 32 bytes come from
+ * the Keychain: HMAC-SHA256 of the salt under a random secret that only Face ID or Touch ID
+ * releases (apps/native/keychain), and the "credential id" names that secret. The access record,
+ * the wrap and every flow built on them are the same, so a passkey-only account (version 3) is
+ * a Face ID or Touch ID only account in the app.
  */
-import { en } from "../../shared/i18n/core";
+import { appShell } from "./platform/shell";
+import { en, t } from "../../shared/i18n/core";
 import { decodeBase64, encodeBase64, type SealedBytes } from "./account-file";
 
 export const PASSKEY_UNLOCK_VERSION = 1;
@@ -38,19 +45,27 @@ export interface PasskeyUnlock {
 
 /** The passkey couldn't give the encryption key (no PRF): nothing was turned on. */
 export class PasskeyUnsupportedError extends Error {
-  constructor() {
-    super(
-      en(
-        "This browser’s passkeys can’t protect an encryption key, so passkey unlock isn’t available here. Your device password still unlocks the account.",
-      ),
-    );
+  constructor(
+    message = appShell
+      ? en(
+          "Face ID or Touch ID isn’t available on this device right now. Turn it on in the device’s settings, or use a password instead.",
+        )
+      : en(
+          "This browser’s passkeys can’t protect an encryption key, so passkey unlock isn’t available here. Your device password still unlocks the account.",
+        ),
+  ) {
+    super(message);
     this.name = "PasskeyUnsupportedError";
   }
 }
 /** The person cancelled the prompt, or it timed out. */
 export class PasskeyCancelledError extends Error {
   constructor() {
-    super(en("The passkey prompt was closed. Nothing was changed."));
+    super(
+      appShell
+        ? en("Face ID or Touch ID was cancelled. Nothing was changed.")
+        : en("The passkey prompt was closed. Nothing was changed."),
+    );
     this.name = "PasskeyCancelledError";
   }
 }
@@ -58,9 +73,13 @@ export class PasskeyCancelledError extends Error {
 export class PasskeyMismatchError extends Error {
   constructor() {
     super(
-      en(
-        "This passkey no longer opens this account. Unlock with your device password, then turn passkey unlock on again in Settings.",
-      ),
+      appShell
+        ? en(
+            "Face ID or Touch ID no longer opens this account: the faces or fingerprints on this device changed. Unlock with your password or your 24 recovery words, then turn it on again in Settings.",
+          )
+        : en(
+            "This passkey no longer opens this account. Unlock with your device password, then turn passkey unlock on again in Settings.",
+          ),
     );
     this.name = "PasskeyMismatchError";
   }
@@ -191,11 +210,19 @@ export async function unwrapWithPrf(
 // The browser side.
 
 /** The name people know this device's passkey by: "Face ID" on an iPhone, say. */
-export type PasskeyMethod = "Face ID" | "Touch ID" | "Windows Hello" | null;
+export type PasskeyMethod =
+  | "Face ID"
+  | "Touch ID"
+  | "Optic ID"
+  | "Windows Hello"
+  | null;
+/** The SEAL app: what the device said it has (passkeySupported asks), once it has. */
+let appBiometrics: { method: PasskeyMethod; ready: boolean } | undefined;
 export function passkeyMethod(
   agent = globalThis.navigator?.userAgent ?? "",
   touch = globalThis.navigator?.maxTouchPoints ?? 0,
 ): PasskeyMethod {
+  if (appShell && appBiometrics?.method) return appBiometrics.method;
   // iPadOS reports itself as a Mac; a Mac has no touch screen.
   if (/iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && touch > 1))
     return "Face ID";
@@ -204,9 +231,13 @@ export function passkeyMethod(
   return null;
 }
 
-/** The page can make a passkey for its own hostname (not an IP address, not in a frame). */
+/**
+ * The page can make a passkey for its own hostname (not an IP address, not in a frame). Never in
+ * the SEAL app: its page is served from inside the app, not from a website a passkey could name.
+ */
 function usableOrigin() {
   if (
+    appShell ||
     typeof window === "undefined" ||
     !globalThis.isSecureContext ||
     !globalThis.PublicKeyCredential ||
@@ -227,6 +258,16 @@ let support: Promise<boolean> | undefined;
  */
 export function passkeySupported(): Promise<boolean> {
   support ??= (async () => {
+    if (import.meta.env.VITE_SHELL === "app") {
+      try {
+        appBiometrics = await (
+          await import("./platform/native")
+        ).biometricStatus(true);
+        return appBiometrics.ready;
+      } catch {
+        return false;
+      }
+    }
     if (!usableOrigin()) return false;
     const credential = PublicKeyCredential as typeof PublicKeyCredential & {
       getClientCapabilities?: () => Promise<Capabilities>;
@@ -282,8 +323,31 @@ function ceremonyError(error: unknown): never {
   throw error;
 }
 
+/**
+ * The SEAL app's Face ID or Touch ID, as a passkey ceremony would end: its 32 bytes, or the
+ * passkey errors (cancelled, changed, unavailable).
+ */
+async function appBiometric(
+  run: (native: typeof import("./platform/native")) => Promise<Uint8Array>,
+) {
+  const native = await import("./platform/native");
+  try {
+    return await run(native);
+  } catch (error) {
+    const failure = native.biometricFailure(error);
+    if (failure === "cancelled") throw new PasskeyCancelledError();
+    if (failure === "missing") throw new PasskeyMismatchError();
+    if (failure === "unavailable") throw new PasskeyUnsupportedError();
+    throw error;
+  }
+}
+
 /** Asks the platform to drop a passkey SEAL no longer uses, where it can. Never fails. */
 export async function forgetPasskeyCredential(credentialId: string) {
+  if (import.meta.env.VITE_SHELL === "app") {
+    const native = await import("./platform/native");
+    return native.biometricForget(credentialId).catch(() => {});
+  }
   const signal = (
     globalThis.PublicKeyCredential as unknown as {
       signalUnknownCredential?: (options: {
@@ -305,6 +369,11 @@ export async function forgetPasskeyCredential(credentialId: string) {
 
 /** One verified sign-in with the account's passkey: its PRF output on `salt`. */
 async function assertPrf(credentialId: string, salt: Uint8Array) {
+  if (import.meta.env.VITE_SHELL === "app")
+    // Completes "SEAL is trying to …" in the Touch ID prompt.
+    return appBiometric((native) =>
+      native.biometricUnlock(credentialId, salt, t("unlock your account")),
+    );
   const challenge = crypto.getRandomValues(new Uint8Array(32));
   let credential: Credential | null;
   try {
@@ -362,6 +431,23 @@ export async function createPasskey(account: {
 export async function registerPasskey(
   name: string,
 ): Promise<RegisteredPasskey> {
+  if (import.meta.env.VITE_SHELL === "app") {
+    // A new Keychain secret, opened once with Face ID or Touch ID before anything relies on it.
+    const credentialId = encodeBase64(
+      crypto.getRandomValues(new Uint8Array(16)),
+    );
+    const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+    const prf = await appBiometric((native) =>
+      native.biometricCreate(
+        credentialId,
+        salt,
+        t("turn on {method} for your account", {
+          method: passkeyMethod() ?? "Face ID",
+        }),
+      ),
+    );
+    return { credentialId, salt, prf };
+  }
   if (!usableOrigin()) throw new PasskeyUnsupportedError();
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   let credential: Credential | null;

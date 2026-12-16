@@ -1,0 +1,45 @@
+/* Moving an account between SEAL apps by QR codes (AccountTransfer.tsx). */
+.account-transfer .transfer-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.account-transfer .transfer-steps li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.account-transfer .transfer-steps svg {
+  flex: none;
+  position: relative;
+  top: 2px;
+  color: var(--blue);
+}
+.account-transfer .frames-qr {
+  margin: 6px 0;
+}
+.frames-qr-count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.account-transfer .transfer-check {
+  margin: 4px 0;
+  color: var(--text);
+  font: 700 34px/1.1 var(--mono);
+  letter-spacing: 0.06em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-check-inline {
+  color: var(--text);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+.account-transfer .frame-scanner {
+  margin: 0;
+}
