@@ -1,13 +1,13 @@
-/* In the macOS app the sidebar gives way to the compact
-   toolbar in narrow windows and to the same tab bar as iPhone at phone width. */
+/* Shared by the desktop site and the Mac app. Narrow windows keep a compact
+   toolbar before switching to the same tab bar as an iPhone. */
 @media (min-width: 761px) {
-  :root:has(.app-shell[data-platform="macos"]) {
+  :root:has(.app-shell[data-layout="desktop"]) {
     --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --display: var(--sans);
     --nav-height: 58px;
     font-family: var(--sans);
   }
-  .app-shell[data-platform="macos"] {
+  .app-shell[data-layout="desktop"] {
     --page-top: 20px;
     --sidebar: 202px;
   }
@@ -157,13 +157,13 @@
   .mac-sidebar + .main-column .app-body > main {
     padding-inline: 24px;
   }
-  .app-shell[data-platform="macos"] .storage-reminder {
+  .app-shell[data-layout="desktop"] .storage-reminder {
     position: static;
     box-shadow: none;
     width: auto;
     margin-block: 16px;
   }
-  .app-shell[data-platform="macos"] .overview-top > .balance-card {
+  .app-shell[data-layout="desktop"] .overview-top > .balance-card {
     min-height: 0;
     padding: 22px 24px 18px;
     background:
@@ -171,30 +171,30 @@
       var(--card-edge-gradient) border-box;
     box-shadow: none;
   }
-  .app-shell[data-platform="macos"] .balance-label {
+  .app-shell[data-layout="desktop"] .balance-label {
     margin-top: 20px;
   }
   /* Give the amount more breathing room as the window grows. Keep the
      invitation and locked states compact and fixed through startup. */
-  .app-shell[data-platform="macos"] .overview-top > [data-overview-balance] {
+  .app-shell[data-layout="desktop"] .overview-top > [data-overview-balance] {
     --balance-space: clamp(6px, 1.2vh, 14px);
     padding-block: calc(22px + var(--balance-space))
       calc(18px + var(--balance-space));
   }
-  .app-shell[data-platform="macos"]
+  .app-shell[data-layout="desktop"]
     [data-overview-balance]
     :is(.balance-label, .balance-card-bottom) {
     margin-top: calc(20px + var(--balance-space));
   }
-  .app-shell[data-platform="macos"] .balance-card-bottom {
+  .app-shell[data-layout="desktop"] .balance-card-bottom {
     margin-top: 20px;
     padding-block: 15px 12px;
   }
-  .app-shell[data-platform="macos"] .balance-card-spacer {
+  .app-shell[data-layout="desktop"] .balance-card-spacer {
     flex-basis: 0;
   }
   /* Keep the failed sync and its retry together at the minimum window height. */
-  .app-shell[data-platform="macos"] .peace-card:has(.balance-retry) {
+  .app-shell[data-layout="desktop"] .peace-card:has(.balance-retry) {
     justify-content: center;
     & .privacy-mascot {
       display: none;
@@ -218,21 +218,21 @@
       max-width: 100%;
     }
   }
-  .app-shell[data-platform="macos"] .overview-top .peace-text .text-button {
+  .app-shell[data-layout="desktop"] .overview-top .peace-text .text-button {
     white-space: normal;
     text-align: start;
   }
-  .app-shell[data-platform="macos"] .orders-empty {
+  .app-shell[data-layout="desktop"] .orders-empty {
     padding-block: 20px;
   }
   /* The toolbar, sidebar and asset rows already offer these actions. Only
      reserve a second column for a message that needs attention. */
-  .app-shell[data-platform="macos"]
+  .app-shell[data-layout="desktop"]
     .overview-top
     > .peace-card[data-all-clear] {
     display: none;
   }
-  .app-shell[data-platform="macos"]
+  .app-shell[data-layout="desktop"]
     .overview-top:not(
       :has(> .account-intro, > .peace-card:not([data-all-clear]))
     ) {
@@ -244,7 +244,7 @@
 /* The setup or unlock form takes the invitation's place. Keep the sidebar
    and account card in the same coordinates while a panel opens and closes. */
 @media (min-width: 1021px) {
-  .app-shell[data-platform="macos"]
+  .app-shell[data-layout="desktop"]
     .app-body:has(> main .overview-top :is(.balance-locked, .balance-welcome)) {
     --account-panel: clamp(360px, 34vw, 440px);
     display: grid;
@@ -327,7 +327,7 @@
 
 /* A docked sheet never changes the user's sidebar preference. */
 @media (min-width: 1021px) {
-  .app-shell[data-platform="macos"][data-sidebar="collapsed"] {
+  .app-shell[data-layout="desktop"][data-sidebar="collapsed"] {
     --sidebar: 72px;
     & .mac-sidebar .nav-item,
     & .sidebar-header {
@@ -350,7 +350,7 @@
 
   /* The address already has a slot beside Receive. Let the QR renderer
      choose whole device pixels per module within a smaller square. */
-  .app-shell[data-platform="macos"] .transfers-page {
+  .app-shell[data-layout="desktop"] .transfers-page {
     & .shield-main {
       grid-template-columns: minmax(0, min(470px, 48%)) minmax(0, 1fr);
     }
@@ -370,7 +370,7 @@
   }
 }
 @media (min-width: 1021px) and (max-width: 1600px) {
-  .app-shell[data-platform="macos"]
+  .app-shell[data-layout="desktop"]
     .app-body:has(.dock-panel:not([hidden]))
     > main
     .overview-top:has(> .peace-card:not([data-all-clear])):not(

@@ -1,4 +1,4 @@
-import { PHONE_QUERY } from "../../../shared/use-phone-layout";
+import { PHONE_QUERY, usePhonePage } from "../../../shared/use-phone-layout";
 import {
   startTransition,
   useOptimistic,
@@ -42,6 +42,7 @@ import { useMacApp } from "../platform/use-mac-app";
 import type { MacAction } from "../platform/mac-menu";
 import { currentLocale, en, plural, say, t } from "../../../shared/i18n/core";
 import "./app-shell.css";
+import "./desktop.css";
 export function AppShell({
   config,
   page,
@@ -123,11 +124,12 @@ export function AppShell({
   );
   /** "More ⌄": the bar's secondary pages, always there on wide screens. */
   const secondary = items.filter((item) => SECONDARY.includes(item.page));
-  const { mac, sidebar, collapsed, toggle } = useMacLayout();
+  const mac = useMacApp();
+  const { desktop, sidebar, collapsed, toggle } = useDesktopLayout();
   const sidebarAction = collapsed ? t("Expand sidebar") : t("Collapse sidebar");
   // Wait for the host before showing a toolbar that would move to the sidebar.
   const held = bootHeld || faceIdPending || mac === undefined;
-  // With the Mac sidebar the network button is always visible and labels the demo.
+  // With the desktop sidebar the network button is always visible and labels the demo.
   const environment = sandbox ? !sidebar : config.chainId === 11155111;
   const fit = useNavFit(
     tabs.map((item) => item.page).join(),
@@ -293,6 +295,7 @@ export function AppShell({
   return (
     <div
       data-platform={mac ? "macos" : undefined}
+      data-layout={desktop ? "desktop" : undefined}
       data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
@@ -736,8 +739,8 @@ function useNavFit(
 }
 
 const SIDEBAR_KEY = "seal:sidebar";
-function useMacLayout() {
-  const mac = useMacApp();
+function useDesktopLayout() {
+  const desktop = !usePhonePage();
   const [wide, setWide] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const toggle = () => {
@@ -750,7 +753,7 @@ function useMacLayout() {
     }
   };
   useLayoutEffect(() => {
-    if (!mac) return;
+    if (!desktop) return;
     try {
       setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "collapsed");
     } catch {
@@ -761,6 +764,6 @@ function useMacLayout() {
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
-  }, [mac]);
-  return { mac, sidebar: mac === true && wide, collapsed, toggle };
+  }, [desktop]);
+  return { desktop, sidebar: desktop && wide, collapsed, toggle };
 }

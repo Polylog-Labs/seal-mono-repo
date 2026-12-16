@@ -65,11 +65,7 @@ import {
 import { listedAsOrder, summaryRow, swapRow } from "./activity-swaps";
 import { blendedAssetApy, formatAssetApy } from "./asset-yield";
 import { AssetList, RefreshBalances } from "./components/AssetList";
-import {
-  AssetYieldDialog,
-  AssetYieldEntry,
-  yieldActionTitle,
-} from "./components/AssetYield";
+import { AssetYieldEntry, yieldActionTitle } from "./components/AssetYield";
 import { EmptyState } from "./components/EmptyState";
 import { StatusPage } from "./components/status/StatusPage";
 import { GasStationPage } from "./components/gas-station/GasStationPage";
@@ -469,8 +465,11 @@ import { BackupReminder } from "./components/BackupReminder";
 import { PaymentFileButton } from "./components/PaymentFileButton";
 import { PaymentDocument } from "./components/PaymentDocument";
 import { appShell } from "./platform/shell";
-import { useMacApp } from "./platform/use-mac-app";
-import { useMobileLayout, usePhoneLayout } from "../../shared/use-phone-layout";
+import {
+  useMobileLayout,
+  usePhoneLayout,
+  usePhonePage,
+} from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -1244,7 +1243,6 @@ export function PositionApp({
   const [actionDialog, setActionDialog] = useState<
     FundsAction | "receive" | "address" | "request" | "aave-yield"
   >();
-  const [yieldAsset, setYieldAsset] = useState<TokenSymbol>();
   /**
    * The review under way began in the overview's Positions and notes section (a conversion, or a
    * combine there): it shows in that section's panel, in the conversion ticket's place.
@@ -4899,7 +4897,6 @@ export function PositionApp({
   function navigate(next: Page) {
     if (busy && !busyNavigable) return;
     setActionDialog(undefined);
-    setYieldAsset(undefined);
     setPage(next);
     setError("");
     // A sync running meanwhile keeps its own status line.
@@ -4952,7 +4949,6 @@ export function PositionApp({
     );
     setCompleted(undefined);
     setReceivedFile(undefined);
-    setYieldAsset(undefined);
     setActionDialog(action);
   }
   /**
@@ -7710,15 +7706,14 @@ export function PositionApp({
       (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
   const mobile = useMobileLayout();
-  const mac = Boolean(useMacApp());
-  const signedOutOverview = !access.session && (mobile || appShell);
+  const desktop = !usePhonePage();
+  const signedOutOverview = !access.session;
   const savedLocked =
     !access.session &&
     !accountOpening &&
     (access.accounts.length > 0 || (appShell && !!appCopies));
   const firstVisit = !access.session && !accountOpening && !savedLocked;
-  // A narrow Mac window still uses the single desktop signup action.
-  const desktopSetup = firstVisit && (mac || !mobile);
+  const desktopSetup = firstVisit && desktop;
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
@@ -7823,9 +7818,7 @@ export function PositionApp({
             ? t("Balance locked")
             : t("Open an account")
       }
-      onLockedClick={
-        accountBusy || (mac && !phoneOverview) ? undefined : unlock
-      }
+      onLockedClick={accountBusy || desktop ? undefined : unlock}
       welcome={
         firstVisit
           ? {
@@ -8722,15 +8715,12 @@ export function PositionApp({
   );
   const detailAave = detailToken && aaveFor(detailToken.symbol);
   const detailIdle = detailAave && idleFor(detailAave);
-  const yieldVault = yieldAsset && aaveFor(yieldAsset);
-  const idleVault = yieldVault && idleFor(yieldVault);
   function startYieldConversion(
     from: PoolPosition,
     to: PoolPosition,
     all = false,
   ) {
     selectOperation("convert");
-    setYieldAsset(undefined);
     setSource(from.id);
     setDestination(to.id);
     setError("");
@@ -9475,7 +9465,7 @@ export function PositionApp({
       }
       onDeposit={
         busy ||
-        (mac && page === "overview" && !access.session) ||
+        (desktop && page === "overview" && !access.session) ||
         (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
@@ -9488,7 +9478,7 @@ export function PositionApp({
               }
             }
       }
-      walletButton={mac && !access.session ? null : walletButton}
+      walletButton={desktop && !access.session ? null : walletButton}
       notifications={
         <NotificationsMenu
           session={session}
@@ -9617,7 +9607,7 @@ export function PositionApp({
                   {phoneOverview && protectFunds && recoveryNotice}
                   {/* The balance already shows sync progress. Keep the asset list
                       and the Mac's full-width balance in place while it loads. */}
-                  {!((phoneOverview || mac) && status.kind === "syncing") &&
+                  {!((phoneOverview || desktop) && status.kind === "syncing") &&
                     statusCard}
                 </>
               }
@@ -9686,10 +9676,7 @@ export function PositionApp({
                     }
                     loading={balancesLoading}
                     onSelect={(symbol) => {
-                      if (busy || detail.open(symbol)) return;
-                      const aave = aaveFor(symbol);
-                      if (aave && idleFor(aave)) setYieldAsset(symbol);
-                      else selectAsset("withdraw", symbol);
+                      if (!busy) detail.open(symbol);
                     }}
                     onAction={selectAsset}
                     heading={t("Your assets")}
@@ -10402,36 +10389,6 @@ export function PositionApp({
           </SettingsPage>
         )}
       </>
-      {yieldAsset && yieldVault && idleVault && session && (
-        <AssetYieldDialog
-          symbol={yieldAsset}
-          decimals={yieldVault.decimals}
-          idle={balances[idleVault.id]?.assets ?? 0n}
-          earning={balances[yieldVault.id]?.assets ?? 0n}
-          aaveRate={formatAssetApy(aaveApy(yieldVault))}
-          aaveApy={aaveApy(yieldVault)}
-          hidden={hidden}
-          close={() => setYieldAsset(undefined)}
-          deposit={() => {
-            setSource(yieldVault.id);
-            openAction("deposit");
-          }}
-          withdraw={() => {
-            setYieldAsset(undefined);
-            selectAsset("withdraw", yieldAsset);
-          }}
-          send={() => {
-            setYieldAsset(undefined);
-            selectAsset("send", yieldAsset);
-          }}
-          convert={(earn) =>
-            startYieldConversion(
-              earn ? idleVault : yieldVault,
-              earn ? yieldVault : idleVault,
-            )
-          }
-        />
-      )}
       {actionModal && !flowInPanel && (
         <Modal
           active={

@@ -478,7 +478,6 @@ for (const width of [390, 1280]) {
   test(`Overview proves Aave conversions and shows the balance-weighted yield at ${width}px`, async ({
     page,
   }) => {
-    const mobile = width === 390;
     await page.setViewportSize({ width, height: 844 });
     await setup(page);
     await page.goto("/sandbox#overview");
@@ -486,40 +485,28 @@ for (const width of [390, 1280]) {
     const name = asset.getByRole("button", { name: /^USDT/ });
     const apy = asset.getByRole("cell").nth(2);
     const dialog = page.getByRole("dialog");
-    const details = mobile
-      ? page.getByRole("region", { name: "Tether USD" })
-      : dialog;
-    const totals = details.locator(
-      mobile ? ".asset-page-rate" : ".asset-yield-totals",
-    );
+    const details = page.getByRole("region", { name: "Tether USD" });
+    const totals = details.locator(".asset-page-rate");
     const earn = details.getByRole("button", { name: "Earn with Aave" });
     const stop = details.getByRole("button", {
       name: "Stop earning",
       exact: true,
     });
     async function checkOverview(rate: string) {
-      if (mobile) {
-        // Finishing a conversion updates the asset screen in place.
-        await expect(dialog).toHaveCount(0);
-        await expect(totals).toContainText(rate);
-        await page
-          .getByRole("banner")
-          .getByRole("button", { name: "Back" })
-          .click();
-        await expect(name).toBeFocused();
-      }
+      // Finishing a conversion updates the asset screen in place.
+      await expect(dialog).toHaveCount(0);
+      await expect(totals).toContainText(rate);
+      await page
+        .getByRole("banner")
+        .getByRole("button", { name: "Back" })
+        .click();
+      await expect(name).toBeFocused();
       await expect(apy).toHaveText(rate);
     }
     await name.click();
-    if (mobile) {
-      await expect(dialog).toHaveCount(0);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("USDT");
-      await expect(earn).toHaveCount(0);
-    } else {
-      await expect(dialog).toHaveAccessibleName("USDT");
-      expect((await dialog.boundingBox())!.height).toBeLessThan(510);
-      await expect(earn).toBeDisabled();
-    }
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("USDT");
+    await expect(earn).toHaveCount(0);
     await expect(totals).toContainText("4.08%");
     await expect(details.getByText("0.00% APY", { exact: true })).toBeVisible();
     await stop.click();
@@ -545,8 +532,7 @@ for (const width of [390, 1280]) {
     await page.reload();
     await name.click();
     await expect(totals).toContainText("0.00%");
-    if (mobile) await expect(stop).toHaveCount(0);
-    else await expect(stop).toBeDisabled();
+    await expect(stop).toHaveCount(0);
     await earn.click();
     await dialog.getByRole("radio", { name: /Wallet/ }).check();
     await dialog.getByLabel("Amount in USDT").fill("100");

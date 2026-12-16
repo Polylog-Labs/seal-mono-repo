@@ -55,7 +55,6 @@ import { blendedAssetApy } from "../asset-yield";
 import { appShell } from "../platform/shell";
 import { AccountAvatar } from "../components/account/AccountAvatar";
 import { AssetList, RefreshBalances } from "../components/AssetList";
-import { AssetYieldDialog } from "../components/AssetYield";
 import { DemoAssetYieldConversion } from "./DemoAssetYieldConversion";
 import { DemoDepositAddress } from "./DemoDepositAddress";
 import { deferred } from "../components/deferred";
@@ -270,7 +269,7 @@ export default function PreviewApp({
   );
   const [assetYield, setAssetYield] = useState<{
     token: TokenSymbol;
-    earn?: boolean;
+    earn: boolean;
     /** Opened from the nudge: start with all idle funds. */
     all?: boolean;
   }>();
@@ -1008,15 +1007,7 @@ export default function PreviewApp({
                 onEarn={(symbol) =>
                   setAssetYield({ token: symbol, earn: true, all: true })
                 }
-                onSelect={(symbol) => {
-                  if (detail.open(symbol)) return;
-                  const token = demoTokens.find(
-                    (item) => item.symbol === symbol,
-                  );
-                  if (token?.mode === "aave")
-                    setAssetYield({ token: token.symbol });
-                  else if (token) open("withdraw", token.symbol);
-                }}
+                onSelect={detail.open}
               />
             )}
             activity={
@@ -1338,63 +1329,35 @@ export default function PreviewApp({
           />
         </Suspense>
       )}
-      {assetYield &&
-        yieldToken &&
-        (assetYield.earn === undefined ? (
-          <AssetYieldDialog
-            symbol={yieldToken.symbol}
-            decimals={yieldToken.decimals}
-            idle={idleBalance(yieldToken.symbol)}
-            earning={earningBalance(yieldToken.symbol)}
-            aaveRate={rateText(yieldToken.symbol)}
-            aaveApy={aaveApy(yieldToken.symbol)}
-            hidden={hidden}
-            close={() => setAssetYield(undefined)}
-            deposit={() => {
-              delete actionDrafts.current.deposit;
-              open("deposit", yieldToken.symbol);
-            }}
-            withdraw={() => {
-              delete actionDrafts.current.withdraw;
-              open("withdraw", yieldToken.symbol);
-            }}
-            send={() => {
-              delete actionDrafts.current.send;
-              open("send", yieldToken.symbol);
-            }}
-            convert={(earn) =>
-              setAssetYield({ token: yieldToken.symbol, earn })
-            }
-          />
-        ) : (
-          <DemoAssetYieldConversion
-            symbol={yieldToken.symbol}
-            decimals={yieldToken.decimals}
-            earn={assetYield.earn}
-            balance={
-              assetYield.earn
-                ? idleBalance(yieldToken.symbol)
-                : earningBalance(yieldToken.symbol)
-            }
-            hidden={hidden}
-            proving={proving}
-            initialAmount={
-              assetYield.all
-                ? decimalUnits(
-                    idleBalance(yieldToken.symbol),
-                    yieldToken.decimals,
-                  )
-                : undefined
-            }
-            close={() => {
-              proving.cancel();
-              setAssetYield(undefined);
-            }}
-            confirm={(value) =>
-              finishYieldConversion(yieldToken.symbol, assetYield.earn!, value)
-            }
-          />
-        ))}
+      {assetYield && yieldToken && (
+        <DemoAssetYieldConversion
+          symbol={yieldToken.symbol}
+          decimals={yieldToken.decimals}
+          earn={assetYield.earn}
+          balance={
+            assetYield.earn
+              ? idleBalance(yieldToken.symbol)
+              : earningBalance(yieldToken.symbol)
+          }
+          hidden={hidden}
+          proving={proving}
+          initialAmount={
+            assetYield.all
+              ? decimalUnits(
+                  idleBalance(yieldToken.symbol),
+                  yieldToken.decimals,
+                )
+              : undefined
+          }
+          close={() => {
+            proving.cancel();
+            setAssetYield(undefined);
+          }}
+          confirm={(value) =>
+            finishYieldConversion(yieldToken.symbol, assetYield.earn, value)
+          }
+        />
+      )}
       {dialog?.kind === "swap" && swapDraft?.kind === "limit" && (
         <DemoLimitOrderDialog
           active={page === "swap"}

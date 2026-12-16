@@ -398,7 +398,7 @@ export function BalanceCard(props: BalanceCardProps) {
       </div>
       {firstVisit && <LegalLinks />}
       {props.unavailableAction ||
-        (!compact && !firstVisit && !((mobile || appShell) && locked) && (
+        (!compact && !firstVisit && !locked && (
           <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
         ))}
     </section>

@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { t, say } from "../../../shared/i18n/core";
-import { useMobileLayout } from "../../../shared/use-phone-layout";
 import { ASSETS } from "../assets";
 import { blendedAssetApy, dailyAssetEarnings } from "../asset-yield";
 import { formatTokenAmount, formatTokenNumber } from "../token-amount";
@@ -23,7 +22,6 @@ import "./asset-page.css";
 /** A detail belongs to one open account. No address, symbol or amount goes
  * into the URL or browser history. Return to the row that opened it. */
 export function useAssetPage(scope: object | string | undefined) {
-  const mobile = useMobileLayout();
   const [selection, setSelection] = useState<{
     scope: typeof scope;
     symbol: TokenSymbol;
@@ -78,11 +76,10 @@ export function useAssetPage(scope: object | string | undefined) {
     symbol: active?.symbol,
     back,
     open(symbol: TokenSymbol) {
-      if ((!mobile && !appShell) || !scope) return false;
+      if (!scope) return;
       if (!appShell)
         history.pushState({ ...history.state, sealDetail: true }, "");
       setSelection({ scope, symbol, scroll: window.scrollY });
-      return true;
     },
   };
 }
