@@ -154,11 +154,10 @@ import { useSealOwners } from "./seal-owners";
 import { usePaymentAlerts } from "./use-payment-alerts";
 import {
   markPaymentsSeen,
-  paymentsDetail,
-  paymentsTitle,
   unmarkPaymentSeen,
   type ArrivedPayment,
 } from "./payment-arrivals";
+import { PaymentNotice } from "./components/PaymentNotice";
 import { AccountNotification } from "./components/AccountNotification";
 import {
   CLAIM_FEE_NOTE,
@@ -2243,7 +2242,7 @@ export function PositionApp({
     return connection.signer;
   }
   /** Payments that arrive by themselves: a chime, a notice and the bell (payment-arrivals.ts). */
-  const paymentAlerts = usePaymentAlerts(session?.address);
+  const paymentAlerts = usePaymentAlerts(session?.address, page === "overview");
   const owners = useSealOwners({
     session,
     wallet,
@@ -9526,10 +9525,15 @@ export function PositionApp({
           }}
         />
         {paymentAlerts.notice && (
-          <AccountNotification
-            message={say(paymentsTitle(paymentAlerts.notice))}
-            detail={say(paymentsDetail(paymentAlerts.notice))}
+          <PaymentNotice
             payments={paymentAlerts.notice}
+            openActivity={() => {
+              paymentAlerts.clear();
+              setActivityScope("mine");
+              setActivityFilter("all");
+              setActivityOpen(undefined);
+              navigate("activity");
+            }}
             dismiss={paymentAlerts.dismissNotice}
           />
         )}

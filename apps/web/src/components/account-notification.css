@@ -18,7 +18,23 @@
     0 18px 48px #00102a30;
   font-size: 13px;
   line-height: 1.5;
-  animation: payment-toast-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  animation: payment-toast-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+  touch-action: pan-y pinch-zoom;
+}
+.payment-toast-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: inherit;
+  z-index: 1;
+}
+.payment-toast-open:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -4px;
 }
 .payment-toast-tokens {
   position: relative;
@@ -73,12 +89,17 @@
   overflow-wrap: anywhere;
 }
 .toast.payment-toast .icon-button {
+  position: relative;
+  z-index: 2;
   flex: none;
   margin: -6px -2px 0 0;
 }
 @media (max-width: 760px) {
   .toast.payment-toast {
     width: auto;
+    bottom: calc(
+      var(--mobile-nav-space, 58px + env(safe-area-inset-bottom, 0px)) + 16px
+    );
   }
 }
 @keyframes payment-toast-in {

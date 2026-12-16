@@ -1,6 +1,7 @@
 import { PHONE_QUERY } from "../../../shared/use-phone-layout";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../../shared/i18n/core";
+import { useBottomBounce } from "./use-bottom-bounce";
 import "./pull-to-refresh.css";
 
 /** How far the page moves down (after resistance) for the ring to close. */
@@ -26,6 +27,7 @@ export function PullToRefresh({
 }: {
   onRefresh: () => Promise<unknown>;
 }) {
+  useBottomBounce();
   const [pull, setPull] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [ready, setReady] = useState(false);
@@ -140,7 +142,7 @@ export function PullToRefresh({
       // A dialog, a field or a sideways row has its own gestures.
       if (
         target?.closest(
-          "dialog, [role=dialog], .dock-panel, input, textarea, select, .quick-actions",
+          "dialog, [role=dialog], .dock-panel, input, textarea, select, .quick-actions, .payment-toast",
         )
       )
         return;

@@ -265,6 +265,36 @@ function pullGesture(card: Locator) {
     }, steps);
 }
 
+test("the Overview bottom edge yields slightly and respects Reduce Motion @phone", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await installPool(page, mock);
+  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  const main = page.locator("#main-content");
+  await expect(main.getByTestId("asset-USDT")).toBeVisible();
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(0);
+  const drag = pullGesture(main);
+  await drag("start", -100);
+  const shift = await main.evaluate((el) =>
+    parseFloat(el.style.translate.split(" ")[1]),
+  );
+  expect(shift).toBeLessThan(-3);
+  expect(shift).toBeGreaterThan(-15);
+  await drag("end");
+  await expect(main).toHaveCSS("translate", "none");
+  await expect(page.locator("html")).not.toHaveAttribute("data-pull");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await drag("start", -100);
+  await expect(main).toHaveCSS("translate", "none");
+  await drag("end");
+});
+
 test(
   "scrolling up dismisses the seal without cancelling a slow sync",
   { tag: "@phone" },
