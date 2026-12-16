@@ -396,7 +396,7 @@ pub fn key_tables(key: &RootKey) -> Vec<Table> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::batch::P100_BATCH;
+    use crate::batch::{P100_BATCH, SETTLEMENT_SLOTS, p100_for_slots};
 
     /// The 8-slot key (Rust only; `seal-stark batch-fixture-transact --slots 8`).
     const ROOT8: &[u8] = include_bytes!("../testdata/batch8/root.key");
@@ -404,13 +404,29 @@ mod tests {
         include_bytes!("../../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key");
 
     #[test]
+    fn ethereum_root_uses_capacity_not_active_count() {
+        let release = p100_for_slots(SETTLEMENT_SLOTS);
+        let reference = p100_for_slots(8);
+        assert_eq!(SETTLEMENT_SLOTS, 16);
+        assert_eq!(release.root, P100_BATCH.root);
+        assert_eq!(release.root.num_queries, 22);
+        assert_eq!(release.root.query_pow_bits, 24);
+        assert_eq!(reference.root.num_queries, 20);
+        assert_eq!(reference.inner, release.inner);
+        assert_eq!(reference.outer, release.outer);
+        let mut same = reference.root;
+        same.num_queries = 22;
+        assert_eq!(same, release.root);
+    }
+
+    #[test]
     fn root_soundness_from_key() {
-        check_root_soundness(ROOT8);
+        check_root_soundness(8, ROOT8);
     }
 
     #[test]
     fn sixteen_slot_root_soundness_from_key() {
-        check_root_soundness(ROOT16);
+        check_root_soundness(SETTLEMENT_SLOTS, ROOT16);
     }
 
     #[test]
@@ -525,7 +541,7 @@ mod tests {
     #[ignore = "builds the full P100 padding towers for both settlement keys"]
     fn production_recursion_layer_budgets() {
         let trees = [(8, ROOT8), (16, ROOT16)].map(|(slots, expected)| {
-            let (key, bits) = settlement_tree(P100_BATCH, slots);
+            let (key, bits) = settlement_tree(p100_for_slots(slots), slots);
             (slots, key.to_bytes() == expected, bits)
         });
         for (slots, same, bits) in trees {
@@ -547,9 +563,9 @@ mod tests {
     }
 
     /// Both settlement keys use the root shape and budget in SOUNDNESS §8.
-    fn check_root_soundness(bytes: &[u8]) {
+    fn check_root_soundness(slots: usize, bytes: &[u8]) {
         let key = RootKey::from_bytes(bytes).unwrap();
-        assert_eq!(key.fri, P100_BATCH.root);
+        assert_eq!(key.fri, p100_for_slots(slots).root);
         let t = key_tables(&key);
         let heights: Vec<usize> = t.iter().map(|t| t.degree_bits).collect();
         assert_eq!(heights, [11, 7, 16, 14, 12, 0]);
@@ -592,7 +608,13 @@ mod tests {
         let batching = include_str!(
             "../../../formal-verification/hash-based/arklib/SealStark/RootBatching.lean"
         );
-        let profile = lean_profile(batching, "def tables : Fin 6 → Table :=");
+        let production = slots == SETTLEMENT_SLOTS;
+        let declaration = if production {
+            "def tables : Fin 6 → Table :="
+        } else {
+            "def referenceTables : Fin 6 → Table :="
+        };
+        let profile = lean_profile(batching, declaration);
         assert_eq!(profile, format!("![{}]", tables.join(",")));
         let mut height = heights.iter().max().unwrap() + key.fri.log_blowup;
         let profiles = include_str!(
@@ -601,9 +623,14 @@ mod tests {
         let layout = include_str!(
             "../../../formal-verification/hash-based/arklib/SealStark/OpeningLayout.lean"
         );
+        let count = if production {
+            "rootQueries"
+        } else {
+            "referenceQueries"
+        };
         for (declaration, value) in [
             ("def rootPowBits", key.fri.query_pow_bits),
-            ("abbrev rootQueries", key.fri.num_queries),
+            (&format!("abbrev {count}"), key.fri.num_queries),
         ] {
             let expected = format!("{declaration} : Nat := {value}");
             assert!(
@@ -613,7 +640,7 @@ mod tests {
         }
         let threshold = (b.agreement * (1usize << height) as f64).ceil() as usize;
         let row = format!(
-            "⟨{height}, VerifierMul.rootPowBits, VerifierMul.rootQueries, {threshold}, {}⟩",
+            "⟨{height}, VerifierMul.rootPowBits, VerifierMul.{count}, {threshold}, {}⟩",
             b.query.floor() as usize
         );
         assert!(
@@ -635,7 +662,14 @@ mod tests {
         }
         let source =
             include_str!("../../../formal-verification/hash-based/arklib/SealStark/RootFri.lean");
-        let schedule = lean_profile(source, "def schedule : List Round :=");
+        let schedule = lean_profile(
+            source,
+            if production {
+                "def schedule : List Round :="
+            } else {
+                "def referenceSchedule : List Round :="
+            },
+        );
         assert_eq!(schedule, format!("[{}]", rounds.join(",")));
         let fold = b.folding.iter().copied().fold(f64::INFINITY, f64::min);
         eprintln!(
@@ -653,8 +687,12 @@ mod tests {
             b.logup,
             key.max_message_width
         );
-        assert_eq!(est, 102);
-        assert_eq!((b.bits.floor() as usize, b.m), (102, 10));
+        let expected = if production {
+            (105, 107, 3, 48)
+        } else {
+            (102, 102, 10, 154)
+        };
+        assert_eq!((est, b.bits.floor() as usize, b.m, b.list), expected);
         // LogUp: 16 times more fractions than the bound still leaves it far from binding.
         assert!(b.logup - 4.0 > b.bits);
     }

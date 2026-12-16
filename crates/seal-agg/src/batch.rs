@@ -3,7 +3,7 @@
 //! order. Generic over the child relation ([`Child`]: AIR, statement size, padding); the one
 //! child is [`Transact`], the default.
 //!
-//! Layers for `S` slots (a power of two, [`SLOTS`] in production), each pinned to its child's
+//! Layers for `S` slots (a power of two, [`SETTLEMENT_SLOTS`] for Ethereum), each pinned to its child's
 //! key:
 //! * L1: `S/2` × [`TrustedPreparedAggregation`] of two client proofs (uni-STARK, `InnerCfg`,
 //!   pinned AIR and config) into a Poseidon outer proof (`OuterCfg`);
@@ -57,9 +57,10 @@ use p3_recursion::{
 use p3_symmetric::CryptographicHasher;
 use seal_core::config::P100;
 
-/// Slots in a production batch (docs/SPEC.md §B.4: 8 transact slots fit the 2^24
-/// transaction gas cap, 16 do not).
+/// Default capacity of the native benchmark and Rust reference fixture.
 pub const SLOTS: usize = 8;
+/// Capacity of the on-chain Ethereum settlement circuit, including padding.
+pub const SETTLEMENT_SLOTS: usize = 16;
 /// Root statement: the keccak-256 digest as little-endian 16-bit limbs.
 pub const DIGEST_LIMBS: usize = 16;
 
@@ -89,14 +90,20 @@ const fn fri(log_blowup: usize, num_queries: usize, max_log_arity: usize, pow: u
     }
 }
 
-/// Production parameters (docs/SPEC.md §A.3): ≥ 100 proven bits per layer by Plonky3's
-/// estimator (approximate for multi-table proofs; see `shape::proven_bits`).
-pub const P100_BATCH: BatchParams = BatchParams {
-    inner: fri(P100.log_blowup, 22, P100.max_log_arity, P100.query_pow_bits),
-    outer: fri(4, 48, 3, 16),
-    root: fri(8, 20, 3, 24),
-    root_alu_lanes: 2,
-};
+/// The Ethereum 16-slot profile. Admission and the browser use only the inner parameters.
+pub const P100_BATCH: BatchParams = p100_for_slots(SETTLEMENT_SLOTS);
+
+/// Select by circuit capacity, never by the number of active withdrawals.
+/// The 8-slot Rust reference key keeps its original 20-query root.
+pub const fn p100_for_slots(slots: usize) -> BatchParams {
+    let queries = if slots == SETTLEMENT_SLOTS { 22 } else { 20 };
+    BatchParams {
+        inner: fri(P100.log_blowup, 22, P100.max_log_arity, P100.query_pow_bits),
+        outer: fri(4, 48, 3, 16),
+        root: fri(8, queries, 3, 24),
+        root_alu_lanes: 2,
+    }
+}
 
 /// Small parameters for tests only (low security, fast).
 pub const TEST_BATCH: BatchParams = BatchParams {

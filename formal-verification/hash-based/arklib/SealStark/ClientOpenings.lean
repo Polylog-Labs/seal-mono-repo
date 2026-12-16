@@ -31,7 +31,7 @@ def Profile.ldeLog : Profile → Height
   | .transactP100 => 18
 
 /-- Maximum query count covered by the algebraic simulator. The P100 batch
-client uses 20 queries in the release and 22 in the replacement-key study. -/
+client uses 22 queries in the recursive release. -/
 def Profile.simulationCapacity : Profile → ℕ
   | .transactP100 => 22
   | _ => 17
@@ -80,8 +80,8 @@ def Profile.free (p : Profile) (queries : Finset F) := 2*p.rows - (5+queries.car
 
 def Profile.minimumFree (p : Profile) := 2*p.rows - (5+p.simulationCapacity)
 
-/-- The stronger simulator bound includes the deployed 20-query batch case
-and preserves its sharper residual-dimension guarantee. -/
+/-- The bound covers the 22-query batch client and retains the sharper
+residual dimension for at most 20 distinct positions. -/
 theorem batch_residual_dimensions (indices : Finset (Fin (2^Profile.transactP100.ldeLog.val))) :
     (indices.card ≤ 20 → 487 ≤ Profile.transactP100.free (Profile.transactP100.queryPoints indices)) ∧
     (indices.card ≤ 22 → 485 ≤ Profile.transactP100.free (Profile.transactP100.queryPoints indices)) := by

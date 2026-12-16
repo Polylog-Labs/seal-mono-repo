@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { getBytes, Interface, keccak256 } from "ethers";
+import { fileURLToPath } from "node:url";
+import { dataLength, getBytes, Interface, keccak256 } from "ethers";
+import { readVerifierData } from "../../lib/ethereum-creations.ts";
 
 const root = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
@@ -101,6 +103,7 @@ const batch = JSON.parse(
   digest: string;
   digestLimbs: number[];
   indices: number[];
+  rootCalldataBytes: number;
 };
 
 function verifierConstants(verifier: string) {
@@ -139,6 +142,19 @@ test("the root parameters in §A.6 match the generated verifier and fixture", ()
   const constant = verifierConstants("RootTransact16P100");
   const queries = constant("NUM_QUERIES");
   assert.equal(batch.indices.length, queries);
+  const fixture = new URL(
+    "seal-pool/packages/contracts/test/fixtures/seal/batch/",
+    root,
+  );
+  const proof = readFileSync(new URL("root.calldata", fixture));
+  const prefix = readFileSync(new URL("paths/root.prefix", fixture));
+  assert.equal(proof.length, batch.rootCalldataBytes);
+  assert.equal(prefix.length, constant("CD_SIBLINGS"));
+  assert.equal(
+    prefix.length,
+    constant("CD_QUERIES") + queries * constant("PER_QUERY"),
+  );
+  assert.deepEqual(proof.subarray(0, prefix.length), prefix);
   assert.deepEqual(row("A.6", "Queries"), [String(queries)]);
   assert.deepEqual(row("A.6", "Query PoW"), [`${constant("POW_BITS")} bits`]);
 });
@@ -171,4 +187,19 @@ test("§A.5 reproduces the release digest from the real rows and one padding row
   const limbs = Array.from({ length: 16 }, (_, i) => bytes.readUInt16LE(2 * i));
   assert.deepEqual(limbs, batch.digestLimbs);
   assert.ok(section("A.5").includes(digest), "missing §A.5 digest example");
+});
+
+test("verifier data sizes include the leading STOP byte returned by each constructor", async () => {
+  const tables = await readVerifierData(fileURLToPath(root));
+  assert.equal(tables.size, 5);
+  for (const name of ["TransactP100T", "ConsolidateP100T"]) {
+    const data = tables.get(name + "Data")!;
+    assert.equal(dataLength(data), verifierConstants(name)("DATA_LEN") + 1);
+  }
+  const total = [0, 1, 2].reduce(
+    (n, part) =>
+      n + dataLength(tables.get("RootTransact16P100Data" + part)!) - 1,
+    0,
+  );
+  assert.equal(total, verifierConstants("RootTransact16P100")("DATA_LEN"));
 });

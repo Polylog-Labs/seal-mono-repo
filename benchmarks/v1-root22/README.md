@@ -1,9 +1,11 @@
 # Review the 22-query V1 root
 
-Keep the 16-slot recursive route and Poseidon1. Evaluate **22 root queries
-with 24 bits of query grinding** before selecting a new Ethereum profile.
-The frozen release remains at 20. Independent cryptographic review and
-release qualification are still required for L1.
+This historical comparison starts with the frozen 20-query release and
+uses a temporary checkout to measure 22 root queries with 24 bits of
+query grinding. Reproduce it on the pre-selection revision containing
+the review harness in [#274](https://github.com/Polylog-Labs/seal-mono-repo/pull/274).
+The release candidate already uses 22 root queries on the 16-slot route.
+Independent cryptographic review and release qualification remain open.
 
 ## Reproduce a paired run
 

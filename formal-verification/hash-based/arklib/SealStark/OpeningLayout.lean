@@ -55,25 +55,26 @@ def powerOffset (consolidate high : Bool) : Nat :=
 def powerRows (consolidate high : Bool) : Nat :=
   if high && !consolidate then 512 else 1024
 
-/-- Shared query and grinding counts for the two settlement keys. -/
-abbrev rootQueries : Nat := 20
+/-- The Ethereum 16-slot settlement root and the separate native 8-slot reference. -/
+abbrev rootQueries : Nat := 22
+abbrev referenceQueries : Nat := 20
 def rootPowBits : Nat := 24
 
 /-- Word-aligned scratch intervals for transcript queries and their sort permutation. -/
 def rootIndexBase : Nat := 0x2a0
-def rootPermutationBase : Nat := 0x520
+def rootPermutationBase : Nat := 0x560
 
 def rootQueryOffset : Nat := 25372
 def rootQueryStride : Nat := 2764
 def rootSiblingOffset : Nat := rootQueryOffset + rootQueries * rootQueryStride
 
 /-- Four wide powers of α use ten words each, before the adjacent ladder. -/
-def rootAlphaBase : Nat := 0x940
+def rootAlphaBase : Nat := 0x9c0
 def rootLadderBase : Nat := rootAlphaBase + 4 * 10 * 32
 
 /-- The root verifier keeps the fold on the stack. The row precedes the β weights. -/
-def rootRowBase : Nat := 0x4980
-def rootWeightsBase : Nat := 0x4a60
+def rootRowBase : Nat := 0x4b80
+def rootWeightsBase : Nat := 0x4c60
 
 /-- Inverse fourth and eighth roots used by the unrolled butterflies. -/
 def rootGi4 : Nat := 16711679

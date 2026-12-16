@@ -269,16 +269,22 @@ theorem fixed_list [Fintype F] {L N W : ℕ} (traces : Fin L → Trace F)
 
 open KoalaBear
 
-/-- Uniform independent quintic challenges for the release root profile.
-The tower tests check the term count, width and Johnson list against this cap. -/
-theorem root_budget (traces : Fin 154 → Trace Ext5) (size : ∀ l, (traces l).length ≤ 2^20)
+/-- The first bound covers the 16-slot Ethereum root. The second covers
+the separate eight-slot reference. Shorter fixed lists need no padding. -/
+def RootBudget (L bits : ℕ) : Prop :=
+  (L ≤ 48 ∧ bits = 126) ∨ (L ≤ 154 ∧ bits = 124)
+
+/-- Uniform independent quintic challenges for a fixed list. -/
+theorem root_budget {L bits : ℕ} (cap : RootBudget L bits)
+    (traces : Fin L → Trace Ext5) (size : ∀ l, (traces l).length ≤ 2^20)
     (width : ∀ l, ∀ r ∈ traces l, r.1.natDegree ≤ 6) :
-    ∃ bad : Finset (Ext5 × Ext5), bad.card * 2^124 ≤ Fintype.card (Ext5 × Ext5) ∧
+    ∃ bad : Finset (Ext5 × Ext5), bad.card * 2^bits ≤ Fintype.card (Ext5 × Ext5) ∧
       ∀ β α, (β,α) ∉ bad → ∀ l, ¬ (traces l).Balanced →
         (∀ r ∈ traces l, α ≠ r.1.eval β) ∧ fractions (traces l) β α ≠ 0 := by
   obtain ⟨bad,bound,ok⟩ := fixed_list traces size width
   refine ⟨bad,(Nat.mul_le_mul_right _ bound).trans ?_,ok⟩
   rw [Fintype.card_prod,card_ext5]
-  decide
+  rcases cap with ⟨h,rfl⟩ | ⟨h,rfl⟩ <;>
+    exact (Nat.mul_le_mul_right _ (Nat.mul_le_mul_right _ h)).trans (by decide)
 
 end SealStark.LogUp

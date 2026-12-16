@@ -864,8 +864,9 @@ It pins ArkLib and its dependencies in its Lake manifest.
 * `SealStark.LogUp.root_budget` bounds a false field balance or a denominator
   pole for a fixed list of unbalanced settlement traces under independent
   uniform quintic challenges. It uses ArkLib's signed net multiplicities,
-  counts at most 154 candidate traces of at most 2^20 terms and proves the
-  exceptional fraction is at most 2^-124. Separate lemmas model additive and
+  with at most 2^20 terms per trace. For up to 48 candidate traces at the
+  Ethereum root the exceptional fraction is at most 2^-126. The eight-slot
+  reference allows up to 154 candidates at 2^-124. Separate lemmas model additive and
   exclusive fraction pins, accumulator transitions and missing table entries.
   The recursive setup and key builder check per-bus payload widths and the
   declared query-weight height bound. Per-AIR weight and selector constraints,
@@ -951,7 +952,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
 * `SealStark.RootReductions.settlement` bounds a shared batching challenge
   across all six settlement root tables. It accounts for each opening point and
   matrix width in the two verifier sums and reuses ArkLib's exact power agreement
-  for the Johnson and constant-code cases. At most a 2^-102 fraction of uniform
+  for the Johnson and constant-code cases. At most a 2^-107 fraction of uniform
   quintics are exceptional. `RootReductions.keccak` adds the fresh-draw sampling
   error once. `RootOpenings.settlement` reconstructs one polynomial for every
   opened column on its candidate's agreement set. That polynomial takes all
@@ -963,7 +964,7 @@ It pins ArkLib and its dependencies in its Lake manifest.
   against the root key and its calldata layout. `RootReductions.group_by_point`
   verifies the algebra of summing by point, and `next_row_sum` verifies the
   multiplier used to reuse a matrix row for its second opening.
-* `SealStark.RootFri.lift` proves the corresponding bound of 2^-111 per round
+* `SealStark.RootFri.lift` proves the corresponding bound of 2^-116 per round
   for the eight rounds in the 16-slot settlement key. It lifts agreement
   through the ordinary fold and a lower-height word added with the same challenge.
   `RootFri.root_start`, `root_pair_inverse` and `inverse_table` verify the root
@@ -1001,13 +1002,16 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `NonceSearch.fixed_prefix` allows repeated nonce inputs and arbitrary
   inspection of the refill table for one fixed prefix and candidate family.
   `NonceSearch.direct` connects that search to the direct polynomial checks.
-  `NonceSearch.root22` specializes the same experiment to 22 root queries
-  and 24 bits of grinding. For Q calls, L fixed agreement sets of at most
-  1,101,004 indices each in a domain of size 2²⁴ and a cache of s prior
-  inputs, its upper bound is `Q × (L / 2^110 + (2s + 1) / 2^256)`.
-  This term covers only the final search with those sets and that prefix
-  fixed before both random tables. A joint proof must derive those sets
-  and charge the choice of prefix and the earlier transcript as well.
+  `NonceSearch.root22` specializes the fixed-prefix experiment to 22 root queries
+  and 24 grinding bits. The 7/96 threshold at height 24 is 1,223,339.
+  For Q calls, L fixed agreement sets of at most 1,223,338 indices each and
+  a cache of s prior inputs, the upper bound is
+  `Q × (L / 2^107 + (2s + 1) / 2^256)`. The earlier, stricter cap of
+  1,101,004 indices gives a 2^-110 term per candidate in
+  `NonceSearch.reviewRoot22`. The recursive V1 estimate uses the larger cap.
+  Both results require the sets and prefix to be fixed before the two random
+  tables. A joint argument must derive those sets and account for the prefix
+  choice and all earlier transcript queries.
   `FriSoundness.direct_keccak_fold` and `RootFri.keccak_fold` transfer the
   corresponding agreement bounds for each computed FRI fold.
   `KeccakChallenge.base_field` bounds the exceptional subfield draw for the

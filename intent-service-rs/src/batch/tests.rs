@@ -1385,7 +1385,10 @@ impl Host for Fake {
             vec![0u8; 96 + column + 24 * column],
         )?;
         std::fs::write(out.join("root.fri"), vec![0u8; 256 + column + 8 * column])?;
-        std::fs::write(out.join("root.prefix"), vec![7u8; 1024])?;
+        std::fs::write(
+            out.join("root.prefix"),
+            vec![7u8; settlement::ROOT16_PREFIX_BYTES],
+        )?;
         Ok(())
     }
     async fn check(&self, _slot: &Slot, proof: &[u8]) -> anyhow::Result<bool> {
@@ -2004,6 +2007,47 @@ fn batch_calls_match_mined_calldata() -> anyhow::Result<()> {
         assert_eq!(keccak256(data), keccak256(expected), "{step} calldata");
     }
     Ok(())
+}
+
+#[test]
+fn settlement_layout_matches_ethereum_verifier_and_both_fixture_paths() {
+    use settlement::{ROOT16_PREFIX_BYTES, ROOT16_QUERIES};
+    const SOL: &str = include_str!(
+        "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol"
+    );
+    const PREFIX: &[u8] = include_bytes!(
+        "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/paths/root.prefix"
+    );
+    const INPUTS: &[u8] = include_bytes!(
+        "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/paths/root.inputs"
+    );
+    const FRI: &[u8] = include_bytes!(
+        "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/paths/root.fri"
+    );
+    let batch: Value = serde_json::from_str(include_str!(
+        "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/batch.json"
+    ))
+    .unwrap();
+    for (name, value) in [
+        ("NUM_QUERIES", ROOT16_QUERIES),
+        ("POW_BITS", 24),
+        ("CD_SIBLINGS", ROOT16_PREFIX_BYTES),
+    ] {
+        let expected = format!("uint256 constant {name} = {value};");
+        assert!(SOL.lines().any(|line| line == expected), "{expected}");
+    }
+    assert_eq!(PREFIX.len(), ROOT16_PREFIX_BYTES);
+    let queries = batch["indices"].as_array().unwrap();
+    assert_eq!(queries.len(), ROOT16_QUERIES);
+    for (fri, opening, offset) in [(false, INPUTS, 96), (true, FRI, 256)] {
+        let packed = settlement::compact(opening, fri).unwrap();
+        for (j, x) in queries.iter().enumerate() {
+            let start = 3 + offset + 3 * j;
+            let index = u32::try_from(x.as_u64().unwrap()).unwrap();
+            assert!(index < 1 << 24);
+            assert_eq!(&packed[start..start + 3], &index.to_be_bytes()[1..]);
+        }
+    }
 }
 
 #[test]

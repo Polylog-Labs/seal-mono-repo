@@ -8,7 +8,7 @@
     },
     "measurements": {
       "file": "config/measured-gas.json",
-      "sourceDigest": "8b13ce9bcdfcb066588c053188ad613b9a06b9fbc41e41ca3baa83e8b157dcbc"
+      "sourceDigest": "86ca0d840c4032336d2a3aaccb638c3be0b2771540e8e6abe2c9923a999a0a63"
     }
   },
   "entries": [
@@ -52,7 +52,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80836
+        "nonzero": 81412
       },
       "label": "transfer",
       "source": "hash-based-planning-budgets"
@@ -97,7 +97,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 82564
+        "nonzero": 81604
       },
       "label": "convert",
       "source": "hash-based-planning-budgets"
@@ -112,7 +112,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 166504
+        "nonzero": 169928
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"
@@ -157,7 +157,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80836
+        "nonzero": 81412
       },
       "label": "transfer",
       "source": "hash-based-planning-budgets"
@@ -202,7 +202,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 82564
+        "nonzero": 81604
       },
       "label": "convert",
       "source": "hash-based-planning-budgets"
@@ -217,7 +217,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 166504
+        "nonzero": 169928
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"

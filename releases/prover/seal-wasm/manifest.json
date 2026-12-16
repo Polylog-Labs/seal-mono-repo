@@ -4,15 +4,15 @@
   "toolchain": "rustc 1.96.0-nightly (d9563937f 2026-03-03)",
   "wasmBindgen": "0.2.130",
   "wasmPack": "wasm-pack 0.13.1",
-  "compilerHost": "x86_64-unknown-linux-gnu",
+  "compilerHost": "aarch64-apple-darwin",
   "files": {
     "pkg-threads/seal_wasm.js": {
       "bytes": 32323,
       "sha256": "1b38380d56e05ab85cc654e23f0f5b55440ba3b6f1f405de824a132c4ce783ce"
     },
     "pkg-threads/seal_wasm_bg.wasm": {
-      "bytes": 2977096,
-      "sha256": "6682914431eea4af0e8abf3325d56d0b3eb1955e1234341dc5385d615f7b6a24"
+      "bytes": 2980704,
+      "sha256": "369eafdfe01d70bc88b558c6b734fd4b135d4dd375587ee26ed4909e6a761558"
     },
     "pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": {
       "bytes": 4559,
@@ -23,8 +23,8 @@
       "sha256": "0f21e6437dfd0a6d9d020fa3d2b3707f0c8f18479611abd274681eb589405555"
     },
     "pkg/seal_wasm_bg.wasm": {
-      "bytes": 2528540,
-      "sha256": "e111bb4f13b7a562893559375d4cee63e709dd13766fe069f74a67d7af8cb2f8"
+      "bytes": 2540400,
+      "sha256": "14dd478e2d4968522a51cfeb83a0a496f9e2ed0d3a5643cb9a13df8b9e17a44b"
     }
   },
   "sources": {
@@ -32,8 +32,8 @@
     "crates/Cargo.toml": "eb65a859fa72daff7791c86c2107e9eb8c475125ade577cb5aa022500d07ffd1",
     "crates/rust-toolchain.toml": "17638b9b334b9c88565e37e34374a6fcb1fe2985c503ddb63aed43b4cbdbbf95",
     "crates/seal-agg/Cargo.toml": "711f2fd7caf44998f529b22cecd9ec23b993af7f2d558d6e10fe584e38b26cce",
-    "crates/seal-agg/src/batch.rs": "af960c061a3c281d23371f112e936805f6747b6288b8ddb40a74067ff96691a0",
-    "crates/seal-agg/src/bin/batch-bench.rs": "ace3620182fb1158197a89bde984e11048a5464b805755a768dbca232553b8d9",
+    "crates/seal-agg/src/batch.rs": "e3ab9908bd9aefc0ffd5b16ee1ddfa4928a6d06af86758b6fffa291d0a5ac05a",
+    "crates/seal-agg/src/bin/batch-bench.rs": "30e7cfe09592b3ec53f27f13c6817cf287bd0528391fd989694302dbda7f1a13",
     "crates/seal-agg/src/cfg.rs": "06a6c151f357e04717e96d34e527587277015c8378108890760096580a6f8e1d",
     "crates/seal-agg/src/child.rs": "479ecdc1af9b0a0a136b5e2086b7597f33ba4ff03f4f76e0340df07ab53b2128",
     "crates/seal-agg/src/evm/RootVerifier.sol.tmpl": "7d24e6db8b658529489af0e3fac727a01d334889613f64c5d155780751f1053e",
@@ -52,7 +52,7 @@
     "crates/seal-agg/src/lib.rs": "a99336441d12a97f528e0dce41a9ebcfb5ec2b1fdeaa3ace2e560d0b5df43a64",
     "crates/seal-agg/src/memory.rs": "7094646ea3f3616805f4e303fe9ba96db31397944974becdff5e332636d8830f",
     "crates/seal-agg/src/recair.rs": "bd9e759823f575da39e92bf2994c3ecba56bb7add333d1233b493e3f601b7c46",
-    "crates/seal-agg/src/shape.rs": "9962611e8d16f701474613ea52a3054404ef54b6d020a21f6f6126c8b0d933cd",
+    "crates/seal-agg/src/shape.rs": "ed686a17021bbe33ea44e64057c75dd6e29358d79006958e7f955add6ab92449",
     "crates/seal-air/Cargo.toml": "abb96b15b4f0a07c630de65a6b451b6453f51e25b74a9edfea4e4e134074bd61",
     "crates/seal-air/src/consolidate.rs": "30266e3439832dc4fe210310304f6b66befe8e0c5160cd2326a1f81f9d6b1492",
     "crates/seal-air/src/constraints/merkle.rs": "1dfb764e636e9ce910e661172166d24206c8edadb524d5790c7916a8bad3fa52",

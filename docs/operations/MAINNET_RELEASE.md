@@ -6,6 +6,14 @@ Run the [SDK and relayer suites on the recorded deployment](#exercise-the-finali
 
 Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
 
+## Recursive Ethereum candidate
+
+Version `0.4.0-rc.1` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
+
+Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
+
+Keep Sepolia on its matching RC0 binaries, key and profile. The existing `just check-launch-freeze` still identifies the previously reviewed inputs. Compare the exact candidate with that revision using `just compare-release-sources` and record disposition of the differences with [#273](https://github.com/Polylog-Labs/seal-mono-repo/issues/273) before approving a new freeze. Tie the [recursive review](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) to the exact key.
+
 ## Launch decision
 
 The release owner decides when to open deposits and which relay services to offer. Continue to support holder exits independently of those decisions.
@@ -121,7 +129,7 @@ After the release owner approves activation, import the verified file into the c
 
 ## Candidate manifest
 
-The [Poseidon1 freeze and Sepolia rehearsal](evidence/SEPOLIA_POSEIDON1.md) cover the new candidate. The table below records the previous deployment.
+The [Poseidon1 freeze and Sepolia rehearsal](evidence/SEPOLIA_POSEIDON1.md) cover the 20-query configuration. The table below records the previous deployment.
 
 The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
 
@@ -173,7 +181,7 @@ The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11
 | `seal-intent-service` | Native relayer host, locked release build per [setup](../../intent-service-rs/SETUP.md) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal` | Native CLI installed alongside relayer when present, per [launcher](../../intent-service-rs/run.sh) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
 | `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
-| `root16.key` | Sixteen-slot aggregation key | Candidate fixture SHA-256 `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Installed key and verifier linkage missing evidence | Fork verifier rebuilt from this key. Public L1 installation pending |
+| `root16.key` | Sixteen-slot aggregation key | RC1 fixture SHA-256 `2075d140297262e3a91f3087c68ba8fbdd9b81089a857e382a53201ea521bb00` | RC0 uses `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Check the installed key and linked verifier against RC1 |
 
 Use `just test-release-prover` on the frozen commit to verify the five shipped prover files and their source manifest. The command uses the pinned single-threaded package to generate fresh transfer and consolidation proofs, checks the transfer’s batch slot with the native relayer admission checker, and verifies both proofs with the compiled Solidity verifiers. The browser rehearsal exercises the threaded package separately.
 
@@ -189,7 +197,7 @@ disposition for these open proof obligations.
 | [#10](https://github.com/Polylog-Labs/seal-mono-repo/issues/10) | The [Lean model](../../formal-verification/hash-based/README.md) proves all eleven custody goals, direct idle and Aave exits under the [listed conditions](../../formal-verification/hash-based/README.md#conditions-for-a-direct-exit) and equivalence of the incremental tree algorithm. Relate the deployed pool and enabled adapters to these transitions, including verifier acceptance, storage layout, hashing, rollback and payout effects. |
 | [#11](https://github.com/Polylog-Labs/seal-mono-repo/issues/11) | ChaCha12 advantage and joint simulation of salted commitments, adaptive challenges and openings under implemented randomness, including repeated proofs and aggregation. |
 
-Run `just formally-verify-stark-arklib` on the candidate to replay the four direct proof fixtures and the 16-slot settlement fixture. For settlement, the replay derives the statement from all 1,216 public slot values and reconstructs the transcript using the generated key’s domain separators. It checks the Rust prover’s challenges and rebuilds all 20 query words in both the input and FRI claim heads. The model proves that the two copies use the same indices and that successful duplicate scans give consistent rows. From `formal-verification/hash-based/arklib`, run `lake env lean ../evidence/RootOpeningAxioms.lean` to inspect the assumptions for the split and inline results. These results still require a link to the compiled verifier's memory operations. The full verifier refinement remains open in [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14).
+Run `just formally-verify-stark-arklib` on the candidate to replay the four direct proof fixtures and the 16-slot settlement fixture. For settlement, the replay derives the statement from all 1,216 public slot values and reconstructs the transcript using the generated key’s domain separators. It checks the Rust prover’s challenges and rebuilds all 22 query words in both the input and FRI claim heads. The model proves that the two copies use the same indices and that successful duplicate scans give consistent rows. From `formal-verification/hash-based/arklib`, run `lake env lean ../evidence/RootOpeningAxioms.lean` to inspect the assumptions for the split and inline results. These results still require a link to the compiled verifier's memory operations. The full verifier refinement remains open in [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14).
 
 ### Resumable Ethereum deployment
 

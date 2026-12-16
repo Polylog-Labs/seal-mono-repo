@@ -8,6 +8,13 @@ release-version *args:
 compare-release-sources reviewed candidate:
     @{{node}} scripts/release/compare-sources.ts "$1" "$2"
 
+# Verify local Ethereum build inputs, creation pins and sizes. No RPC or signer.
+[group('release')]
+check-ethereum-build: check-production-toolchain check-stark-prover check-generated
+    {{node}} --test scripts/tests/unit/specification.test.ts
+    {{node}} scripts/lib/action-gas.ts --check
+    {{node}} scripts/release/ethereum-build.ts
+
 # Compare launch contracts and proof inputs with the reviewed Poseidon1 source.
 [group('release')]
 check-launch-freeze:

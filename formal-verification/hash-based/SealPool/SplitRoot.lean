@@ -16,10 +16,10 @@ abbrev Hash := Bytes → Digest
 
 def roots (fri : Bool) : Nat := if fri then 8 else 3
 def columns (fri : Bool) : Nat := if fri then 8 else 24
-def queries : Nat := 20
+def queries : Nat := 22
 abbrev headWords (fri : Bool) : Nat := roots fri + (queries + columns fri * queries)
 
-/-- Three or eight roots, 20 full-width indices, then slot-major leaf digests.
+/-- Three or eight roots, 22 full-width indices, then slot-major leaf digests.
 The Merkle siblings are excluded from the claim preimage. -/
 abbrev Head (fri : Bool) := Vector Digest (headWords fri)
 
@@ -109,7 +109,7 @@ def Heads.at (h : Heads) (fri : Bool) : Head fri :=
   | false => h.input
   | true => h.fri
 
-def prefixSize : Nat := 80652
+def prefixSize : Nat := 86180
 
 def accepts (hash : Hash) (cache : Cache) {Statement : Type}
     (evaluate : Bytes → Statement → Option Heads) (proofHead : Bytes) (statement : Statement) : Prop :=

@@ -109,11 +109,19 @@ const { values } = parseArgs({
     binaries: { type: "string" },
     threads: { type: "string" },
     "write-gas": { type: "boolean" },
+    block: { type: "string" },
     "direct-expiry": { type: "boolean" },
   },
 });
 const writeGas = values["write-gas"] ?? false;
 const directExpiry = values["direct-expiry"] ?? false;
+const block = values.block === undefined ? undefined : Number(values.block);
+if (block !== undefined) {
+  assert.ok(
+    writeGas && Number.isSafeInteger(block) && block > 0,
+    "Use --block with --write-gas and a positive Ethereum block number",
+  );
+}
 assert.ok(!directExpiry || !writeGas, "The expiry check does not measure gas");
 const measuring = gasBinaries(values);
 const artifacts = measuring && (await gasArtifacts(measuring));
@@ -162,6 +170,8 @@ const env = await startForkEnvironment(directory, {
   maker: "off",
   // While it measures, the relayer quotes from its `actionGas` budgets.
   measuredGas: !writeGas,
+  releaseRelayer: writeGas,
+  block,
   log: (line) => console.log(line),
 });
 // A relayed action the relayer defers is waited for by the wallet: stop the whole run instead.

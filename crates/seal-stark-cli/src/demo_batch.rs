@@ -243,7 +243,7 @@ pub fn demo_batch(a: &Args) -> Result<()> {
         real,
         slots,
         seed: a.get("--seed").map(str::parse).transpose()?,
-        params: params(a)?,
+        params: params(a, slots)?,
         out: PathBuf::from(a.get("--out").unwrap_or(OUT_DIR)),
         key: a.get("--key").map(str::to_owned),
     };
