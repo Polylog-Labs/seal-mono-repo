@@ -96,11 +96,16 @@ printf '%s/%s\n' "$3" "$1"
         (&service, &["-o", "build"][..]),
     ];
     for (cwd, skip_builds) in builds {
-        for (subsidy, flag) in [("0", ""), ("1", "--subsidize\n")] {
+        for (target, subsidy, flag) in [
+            ("run", "0", ""),
+            ("run", "1", "--subsidize\n"),
+            ("run-testnet", "0", "--testnet\n"),
+            ("run-testnet", "1", "--testnet\n--subsidize\n"),
+        ] {
             let result = Command::new("make")
                 .arg("--no-print-directory")
                 .args(skip_builds)
-                .arg("run")
+                .arg(target)
                 .arg(format!("SUBSIDIZE={subsidy}"))
                 .current_dir(cwd)
                 .env("SEAL_COMMIT", "old")

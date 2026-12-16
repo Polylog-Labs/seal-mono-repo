@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the intent service for `make run`: prepares its database, then runs it in the foreground.
 # For `make reset` it runs that command in the service's place.
-#   run.sh PRIVATE_ENV_FILE [--subsidize]
+#   run.sh PRIVATE_ENV_FILE [--testnet] [--subsidize]
 #   run.sh PRIVATE_ENV_FILE reset [--execute ...]
 # Set SEAL_TESTNET_RUN to the deployment directory, or install its files under config/sepolia.
 # Started as root for a private environment another account owns, the service runs as that

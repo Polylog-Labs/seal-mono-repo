@@ -246,6 +246,27 @@ impl History {
         Ok(logs)
     }
 
+    /// The wallet's link transfer is the first output of Transact. Index only
+    /// finalized payments, and only on a relayer running the Sepolia dispenser.
+    pub(crate) fn visit_transfers(
+        &self,
+        offset: usize,
+        mut visit: impl FnMut(B256, u32, u64),
+    ) -> usize {
+        use alloy::sol_types::SolEvent;
+        let kept = self.kept.read().expect("pool history");
+        for log in kept.logs.iter().skip(offset) {
+            if log.topics.first() == Some(&SealPool::Transact::SIGNATURE_HASH)
+                && let Ok(tx) =
+                    SealPool::Transact::decode_raw_log(log.topics.iter().copied(), &log.data)
+                && let Ok(index) = u32::try_from(tx.firstIndex)
+            {
+                visit(tx.cm0, index, log.time);
+            }
+        }
+        kept.logs.len()
+    }
+
     /// The block of the finalized event that binds `memo`, if any.
     pub fn memo_block(&self, memo: &B256) -> Option<u64> {
         self.kept

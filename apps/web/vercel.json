@@ -11,6 +11,14 @@
   },
   "rewrites": [
     {
+      "source": "/testnet",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/testnet/",
+      "destination": "/index.html"
+    },
+    {
       "source": "/sandbox",
       "destination": "/index.html"
     },

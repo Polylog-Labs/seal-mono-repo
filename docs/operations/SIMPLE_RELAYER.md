@@ -216,6 +216,10 @@ do **not** run `make init` again. The Rust service reads the existing encrypted
 AES-GCM journal, including signed transactions, nonce reservations and earned
 fee notes. The wallet lock also uses the existing executor-specific lock path.
 
+For an optional [Sepolia payment dispenser](../../intent-service-rs/SETUP.md#optional-sepolia-payment-dispenser),
+start the relayer with `make run-testnet`. Ordinary `make run` keeps the
+selected deployment and leaves the dispenser off.
+
 ## Hardware
 
 A relayer, with its Tor and IPFS mirror, runs on a small VPS. The minimum is

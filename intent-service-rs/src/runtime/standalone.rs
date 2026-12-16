@@ -77,13 +77,46 @@ pub fn requested_subsidy(cli: bool, inherited: Option<&OsStr>) -> Result<bool> {
     }
 }
 
-pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
+#[derive(Default)]
+pub struct RunOptions {
+    subsidize: bool,
+    dispenser: bool,
+}
+
+impl RunOptions {
+    pub fn parse(args: impl Iterator<Item = String>, subsidy: Option<&OsStr>) -> Result<Self> {
+        let mut flags = Self::default();
+        for arg in args {
+            match arg.as_str() {
+                "--testnet" if !flags.dispenser => flags.dispenser = true,
+                "--subsidize" if !flags.subsidize => flags.subsidize = true,
+                _ => {
+                    return Err(anyhow::anyhow!(StartupFailure(
+                        "Use run [--testnet] [--subsidize]"
+                    )));
+                }
+            }
+        }
+        flags.subsidize = requested_subsidy(flags.subsidize, subsidy)?;
+        Ok(flags)
+    }
+}
+
+pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     require_keys(&SEEDS, |name| {
         env::var(name).is_ok_and(|value| !value.is_empty())
     })?;
     let (saved, selected) = load_selection(&env::current_dir()?)?;
     let mut config = selected.clone();
-    if subsidize {
+    if options.dispenser {
+        ensure!(
+            crate::dispenser::supported(&config),
+            StartupFailure(
+                "The payment dispenser requires a Sepolia pool, a deployment block and USDC or USDT. Check the selected deployment."
+            )
+        );
+    }
+    if options.subsidize {
         config.subsidize_testnet_gas = true;
         config.validate().context(StartupFailure(
             "Gas sponsorship requires Sepolia test-subsidy mode. Check the active policy.",
@@ -268,6 +301,11 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
         secret("SEAL_QUOTE_KEY")?,
         secret("SEAL_ADMISSION_KEY")?,
     );
+    if options.dispenser {
+        api.dispenser = Some(crate::dispenser::Dispenser::open(&api).await.context(
+            StartupFailure("Could not open the Sepolia payment dispenser."),
+        )?);
+    }
     api.quote_certificate = quote_certificate;
     api.fee_key = Some(fee_key);
     let delivery = delivery_store(&db_url)?;
@@ -300,7 +338,7 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     api.delivery = Some(delivery);
     direct::log(
         "intent service ready",
-        json!({"executor":config.executor,"chainId":config.chain_id,"policy":config.mode,"bind":bind.to_string(),"runtime":"rust","subsidizeTestnetGas":config.subsidize_testnet_gas}),
+        json!({"executor":config.executor,"chainId":config.chain_id,"policy":config.mode,"bind":bind.to_string(),"runtime":"rust","subsidizeTestnetGas":config.subsidize_testnet_gas,"testnetDispenser":api.dispenser.is_some()}),
     );
     let api = Arc::new(api);
     // Fees priced once a block, so a quote request only signs (`domain::fee_grid`).
@@ -313,6 +351,10 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     let book = tokio::spawn(super::book::run(api.clone()));
     let archive = tokio::spawn(super::archive::run(api.clone()));
     let history = tokio::spawn(super::history::run(api.clone()));
+    let dispenser = api
+        .dispenser
+        .clone()
+        .map(|service| tokio::spawn(service.cleanup()));
     // One-time deposit addresses the app registered, swept once funds arrive. Off without a
     // factory, with `depositSweeps.enabled` false, or in simulation.
     let deposit_watch = tokio::spawn(super::deposit_sweeps::run(api.clone()));
@@ -471,6 +513,10 @@ pub async fn run(subsidize: bool, env_file: &Path) -> Result<()> {
     let _ = book.await;
     archive.abort();
     history.abort();
+    if let Some(dispenser) = dispenser {
+        dispenser.abort();
+        let _ = dispenser.await;
+    }
     let _ = archive.await;
     deposit_watch.abort();
     let _ = deposit_watch.await;
@@ -2411,6 +2457,23 @@ mod tests {
             ),
             (&json!(1000), &json!("0"), &json!(180))
         );
+    }
+
+    #[test]
+    fn dispenser_is_independent_of_subsidy_and_opt_in() {
+        let parse = |args: &[&str]| RunOptions::parse(args.iter().map(|s| s.to_string()), None);
+        let default = parse(&[]).unwrap();
+        assert!(!default.dispenser && !default.subsidize);
+        let test = parse(&["--testnet"]).unwrap();
+        assert!(test.dispenser && !test.subsidize);
+        let subsidy = parse(&["--subsidize"]).unwrap();
+        assert!(subsidy.subsidize && !subsidy.dispenser);
+        for flags in [["--testnet", "--subsidize"], ["--subsidize", "--testnet"]] {
+            let both = parse(&flags).unwrap();
+            assert!(both.subsidize && both.dispenser);
+        }
+        assert!(parse(&["--testnet", "--testnet"]).is_err());
+        assert!(parse(&["--tesnet"]).is_err());
     }
 
     #[test]

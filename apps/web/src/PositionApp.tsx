@@ -695,6 +695,7 @@ export function PositionApp({
     const back = pendingRpcSettingsReturn();
     const requested = new URLSearchParams(location.search).get("page");
     return requested === "settings" ||
+      requested === "notes" ||
       requested === "relayers" ||
       requested === "status" ||
       requested === "gas" ||
@@ -1223,7 +1224,12 @@ export function PositionApp({
     [recipient, setRecipient] = useState("");
   const [receivedFile, setReceivedFile] = useState<File>();
   /** Send to an address or as a link; to an address, refundable or direct. */
-  const [sendMode, setSendMode] = useState<SendMode>("address");
+  const [sendMode, setSendMode] = useState<SendMode>(() =>
+    page === "notes" &&
+    new URLSearchParams(location.search).get("send") === "link"
+      ? "link"
+      : "address",
+  );
   const [sendKind, setSendKind] = useState<SendKind>(DEFAULT_SEND_KIND);
   const [linkExpiryChoice, setLinkExpiryChoice] = useState(() =>
     orderExpiryFromMinutes(String(LINK_DEFAULT_MINUTES)),
@@ -1250,7 +1256,9 @@ export function PositionApp({
    */
   const [reviewInPanel, setReviewInPanel] = useState(false);
   const [convertAll, setConvertAll] = useState(false);
-  const [operation, setOperation] = useState<Operation>("deposit");
+  const [operation, setOperation] = useState<Operation>(
+    page === "notes" ? "send" : "deposit",
+  );
   const [review, setReviewState] = useState<
     ActionReviewDetails & {
       execute?: () => Promise<unknown>;

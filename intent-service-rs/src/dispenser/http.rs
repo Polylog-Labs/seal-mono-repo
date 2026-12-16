@@ -1,0 +1,229 @@
+use super::{
+    Dispenser,
+    payment::Payment,
+    store::{Previous, Ticket},
+    work,
+};
+use crate::{
+    domain::abi::SealPool,
+    transport::{
+        api::{Api, fail},
+        rpc::now,
+    },
+};
+use alloy::primitives::B256;
+use axum::{
+    Extension, Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub(crate) fn routes(api: &Api) -> Router<Arc<Api>> {
+    let Some(dispenser) = api.dispenser.clone() else {
+        return Router::new();
+    };
+    Router::new()
+        .route("/relay/testnet/status", get(status))
+        .route("/relay/testnet/donate", post(donate))
+        .route("/relay/testnet/challenge", post(challenge))
+        .route("/relay/testnet/redeem", post(redeem))
+        .layer(DefaultBodyLimit::max(2048))
+        .layer(Extension(dispenser))
+}
+
+// Don't hand out a payment about to expire while its holder opens the wallet.
+const CLAIM_WINDOW: u64 = 15 * 60;
+const EMPTY: Error = Error(StatusCode::CONFLICT, "No test payments are available yet.");
+const GONE: Error = Error(StatusCode::GONE, "This payment was claimed or expired.");
+const INVALID: Error = Error(StatusCode::BAD_REQUEST, "Invalid test payment request.");
+const UNAVAILABLE: Error = Error(
+    StatusCode::SERVICE_UNAVAILABLE,
+    "The test payment service is temporarily unavailable.",
+);
+
+struct Error(StatusCode, &'static str);
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        fail(self.0, self.1)
+    }
+}
+
+impl From<anyhow::Error> for Error {
+    fn from(_: anyhow::Error) -> Self {
+        UNAVAILABLE
+    }
+}
+
+type Reply = Result<Json<Value>, Error>;
+
+// Parse manually so an extractor never echoes invalid bearer material.
+fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Error> {
+    serde_json::from_slice(bytes).map_err(|_| INVALID)
+}
+
+async fn spent(api: &Api, nullifier: B256) -> anyhow::Result<bool> {
+    let head = api.rpc.head(&api.config).await?;
+    api.rpc
+        .call(
+            api.config.pool,
+            SealPool::nullifierSpentCall(nullifier),
+            &head,
+        )
+        .await
+}
+
+async fn status(
+    State(api): State<Arc<Api>>,
+    Extension(service): Extension<Arc<Dispenser>>,
+) -> Reply {
+    let remaining = service.store.count(now() + CLAIM_WINDOW).await?;
+    Ok(Json(
+        json!({ "chainId": api.config.chain_id, "pool": api.config.pool, "remaining": remaining }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Donation {
+    code: String,
+}
+
+async fn donate(
+    State(api): State<Arc<Api>>,
+    Extension(service): Extension<Arc<Dispenser>>,
+    bytes: Bytes,
+) -> Reply {
+    let Donation { code } = body(&bytes)?;
+    let payment = Payment::decode(&api.config, &code).ok_or(Error(
+        StatusCode::BAD_REQUEST,
+        "Use a SEAL payment link for Sepolia USDC or USDT on this pool.",
+    ))?;
+    let funded = service
+        .transfers
+        .lock()
+        .map_err(|_| UNAVAILABLE)?
+        .find(&api.config, &api.history, payment)
+        .ok_or(Error(
+            StatusCode::TOO_EARLY,
+            "Payment not found in finalized transfers. Wait for confirmation and retry.",
+        ))?;
+    if funded.expires <= now() + CLAIM_WINDOW {
+        return Err(Error(
+            StatusCode::GONE,
+            "Choose a payment with at least 15 minutes left.",
+        ));
+    }
+    if spent(&api, funded.nullifier).await? {
+        return Err(GONE);
+    }
+    if !service.store.donate(&funded, &code).await? {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "This payment has already been donated.",
+        ));
+    }
+    Ok(Json(json!({ "expires": funded.expires * 1000 })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    token: String,
+    until: u64,
+    nonces: Vec<u32>,
+}
+
+fn issued(ticket: Ticket) -> Json<Value> {
+    Json(json!({ "code": ticket.code, "expires": ticket.expires * 1000 }))
+}
+
+async fn recover(
+    api: &Api,
+    service: &Dispenser,
+    id: &work::Receipt,
+) -> Result<Option<Json<Value>>, Error> {
+    match service.store.recover(id, now()).await? {
+        Previous::New => Ok(None),
+        Previous::Unavailable => Err(GONE),
+        Previous::Assigned(ticket) => {
+            if spent(api, ticket.nullifier).await? {
+                service.store.discard(ticket.commitment).await?;
+                return Err(GONE);
+            }
+            Ok(Some(issued(ticket)))
+        }
+    }
+}
+
+async fn challenge(
+    State(api): State<Arc<Api>>,
+    Extension(service): Extension<Arc<Dispenser>>,
+    bytes: Bytes,
+) -> Reply {
+    let Request { token } = body(&bytes)?;
+    let id = work::receipt(&token).ok_or(INVALID)?;
+    if let Some(ticket) = recover(&api, &service, &id).await? {
+        return Ok(ticket);
+    }
+    if service.store.count(now() + CLAIM_WINDOW).await? == 0 {
+        return Err(EMPTY);
+    }
+    let until = now() * 1000 + work::LIFETIME_MS;
+    let seed = work::seed(&service.puzzle_key, &id, until);
+    Ok(Json(
+        json!({ "seed": hex::encode(seed), "bits": work::BITS, "until": until }),
+    ))
+}
+
+async fn redeem(
+    State(api): State<Arc<Api>>,
+    Extension(service): Extension<Arc<Dispenser>>,
+    bytes: Bytes,
+) -> Reply {
+    let Answer {
+        token,
+        until,
+        nonces,
+    } = body(&bytes)?;
+    let id = work::receipt(&token).ok_or(INVALID)?;
+    if !work::valid(&service.puzzle_key, &id, until, &nonces, now() * 1000) {
+        return Err(Error(
+            StatusCode::BAD_REQUEST,
+            "This puzzle is invalid or expired. Try again.",
+        ));
+    }
+    // Limit chain reads for stale inventory and races. A retry can reuse the proof.
+    for _ in 0..4 {
+        if let Some(ticket) = recover(&api, &service, &id).await? {
+            return Ok(ticket);
+        }
+        let Some(ticket) = service.store.next(now() + CLAIM_WINDOW).await? else {
+            return recover(&api, &service, &id).await?.ok_or(EMPTY);
+        };
+        if spent(&api, ticket.nullifier).await? {
+            service.store.discard(ticket.commitment).await?;
+            continue;
+        }
+        if service
+            .store
+            .assign(ticket.commitment, &id, now() + CLAIM_WINDOW)
+            .await?
+        {
+            return Ok(issued(ticket));
+        }
+    }
+    Err(UNAVAILABLE)
+}

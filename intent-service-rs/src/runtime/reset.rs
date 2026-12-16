@@ -38,12 +38,13 @@ use zeroize::Zeroizing;
 /// start creates them with this release's migrations. `seal_relayer` is the queue of the split
 /// service earlier releases had, and `seal_rfq` the maker directory: no start creates
 /// either again.
-const DROPPED: [&str; 8] = [
+const DROPPED: [&str; 9] = [
     "seal_batch",
     "seal_book",
     "seal_deferred",
     "seal_delivery",
     "seal_deposit_addresses",
+    "seal_dispenser",
     "seal_lanes",
     "seal_relayer",
     "seal_rfq",
@@ -1959,6 +1960,7 @@ mod tests {
             include_str!("../../migrations/005_deferred.sql"),
             include_str!("../../migrations/013_lane_reservations.sql"),
             include_str!("../../migrations/040_batch.sql"),
+            include_str!("../../migrations/041_dispenser.sql"),
         ] {
             client.batch_execute(sql).await.unwrap();
         }
@@ -1973,6 +1975,9 @@ mod tests {
                  INSERT INTO seal_delivery.memos(memo_hash,memo,stored_at,expires_at)
                    VALUES(decode(repeat('0a',32),'hex'),decode('02'||repeat('00',1501),'hex'),1,1);
                  UPDATE seal_delivery.state SET max_bytes=77;
+                 INSERT INTO seal_dispenser.inventories VALUES(decode(repeat('01',20),'hex'),decode(repeat('02',32),'hex'));
+                 INSERT INTO seal_dispenser.payments(pool,commitment,nullifier,expires,refund_after)
+                   VALUES(decode(repeat('01',20),'hex'),decode(repeat('03',32),'hex'),decode(repeat('04',32),'hex'),1,2);
                  INSERT INTO seal_book.intents(id,chain_id,adapter,intent,expires_at)
                    VALUES(decode(repeat('0b',32),'hex'),1,decode(repeat('02',20),'hex'),'{}',1);
                  INSERT INTO seal_book.reservations VALUES(1,decode(repeat('02',20),'hex'),decode(repeat('0c',32),'hex'),decode(repeat('0b',32),'hex'));
