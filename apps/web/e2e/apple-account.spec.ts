@@ -176,9 +176,12 @@ test("recovery stays available when the first network sync fails", async ({
   await installPool(page, mock);
   let requests = 0;
   let offline = true;
-  await page.route(rpcUrl, (route) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(rpcUrl, async (route) => {
     if (!offline) return route.fallback();
     requests++;
+    await pending;
     return route.abort("internetdisconnected");
   });
   const dock = await createAccount(page);
@@ -196,8 +199,17 @@ test("recovery stays available when the first network sync fails", async ({
 
   await later.click({ timeout: 5000 });
   await expect(dock).toBeHidden();
+  const reminder = page.locator(".recovery-notice");
+  try {
+    await expect(page.getByTestId("balance-sync")).toBeVisible();
+    if (info.project.name !== "macOS") await expect(reminder).toHaveCount(0);
+  } finally {
+    release();
+  }
   const retry = page.getByRole("button", { name: "Retry balance sync" });
   await expect(retry).toBeVisible();
+  await expect(reminder).toHaveAttribute("role", "alert");
+  await expect(reminder).toContainText("Protect your funds");
   await expectReachable(retry);
   await expect(
     page.getByRole("dialog", { name: "Request status" }),
@@ -231,6 +243,7 @@ test("recovery stays available when the first network sync fails", async ({
   await retry.click();
   await expect(page.getByTestId("private-balance")).toContainText("$0");
   await expect(details).toHaveCount(0);
+  await expect(reminder).toHaveCount(0);
 });
 
 // Measure the first visible frame too. A screenshot after the dialog settles

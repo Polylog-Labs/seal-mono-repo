@@ -284,8 +284,8 @@ async function browserWallet(context: BrowserContext) {
 }
 
 /**
- * An unlocked account holding 25 USDC, idle unless an Aave rate is supplied. Its recovery file is
- * saved and checked, as deposits need. With `openOrder`, it also has one open limit order, of
+ * An unlocked account holding 25 USDC, idle unless an Aave rate is supplied. By default its
+ * recovery file has been checked. With `openOrder`, it also has one open limit order, of
  * 5 USDC for USDT, in its Open orders (fixtures/funded-account.ts).
  */
 export async function fundedAccount(
@@ -293,7 +293,12 @@ export async function fundedAccount(
   {
     openOrder = false,
     aaveAprBps,
-  }: { openOrder?: boolean; aaveAprBps?: number } = {},
+    recoveryChecked = true,
+  }: {
+    openOrder?: boolean;
+    aaveAprBps?: number;
+    recoveryChecked?: boolean;
+  } = {},
 ) {
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
@@ -311,15 +316,22 @@ export async function fundedAccount(
   await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position, shares, order }) => {
+    async ({ config, position, shares, recoveryChecked, order }) => {
       const path = "/e2e/fixtures/funded-account.ts";
       const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, shares, true, order);
+      return fundedAccountFixture(
+        config,
+        position,
+        shares,
+        recoveryChecked,
+        order,
+      );
     },
     {
       config: { ...deployment, rpcUrl },
       position: position("USDC", aaveAprBps === undefined ? "idle" : "aave").id,
       shares: aaveAprBps === undefined ? "25000000" : "25000000000000",
+      recoveryChecked,
       order: openOrder
         ? {
             buyPosition: position("USDT", "idle").id,

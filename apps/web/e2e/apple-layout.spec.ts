@@ -554,6 +554,31 @@ test("a synced Aave balance grows below a cent while a saved balance waits", asy
 });
 
 test(
+  "a funded iPhone account keeps its recovery warning during refresh",
+  { tag: "@ios" },
+  async ({ page }) => {
+    const pool = await fundedAccount(page, { recoveryChecked: false });
+    const reminder = page.locator(".overview-top > .recovery-notice");
+    await expect(reminder).toContainText("Protect your funds");
+    pool.hold();
+    try {
+      await page.reload();
+      await unlockAccount(page, FIXTURE_PASSWORD);
+      await expect(page.getByTestId("balance-sync")).toBeVisible();
+      await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+      await expect(reminder).toHaveAttribute("role", "alert");
+      await expect(
+        reminder.getByRole("button", { name: "Back up" }),
+      ).toBeEnabled();
+    } finally {
+      pool.release();
+    }
+    await expect(page.getByTestId("balance-sync")).toHaveCount(0);
+    await expect(reminder).toBeVisible();
+  },
+);
+
+test(
   "iPhone relaunch presents only the saved account and unlock controls",
   { tag: "@ios" },
   async ({ page }, info) => {

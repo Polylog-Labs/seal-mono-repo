@@ -7573,11 +7573,13 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
+  const phoneOverview = usePhoneLayout() && page === "overview";
   const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
-    // Until the first read, assume an unbacked account may hold funds. The warning
-    // and the balance then appear together, without moving the controls under a tap.
-    (page === "overview" && !balancesShown) ||
+    // Avoid flashing an urgent warning on an empty phone account during
+    // its first read. A failed read still gets the warning, as do known
+    // funds and incoming payments even while the account is refreshing.
+    (page === "overview" && !balancesShown && !(phoneOverview && syncing)) ||
     incoming.length > 0 ||
     (balancesShown &&
       (Object.values(balances).some((b) => b.shares > 0n) ||
@@ -7686,7 +7688,6 @@ export function PositionApp({
       (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
   const mobile = useMobileLayout();
-  const phoneOverview = usePhoneLayout() && page === "overview";
   const signedOutOverview = !access.session && (mobile || appShell);
   const savedLocked =
     !access.session &&
