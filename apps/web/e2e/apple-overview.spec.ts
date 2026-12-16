@@ -2,6 +2,7 @@ import { xwingPublicKey } from "@seal-pool/sdk";
 import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
+import { checkDesktopOverview } from "./fixtures/overview-layout";
 import { checkOrderTabs } from "./fixtures/orders-layout";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { installPool } from "./fixtures/seal-pool";
@@ -26,6 +27,13 @@ async function sandbox(page: Page) {
   await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
 }
+
+test("the Mac toolbar is evenly spaced and the yield section stays at the bottom @mac", async ({
+  page,
+}) => {
+  await sandbox(page);
+  await checkDesktopOverview(page);
+});
 
 test("all secondary pages stay in sandbox and work offline", async ({
   page,
@@ -63,6 +71,8 @@ test("all secondary pages stay in sandbox and work offline", async ({
   await go("Gas");
   const fees = page.locator(".gas-table");
   await expect(fees).toContainText("Example relayer fee in USDC.");
+  await expect(page.locator(".gas-station")).toContainText("0.14 gwei");
+  await expect(fees).not.toContainText("Relayed: signed with a permit");
   await page.getByRole("radio", { name: "USDT", exact: true }).click();
   await expect(fees).toContainText("Example relayer fee in USDT.");
   await layout("Gas");

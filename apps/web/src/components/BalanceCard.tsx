@@ -390,9 +390,6 @@ export function BalanceCard(props: BalanceCardProps) {
             {!demo && !unavailable && !locked && balance > 0 && (
               <span className="estimated-label">{t("estimated balance")}</span>
             )}
-            {simulatedEarnings && !unavailable && (
-              <span className="estimated-label">{t("simulated earnings")}</span>
-            )}
           </>
         )}
       </div>

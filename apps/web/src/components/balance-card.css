@@ -219,7 +219,10 @@
     container-type: inline-size;
   }
   .overview-top > .balance-card[data-overview-balance] {
-    padding-block: clamp(18px, 2.5svh, 23px);
+    padding-block: 17px;
+    & .balance-summary {
+      margin-top: clamp(10px, 5svh - 26px, 20px);
+    }
   }
   .overview-top > .balance-card .card-top {
     margin-bottom: 22px;
