@@ -30,7 +30,7 @@
  * helpers.
  */
 import { en } from "../../shared/i18n/core";
-import { appleWebKit } from "./browser-support";
+import { appleWebKit } from "../../shared/apple-webkit";
 import { proofEnded, proofRunning, proofStarted } from "./proof-activity";
 import { appShell } from "./platform/shell";
 import manifest from "../../../releases/prover/seal-wasm/manifest.json" with { type: "json" };

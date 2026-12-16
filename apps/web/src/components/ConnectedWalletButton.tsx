@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRightLeft, Wallet } from "lucide-react";
 import type { WalletLink } from "../wallet-connection";
@@ -84,7 +85,7 @@ export function ConnectWalletButton({
         className="connect-button wallet-pill wallet-pill-connect"
         aria-label={text}
         aria-busy={connecting || undefined}
-        aria-haspopup={wallets.length > 1 ? "menu" : undefined}
+        aria-haspopup={wallets.length > 1 ? popupType("menu") : undefined}
         aria-expanded={wallets.length > 1 ? open : undefined}
         aria-controls={open ? id : undefined}
         onClick={() => (open ? dismiss?.() : onClick())}

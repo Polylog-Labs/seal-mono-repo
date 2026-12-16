@@ -1,4 +1,4 @@
-import { dialogPopup } from "../browser-support";
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SlidersHorizontal, TrendingUp } from "lucide-react";
 import type { Config, TokenSymbol } from "../types";
@@ -460,7 +460,7 @@ export function SwapPage({
             type="button"
             className="swap-settings-toggle"
             aria-label={t("Swap settings")}
-            aria-haspopup={dialogPopup()}
+            aria-haspopup={popupType("dialog")}
             aria-expanded={settings}
             onClick={() => setSettings(!settings)}
           >

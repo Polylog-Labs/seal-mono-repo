@@ -1,4 +1,4 @@
-import { dialogPopup } from "../browser-support";
+import { popupType } from "../../../shared/apple-webkit";
 import "./token-select.css";
 import {
   useId,
@@ -99,7 +99,7 @@ export function TokenSelect<T extends string = TokenSymbol>({
         type="button"
         className="swap-token-select"
         aria-label={label}
-        aria-haspopup={phone ? dialogPopup() : "listbox"}
+        aria-haspopup={popupType(phone ? "dialog" : "listbox")}
         aria-expanded={open}
         aria-controls={open ? (phone ? `${id}-sheet` : id) : undefined}
         disabled={disabled}

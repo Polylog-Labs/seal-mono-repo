@@ -1,4 +1,4 @@
-import { dialogPopup } from "../browser-support";
+import { popupType } from "../../../shared/apple-webkit";
 import { stableCentsAmount } from "../assets";
 import {
   formatSwapAmount,
@@ -739,7 +739,7 @@ export function PositionSwapTicket({
             ref={settingsTrigger}
             type="button"
             className="swap-settings-toggle"
-            aria-haspopup={dialogPopup()}
+            aria-haspopup={popupType("dialog")}
             aria-label={t("Swap settings")}
             aria-expanded={settings}
             onClick={() => setSettings(!settings)}

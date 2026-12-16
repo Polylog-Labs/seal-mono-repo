@@ -1,4 +1,4 @@
-import { dialogPopup } from "../../browser-support";
+import { popupType } from "../../../../shared/apple-webkit";
 import {
   useEffect,
   useId,
@@ -243,7 +243,7 @@ export function AccountSwitcher({
             className="account-switcher-trigger"
             aria-expanded={open}
             aria-controls={open ? id : undefined}
-            aria-haspopup={dialogPopup()}
+            aria-haspopup={popupType("dialog")}
             aria-description={openId ? t("Open in this tab") : t("Locked")}
             onClick={(event) => {
               if (open) close(event.detail === 0);

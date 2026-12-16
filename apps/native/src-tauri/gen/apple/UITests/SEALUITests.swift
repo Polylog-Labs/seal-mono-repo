@@ -66,7 +66,7 @@ final class SEALUITests: XCTestCase {
       // WKWebView uses a tauri://localhost origin. Only bundled networks
       // belong here. No developer links, credentials or funding are needed.
       let controls = page.descendants(matching: .any)
-      let network = controls.matching(NSPredicate(format: "label == 'Network: Sepolia'")).firstMatch
+      let network = page.buttons["Network: Sepolia"].firstMatch
       XCTAssertTrue(network.waitForExistence(timeout: 5))
       network.tap()
       let sandbox = controls.matching(NSPredicate(format: "label CONTAINS 'Demo funds'")).firstMatch
@@ -74,7 +74,7 @@ final class SEALUITests: XCTestCase {
       XCTAssertFalse(
         controls.matching(NSPredicate(format: "label CONTAINS 'Devnet fork'")).firstMatch.exists)
       sandbox.tap()
-      let demo = controls.matching(NSPredicate(format: "label == 'Network: Sandbox'")).firstMatch
+      let demo = page.buttons["Network: Sandbox"].firstMatch
       XCTAssertTrue(demo.waitForExistence(timeout: 10))
       // WebKit exposes an aria-pressed toggle to iOS as a switch.
       let hide = page.switches["Hide balance"].firstMatch

@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import {
   useEffect,
   useRef,
@@ -77,7 +78,7 @@ export function LanguageMenu({ row = false }: { row?: boolean }) {
         type="button"
         className={row ? "nav-menu-row" : "icon-button topnav-icon"}
         aria-label={t("Language")}
-        aria-haspopup="menu"
+        aria-haspopup={popupType("menu")}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >

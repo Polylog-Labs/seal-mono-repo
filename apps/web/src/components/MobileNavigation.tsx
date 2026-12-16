@@ -1,4 +1,4 @@
-import { dialogPopup } from "../browser-support";
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useState } from "react";
 import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
@@ -107,7 +107,7 @@ export function MobileNavigation({
           })}
           <button
             aria-label={t("More")}
-            aria-haspopup={dialogPopup()}
+            aria-haspopup={popupType("dialog")}
             aria-expanded={moreOpen}
             aria-description={
               secondaryPage

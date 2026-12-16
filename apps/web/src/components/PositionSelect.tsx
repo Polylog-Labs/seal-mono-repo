@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import {
   useEffect,
   useId,
@@ -104,7 +105,7 @@ export function PositionSelect({
         ref={trigger}
         type="button"
         className="position-select-trigger"
-        aria-haspopup="listbox"
+        aria-haspopup={popupType("listbox")}
         aria-expanded={open}
         aria-labelledby={`${id}-label ${id}-value`}
         disabled={disabled}

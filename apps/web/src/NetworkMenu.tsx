@@ -1,3 +1,4 @@
+import { popupType } from "../../shared/apple-webkit";
 import {
   Fragment,
   useEffect,
@@ -208,7 +209,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
               })
             : t("Network: {network}", { network: say(networkName(config)) })
         }
-        aria-haspopup="menu"
+        aria-haspopup={popupType("menu")}
         aria-expanded={open}
         aria-controls="network-menu"
         disabled={!config || switching}

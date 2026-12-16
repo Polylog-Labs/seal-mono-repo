@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { appleWebKit, popupType } from "../../shared/apple-webkit";
 import {
-  appleWebKit,
   browserNotice,
-  dialogPopup,
   persistStorage,
   resetPersistStorage,
   standaloneApp,
@@ -30,12 +29,14 @@ const OTHER_ENGINES = [
 
 afterEach(() => resetPersistStorage());
 
-it("keeps the accessible button role for dialog openers on iOS", () => {
-  expect(dialogPopup(nav(IPHONE_SAFARI, "iPhone", 5))).toBeUndefined();
-  expect(dialogPopup(nav(IPHONE_CHROME, "iPhone", 5))).toBeUndefined();
-  expect(dialogPopup(nav(MAC_SAFARI, "MacIntel", 5))).toBeUndefined();
-  expect(dialogPopup(nav(MAC_SAFARI))).toBe("dialog");
-  for (const ua of OTHER_ENGINES) expect(dialogPopup(nav(ua))).toBe("dialog");
+it("keeps the native button role for popup controls on iOS", () => {
+  for (const kind of ["dialog", "menu", "listbox"] as const) {
+    expect(popupType(kind, nav(IPHONE_SAFARI, "iPhone", 5))).toBeUndefined();
+    expect(popupType(kind, nav(IPHONE_CHROME, "iPhone", 5))).toBeUndefined();
+    expect(popupType(kind, nav(MAC_SAFARI, "MacIntel", 5))).toBeUndefined();
+    expect(popupType(kind, nav(MAC_SAFARI))).toBe(kind);
+    for (const ua of OTHER_ENGINES) expect(popupType(kind, nav(ua))).toBe(kind);
+  }
 });
 
 describe("browser notice", () => {
