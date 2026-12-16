@@ -554,6 +554,14 @@ test("complete demo journey conserves account and pool balances without a wallet
     .click({ timeout: 180_000 });
   await expect(page.locator(".demo-success")).toBeVisible();
   await page.getByRole("button", { name: "Back to account" }).click();
+  // Receive returns to Transfers, where the incoming payment now shows as claimed.
+  await expect(
+    page
+      .getByRole("region", { name: "Your transfers" })
+      .getByRole("listitem")
+      .filter({ hasText: "$125.00" }),
+  ).toContainText("Claimed");
+  await nav(page, "Overview");
   await checkBalance("$31,600.92");
   await nav(page, "Pool");
   await expect(
