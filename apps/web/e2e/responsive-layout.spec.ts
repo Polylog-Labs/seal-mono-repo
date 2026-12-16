@@ -964,11 +964,23 @@ for (const viewport of [
     await page.screenshot({
       path: info.outputPath(`limit-${viewport.width}.png`),
     });
-    // Scrolled to the card's end, the action settles in its place, still clear of the bar.
+    // The open book and order history now follow the ticket. The action
+    // sticks to the ticket's end, then scrolls away with it.
+    await ticket.evaluate((el) =>
+      el.scrollIntoView({ block: "end", behavior: "instant" }),
+    );
+    await reachable(page);
+    const book = page.getByRole("complementary", { name: "Order book" });
+    await expect(book).toContainText("No open limit orders for this pair yet.");
     await page.evaluate(() =>
       scrollTo(0, document.documentElement.scrollHeight),
     );
-    await reachable(page);
+    await expect(book).toBeInViewport();
+    await expect(ticket.locator(".swap-page-review")).not.toBeInViewport();
+    await page
+      .getByRole("region", { name: "Your limit orders" })
+      .getByRole("tab", { name: "Order history" })
+      .click({ trial: true });
     await page.evaluate(() => scrollTo(0, 0));
     // A thumb on it opens the review.
     await ticket.getByRole("button", { name: "Review limit order" }).click();
