@@ -69,6 +69,12 @@ mockIPC(
         document.documentElement.dataset.menu = "installed";
         return null;
       case "native_info":
+        if (sessionStorage.getItem("wait-for-platform")) {
+          device.waitingForPlatform = "1";
+          await new Promise((resolve) =>
+            window.addEventListener("mock-platform", resolve, { once: true }),
+          );
+        }
         return {
           os: /iPhone/.test(navigator.userAgent) ? "ios" : "macos",
           arch: "aarch64",

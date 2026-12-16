@@ -191,7 +191,7 @@ test("network picker only offers usable destinations and can return from the dem
     ).toBeVisible();
     await expect(page.locator(".environment-mode-pill")).toHaveCount(0);
   }
-  await expect(balance.locator(".balance-fraction")).toHaveText(/^\d{6}$/);
+  await expect(balance.locator(".micro-digits")).toHaveText(/^\d{6}$/);
   await shot(page, info.project.name + "-Demo");
   await network("Sandbox").click();
   await expect(options).toHaveCount(2);
@@ -210,7 +210,7 @@ test("the seal ring gives one light impact per pull at the refresh threshold", a
   await installPool(page, mock);
   await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
   const card = page.locator(".overview-top > .balance-card");
-  await expect(card.locator(".balance-fraction")).toHaveText(/^\d{6}$/);
+  await expect(card.locator(".micro-digits")).toHaveText(/^\d{6}$/);
   const html = page.locator("html");
   const ring = page.locator(".pull-refresh");
   await page.evaluate(() => {
@@ -289,7 +289,7 @@ test("a first visit can try a demo without a wallet or network access", async ({
     "Example balance with simulated earnings",
   );
   await expect(balance).toContainText("$31,415.92");
-  const fraction = balance.locator(".balance-fraction");
+  const fraction = balance.locator(".micro-digits");
   await expect(fraction).toHaveAttribute("aria-hidden", "true");
   await expect(fraction).toHaveText(/^\d{6}$/);
   const initial = await fraction.textContent();
@@ -390,7 +390,7 @@ test(
       .click();
     await navigateMobile(page, "Pool");
     const total = page.getByTestId("pool-balance");
-    await expect(total).toHaveText(/^\$[\d,]+\.\d{2}$/);
+    await expect(total).toHaveText(/^\$[\d,]+\.\d{8}$/);
     await expect(total).toBeInViewport({ ratio: 1 });
     expect(
       await total.evaluate(
@@ -562,7 +562,7 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   const positions = page.locator(".overview-assets");
   const refresh = positions.getByRole("button", { name: "Refresh balances" });
   const layout = async () => {
-    await expect(actions).toBeVisible();
+    await expect(actions).toBeVisible({ visible: !mac });
     await expect(
       positions.getByRole("heading", { name: "Your positions" }),
     ).toBeVisible();
@@ -573,7 +573,9 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   await fundedAccount(page);
   await expect(amount).toContainText("$25.00");
   const live = await layout();
-  expect(live).toEqual(["Deposit", "Swap", "Send", "Receive", "Withdraw"]);
+  expect(live).toEqual(
+    mac ? [] : ["Deposit", "Swap", "Send", "Receive", "Withdraw"],
+  );
   await go("Settings");
   const start = page.getByRole("button", { name: "Try sandbox", exact: true });
   await expect(start).toHaveAccessibleDescription(/demo funds/);
@@ -595,7 +597,8 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   expect(await rows.count()).toBe(before);
   await expect(refresh).toBeEnabled();
   await expect(amount).toContainText("$31,415.92");
-  await actions.getByRole("button", { name: "Send", exact: true }).click();
+  if (mac) await go("Shielded transfers");
+  else await actions.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(".transfers-page")).toBeVisible();
   const methods = page.getByRole("group", { name: "Submit with" });
   const relay = methods.getByRole("radio", { name: /ZK Intent Service.*Demo/ });
@@ -624,7 +627,7 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   await expect(page.locator(".sandbox-shell")).toHaveCount(0);
   await go("Settings");
   await start.click();
-  await expect(amount).toHaveText("$0.00");
+  await expect(amount).toHaveText("$0.00000000");
   await expect(
     page.getByRole("button", { name: "Network: Sandbox", exact: true }),
   ).toBeVisible();
@@ -635,7 +638,7 @@ test("a synced Aave balance grows below a cent while a saved balance waits", asy
 }, info) => {
   const pool = await fundedAccount(page, { aaveAprBps: 500 });
   const amount = page.getByTestId("private-balance");
-  const digits = amount.locator(".balance-fraction");
+  const digits = amount.locator(".micro-digits");
   const grows = async () => {
     await expect(amount).toHaveText(/^\$25\.00\d{6}$/);
     const value = async () => Number(await digits.textContent());
@@ -649,8 +652,11 @@ test("a synced Aave balance grows below a cent while a saved balance waits", asy
     await page.reload();
     await unlockAccount(page, FIXTURE_PASSWORD);
     await expect(page.getByTestId("balance-sync")).toBeVisible();
-    await expect(amount).toHaveText("$25.00");
-    await expect(digits).toBeEmpty();
+    await expect(amount).toHaveText("$25.00000000");
+    await expect(digits).toHaveText("000000");
+    await expect(
+      amount.locator("[data-wheel]:not([data-wheel=rest])"),
+    ).toHaveCount(0);
   } finally {
     pool.release();
   }
@@ -670,7 +676,9 @@ test(
       await page.reload();
       await unlockAccount(page, FIXTURE_PASSWORD);
       await expect(page.getByTestId("balance-sync")).toBeVisible();
-      await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+      await expect(page.getByTestId("private-balance")).toHaveText(
+        "$25.00000000",
+      );
       await expect(reminder).toHaveAttribute("role", "alert");
       await expect(
         reminder.getByRole("button", { name: "Back up" }),
@@ -688,7 +696,9 @@ test(
   { tag: "@ios" },
   async ({ page }, info) => {
     await fundedAccount(page);
-    await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+    await expect(page.getByTestId("private-balance")).toHaveText(
+      "$25.00000000",
+    );
     await page.reload();
     await expect(page.getByTestId("private-balance")).toHaveText(
       "Balance locked",
@@ -746,7 +756,7 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
         window.dispatchEvent(new CustomEvent("mock-menu", { detail: id })),
       "seal-" + action,
     );
-  await expect(page.locator(".quick-actions")).toBeVisible();
+  await expect(page.locator(".quick-actions")).toBeHidden();
   await shot(page, info.project.name + "-Overview");
   await menu("settings");
   await expect(page.locator(".topnav-title")).toHaveText("Settings");
@@ -761,7 +771,7 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   await shot(page, info.project.name + "-Swap");
   await menu("overview");
   await expect(page.getByTestId("asset-USDC")).toBeVisible();
-  for (const width of [1440, 1120, 1021, 960, 800, 540]) {
+  for (const width of [1440, 1258, 1120, 1021, 960, 800, 540]) {
     await page.setViewportSize({ width, height: 780 });
     await expect(sidebar).toBeVisible({ visible: width >= 1021 });
     await expect(page.locator(".mobile-tabs")).toBeVisible({
@@ -770,21 +780,21 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
+    await expect(page.locator(".quick-actions")).toBeVisible({
+      visible: width <= 760,
+    });
     if (width > 760) {
-      const actions = page.locator(".quick-actions");
-      await expect(actions).toBeVisible();
-      const rows = await actions
-        .locator(".quick-action")
-        .evaluateAll((buttons) =>
-          buttons.map((button) => {
-            const label = button.querySelector("span:last-child")!;
-            const { height } = label.getBoundingClientRect();
-            return Math.round(
-              height / parseFloat(getComputedStyle(label).lineHeight),
-            );
-          }),
-        );
-      expect(rows).toEqual([1, 1, 1, 1, 1]);
+      const overview = page.locator(".overview-top");
+      const card = overview.locator(".balance-card");
+      expect((await card.boundingBox())!.width).toBe(
+        (await overview.boundingBox())!.width,
+      );
+      await expect(overview.locator(".peace-card")).toBeHidden();
+      await expect(
+        page
+          .getByRole("banner")
+          .getByRole("button", { name: "Deposit", exact: true }),
+      ).toHaveCount(1);
     }
     await shot(page, info.project.name + "-Overview");
   }
@@ -797,6 +807,70 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   ).toHaveCount(0);
   await shot(page, info.project.name + "-Locked");
 });
+
+test(
+  "macOS keeps one unlock action beside a stationary account card",
+  { tag: "@mac" },
+  async ({ page }, info) => {
+    await fundedAccount(page);
+    await page.evaluate(() => sessionStorage.setItem("wait-for-platform", "1"));
+    await page.reload();
+    const sidebar = page.locator(".mac-sidebar");
+    const card = page.locator(".overview-top > .balance-card");
+    const invitation = page.locator(".overview-top > .peace-card");
+    const unlock = page.getByRole("button", {
+      name: "Unlock account",
+      exact: true,
+    });
+    const dock = accountDock(page);
+    // A slow native bridge should never expose a desktop toolbar and then
+    // push the whole page to the right as the sidebar appears.
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-waiting-for-platform",
+      "1",
+    );
+    await expect(page.locator(".boot-cover")).toBeVisible();
+    await expect(card).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("mock-platform")));
+    await expect(unlock).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    for (const width of [1258, 1021, 1600, 1920]) {
+      await page.setViewportSize({ width, height: 812 });
+      await expect(unlock).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /^(Unlock|Balance locked)$/ }),
+      ).toHaveCount(0);
+      const layout = async () =>
+        Promise.all([
+          sidebar.boundingBox(),
+          card.boundingBox(),
+          page.getByTestId("private-balance").boundingBox(),
+          page.locator("main > footer").boundingBox(),
+        ]);
+      const before = await layout();
+      const slot = await invitation.boundingBox();
+      await unlock.click();
+      await expect(dock).toBeVisible();
+      await expect(invitation).toBeHidden();
+      expect(await layout()).toEqual(before);
+      const { x, y, width: panelWidth } = (await dock.boundingBox())!;
+      const footer = page.locator("main > footer");
+      expect((await footer.boundingBox())!.y).toBeGreaterThanOrEqual(
+        y + (await dock.boundingBox())!.height,
+      );
+      await footer.getByRole("link", { name: "Docs" }).click({ trial: true });
+      expect({ x, y, width: panelWidth }).toEqual({
+        x: slot!.x,
+        y: slot!.y,
+        width: slot!.width,
+      });
+      if (width === 1258) await shot(page, info.project.name + "-Unlock");
+      await dock.locator(".close-modal").click();
+      await expect(unlock).toBeVisible();
+      expect(await layout()).toEqual(before);
+    }
+  },
+);
 
 async function fits(page: Page) {
   await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
@@ -858,7 +932,9 @@ for (const [width, height, scheme] of [
       ]);
       await expect(page.locator(".quick-action")).toHaveCount(5);
       await expect(page.locator(".quick-actions")).toBeInViewport({ ratio: 1 });
-      await expect(page.getByTestId("private-balance")).toHaveText("$25.00");
+      await expect(page.getByTestId("private-balance")).toHaveText(
+        "$25.00000000",
+      );
       await expect(page.locator(".peace-card[data-all-clear]")).toBeHidden();
       await expect(page.getByTestId("asset-USDC")).toBeVisible();
       await fits(page);
@@ -1344,7 +1420,7 @@ test(
         await fundedAccount(target);
         await expect(target.getByTestId("asset-USDC")).toBeVisible();
         await expect(target.getByTestId("private-balance")).toHaveText(
-          "$25.00",
+          "$25.00000000",
         );
         await target.evaluate(async () => {
           await document.fonts.ready;
@@ -1411,6 +1487,113 @@ test(
         return { overview, send, report, demo, demoSend };
       }
       expect(await layout(page)).toEqual(await layout(safari));
+    } finally {
+      await web.close();
+    }
+  },
+);
+
+test(
+  "the balance uses the website's type and spinning wheels at the same instants",
+  { tag: "@app" },
+  async ({ browser, page }, info) => {
+    const desktop = info.project.name === "macOS";
+    const baseURL = info.config.projects.find(
+      (project) => project.name === "Safari",
+    )!.use.baseURL;
+    const web = await browser.newContext({
+      ...devices[desktop ? "Desktop Safari" : "iPhone 15"],
+      viewport: page.viewportSize()!,
+      baseURL,
+    });
+    try {
+      const frames = async (target: Page) => {
+        await installPool(target, mock);
+        await expect(target.locator(".app-shell")).toBeVisible();
+        const start = new Date("2026-01-01T12:00:00Z").valueOf();
+        await target.clock.setFixedTime(start);
+        await target.evaluate(async () => {
+          const path = "/e2e/fixtures/live-values.tsx";
+          const { mountLiveValues } = await import(/* @vite-ignore */ path);
+          const show = mountLiveValues();
+          document
+            .getElementById("live-values-fixture")!
+            .classList.add("overview-top");
+          show({ balance: 986.76907194, apr: 0.05 });
+        });
+        const figure = target.locator("#live-values-fixture .live-balance");
+        await expect(figure).toHaveText("$986.76907194");
+        await target.evaluate(async () => {
+          await document.fonts.ready;
+        });
+        const read = () =>
+          figure.evaluate(async (el) => {
+            // Keep the frame loop running, fixing only the wall clock that drives the estimate.
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            );
+            const type = (part: Element) => {
+              const {
+                fontFamily,
+                fontSize,
+                fontWeight,
+                letterSpacing,
+                fontVariantNumeric,
+                color,
+              } = getComputedStyle(part);
+              return {
+                fontFamily,
+                fontSize,
+                fontWeight,
+                letterSpacing,
+                fontVariantNumeric,
+                color,
+              };
+            };
+            return {
+              value: el.textContent!,
+              main: type(el.firstElementChild!),
+              tail: type(el.querySelector(".micro-digits")!),
+              wheels: Array.from(
+                el.querySelectorAll<HTMLElement>(".odometer-wheel"),
+                (wheel) => {
+                  const after = getComputedStyle(wheel, "::after");
+                  return {
+                    motion: wheel.dataset.wheel,
+                    roll: wheel.style.getPropertyValue("--odometer-roll"),
+                    name: after.animationName,
+                    duration: after.animationDuration,
+                    timing: after.animationTimingFunction,
+                  };
+                },
+              ),
+            };
+          });
+        // The quote's very first frame has no elapsed time to measure a rate.
+        await target.clock.setFixedTime(start + 125);
+        const first = await read();
+        expect(first.main.fontFamily).toContain("Manrope");
+        expect(first.main.fontWeight).toBe("600");
+        expect(first.tail.fontWeight).toBe("450");
+        expect(first.wheels).toHaveLength(11);
+        expect(first.wheels.at(-1)).toMatchObject({
+          motion: "spin-up",
+          name: "odometer-spin",
+          duration: "0.22s",
+          timing: "linear",
+        });
+        expect(first.wheels.some((wheel) => wheel.motion === "roll")).toBe(
+          true,
+        );
+        await target.clock.setFixedTime(start + 1000);
+        const next = await read();
+        expect(Number(next.value.slice(1))).toBeGreaterThan(
+          Number(first.value.slice(1)),
+        );
+        return { first, next };
+      };
+      const app = await frames(page);
+      expect(app).toEqual(await frames(await web.newPage()));
     } finally {
       await web.close();
     }

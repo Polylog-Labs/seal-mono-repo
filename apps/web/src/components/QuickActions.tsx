@@ -12,10 +12,7 @@ import "./quick-actions.css";
 
 export type QuickAction = "deposit" | "swap" | "send" | "receive" | "withdraw";
 
-/**
- * One set of actions under the balance on phones and beside it in the Mac app.
- * The desktop site has the same actions in the top bar and asset rows.
- */
+/** The phone's shortcut row below the balance. */
 export function QuickActions({
   onAction,
   disabled = false,

@@ -200,21 +200,18 @@ export function UnlockAccount({
       raw = undefined;
       await onUnlocked(session, vaultKey);
     } catch (failure) {
+      // Cancelling the system sheet leaves this account locked. Keep the same
+      // retry button and recovery options in place without inserting an error.
+      if (appShell && passkeyOnly && failure instanceof PasskeyCancelledError)
+        return;
       setFallback(!passkeyOnly);
       setError(
-        passkeyOnly &&
+        !appShell &&
+          passkeyOnly &&
           (failure instanceof PasskeyCancelledError ||
             failure instanceof PasskeyUnsupportedError ||
             failure instanceof PasskeyMismatchError)
-          ? appShell
-            ? failure instanceof PasskeyCancelledError
-              ? en(
-                  "Try Face ID or Touch ID again, or restore with your 24 recovery words.",
-                )
-              : accountError(failure)
-            : en(
-                "Try your passkey again or restore with your 24 recovery words.",
-              )
+          ? en("Try your passkey again or restore with your 24 recovery words.")
           : failure instanceof PasskeyCancelledError
             ? appShell
               ? en(

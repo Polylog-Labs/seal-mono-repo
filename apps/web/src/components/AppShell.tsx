@@ -49,7 +49,7 @@ export function AppShell({
   notifications,
   sandbox = Boolean(config.preview),
   pages,
-  held = false,
+  held: bootHeld = false,
   onRefresh,
   onLock,
   children,
@@ -114,6 +114,8 @@ export function AppShell({
   /** "More ⌄": the bar's secondary pages, always there on wide screens. */
   const secondary = items.filter((item) => SECONDARY.includes(item.page));
   const { mac, sidebar } = useMacLayout();
+  // Wait for the host before showing a toolbar that would move to the sidebar.
+  const held = bootHeld || mac === undefined;
   // With the Mac sidebar the network button is always visible and labels the demo.
   const environment = sandbox ? !sidebar : config.chainId === 11155111;
   const fit = useNavFit(
@@ -679,5 +681,5 @@ function useMacLayout() {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, [mac]);
-  return { mac, sidebar: mac && wide };
+  return { mac, sidebar: mac === true && wide };
 }

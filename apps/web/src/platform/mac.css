@@ -148,27 +148,11 @@
     width: auto;
     margin-block: 16px;
   }
-  /* Balance the short first-run and locked views against the footer in tall windows. */
-  .app-shell[data-platform="macos"]
-    .app-body:not(:has(.dock-panel:not([hidden])))
-    .overview-top:has(> .account-intro, > .balance-card .balance-locked) {
-    margin-top: auto;
-    width: 100%;
-    max-width: 1080px;
-    align-self: center;
-  }
   .app-shell[data-platform="macos"] .overview-top > .balance-card {
     min-height: 0;
     padding: 22px 24px 18px;
     background: linear-gradient(125deg, #142d4c, #0d1a2f 76%);
     box-shadow: none;
-  }
-  .app-shell[data-platform="macos"]
-    .overview-top
-    > .balance-card:has(.balance-locked) {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
   }
   .app-shell[data-platform="macos"] .balance-label {
     margin-top: 20px;
@@ -212,108 +196,131 @@
   .app-shell[data-platform="macos"] .orders-empty {
     padding-block: 20px;
   }
+  /* The toolbar, sidebar and asset rows already offer these actions. Only
+     reserve a second column for a message that needs attention. */
   .app-shell[data-platform="macos"]
-    .overview-top:has(.quick-actions)
+    .overview-top
     > .peace-card[data-all-clear] {
     display: none;
   }
   .app-shell[data-platform="macos"]
-    .overview-top:has(.peace-card[data-all-clear])
-    > .quick-actions {
+    .overview-top:not(
+      :has(> .account-intro, > .peace-card:not([data-all-clear]))
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "balance";
+  }
+}
+
+/* The setup or unlock form takes the invitation's place. Keep the sidebar
+   and account card in the same coordinates while a panel opens and closes. */
+@media (min-width: 1021px) {
+  .app-shell[data-platform="macos"]
+    .app-body:has(> main .overview-top :is(.balance-locked, .balance-welcome)) {
+    --account-panel: clamp(360px, 34vw, 440px);
     display: grid;
-    grid-area: privacy;
-    container: mac-actions / inline-size;
-    align-items: stretch;
-    padding: 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-  }
-  .app-shell[data-platform="macos"] .quick-actions-row {
-    display: grid;
-    grid-template-rows: repeat(5, 1fr);
-  }
-  .app-shell[data-platform="macos"] .quick-action {
-    display: flex;
-    gap: 14px;
-    align-items: center;
-    min-height: 45px;
-    text-align: left;
-    background: none;
-    color: var(--text);
-    border-radius: 10px;
-    padding: 5px 12px;
-    font: 540 15px/1.25 var(--sans);
-  }
-  .app-shell[data-platform="macos"] .quick-action:not(:disabled):hover {
-    background: var(--surface-soft);
-  }
-  .app-shell[data-platform="macos"] .quick-action-icon {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--blue-soft);
-    color: var(--blue);
-  }
-  .app-shell[data-platform="macos"] .quick-action-icon svg {
-    width: 18px;
-    height: 18px;
-  }
-  .app-shell[data-platform="macos"] .quick-action::after {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-top: 1.6px solid var(--muted);
-    border-right: 1.6px solid var(--muted);
-    transform: rotate(45deg);
-    margin-left: auto;
+    grid-template-columns: minmax(0, 1fr) var(--account-panel);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 22px;
+    padding: var(--page-top) 24px 0;
+    max-width: 1480px;
+    min-height: calc(100dvh - var(--nav-height));
+    margin-inline: auto;
+
+    /* Main spans the page. The dock shares the middle row with the cards,
+       so a tall form can push the footer down without moving it sideways. */
+    & > main {
+      container-type: normal;
+      grid-area: 1 / 1 / -1 / -1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: subgrid;
+      align-items: start;
+      align-self: stretch;
+      min-height: 0;
+      padding: 0;
+    }
+    & .overview-top {
+      grid-row: 2;
+      grid-template-columns: minmax(0, 1fr) var(--account-panel);
+      grid-template-areas: "balance privacy";
+      gap: 22px;
+      align-items: start;
+    }
+    & > main > footer {
+      grid-row: 3;
+    }
+    & .overview-top > :is(.balance-card, .peace-card, .account-intro) {
+      min-height: 310px;
+    }
+    & .balance-card:has(.balance-locked) {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    & .peace-card .peace-text {
+      width: 100%;
+      padding: 24px;
+    }
+    & .peace-card h2 {
+      max-width: none;
+      font-size: 25px;
+      letter-spacing: -0.03em;
+      margin-top: 0;
+    }
+    & .peace-card p {
+      max-width: 37ch;
+    }
+    & .peace-card .privacy-mascot {
+      position: static;
+      display: block;
+      align-self: flex-end;
+      width: 100px;
+      height: 100px;
+      margin: auto 12px 4px auto;
+    }
+    & > .side-dock {
+      grid-area: 2 / 2;
+      width: 100%;
+      padding: 0;
+      animation: none;
+    }
+    &:has(> .side-dock > .dock-panel:not([hidden])) {
+      & .overview-top > :is(.peace-card, .account-intro),
+      &
+        .balance-card:has(.balance-welcome-art)
+        :is(.balance-welcome, .earning-status) {
+        display: none;
+      }
+    }
   }
 }
 
 @media (min-width: 1021px) and (max-width: 1480px) {
-  .app-shell[data-platform="macos"]:has(.dock-panel:not([hidden])) {
+  .app-shell[data-platform="macos"]:has(.dock-panel:not([hidden])):not(
+      :has(.overview-top :is(.balance-locked, .balance-welcome))
+    ) {
     --sidebar: 72px;
-  }
-  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .nav-item,
-  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .brand {
-    justify-content: center;
-    width: 100%;
-    padding-inline: 0;
-  }
-  .app-shell:has(.dock-panel:not([hidden])) .mac-sidebar .nav-item span,
-  .app-shell:has(.dock-panel:not([hidden]))
-    .mac-sidebar
-    .brand
-    > span:not(.seal-avatar) {
-    display: none;
+    & .mac-sidebar .nav-item,
+    & .mac-sidebar .brand {
+      justify-content: center;
+      width: 100%;
+      padding-inline: 0;
+    }
+    & .mac-sidebar .nav-item span,
+    & .mac-sidebar .brand > span:not(.seal-avatar) {
+      display: none;
+    }
   }
 }
-
 @media (min-width: 1021px) and (max-width: 1600px) {
   .app-shell[data-platform="macos"]
     .app-body:has(.dock-panel:not([hidden]))
     > main
-    .overview-top {
+    .overview-top:has(> .peace-card:not([data-all-clear])):not(
+      :has(.balance-locked)
+    ) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "balance" "privacy";
-  }
-}
-/* A full-width row when the dock stacks these actions below the balance. */
-@container mac-actions (min-width: 460px) {
-  .app-shell[data-platform="macos"] .quick-actions-row {
-    grid-template: auto / repeat(5, minmax(0, 1fr));
-  }
-  .app-shell[data-platform="macos"] .quick-action {
-    flex-direction: column;
-    padding-inline: 3px;
-    gap: 6px;
-    font-size: 13px;
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-  .app-shell[data-platform="macos"] .quick-action::after {
-    content: none;
   }
 }

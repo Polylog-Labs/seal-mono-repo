@@ -92,8 +92,14 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
     "Updated just now",
   );
   const nav = page.getByRole("navigation", { name: "Mobile navigation" });
-  await page.evaluate(() => window.scrollTo(0, 450));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  // The phone overview can be shorter than 450px of scrollable content.
+  // Restore an interior point, where a jump to the very bottom would also fail.
+  const overviewY = await page.evaluate(() =>
+    Math.floor((document.documentElement.scrollHeight - innerHeight) / 2),
+  );
+  expect(overviewY).toBeGreaterThan(0);
+  await page.evaluate((y) => window.scrollTo(0, y), overviewY);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await navigateMobile(page, "Pool");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(
@@ -101,7 +107,7 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
   ).toBeFocused();
   await page.evaluate(() => window.scrollTo(0, 250));
   await nav.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Pool", exact: true }),

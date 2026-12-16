@@ -56,7 +56,8 @@
 }
 :root {
   --sans: "DM Sans", sans-serif;
-  --display: "Manrope", "DM Sans", sans-serif;
+  --balance-font: "Manrope", "DM Sans", sans-serif;
+  --display: var(--balance-font);
   font-family: var(--sans);
   color: var(--text);
   background: var(--bg);
@@ -468,10 +469,12 @@ main {
   display: flex;
 }
 .live-balance {
-  font-family: var(--display);
+  /* The same tabular face for the wheels even when the shell uses a system font. */
+  font-family: var(--balance-font);
   font-weight: 600;
   letter-spacing: -1.8px;
-  font-size: 45px;
+  --amount-size: 45px;
+  font-size: min(var(--amount-size), var(--balance-fit, var(--amount-size)));
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -489,7 +492,8 @@ main {
   display: inline-grid;
   width: calc(6ch - 4.8px);
   vertical-align: baseline;
-  font-size: 25px;
+  --micro-size: 25px;
+  font-size: min(var(--micro-size), var(--fraction-fit, var(--micro-size)));
   letter-spacing: -0.8px;
   color: #7ba3d2;
   font-weight: 450;
@@ -1995,10 +1999,10 @@ input::placeholder {
     min-height: 325px;
   }
   .live-balance {
-    font-size: 55px;
+    --amount-size: 55px;
   }
   .micro-digits {
-    font-size: 31px;
+    --micro-size: 31px;
   }
   .balance-card-bottom {
     margin-top: 30px;
@@ -2092,10 +2096,10 @@ input::placeholder {
     padding: 23px 23px 0;
   }
   .live-balance {
-    font-size: 37px;
+    --amount-size: 37px;
   }
   .micro-digits {
-    font-size: 21px;
+    --micro-size: 21px;
   }
   .balance-card-bottom strong {
     font-size: 18px;
@@ -2249,10 +2253,10 @@ input::placeholder {
     font-size: 11px;
   }
   .live-balance {
-    font-size: 43px;
+    --amount-size: 43px;
   }
   .micro-digits {
-    font-size: 23px;
+    --micro-size: 23px;
   }
   .balance-card-bottom {
     padding-bottom: 22px;
@@ -2453,10 +2457,10 @@ input::placeholder {
     display: none;
   }
   .live-balance {
-    font-size: 37px;
+    --amount-size: 37px;
   }
   .micro-digits {
-    font-size: 20px;
+    --micro-size: 20px;
   }
   .balance-card {
     padding-left: 20px;
@@ -3401,7 +3405,7 @@ input::placeholder {
   margin: -8px -6% 4px;
 }
 .pool-balance-card .live-balance {
-  font-size: clamp(30px, 3.7vw, 60px);
+  --amount-size: clamp(30px, 3.7vw, 60px);
 }
 .pool-assets .fine-print {
   margin-top: 18px;
@@ -3520,7 +3524,7 @@ input::placeholder {
     margin: 0;
   }
   .pool-balance-card .live-balance {
-    font-size: clamp(28px, 7.5vw, 48px);
+    --amount-size: clamp(28px, 7.5vw, 48px);
   }
   .receive-tabs button {
     padding: 11px 7px;

@@ -103,20 +103,33 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   await installPool(page, mock);
   const header = page.getByRole("banner");
   const sections = page.locator(
-    "main :is(.balance-card, .peace-card, .assets-panel, .activity-panel)",
+    "main :is(.balance-card, .account-intro, .assets-panel, .activity-panel)",
   );
   await expect(sections).toHaveCount(4);
+  const layout = () =>
+    sections.evaluateAll((cards) =>
+      cards.map((card) => {
+        const { x, y, width, height } = card.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const before = await layout();
   await header.getByRole("button", { name: "Connect wallet" }).click();
   await expect(
     header.getByRole("button", { name: "Connecting…" }),
   ).toBeDisabled();
   await expect(sections).toHaveCount(4);
+  expect(await layout()).toEqual(before);
   await expect(
     header.getByRole("button", { name: /^MetaMask · 0x04e7…/i }),
   ).toBeVisible();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
   await expect(sections).toHaveCount(4);
+  expect(await layout()).toEqual(before);
 });
 
 test("a disconnected browser wallet can reconnect from the phone header", async ({

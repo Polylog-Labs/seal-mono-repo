@@ -572,14 +572,17 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await page
       .getByRole("button", { name: "Unlock account", exact: true })
       .click();
-    await expect(dock.getByRole("alert")).toContainText(
-      "Try Face ID or Touch ID again",
-    );
     await expect(page.locator("html")).toHaveAttribute("data-prompts", "1");
+    const retry = dock.getByRole("button", { name: "Unlock with " + method });
+    await expect(retry).toBeEnabled();
+    await expect(dock.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByTestId("private-balance")).toHaveText(
+      "Balance locked",
+    );
     await page.evaluate(() => {
       delete document.documentElement.dataset.cancelBiometry;
     });
-    await dock.getByRole("button", { name: "Unlock with " + method }).click();
+    await retry.click();
     await expect(dock).toBeHidden();
     await expect(page.locator("html")).toHaveAttribute("data-prompts", "2");
     await expect(page.getByTestId("private-balance")).toContainText("$0");

@@ -7689,7 +7689,7 @@ export function PositionApp({
       (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
   const mobile = useMobileLayout();
-  const mac = useMacApp();
+  const mac = Boolean(useMacApp());
   const signedOutOverview = !access.session && (mobile || appShell);
   const savedLocked =
     !access.session &&
@@ -7802,7 +7802,9 @@ export function PositionApp({
             ? t("Balance locked")
             : t("Open an account")
       }
-      onLockedClick={accountBusy ? undefined : unlock}
+      onLockedClick={
+        accountBusy || (mac && !phoneOverview) ? undefined : unlock
+      }
       welcome={
         firstVisit
           ? {
@@ -9436,7 +9438,9 @@ export function PositionApp({
             : "create"
       }
       onDeposit={
-        busy || (desktopSetup && (page === "overview" || page === "settings"))
+        busy ||
+        (mac && page === "overview" && !access.session) ||
+        (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
               if (desktopSetup) {
@@ -9506,9 +9510,10 @@ export function PositionApp({
                   {/* Keep the phone's balance and actions in place when the
                       first sync resolves whether this reminder is needed. */}
                   {phoneOverview && protectFunds && recoveryNotice}
-                  {/* The balance already shows sync progress. Avoid briefly
-                      inserting a second card above the phone's asset list. */}
-                  {!(phoneOverview && status.kind === "syncing") && statusCard}
+                  {/* The balance already shows sync progress. Keep the asset list
+                      and the Mac's full-width balance in place while it loads. */}
+                  {!((phoneOverview || mac) && status.kind === "syncing") &&
+                    statusCard}
                 </>
               }
               orders={
