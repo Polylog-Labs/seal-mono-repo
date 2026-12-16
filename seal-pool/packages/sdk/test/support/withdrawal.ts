@@ -78,7 +78,10 @@ type PublicInputs = Pick<
   "inIndex" | "fee" | "publicOut" | "actionHash" | "leaves"
 >;
 
-export function wallet({ change }: { change?: bigint } = {}) {
+export function wallet({
+  change,
+  chainId = CHAIN,
+}: { change?: bigint; chainId?: bigint } = {}) {
   // Each slot spends its own input. A retry over the same leaf must name
   // the same nullifier, even when the wallet changes the settlement route.
   const prove = vi.fn(
@@ -129,7 +132,7 @@ export function wallet({ change }: { change?: bigint } = {}) {
   const view = pool(64);
   const saved: PositionWalletState[] = [];
   const w = new PositionWallet({
-    chainId: CHAIN,
+    chainId,
     pool: POOL,
     deploymentBlock: 0,
     positions: [USDC],
@@ -144,7 +147,7 @@ export function wallet({ change }: { change?: bigint } = {}) {
       },
     }),
     proofsVerifiedByProver: true,
-    state: emptyPositionWalletState(CHAIN, POOL),
+    state: emptyPositionWalletState(chainId, POOL),
     save: async (state) => void saved.push(state),
     pollMilliseconds: 1,
   });
@@ -163,7 +166,7 @@ export function wallet({ change }: { change?: bigint } = {}) {
   internals.spendable = () => [note(61, 100n)];
   internals.notes = () => [note(61, 100n)];
   internals.landed = async () => view;
-  return { w, internals, prove, saved };
+  return { w, internals, prove, saved, rpc };
 }
 
 export const relayOf = (
