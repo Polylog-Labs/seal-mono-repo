@@ -266,7 +266,7 @@ export function AppShell({
       }}
     >
       <SealMascot celebration={celebration} />
-      <span>
+      <span aria-hidden="true">
         {"seal"}
         <span className="brand-dot">.</span>
       </span>

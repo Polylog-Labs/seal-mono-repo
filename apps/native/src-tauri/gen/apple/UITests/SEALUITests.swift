@@ -12,6 +12,15 @@ final class SEALUITests: XCTestCase {
   }
 
   @MainActor
+  private func checkTarget(_ element: XCUIElement, _ name: String) {
+    XCTAssertTrue(element.waitForExistence(timeout: 5), name)
+    XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5), name)
+    let frame = element.frame
+    XCTAssertGreaterThanOrEqual(frame.height, 44, name)
+    XCTAssertGreaterThanOrEqual(frame.width, 44, name)
+  }
+
+  @MainActor
   private func reveal(_ element: XCUIElement, in page: XCUIElement) {
     XCTAssertTrue(element.waitForExistence(timeout: 10))
     for _ in 0..<10 {
@@ -79,11 +88,12 @@ final class SEALUITests: XCTestCase {
 
       let (app, page, start) = launchAtWelcome()
       XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
+      // WKWebView can give a link the accessibility frame of just its text.
+      for name in ["SEAL home", "Privacy policy", "Terms of service"] {
+        checkTarget(page.links[name].firstMatch, name)
+      }
       for name in ["Overview", "Transfers", "Activity", "More"] {
-        let tab = page.buttons[name].firstMatch
-        XCTAssertTrue(tab.isHittable, name)
-        XCTAssertGreaterThanOrEqual(tab.frame.height, 44, name)
-        XCTAssertGreaterThanOrEqual(tab.frame.width, 44, name)
+        checkTarget(page.buttons[name].firstMatch, name)
       }
       capture("Welcome")
 
@@ -141,6 +151,8 @@ final class SEALUITests: XCTestCase {
       let close = page.buttons["Close dialog"].firstMatch
       XCTAssertTrue(close.waitForExistence(timeout: 5))
       XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      let ownWords = "Advanced: use my own recovery words"
+      checkTarget(page.buttons[ownWords].firstMatch, ownWords)
       capture("Create")
       close.tap()
       XCTAssertTrue(start.waitForExistence(timeout: 5))
