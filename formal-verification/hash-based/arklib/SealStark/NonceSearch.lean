@@ -88,4 +88,17 @@ theorem direct {L : ℕ} (c : Bool) (v : Index c → Ext5) (fs : Fin L → Ext5[
   have security : (profile c).security = 105 := rfl
   simpa only [passes_iff, security] using bound
 
+/-- Fixed-prefix final search for the 22-query root. The candidate family,
+cache and prefix precede both tables. A single cache correction covers all
+L candidate sets. Q counts all nonce calls, including verifier calls. -/
+theorem root22 {L : ℕ} (sets : Fin L → Finset (Fin (2^24)))
+    (below : ∀ i, (sets i).card < 1101005)
+    (h : AgreementQueries.RefillCache) (search : Table → Search) (Q : ℕ)
+    (budget : ∀ t, IsTotalQueryBound (search t) Q) :
+    (∑ t : Table, (Pr{let g ←$ᵗ (Nonce → Digest)}[hit (search t) g
+      (fun x => ∃ i, passes reviewRoot (by decide) (sets i) (refills h.lookup x t))]).toReal) /
+      Fintype.card Table ≤ Q * (L/(2:ℝ)^110 + (2*h.seen.card+1)/(2:ℝ)^256) :=
+  fixed_prefix reviewRoot (by simp [queryProfiles]) (by decide) sets below
+    h.lookup h.seen h.fresh search Q budget
+
 end SealStark.NonceSearch
