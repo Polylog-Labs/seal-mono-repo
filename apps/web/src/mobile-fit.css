@@ -143,9 +143,16 @@
     align-items: center;
   }
 
+  /* Give WebKit the actual button bounds for accessibility. The margin uses the
+     existing room above the amount without enlarging the form. */
+  :root button.shield-max {
+    min-height: 44px;
+    min-width: 44px;
+    margin-block: -12px;
+  }
+
   /* Small controls inside dense rows keep their look; an invisible margin takes the tap. */
   :root .chip,
-  :root .shield-max,
   :root .swap-half,
   :root .limit-price-invert,
   :root .info-tooltip-trigger button,
@@ -155,7 +162,6 @@
     position: relative;
   }
   :root .chip::after,
-  :root .shield-max::after,
   :root .swap-half::after,
   :root .limit-price-invert::after,
   :root .info-tooltip-trigger button::after,

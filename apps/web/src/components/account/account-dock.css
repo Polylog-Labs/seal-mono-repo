@@ -458,13 +458,24 @@
   font-size: 13px;
   color: var(--muted);
 }
-.own-recovery-words summary {
+.own-recovery-words > button {
+  width: 100%;
   min-height: 44px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  font: inherit;
   color: var(--blue);
   font-weight: 600;
   cursor: pointer;
+}
+.own-recovery-words > button svg {
+  flex-shrink: 0;
 }
 .own-recovery-words label {
   display: grid;
@@ -804,7 +815,7 @@ main > .recovery-notice {
   }
   .account-dock .secret-field > label,
   .account-dock .account-flow .text-button,
-  .account-dock .own-recovery-words summary {
+  .account-dock .own-recovery-words > button {
     font-size: 14px;
   }
   .account-dock .secret-input input {

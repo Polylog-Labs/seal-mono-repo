@@ -200,7 +200,7 @@ export function RelayerStatus() {
             )
       }
       style={{
-        color: status === "Reachable" ? "var(--accent, #27ae60)" : undefined,
+        color: status === "Reachable" ? "var(--status-good)" : undefined,
       }}
     >
       · {label}

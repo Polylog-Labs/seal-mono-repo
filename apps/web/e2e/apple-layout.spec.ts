@@ -1,4 +1,10 @@
-import { devices, expect, test, type Page } from "./fixtures/test";
+import {
+  devices,
+  expect,
+  test,
+  type Locator,
+  type Page,
+} from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
@@ -57,6 +63,36 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
   }
   await shot(page, info.project.name + "-Create");
 });
+
+test(
+  "the advanced recovery control conceals the words and keeps validation visible",
+  { tag: "@app" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    await page.getByRole("button", { name: "Get started" }).click();
+    const dock = accountDock(page);
+    const advanced = dock.getByRole("button", {
+      name: "Advanced: use my own recovery words",
+    });
+    await expect(advanced).toHaveAttribute("aria-expanded", "false");
+    expect((await advanced.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await advanced.click();
+    const words = dock.getByLabel("24 recovery words (BIP39), in order");
+    await words.fill("incomplete");
+    const error = dock.locator(".own-recovery-words .form-error");
+    await expect(error).toBeVisible();
+    await advanced.click();
+    await expect(words).toBeHidden();
+    await expect(error).toBeVisible();
+    await advanced.press("Enter");
+    await expect(advanced).toHaveAttribute("aria-expanded", "true");
+    await expect(words).toHaveValue("incomplete");
+    await words.clear();
+    await expect(error).toBeHidden();
+    await advanced.click();
+    await expect(words).toBeHidden();
+  },
+);
 
 test(
   "startup works before the optional relayer answers",
@@ -149,6 +185,151 @@ test("a first visit can try a demo without a wallet or network access", async ({
   await expect(page.getByTestId("private-balance")).not.toContainText(
     "$31,415",
   );
+});
+
+test("the account name and full address have separate tap targets and copy works offline", async ({
+  page,
+}, info) => {
+  if (info.project.name !== "macOS")
+    await page.setViewportSize({ width: 320, height: 667 });
+  await fundedAccount(page);
+  const card = page.locator(".balance-card");
+  const trigger = card.locator(".account-switcher-trigger");
+  const copy = card.getByRole("button", { name: "Copy address", exact: true });
+  const address = card.locator(".account-switcher-address span[title]");
+  await expect(address).toBeVisible();
+  const full = await address.getAttribute("title");
+  expect(full).toMatch(/^SEAL_/);
+  const min = info.project.name === "macOS" ? 24 : 44;
+  for (const button of [trigger, copy]) {
+    const rect = (await button.boundingBox())!;
+    expect(rect.height).toBeGreaterThanOrEqual(min);
+    expect(rect.width).toBeGreaterThanOrEqual(min);
+    expect(
+      await button.evaluate((node) => {
+        const { left, top, bottom, width } = node.getBoundingClientRect();
+        return [top + 2, bottom - 2].every((y) =>
+          node.contains(document.elementFromPoint(left + width / 2, y)),
+        );
+      }),
+    ).toBe(true);
+  }
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  await address.click();
+  await expect(
+    card.getByRole("status").filter({ hasText: "Address copied" }),
+  ).toHaveCount(1);
+  expect(await page.evaluate(() => document.body.dataset.copied)).toBe(full);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+  // A failed copy must never leave the user trying to copy a shortened address.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error("Clipboard disabled");
+    };
+    document.execCommand = () => false;
+  });
+  await address.click();
+  const manual = card.locator(".copy-manual");
+  await expect(manual).toBeFocused();
+  await expect(manual).toHaveValue(full!);
+  expect(
+    await manual.evaluate(
+      (field: HTMLTextAreaElement) =>
+        field.selectionStart === 0 && field.selectionEnd === field.value.length,
+    ),
+  ).toBe(true);
+  await trigger.click();
+  await expect(
+    page.getByRole("dialog", { name: "Accounts on this device" }),
+  ).toBeVisible();
+});
+
+// The small status labels use translucent backgrounds. Measure their actual colors
+// over the panel, including the tint, in the same WebKit that renders the app.
+async function expectReadable(labels: Locator) {
+  await expect(labels.first()).toBeVisible();
+  const results = await labels.evaluateAll((nodes) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const paint = (color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    };
+    const luminance = () => {
+      const channels = Array.from(
+        ctx.getImageData(0, 0, 1, 1).data,
+        (v) => v / 255,
+      );
+      const [r, g, b] = channels.map((v) =>
+        v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return nodes.map((node) => {
+      const backgrounds = [];
+      for (
+        let layer: Element | null = node;
+        layer;
+        layer = layer.parentElement
+      ) {
+        backgrounds.push(getComputedStyle(layer).backgroundColor);
+      }
+      paint("white");
+      backgrounds.reverse().forEach(paint);
+      const bg = luminance();
+      paint(getComputedStyle(node).color);
+      const fg = luminance();
+      return {
+        name: node.className,
+        ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+      };
+    });
+  });
+  for (const { name, ratio } of results)
+    expect.soft(ratio, name).toBeGreaterThanOrEqual(4.5);
+}
+
+test("payment and yield labels are readable in both appearances", async ({
+  page,
+}, info) => {
+  await page.context().route(
+    (url) => url.protocol === "https:",
+    (route) => route.abort(),
+  );
+  await installPool(page, mock);
+  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
+  const mac = info.project.name === "macOS";
+  if (mac) {
+    const sidebar = page.locator(".mac-sidebar");
+    await expectReadable(sidebar.locator(".nav-item.active"));
+    await expectReadable(page.locator(".asset-table-earning"));
+    await sidebar.getByRole("button", { name: "Shielded transfers" }).click();
+  } else {
+    await navigateMobile(page, "Transfers");
+  }
+  const max = page.locator(".transfers-page button.shield-max").first();
+  await expect(max).toBeVisible();
+  if (!mac)
+    expect.soft((await max.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const statuses = page.locator(".transfer-status");
+  await expect(statuses.filter({ hasText: "Ready to claim" })).toBeVisible();
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme",
+      colorScheme === "dark" ? "blue" : "light",
+    );
+    await expectReadable(statuses);
+  }
 });
 
 test(

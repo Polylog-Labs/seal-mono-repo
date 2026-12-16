@@ -72,7 +72,7 @@
   }
   .mac-sidebar .nav-item.active {
     background: color-mix(in srgb, var(--blue) 13%, transparent);
-    color: var(--blue);
+    color: var(--blue-strong);
     font-weight: 650;
   }
   .mac-sidebar .nav-item.active::before {

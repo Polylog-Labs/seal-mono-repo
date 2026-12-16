@@ -31,6 +31,7 @@ import {
 import type { AccountAccess } from "../../use-account-access";
 import type { Config } from "../../types";
 import { sealAddressLabel } from "../SealAddressChip";
+import { CopyButton } from "../CopyButton";
 import { AccountAvatar } from "./AccountAvatar";
 import { accountError, downloadAccountFile } from "./account-actions";
 import type { AccountPanel } from "./AccountDock";
@@ -73,7 +74,6 @@ export function AccountSwitcher({
   const [removing, setRemoving] = useState<string>();
   const [notice, setNotice] = useState<Notice>();
   const [working, setWorking] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [place, setPlace] = useState<{
     top: number;
     left: number;
@@ -83,9 +83,7 @@ export function AccountSwitcher({
   const avatar = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const id = useId();
-  useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   function close(focusTrigger = false) {
     setOpen(false);
@@ -261,45 +259,22 @@ export function AccountSwitcher({
             <ChevronDown size={17} aria-hidden="true" />
           </button>
         </h2>
-        <span className="account-switcher-address">
-          {headerAddress ? (
-            <>
-              <span title={headerAddress}>
-                {sealAddressLabel(headerAddress)}
-              </span>
-              <button
-                type="button"
-                className="account-switcher-copy"
-                aria-label={copied ? t("Address copied") : t("Copy address")}
-                title={t("Copy address")}
-                onClick={() =>
-                  void copyText(headerAddress).then(
-                    () => {
-                      setCopied(true);
-                      clearTimeout(copiedTimer.current);
-                      copiedTimer.current = setTimeout(
-                        () => setCopied(false),
-                        2000,
-                      );
-                    },
-                    () => setCopied(false),
-                  )
-                }
-              >
-                {copied ? (
-                  <Check size={13} aria-hidden="true" />
-                ) : (
-                  <Copy size={13} aria-hidden="true" />
-                )}
-              </button>
-              <span className="visually-hidden" role="status">
-                {copied ? t("Address copied") : ""}
-              </span>
-            </>
-          ) : (
-            <span>{openId ? t("Private account") : t("Locked")}</span>
-          )}
-        </span>
+        {headerAddress ? (
+          <CopyButton
+            key={headerAddress}
+            className="account-switcher-address account-switcher-copy"
+            text={headerAddress}
+            label={en("Copy address")}
+            preview={{
+              value: say(sealAddressLabel(headerAddress)),
+              confirmation: t("Address copied"),
+            }}
+          />
+        ) : (
+          <span className="account-switcher-address">
+            {openId ? t("Private account") : t("Locked")}
+          </span>
+        )}
       </div>
       {open &&
         createPortal(

@@ -75,6 +75,11 @@
   --blue: #1764d9;
   --blue-soft: #e8f0fc;
   --green: #087f64;
+  /* Small labels need contrast against their own tinted backgrounds. */
+  --blue-strong: #1858c1;
+  --status-good: #096b36;
+  --status-warn: #8c4b03;
+  --status-bad: #b42318;
   --shadow: 0 8px 32px #193d6b06;
   --sidebar: #fff;
   --nav-active: #e8f0fc;
@@ -87,6 +92,15 @@
   --edge: #91b6e5;
   --edge-shadow: 0 0 0 1px #4689ed0a, 0 16px 48px #193d6b12;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.is-good {
+  --tone: var(--status-good);
+}
+.is-soon {
+  --tone: var(--blue-strong);
+}
+.is-wait {
+  --tone: var(--status-warn);
 }
 * {
   box-sizing: border-box;
@@ -1913,6 +1927,10 @@ input::placeholder {
   --blue: #69a7ff;
   --blue-soft: #142a47;
   --green: #5ac5a7;
+  --blue-strong: var(--blue);
+  --status-good: #4ade80;
+  --status-warn: #fbbf24;
+  --status-bad: #f87171;
   --shadow: 0 8px 32px #0000000d;
   --sidebar: #070e1b;
   --nav-active: #142a47;

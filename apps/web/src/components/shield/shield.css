@@ -339,7 +339,7 @@
   color: var(--text);
 }
 .shield-route strong svg {
-  color: #16a34a;
+  color: var(--status-good);
 }
 .shield-timing-inline {
   display: flex;
@@ -374,7 +374,7 @@
   margin: 0;
   padding: 0 4px;
   list-style: none;
-  color: #b7791f;
+  color: var(--status-warn);
   font-size: 12px;
 }
 .shield-funding-status {
@@ -387,9 +387,6 @@
 .shield-funding-status p {
   margin: 0;
 }
-[data-theme="blue"] .shield-warnings {
-  color: #fbbf24;
-}
 .shield-cta {
   width: 100%;
   min-height: 52px;
@@ -401,21 +398,6 @@
   color: var(--muted);
   font-size: 12px;
   text-align: center;
-}
-.is-wait {
-  --tone: #d97706;
-}
-.is-soon {
-  --tone: var(--blue);
-}
-.is-good {
-  --tone: #16a34a;
-}
-[data-theme="blue"] .is-good {
-  --tone: #4ade80;
-}
-[data-theme="blue"] .is-wait {
-  --tone: #fbbf24;
 }
 /* Only a good time is said in colour. Advice to wait keeps plain text, so it never reads as a block. */
 .shield-timing-inline > svg,
@@ -532,16 +514,20 @@
   margin: 0;
   font-size: 15px;
 }
+.shield-window,
 .shield-stats {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
   margin: 0;
   color: var(--muted);
   font-size: 12px;
 }
 .shield-stats > div {
   display: flex;
+  /* Read the term first, but display the count before its label. */
+  flex-direction: row-reverse;
   align-items: baseline;
   gap: 4px;
 }
@@ -552,7 +538,7 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.shield-stats > span {
+.shield-window > span {
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--surface-soft);
@@ -593,7 +579,7 @@
 }
 .shield-event-icon.is-deposit {
   background: color-mix(in srgb, #16a34a 14%, transparent);
-  color: #16a34a;
+  color: var(--status-good);
 }
 .shield-event-icon.is-withdraw {
   background: var(--blue-soft);
