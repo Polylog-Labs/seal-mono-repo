@@ -185,7 +185,12 @@ test("a review opens at once and its confirm button waits for the fee quote", as
   await expect(confirm).toBeEnabled();
 
   // A quote that fails says so in the review, which tries again in place.
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await dialog
+    .getByRole("button", {
+      name: width <= 760 ? "Back" : "Close dialog",
+      exact: true,
+    })
+    .click();
   relayer.hold();
   relayer.state.failing = true;
   // Back to the page's card, the send's only form.

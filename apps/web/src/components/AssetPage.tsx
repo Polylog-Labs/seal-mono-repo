@@ -78,7 +78,7 @@ export function useAssetPage(scope: object | string | undefined) {
     symbol: active?.symbol,
     back,
     open(symbol: TokenSymbol) {
-      if (!mobile || !scope) return false;
+      if ((!mobile && !appShell) || !scope) return false;
       if (!appShell)
         history.pushState({ ...history.state, sealDetail: true }, "");
       setSelection({ scope, symbol, scroll: window.scrollY });
@@ -136,62 +136,64 @@ export function AssetPage({
   ] as const;
   return (
     <section className="asset-page" aria-labelledby="asset-name">
-      <div className="asset-page-identity">
-        <TokenBadge symbol={symbol} />
-        <div>
-          <h2 id="asset-name" tabIndex={-1}>
-            {ASSETS[symbol]?.name ?? symbol}
-          </h2>
-          <span>
-            {symbol} · {say(network)}
-          </span>
-        </div>
-        <button
-          className="icon-button"
-          type="button"
-          aria-label={hidden ? t("Show balance") : t("Hide balance")}
-          onClick={toggle}
-        >
-          {hidden ? <EyeOff size={21} /> : <Eye size={21} />}
-        </button>
-      </div>
-      <div className="asset-page-balance">
-        <span>{t("Private balance")}</span>
-        <strong>
-          {units(total)} <small>{symbol}</small>
-        </strong>
-        <div className="asset-page-rate">
-          <Sprout size={17} aria-hidden="true" />
-          {net === undefined
-            ? t("Rate unavailable")
-            : `${(net * 100).toFixed(2)}% ${t("Net APY")}`}
-        </div>
-        {pending > 0n && (
-          <small>{t("{amount} pending", { amount: amount(pending) })}</small>
-        )}
-      </div>
-      <div
-        className="asset-page-actions"
-        role="group"
-        aria-label={t("Actions")}
-      >
-        {actions.map(([kind, label, Icon]) => (
-          <button
-            key={kind}
-            type="button"
-            disabled={
-              busy ||
-              (kind !== "deposit" && total === 0n) ||
-              (kind === "swap" && !canSwap)
-            }
-            onClick={() => action(kind)}
-          >
+      <div className="asset-page-summary">
+        <div className="asset-page-identity">
+          <TokenBadge symbol={symbol} />
+          <div>
+            <h2 id="asset-name" tabIndex={-1}>
+              {ASSETS[symbol]?.name ?? symbol}
+            </h2>
             <span>
-              <Icon size={23} aria-hidden="true" />
+              {symbol} · {say(network)}
             </span>
-            {label}
+          </div>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={hidden ? t("Show balance") : t("Hide balance")}
+            onClick={toggle}
+          >
+            {hidden ? <EyeOff size={21} /> : <Eye size={21} />}
           </button>
-        ))}
+        </div>
+        <div className="asset-page-balance">
+          <span>{t("Private balance")}</span>
+          <strong>
+            {units(total)} <small>{symbol}</small>
+          </strong>
+          <div className="asset-page-rate">
+            <Sprout size={17} aria-hidden="true" />
+            {net === undefined
+              ? t("Rate unavailable")
+              : `${(net * 100).toFixed(2)}% ${t("Net APY")}`}
+          </div>
+          {pending > 0n && (
+            <small>{t("{amount} pending", { amount: amount(pending) })}</small>
+          )}
+        </div>
+        <div
+          className="asset-page-actions"
+          role="group"
+          aria-label={t("Actions")}
+        >
+          {actions.map(([kind, label, Icon]) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={
+                busy ||
+                (kind !== "deposit" && total === 0n) ||
+                (kind === "swap" && !canSwap)
+              }
+              onClick={() => action(kind)}
+            >
+              <span>
+                <Icon size={23} aria-hidden="true" />
+              </span>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="asset-page-positions">
         <div>

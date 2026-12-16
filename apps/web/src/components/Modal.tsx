@@ -12,8 +12,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isTopModal, ModalScope, registerModal } from "../modal-state";
-import { CloseLabel } from "./CloseLabel";
-import { ShieldCheck, Minimize2 } from "lucide-react";
+import { usePhonePage } from "../../../shared/use-phone-layout";
+import { ChevronLeft, ShieldCheck, Minimize2, X } from "lucide-react";
 import { useCardHighlight } from "../use-card-highlight";
 import { useDock } from "../dock";
 import { useSmoothHeight } from "../smooth-height";
@@ -64,7 +64,18 @@ export function Modal({
     actions && !actions.disabled && tabs.includes(actions.value);
   const ref = useCardHighlight<HTMLDivElement>(active && swap);
   const dock = useDock();
-  useSmoothHeight(ref, active && smoothHeight, dock);
+  const phonePage = usePhonePage();
+  useSmoothHeight(ref, active && smoothHeight && !phonePage, dock);
+  // A phone replaces the previous screen. Keep the source form mounted and
+  // its scroll position intact when going back from a nested step.
+  useLayoutEffect(() => {
+    if (!active || !phonePage || !dock) return;
+    const before = dock.scrollTop;
+    dock.scrollTop = 0;
+    return () => {
+      dock.scrollTop = before;
+    };
+  }, [active, phonePage, dock, title]);
   const [scope, setScope] = useState<HTMLElement>();
   const titleId = useId();
   const subtitleId = useId();
@@ -140,7 +151,11 @@ export function Modal({
   }, [active, previousHeight, dock]);
   return createPortal(
     <ModalScope.Provider value={scope}>
-      <div className="dock-panel" hidden={!active}>
+      <div
+        className="dock-panel"
+        data-page={phonePage || undefined}
+        hidden={!active}
+      >
         <section
           ref={ref}
           className={`modal ${compact ? "modal-compact" : ""} ${stable ? "modal-stable" : ""} ${className}${showActions ? " has-action-tabs" : ""}`}
@@ -151,16 +166,31 @@ export function Modal({
           aria-describedby={subtitle ? subtitleId : undefined}
           tabIndex={-1}
         >
-          <button
-            className="icon-button close-modal"
-            aria-label={
-              minimizable ? t("Minimize transaction") : t("Close dialog")
-            }
-            disabled={locked}
-            onClick={close}
-          >
-            {minimizable ? <Minimize2 size={20} /> : <CloseLabel size={20} />}
-          </button>
+          {phonePage ? (
+            <header className="panel-page-bar">
+              <button
+                type="button"
+                className="icon-button panel-back"
+                aria-label={t("Back")}
+                disabled={locked}
+                onClick={close}
+              >
+                <ChevronLeft size={26} aria-hidden="true" />
+              </button>
+              <h2 id={titleId}>{say(title)}</h2>
+            </header>
+          ) : (
+            <button
+              className="icon-button close-modal"
+              aria-label={
+                minimizable ? t("Minimize transaction") : t("Close dialog")
+              }
+              disabled={locked}
+              onClick={close}
+            >
+              {minimizable ? <Minimize2 size={20} /> : <X size={20} />}
+            </button>
+          )}
           {showActions && (
             <ActionTabs
               {...actions}
@@ -172,7 +202,7 @@ export function Modal({
             />
           )}
           <header className="modal-header">
-            {!compact && !actions && (
+            {!phonePage && !compact && !actions && (
               <div
                 className={illustration ? "modal-illustration" : "modal-symbol"}
               >
@@ -183,8 +213,8 @@ export function Modal({
                 )}
               </div>
             )}
-            <h2 id={titleId}>{say(title)}</h2>
-            {swap ? (
+            {!phonePage && <h2 id={titleId}>{say(title)}</h2>}
+            {swap && !phonePage ? (
               <div className="swap-header-meta">
                 {subtitle && (
                   <p id={subtitleId} className="modal-subtitle">

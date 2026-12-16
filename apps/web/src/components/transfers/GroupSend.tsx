@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   type BatchTier,
@@ -227,7 +227,7 @@ export function GroupSend({
                       )
                     }
                   >
-                    <X size={18} aria-hidden="true" />
+                    <Trash2 size={18} aria-hidden="true" />
                   </button>
                 )}
               </div>

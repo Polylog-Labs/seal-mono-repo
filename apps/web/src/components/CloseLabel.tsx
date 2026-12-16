@@ -15,7 +15,7 @@ export function CloseLabel({
     <>
       <X className="desktop-close" size={size} aria-hidden="true" />
       <span className="phone-close" aria-hidden="true">
-        {dismiss ? t("Dismiss") : t("Close")}
+        {dismiss ? t("Dismiss") : t("Done")}
       </span>
     </>
   );

@@ -28,13 +28,8 @@ import { navigateMobile } from "../mobile-navigation";
 import { testXWingKey } from "../../test-support/xwing-key";
 
 /**
- * Every action's review on a phone (review-actions-phone.spec.ts, and on iPhone Safari
- * review-actions-iphone.spec.ts): its primary action and its ✕ are in reach, on screen, below the
- * header, above the bottom navigation, nothing over their centre; a tap on the ✕ returns to the
- * ticket or form with what was entered; and a tap on the primary starts the action. A review has no
- * Cancel: its ✕ closes it. A review takes the page's place in the dock on a phone, so a swap, limit
- * order or private quote, submitted from the ticket's button beside the review on a wide screen,
- * once showed only Cancel; and a long review scrolled its ✕ out of sight.
+ * On phones, Back and the primary action stay within reach above the tab bar.
+ * Back returns to the ticket or form with its original entries intact.
  *
  * The mock Sepolia pool behind an intercepted RPC, holding 25 USDC of the account's; a relayer that
  * quotes every operation; a maker that answers private quotes; a wallet that never signs. Nothing is
@@ -410,19 +405,18 @@ const scrollDock = (page: Page, to: "top" | "end") =>
     element.scrollTop = to === "top" ? 0 : element.scrollHeight;
   }, to);
 
-/** A review's ✕, in its header: the only way back, now that a review has no Cancel. */
+/** The page's Back button or a desktop panel's close button. */
 export const closeButton = (review: Locator) =>
-  review.getByRole("button", { name: "Close dialog", exact: true });
+  review.getByRole("button", { name: /^(Back|Close dialog)$/ });
 
-/** No review offers a Cancel (or Edit details) that only closes it: its ✕ does that. */
+/** A second way to return to the form would duplicate the header action. */
 export const noCancel = (review: Locator) =>
   expect(
     review.getByRole("button", { name: /^(Cancel|Edit details)$/ }),
   ).toHaveCount(0);
 
 /**
- * On each phone: the review's primary action and its ✕ are in reach as the review opens, and
- * still once its end is scrolled to (the ✕ pinned at the top, the primary above the navigation).
+ * Both the primary action and Back stay in reach at either end of a phone review.
  */
 async function reviewInReach(
   page: Page,
@@ -438,7 +432,7 @@ async function reviewInReach(
     for (const at of ["top", "end"] as const) {
       await scrollDock(page, at);
       await inReach(confirm, `${size}, ${at}: the primary action`);
-      await inReach(close, `${size}, ${at}: the ✕`);
+      await inReach(close, `${size}, ${at}: Back`);
     }
   }
 }
@@ -499,11 +493,11 @@ async function swapTicket(
   return ticket;
 }
 
-/** The Swap page's ticket, as the review's ✕ leaves it. */
+/** The Swap page's ticket, after returning from review. */
 const swapPage = (page: Page) => page.locator(".swap-page-ticket");
 
 /**
- * Each action's review, opened on a phone; its primary action; and, once its ✕ has closed it, the
+ * Each action's review, opened on a phone; its primary action; and, after tapping Back, the
  * ticket or form it came from with what was entered still there (`kept`), which opens it again.
  */
 const actions: Record<
@@ -730,7 +724,7 @@ export async function openReview(
 
 /**
  * Opens `action`'s review on the first of `phones` and checks it on each. Scrolled to its end, a
- * tap on its ✕ returns to the ticket or form with what was entered; from there the review opens
+ * tap on Back returns to the ticket or form with what was entered; from there the review opens
  * again, and a tap on its primary starts the action.
  */
 export async function checkReview(
@@ -751,7 +745,7 @@ export async function checkReview(
   await shot("");
   await noCancel(review);
   await reviewInReach(page, review, primary, phones);
-  // Scrolled to its end on the last phone, the title and ✕ still at the top.
+  // Scrolled to its end on the last phone, the title and Back still at the top.
   await shot("-end");
   const close = closeButton(review);
   await (hasTouch ? close.tap() : close.click());

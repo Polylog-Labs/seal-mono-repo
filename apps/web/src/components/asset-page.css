@@ -155,3 +155,106 @@
     text-align: start;
   }
 }
+
+.asset-page-summary {
+  display: contents;
+}
+.asset-table tbody tr[data-opens-asset] {
+  cursor: pointer;
+}
+
+@media (min-width: 761px) and (pointer: fine) {
+  .mac-sidebar + .main-column .topbar.topnav:has(.asset-back) {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  .mac-sidebar + .main-column .asset-back {
+    margin-inline-start: -8px;
+    color: var(--blue);
+    width: 36px;
+    height: 36px;
+  }
+  .mac-sidebar + .main-column .asset-back ~ .topbar-actions {
+    margin-inline-start: auto;
+  }
+  .asset-page {
+    margin-top: 0;
+    width: min(100%, 1120px);
+    gap: 16px;
+    container-type: inline-size;
+  }
+  .asset-page-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+    padding: clamp(20px, 3.5cqi, 36px);
+    color: white;
+    background: radial-gradient(ellipse at 78% 110%, #23548099, transparent 62%),
+      linear-gradient(125deg, #142d4c, #0d1a2f 76%);
+    border-radius: 18px;
+    --text: #fff;
+    --muted: #b5cce5;
+    --blue: #9ecfff;
+    --blue-soft: #72b4ff24;
+    --green: #66dfb9;
+  }
+  .asset-page-identity .icon-button {
+    color: var(--muted);
+    background: transparent;
+  }
+  .asset-page-identity .icon-button:hover {
+    color: white;
+    background: var(--blue-soft);
+  }
+  .asset-page-balance {
+    padding: 0;
+    gap: 9px;
+  }
+  .asset-page-balance > strong {
+    font-size: clamp(32px, 5cqi, 48px);
+  }
+  .asset-page-actions {
+    width: min(100%, 430px);
+    justify-self: center;
+    gap: 8px;
+  }
+  .asset-page-actions button {
+    padding: 8px 0;
+  }
+  .asset-page-actions button:hover:not(:disabled) > span {
+    background: #72b4ff40;
+    color: white;
+  }
+  .asset-page-actions button:disabled {
+    cursor: default;
+  }
+  .asset-page-positions {
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    padding-inline: clamp(20px, 3.5cqi, 36px);
+  }
+  .asset-page-positions > div {
+    column-gap: 14px;
+    padding-block: 22px;
+  }
+  .asset-page-positions > div > strong {
+    max-width: 25ch;
+    font-size: 17px;
+  }
+  @container (min-width: 740px) {
+    .asset-page-summary {
+      grid-template-columns: minmax(0, 1fr) minmax(360px, 45%);
+      align-items: center;
+    }
+    .asset-page-identity {
+      grid-column: 1 / -1;
+    }
+    .asset-page-balance {
+      justify-items: start;
+      text-align: start;
+    }
+    .asset-page-actions {
+      justify-self: end;
+    }
+  }
+}

@@ -661,7 +661,7 @@ test("a phone without passkey encryption can still create an account with a pass
     await expect(
       dock.getByLabel("Device password", { exact: true }),
     ).toBeVisible();
-    await dock.getByRole("button", { name: "Close dialog" }).tap();
+    await dock.getByRole("button", { name: "Back", exact: true }).tap();
     await card
       .getByRole("button", { name: "Restore with recovery words" })
       .tap();

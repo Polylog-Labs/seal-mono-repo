@@ -94,6 +94,8 @@
     content: none;
   }
   .mac-sidebar > .mac-settings {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     margin: auto 0 0;
   }
   .app-shell .mac-sidebar + .main-column {
@@ -324,8 +326,15 @@
       padding-inline: 0;
     }
     & .mac-sidebar .nav-item span,
-    & .mac-sidebar .brand {
+    & .mac-sidebar .brand > span:not(.seal-avatar) {
       display: none;
+    }
+    & .mac-sidebar .brand {
+      padding-inline: 0;
+    }
+    & .mac-sidebar > .mac-settings {
+      grid-template-columns: 1fr;
+      justify-items: center;
     }
   }
 

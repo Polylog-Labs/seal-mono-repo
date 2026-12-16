@@ -276,17 +276,8 @@
   }
 }
 
-/* ---------- A review's ✕ in reach on a phone or tablet ----------
-   A review has no Cancel: its ✕ closes it, back to the ticket or form. Where the dock is a page of
-   its own, a long review scrolled its title and ✕ up out of sight, and with them the way back.
-   There the title and the ✕ stick at the top of the dock while the terms scroll behind them (on
-   a phone the confirm stays pinned above the navigation, as above); at rest the panel looks as it
-   did.
-   The title's backing reaches up through the dock's room above its panel (`--dock-start-room`,
-   which a sticky box stops short of, as at the bottom), so nothing shows above it. The ✕ leaves its
-   absolute spot for a sticky one at the start of the panel's column; its margins put it back 13 px
-   from the panel's top and 14 px from its right, measured against the padding named here. */
-@media (max-width: 1020px) {
+/*/* A narrow non-touch window still uses a pinned review heading and close button. */
+@media (min-width: 761px) and (max-width: 1020px) and (pointer: fine) {
   :root
     .side-dock
     > .dock-panel
@@ -338,15 +329,6 @@
     height: var(--control-target);
     margin: var(--review-close-top) calc(14px - var(--review-pad-right))
       calc(-1 * (var(--control-target) + var(--review-close-top))) 0;
-  }
-}
-@media (max-width: 760px) {
-  :root
-    .side-dock
-    > .dock-panel
-    > .modal:has(> .modal-content > .funds-review) {
-    --review-pad-top: 24px;
-    --review-pad-right: 20px;
   }
 }
 

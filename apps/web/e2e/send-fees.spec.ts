@@ -156,7 +156,7 @@ async function review(page: Page, to: string, amount: string) {
 const close = (page: Page) =>
   page
     .getByRole("dialog")
-    .getByRole("button", { name: "Close dialog" })
+    .getByRole("button", { name: /^(Back|Close dialog)$/ })
     .click();
 
 const shotDir = process.env.SEAL_SEND_FEES_SHOTS;
@@ -189,7 +189,7 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
   await expect(kind(page, "Reclaimable")).toBeChecked();
   await review(page, to, "10");
   await expect(terms(page)).toContainText("Total", { timeout: 30_000 });
-  // The review's edge is the plain border: no lit gradient around it.
+  // A phone review fills the page. A docked review has a plain border.
   const panel = page.locator(".modal", { has: terms(page) });
   expect(
     await panel.evaluate((element) => {
@@ -199,9 +199,14 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
       element.append(probe);
       const plain = getComputedStyle(probe).color;
       probe.remove();
-      return [style.backgroundImage, style.borderTopColor === plain];
+      return [
+        style.backgroundImage,
+        style.borderTopWidth === "0px"
+          ? "borderless"
+          : style.borderTopColor === plain,
+      ];
     }),
-  ).toEqual(["none", true]);
+  ).toEqual(["none", width <= 760 ? "borderless" : true]);
   const paymentAddress = page.locator(".review-payment-address");
   await expect(paymentAddress.locator(".seal-address-chip")).toHaveAttribute(
     "title",

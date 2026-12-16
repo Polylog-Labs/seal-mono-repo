@@ -1,3 +1,5 @@
+import { xwingPublicKey } from "@seal-pool/sdk";
+import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
@@ -81,36 +83,38 @@ test("all secondary pages stay in sandbox and work offline", async ({
   expect(serviceReads).toEqual([]);
 });
 
-test(
-  "asset actions keep the selected sandbox token",
-  { tag: "@phone" },
-  async ({ page }, info) => {
-    await sandbox(page);
-    const row = page.getByTestId("asset-USDT");
-    await row.getByRole("button", { name: /^USDT/ }).tap();
-    const asset = page.locator(".asset-page");
-    await expect(asset).toContainText("2,500");
-    await shot(page, info.project.name + "-Tether");
-    for (const label of ["Deposit", "Withdraw", "Send"]) {
-      await asset.getByRole("button", { name: label, exact: true }).tap();
-      const panel = page.getByRole("dialog");
-      await expect(panel).toBeVisible();
-      await expect(panel).toContainText("USDT");
-      await shot(page, info.project.name + "-Tether" + label);
-      if (label === "Deposit")
-        await page.getByRole("button", { name: "Back", exact: true }).tap();
-      else await panel.getByRole("button", { name: "Close dialog" }).tap();
-      await expect(asset).toBeVisible();
+test("asset actions keep the selected sandbox token", async ({
+  page,
+}, info) => {
+  await sandbox(page);
+  const row = page.getByTestId("asset-USDT");
+  await row.getByRole("button", { name: /^USDT/ }).click();
+  const asset = page.locator(".asset-page");
+  await expect(asset).toContainText("2,500");
+  await shot(page, info.project.name + "-Tether");
+  for (const label of ["Deposit", "Withdraw", "Send"]) {
+    await asset.getByRole("button", { name: label, exact: true }).click();
+    const panel = page.getByRole("dialog");
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("USDT");
+    await shot(page, info.project.name + "-Tether" + label);
+    if (info.project.name === "macOS") {
+      await expect(page.locator(".mac-sidebar")).toBeVisible();
+      await panel.getByRole("button", { name: "Close dialog" }).click();
+    } else {
+      await expect(panel.locator(".close-modal")).toHaveCount(0);
+      await panel.getByRole("button", { name: "Back", exact: true }).tap();
     }
-    await asset.getByRole("button", { name: "Swap", exact: true }).tap();
-    await expect(
-      page.getByRole("button", { name: "Swap from", exact: true }),
-    ).toContainText("USDT");
-    await expect(
-      page.getByRole("button", { name: "Swap to", exact: true }),
-    ).not.toContainText("USDT");
-  },
-);
+    await expect(asset).toBeVisible();
+  }
+  await asset.getByRole("button", { name: "Swap", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Swap from", exact: true }),
+  ).toContainText("USDT");
+  await expect(
+    page.getByRole("button", { name: "Swap to", exact: true }),
+  ).not.toContainText("USDT");
+});
 
 test(
   "private address fits the Receive column and only the user collapses the sidebar",
@@ -121,6 +125,12 @@ test(
     const sidebar = page.locator(".mac-sidebar");
     const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
     await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    const settings = sidebar.getByRole("button", { name: "Settings" });
+    const row = (await settings.boundingBox())!;
+    const button = (await collapse.boundingBox())!;
+    expect(button.x).toBeGreaterThanOrEqual(row.x + row.width);
+    expect(button.y).toBeGreaterThan(740);
+    expect(button.y + button.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
     await sidebar.getByRole("button", { name: "Shielded transfers" }).click();
     await page.getByRole("tab", { name: "Receive", exact: true }).click();
     const share = page.getByRole("button", {
@@ -167,6 +177,13 @@ test(
     await panel.getByRole("button", { name: "Close dialog" }).click();
     await collapse.click();
     const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
+    await expect(
+      sidebar.getByRole("link", { name: "SEAL home" }),
+    ).toBeVisible();
+    await expect(expand).toBeInViewport();
+    expect((await expand.boundingBox())!.y).toBeGreaterThan(
+      (await settings.boundingBox())!.y,
+    );
     await expect(expand).toHaveAttribute("aria-expanded", "false");
     await expect
       .poll(async () => (await sidebar.boundingBox())!.width)
@@ -212,3 +229,81 @@ test("the balance outline follows input and respects Reduce Motion", async ({
   );
   expect(await angle()).toBe("");
 });
+
+test(
+  "direct payment is a full page with Back and retry when fees stall",
+  { tag: "@phone" },
+  async ({ page }, info) => {
+    await page.setViewportSize({ width: 440, height: 956 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await fundedAccount(page, { aaveAprBps: 500 });
+    await navigateMobile(page, "Shielded transfers");
+    const card = page.getByRole("tabpanel", { name: "Send" });
+    const to = paymentAddress({
+      spendKeyHash: 123n,
+      viewingPublicKey: xwingPublicKey(new Uint8Array(32).fill(7), "viewing"),
+    });
+    await card.getByLabel("To", { exact: true }).fill(to);
+    await card.getByLabel("Amount", { exact: true }).fill("5");
+    await card.getByRole("radio", { name: /^Direct/ }).check();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let stalled = true;
+    let reads = 0;
+    await page.route("**/relay/quote", async (route) => {
+      if (!stalled) return route.fallback();
+      reads++;
+      await held;
+      await route.abort().catch(() => {});
+    });
+    const dialog = page.getByRole("dialog", { name: "Review direct payment" });
+    const back = dialog.getByRole("button", { name: "Back", exact: true });
+    const retry = dialog.getByRole("button", { name: "Try again" });
+    try {
+      await card.getByRole("button", { name: /^Review transfer/ }).tap();
+      await expect(back).toBeInViewport();
+      await expect(
+        dialog.locator(".close-modal, .phone-close, .lucide-x"),
+      ).toHaveCount(0);
+      await expect(page.locator(".topbar")).toBeHidden();
+      await expect.poll(() => reads).toBeGreaterThan(0);
+      await expect(
+        dialog.getByRole("button", { name: /Getting fee/ }),
+      ).toBeDisabled();
+      const content = dialog.locator(".modal-content");
+      expect(
+        await content.evaluate((el) => el.getBoundingClientRect().left),
+      ).toBe(16);
+      expect(
+        await back.evaluate((el) => el.getBoundingClientRect().height),
+      ).toBeGreaterThanOrEqual(44);
+      // Back must release this review before its outstanding quote returns.
+      await back.tap();
+      const reopen = card.getByRole("button", { name: /^Review transfer/ });
+      await expect(reopen).toBeEnabled({ timeout: 3000 });
+      const count = reads;
+      await reopen.tap();
+      await expect.poll(() => reads, { timeout: 3000 }).toBeGreaterThan(count);
+      await shot(page, info.project.name + "-DirectReview");
+      await expect(retry).toBeVisible({ timeout: 15000 });
+      await expect(
+        dialog.getByRole("button", { name: "Confirm payment" }),
+      ).toHaveCount(0);
+      await shot(page, info.project.name + "-DirectRetry");
+    } finally {
+      stalled = false;
+      release();
+    }
+    await retry.tap();
+    await expect(
+      dialog.getByRole("button", { name: "Confirm payment" }),
+    ).toBeVisible();
+    await shot(page, info.project.name + "-DirectReady");
+    await back.tap();
+    await expect(card.getByLabel("Amount", { exact: true })).toHaveValue("5");
+    await expect(
+      card.getByRole("button", { name: "Change recipient" }),
+    ).toBeVisible();
+    await expect(card.getByRole("radio", { name: /^Direct/ })).toBeChecked();
+  },
+);

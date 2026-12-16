@@ -20,3 +20,7 @@ function layout(query: string) {
 export const usePhoneLayout = layout(PHONE_QUERY);
 /** Keep the same content when a phone rotates to the wider toolbar. */
 export const useMobileLayout = layout(`${PHONE_QUERY}, (pointer: coarse)`);
+/** The shell dock takes over the page up to 1020px, including a rotated iPhone. */
+export const usePhonePage = layout(
+  `${PHONE_QUERY}, (max-width: 1020px) and (pointer: coarse)`,
+);

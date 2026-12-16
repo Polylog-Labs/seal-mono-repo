@@ -438,7 +438,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await make.click();
     await expect(make).toBeHidden();
     await expect(copies).toHaveAttribute("data-copies", "2");
-    await deposit.getByRole("button", { name: "Close dialog" }).click();
+    await deposit
+      .getByRole("button", { name: /^(Back|Close dialog)$/ })
+      .click();
   }
 
   test("disconnect keeps the same Ethereum wallet available from the header and Settings", async ({
@@ -876,7 +878,7 @@ test(
       .poll(async () => Number(await root.getAttribute("data-camera-requests")))
       .toBeGreaterThan(count);
     await accountDock(page)
-      .getByRole("button", { name: "Close dialog" })
+      .getByRole("button", { name: /^(Back|Close dialog)$/ })
       .click();
     await expect(camera).toHaveCount(0);
   },

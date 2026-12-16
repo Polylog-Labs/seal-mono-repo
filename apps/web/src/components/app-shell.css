@@ -244,47 +244,6 @@
     display: none;
   }
 
-  /* The dock is a full page here. Give More and account setup one page title
-     and the same 44-point close control, without a second card around them. */
-  .side-dock
-    .dock-panel
-    > .modal:is(.mobile-navigation-dialog, .account-dock:not(.mobile-unlock)) {
-    padding: 0 4px;
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    border-radius: 0;
-
-    & > .close-modal {
-      top: 0;
-      right: -2px;
-      width: 44px;
-      height: 44px;
-      background: radial-gradient(
-        circle,
-        var(--surface-soft) 52%,
-        transparent 54%
-      );
-    }
-    & > .modal-header {
-      margin-bottom: 14px;
-    }
-    & > .modal-header h2 {
-      display: flex;
-      align-items: center;
-      min-height: 44px;
-      max-width: none;
-      margin: 0;
-      padding-right: 48px;
-      font: 700 clamp(23px, 6.5vw, 27px) / 1.15 var(--sans);
-      letter-spacing: -0.035em;
-      overflow-wrap: anywhere;
-    }
-    & .modal-subtitle {
-      margin: 4px 0 0;
-      font-size: 15px;
-    }
-  }
   .app-shell .button.primary:disabled {
     background: var(--surface-soft);
     color: var(--muted);
@@ -298,4 +257,87 @@
   .icon-button:active:not(:disabled) {
     transform: scale(var(--press-scale));
   }
+}
+
+/* Phone steps occupy the whole page between the safe areas and the tab bar.
+   Keep the form mounted for Back but expose only the current page header. */
+.main-column:has(
+    > .app-body > .side-dock > .dock-panel[data-page]:not([hidden])
+  )
+  > .topbar.topnav {
+  display: none;
+}
+:root .app-body > .side-dock:has(> .dock-panel[data-page]:not([hidden])),
+body > .dock-panel[data-page] {
+  --dock-start-room: 0px;
+  animation: none;
+  top: 0;
+  padding-top: 0;
+  padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right));
+  background: var(--bg);
+  scroll-padding-top: calc(var(--safe-top) + 60px);
+}
+body > .dock-panel[data-page] {
+  width: 100%;
+  inset: 0;
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+:root .dock-panel[data-page] > .modal {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: var(--bg);
+  box-shadow: none;
+  outline: none;
+
+  & > .action-tabs {
+    margin-inline-end: 0;
+  }
+  & > .modal-header {
+    padding: 0;
+    margin: 0;
+  }
+  & > .modal-header:empty {
+    display: none;
+  }
+  & .modal-subtitle {
+    margin: 0 0 16px;
+    font-size: 15px;
+  }
+  & :is(.funds-review, .transaction-form) > .action-feedback {
+    background: var(--bg);
+  }
+  & :is(.funds-review, .transaction-form) > .action-feedback::before {
+    background: linear-gradient(transparent, var(--bg));
+  }
+}
+.panel-page-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  min-height: calc(56px + var(--safe-top));
+  margin: 0 -8px 12px;
+  padding: calc(6px + var(--safe-top)) 8px 6px 0;
+  background: var(--bg);
+}
+.dock-panel .panel-page-bar h2 {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  font: 650 19px/1.2 var(--sans);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.panel-page-bar .panel-back {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  color: var(--blue);
+  background: transparent;
 }

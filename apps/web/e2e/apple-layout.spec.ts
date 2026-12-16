@@ -5,7 +5,7 @@ import {
   type Locator,
   type Page,
 } from "./fixtures/test";
-import { fundedAccount } from "./fixtures/phone-reviews";
+import { fundedAccount, reviewedActions } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
@@ -1131,60 +1131,76 @@ for (const [width, height, scheme] of [
   );
 }
 
-test(
-  "the asset page opens from the balance, restores Overview and starts a private transfer",
-  { tag: "@phone" },
-  async ({ page }, info) => {
-    await fundedAccount(page);
-    const row = page.getByTestId("asset-USDC");
-    const sheet = page.locator(".asset-page");
-    const rowButton = row.getByRole("button", { name: /^USDC/ });
-    await rowButton.click();
-    await expect(sheet).toBeVisible();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(sheet).toContainText("USD Coin");
-    await expect(sheet).toContainText("Private balance");
-    await expect(sheet).toContainText("Net APY");
-    await expect(
-      sheet.getByRole("group", { name: "Actions" }).getByRole("button"),
-    ).toHaveText(["Deposit", "Swap", "Send", "Withdraw"]);
-    await sheet.getByRole("button", { name: "Hide balance" }).click();
-    await expect(sheet.locator(".asset-page-balance strong")).toContainText(
-      "••••",
-    );
-    await sheet.getByRole("button", { name: "Show balance" }).click();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(rowButton).toBeFocused();
-    // The number and the APY are part of the same hit target.
-    await row.evaluate((element) =>
-      element.scrollIntoView({ block: "center", behavior: "instant" }),
-    );
-    const number = await row
-      .locator(".asset-table-number")
-      .first()
-      .boundingBox();
-    expect(number).not.toBeNull();
-    await page.touchscreen.tap(
-      number!.x + number!.width / 2,
-      number!.y + number!.height / 2,
-    );
-    const send = sheet.getByRole("button", { name: "Send", exact: true });
-    await expect(send).toBeEnabled();
-    await shot(page, info.project.name + "-Asset");
-    await send.click();
-    const transfer = page.getByRole("dialog", {
-      name: "Send privately",
-      exact: true,
-    });
-    await expect(transfer).toBeVisible();
-    await expect(transfer).toContainText("USDC");
-    await expect(transfer.getByLabel("Recipient SEAL address")).toHaveValue("");
-    await expect(transfer.locator(".desktop-close")).toBeHidden();
-    await expect(transfer.locator(".phone-close")).toHaveText("Close");
+test("the asset page opens from the balance, restores Overview and starts a private transfer", async ({
+  page,
+}, info) => {
+  await fundedAccount(page);
+  const row = page.getByTestId("asset-USDC");
+  const sheet = page.locator(".asset-page");
+  const rowButton = row.getByRole("button", { name: /^USDC/ });
+  await rowButton.click();
+  await expect(sheet).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(sheet).toContainText("USD Coin");
+  await expect(sheet).toContainText("Private balance");
+  await expect(sheet).toContainText("Net APY");
+  await expect(
+    sheet.getByRole("group", { name: "Actions" }).getByRole("button"),
+  ).toHaveText(["Deposit", "Swap", "Send", "Withdraw"]);
+  await sheet.getByRole("button", { name: "Hide balance" }).click();
+  await expect(sheet.locator(".asset-page-balance strong")).toContainText(
+    "••••",
+  );
+  await sheet.getByRole("button", { name: "Show balance" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(rowButton).toBeFocused();
+  // The number and the APY are part of the same hit target.
+  await row.evaluate((element) =>
+    element.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  const number = await row.locator(".asset-table-number").first().boundingBox();
+  expect(number).not.toBeNull();
+  const x = number!.x + number!.width / 2;
+  const y = number!.y + number!.height / 2;
+  const mac = info.project.name === "macOS";
+  if (mac) await page.mouse.click(x, y);
+  else await page.touchscreen.tap(x, y);
+  await expect(sheet).toBeVisible();
+  await expect(page.locator(".topnav-deposit")).toBeHidden();
+  if (mac) {
+    await expect(page.locator(".mac-sidebar")).toBeVisible();
+    await expect(page.locator(".topnav .asset-back")).toBeInViewport();
+    await expect(page.locator(".topnav-title")).toHaveText("USDC");
+    for (const width of [1024, 1271, 1512]) {
+      await page.setViewportSize({ width, height: 830 });
+      const extent = await sheet.evaluate((el) => ({
+        edge: el.getBoundingClientRect().right,
+        overflow: el.scrollWidth - el.clientWidth,
+      }));
+      expect(extent.edge).toBeLessThanOrEqual(width);
+      expect(extent.overflow).toBeLessThanOrEqual(1);
+      await shot(page, info.project.name + "-Asset");
+    }
+  }
+  const send = sheet.getByRole("button", { name: "Send", exact: true });
+  await expect(send).toBeEnabled();
+  await shot(page, info.project.name + "-Asset");
+  await send.click();
+  const transfer = page.getByRole("dialog", {
+    name: "Send privately",
+    exact: true,
+  });
+  await expect(transfer).toBeVisible();
+  await expect(transfer).toContainText("USDC");
+  await expect(transfer.getByLabel("Recipient SEAL address")).toHaveValue("");
+  if (mac) {
     await transfer.getByRole("button", { name: "Close dialog" }).click();
-    await expect(sheet).toBeVisible();
-  },
-);
+  } else {
+    await expect(transfer.locator(".close-modal, .phone-close")).toHaveCount(0);
+    await transfer.getByRole("button", { name: "Back", exact: true }).click();
+  }
+  await expect(sheet).toBeVisible();
+});
 
 test(
   "app wallet shows the full allowance and declines on cancel or lock",
@@ -1623,12 +1639,33 @@ test(
           ".quick-action, .mobile-tabs button, [data-testid=private-balance]",
         );
         expect(overview).toHaveLength(10);
+        const row = target.getByTestId("asset-USDC");
+        await row.getByRole("button", { name: /^USDC/ }).click();
+        await expect(target.locator(".asset-page")).toBeVisible();
+        const asset = await measurements(
+          ".asset-back, .asset-page h2, .asset-page-balance, .asset-page-actions button, .asset-page-positions",
+        );
+        expect(asset).toHaveLength(8);
+        await target.locator(".asset-back").click();
+        await expect(row).toBeVisible();
         await navigateMobile(target, "Transfers");
         await expect(target.locator(".transfer-address")).toBeVisible();
         const send = await measurements(
           ".transfer-mode button, .transfer-address, .transfers-page .button.primary",
         );
         expect(send.length).toBeGreaterThan(2);
+        const review = await reviewedActions.transfer.open(target);
+        await expect(
+          review.getByRole("button", { name: "Confirm transfer" }),
+        ).toBeVisible();
+        const payment = await measurements(
+          ".panel-page-bar h2, .panel-back, .review-payment-address, .funds-review .action-feedback .button",
+        );
+        expect(payment.length).toBeGreaterThanOrEqual(4);
+        await review.getByRole("button", { name: "Back", exact: true }).click();
+        await expect(target.getByLabel("Amount", { exact: true })).toHaveValue(
+          "5",
+        );
         await navigateMobile(target, "Proof of funds");
         await expect(target.locator(".aml-generate")).toBeVisible();
         const report = await measurements(
@@ -1653,7 +1690,7 @@ test(
           ".transfer-mode button, .transfer-address, .submission-options label, .transfers-page .button.primary",
         );
         expect(demoSend.length).toBeGreaterThanOrEqual(send.length + 2);
-        return { overview, send, report, demo, demoSend };
+        return { overview, asset, send, payment, report, demo, demoSend };
       }
       expect(await layout(page)).toEqual(await layout(safari));
     } finally {

@@ -351,7 +351,10 @@ export async function readPrivateAddress(page: Page) {
   const address = await page
     .getByRole("textbox", { name: "Your private address", exact: true })
     .inputValue();
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Your private address" })
+    .getByRole("button", { name: /^(Back|Close dialog)$/ })
+    .click();
   expect(address).toMatch(/^SEAL_[A-Za-z]{1753}$/);
   return address;
 }

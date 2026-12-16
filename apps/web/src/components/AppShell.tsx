@@ -312,8 +312,11 @@ export function AppShell({
       </a>
       {sidebar && (
         <nav className="mac-sidebar" aria-label={t("Main navigation")}>
-          <header className="sidebar-header">
-            {brand}
+          <header className="sidebar-header">{brand}</header>
+          <div>{tabs.map(itemButton)}</div>
+          {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
+          <div className="mac-settings">
+            {settings && itemButton(settings)}
             <button
               type="button"
               className="icon-button sidebar-toggle"
@@ -328,12 +331,7 @@ export function AppShell({
                 <PanelLeftClose size={17} />
               )}
             </button>
-          </header>
-          <div>{tabs.map(itemButton)}</div>
-          {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
-          {settings && (
-            <div className="mac-settings">{itemButton(settings)}</div>
-          )}
+          </div>
         </nav>
       )}
       <div className="main-column">
@@ -348,21 +346,22 @@ export function AppShell({
                 : destination
           }
         >
-          {!sidebar &&
-            (asset ? (
-              <button
-                className="brand asset-back"
-                type="button"
-                aria-label={t("Back")}
-                onClick={() => {
-                  if (!backFromPanel()) asset.back();
-                }}
-              >
-                <ChevronLeft size={24} aria-hidden="true" />
-              </button>
-            ) : (
-              brand
-            ))}
+          {asset ? (
+            <button
+              className={
+                sidebar ? "icon-button asset-back" : "brand asset-back"
+              }
+              type="button"
+              aria-label={t("Back")}
+              onClick={() => {
+                if (!backFromPanel()) asset.back();
+              }}
+            >
+              <ChevronLeft size={24} aria-hidden="true" />
+            </button>
+          ) : (
+            !sidebar && brand
+          )}
           {!sidebar && (
             <div className="topnav-links">
               <nav className="topnav-tabs" aria-label={t("Main navigation")}>
@@ -466,32 +465,34 @@ export function AppShell({
                 {notifications}
               </span>
             )}
-            {onDeposit && (!fit.mobile || depositAction !== "deposit") && (
-              <button
-                type="button"
-                className="topnav-deposit"
-                aria-label={depositLabel}
-                aria-description={
-                  unlocks && t("Unlock {account}", { account: unlocks.label })
-                }
-                title={
-                  unlocks && t("Unlock {account}", { account: unlocks.label })
-                }
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  onDeposit();
-                }}
-              >
-                {unlocks ? (
-                  <AccountAvatar account={unlocks} size={22} lock />
-                ) : depositAction === "unlock" ? (
-                  <LockKeyhole size={16} aria-hidden="true" />
-                ) : (
-                  <Plus size={16} aria-hidden="true" />
-                )}
-                <span>{depositLabel}</span>
-              </button>
-            )}
+            {onDeposit &&
+              !asset &&
+              (!fit.mobile || depositAction !== "deposit") && (
+                <button
+                  type="button"
+                  className="topnav-deposit"
+                  aria-label={depositLabel}
+                  aria-description={
+                    unlocks && t("Unlock {account}", { account: unlocks.label })
+                  }
+                  title={
+                    unlocks && t("Unlock {account}", { account: unlocks.label })
+                  }
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    onDeposit();
+                  }}
+                >
+                  {unlocks ? (
+                    <AccountAvatar account={unlocks} size={22} lock />
+                  ) : depositAction === "unlock" ? (
+                    <LockKeyhole size={16} aria-hidden="true" />
+                  ) : (
+                    <Plus size={16} aria-hidden="true" />
+                  )}
+                  <span>{depositLabel}</span>
+                </button>
+              )}
             {walletButton}
           </div>
         </header>

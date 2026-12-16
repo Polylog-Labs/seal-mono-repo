@@ -8,7 +8,7 @@ button > .phone-close {
   }
   button > .phone-close {
     display: inline;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
     font: 550 15px/1.18 var(--sans);
     letter-spacing: -0.015em;
     text-align: center;
@@ -19,7 +19,7 @@ button > .phone-close {
     min-width: 44px;
     min-height: 44px;
     width: max-content;
-    max-width: 86px;
+    max-width: none;
     padding-inline: 4px;
     border-radius: 10px;
     background: transparent;
@@ -29,21 +29,5 @@ button > .phone-close {
       > .phone-close
     ):active:not(:disabled) {
     opacity: 0.6;
-  }
-  :root
-    .app-shell
-    .side-dock
-    .dock-panel
-    > .modal:has(> .close-modal .phone-close) {
-    & > .modal-header h2 {
-      padding-inline-end: 70px;
-    }
-    & > .action-tabs {
-      margin-inline-end: 70px;
-    }
-    &.mobile-unlock > .modal-header h2 {
-      padding-inline-start: 0;
-      text-align: left;
-    }
   }
 }
