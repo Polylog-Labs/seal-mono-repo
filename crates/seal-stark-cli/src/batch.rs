@@ -23,7 +23,10 @@ use p3_field::PrimeField32;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rayon::ThreadPoolBuilder;
-use seal_agg::batch::{Aggregator, Batch, BatchParams, P100_BATCH, ProvedBatch, Stats, TEST_BATCH};
+use seal_agg::batch::{
+    Aggregator, Batch, BatchParams, P100_BATCH, ProvedBatch, SETTLEMENT_SLOTS, Stats, TEST_BATCH,
+    p100_for_slots,
+};
 use seal_agg::cfg::InnerCfg;
 use seal_agg::child::{Child, ClientProof, Transact};
 use seal_agg::evm::{RootKey, Trace as RootTrace, Verifier as RootVerifier, encode_root};
@@ -46,8 +49,6 @@ use crate::proof_args::ctx_and_memo;
 
 type Witness = TransactWitness<2, 3>;
 
-/// The slot capacity of the deployed batch root verifier (`RootVerifierTransact16P100`).
-pub(crate) const DEPLOYED_SLOTS: usize = 16;
 /// Expiry of a batch slot's ctx when `--expiry` is absent.
 pub(crate) const DEFAULT_EXPIRY: &str = "4000000000";
 /// Seeds of the batch fixture: the keys and blindings, client proof k (`CLIENT_SEEDS + k`),
@@ -58,9 +59,9 @@ const PADDING_SEED: u64 = 4000;
 /// The 8-slot fixture is Rust-only (the contracts verify the 16-slot key alone).
 const OUT_FIXTURE8: &str = "seal-agg/testdata/batch8";
 
-pub(crate) fn params(a: &Args) -> Result<BatchParams> {
+pub(crate) fn params(a: &Args, slots: usize) -> Result<BatchParams> {
     Ok(match a.get("--params").unwrap_or("p100") {
-        "p100" => P100_BATCH,
+        "p100" => p100_for_slots(slots),
         "test" => TEST_BATCH,
         x => bail!("--params {x}: expected p100 or test"),
     })
@@ -301,7 +302,7 @@ pub fn inputs(a: &Args) -> Result<()> {
 /// [--expiry T] [--params p100|test] --out FILE`. `leaves` holds the pool's leaves in order, one
 /// hex digest per line. Masks and salts come from OS randomness.
 pub fn prove(a: &Args) -> Result<()> {
-    let p = params(a)?;
+    let p = params(a, SETTLEMENT_SLOTS)?;
     let out = a.req("--out")?;
     let (tree, notes, indices) = load_inputs(a)?;
     let inputs = notes.iter().zip(indices).collect();
@@ -611,9 +612,9 @@ pub(crate) fn batch_json(real: usize, body: &str, stats: &Stats) -> String {
 pub fn aggregate(a: &Args) -> Result<()> {
     configure_threads(a)?;
     let out = PathBuf::from(a.req("--out")?);
-    let p = params(a)?;
     let files = a.positional();
-    let slots: usize = a.num("--slots", Some(&DEPLOYED_SLOTS.to_string()))?;
+    let slots: usize = a.num("--slots", Some(&SETTLEMENT_SLOTS.to_string()))?;
+    let p = params(a, slots)?;
     if slots < 2 || !slots.is_power_of_two() {
         bail!("--slots is a power-of-two circuit capacity, at least 2");
     }
@@ -687,7 +688,7 @@ pub fn batch_fixture_transact(a: &Args) -> Result<()> {
     let out = PathBuf::from(a.get("--out").unwrap_or(OUT_FIXTURE8));
     let chain_id: u64 = a.num("--chain-id", None)?;
     let pool = addr(a.req("--pool")?)?;
-    let p = params(a)?;
+    let p = params(a, slots)?;
     let mut rng = StdRng::seed_from_u64(FIXTURE_SEED);
     let eth = Position {
         token: [0u8; 20],

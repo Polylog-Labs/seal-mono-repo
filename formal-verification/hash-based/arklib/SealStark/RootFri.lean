@@ -4,7 +4,7 @@ public import SealStark.FriRollIn
 public import SealStark.FriSoundness
 public import SealStark.OpeningLayout
 
-/-! Folding bound for the shared 8- and 16-slot settlement-root schedule,
+/-! Folding bound for the 16-slot settlement root,
 including the rounds in which a lower-height reduced word enters the fold. -/
 
 @[expose] public section
@@ -92,23 +92,39 @@ theorem inverse_table (W : Ext5) (n : ℕ) (range : n < 2^24) :
     congr 2
     omega
 
-/-- Root key profile, blowup 2^8 and analysis multiplicity 10. The threshold
+/-- Native eight-slot reference, blowup 2^8 and analysis multiplicity 10. The threshold
 is the ceiling of (21/320) times the output domain size. -/
-def schedule : List Round :=
+def referenceSchedule : List Round :=
   [⟨.four,22,16384,275252⟩, ⟨.four,20,4096,68813⟩, ⟨.two,19,2048,34407⟩,
    ⟨.eight,16,256,4301⟩, ⟨.two,15,128,2151⟩, ⟨.eight,12,16,269⟩,
    ⟨.eight,9,2,34⟩, ⟨.two,8,1,17⟩]
 
+/-- Ethereum root, blowup 2^8 and analysis multiplicity 3. The threshold
+is the ceiling of (7/96) times the output domain size. -/
+def schedule : List Round :=
+  [⟨.four,22,16384,305835⟩, ⟨.four,20,4096,76459⟩, ⟨.two,19,2048,38230⟩,
+   ⟨.eight,16,256,4779⟩, ⟨.two,15,128,2390⟩, ⟨.eight,12,16,299⟩,
+   ⟨.eight,9,2,38⟩, ⟨.two,8,1,19⟩]
+
 noncomputable local instance : DecidableEq Ext5 := Classical.typeDecidableEq _
 
-private theorem budgets (r : Round) (hr : r ∈ schedule) :
+theorem referenceBudgets (r : Round) (hr : r ∈ referenceSchedule) :
     CurveBudget 111 (2^r.height) r.degree (2^r.arity.log) r.threshold := by
-  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at hr
+  simp only [referenceSchedule, List.mem_cons, List.not_mem_nil, or_false] at hr
   rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals dsimp only [Arity.log]
   all_goals solve
     | apply constantBudget; norm_num [Nat.choose_two_right]
     | apply johnsonBudget (r := 1/16) (η := 1/320) (m := 10) <;> norm_num [johnsonRhoMinus]
+
+private theorem budgets (r : Round) (hr : r ∈ schedule) :
+    CurveBudget 116 (2^r.height) r.degree (2^r.arity.log) r.threshold := by
+  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals dsimp only [Arity.log]
+  all_goals solve
+    | apply constantBudget; norm_num [Nat.choose_two_right]
+    | apply johnsonBudget (r := 1/16) (η := 1/96) (m := 3) <;> norm_num [johnsonRhoMinus]
 
 /-- Agreement of the folded-and-rolled-in word lifts through both input words. -/
 def lifts (r : Round) (height : r.arity.log+r.height ≤ twoAdicity)
@@ -134,12 +150,12 @@ theorem lift (r : Round) (hr : r ∈ schedule)
     (height : r.arity.log+r.height ≤ twoAdicity) (pos : 0 < r.height)
     (f : Fin (2^(r.arity.log+r.height)) → Ext5)
     (lower : Fin (2^(r.arity.log+r.height-r.arity.log)) → Ext5) :
-    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^111 ∧
+    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^116 ∧
       ∀ β ∉ bad, lifts r height f lower β := by
   let H : KoalaDomains.Height := ⟨r.arity.log+r.height, by omega⟩
   let domain := FriDomain.subgroup _ (generator H) (primitiveGenerator H)
   let k := r.arity.log
-  have good : CurveBudget 111 (2^(k+r.height-k)) r.degree (2^k) r.threshold := by
+  have good : CurveBudget 116 (2^(k+r.height-k)) r.degree (2^k) r.threshold := by
     rw [Nat.add_sub_cancel_left]; exact budgets r hr
   obtain ⟨bad, size, ok⟩ := good (domain.subdomain k) (FriRollIn.components domain f lower)
   refine ⟨bad, ?_, ?_⟩
@@ -165,7 +181,7 @@ theorem keccak_fold (r : Round) (hr : r ∈ schedule) (height : r.arity.log+r.he
     (cache : KeccakSampling.Digest → Option KeccakSampling.Digest)
     (seen : Finset KeccakSampling.Digest) (fresh : ∀ x ∉ seen, cache x = none) :
     KeccakChallenge.failure cache (lifts r height f lower) ≤
-      1/(2:ℝ)^111 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
+      1/(2:ℝ)^116 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
   KeccakChallenge.transfer _ _ (lift r hr height pos f lower) cache seen fresh
 
 end SealStark.RootFri

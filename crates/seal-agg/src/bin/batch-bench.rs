@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use seal_agg::batch::{Aggregator, BatchParams, P100_BATCH, SLOTS, TEST_BATCH};
+use seal_agg::batch::{Aggregator, BatchParams, SLOTS, TEST_BATCH, p100_for_slots};
 use seal_agg::child::{Child, Transact};
 use seal_agg::evm::{RootKey, Verifier, encode_root};
 use seal_agg::shape::{self, Table};
@@ -234,7 +234,7 @@ fn main() {
     let n: usize = arg(&args, "--n").map_or(SLOTS, |v| v.parse().unwrap());
     let slots: usize = arg(&args, "--slots").map_or(SLOTS, |v| v.parse().unwrap());
     let p = match arg(&args, "--params").unwrap_or("p100") {
-        "p100" => P100_BATCH,
+        "p100" => p100_for_slots(slots),
         "test" => TEST_BATCH,
         x => panic!("unknown params {x}"),
     };

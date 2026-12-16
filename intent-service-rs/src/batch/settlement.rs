@@ -19,7 +19,9 @@ sol! {
 }
 
 /// Queries of the 16-slot root key (`NUM_QUERIES` in RootTransact16P100Constants.sol).
-const ROOT16_QUERIES: usize = 20;
+pub(super) const ROOT16_QUERIES: usize = 22;
+/// Start of the Merkle siblings in the generated SR02 verifier (CD_SIBLINGS).
+pub(super) const ROOT16_PREFIX_BYTES: usize = 86_180;
 /// Bytes of one slot's public values in `slots.packed`: 76 little-endian Montgomery words.
 pub const SLOT_BYTES: usize = 304;
 
@@ -95,6 +97,11 @@ pub fn calls(dir: &Path, pool: Address, sides: &[Side]) -> Result<Vec<Bytes>> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let prefix = fs::read(dir.join("root.prefix"))?;
+    ensure!(
+        prefix.len() == ROOT16_PREFIX_BYTES,
+        "wrong settlement proof prefix length"
+    );
     let mut txs = Vec::new();
     for (fri, file) in [(false, "root.inputs"), (true, "root.fri")] {
         let packet = compact(&fs::read(dir.join(file))?, fri)?.into();
@@ -102,7 +109,7 @@ pub fn calls(dir: &Path, pool: Address, sides: &[Side]) -> Result<Vec<Bytes>> {
     }
     txs.push(
         certifyCall {
-            proof: fs::read(dir.join("root.prefix"))?.into(),
+            proof: prefix.into(),
             digest,
         }
         .abi_encode()

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "notice": "Measured on an Ethereum mainnet fork with real proofs from the pinned prover, submitted by the relayer (intent-service-rs) to the hash-based SealPool and ConvertAdapter. Conversions use both ETH positions. All other actions use idle ETH. A relayed consolidation is its fee transact and the consolidation. A batch row is the four BatchSettlement transactions that settle its slots.",
-  "measuredAt": "2026-12-15T11:25:12.409Z",
+  "measuredAt": "2026-12-16T14:42:37.316Z",
   "chain": {
     "kind": "anvil",
     "chainId": 31337,
@@ -106,14 +106,14 @@
         "mode": "aave"
       }
     ],
-    "forge": "1.5.1-v1.5.1",
-    "anvil": "1.5.1-v1.5.1"
+    "forge": "1.5.1-stable",
+    "anvil": "1.5.1-stable"
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "8b13ce9bcdfcb066588c053188ad613b9a06b9fbc41e41ca3baa83e8b157dcbc",
+    "digest": "2594cd29ebc806c1c1ce93f50dbace2bbd6438fcd073455a3efad04004209772",
     "files": {
-      "releases/prover/seal-wasm/manifest.json": "e605403627e5b3b75b108c4b723a7097b2ed3530d12818431d51e4d0f13bf2e8",
+      "releases/prover/seal-wasm/manifest.json": "83708c353e7b54bde2e5ecee7c77e64e264d16de0ea4017dfd2d7c087581db23",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "d91d72029fb3871d8fcb90954c61594a01ba6ed62213dfa4085a89ffc82b018f",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/ConvertAdapter.sol": "484921f456a0c80b6cf4daa5b5688a99ab4e3c4b88809f0763c4e1a9a26b3b1a",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/DepositAdapter.sol": "08659b52031740c9fcd83360eeb4f14b2f7ecff486d0df67f786e3d3e3693efa",
@@ -141,8 +141,8 @@
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/ConsolidateP100TConstants.sol": "36385ed070efde383bb6c0f850fc8cff8a58e4bc987354694c8dbafe60d096e8",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/ConsolidateP100TData.sol": "d8ed148933fb94283c7454fa473c45355a68c8aff8a3953636730545eab3e8f9",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/Poseidon1Zeros.sol": "a0adb09ee039cb59f1c4cd798d73c5547784ccbd0498bab7327af3ef1623273e",
-      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol": "8c64af70b8048337c5bc5e36c93709264ef88da2b6f1e8d0e0c534e3aa547b75",
-      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol": "0135df5dbb38d9d2427135818ee3b5f406e0da3f3ebf9924ed7db3709f69399e",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Constants.sol": "fa9a9c04930fa74c9890a8cc477493bf20c6299d06f2772aab46cbd8f0b0d7e1",
+      "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol": "e5b382294b4957c85a35c3da1e17feb45b5c9b532d5e7d6754ebf2e81048a5e5",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/TransactP100TConstants.sol": "49a703f94ca0888630ae21132c9fc8cec16a6dbf284ddaa3b51060d72f10ce13",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/TransactP100TData.sol": "eb6c49f52507dbb4081735bda23907812dafef5a5f7a448dc9a1f285da84eea4"
     }
@@ -155,7 +155,7 @@
       "action": "deposit",
       "notes": 0,
       "relayed": false,
-      "gas": 186198,
+      "gas": 186210,
       "calldataBytes": 164
     },
     {
@@ -176,8 +176,8 @@
       "operation": "transfer",
       "notes": 1,
       "relayed": true,
-      "gas": 4355057,
-      "calldataBytes": 81796
+      "gas": 4294803,
+      "calldataBytes": 79300
     },
     {
       "id": "transfer-2-relayed",
@@ -187,8 +187,8 @@
       "operation": "transfer",
       "notes": 2,
       "relayed": true,
-      "gas": 4476146,
-      "calldataBytes": 80836
+      "gas": 4502913,
+      "calldataBytes": 81796
     },
     {
       "id": "withdraw-2-relayed",
@@ -198,8 +198,8 @@
       "operation": "withdraw",
       "notes": 2,
       "relayed": true,
-      "gas": 4478288,
-      "calldataBytes": 82372
+      "gas": 4455931,
+      "calldataBytes": 81412
     },
     {
       "id": "convert-idle-aave-2-relayed",
@@ -209,8 +209,8 @@
       "operation": "convert",
       "notes": 2,
       "relayed": true,
-      "gas": 4915554,
-      "calldataBytes": 82564
+      "gas": 4884150,
+      "calldataBytes": 81316
     },
     {
       "id": "convert-aave-idle-2-relayed",
@@ -220,8 +220,8 @@
       "operation": "convert",
       "notes": 2,
       "relayed": true,
-      "gas": 4753391,
-      "calldataBytes": 81796
+      "gas": 4716243,
+      "calldataBytes": 80196
     },
     {
       "id": "consolidate-8",
@@ -230,8 +230,8 @@
       "action": "consolidate",
       "notes": 8,
       "relayed": true,
-      "gas": 4483342,
-      "calldataBytes": 84900
+      "gas": 4608295,
+      "calldataBytes": 90276
     },
     {
       "id": "consolidate-relayed",
@@ -241,8 +241,8 @@
       "operation": "consolidate",
       "notes": 2,
       "relayed": true,
-      "gas": 8896352,
-      "calldataBytes": 166504
+      "gas": 9000861,
+      "calldataBytes": 170920
     },
     {
       "id": "batch-3",
@@ -252,28 +252,28 @@
       "notes": 0,
       "relayed": true,
       "slots": 3,
-      "gas": 14690841,
-      "gasPerSlot": 4896947,
-      "calldataBytes": 201232,
+      "gas": 15521986,
+      "gasPerSlot": 5173996,
+      "calldataBytes": 215600,
       "transactions": [
         {
           "method": "authenticateCompact(inputs)",
-          "gas": 2473710,
-          "calldataBytes": 61572
+          "gas": 2673710,
+          "calldataBytes": 66596
         },
         {
           "method": "authenticateCompact(fri)",
-          "gas": 2285910,
-          "calldataBytes": 56868
+          "gas": 2437420,
+          "calldataBytes": 60676
         },
         {
           "method": "certify",
-          "gas": 9290089,
-          "calldataBytes": 80772
+          "gas": 9769760,
+          "calldataBytes": 86308
         },
         {
           "method": "settle",
-          "gas": 641132,
+          "gas": 641096,
           "calldataBytes": 2020
         }
       ]

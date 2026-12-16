@@ -80,7 +80,7 @@ theorem from_agreement (cs : Claims) (shape : Shape cs) {α : Ext5}
   exact eq ▸ opens
 
 theorem settlement (cs : Claims) (shape : Shape cs) :
-    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^102 ∧
+    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^107 ∧
       ∀ α ∉ bad, consistent cs α := by
   obtain ⟨bad,h,all⟩ := RootReductions.settlement cs shape
   exact ⟨bad,h,fun α ha => from_agreement cs shape (all α ha)⟩
@@ -88,7 +88,7 @@ theorem settlement (cs : Claims) (shape : Shape cs) :
 theorem keccak (cs : Claims) (shape : Shape cs) (cache : KeccakSampling.Digest → Option KeccakSampling.Digest)
     (seen : Finset KeccakSampling.Digest) (fresh : ∀ x ∉ seen, cache x = none) :
     KeccakChallenge.failure cache (consistent cs) ≤
-      1/(2:ℝ)^102 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
+      1/(2:ℝ)^107 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
   KeccakChallenge.transfer _ _ (settlement cs shape) cache seen fresh
 
 end SealStark.RootOpenings

@@ -149,6 +149,8 @@ export interface ForkOptions {
    * `just measure-gas` measures (`SEAL_MEASURED_GAS=off`).
    */
   measuredGas?: boolean;
+  /** Compile the local service with the release profile for timing and gas runs. */
+  releaseRelayer?: boolean;
   log?: (line: string) => void;
 }
 
@@ -580,6 +582,7 @@ export async function startForkEnvironment(
     const feeds = ethereumRelayOracles(7 * 86_400);
     step("Starting the Rust intent service for the hash-based pool…");
     service = await startLocalIntentService(config, {
+      release: options.releaseRelayer,
       directory: join(directory, "service"),
       port: relayerPort,
       fork: {

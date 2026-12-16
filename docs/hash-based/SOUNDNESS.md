@@ -15,7 +15,7 @@ Plonky3's estimator, and the binding terms for the direct transact proof are che
 | Direct consolidation, `ConsolidateAir⟨8, 1⟩` | P100T, keccak | **105.31** | query 105.31, batching 105.81 | 105 |
 | Batch client proof, transact | P100_BATCH inner, Poseidon1 | **111.01** | batching 111.01, query 111.26 | see §8.2 |
 | Consolidation at P100 (not batched; for comparison) | P100, Poseidon1 | **104.96** | batching 104.96, query 104.98 | 104 |
-| R, the root proof | P100_BATCH root, keccak | **102.59** | query 102.59, batching 102.70 | 102 |
+| R, the root proof | P100_BATCH root, keccak | **107.11** | query 107.11, batching 107.45 | 105 |
 | L1–L4, K, W | P100_BATCH outer, Poseidon1 | 108.55–109.86 at 8 and 16 slots (§8.3) | batching, query | see §8.3 |
 
 The bound is the round-by-round error of the interactive protocol, in bits: the smallest of
@@ -243,8 +243,8 @@ statement table, k = 1) is tested against constants; there the count is the elem
 ℓ·n(n − 1)/2 (a pair of points separating the inputs but not the combination is a root of a
 nonzero polynomial of degree ≤ ℓ).
 
-For both root keys, Lean bounds the union of the six exceptional challenge sets by
-a fraction of at most 2^-102 of the KoalaBear quintic. The theorem covers every
+For the Ethereum root, Lean bounds the union of the six exceptional challenge sets
+by a fraction of at most 2^-107 of the KoalaBear quintic. The theorem covers every
 degree-bounded candidate at its table's threshold for a fixed collection of
 opening claims and committed words. It derives the power-batched word from the
 verifier's matrix sums, with each matrix's power offset advancing by its width
@@ -271,8 +271,8 @@ With arity a = 2^{l_i}, a roll-in combines Σ_{j<a} β^j p_j + β^a·ro_h.
 `SealStark.FriRollIn.lift` proves that exact power agreement for these a + 1
 words yields an input codeword on the full preimage and a lower codeword on
 the same agreeing output positions. `SealStark.RootFri.lift` bounds the
-exceptional fraction of uniform β by 2^-111 for each round of either deployed
-root key. The corresponding ordinary-fold bound for the three client profiles
+exceptional fraction of uniform β by 2^-116 per Ethereum root round.
+The eight-slot reference retains the 2^-111 curve budgets. The corresponding ordinary-fold bound for the three client profiles
 is 2^-114 per round (`FriSoundness.computedRoundFailure`). Both results use
 decoded field values and the bit-reversed KoalaBear subgroup. Applying them to
 a proof requires authenticating those values in the transcript. The reduced
@@ -282,7 +282,7 @@ p(X) ↦ p(gX) gives equality of the indexed codes for a nonzero shift g
 
 For the eight- and sixteen-slot roots, the Lean build checks the generated
 height, log-arity and lower-word selector tables against the first runtime
-data image in each committed Solidity source. Each of the 20 root draws addresses eight FRI rows.
+data image in each committed Solidity source. Each of the 22 root draws addresses eight FRI rows.
 `RootQueryRows.deep_row` proves that masking the parsed Solidity `revmax`
 result gives the algebraic exponent of the authenticated row at every round.
 `RootQueryRows.tables` checks that each lower-word selector names that
@@ -361,11 +361,12 @@ with probability below a·c, and the query PoW succeeds with probability π' for
 **Keccak sampling in Lean.** The verifiers consume the low 32-bit word of each
 digest first. One nonce trial starts with a 36-byte input (the flushed digest
 and four nonce bytes). The direct profiles consume 18 words, including PoW,
-and both root profiles consume 23. Each uses three 256-bit blocks. The second
+the Ethereum root consumes 23 and the eight-slot reference uses 21.
+Each uses three 256-bit blocks. The second
 and third blocks hash the preceding 32-byte digest. For a fixed below-threshold
 agreement set and a fresh nonce input, `HashRefill.deployed_refills` bounds the
-success fraction in a classical random oracle by 2^-105 (direct) or 2^-102
-(root), plus (2c+1)/2^256. Here c bounds the number of previously queried
+success fraction in a classical random oracle by 2^-105 (direct), 2^-107
+(Ethereum root) or 2^-102 (eight-slot reference), plus (2c+1)/2^256. Here c bounds the number of previously queried
 32-byte inputs. The correction allows either refill to hit that cache or the
 two refill inputs to coincide. Repeated query positions are included.
 
@@ -421,7 +422,7 @@ with fewer than five accepted coordinates is at most 2^-126. Charging every
 such sequence covers any subsequent refills. The direct transact and
 consolidate batching theorems instantiate |B|/p^5 ≤ 2^-105. For one FRI
 round, the corresponding bounds are 2^-114 on the direct profiles and
-2^-111 on the settlement roots, including the incoming lower-height word.
+2^-116 on the Ethereum root, including the incoming lower-height word.
 The fresh-start hypothesis applies at word zero after an observation. The
 two consecutive LogUp challenges share that sampler state (§4.7). Applying these
 results throughout the protocol still requires the Fiat–Shamir reduction and
@@ -456,8 +457,9 @@ A union over L fixed candidates costs a single factor L. The Rust estimator
 retains the conservative 2·L·N_frac·(W + 1)/|F|, where N_frac counts
 uncompressed terms over rows and tables.
 
-`SealStark.LogUp.root_budget` checks a bound of 2^-124 for the shared pair
-at both release roots with at most 154 candidates, 2^20 terms per trace
+`SealStark.LogUp.root_budget` checks a bound of 2^-126 for the shared pair
+at the Ethereum root with at most 48 candidates. The eight-slot reference
+allows 154 candidates at 2^-124. Both use at most 2^20 terms per trace
 and W ≤ 6. Rebuilding either release root gives 960,656 tuple occurrences,
 including every branch of a packed column and every row. Lean also derives the sum from
 the additive fraction pin, the exclusive pin under a one-hot or all-zero
@@ -471,7 +473,8 @@ non-wrapping bounds. Relating the emitted AIR selectors, weights and tuple
 expressions to those hypotheses and extracting the joint list remain open.
 
 For the actual consecutive draws, `SealStark.LogUpTranscript.root_challenges`
-bounds the exceptional probability by 2^-124 + 2^-136 + (3c+3)/2^256.
+bounds the exceptional probability by 2^-126 + 2^-136 + (3c+3)/2^256
+for the Ethereum root. The first term is 2^-124 for the eight-slot reference.
 The candidate list and prior 32-byte oracle cache are fixed, the first digest
 is fresh and uniform, and c bounds the cache size. The two draws read ten
 accepted coefficients in order from one stream. The second term charges every
@@ -1027,8 +1030,8 @@ of them:
 | Citation | "2024/1553: On the Security of STARKs with FRI" | ePrint 2024/1553 is [ADK24] | wording only |
 
 So the integer parts agree for the client proofs (105, 105, 105, 104), and the recomputation
-is 0.31–0.67 bits above the estimator's floor at P100T. For R the estimator gives 102 and the
-recomputation 102.59 (§8.1).
+is 0.31–0.67 bits above the estimator's floor at P100T. For the 16-slot root the estimator gives 105 and the
+recomputation gives 107.11 (§8.1).
 
 ## 8. The batch layers
 
@@ -1051,11 +1054,12 @@ The table below concerns the final root layer. Section 8.3 checks the intermedia
 
 The top LDE is 2^24 (the ALU table at blowup 2^8), the widest LogUp message has 6 elements,
 and the folding schedule is the key's own (`log_arities`; the test checks it against
-`fold_schedule` over the six LDE heights, with roll-ins at 2^22, 2^20, 2^19, 2^15 and 2^8). At
-m = 10 (L = 154): ALI 139.2, DEEP 127.9, batching 102.70 (summed over the six heights; the
-statement table's height uses the constant count), weakest folding round 111.4, query + PoW
-102.59 (keccak, exact indices, 20 queries with a 24-bit proof of work), LogUp 123.2. **R: 102.59 bits** (sum of all terms 101.64),
-against the estimator's 102.
+`fold_schedule` over the six LDE heights, with roll-ins at 2^22, 2^20, 2^19, 2^15 and 2^8). For the
+16-slot Ethereum root the optimizing analysis uses m = 3 and L = 48. Its
+agreement threshold is ceil(7·2^24/96) = 1,223,339. At 22 queries with 24-bit
+grinding, the weakest round gives 107.11 bits and the sum gives 106.27.
+The eight-slot reference retains m = 10, L = 154, the 1,101,005 threshold,
+20 queries and 24-bit grinding. Section 8.3 lists both sets of terms.
 
 The serialized key keeps each table's number of LogUp columns. The key-only
 estimator uses the fraction-pin degree budget for the number of terms.
@@ -1083,7 +1087,7 @@ and grinding give 111.26. The sum of the modeled terms gives 110.13 bits.
 ### 8.3 Recursive layers, digest and wrapper
 
 The release check `production_recursion_layer_budgets` rebuilds the P100_BATCH
-padding tower for each slot count (22 client, 48 intermediate and 20 root queries),
+padding tower for each slot count (22 client, 48 intermediate and 20 or 22 root queries),
 derives the root verifier key and compares its serialization byte for byte with the
 corresponding committed key. It reads the actual proof and verifier tables at each
 intermediate layer and computes `shape::rigorous_bits` with the Poseidon1 transcript.
@@ -1097,14 +1101,15 @@ Run it from the Rust workspace with
 | K (8 slots) | 108.85 | 107.89 | 11 | 108.93 | 108.85 | 118.0 | 138.0 | 129.6 | 124.6 |
 | K (16 slots) | 108.85 | 107.86 | 11 | 108.86 | 108.85 | 118.0 | 138.0 | 129.6 | 124.6 |
 | W | 108.55 | 107.69 | 10 | 108.84 | 108.55 | 118.4 | 141.3 | 129.3 | 124.4 |
-| R (keccak) | 102.59 | 101.64 | 10 | 102.70 | 102.59 | 111.4 | 139.2 | 127.9 | 123.2 |
+| R (8 slots, keccak) | 102.59 | 101.64 | 10 | 102.70 | 102.59 | 111.4 | 139.2 | 127.9 | 123.2 |
+| R (16 slots, keccak) | 107.11 | 106.27 | 3 | 107.45 | 107.11 | 116.1 | 140.9 | 128.8 | 124.9 |
 
 The bound is the weakest round. The sum adds the modeled error probabilities of all
 rounds in one interactive proof before converting to bits. Every level exports an
 8-element Poseidon1 digest (SPEC §A.4), so L2 and every level above it verify the same
 child shape and have the same tables at 8 and 16 slots. K's tables differ by slot count
 only in the private slot inputs; at 16 slots its batching term is 108.86 and its sum
-107.86. R's figures come from the committed key and are the same for both keys.
+107.86. R's figures use the respective committed keys.
 
 **Level statements.** A level's statement is the Poseidon1 sponge of its children's
 statements (`H(H(pv(l)) ‖ H(pv(r)))` at L1, `H(l ‖ r)` above). K takes the slot values
@@ -1120,7 +1125,7 @@ sum under a joint reduction. Adding those probabilities for a full binary tree
 charges one client per slot, slots/2^j proofs at level Lj, and one each at K,
 W and R. The tower test sums the unrounded errors from the actual client AIR,
 intermediate tables and reconstructed root key. It reports **101.4895 bits for
-eight slots** and **101.3716 for sixteen**, and requires at least 100 for each.
+eight slots** and **103.6620 for sixteen**, and requires at least 100 for each.
 Establishing an actual forgery bound requires extracting child statements through
 recursion and accounting for shared Fiat–Shamir queries and commitment collisions in
 that reduction.
@@ -1144,17 +1149,18 @@ The following envelope also applies when sizing different batch shapes.
 ### 8.4 Settlement keys
 
 Both direct circuits carry the enabled-input commitment check, and the batch uses 22
-client, 48 intermediate and 20 root queries with digest level statements (§8.3). The
+client and 48 intermediate queries with digest level statements (§8.3). The
+Ethereum root uses 22 queries and the eight-slot reference uses 20. The
 modeled sum charges every occurrence of each proof in the settlement tree.
 
 | Slots | Modeled bits (whole tree) | Keccak-256 of the serialized key |
 |---:|---:|---|
 | 8 | 101.4895 | `d542550ed2441ab1ae8c0091d455d295e83c2a4e4950bc52ef8e3f96f3b21982` |
-| 16 | 101.3716 | `8aed847cac103b9a4f2e2f1dfc4a8497f8a45e0df83efb451241e26ec5723d82` |
+| 16 | 103.6620 | `46378e08cbb9b2232697f0850414e8fb5a570506b64581cee086433e3fef7d84` |
 
-Against the previous keys, the root drops from 22 to 20 queries and raises its query
-proof of work from 16 to 24 bits, which cuts its verification gas by about 6%; the root
-tables, heights, folding schedule and statement are unchanged.
+The Ethereum candidate adds two queries to the RC0 root at the same 24-bit
+query proof of work. The only changes to the serialized key are the query
+count and the FRI seed. The eight-slot reference key is unchanged.
 
 Run `cargo test --release --locked -p seal-agg --lib production_recursion_layer_budgets -- --ignored --nocapture`
 from the Rust workspace to reconstruct both trees and compare the serialized

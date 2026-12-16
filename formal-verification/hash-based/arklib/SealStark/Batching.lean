@@ -17,16 +17,16 @@ open Polynomial ReedSolomon ReedSolomon.HiddenDerivative
 open Classical in
 /-- Bound ArkLib's exceptional set using a rational upper bound on the square root of the rate and
 the circuit's own domain, multiplicity, opening count and agreement threshold. -/
-theorem clientCurveBound {F : Type*} [Field F] {n D ℓ A m bits : ℕ} {η r : ℝ}
+theorem curveBound {F : Type*} [Field F] {n D ℓ A m : ℕ} {η r limit : ℝ}
     (domain : Fin n ↪ F) (values : Fin (ℓ+1) → Fin n → F)
     (degPos : 1 ≤ D) (room : D ≤ n - 2) (etaPos : 0 < η)
     (rpos : 0 ≤ r) (rate : johnsonRhoMinus n D ≤ r^2)
     (threshold : (r + η) * n ≤ A)
     (floorM : 3 ≤ m) (gap : r ≤ (m : ℝ) * (2 * η))
     (budget : (ℓ : ℝ) * ((8 / 3 : ℝ) * n * ((m : ℝ) + 1/2)^3 /
-      johnsonRhoMinus n D) * 2^bits ≤ (2130706433 : ℝ)^5) :
+      johnsonRhoMinus n D) ≤ limit) :
     ∃ exceptional : Finset F,
-      (exceptional.card : ℝ) * 2^bits ≤ (2130706433 : ℝ)^5 ∧
+      (exceptional.card : ℝ) ≤ limit ∧
       ∀ z ∉ exceptional, ∀ P : F[X], P.degree < D + 1 →
         A ≤ (polynomialAgreementSet domain (powerBatchedWord values z) P).card →
         HasExactPowerAgreement domain values (RingHom.id F) (D+1) z P := by
@@ -44,8 +44,27 @@ theorem clientCurveBound {F : Type*} [Field F] {n D ℓ A m bits : ℕ} {η r : 
   apply le_trans _ budget
   have hr : 0 ≤ johnsonRhoMinus n D := by unfold johnsonRhoMinus; positivity
   have ht0 : 0 ≤ johnsonT n D η := by unfold johnsonT; positivity
-  gcongr
   exact hcard.trans (by gcongr)
+
+open Classical in
+/-- Specialization to a power-of-two probability budget in the quintic field. -/
+theorem clientCurveBound {F : Type*} [Field F] {n D ℓ A m bits : ℕ} {η r : ℝ}
+    (domain : Fin n ↪ F) (values : Fin (ℓ+1) → Fin n → F)
+    (degPos : 1 ≤ D) (room : D ≤ n - 2) (etaPos : 0 < η)
+    (rpos : 0 ≤ r) (rate : johnsonRhoMinus n D ≤ r^2)
+    (threshold : (r + η) * n ≤ A)
+    (floorM : 3 ≤ m) (gap : r ≤ (m : ℝ) * (2 * η))
+    (budget : (ℓ : ℝ) * ((8 / 3 : ℝ) * n * ((m : ℝ) + 1/2)^3 /
+      johnsonRhoMinus n D) * 2^bits ≤ (2130706433 : ℝ)^5) :
+    ∃ exceptional : Finset F,
+      (exceptional.card : ℝ) * 2^bits ≤ (2130706433 : ℝ)^5 ∧
+      ∀ z ∉ exceptional, ∀ P : F[X], P.degree < D + 1 →
+        A ≤ (polynomialAgreementSet domain (powerBatchedWord values z) P).card →
+        HasExactPowerAgreement domain values (RingHom.id F) (D+1) z P := by
+  have hp : (0:ℝ) < 2^bits := by positivity
+  obtain ⟨bad, h, good⟩ := curveBound domain values degPos room etaPos rpos rate threshold
+    floorM gap ((le_div_iff₀ hp).mpr budget)
+  exact ⟨bad, (le_div_iff₀ hp).mp h, good⟩
 
 open Classical in
 theorem transactBatching {F : Type*} [Field F]

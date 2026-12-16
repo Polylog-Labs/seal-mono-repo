@@ -143,6 +143,14 @@ type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
 /** Memos read before any is opened: bounds what one sync holds while it reads side by side. */
 const MEMO_WINDOW = 64;
 
+/** Allow for state changes before mining without padding past Ethereum's gas cap. */
+function walletGasLimit(estimate: bigint): bigint {
+  const cap = 16_777_216n;
+  if (estimate >= cap) return estimate;
+  const buffered = (estimate * 125n + 99n) / 100n;
+  return buffered > cap ? cap : buffered;
+}
+
 /** Seconds a proof stays valid after the latest block. */
 export const EXPIRY_SECONDS = 3600;
 /** A refund names a root committed at least this long before (`REFUND_DELAY`, §1.7). */
@@ -1523,6 +1531,13 @@ export class PositionWallet {
     resend?: InFlightRecord["resend"];
   }): Promise<{ transactionHash?: string; batch?: BatchSlotQueued }> {
     const { paying } = options;
+    let call: typeof options.call & { gasLimit?: bigint } = options.call;
+    if (options.operation === "withdraw" && !options.relay && options.signer) {
+      // An Aave redemption can cost more in the inclusion block. Estimate
+      // before reserving notes so a failed RPC call leaves nothing in flight.
+      const estimate = await options.signer.estimateGas({ ...call, value: 0n });
+      call = { ...call, gasLimit: walletGasLimit(estimate) };
+    }
     const nullifiers = [...(paying?.proof.nf ?? []), ...options.nullifiers].map(
       lower,
     );
@@ -1600,7 +1615,7 @@ export class PositionWallet {
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       await this.options.memos?.put(options.memo);
-      transactionHash = await this.send(options.signer, options.call, id);
+      transactionHash = await this.send(options.signer, call, id);
       this.progress("syncing");
       await this.sync();
     }
@@ -1977,7 +1992,7 @@ export class PositionWallet {
       const estimatedGas = await signer.estimateGas(deposit);
       const hash = await this.send(signer, {
         ...deposit,
-        gasLimit: (estimatedGas * 125n + 99n) / 100n,
+        gasLimit: walletGasLimit(estimatedGas),
       });
       const receipt = await this.options.rpc.getTransactionReceipt(hash);
       const event = receipt?.logs

@@ -190,7 +190,8 @@ theorem pair_bound (bad : Finset (Ext5 × Ext5)) (cache : Digest → Option Dige
 /-- The represented main-trace list must be fixed before a fresh first
 digest. The bound charges every rare stream that takes more than 32 words,
 irrespective of later refills. -/
-theorem root_challenges (traces : Fin 154 → LogUp.Trace Ext5)
+theorem root_challenges {L bits : ℕ} (cap : LogUp.RootBudget L bits)
+    (traces : Fin L → LogUp.Trace Ext5)
     (size : ∀ l, (traces l).length ≤ 2^20) (width : ∀ l, ∀ r ∈ traces l, r.1.natDegree ≤ 6)
     (cache : Digest → Option Digest) (seen : Finset Digest) (fresh : ∀ x ∉ seen, cache x = none) :
     ∃ bad : Finset (Ext5 × Ext5),
@@ -199,9 +200,9 @@ theorem root_challenges (traces : Fin 154 → LogUp.Trace Ext5)
       (Fintype.card {w : Digest × (Digest → Digest) //
         uncertainPair bad (words4 (four cache w.1 w.2))} : ℝ) /
         Fintype.card (Digest × (Digest → Digest)) ≤
-          1/(2:ℝ)^124 + 1/(2:ℝ)^136 + (3*seen.card+3)/(2:ℝ)^256 := by
-  obtain ⟨bad,hb,ok⟩ := LogUp.root_budget traces size width
-  have frac : (bad.card:ℝ)/Fintype.card (Ext5 × Ext5) ≤ 1/(2:ℝ)^124 := by
+          1/(2:ℝ)^bits + 1/(2:ℝ)^136 + (3*seen.card+3)/(2:ℝ)^256 := by
+  obtain ⟨bad,hb,ok⟩ := LogUp.root_budget cap traces size width
+  have frac : (bad.card:ℝ)/Fintype.card (Ext5 × Ext5) ≤ 1/(2:ℝ)^bits := by
     apply (div_le_div_iff₀ (by positivity) (by positivity)).mpr
     rw [one_mul]
     exact_mod_cast hb

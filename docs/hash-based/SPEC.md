@@ -2922,12 +2922,12 @@ log₂ S pair levels. The release key uses S = 16.
 * Inner (client): P100 (§A.1) with 22 queries.
 * Outer config: non-hiding `TwoAdicFriPcs`, Poseidon1-16 MMCS and challenger as in §A.1.
   Blowup 2^4, 48 queries, arity 8, 16-bit query PoW.
-* Root: §A.6. Blowup 2^8, 20 queries, arity 8, 24-bit query PoW, 2 ALU lanes.
-* KoalaBear's two-adicity (2^24) bounds the root: log₂(ALU height) + log₂(blowup) ≤ 24. Fewer
-  ALU lanes open fewer columns, so they are cheaper on chain, but make the ALU table taller
-  and so force a smaller root blowup and more queries. 2^8 with 20 queries and 2 lanes is the
-  cheapest root transaction among the modelled shapes that fit; 2^9 with 20 queries exceeds
-  the two-adicity. The measured root verifier is in §A.10.
+* The Ethereum root in §A.6 uses blowup 2^8, 22 queries, arity 8, 24-bit query PoW and
+  two ALU lanes. The 16-slot circuit keeps these settings for every active count.
+  The separate eight-slot Rust fixture uses 20 root queries and the same grinding.
+* The ALU height is 2^16. A 2^8 blowup reaches KoalaBear's 2^24 limit. The extra
+  queries raise the modeled whole-tree bound from 101.37 to 103.66 bits for the
+  16-slot route. See §A.7 for the assumptions and §A.10 for the verifier.
 * `TEST_BATCH` (blowup 2^3, 8 queries, arity 2, no PoW, 4 lanes) is for tests only.
 
 **Prover lifetime.** For a single CLI batch, each owner pins its
@@ -3045,7 +3045,7 @@ limb_j = digest[2j] | (digest[2j+1] << 8)             j = 0..15
 | Parameter | Value |
 |---|---|
 | Blowup | 2^8 |
-| Queries | 20 |
+| Queries | 22 |
 | Arity | 8 (max log arity 3), final polynomial length 1 |
 | Query PoW | 24 bits |
 | Commit PoW, lookup PoW, OOD PoW | 0 |
@@ -3113,7 +3113,7 @@ final_poly: EF × final_poly_len (1)
 query_pow_witness: u32
 format marker: four literal ASCII bytes SR02
 shared rows: height-one input matrices, in input-round and tree order
-per query (20):
+per query (22):
     per input round, remaining opened rows in tree order (height descending, then matrix order),
     so each height group's leaf preimage is one contiguous slice
     per FRI round: arity − 1 sibling values (EF)
@@ -3124,9 +3124,9 @@ then the FRI rounds
 
 * Zero-bit grinding witnesses (lookup, OOD, commit phase) are always zero and are not encoded.
 * The non-hiding root's height-one traces interpolate to constants. The encoder checks that
-  all 20 openings of each such matrix agree. The verifier reuses those row bytes in every
-  query's DEEP and Merkle checks. On the committed key, 492 bytes shared across 20 queries
-  save 9,344 bytes after the format marker. The marker belongs to the wire encoding only.
+  all 22 openings of each such matrix agree. The verifier reuses those row bytes in every
+  query's DEEP and Merkle checks. On the committed key, 492 bytes shared across 22 queries
+  save 10,328 bytes after the format marker. The marker belongs to the wire encoding only.
   Existing deployed root verifiers require the original encoding. Deploy the regenerated
   root verifier and data contracts together with an aggregator emitting `SR02`.
 * The preprocessed commitment and the degree bits are constants of the key.
@@ -3143,6 +3143,7 @@ the forge tests' reference values.
 
 For each proof the two numbers are the weakest round and the sum over rounds,
 both in bits (§0.6). The eight-slot tree ends at L3. The sixteen-slot tree includes L4.
+The two query counts in the root row follow the same order.
 
 | Layer | Queries | Eight slots | Sixteen slots |
 |---|---:|---:|---:|
@@ -3151,8 +3152,8 @@ both in bits (§0.6). The eight-slot tree ends at L3. The sixteen-slot tree incl
 | L2–L4 | 48 | 109.08 / 108.11 | 109.08 / 108.11 |
 | K | 48 | 108.85 / 107.89 | 108.85 / 107.86 |
 | W | 48 | 108.55 / 107.69 | 108.55 / 107.69 |
-| R (root) | 20 | 102.59 / 101.64 | 102.59 / 101.64 |
-| Whole tree (conditional) | — | 101.4895 | 101.3716 |
+| R (root) | 20 / 22 | 102.59 / 101.64 | 107.11 / 106.27 |
+| Whole tree (conditional) | — | 101.4895 | 103.6620 |
 
 The final row sums the unrounded error probabilities for every occurrence of
 each proof, assuming a joint reduction can charge those interactive sums. It gives
@@ -3178,7 +3179,7 @@ the multi-table analysis in [SOUNDNESS](SOUNDNESS.md) §4.7–§4.8 and §8 (`sh
 `batch-bench` prints both numbers for every layer. The query and batching terms dominate
 every layer, and the outer layers all use the outer parameters (blowup 2^4, 48 queries,
 16-bit PoW). W's and R's shapes are fixed by the key (§A.6); R's bound is computed from it
-(`shape::tests::root_soundness_from_key`). Hash collision bounds: Poseidon1 digests of 8
+(`shape::tests::sixteen_slot_root_soundness_from_key`). Hash collision bounds: Poseidon1 digests of 8
 elements (124 bits), keccak (128).
 
 ### A.8 Zero knowledge
@@ -3214,7 +3215,7 @@ The generator writes three files.
 With `--paths 1` the verifier also authenticates the input and FRI path sets in separate
 calls (`authenticate`, through `BatchSettlement.authenticateCompact`) and verifies the proof
 prefix against both (§B.4). At 2,700 optimizer runs the root verifier has
-21,523 bytes of runtime and 21,832 bytes of initcode. Its three data contracts
+21,524 bytes of runtime and 21,833 bytes of initcode including its three address arguments. Its three data contracts
 have 16,385, 16,385 and 15,553 bytes of runtime (§5.1).
 
 `just check-generated` regenerates all three and fails on a difference. The verifier is immutable
