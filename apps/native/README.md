@@ -46,6 +46,8 @@ made natively instead of in WebAssembly.
   its backups and every client carry them; the website's Settings lists and exports them. Their
   keys are in memory only while the account is unlocked. Before signing, the app shows the
   actual request for approval. Locking cancels pending approvals.
+  Disconnecting leaves the wallet saved. To reconnect after unlocking, tap the wallet icon
+  in the header or select **Connect** in **Settings → Ethereum wallets**.
 - **Share to another device, by QR codes.** Settings → Share to another device moves the account
   to SEAL on a phone or another computer through the screen and the camera, with no network
   (`apps/web/src/account-transfer.ts`). The receiving device (Restore → Receive from another

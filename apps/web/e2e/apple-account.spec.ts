@@ -5,7 +5,12 @@ import mock from "../test-support/fork-deployment.ts";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
-import { accountDock, DEVICE_PASSWORD, shot } from "./fixtures/account-setup";
+import {
+  accountDock,
+  DEVICE_PASSWORD,
+  shot,
+  unlockAccount,
+} from "./fixtures/account-setup";
 
 // These cases reveal a synthetic recovery phrase. Keep it out of screenshots and traces.
 test.use({ trace: "off", screenshot: "off" });
@@ -379,9 +384,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     expect(store.writes).toHaveLength(1);
   });
 
-  test("wallet export reveals only the requested secret and conceals it on background", async ({
-    page,
-  }, info) => {
+  async function createAppWallet(page: Page) {
     await installPool(page, mock);
     const dock = await createAccount(page);
     await dock.getByRole("button", { name: "Do this later" }).click();
@@ -397,6 +400,87 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(make).toBeHidden();
     await expect(copies).toHaveAttribute("data-copies", "2");
     await deposit.getByRole("button", { name: "Close dialog" }).click();
+  }
+
+  test("disconnect keeps the same Ethereum wallet available from the header and Settings", async ({
+    page,
+  }, info) => {
+    const phone = info.project.name === "iPhone";
+    if (phone) await page.setViewportSize({ width: 320, height: 667 });
+    const header = page.locator(".topbar-actions");
+    const active = header.locator(".wallet-pill:not(.wallet-pill-connect)");
+    const connect = header.getByRole("button", {
+      name: "Connect wallet",
+      exact: true,
+    });
+    const menu = header.getByRole("region", { name: "Connected wallet" });
+    const disconnect = menu.getByRole("button", { name: "Disconnect wallet" });
+    await createAppWallet(page);
+    await active.click();
+    await expect(disconnect).toHaveAccessibleDescription(
+      "You can reconnect in Settings → Ethereum wallets.",
+    );
+    await shot(page, info.project.name + "-WalletMenu");
+    const address = await menu.locator(".wallet-address").innerText();
+    expect(address).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    const original = await active.boundingBox();
+    await disconnect.click();
+    await expect(connect).toBeVisible();
+    if (phone) {
+      await expectReachable(connect);
+      expect(await connect.boundingBox()).toEqual(original);
+    }
+    await shot(page, info.project.name + "-Disconnected");
+    await connect.click();
+    const picker = page.getByRole("dialog", {
+      name: "Connect wallet",
+      exact: true,
+    });
+    await expect(picker.locator(".app-wallet-list li")).toHaveCount(1);
+    const again = picker.getByRole("button", { name: "Connect", exact: true });
+    await expectReachable(again);
+    await shot(page, info.project.name + "-Reconnect");
+    await again.click();
+    await active.click();
+    await expect(menu.locator(".wallet-address")).toHaveText(address);
+    await disconnect.click();
+    await expect(connect).toBeVisible();
+    await page.reload();
+    // A disconnect survives a relaunch. The saved wallet is still encrypted
+    // with this account and can only be chosen after unlocking it again.
+    if (phone) await expect(connect).toBeHidden();
+    await unlockAccount(page);
+    await expect(connect).toBeVisible();
+    await expect(active).toHaveCount(0);
+    await openSettings(page, info.project.name);
+    const wallets = page.getByRole("region", { name: /Ethereum wallets/ });
+    await expect(wallets.locator(".ethereum-wallet-text code")).toHaveText(
+      address,
+    );
+    const choose = wallets.getByRole("button", {
+      name: "Connect",
+      exact: true,
+    });
+    await choose.scrollIntoViewIfNeeded();
+    await expect(choose).toBeEnabled();
+    if (phone) {
+      expect((await choose.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(
+        await wallets.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    }
+    await shot(page, info.project.name + "-WalletSettings");
+    await choose.click();
+    await expect(wallets.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(wallets.locator(".wallet-export")).toHaveCount(0);
+    await active.click();
+    await expect(menu.locator(".wallet-address")).toHaveText(address);
+  });
+
+  test("wallet export reveals only the requested secret and conceals it on background", async ({
+    page,
+  }, info) => {
+    await createAppWallet(page);
     await openSettings(page, info.project.name);
     const wallets = page.getByRole("region", { name: /Ethereum wallets/ });
     await wallets.getByRole("button", { name: "Export", exact: true }).click();

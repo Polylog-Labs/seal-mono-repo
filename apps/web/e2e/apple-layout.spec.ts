@@ -613,7 +613,7 @@ async function fits(page: Page) {
       .locator(".topnav")
       .evaluate((header) => header.scrollWidth - header.clientWidth),
   ).toBeLessThanOrEqual(0);
-  const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+  const nav = page.locator("nav.mobile-nav");
   await expect(nav).toBeVisible();
   expect(
     await nav.evaluate((el) => el.getBoundingClientRect().bottom),
@@ -888,11 +888,22 @@ test(
   "long translations keep the order tabs, transfer recipients and settings readable",
   { tag: "@phone" },
   async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 667 });
+    await page.setViewportSize({ width: 360, height: 667 });
     await installPool(page, mock);
     await page
       .getByRole("button", { name: "Try sandbox", exact: true })
       .click();
+    const network = page.locator(".topnav .network-name");
+    await expect(network).toBeVisible();
+    for (const locale of ["tr", "ja", "en"]) {
+      await changeLanguage(page, locale);
+      expect(
+        await network.evaluate((el) => el.scrollWidth - el.clientWidth),
+        locale,
+      ).toBeLessThanOrEqual(1);
+      await fits(page);
+    }
+    await page.setViewportSize({ width: 320, height: 667 });
     for (const [name, selector] of [
       ["Swap", ".swap-order-tabs"],
       ["Transfers", ".transfer-row-main"],

@@ -1127,6 +1127,7 @@
   "Discard": "破棄",
   "Discard proof": "証明を破棄",
   "Disconnect wallet": "ウォレットの接続を解除",
+  "You can reconnect in Settings → Ethereum wallets.": "「設定 → Ethereum ウォレット」から再接続できます。",
   "Dismiss": "閉じる",
   "Dismiss browser storage notice": "ブラウザストレージのお知らせを閉じる",
   "Dismiss notification": "通知を閉じる",

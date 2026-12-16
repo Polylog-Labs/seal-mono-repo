@@ -186,8 +186,13 @@ const kindLabel = (record: EthereumWalletRecord) =>
 /** Settings' list of the account's wallets, each exportable; nothing while it keeps none. */
 export function EthereumWalletsSettings({
   session,
+  connection,
+  connectFor,
 }: {
   session: Session | null | undefined;
+  connection?: string;
+  /** Only the native app can connect a wallet opened by this account. */
+  connectFor: (address: string) => (() => void) | undefined;
 }) {
   const [exporting, setExporting] = useState<string>();
   const records = session?.vault.ethereumWallets ?? [];
@@ -223,36 +228,57 @@ export function EthereumWalletsSettings({
         />
       ) : (
         <ul className="ethereum-wallet-rows">
-          {kept.map((record) => (
-            <li key={record.address} className="ethereum-wallet-row">
-              <AddressAvatar address={record.address} wallet size={36} />
-              <div className="ethereum-wallet-text">
-                <div className="ethereum-wallet-title">
-                  <strong>{say(walletName(record, records))}</strong>
-                  <span className="ethereum-wallet-kind">
-                    {kindLabel(record)}
-                  </span>
+          {kept.map((record) => {
+            const connect = connectFor(record.address);
+            const connected =
+              connection?.toLowerCase() === record.address.toLowerCase();
+            return (
+              <li key={record.address} className="ethereum-wallet-row">
+                <AddressAvatar address={record.address} wallet size={36} />
+                <div className="ethereum-wallet-text">
+                  <div className="ethereum-wallet-title">
+                    <strong>{say(walletName(record, records))}</strong>
+                    <span className="ethereum-wallet-kind">
+                      {kindLabel(record)}
+                    </span>
+                  </div>
+                  <code translate="no" title={record.address}>
+                    {record.address}
+                  </code>
                 </div>
-                <code translate="no" title={record.address}>
-                  {record.address}
-                </code>
-              </div>
-              <div className="ethereum-wallet-actions">
-                <CopyButton
-                  text={record.address}
-                  label={t("Copy address")}
-                  className="button secondary small-button"
-                />
-                <button
-                  type="button"
-                  className="button secondary small-button"
-                  onClick={() => setExporting(record.address)}
-                >
-                  <KeyRound size={14} aria-hidden="true" /> {t("Export")}
-                </button>
-              </div>
-            </li>
-          ))}
+                <div className="ethereum-wallet-actions">
+                  {appShell &&
+                    (connected ? (
+                      <span className="app-wallet-connected" role="status">
+                        <Check size={16} aria-hidden="true" /> {t("Connected")}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="button primary small-button"
+                        aria-description={say(walletName(record, records))}
+                        disabled={!connect}
+                        onClick={connect}
+                      >
+                        {t("Connect")}
+                      </button>
+                    ))}
+                  <CopyButton
+                    text={record.address}
+                    label={t("Copy address")}
+                    className="button secondary small-button"
+                  />
+                  <button
+                    type="button"
+                    className="button secondary small-button"
+                    onClick={() => setExporting(record.address)}
+                  >
+                    <KeyRound size={14} aria-hidden="true" /> {t("Export")}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

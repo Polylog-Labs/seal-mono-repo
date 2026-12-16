@@ -1112,6 +1112,7 @@ export function PositionApp({
   );
   /** The browser wallet's own prompt is open (connectWallet). */
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [walletDisconnected, setWalletDisconnected] = useState(false);
   const walletSelection = useRef(0);
   /** Several browser wallets and none chosen yet: the wallet pill lists them. */
   const [choosingWallet, setChoosingWallet] = useState(false);
@@ -5031,6 +5032,8 @@ export function PositionApp({
   }
   async function disconnect() {
     ++walletSelection.current;
+    setWalletConnecting(false);
+    setWalletDisconnected(true);
     forgetWallet();
     setConnection(undefined);
     await connection?.disconnect?.().catch(() => {});
@@ -5088,6 +5091,7 @@ export function PositionApp({
     <ConnectedWalletButton
       wallet={{ ...connection, kind: "injected" }}
       chain=""
+      saved={appShell && connection.providerId?.startsWith("app:")}
       busy={busy}
       disconnect={disconnect}
       networkSwitch={
@@ -5101,6 +5105,9 @@ export function PositionApp({
   ) : (
     <ConnectWalletButton
       onClick={() => connectWallet()}
+      reconnect={
+        appShell ? !!walletSession && appWallets.length > 0 : walletDisconnected
+      }
       disabled={busy && !walletConnecting}
       connecting={walletConnecting}
       choosing={choosingWallet}
@@ -10259,7 +10266,18 @@ export function PositionApp({
               <RelayerSettings config={config} locked={busy} />
               <GasStationRpcSettings config={config} />
             </AdvancedProofBenchmarks>
-            <EthereumWalletsSettings session={access.session} />
+            <EthereumWalletsSettings
+              session={access.session}
+              connection={connection?.address}
+              connectFor={(address) => {
+                if (!walletSession || busy || walletConnecting) return;
+                const wallet = appWallets.find(
+                  (item) =>
+                    item.address.toLowerCase() === address.toLowerCase(),
+                );
+                if (wallet) return () => connectWallet(wallet.injected);
+              }}
+            />
             <AboutPanel />
           </SettingsPage>
         )}

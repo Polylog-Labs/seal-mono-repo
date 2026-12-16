@@ -27,6 +27,7 @@ export default defineConfig({
     "group-send-app.spec.ts",
     "group-send.spec.ts",
     "account-storage.spec.ts",
+    "wallet-connect.spec.ts",
     "pool-mobile.spec.ts",
     "ui-cache.spec.ts",
     "financial-values.spec.ts",

@@ -21,6 +21,7 @@ export function ConnectWalletButton({
   disabled,
   checking = false,
   connecting = false,
+  reconnect = false,
   choosing = false,
   wallets = [],
   choose,
@@ -32,6 +33,8 @@ export function ConnectWalletButton({
   checking?: boolean;
   /** The wallet's prompt is open. */
   connecting?: boolean;
+  /** Keep the wallet control in the phone header after disconnecting. */
+  reconnect?: boolean;
   /** Show the browser's wallets to pick from. */
   choosing?: boolean;
   wallets?: readonly InjectedWallet[];
@@ -78,7 +81,11 @@ export function ConnectWalletButton({
       ? t("Checking wallet…", undefined, "header")
       : t("Connect wallet", undefined, "header");
   return (
-    <div className="connected-wallet" ref={root}>
+    <div
+      className="connected-wallet"
+      data-reconnect={reconnect || undefined}
+      ref={root}
+    >
       <button
         ref={trigger}
         type="button"
@@ -125,12 +132,15 @@ export function ConnectedWalletButton({
   chain,
   busy,
   disconnect,
+  saved = false,
   networkSwitch,
 }: {
   wallet: WalletLink;
   chain: string;
   busy: boolean;
   disconnect: () => Promise<void>;
+  /** The app keeps this wallet with the account after a disconnect. */
+  saved?: boolean;
   networkSwitch?: WalletNetworkSwitch;
 }) {
   const [open, setOpen] = useState(false);
@@ -209,9 +219,15 @@ export function ConnectedWalletButton({
           <strong>{wallet.name}</strong>
           <p className="wallet-address">{wallet.address}</p>
           {chain && <p className="wallet-chain">{chain}</p>}
+          {saved && (
+            <p id={id + "-reconnect"} className="wallet-reconnect">
+              {t("You can reconnect in Settings → Ethereum wallets.")}
+            </p>
+          )}
           <button
             className="button secondary"
             disabled={busy}
+            aria-describedby={saved ? id + "-reconnect" : undefined}
             onClick={() => void disconnect()}
           >
             {t("Disconnect wallet")}

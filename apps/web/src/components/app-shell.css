@@ -208,7 +208,7 @@
       .network-tag
       .network-name {
       display: block;
-      max-width: 23vw;
+      max-width: 30vw;
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -228,10 +228,11 @@
   .topnav .topbar-actions .offline-pill {
     display: none;
   }
-  /* No "Connect wallet" in a phone's header: a wallet only funds deposits and receives
-     withdrawals, and the deposit form asks for one when it needs it (ShieldPage). A wallet
-     already connected (a wallet app's own browser) keeps its pill, to see or disconnect it. */
-  :root .topbar-actions .connected-wallet:has(> .wallet-pill-connect) {
+  /* Start in Deposit. Once a wallet is available, keep the same spot for
+     reconnecting so Disconnect never strands the phone user. */
+  :root
+    .topbar-actions
+    .connected-wallet:not([data-reconnect]):has(> .wallet-pill-connect) {
     display: none;
   }
 
