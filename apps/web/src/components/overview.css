@@ -406,38 +406,49 @@
     :is(.orders-panel, .account-activity-panel, .positions-section) {
     border-radius: 24px;
   }
-  .overview-orders .orders-panel:has(.orders-empty) {
+  .overview-orders .orders-panel:not([data-has-orders]) {
+    --orders-body: 44px;
     background: none;
     border: 0;
     box-shadow: none;
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-tabs {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-loading {
+    padding: 12px 0;
+  }
+  .overview-orders
+    .orders-panel:not([data-has-orders])
+    .orders-loading
+    .balance-skeleton
+    + .balance-skeleton {
+    display: none;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-tabs {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     border: 0;
     padding: 0;
   }
-  .overview-orders .orders-panel:has(.orders-empty) [role="tablist"] {
+  .overview-orders .orders-panel:not([data-has-orders]) [role="tablist"] {
     background: var(--surface-soft);
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-slots {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-slots {
     display: none;
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-tools {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-tools {
     padding: 0;
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-action {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-action {
     width: 44px;
     font-size: 0;
     justify-content: center;
     padding: 0;
     gap: 0;
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-action svg {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-action svg {
     width: 18px;
     height: 18px;
   }
-  .overview-orders .orders-panel:has(.orders-empty) .orders-empty {
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-empty {
     padding: 12px 0 0;
     color: var(--muted);
   }

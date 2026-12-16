@@ -9,7 +9,7 @@ import type { Config } from "../../src/types";
 import { accountAccessFixture } from "./account-access";
 import { orderRecord } from "./order-record";
 
-/** Seed the encrypted wallet as it looks after placing three limit orders. */
+/** Seed the encrypted wallet as it looks with more than a screenful of open orders and two past orders. */
 export async function orderHistoryAccountFixture(config: Config, now: number) {
   const account = await accountAccessFixture(config);
   await account.enroll();
@@ -40,7 +40,13 @@ export async function orderHistoryAccountFixture(config: Config, now: number) {
     const state = emptyPositionWalletState(BigInt(config.chainId), pool.pool);
     const cancelled = make(1, now + 600);
     cancelled.cancelled = toBeHex(501, 32);
-    state.intents = [cancelled, make(2, now - 60), make(3, now + 600)];
+    state.intents = [
+      cancelled,
+      make(2, now - 60),
+      ...Array.from({ length: 7 }, (_, index) =>
+        make(index + 3, now + 600 + index),
+      ),
+    ];
     session.vault.sealWallet = state;
     await saveVault(session);
   } finally {

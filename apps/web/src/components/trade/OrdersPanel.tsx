@@ -1,6 +1,6 @@
-import { useState, type ReactNode, type Ref } from "react";
+import { useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { currentLocale, en, say, t } from "../../../../shared/i18n/core";
-import "./trade.css";
+import "./orders-panel.css";
 
 /** Which balance a side came from or went to, in words: "from Aave", with what it means. */
 export interface BalanceNote {
@@ -66,6 +66,7 @@ export function OrdersPanel({
     key: "time",
     descending: true,
   });
+  const visibleOrders = Math.min(5, Math.max(open.length, history.length));
   const rows = [...(tab === "open" ? open : history)].sort((a, b) => {
     const delta = (a[sort.key] ?? 0) - (b[sort.key] ?? 0);
     return sort.descending ? -delta : delta;
@@ -109,6 +110,8 @@ export function OrdersPanel({
   return (
     <section
       className="orders-panel"
+      style={{ "--visible-orders": visibleOrders } as CSSProperties}
+      data-has-orders={visibleOrders > 0 || undefined}
       aria-label={say(label)}
       ref={panelRef}
       tabIndex={panelRef ? -1 : undefined}
@@ -161,7 +164,7 @@ export function OrdersPanel({
           <span className="balance-skeleton" />
         </div>
       ) : rows.length ? (
-        <div className="orders-table">
+        <div className="orders-table" key={tab} tabIndex={0}>
           <table>
             <thead>
               <tr>
