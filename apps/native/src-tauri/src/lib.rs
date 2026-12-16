@@ -196,7 +196,10 @@ async fn account_copy_write(
 /// every account: removing an account from this device, or erasing SEAL's data here, removes
 /// what the app kept of it too. Its 24 words (and any relayer backup) still restore it.
 #[tauri::command]
-async fn account_copies_forget(app: tauri::AppHandle, account: Option<String>) -> Result<(), String> {
+async fn account_copies_forget(
+    app: tauri::AppHandle,
+    account: Option<String>,
+) -> Result<(), String> {
     let prefix = match &account {
         Some(hex) if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
             format!("seal-account-{}-", hex.to_ascii_lowercase())
