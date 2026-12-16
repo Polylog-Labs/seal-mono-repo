@@ -38,9 +38,6 @@
     box-shadow: none;
     z-index: auto;
   }
-  .overview-assets ~ .storage-reminder {
-    order: 1;
-  }
   .storage-reminder .backup-nudge-actions > button {
     min-height: 44px;
     font-size: 13px;

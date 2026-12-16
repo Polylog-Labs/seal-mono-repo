@@ -380,6 +380,8 @@
   --page-top: 28px;
 }
 .app-shell .app-body > main {
+  /* A taller details panel should push the footer down with it. */
+  align-self: stretch;
   flex: 1 1 0;
   min-width: 0;
   min-height: calc(100dvh - var(--nav-height));

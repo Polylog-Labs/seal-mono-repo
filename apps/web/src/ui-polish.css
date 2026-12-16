@@ -290,7 +290,8 @@ summary:focus-visible {
 }
 .app-shell main > footer {
   margin-top: auto;
-  padding-top: 40px;
+  /* Center the 44px links on the sidebar's Settings row, 32px from the edge. */
+  padding-block: 40px 10px;
 }
 
 /* Offline: a symbol in the top bar, and no broken-image icons. */
