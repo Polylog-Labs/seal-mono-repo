@@ -794,23 +794,23 @@ details[id],
 }
 @media (prefers-reduced-motion: no-preference) {
   .closing-endings > span {
-    animation: closing-ending 12s ease-in-out infinite;
+    animation: closing-ending 8s ease-in-out infinite;
   }
   .closing-endings > :nth-child(2) {
-    animation-delay: -9s;
-  }
-  .closing-endings > :nth-child(3) {
     animation-delay: -6s;
   }
+  .closing-endings > :nth-child(3) {
+    animation-delay: -4s;
+  }
   .closing-endings > :nth-child(4) {
-    animation-delay: -3s;
+    animation-delay: -2s;
   }
   .reveal-pending:not(.is-visible) .closing-endings > span {
     animation: none;
   }
   @keyframes closing-ending {
     0%,
-    20.5%,
+    19%,
     100% {
       opacity: 1;
       transform: none;
@@ -819,7 +819,7 @@ details[id],
       opacity: 0;
       transform: translateY(-0.68em);
     }
-    96.5% {
+    95% {
       opacity: 0;
       transform: translateY(0.68em);
       animation-timing-function: var(--ease-out);

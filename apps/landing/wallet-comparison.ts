@@ -3,19 +3,22 @@ import { TICK } from "./hero-cipher";
 const GLYPHS = "0123456789ABCDEF#%*=<>/[]";
 const WAVE = 860;
 
-/** Sweep through the numbers in reading order, leaving currency and separators in place. */
+/** Sweep through the numbers in reading order, keeping the dollar sign anchored. */
 function scramble(from: string, to: string, progress: number) {
-  // Keep the digits aligned while the leading transaction sign disappears or returns.
+  // Masked figures omit grouping commas and transaction signs.
   const width = Math.max(from.length, to.length);
-  const initial = from.padStart(width);
-  return [...to.padStart(width)]
+  const align = (text: string) =>
+    text.startsWith("$") ? text.padEnd(width) : text.padStart(width);
+  const initial = align(from);
+  return [...align(to)]
     .map((char, column) => {
       const age = progress - column * 16;
       if (age < 0) return initial[column];
       if (age >= 3 * TICK || initial[column] === char) return char;
       return GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
     })
-    .join("");
+    .join("")
+    .trim();
 }
 
 /** The HTML is the public view. Only the example figures marked as masked can change.

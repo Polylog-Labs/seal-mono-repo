@@ -91,8 +91,8 @@ test("only the SEAL figures encrypt once, and either perspective can be revisite
     "3× LONG ETH",
   ];
   const masked = [
-    "$•••,•••.••",
-    "••,••• ••••",
+    "$••••••.••",
+    "••••• ••••",
     "••• ••••",
     "••.• ••• → ••••",
     "3× LONG ETH",
@@ -130,11 +130,11 @@ test("reduced motion shows all comparison content immediately", async ({
   const balance = page.locator(
     ".private-account .wallet-balance .account-amount",
   );
-  await expect(balance).toHaveText("$•••,•••.••");
+  await expect(balance).toHaveText("$••••••.••");
   await page.getByRole("radio", { name: "What you see" }).check();
   expect(await balance.textContent()).toBe("$183,422.00");
   await page.getByRole("radio", { name: "What the world sees" }).check();
-  expect(await balance.textContent()).toBe("$•••,•••.••");
+  expect(await balance.textContent()).toBe("$••••••.••");
 });
 
 test("small screens keep amounts legible and both accounts aligned", async ({
@@ -194,7 +194,7 @@ test("the closing headline keeps two fixed, centered lines through every ending"
       const animations = line.getAnimations({ subtree: true });
       const range = document.createRange();
       range.selectNodeContents(heading.firstChild!);
-      return [0, 3000, 6000, 9000, 12000].map((ms) => {
+      return [0, 2000, 4000, 6000, 8000].map((ms) => {
         for (const animation of animations) {
           animation.pause();
           animation.currentTime = ms;
