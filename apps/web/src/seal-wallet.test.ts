@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import deployment from "../test-support/fork-deployment";
-import { memoStoreFor } from "./seal-wallet";
+import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json";
+import transferQuote from "../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json";
+import { RelayerDownError } from "./errors";
+import { fundsRelay, memoStoreFor } from "./seal-wallet";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -62,4 +65,45 @@ it("a long relayer throttle cannot block the balance until the next minute", asy
   vi.stubGlobal("fetch", request);
   await expect(memoStoreFor(config)).resolves.toBeUndefined();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("shares only in-flight relay info and validates a fresh fee after a timeout", async () => {
+  const config = {
+    ...deployment,
+    relayerUrl: "https://relay.example.test",
+    relayerSubmissionKey: relayInfo.body.submissionKey,
+  };
+  const common = {
+    pool: config.sealPool.pool,
+    chainId: String(config.chainId),
+    submissionKey: config.relayerSubmissionKey,
+  };
+  const time = 1_800_000_000n;
+  const quote = {
+    ...transferQuote.body,
+    ...common,
+    deadline: String(time + 600n),
+  };
+  const request = vi.fn(async (url: string) => {
+    if (url.endsWith("/relay/info"))
+      return Response.json({ ...relayInfo.body, ...common });
+    if (url.endsWith("/relay/quote")) return Response.json(quote);
+    throw new Error("Unexpected relay call");
+  });
+  request.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", request);
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const read = () => fundsRelay(config, "transfer", quote.feePosition, time);
+  const first = read();
+  const other = read();
+  expect(request).toHaveBeenCalledTimes(1);
+  deadline.abort(new DOMException("Time is up", "TimeoutError"));
+  await expect(first).rejects.toBeInstanceOf(RelayerDownError);
+  await expect(other).rejects.toBeInstanceOf(RelayerDownError);
+  await expect(read()).resolves.toMatchObject({ quoteId: quote.id });
+  expect(request).toHaveBeenCalledTimes(3);
+  quote.deadline = String(time);
+  await expect(read()).rejects.toThrow(/invalid or expired fee/);
+  expect(request).toHaveBeenCalledTimes(5);
 });

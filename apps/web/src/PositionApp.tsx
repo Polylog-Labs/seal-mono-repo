@@ -231,7 +231,12 @@ import {
   worthSplitting,
 } from "./order-notes";
 import { orderPreparation, type HoldReason } from "./order-preparation";
-import { notesSignature, reviewSyncPlan } from "./review-sync";
+import {
+  notesSignature,
+  optionalBatchQuote,
+  reviewSyncPlan,
+} from "./review-sync";
+import { untilAborted } from "./until-aborted";
 import { useProofWarmup } from "./use-proof-warmup";
 import { OptimisticProofs } from "./optimistic-proof";
 import { belowMarketText, swapQuoter } from "./position-swap-quote";
@@ -1293,17 +1298,19 @@ export function PositionApp({
    * The review being prepared (`prepareReview`). Once it is closed or replaced (the person closed
    * it, or edited what it was for), what its preparation sets or throws is dropped.
    */
-  const preparation = useRef<{ closed: boolean; label: string }>(undefined);
+  const preparation = useRef<{ cancel: AbortController; label: string }>(
+    undefined,
+  );
   function setReview(next: typeof review) {
     const preparing = preparation.current;
-    if (preparing && !next) preparing.closed = true;
-    else if (preparing?.closed) return;
+    if (preparing && !next) preparing.cancel.abort();
+    else if (preparing?.cancel.signal.aborted) return;
     setReviewState(next);
   }
   /** The review under preparation now waits for `label` (its confirm button says so). */
   function preparingFor(label?: string) {
     const preparing = preparation.current;
-    if (!preparing || preparing.closed) return;
+    if (!preparing || preparing.cancel.signal.aborted) return;
     const shown = label ?? preparing.label;
     setReviewState((current) =>
       current?.pending && current.pending !== shown
@@ -2473,7 +2480,7 @@ export function PositionApp({
       rfq.setMakersOpen(false);
       setPanelPage(page);
       const waiting = {
-        closed: false,
+        cancel: new AbortController(),
         label: draft?.pending ?? en("Updating…"),
       };
       preparation.current = waiting;
@@ -2483,7 +2490,8 @@ export function PositionApp({
         pending: en("Syncing your account…"),
       });
       reviewAfterJob.current = () => {
-        if (waiting.closed || preparation.current !== waiting) return;
+        if (waiting.cancel.signal.aborted || preparation.current !== waiting)
+          return;
         preparation.current = undefined;
         prepareReview(
           action,
@@ -2503,7 +2511,7 @@ export function PositionApp({
     setCompleted(undefined);
     rfq.setMakersOpen(false);
     setPanelPage(page);
-    const preparing = { closed: false, label };
+    const preparing = { cancel: new AbortController(), label };
     preparation.current = preparing;
     preparedLast.current = () => prepareReview(action, inPanel, shown);
     setReviewState({
@@ -2519,10 +2527,10 @@ export function PositionApp({
         try {
           await action();
         } catch (failure) {
-          if (!preparing.closed) throw failure;
+          if (!preparing.cancel.signal.aborted) throw failure;
         }
         // Nothing was set (no account to review from): the placeholder doesn't stay.
-        if (!preparing.closed)
+        if (!preparing.cancel.signal.aborted)
           setReviewState((current) => (current?.pending ? undefined : current));
       },
       false,
@@ -2866,6 +2874,7 @@ export function PositionApp({
     // the notes waits for it, and a failed sync is still the error shown first. An order synced a
     // moment ago is reviewed from that sync at once, and syncs again beside its review
     // (`review-sync.ts`): the wallet syncs once more itself before it proves.
+    const reviewSignal = preparation.current?.cancel.signal;
     const syncPlan = reviewSyncPlan({
       syncedAt:
         lastSync.current.wallet === wallet ? lastSync.current.at : undefined,
@@ -3165,6 +3174,14 @@ export function PositionApp({
             fundsRelay(config, relayOperation, source, wallet.chainTime),
           )
         : undefined;
+      // Back can leave a pending fee read without interrupting a sync, proof or submission.
+      const quoteFor = async (shares: bigint) => {
+        if (!relayBeside) return;
+        reviewSignal?.throwIfAborted();
+        const direct = await untilAborted(relayBeside(), reviewSignal);
+        reviewSignal?.throwIfAborted();
+        return untilAborted(newRootRelay(direct, source, shares), reviewSignal);
+      };
       // A payment or withdrawal is also quoted on the batch route, where it is offered.
       const batchBeside =
         relayOperation === "transfer" || relayOperation === "withdraw"
@@ -3798,11 +3815,7 @@ export function PositionApp({
           throw new Error(
             "Choose distinct idle and Aave positions for the same asset.",
           );
-        const relay = await newRootRelay(
-          relayBeside && (await relayBeside()),
-          source,
-          shares,
-        );
+        const relay = await quoteFor(shares);
         const relayFee = relay?.publicFee ?? 0n;
         const payout = await readPayoutQuote(
           wallet.sdk.options,
@@ -3923,18 +3936,19 @@ export function PositionApp({
         // Said before the review, not after its confirm: no wallet can send it, nor the relayer.
         if (method === "wallet" && !connection && relayerDown)
           throw new RelayerUnreachableError();
-        const relay = await newRootRelay(
-          relayBeside && (await relayBeside()),
-          source,
-          shares,
-        );
+        const relay = await quoteFor(shares);
         const actionSigner = () => (relay ? undefined : signer());
         const feeShares = relay?.fee?.shares ?? 0n;
         // The batch route beside the direct one (`batchOffer`): offered only when its default slot
         // costs less, with the inline commit priced in as the direct quote has it.
         const gate =
           relay && batchBeside
-            ? await gateFor(await batchBeside(), shares)
+            ? await untilAborted(
+                optionalBatchQuote(
+                  batchBeside().then((batch) => gateFor(batch, shares)),
+                ),
+                reviewSignal,
+              )
             : undefined;
         /** The way picked in the review: a batch slot (`batchOffer`), or its own transaction. */
         const way: {
@@ -9069,6 +9083,7 @@ export function PositionApp({
    */
   const swapStatusPanel = page === "swap" && !reviewOpen;
   function closeReview() {
+    if (review?.pending) setProgressTitle("");
     if (preparingFailed) setError("");
     setReview(undefined);
     setReviewInPanel(false);

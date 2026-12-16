@@ -54,7 +54,12 @@ import {
   relayAccepted,
   updateActionProgress,
 } from "./action-progress";
-import { errorText, RelayerDownError, relayerUnreachable } from "./errors";
+import {
+  errorText,
+  RelayerDownError,
+  relayerUnreachable,
+  viaRelayer,
+} from "./errors";
 import { browserHistoryStore } from "./seal-history-store";
 import { batchRouteOffered } from "./batch-settlement";
 
@@ -142,12 +147,8 @@ export async function fundsRelay(
 ) {
   if (!config.sealPool || !config.relayerUrl || !config.relayerSubmissionKey)
     throw new Error("This network has no configured private relayer.");
-  const client = relayClient({
-    url: config.relayerUrl,
-    chainId: BigInt(config.chainId),
-    pool: config.sealPool.pool,
-  });
-  const info = await client.info();
+  const client = feeClient(config);
+  const info = await feeInfo(config, client);
   if (
     info.submissionKey !== config.relayerSubmissionKey ||
     !info.operations.includes(operation)
@@ -155,7 +156,9 @@ export async function fundsRelay(
     throw new Error(
       "The relayer configuration changed. Refresh before trying again.",
     );
-  const quote = await client.quote(operation, position, { newRoot });
+  const quote = await viaRelayer(() =>
+    client.quote(operation, position, { newRoot }),
+  );
   if (
     quote.transport !== "private-queue" ||
     quote.submissionKey !== info.submissionKey ||
@@ -252,7 +255,7 @@ function reviewedRelay(
     requote: async (newRoot) => {
       // The SDK keeps the operation, position and tier, but the replacement
       // quote has its own fee. Reprice it before returning it to the prover.
-      const next = await relay.requote!(newRoot);
+      const next = await viaRelayer(() => relay.requote!(newRoot));
       // The review may have been open for some time. Use the current chain
       // clock, including for free quotes and when a fresh root shortens the wait.
       const block = await latestBlock(accountRpc(config));
@@ -311,7 +314,7 @@ export async function batchRoute(
     !config.relayerSubmissionKey
   )
     return undefined;
-  const info = await batchClient(config).info();
+  const info = await feeInfo(config, feeClient(config));
   if (
     info.submissionKey !== config.relayerSubmissionKey ||
     !info.batch ||
@@ -325,12 +328,28 @@ export async function batchRoute(
   };
 }
 
-const batchClient = (config: Config) =>
+const feeClient = (config: Config) =>
   relayClient({
     url: config.relayerUrl!,
     chainId: BigInt(config.chainId),
     pool: config.sealPool!.pool,
+    quoteTimeoutMs: 6_000,
   });
+
+// The direct and batch routes ask for the same configuration concurrently.
+// Share only an outstanding read. A new review must check the relayer again.
+type FeeClient = ReturnType<typeof feeClient>;
+const feeInfoReads = new Map<string, ReturnType<FeeClient["info"]>>();
+function feeInfo(config: Config, client: FeeClient) {
+  const key = `${config.chainId}:${config.relayerUrl}:${config.sealPool!.pool.toLowerCase()}`;
+  const pending = feeInfoReads.get(key);
+  if (pending) return pending;
+  const read = viaRelayer(() => client.info()).finally(() =>
+    feeInfoReads.delete(key),
+  );
+  feeInfoReads.set(key, read);
+  return read;
+}
 
 /** A batch slot quoted for an action: its relay, fee tier and wait. */
 export interface BatchSlotRelay {
@@ -368,10 +387,10 @@ export async function batchRelays(
 > {
   const route = known ?? (await batchRoute(config, operation));
   if (!route) return undefined;
-  const client = batchClient(config);
+  const client = feeClient(config);
   const [info, quotes] = await Promise.all([
-    client.info(),
-    client.batchQuotes(operation, position, { newRoot }),
+    feeInfo(config, client),
+    viaRelayer(() => client.batchQuotes(operation, position, { newRoot })),
   ]);
   // A cached route may predate a change of submission key.
   if (

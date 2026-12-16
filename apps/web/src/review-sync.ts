@@ -1,3 +1,12 @@
+import { untilAborted } from "./until-aborted";
+
+/** The optional batch quote starts alongside the direct quote. Once the
+ * direct fee is validated, allow only a short extra wait for the comparison.
+ * A late result cannot change the review or the chosen settlement method. */
+export function optionalBatchQuote<T>(quote: Promise<T>) {
+  return untilAborted(quote, AbortSignal.timeout(900)).catch(() => undefined);
+}
+
 /**
  * When an order's review waits for the account to sync.
  *
