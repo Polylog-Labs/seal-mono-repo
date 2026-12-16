@@ -107,6 +107,87 @@ class SepoliaReceipts(unittest.TestCase):
             audit.transaction_checks(self.journal, 10)
 
 
+class SepoliaCandidate(unittest.TestCase):
+    def setUp(self):
+        self.inputs = [
+            audit.read_json(audit.SEPOLIA / name)
+            for name in ("deployment-receipts.json", "testnet-config.json", "relayer-pins.json")
+        ]
+        profiles = audit.CONTRACTS / "deployments/profiles"
+        self.profile = audit.read_json(profiles / "position-sepolia.json")
+        # The two builds have the same role names. This checks inventory,
+        # independently of the later comparisons against compiled code.
+        self.pins = audit.read_json(profiles / "sepolia-create-gas.json")
+
+    def check(self):
+        audit.check_records(*self.inputs, self.profile, self.pins)
+
+    def test_public_record_inventory(self):
+        self.check()
+        self.assertEqual(len(self.inputs[0]["transactions"]), 51)
+        self.assertEqual(len(self.inputs[0]["contracts"]), 28)
+        self.assertEqual(len(self.inputs[1]["sealPool"]["positions"]), 12)
+
+    def test_rehearsal_requires_explicit_profile_and_records(self):
+        with patch("sys.stderr"):
+            for args in (["--rehearsal"], ["--rc2", "--rehearsal"], ["--run", "run"],
+                         ["--rc2", "latest"], ["--rc2", "--run", "run", "0x123"]):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    audit.audit_options(args)
+        self.assertFalse(audit.audit_options([]).rc2)
+        self.assertEqual(audit.audit_options(["0xf"]).block, "0xf")
+        opts = audit.audit_options(["--rc2", "--rehearsal", "--run", "local"])
+        self.assertEqual(opts.run, Path("local"))
+        self.assertTrue(opts.rc2 and opts.rehearsal)
+
+    def test_separate_rpc_targets(self):
+        local = "http://127.0.0.1:8545"
+        remote = "https://example.invalid"
+        audit.check_endpoint(remote, False)
+        audit.check_endpoint(local, True)
+        for url in (remote, local + "/path", local + "?q=1", "http://127.0.0.1"):
+            with self.assertRaises(ValueError):
+                audit.check_endpoint(url, True)
+        with self.assertRaises(ValueError):
+            audit.check_endpoint(local, False)
+
+    def test_fork_records_only_the_origin_number_and_hash(self):
+        info = dict(forkConfig=dict(forkUrl="https://example.invalid", forkBlockNumber=10))
+        header = dict(number="0xa", hash="0x" + "12" * 32)
+        with patch.object(audit, "rpc", side_effect=[[info], [header]]):
+            self.assertEqual(audit.fork_origin(), dict(number=10, hash=header["hash"]))
+        with patch.object(audit, "rpc", return_value=[None]), self.assertRaises(ValueError):
+            audit.fork_origin()
+
+    def test_profile_and_journal_must_be_complete(self):
+        journal, app, relay = self.inputs
+        for doc, field in ((journal, "transactions"), (journal, "contracts"),
+                           (app["sealPool"], "positions")):
+            items = doc[field]
+            for changed in (items[:-1], items + [items[0]]):
+                with patch.dict(doc, {field: changed}), self.assertRaises(ValueError):
+                    self.check()
+        for doc in (app, relay):
+            with patch.dict(doc, codeHashes={}), self.assertRaises(ValueError):
+                self.check()
+
+    def test_matching_hash_sets_still_require_the_correct_roles(self):
+        config = self.inputs[1]["sealPool"]
+        with patch.dict(config, aggregateVerifier=config["rootVerifier"]), self.assertRaises(ValueError):
+            self.check()
+
+    def test_pool_creation_and_checkpoint_must_agree(self):
+        journal, app, relay = self.inputs
+        for doc in (journal, app, app["sealPool"], relay):
+            with patch.dict(doc, pool="0x" + "00" * 20), self.assertRaises(ValueError):
+                self.check()
+        with patch.dict(app["rpcPolicy"]["checkpoint"], number=0), self.assertRaises(ValueError):
+            self.check()
+        nested = next(c for c in journal["contracts"] if c["name"] == "SealDepositAddress")
+        with patch.dict(nested, hash=journal["transactions"][0]["hash"]), self.assertRaises(ValueError):
+            self.check()
+
+
 class SepoliaResponses(unittest.TestCase):
     def reply(self, data):
         calls = [("eth_getBlockByNumber", ["finalized", False]), ("eth_chainId", [])]
