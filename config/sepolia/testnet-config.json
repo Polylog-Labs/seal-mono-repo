@@ -4,10 +4,10 @@
   "deploymentId": "sepolia-0x27dc29bdc7ab72dc5809d0d223fa36e5cd0d821c",
   "chainId": 11155111,
   "chainName": "Ethereum Sepolia",
-  "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+  "rpcUrl": "https://ethereum-sepolia.publicnode.com",
   "rpcFallbacks": [
     "https://sepolia.gateway.tenderly.co",
-    "https://ethereum-sepolia.publicnode.com"
+    "https://ethereum-sepolia-rpc.publicnode.com"
   ],
   "rpcPolicy": {
     "checkpoint": {

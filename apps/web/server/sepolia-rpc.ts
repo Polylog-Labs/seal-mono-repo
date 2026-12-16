@@ -444,6 +444,7 @@ export default async function sepoliaRpcHandler(
             url,
             "https://sepolia.gateway.tenderly.co",
             "https://ethereum-sepolia.publicnode.com",
+            "https://ethereum-sepolia-rpc.publicnode.com",
           ],
           fetch,
           policy,

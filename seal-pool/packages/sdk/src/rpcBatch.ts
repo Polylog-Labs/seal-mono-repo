@@ -18,6 +18,29 @@ type Pending = {
   reject: (error: unknown) => void;
 };
 
+/** The browser transport's timeout ends at the response headers. Bound the
+ * body as well, so a stalled read releases its slot and can fail over. */
+async function readBatch(request: FetchRequest) {
+  // Let the guarded provider choose a fallback on HTTP 429 instead of waiting
+  // through an endpoint's Retry-After delay.
+  request.retryFunc = async () => false;
+  const pending = request.send();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("RPC read timed out"));
+          request.cancel();
+        }, request.timeout);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Small read batches only. Endpoint qualification and retry policy belong to the caller. */
 export function boundedRpcTransport(timeoutMs: number) {
   let id = 0;
@@ -32,7 +55,9 @@ export function boundedRpcTransport(timeoutMs: number) {
           : batch.map((item) => item.payload),
       );
       request.setHeader("Content-Type", "application/json");
-      const reply = await request.send();
+      const reply = await (reads.test(batch[0].payload.method)
+        ? readBatch(request)
+        : request.send());
       reply.assertOk();
       const responses = Array.isArray(reply.bodyJson)
         ? reply.bodyJson

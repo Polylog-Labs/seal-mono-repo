@@ -31,6 +31,40 @@ async function endpoint(reply: (requests: any[]) => unknown, bodies: any[]) {
   servers.push(server);
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
+it("bounds a batch even when a node sends headers but stalls the body", async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.write("[");
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const rpc = boundedRpcTransport(200);
+  const results = await Promise.allSettled([
+    rpc(url, "eth_getLogs", [{}]),
+    rpc(url, "eth_chainId", []),
+  ]);
+  expect(results.map((result) => result.status)).toEqual([
+    "rejected",
+    "rejected",
+  ]);
+});
+
+it("hands throttled reads back to the provider without repeating them", async () => {
+  let hits = 0;
+  const server = createServer((_req, res) => {
+    ++hits;
+    res.writeHead(429, { "Retry-After": "1" }).end();
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  await expect(
+    boundedRpcTransport(1500)(url, "eth_blockNumber", []),
+  ).rejects.toThrow();
+  expect(hits).toBe(1);
+});
+
 it("batches at most eight reads and matches reversed replies by ID", async () => {
   const bodies: any[] = [];
   const url = await endpoint(

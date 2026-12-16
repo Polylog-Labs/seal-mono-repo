@@ -95,17 +95,28 @@ const relayers = new Map<string, Promise<MemoStore | undefined>>();
 export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
   const seal = config.sealPool;
   if (!seal || !config.relayerUrl) return Promise.resolve(undefined);
-  const key = `${config.relayerUrl}:${seal.pool.toLowerCase()}`;
+  const key = `${config.chainId}:${config.relayerUrl}:${seal.pool.toLowerCase()}`;
   let found = relayers.get(key);
   if (!found) {
-    const client = relayClient({
+    const options = {
       url: config.relayerUrl,
       chainId: BigInt(config.chainId),
       pool: seal.pool,
+    };
+    // Info and incoming memo reads are on the balance refresh path. Bound
+    // every GET separately, including its body. Keep publication unchanged.
+    const reader = relayClient({
+      ...options,
+      retryAfterLimitSeconds: 2,
+      fetch: (input, init) =>
+        fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
     });
-    found = client
+    found = reader
       .info()
-      .then(() => client.memos)
+      .then(() => ({
+        get: reader.memos.get,
+        put: relayClient(options).memos.put,
+      }))
       .catch(() => {
         // One failed read (a phone waking, a dropped connection) is asked again next time.
         relayers.delete(key);
