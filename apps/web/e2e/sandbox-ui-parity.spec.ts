@@ -471,76 +471,105 @@ test("Sepolia limit orders need the intent adapter and an order hub", async ({
   }
 });
 
-test("Overview proves Aave conversions and shows the balance-weighted yield", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await setup(page);
-  await page.goto("/sandbox#overview");
-  const asset = page.getByTestId("asset-USDT");
-  const name = asset.getByRole("button", { name: /^USDT/ });
-  const apy = asset.getByRole("cell").nth(2);
-  const dialog = page.getByRole("dialog");
-  const totals = dialog.locator(".asset-yield-totals");
-  await name.click();
-  await expect(dialog).toHaveAccessibleName("USDT");
-  expect((await dialog.boundingBox())!.height).toBeLessThan(510);
-  await expect(totals).toContainText("4.08%");
-  await expect(dialog.getByText("0.00% APY", { exact: true })).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "Earn with Aave" }),
-  ).toBeDisabled();
-  await dialog
-    .getByRole("button", { name: "Stop earning", exact: true })
-    .click();
-  await dialog.getByRole("button", { name: "Max" }).click();
-  await expect(dialog.getByLabel("Amount in USDT")).toHaveValue("2500.0");
-  await expect(
-    dialog.getByRole("radio", { name: /ZK Intent Service/ }),
-  ).toBeChecked();
-  await dialog.getByRole("button", { name: "Review conversion" }).click();
-  await expect(dialog).toHaveAccessibleName("Review · Stop earning");
-  await dialog
-    .getByRole("button", { name: "Generate conversion proof" })
-    .click();
-  await expect(dialog).toContainText(
-    "Proof prepared for the demo intent service",
-  );
-  expect(await page.evaluate(() => (window as any).__proofExecutor)).toMatch(
-    /0004$/,
-  );
-  await dialog.getByRole("button", { name: "Simulate submission" }).click();
-  await expect(apy).toHaveText("0.00%");
+for (const width of [390, 1280]) {
+  test(`Overview proves Aave conversions and shows the balance-weighted yield at ${width}px`, async ({
+    page,
+  }) => {
+    const mobile = width === 390;
+    await page.setViewportSize({ width, height: 844 });
+    await setup(page);
+    await page.goto("/sandbox#overview");
+    const asset = page.getByTestId("asset-USDT");
+    const name = asset.getByRole("button", { name: /^USDT/ });
+    const apy = asset.getByRole("cell").nth(2);
+    const dialog = page.getByRole("dialog");
+    const details = mobile
+      ? page.getByRole("region", { name: "Tether USD" })
+      : dialog;
+    const totals = details.locator(
+      mobile ? ".asset-page-rate" : ".asset-yield-totals",
+    );
+    const earn = details.getByRole("button", { name: "Earn with Aave" });
+    const stop = details.getByRole("button", {
+      name: "Stop earning",
+      exact: true,
+    });
+    async function checkOverview(rate: string) {
+      if (mobile) {
+        // Finishing a conversion updates the asset screen in place.
+        await expect(dialog).toHaveCount(0);
+        await expect(totals).toContainText(rate);
+        await page
+          .getByRole("banner")
+          .getByRole("button", { name: "Back" })
+          .click();
+        await expect(name).toBeFocused();
+      }
+      await expect(apy).toHaveText(rate);
+    }
+    await name.click();
+    if (mobile) {
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("USDT");
+      await expect(earn).toHaveCount(0);
+    } else {
+      await expect(dialog).toHaveAccessibleName("USDT");
+      expect((await dialog.boundingBox())!.height).toBeLessThan(510);
+      await expect(earn).toBeDisabled();
+    }
+    await expect(totals).toContainText("4.08%");
+    await expect(details.getByText("0.00% APY", { exact: true })).toBeVisible();
+    await stop.click();
+    await dialog.getByRole("button", { name: "Max" }).click();
+    await expect(dialog.getByLabel("Amount in USDT")).toHaveValue("2500.0");
+    await expect(
+      dialog.getByRole("radio", { name: /ZK Intent Service/ }),
+    ).toBeChecked();
+    await dialog.getByRole("button", { name: "Review conversion" }).click();
+    await expect(dialog).toHaveAccessibleName("Review · Stop earning");
+    await dialog
+      .getByRole("button", { name: "Generate conversion proof" })
+      .click();
+    await expect(dialog).toContainText(
+      "Proof prepared for the demo intent service",
+    );
+    expect(await page.evaluate(() => (window as any).__proofExecutor)).toMatch(
+      /0004$/,
+    );
+    await dialog.getByRole("button", { name: "Simulate submission" }).click();
+    await checkOverview("0.00%");
 
-  await page.reload();
-  await name.click();
-  await expect(totals).toContainText("0.00%");
-  await expect(
-    dialog.getByRole("button", { name: "Stop earning", exact: true }),
-  ).toBeDisabled();
-  await dialog.getByRole("button", { name: "Earn with Aave" }).click();
-  await dialog.getByRole("radio", { name: /Wallet/ }).check();
-  await dialog.getByLabel("Amount in USDT").fill("100");
-  await dialog.getByRole("button", { name: "Review conversion" }).click();
-  await dialog
-    .getByRole("button", { name: "Generate conversion proof" })
-    .click();
-  await expect(dialog).toContainText("Proof prepared for your demo wallet");
-  expect(await page.evaluate(() => (window as any).__proofExecutor)).toMatch(
-    /0005$/,
-  );
-  await dialog.getByRole("button", { name: "Simulate submission" }).click();
-  await expect(apy).toHaveText("0.16%");
-  await name.click();
-  await expect(totals).toContainText("0.16%");
-  await expect(
-    dialog.getByText("4.08% net APY", { exact: true }),
-  ).toBeVisible();
-  await expect(dialog.getByText("2,400 USDT", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("100 USDT", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "Deposit", exact: true }).click();
-  await expect(dialog.getByLabel("You deposit")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Choose asset" })).toHaveText(
-    "USDT",
-  );
-});
+    await page.reload();
+    await name.click();
+    await expect(totals).toContainText("0.00%");
+    if (mobile) await expect(stop).toHaveCount(0);
+    else await expect(stop).toBeDisabled();
+    await earn.click();
+    await dialog.getByRole("radio", { name: /Wallet/ }).check();
+    await dialog.getByLabel("Amount in USDT").fill("100");
+    await dialog.getByRole("button", { name: "Review conversion" }).click();
+    await dialog
+      .getByRole("button", { name: "Generate conversion proof" })
+      .click();
+    await expect(dialog).toContainText("Proof prepared for your demo wallet");
+    expect(await page.evaluate(() => (window as any).__proofExecutor)).toMatch(
+      /0005$/,
+    );
+    await dialog.getByRole("button", { name: "Simulate submission" }).click();
+    await checkOverview("0.16%");
+    await name.click();
+    await expect(totals).toContainText("0.16%");
+    await expect(
+      details.getByText("4.08% net APY", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      details.getByText("2,400 USDT", { exact: true }),
+    ).toBeVisible();
+    await expect(details.getByText("100 USDT", { exact: true })).toBeVisible();
+    await details.getByRole("button", { name: "Deposit", exact: true }).click();
+    await expect(dialog.getByLabel("You deposit")).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Choose asset" }),
+    ).toHaveText("USDT");
+  });
+}

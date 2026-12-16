@@ -44,6 +44,10 @@ test("sandbox earnings survive navigation and reload, with explicit reset and em
   await expect.poll(() => balance(page)).toBeGreaterThanOrEqual(earned);
   const reloaded = await balance(page);
   await page.clock.runFor(2000);
+  // The rates HTTP response and React commit aren't controlled by the fake clock.
+  // The saved figure stays fixed until both the timer and the read have settled.
+  await expect(page.getByTestId("balance-sync")).toHaveCount(0);
+  await page.clock.runFor(1000);
   expect(await balance(page)).toBeGreaterThan(reloaded);
   // Reset demo and Start empty are in Settings.
   const settings = async (row: string, button: string) => {

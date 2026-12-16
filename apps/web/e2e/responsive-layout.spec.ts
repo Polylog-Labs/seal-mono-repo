@@ -16,6 +16,7 @@ const PAGES = [
   "Activity",
   "Pool",
 ];
+const MORE_PAGES = ["Gas", "Proof of funds", "Relayers", "Status"];
 
 async function serveRates(page: Page) {
   await page.route("**/api/market?kind=rates*", async (route) => {
@@ -143,12 +144,8 @@ for (const width of WIDTHS) {
       exact: true,
     });
     if (width >= 1600) expect(shown).toEqual(PAGES);
-    // With every page in the bar, the sandbox has nothing to fold.
-    if (shown.length === PAGES.length) {
-      expect(shown).toEqual(PAGES);
-      await expect(more).toHaveCount(0);
-      return;
-    }
+    // The sandbox keeps the same tools in More even when every main tab fits.
+    expect(shown).toEqual(PAGES.filter((name) => shown.includes(name)));
     await expect(more).toBeVisible();
     const panel = page.locator(`#${await more.getAttribute("aria-controls")}`);
     // A dropdown on the bar, not a dialog: it opens on hover…
@@ -174,7 +171,9 @@ for (const width of WIDTHS) {
       );
     if (width > 760) {
       // Every page is either in the bar or in the menu, once.
-      expect([...shown, ...folded].sort()).toEqual([...PAGES].sort());
+      expect([...shown, ...folded].sort()).toEqual(
+        [...PAGES, ...MORE_PAGES].sort(),
+      );
     } else {
       // Phones keep pages in the bottom bar; the menu holds the tools.
       expect(folded).toEqual([]);
