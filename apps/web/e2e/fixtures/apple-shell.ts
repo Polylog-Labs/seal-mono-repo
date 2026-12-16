@@ -1,5 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 
 // The same JS bridge used by the app, with synthetic account storage and no
 // access to the real clipboard, Keychain, camera or native files.
@@ -50,15 +50,16 @@ mockIPC(
         return [10 + actions.size, options.id];
       }
       case "plugin:menu|insert":
-      case "plugin:menu|prepend":
       case "plugin:menu|append": {
-        const expected = command.endsWith("insert")
-          ? 2
-          : command.endsWith("prepend")
+        const { rid, position } = payload as { rid: number; position?: number };
+        // The app menu has two built-in entries ahead of Settings. The
+        // first six View items follow the order of the numbered shortcuts.
+        const expected = command.endsWith("append")
+          ? 7
+          : position === 0
             ? 5
-            : 7;
-        if ((payload as { rid: number }).rid !== expected)
-          throw new Error("Wrong submenu");
+            : 2;
+        if (rid !== expected) throw new Error("Wrong submenu");
         return;
       }
       case "plugin:menu|set_text":
@@ -122,3 +123,6 @@ mockIPC(
   },
   { shouldMockEvents: true },
 );
+void listen("seal-zoom-in", () => {
+  device.zoomRequests = String(Number(device.zoomRequests ?? 0) + 1);
+});

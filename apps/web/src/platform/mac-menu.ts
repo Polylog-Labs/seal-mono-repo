@@ -1,7 +1,8 @@
 /** Extend the system menu once per window. Keep standard Edit, Window, Services and Help behavior. */
 import { Menu, MenuItem, Submenu } from "@tauri-apps/api/menu";
+import { emit } from "@tauri-apps/api/event";
 import { navigation, type Page } from "../components/navigation";
-import { say, t } from "../../../shared/i18n/core";
+import { en, say, t } from "../../../shared/i18n/core";
 
 export type MacAction = Page | "lock" | "refresh";
 const destinations = [
@@ -45,12 +46,33 @@ async function createMenu() {
   const pages = await Promise.all(
     destinations.map((page, index) => item(page, String(index + 1))),
   );
-  await view.prepend([
-    ...pages,
-    { item: "Separator" },
-    await item("refresh", "R"),
-    { item: "Separator" },
-  ]);
+  // Rust handles these actions in the window, including when a sheet is open.
+  const zoom = await Promise.all(
+    [
+      ["zoom-in", en("Zoom In"), "Equal"],
+      ["zoom-out", en("Zoom Out"), "Minus"],
+      ["actual-size", en("Actual Size"), "0"],
+    ].map(async ([id, text, key]) => ({
+      text,
+      button: await MenuItem.new({
+        id: "seal-" + id,
+        text: say(text),
+        accelerator: "Cmd+" + key,
+      }),
+    })),
+  );
+  // insert advances the index for each item. prepend would reverse the group.
+  await view.insert(
+    [
+      ...pages,
+      { item: "Separator" },
+      await item("refresh", "R"),
+      { item: "Separator" },
+      ...zoom.map(({ button }) => button),
+      { item: "Separator" },
+    ],
+    0,
+  );
   const docs = await MenuItem.new({
     id: "seal-docs",
     text: t("Docs"),
@@ -60,7 +82,14 @@ async function createMenu() {
   await help.append(docs);
   const previous = await menu.setAsAppMenu();
   await previous?.close();
-  return { buttons, docs };
+  // AppKit distinguishes ⌘= (the menu shortcut) from an explicit ⌘+.
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "+" && event.metaKey && !event.altKey && !event.ctrlKey) {
+      event.preventDefault();
+      void emit("seal-zoom-in");
+    }
+  });
+  return { buttons, docs, zoom };
 }
 
 function label(id: MacAction) {
@@ -79,9 +108,12 @@ export async function macMenu(
   pages: readonly Page[],
 ) {
   select = handle;
-  const { buttons, docs } = await (installed ??= createMenu());
+  const { buttons, docs, zoom } = await (installed ??= createMenu());
   if (select !== handle) return;
-  const changes = [docs.setText(t("Docs"))];
+  const changes = [
+    docs.setText(t("Docs")),
+    ...zoom.map(({ button, text }) => button.setText(say(text))),
+  ];
   for (const [action, button] of buttons) {
     const enabled =
       action === "lock"

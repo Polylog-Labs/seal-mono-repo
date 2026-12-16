@@ -3,6 +3,8 @@
 //! native side only through the commands below (apps/web/src/platform/native.ts).
 
 mod copies;
+#[cfg(target_os = "macos")]
+mod zoom;
 
 use seal_app_core::{Proof, ProofKind};
 use seal_app_share::{Export, ShareOutcome};
@@ -215,10 +217,29 @@ fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), 
                 .and_then(|menu| menu.as_submenu())
                 .is_some_and(|menu| menu.get(id).is_some())
         };
+        let view = menus
+            .get(menus.len().saturating_sub(3))
+            .and_then(|menu| menu.as_submenu())
+            .and_then(|view| view.items().ok())
+            .unwrap_or_default();
+        let actions = view
+            .iter()
+            .map(|item| item.id().as_ref())
+            .filter(|id| id.starts_with("seal-"));
         let installed = has(0, "seal-settings")
             && has(0, "seal-lock")
-            && has(menus.len().saturating_sub(3), "seal-overview")
-            && has(menus.len().saturating_sub(3), "seal-refresh")
+            && actions.eq([
+                "seal-overview",
+                "seal-shield",
+                "seal-swap",
+                "seal-notes",
+                "seal-activity",
+                "seal-pool",
+                "seal-refresh",
+                "seal-zoom-in",
+                "seal-zoom-out",
+                "seal-actual-size",
+            ])
             && has(menus.len().saturating_sub(1), "seal-docs");
         report["checks"]["menu"] = serde_json::json!({"ok":installed});
         if !installed {
@@ -341,6 +362,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(navigation_guard());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(Mutex::new(zoom::Zoom::default()))
+        .on_menu_event(zoom::menu)
+        .on_window_event(zoom::resize);
     #[cfg(feature = "smoke")]
     let builder = if smoke_run() {
         builder.plugin(
@@ -357,6 +383,8 @@ pub fn run() {
             if !smoke_run() {
                 seal_app_share::clear_leftovers();
             }
+            #[cfg(target_os = "macos")]
+            zoom::plus_shortcut(app);
             Ok(main_window(app)?)
         })
         .invoke_handler(tauri::generate_handler![

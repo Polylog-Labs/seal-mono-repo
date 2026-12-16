@@ -112,8 +112,9 @@ export function AppShell({
   );
   /** "More ⌄": the bar's secondary pages, always there on wide screens. */
   const secondary = items.filter((item) => SECONDARY.includes(item.page));
-  const environment = sandbox || config.chainId === 11155111;
   const { mac, sidebar } = useMacLayout();
+  // With the Mac sidebar the network button is always visible and labels the demo.
+  const environment = sandbox ? !sidebar : config.chainId === 11155111;
   const fit = useNavFit(
     tabs.map((item) => item.page).join(),
     incoming,

@@ -96,6 +96,39 @@
   .mac-sidebar + .main-column .topbar.topnav::before {
     content: none;
   }
+  /* Keep demo funds distinct from a live network. */
+  .mac-sidebar + .main-column .network-tag:has(.network-logo-sandbox) {
+    gap: 6px;
+    padding-inline: 11px;
+    border-radius: 20px;
+    border: 1px solid color-mix(in srgb, #e7aa1a 42%, transparent);
+    color: #854900;
+    background: #fff4d6;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    & .network-logo-sandbox {
+      display: block;
+      width: 17px;
+      height: 17px;
+    }
+    & .network-logo-sandbox ~ .network-logo {
+      display: none;
+    }
+    & .network-chevron {
+      color: inherit;
+    }
+    &:is(:hover, [aria-expanded="true"]) {
+      border-color: currentColor;
+    }
+  }
+  [data-theme="blue"]
+    .mac-sidebar
+    + .main-column
+    .network-tag:has(.network-logo-sandbox) {
+    color: #ffd783;
+    background: #382e1d;
+  }
   .mac-sidebar + .main-column .topnav-title {
     position: static;
     clip-path: none;

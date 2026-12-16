@@ -61,10 +61,16 @@ made natively instead of in WebAssembly.
   system share sheet on iOS or a Save panel on macOS. The page receives completion, cancellation
   or failure for that exact export. Saving recovery information to an external service or sharing
   it gives that destination access to the account.
+- **Reading size.** The iPhone app and mobile Safari follow increases in the system body
+  size. Reading text can double in size. Headings and buttons scale in smaller steps, and
+  the tabs and live amounts stay compact. The picker beside **Your experience** jumps
+  directly to a Settings section.
 - **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
   windows, with a compact toolbar or tabs as space shrinks. Use ⌘1–6 for primary pages, ⌘, for
-  Settings, ⌘R to refresh and ⌘L to lock. The window stays on bundled pages. External HTTPS
-  links open in the system browser. See `src-tauri/capabilities/` for plugin permissions.
+  Settings, ⌘R to refresh and ⌘L to lock. Zoom with ⌘+ or ⌘− and reset with ⌘0. Narrowing
+  the window can temporarily reduce zoom. Widen it again to restore the chosen size.
+  The window stays on bundled pages. External HTTPS links open in the system browser.
+  See `src-tauri/capabilities/` for plugin permissions.
 
 ## Development
 
@@ -118,6 +124,20 @@ Playwright suite runs WebKit against both app and website builds with a simulate
 It tests phone layout parity, desktop resizing, menus, approvals, biometric cancellation,
 backup consent, encrypted copies after wallet changes, account removal and recovery during a
 network outage. Use a real phone and signed Mac for hardware checks.
+
+Repeat the iPhone tests at the largest text size to check label scaling, recovery controls
+and dismissal of a full-height share sheet. The subshell restores the original text size.
+
+```sh
+(
+  set -e
+  xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+  original=$(xcrun simctl ui "$SIMULATOR_UDID" content_size)
+  trap 'xcrun simctl ui "$SIMULATOR_UDID" content_size "$original"' EXIT
+  xcrun simctl ui "$SIMULATOR_UDID" content_size accessibility-extra-extra-extra-large
+  npm run test:ios -- "$SIMULATOR_UDID"
+)
+```
 
 ### Smoke tests
 

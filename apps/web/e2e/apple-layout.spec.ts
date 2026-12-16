@@ -157,11 +157,19 @@ test("network picker only offers usable destinations and can return from the dem
   await options.first().click();
   await expect(network("Sandbox")).toBeVisible();
   await expect(balance).toContainText("$31,415.92");
+  if (info.project.name === "macOS") {
+    await expect(
+      network("Sandbox").locator(".network-logo-sandbox"),
+    ).toBeVisible();
+    await expect(page.locator(".environment-mode-pill")).toHaveCount(0);
+  }
   await shot(page, info.project.name + "-Demo");
   await network("Sandbox").click();
   await expect(options).toHaveCount(2);
   await options.last().click();
   await expect(network("Sepolia")).toBeVisible();
+  if (info.project.name === "macOS")
+    await expect(page.locator(".environment-mode-pill")).toHaveText("Testnet");
   await expect(balance).not.toContainText("$31,415");
   await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
 });
@@ -468,6 +476,10 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   const sidebar = page.locator(".mac-sidebar");
   await expect(sidebar).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-menu", "installed");
+  // The system handles ⌘=. The shifted plus key reaches WebKit.
+  await page.keyboard.press("Shift+Equal");
+  await page.keyboard.press("Meta+Shift+Equal");
+  await expect(page.locator("html")).toHaveAttribute("data-zoom-requests", "1");
   const menu = (action: string) =>
     page.evaluate(
       (id) =>
