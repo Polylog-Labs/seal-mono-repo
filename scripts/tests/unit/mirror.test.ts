@@ -39,7 +39,16 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
   const rewrites = readRewrites(vercel);
   assert.deepEqual(
     rewrites.map((r) => r.source),
-    ["/sandbox", "/sandbox/", "/app", "/app/", "/verify", "/verify/"],
+    [
+      "/testnet",
+      "/testnet/",
+      "/sandbox",
+      "/sandbox/",
+      "/app",
+      "/app/",
+      "/verify",
+      "/verify/",
+    ],
   );
   assert.ok(rewrites.every((r) => r.destination === "/index.html"));
   assert.deepEqual(
@@ -74,7 +83,7 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
   );
   assert.equal(
     redirectsFile(rewrites),
-    "/sandbox /index.html 200\n/sandbox/ /index.html 200\n/app /index.html 200\n/app/ /index.html 200\n/verify /index.html 200\n/verify/ /index.html 200\n",
+    "/testnet /index.html 200\n/testnet/ /index.html 200\n/sandbox /index.html 200\n/sandbox/ /index.html 200\n/app /index.html 200\n/app/ /index.html 200\n/verify /index.html 200\n/verify/ /index.html 200\n",
   );
 });
 

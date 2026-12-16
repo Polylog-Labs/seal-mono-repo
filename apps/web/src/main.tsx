@@ -51,9 +51,23 @@ const VerifyStatementPage = React.lazy(
   () => import("./components/VerifyStatementPage"),
 );
 const verifying = /^\/verify\/?$/.test(location.pathname);
+// The public dispenser is a separate page. It never starts the wallet, and
+// native, sandbox-only and mainnet builds omit the page and its worker.
+const DispenserPage =
+  import.meta.env.VITE_SHELL === "web" &&
+  import.meta.env.VITE_CONFIG_URL === "/testnet-config.json" &&
+  /^\/testnet\/?$/.test(location.pathname)
+    ? React.lazy(() => import("./testnet/DispenserPage"))
+    : null;
 /** Renders everything again in a newly chosen language, keeping all state. */
 function App() {
   useLocale();
+  if (DispenserPage)
+    return (
+      <React.Suspense fallback={null}>
+        <DispenserPage />
+      </React.Suspense>
+    );
   return verifying ? (
     <React.Suspense fallback={null}>
       <VerifyStatementPage />

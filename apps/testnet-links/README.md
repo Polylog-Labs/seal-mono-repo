@@ -1,8 +1,42 @@
 # Sepolia payment links
 
-Use this separate test app to invite up to 50 people to try a SEAL payment.
-The private operator page funds the links. The tester page hands one out
-after a short browser puzzle. Neither page is part of the wallet or relayer.
+## Public dispenser
+
+The Sepolia web app serves [Test payments](https://app.sealpool.app/testnet).
+Its [optional relayer service](../../intent-service-rs/SETUP.md#optional-sepolia-payment-dispenser)
+starts empty. Anyone can contribute a funded link or receive one while supplies last.
+Test tokens have no real value.
+
+- Under **Donate**, choose **Open Transfers**. This opens a separate tab
+  with **As a link** selected. Send Sepolia USDC or USDT from Idle or Aave,
+  then paste the new link into the dispenser. Review the amount and
+  consent to public distribution. The relayer receives the payment code.
+  Never paste a wallet backup or a private key.
+  Finalization can take several minutes. Retry with the same link if necessary.
+- **Receive** runs a short puzzle locally when you choose **Get a payment link**.
+  The tab keeps a random receipt in session storage. If the response gets lost,
+  refresh the same tab to recover the assignment. **Forget link** removes the
+  receipt and does not put the link back in circulation.
+- Choose **Open in SEAL** to review and claim the payment in the wallet.
+  Act promptly. The donor, relayer and anyone with a copy can use the link.
+  The relayer checks for a finalized, unspent transfer and requires more than
+  15 minutes to remain when assigning it. Availability ends at the earlier of
+  the link expiry and the seven-day refund window.
+
+To exercise the public flow locally, install the workspace dependencies, Playwright
+Chromium and PostgreSQL. Set `SEAL_TEST_PG_BIN` to the PostgreSQL binary directory.
+The browser test starts a temporary database and uses simulated Sepolia events.
+
+```sh
+just build-testnet
+just test-intent-service dispenser -- --include-ignored
+```
+
+## Private campaigns
+
+The separate local operator and tester pages below support campaigns for up to
+50 people. Their SQLite inventory stays separate from the public dispenser.
+The wallet and relayer never serve the operator page.
 
 ## Prepare a campaign
 

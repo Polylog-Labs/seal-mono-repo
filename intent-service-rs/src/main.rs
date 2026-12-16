@@ -16,6 +16,7 @@ use zeroize::Zeroize;
 mod batch;
 mod config;
 mod crypto;
+mod dispenser;
 mod domain;
 mod runtime;
 mod storage;
@@ -111,15 +112,9 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         "run" => {
-            let subsidize = match args.next().as_deref() {
-                None => false,
-                Some("--subsidize") => true,
-                _ => anyhow::bail!("Use run [--subsidize]"),
-            };
-            anyhow::ensure!(args.next().is_none(), "Unexpected run argument");
-            let subsidize =
-                runtime::standalone::requested_subsidy(subsidize, inherited_subsidy.as_deref())?;
-            runtime::standalone::run(subsidize, &env_path).await?;
+            let options =
+                runtime::standalone::RunOptions::parse(args, inherited_subsidy.as_deref())?;
+            runtime::standalone::run(options, &env_path).await?;
         }
         // Drops every account and note datum this service stores; see `runtime/reset.rs`.
         "reset" => {
@@ -386,7 +381,7 @@ async fn run() -> anyhow::Result<()> {
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--testnet] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())

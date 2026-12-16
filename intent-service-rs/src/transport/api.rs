@@ -310,6 +310,7 @@ pub struct Api {
     pub config: Config,
     pub rpc: Rpc,
     pub db: deadpool_postgres::Pool,
+    pub dispenser: Option<Arc<crate::dispenser::Dispenser>>,
     pub quote_key: [u8; 32],
     pub admission_key: [u8; 32],
     /// Admission challenges may outlive a restart. Client budgets and their key never do.
@@ -365,6 +366,7 @@ impl Api {
             config,
             rpc,
             db,
+            dispenser: None,
             quote_key,
             admission_key,
             client_key: crypto::random_key(),
@@ -1513,6 +1515,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/archive/logs", get(archive_gone))
         .route("/archive/health", get(delivery_health))
         .merge(super::backup::routes())
+        .merge(crate::dispenser::routes(&api))
         .layer(DefaultBodyLimit::max(wire::MAX_BODY))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
         .with_state(api)
