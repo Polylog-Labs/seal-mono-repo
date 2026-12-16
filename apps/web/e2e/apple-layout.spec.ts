@@ -245,6 +245,59 @@ test("network picker only offers usable destinations and can return from the dem
   await expect(page.getByText(/\$31,415/)).toHaveCount(0);
 });
 
+function pullGesture(card: Locator) {
+  return (...steps: (number | "start" | "end" | "cancel")[]) =>
+    card.evaluate((element, steps) => {
+      for (const step of steps) {
+        const move = typeof step === "number";
+        const event = new Event(move ? "touchmove" : "touch" + step, {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(event, "touches", {
+          value:
+            move || step === "start"
+              ? [{ clientX: 100, clientY: 100 + (move ? step : 0) }]
+              : [],
+        });
+        element.dispatchEvent(event);
+      }
+    }, steps);
+}
+
+test(
+  "scrolling up dismisses the seal without cancelling a slow sync",
+  { tag: "@phone" },
+  async ({ page }) => {
+    const pool = await fundedAccount(page);
+    const html = page.locator("html");
+    const ring = page.locator(".pull-refresh");
+    const gesture = pullGesture(page.locator(".overview-top > .balance-card"));
+    const refresh = page.getByRole("button", {
+      name: "Refresh balances",
+      exact: true,
+    });
+    await expect(refresh).toBeEnabled();
+    pool.hold();
+    try {
+      await gesture("start", 246, "end");
+      await expect(ring).toHaveClass(/is-syncing/);
+      await expect(refresh).toBeDisabled();
+      await gesture("start", -24, "end");
+      await expect(ring).toBeHidden({ timeout: 2000 });
+      await expect(html).not.toHaveAttribute("data-pull");
+      // Another pull while the request is still in flight can't restart the indicator.
+      await gesture("start", 280, "end");
+      await expect(ring).toBeHidden();
+      await expect(refresh).toBeDisabled();
+    } finally {
+      pool.release();
+    }
+    await expect(refresh).toBeEnabled();
+    await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  },
+);
+
 test("the seal ring gives progressively stronger impacts only as the pull advances", async ({
   page,
 }, info) => {
@@ -265,23 +318,7 @@ test("the seal ring gives progressively stronger impacts only as the pull advanc
       },
     });
   });
-  const gesture = (...steps: (number | "start" | "end" | "cancel")[]) =>
-    card.evaluate((element, steps) => {
-      for (const step of steps) {
-        const move = typeof step === "number";
-        const event = new Event(move ? "touchmove" : "touch" + step, {
-          bubbles: true,
-          cancelable: true,
-        });
-        Object.defineProperty(event, "touches", {
-          value:
-            move || step === "start"
-              ? [{ clientX: 100, clientY: 100 + (move ? step : 0) }]
-              : [],
-        });
-        element.dispatchEvent(event);
-      }
-    }, steps);
+  const gesture = pullGesture(card);
   const ios = info.project.name === "iPhone";
   const browser = info.project.name === "Safari";
   await gesture("start", 28, "cancel");

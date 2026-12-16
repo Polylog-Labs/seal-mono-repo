@@ -9,6 +9,7 @@ import {
   accountDock,
   accountSignup,
   DEVICE_PASSWORD,
+  lockAccount,
   shot,
   unlockAccount,
 } from "./fixtures/account-setup";
@@ -306,10 +307,27 @@ for (const method of ["Face ID", "password"]) {
         }
         requestAnimationFrame(frame);
       });
+      // Cancelling the launch prompt returns to the same stable manual screen.
+      if (biometric)
+        await page.addInitScript(() => {
+          document.addEventListener(
+            "readystatechange",
+            () => {
+              document.documentElement.dataset.cancelBiometry = "1";
+            },
+            { once: true },
+          );
+        });
       await page.reload();
       const html = page.locator("html");
       await expect(html).toHaveAttribute("data-locked-card", "1");
+      if (biometric) {
+        await expect(html).toHaveAttribute("data-prompts", "1");
+        await expect(dock).toBeHidden();
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      }
       await page.evaluate(() => {
+        delete document.documentElement.dataset.cancelBiometry;
         document.documentElement.dataset.waitForBiometry = "1";
       });
       const unlock = page.getByRole("button", {
@@ -325,7 +343,7 @@ for (const method of ["Face ID", "password"]) {
       await expect(html).toHaveAttribute("data-unlock-options", "1");
       await page.evaluate(() => window.dispatchEvent(new Event("mock-ready")));
       if (biometric) {
-        await expect(html).toHaveAttribute("data-prompts", "1");
+        await expect(html).toHaveAttribute("data-prompts", "2");
         await expect(
           dock.getByRole("button", { name: "Unlock with Face ID" }),
         ).toBeDisabled();
@@ -617,6 +635,46 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(html).not.toHaveAttribute("data-flashed");
   });
 
+  test(
+    "a delayed Face ID availability check never interrupts manual unlock",
+    { tag: "@ios" },
+    async ({ page }) => {
+      await page.addInitScript(() => {
+        document.addEventListener(
+          "readystatechange",
+          () => {
+            const device = document.documentElement.dataset;
+            device.biometry = "Face ID";
+            if (sessionStorage.getItem("test-credential"))
+              device.waitForBiometry = "1";
+          },
+          { once: true },
+        );
+      });
+      await installPool(page, mock);
+      await accountSignup(page).click();
+      const dock = accountDock(page);
+      await dock.getByRole("button", { name: "Continue with Face ID" }).click();
+      await dock.getByRole("button", { name: "Do this later" }).click();
+      await expect(dock).toBeHidden();
+      await page.reload();
+      const html = page.locator("html");
+      await expect(
+        page.getByRole("button", { name: "Unlock account", exact: true }),
+      ).toBeEnabled();
+      await expect(html).toHaveAttribute("data-first-frame", "1");
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.waitForBiometry;
+        window.dispatchEvent(new Event("mock-ready"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(page.getByTestId("private-balance")).toHaveText(
+        "Balance locked",
+      );
+      await expect(html).not.toHaveAttribute("data-prompts");
+    },
+  );
+
   test("biometric cancellation, locked launch, unlock and failed removal are recoverable", async ({
     page,
   }, info) => {
@@ -649,18 +707,52 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await start.click();
     await dock.getByRole("button", { name: "Do this later" }).click();
     await expect(dock).toBeHidden();
+    const ios = info.project.name === "iPhone";
+    if (ios)
+      await page.addInitScript(() => {
+        document.addEventListener(
+          "readystatechange",
+          () => {
+            document.documentElement.dataset.holdPrompt = "1";
+          },
+          { once: true },
+        );
+      });
     await page.reload();
+    const html = page.locator("html");
+    if (ios) {
+      await expect(html).toHaveAttribute("data-prompts", "1");
+      await expect(page.locator(".boot-cover img")).toBeVisible();
+      await expect(page.getByTestId("private-balance")).toBeHidden();
+      await expect(dock).toBeHidden();
+      await expect(html).not.toHaveAttribute("data-first-frame");
+      await shot(page, "iPhone-FaceID");
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.holdPrompt;
+        window.dispatchEvent(new Event("mock-confirm"));
+      });
+      await expect(page.getByTestId("private-balance")).toContainText("$0");
+      await expect(html).toHaveAttribute("data-first-frame", "1");
+      // An explicit lock or focus change never reopens it.
+      await lockAccount(page);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(html).toHaveAttribute("data-prompts", "1");
+    } else await expect(html).not.toHaveAttribute("data-prompts");
     await expect(page.getByTestId("private-balance")).toHaveText(
       "Balance locked",
     );
-    await expect(page.locator("html")).not.toHaveAttribute("data-prompts");
     await page.evaluate(() => {
       document.documentElement.dataset.cancelBiometry = "1";
     });
+    const prompts = (manual: number) =>
+      expect(html).toHaveAttribute(
+        "data-prompts",
+        String(manual + Number(ios)),
+      );
     await page
       .getByRole("button", { name: "Unlock account", exact: true })
       .click();
-    await expect(page.locator("html")).toHaveAttribute("data-prompts", "1");
+    await prompts(1);
     const retry = dock.getByRole("button", { name: "Unlock with " + method });
     await expect(retry).toBeEnabled();
     await expect(dock.getByRole("alert")).toHaveCount(0);
@@ -672,7 +764,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     });
     await retry.click();
     await expect(dock).toBeHidden();
-    await expect(page.locator("html")).toHaveAttribute("data-prompts", "2");
+    await prompts(2);
     await expect(page.getByTestId("private-balance")).toContainText("$0");
 
     // A freshly unlocked app still needs the user's confirmation and a
@@ -690,7 +782,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       document.documentElement.dataset.cancelBiometry = "1";
     });
     await clear.click();
-    await expect(page.locator("html")).toHaveAttribute("data-prompts", "3");
+    await prompts(3);
     await expect(confirm.locator(".clear-account-error")).toBeVisible();
     const hasCredential = () =>
       page.evaluate(() => sessionStorage.getItem("test-credential") !== null);
@@ -702,7 +794,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       document.documentElement.dataset.failRemoval = "1";
     });
     await clear.click();
-    await expect(page.locator("html")).toHaveAttribute("data-prompts", "4");
+    await prompts(4);
     await expect(confirm.locator(".clear-account-error")).toBeVisible();
     expect(await hasCredential()).toBe(true);
     await page.evaluate(() => {

@@ -56,11 +56,11 @@ made natively instead of in WebAssembly.
   encrypted to that key) as QR codes in turn. Filming the codes gets nothing the one-time key
   doesn't open. The receiver then restores as from the words and an account file. An account too
   large for 255 codes (about 70 kB compressed) is moved with its account file instead.
-- **Locked at launch.** With an account saved, the app opens on the locked overview, never on
-  the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
-  payment link, needs the account). iPhone keeps the launch artwork visible and
-  Mac waits to show the window until WebKit has laid out the first screen. Both
-  have a seven-second fallback so a launch failure can still be seen.
+- **Opening a saved account.** On iPhone, a saved Face ID account asks once on launch while the
+  seal stays visible. Cancelling leaves the locked overview with a manual Unlock button.
+  Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
+  until you choose Unlock or an action that requires the account. Both apps wait for WebKit
+  to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
 - **Private exports.** WebKit writes each file to private temporary storage. `share/` presents a
   system share sheet on iOS or a Save panel on macOS. The page receives completion, cancellation
   or failure for that exact export. Saving recovery information to an external service or sharing

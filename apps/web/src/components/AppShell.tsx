@@ -56,6 +56,7 @@ export function AppShell({
   sandbox = Boolean(config.preview),
   pages,
   held: bootHeld = false,
+  faceIdPending = false,
   onRefresh,
   onLock,
   children,
@@ -84,6 +85,7 @@ export function AppShell({
   /** Under the boot screen ("Entering the private pool…"): laid out and loading, but not shown
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
+  faceIdPending?: boolean;
   children: ReactNode;
 }) {
   // Paint the destination immediately, independently of the account/page render.
@@ -122,7 +124,7 @@ export function AppShell({
   const { mac, sidebar, collapsed, toggle } = useMacLayout();
   const sidebarAction = collapsed ? t("Expand sidebar") : t("Collapse sidebar");
   // Wait for the host before showing a toolbar that would move to the sidebar.
-  const held = bootHeld || mac === undefined;
+  const held = bootHeld || faceIdPending || mac === undefined;
   // With the Mac sidebar the network button is always visible and labels the demo.
   const environment = sandbox ? !sidebar : config.chainId === 11155111;
   const fit = useNavFit(
@@ -292,7 +294,19 @@ export function AppShell({
       data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
-      {held ? <BootScreen cover /> : <FirstFrame />}
+      {faceIdPending ? (
+        <div
+          className="boot-screen boot-cover"
+          role="status"
+          aria-label={t("Waiting for Face ID or Touch ID…")}
+        >
+          <img src="/seal-brand-small.webp" width="90" height="90" alt="" />
+        </div>
+      ) : held ? (
+        <BootScreen cover />
+      ) : (
+        <FirstFrame />
+      )}
       <a className="skip-link" href="#main-content">
         {t("Skip to content")}
       </a>
@@ -585,8 +599,8 @@ const OPENING: Record<Page, string> = {
 const DOCS = "https://docs.sealpool.app/";
 /**
  * Pages always in the top bar's "More ⌄" on wide screens (and in the bottom
- * bar's More on phones), after any tabs the bar has no room for. They are the
- * account app's own: the sandbox links to the app's instead.
+ * bar's More on phones), after any tabs the bar has no room for. The sandbox
+ * supplies example data for these same pages.
  */
 const SECONDARY: readonly Page[] = ["gas", "aml", "status", "relayers"];
 /** Rendered width of an element, or 0 when absent. */

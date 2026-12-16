@@ -64,6 +64,7 @@ import {
 import { recoveryDigest } from "./account-backup-status";
 import {
   forgetPasskeyCredential,
+  passkeyVaultKey,
   newPasskeyPrf,
   validatePasskeyUnlock,
   wrapForPasskey,
@@ -322,6 +323,36 @@ export async function openWithDeviceKey(
     return { session, vaultKey: raw };
   } catch (error) {
     raw.fill(0);
+    throw error;
+  }
+}
+
+/** A native launch and a manual passkey unlock both re-read the saved method
+ * after verification. The caller clears the returned bytes after opening. */
+export async function openWithPasskey(
+  config: Config,
+  id: string,
+  saved: PasskeyUnlock,
+  withLock: (open: () => Promise<Session>) => Promise<Session> = (open) =>
+    open(),
+) {
+  // Safari needs the first await to start the prompt directly from the tap.
+  const vaultKey = await passkeyVaultKey(id, saved);
+  try {
+    const record = await readAccessRecord(id);
+    if (record?.passkey?.credentialId !== saved.credentialId)
+      throw new Error(
+        en(
+          "Passkey unlock is off for this account. Enter your device password.",
+        ),
+      );
+    const key = await importVaultKey(vaultKey);
+    const session = await withLock(() =>
+      openPrivateAccount(config, record, key),
+    );
+    return { session, vaultKey };
+  } catch (error) {
+    vaultKey.fill(0);
     throw error;
   }
 }

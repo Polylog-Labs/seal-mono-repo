@@ -106,7 +106,7 @@ mockIPC(
       case "biometric_unlock": {
         const { id, salt } = payload as { id: string; salt: number[] };
         device.prompts = String(Number(device.prompts ?? 0) + 1);
-        if (device.waitForBiometry)
+        if (device.waitForBiometry || device.holdPrompt)
           await new Promise((resolve) =>
             window.addEventListener("mock-confirm", resolve, { once: true }),
           );

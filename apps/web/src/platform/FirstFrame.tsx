@@ -2,6 +2,9 @@ import { useEffect } from "react";
 
 let revealed = false;
 
+/** A late device check must never interrupt someone already using the app. */
+export const awaitingFirstFrame = () => !revealed;
+
 /** Mount with the first usable surface, including startup errors. The Mac
  * window is initially hidden and the iOS scene still shows its launch art.
  * Give WebKit a paint between layout and reveal. Offscreen Mac windows can

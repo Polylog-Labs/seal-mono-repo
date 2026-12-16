@@ -30,6 +30,7 @@ import {
 import {
   openPrivateAccount,
   openWithDeviceKey,
+  openWithPasskey,
   readAccessRecord,
   renamePrivateAccount,
 } from "./private-account";
@@ -60,6 +61,30 @@ import {
   watchActivity,
 } from "./account-session";
 import { persistStorage } from "./browser-support";
+import { awaitingFirstFrame } from "./platform/FirstFrame";
+import { untilAborted } from "./until-aborted";
+
+/** Identify a single saved Face ID account before revealing the interface.
+ * Merely checking availability must never start a biometric prompt. */
+async function launchAccount(config: Config, accounts: SavedAccount[]) {
+  if (import.meta.env.VITE_SHELL !== "app") return;
+  const selected = selectedAccount(config);
+  const account =
+    accounts.length === 1
+      ? accounts[0]
+      : accounts.find(
+          (entry) =>
+            selected?.kind === "private" && entry.id === selected.address,
+        );
+  if (!account) return;
+  const record = await readAccessRecord(account.id);
+  if (!record?.passkey) return;
+  const native = await import("./platform/native");
+  if ((await native.nativeInfo()).os !== "ios") return;
+  const status = await native.biometricStatus();
+  if (status.ready && status.method === "Face ID")
+    return { id: account.id, passkey: record.passkey };
+}
 
 /** How often an open account checks that its unlock still counts (the auto-lock delay, a Lock elsewhere). */
 const UNLOCK_CHECK_MS = 15_000;
@@ -90,6 +115,8 @@ export function useAccountAccess(
   const current = useRef<Session | null>(null);
   const generation = useRef(0);
   const opening = useRef(false);
+  const launch = useRef(!location.hash && !location.search);
+  const [faceIdPending, setFaceIdPending] = useState(false);
   const paused = useRef(false);
   const handoffChannel = useRef<BroadcastChannel | null>(null);
   const canYieldRef = useRef(canYield);
@@ -271,6 +298,45 @@ export function useAccountAccess(
         setSession(next);
         return;
       }
+      if (attempt !== generation.current) return;
+      // Only the first local read can prompt. A cancellation, explicit lock,
+      // focus change or return from Sandbox must never trigger a second prompt.
+      const first = launch.current;
+      launch.current = false;
+      if (
+        import.meta.env.VITE_SHELL === "app" &&
+        first &&
+        list.length &&
+        awaitingFirstFrame()
+      ) {
+        // Bound device discovery, never the person's time to answer Face ID.
+        const account = await untilAborted(
+          launchAccount(config, list),
+          AbortSignal.timeout(1500),
+        ).catch(() => undefined);
+        if (attempt !== generation.current) return;
+        if (account && awaitingFirstFrame() && !document.hidden) {
+          setFaceIdPending(true);
+          try {
+            const result = await openWithPasskey(
+              config,
+              account.id,
+              account.passkey,
+            );
+            if (attempt !== generation.current) {
+              result.vaultKey.fill(0);
+              result.session.releaseLock?.();
+              return;
+            }
+            await opened(result.session, result.vaultKey);
+            return;
+          } catch {
+            // Cancelled or unavailable. Manual unlock also offers recovery.
+          } finally {
+            setFaceIdPending(false);
+          }
+        }
+      }
       // Local test personas keep their device-held key (local chains only).
       const persona = config.local ? selectedAccount(config) : null;
       if (
@@ -308,7 +374,7 @@ export function useAccountAccess(
       if (mounted.current && attempt !== generation.current && !current.current)
         queueMicrotask(() => retryLatest.current());
     }
-  }, [config, setSession, refreshAccounts]);
+  }, [config, setSession, refreshAccounts, opened]);
   useLayoutEffect(() => {
     retryLatest.current = () => void retry();
   }, [retry]);
@@ -580,6 +646,7 @@ export function useAccountAccess(
   );
   return {
     session,
+    faceIdPending,
     setSession,
     opened,
     switchTo,

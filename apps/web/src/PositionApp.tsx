@@ -9444,6 +9444,7 @@ export function PositionApp({
       config={config}
       page={page}
       held={bootHeld}
+      faceIdPending={access.faceIdPending}
       asset={
         detailToken
           ? { symbol: detailToken.symbol, back: detail.back }

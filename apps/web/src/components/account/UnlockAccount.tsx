@@ -3,7 +3,7 @@ import { appShell } from "../../platform/shell";
 import { FileUp, KeyRound, Plus } from "lucide-react";
 import {
   adoptDeviceKey,
-  openPrivateAccount,
+  openWithPasskey,
   readAccessRecord,
   sameKdf,
   shareDevicePassword,
@@ -15,12 +15,11 @@ import type { SavedAccount } from "../../account-profile";
 import { headerAccount } from "../../saved-accounts";
 import { sealAddressLabel } from "../SealAddressChip";
 import { AccountAvatar } from "./AccountAvatar";
-import { WrongPasswordError, importVaultKey } from "../../account-file";
+import { WrongPasswordError } from "../../account-file";
 import {
   PasskeyCancelledError,
   PasskeyMismatchError,
   PasskeyUnsupportedError,
-  passkeyVaultKey,
 } from "../../passkey-unlock";
 import {
   PasskeyIcon,
@@ -158,8 +157,7 @@ export function UnlockAccount({
   }
   // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
   // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
-  // The screen shows only when asked for (Unlock, a deposit, a payment link), never at launch:
-  // the app opens on the locked overview.
+  // Launch verification on iPhone runs separately, before the overview is visible.
   const prompted = useRef(false);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
@@ -179,25 +177,16 @@ export function UnlockAccount({
     setError("");
     setMismatch(undefined);
     onBusy(true);
-    let raw: Uint8Array | undefined;
     try {
-      // The prompt first, straight from the tap: Safari shows it only then.
-      raw = await passkeyVaultKey(account.id, saved);
-      setWorking(en("Opening your account…"));
-      const record = await readAccessRecord(account.id);
-      if (!record?.passkey)
-        throw new Error(
-          en(
-            "Passkey unlock is off for this account. Enter your device password.",
-          ),
-        );
-      const key = await importVaultKey(raw);
-      const session = await claimed(account.id, () =>
-        openPrivateAccount(config, record, key),
+      const { session, vaultKey } = await openWithPasskey(
+        config,
+        account.id,
+        saved,
+        (open) => {
+          setWorking(en("Opening your account…"));
+          return claimed(account.id, open);
+        },
       );
-      // Zeroed by `onUnlocked` once held, as after a password unlock.
-      const vaultKey = raw;
-      raw = undefined;
       await onUnlocked(session, vaultKey);
     } catch (failure) {
       // Cancelling the system sheet leaves this account locked. Keep the same
@@ -223,7 +212,6 @@ export function UnlockAccount({
             : accountError(failure),
       );
     } finally {
-      raw?.fill(0);
       setWorking("");
       onBusy(false);
     }
