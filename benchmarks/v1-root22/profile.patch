@@ -1,0 +1,142 @@
+--- a/scripts/lib/position-fork.ts
++++ b/scripts/lib/position-fork.ts
+@@ -418,5 +418,7 @@
+     rehearsal?.origin.number ??
+     options.block ??
+-    (await source.getBlockNumber()) - 2;
++    (process.env.V1_MIXED_BLOCK
++      ? Number(process.env.V1_MIXED_BLOCK)
++      : (await source.getBlockNumber()) - 2);
+   source.destroy();
+   const rpcPort = options.rpcPort || (await freePort());
+@@ -581,4 +583,5 @@
+     step("Starting the Rust intent service for the hash-based pool…");
+     service = await startLocalIntentService(config, {
++      release: true,
+       directory: join(directory, "service"),
+       port: relayerPort,
+--- a/crates/seal-stark-cli/src/batch.rs
++++ b/crates/seal-stark-cli/src/batch.rs
+@@ -65,4 +65,13 @@
+         x => bail!("--params {x}: expected p100 or test"),
+     })
++}
++
++// The review candidate changes only the 16-slot P100 root.
++fn root_params(a: &Args, slots: usize) -> Result<BatchParams> {
++    let mut p = params(a)?;
++    if slots == DEPLOYED_SLOTS && a.get("--params").unwrap_or("p100") == "p100" {
++        p.root.num_queries = 22;
++    }
++    Ok(p)
+ }
+
+@@ -612,7 +621,7 @@
+     configure_threads(a)?;
+     let out = PathBuf::from(a.req("--out")?);
+-    let p = params(a)?;
+     let files = a.positional();
+     let slots: usize = a.num("--slots", Some(&DEPLOYED_SLOTS.to_string()))?;
++    let p = root_params(a, slots)?;
+     if slots < 2 || !slots.is_power_of_two() {
+         bail!("--slots is a power-of-two circuit capacity, at least 2");
+@@ -688,5 +697,5 @@
+     let chain_id: u64 = a.num("--chain-id", None)?;
+     let pool = addr(a.req("--pool")?)?;
+-    let p = params(a)?;
++    let p = root_params(a, slots)?;
+     let mut rng = StdRng::seed_from_u64(FIXTURE_SEED);
+     let eth = Position {
+--- a/intent-service-rs/src/batch/settlement.rs
++++ b/intent-service-rs/src/batch/settlement.rs
+@@ -20,5 +20,5 @@
+
+ /// Queries of the 16-slot root key (`NUM_QUERIES` in RootTransact16P100Constants.sol).
+-const ROOT16_QUERIES: usize = 20;
++const ROOT16_QUERIES: usize = 22;
+ /// Bytes of one slot's public values in `slots.packed`: 76 little-endian Montgomery words.
+ pub const SLOT_BYTES: usize = 304;
+--- a/formal-verification/hash-based/SealPool/SplitRoot.lean
++++ b/formal-verification/hash-based/SealPool/SplitRoot.lean
+@@ -17,8 +17,8 @@
+ def roots (fri : Bool) : Nat := if fri then 8 else 3
+ def columns (fri : Bool) : Nat := if fri then 8 else 24
+-def queries : Nat := 20
++def queries : Nat := 22
+ abbrev headWords (fri : Bool) : Nat := roots fri + (queries + columns fri * queries)
+
+-/-- Three or eight roots, 20 full-width indices, then slot-major leaf digests.
++/-- Three or eight roots, 22 full-width indices, then slot-major leaf digests.
+ The Merkle siblings are excluded from the claim preimage. -/
+ abbrev Head (fri : Bool) := Vector Digest (headWords fri)
+@@ -110,5 +110,5 @@
+   | true => h.fri
+
+-def prefixSize : Nat := 80652
++def prefixSize : Nat := 86180
+
+ def accepts (hash : Hash) (cache : Cache) {Statement : Type}
+--- a/formal-verification/hash-based/arklib/SealStark/OpeningLayout.lean
++++ b/formal-verification/hash-based/arklib/SealStark/OpeningLayout.lean
+@@ -56,11 +56,11 @@
+   if high && !consolidate then 512 else 1024
+
+-/-- Shared query and grinding counts for the two settlement keys. -/
+-abbrev rootQueries : Nat := 20
++/-- Experimental 16-slot settlement key. -/
++abbrev rootQueries : Nat := 22
+ def rootPowBits : Nat := 24
+
+ /-- Word-aligned scratch intervals for transcript queries and their sort permutation. -/
+ def rootIndexBase : Nat := 0x2a0
+-def rootPermutationBase : Nat := 0x520
++def rootPermutationBase : Nat := 0x560
+
+ def rootQueryOffset : Nat := 25372
+@@ -69,10 +69,10 @@
+
+ /-- Four wide powers of α use ten words each, before the adjacent ladder. -/
+-def rootAlphaBase : Nat := 0x940
++def rootAlphaBase : Nat := 0x9c0
+ def rootLadderBase : Nat := rootAlphaBase + 4 * 10 * 32
+
+ /-- The root verifier keeps the fold on the stack. The row precedes the β weights. -/
+-def rootRowBase : Nat := 0x4980
+-def rootWeightsBase : Nat := 0x4a60
++def rootRowBase : Nat := 0x4b80
++def rootWeightsBase : Nat := 0x4c60
+
+ /-- Inverse fourth and eighth roots used by the unrolled butterflies. -/
+--- a/formal-verification/hash-based/arklib/SealStark/RootClaimIndices.lean
++++ b/formal-verification/hash-based/arklib/SealStark/RootClaimIndices.lean
+@@ -6,6 +6,6 @@
+ # Common transcript indices of the 16-slot verifier
+
+-The last twenty raw 32-bit draws are masked to 24 bits and stored at M_IDX.
+-Stage 6 copies those 640 bytes into two Keccak preimages. The destination
++The last twenty-two raw 32-bit draws are masked to 24 bits and stored at M_IDX.
++Stage 6 copies those 704 bytes into two Keccak preimages. The destination
+ in the input claim is byte 96, while the FRI claim starts its indices at byte
+ 256. The path checker loads a full big-endian word at either destination.
+@@ -46,5 +46,5 @@
+ theorem destinations :
+     32 * rootCount false = 96 ∧ 32 * rootCount true = 256 ∧
+-    32 * VerifierMul.rootQueries = 640 ∧
++    32 * VerifierMul.rootQueries = 704 ∧
+     VerifierMul.rootIndexBase + 32 * VerifierMul.rootQueries =
+       VerifierMul.rootPermutationBase := by decide
+--- a/seal-pool/packages/contracts/deployments/profiles/ethereum.json
++++ b/seal-pool/packages/contracts/deployments/profiles/ethereum.json
+@@ -147,9 +147,9 @@
+       "ConsolidateP100TData": "0x5705d0494b8dbfa30d45b690c03aef386982b150f7f0c956c41d5a3e40f13636",
+       "ConsolidateVerifierP100T": "0x376e897a123d5dc429b0b7419cd523b6cb5f81fb14f506c2e41ebf9efc027e18",
+-      "RootTransact16P100Data0": "0xd5ee4e01f6a21634a404a04c0fa7f2d794ba86be37fbbc90c4ddeec193219403",
++      "RootTransact16P100Data0": "0x65e7d3f5394396ff058e700a50c3faa14b62be49bbf522542babe0eb29d53aff",
+       "RootTransact16P100Data1": "0x8ed011841e5f6972c604f50a6c8e38f14c3cf4bbc0e867014e4a8fa3bc93545c",
+       "RootTransact16P100Data2": "0x3abb556a40be476625f3873e0d39211277d3932008c20286244e4cbbc20afc31",
+-      "RootVerifierTransact16P100": "0x7c935714e328d4d334068013274e87bdd482640f079486756994717c295b5119",
+-      "BatchSettlement": "0x905b7324136b8152447bca1e7b4a5d8e73ebe585b11b2840dfa3760ea327b35a",
++      "RootVerifierTransact16P100": "0x540ec400e9e6fcbe8facbd5a26c9cddc596ad4bed4a87983cdeb86eb5ac48ca9",
++      "BatchSettlement": "0xafea6c71491791104b06747de11b3616ced4a8bba071223afea1e08e3da197b9",
+       "SealPool": "0xbe5c81a722008876ad363eb20ee2093fb04b05d1c26b4463ae2144ad9209043b",
+       "IntentAdapter": "0xbc43dafafde1c059d442c82cce74464905d1249572ddf2a5e9aec11b74055fea",

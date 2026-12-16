@@ -298,6 +298,11 @@ test-pool-e2e: setup-contracts
 test-pool-e2e-batch: setup-contracts
     scripts/hash-based/e2e-batch.sh
 
+# Compare 20 and 22 root queries on the same client proofs. Pass active slot counts, e.g. 16 7.
+[group('prover')]
+review-v1-root *counts:
+    benchmarks/v1-root22/review.sh "$@"
+
 # Mainnet-fork suites. They use ETHEREUM_MAINNET_RPC, else the Ethereum profile's public RPC.
 
 # Deploy the hash-based stack on an Anvil mainnet fork, list its positions, check sizes and gas.
