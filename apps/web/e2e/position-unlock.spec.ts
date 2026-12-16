@@ -356,26 +356,24 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
   expect(extension.signatures()).toBe(0);
 });
 
-test("Deposit asks for an account first, then opens the token picker", async ({
+test("Desktop signup leaves the account open until Deposit opens the token picker", async ({
   page,
   context,
 }) => {
   const wallet = await accountWallet(context);
   await installPool(page, mock);
   await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
-  // No account yet: the top button creates one, and the deposit opens once it exists.
   const banner = page.getByRole("banner");
-  await expect(
-    banner.getByRole("button", { name: "Deposit", exact: true }),
-  ).toHaveCount(0);
+  const deposit = banner.getByRole("button", { name: "Deposit", exact: true });
+  await expect(deposit).toHaveCount(0);
   await createAccount(page, {
-    opener: banner.getByRole("button", { name: "Create account", exact: true }),
+    opener: page.getByRole("button", { name: "Create account", exact: true }),
   });
   const modal = page.getByRole("dialog", { name: "Deposit", exact: true });
-  await expect(modal).toBeVisible();
-  await expect(
-    banner.getByRole("button", { name: "Deposit", exact: true }),
-  ).toBeVisible();
+  await expect(deposit).toBeVisible();
+  await expect(modal).toHaveCount(0);
+  await openOverviewDeposit(page);
+  await expect(deposit).toBeVisible();
   await modal.evaluate((dialog) =>
     dialog.setAttribute("data-deposit-dialog", "original"),
   );
@@ -1002,18 +1000,20 @@ for (const [width, theme] of [
       await expect(title).toHaveText("Overview");
       await page.evaluate(() => document.fonts.ready);
       if (mode === "sepolia") {
-        // Sepolia asks for an account before the first deposit; the deposit then opens itself.
         await createAccount(page, {
-          opener: page
-            .getByRole("banner")
-            .getByRole("button", { name: "Create account", exact: true }),
+          opener: page.getByRole("button", {
+            name: "Create account",
+            exact: true,
+          }),
         });
         const opened = page.getByRole("dialog", {
           name: "Deposit",
           exact: true,
         });
-        await expect(opened).toBeVisible();
-        await opened.getByRole("button", { name: "Close dialog" }).click();
+        if (width <= 760) {
+          await expect(opened).toBeVisible();
+          await opened.getByRole("button", { name: "Close dialog" }).click();
+        } else await expect(opened).toHaveCount(0);
       }
       const layout: Record<string, unknown> = {};
       for (const name of [

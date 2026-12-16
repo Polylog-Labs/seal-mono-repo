@@ -31,6 +31,7 @@ import { AccountAvatar } from "./account/AccountAvatar";
 import { selectedAccount } from "../account-access";
 import { useUnlockTarget } from "../saved-accounts";
 import { BootScreen } from "./BootScreen";
+import { useMacApp } from "../platform/use-mac-app";
 import type { MacAction } from "../platform/mac-menu";
 import { currentLocale, en, plural, say, t } from "../../../shared/i18n/core";
 import "./app-shell.css";
@@ -667,25 +668,9 @@ function useNavFit(
   };
 }
 
-/** iPads can identify as a Mac in WebKit. Only the native host knows the platform. */
 function useMacLayout() {
-  const [mac, setMac] = useState(false);
+  const mac = useMacApp();
   const [wide, setWide] = useState(false);
-  useEffect(() => {
-    if (import.meta.env.VITE_SHELL !== "app") return;
-    let live = true;
-    void import("../platform/native")
-      .then((native) => native.nativeInfo())
-      .then(
-        (info) => {
-          if (live) setMac(info.os === "macos");
-        },
-        () => {},
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
   useLayoutEffect(() => {
     if (!mac) return;
     const query = matchMedia("(min-width: 1021px)");

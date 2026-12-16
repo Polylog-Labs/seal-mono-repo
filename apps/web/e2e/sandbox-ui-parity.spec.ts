@@ -286,13 +286,13 @@ async function expectNetworkUi(page: Page, offers: { limitOrders: boolean }) {
     ).toBeEnabled();
   } else {
     await expect(
-      page.getByRole("heading", {
-        name: "Deposit assets to start using your shielded account",
-      }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Deposit assets", exact: true }),
+      page.getByRole("button", { name: "Create account", exact: true }),
     ).toBeEnabled();
+    await expect(
+      page.getByRole("button", {
+        name: /^(Get started|Deposit|Deposit assets)$/,
+      }),
+    ).toHaveCount(0);
   }
   await expect(
     page.getByRole("button", {

@@ -777,25 +777,6 @@ main {
 .peace-text > .button {
   margin-top: 18px;
 }
-/* A longer invitation: a smaller heading over wider lines. */
-.peace-card-long .peace-text h2 {
-  max-width: 18ch;
-  font-size: clamp(24px, 2vw, 30px);
-}
-.peace-card-long .peace-text p {
-  max-width: 42ch;
-}
-.peace-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 18px;
-}
-.peace-actions .text-button {
-  margin-top: 0;
-  text-align: left;
-}
 .peace-text .peace-dismiss {
   position: absolute;
   top: 18px;

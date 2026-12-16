@@ -139,8 +139,9 @@ for (const width of widths)
         "Balance locked",
       );
       await expect(
-        page.getByRole("heading", {
-          name: "Deposit assets to start using your shielded account",
+        page.getByRole("button", {
+          name: "Create account",
+          exact: true,
         }),
       ).toHaveCount(0);
       const locked = await openAccountDock(

@@ -7,6 +7,7 @@ import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
 import {
   accountDock,
+  accountSignup,
   DEVICE_PASSWORD,
   shot,
   unlockAccount,
@@ -81,7 +82,7 @@ async function background(page: Page) {
 }
 
 async function startPasswordSetup(page: Page) {
-  await page.getByRole("button", { name: "Get started", exact: true }).click();
+  await accountSignup(page).click();
   const dock = accountDock(page);
   const password = dock.getByRole("button", { name: "Use device password" });
   if (await password.isVisible()) await password.click();
@@ -267,9 +268,7 @@ for (const method of ["Face ID", "password"]) {
       await installPool(page, mock);
       const dock = accountDock(page);
       if (biometric) {
-        await page
-          .getByRole("button", { name: "Get started", exact: true })
-          .click();
+        await accountSignup(page).click();
         await dock
           .getByRole("button", { name: "Continue with Face ID" })
           .click();
@@ -544,9 +543,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       );
     }, method);
     await installPool(page, mock);
-    await page
-      .getByRole("button", { name: "Get started", exact: true })
-      .click();
+    await accountSignup(page).click();
     const dock = accountDock(page);
     const start = dock.getByRole("button", { name: "Continue with " + method });
     await expect(start).toBeVisible();
@@ -628,9 +625,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
         .getByRole("button", { name: "Overview" })
         .click();
     else await navigateMobile(page, "Overview");
-    await expect(
-      page.getByRole("button", { name: "Get started", exact: true }),
-    ).toBeVisible();
+    await expect(accountSignup(page)).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Unlock account", exact: true }),
     ).toHaveCount(0);

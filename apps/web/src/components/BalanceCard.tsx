@@ -80,7 +80,12 @@ export interface BalanceCardProps {
   /** Opens or unlocks the account from the locked balance. */
   onLockedClick?: () => void;
   /** First visit only. Open signup directly without asking for a deposit. */
-  welcome?: { create: () => void; restore: () => void; disabled: boolean };
+  welcome?: {
+    desktop: boolean;
+    create: () => void;
+    restore: () => void;
+    disabled: boolean;
+  };
   rateSource?: string;
   exampleRate?: boolean;
   /** Public TVL grows before the account yield fee is collected. */
@@ -177,7 +182,6 @@ export function BalanceCard(props: BalanceCardProps) {
     </div>
   );
   const firstVisit = locked && !loading && !pool && welcome;
-  const invitation = (mobile || appShell) && firstVisit;
   const figure =
     disconnected && !hidden && !pool ? (
       <LiveBalance
@@ -190,13 +194,16 @@ export function BalanceCard(props: BalanceCardProps) {
       skeleton
     ) : firstVisit ? (
       <div className="balance-welcome">
-        <h3 data-testid="private-balance">{say(unavailableLabel)}</h3>
+        {!firstVisit.desktop && (
+          <h3 data-testid="private-balance">{say(unavailableLabel)}</h3>
+        )}
         <button
           type="button"
           onClick={firstVisit.create}
           disabled={firstVisit.disabled}
         >
-          {t("Get started")} <ArrowRight size={17} aria-hidden="true" />
+          {firstVisit.desktop ? t("Create account") : t("Get started")}{" "}
+          <ArrowRight size={17} aria-hidden="true" />
         </button>
       </div>
     ) : locked && onLockedClick ? (
@@ -266,7 +273,7 @@ export function BalanceCard(props: BalanceCardProps) {
     >
       <FlowingBackground variant={pool ? "pool" : "account"} />
       <div className="card-top">
-        {invitation ? (
+        {firstVisit ? (
           <>
             <img
               className="balance-welcome-art"
@@ -386,9 +393,9 @@ export function BalanceCard(props: BalanceCardProps) {
           </>
         )}
       </div>
-      {invitation && <LegalLinks />}
+      {firstVisit && <LegalLinks />}
       {props.unavailableAction ||
-        (!compact && !((mobile || appShell) && locked) && (
+        (!compact && !firstVisit && !((mobile || appShell) && locked) && (
           <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
         ))}
     </section>

@@ -28,8 +28,6 @@ import { SettingsSections } from "./SettingsPage";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
-import { useMobileLayout } from "../../../shared/use-phone-layout";
-import { appShell } from "../platform/shell";
 import { useDeployments } from "../deployment-context";
 import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
@@ -51,7 +49,6 @@ export function AccountWelcome({
   stats,
   illustration = illustrations.overview,
   onDismiss,
-  long = false,
   allClear = false,
 }: {
   title: string;
@@ -61,13 +58,11 @@ export function AccountWelcome({
   stats?: { label: string; value: string }[];
   illustration?: string;
   onDismiss?: () => void;
-  /** A longer title and text: a smaller heading and wider lines. */
-  long?: boolean;
   allClear?: boolean;
 }) {
   return (
     <section
-      className={`peace-card${long ? " peace-card-long" : ""}`}
+      className="peace-card"
       data-all-clear={allClear || undefined}
       aria-live="polite"
     >
@@ -164,21 +159,16 @@ function TrySandbox({ disabled }: { disabled: boolean }) {
   );
 }
 
-/** Keep signup and recovery in view on mobile, including in landscape. */
+/** Keep recovery and the sandbox available alongside the signup card. */
 export function FirstVisit({
   testnet,
-  deposit,
   open,
   disabled,
-  illustration,
 }: {
   testnet: boolean;
-  deposit: () => void;
   open: () => void;
   disabled: boolean;
-  illustration: string;
 }) {
-  const mobile = useMobileLayout();
   const options = (
     <button className="text-button" disabled={disabled} onClick={open}>
       <span>
@@ -191,29 +181,10 @@ export function FirstVisit({
       </span>
     </button>
   );
-  if (!mobile && !appShell)
-    return (
-      <AccountWelcome
-        long
-        badge={t("PRIVATE SAVINGS")}
-        title={t("Deposit assets to start using your shielded account")}
-        description={t(
-          "Your assets earn yield while they stay private. Swap, send or withdraw them privately whenever you like, with 0% protocol fees on deposits, transfers and withdrawals.",
-        )}
-        illustration={illustration}
-        action={
-          <div className="peace-actions">
-            <button className="button primary" onClick={deposit}>
-              {t("Deposit assets")}
-            </button>
-            {options}
-          </div>
-        }
-      />
-    );
   const NetworkIcon = testnet ? FlaskConical : ShieldCheck;
   return (
     <section className="account-intro" aria-label={t("Before you start")}>
+      <TrySandbox disabled={disabled} />
       <div>
         <NetworkIcon aria-hidden="true" size={21} />
         <div>
@@ -227,7 +198,6 @@ export function FirstVisit({
           </p>
         </div>
       </div>
-      <TrySandbox disabled={disabled} />
       <div>
         <KeyRound aria-hidden="true" size={21} />
         <div>

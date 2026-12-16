@@ -459,6 +459,7 @@ import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
 import { FileExportButton } from "./components/FileExportButton";
 import { appShell } from "./platform/shell";
+import { useMacApp } from "./platform/use-mac-app";
 import { useMobileLayout, usePhoneLayout } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
@@ -7688,11 +7689,15 @@ export function PositionApp({
       (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
   const mobile = useMobileLayout();
+  const mac = useMacApp();
   const signedOutOverview = !access.session && (mobile || appShell);
   const savedLocked =
     !access.session &&
     !accountOpening &&
     (access.accounts.length > 0 || (appShell && !!appCopies));
+  const firstVisit = !access.session && !accountOpening && !savedLocked;
+  // A narrow Mac window still uses the single desktop signup action.
+  const desktopSetup = firstVisit && (mac || !mobile);
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
@@ -7799,8 +7804,9 @@ export function PositionApp({
       }
       onLockedClick={accountBusy ? undefined : unlock}
       welcome={
-        !access.session && !accountOpening && !savedLocked
+        firstVisit
           ? {
+              desktop: desktopSetup,
               create: () => setAccountPanel("create"),
               restore: () => setAccountPanel("restore"),
               disabled: accountBusy,
@@ -7908,10 +7914,8 @@ export function PositionApp({
       accountOpening ? null : (
         <FirstVisit
           testnet={![1, 8453].includes(config.fork?.chainId ?? config.chainId)}
-          deposit={() => openAction("deposit")}
           open={unlock}
           disabled={accountBusy}
-          illustration={welcomeArt(illustrations.transfer)}
         />
       )
     ) : status.kind === "locked" ? (
@@ -9427,22 +9431,24 @@ export function PositionApp({
       depositAction={
         access.session || access.state === "opening-local"
           ? "deposit"
-          : access.accounts.length > 0
+          : savedLocked
             ? "unlock"
             : "create"
       }
       onDeposit={
-        busy
+        busy || (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
-              if (access.session || access.state === "opening-local") {
+              if (desktopSetup) {
+                setAccountPanel("create");
+              } else if (access.session || access.state === "opening-local") {
                 showDeposit(() => navigate("shield"));
               } else {
                 openAction("deposit");
               }
             }
       }
-      walletButton={walletButton}
+      walletButton={mac && !access.session ? null : walletButton}
       notifications={
         <NotificationsMenu
           session={session}
@@ -9479,16 +9485,21 @@ export function PositionApp({
             <AccountOverview
               balance={accountBalance}
               quickActions={
-                <QuickActions
-                  disabled={busy}
-                  onAction={(action) => {
-                    if (action !== "deposit") quickPages.go(action);
-                    else if (access.session || access.state === "opening-local")
-                      showDeposit(() => navigate("shield"));
-                    // An account comes first: create or unlock one, and the deposit follows.
-                    else openAction("deposit");
-                  }}
-                />
+                desktopSetup ? null : (
+                  <QuickActions
+                    disabled={busy}
+                    onAction={(action) => {
+                      if (action !== "deposit") quickPages.go(action);
+                      else if (
+                        access.session ||
+                        access.state === "opening-local"
+                      )
+                        showDeposit(() => navigate("shield"));
+                      // An account comes first: create or unlock one, and the deposit follows.
+                      else openAction("deposit");
+                    }}
+                  />
+                )
               }
               welcome={
                 <>

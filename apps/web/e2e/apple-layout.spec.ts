@@ -10,7 +10,12 @@ import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
-import { accountDock, shot, unlockAccount } from "./fixtures/account-setup";
+import {
+  accountDock,
+  accountSignup,
+  shot,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 
 test.beforeEach(async ({ page }, info) => {
@@ -23,7 +28,10 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
 }, info) => {
   await installPool(page, mock);
   const card = page.locator(".overview-top .balance-card");
-  const start = card.getByRole("button", { name: "Get started" });
+  const start = accountSignup(page);
+  await expect(start).toHaveAccessibleName(
+    info.project.name === "macOS" ? "Create account" : "Get started",
+  );
   await expect(start).toBeInViewport({ ratio: 1 });
   await expect(
     card.getByRole("button", { name: "Restore with recovery words" }),
@@ -31,6 +39,19 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
   if (info.project.name === "macOS") {
     await expect(page.locator(".mac-sidebar")).toHaveCSS("position", "fixed");
     await expect(page.locator(".balance-card")).toBeInViewport({ ratio: 1 });
+    const initial = page.viewportSize()!;
+    for (const width of [initial.width, 800, 380]) {
+      await page.setViewportSize({ width, height: initial.height });
+      await expect(
+        page.getByRole("button", {
+          name: /^(Create account|Get started|Deposit|Deposit assets|Connect wallet)$/,
+        }),
+      ).toHaveCount(1);
+      await expect(start).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".try-sandbox")).toBeVisible();
+    }
+    await page.setViewportSize(initial);
+    await expect(page.locator(".mac-sidebar")).toBeVisible();
   }
   await expect(page.locator(".overview-assets, .activity-panel")).toHaveCount(
     0,
@@ -70,7 +91,7 @@ test(
   { tag: "@app" },
   async ({ page }) => {
     await installPool(page, mock);
-    await page.getByRole("button", { name: "Get started" }).click();
+    await accountSignup(page).click();
     const dock = accountDock(page);
     const advanced = dock.getByRole("button", {
       name: "Advanced: use my own recovery words",
@@ -126,7 +147,7 @@ test(
       "data-relayer",
       "waiting",
     );
-    await page.getByRole("button", { name: "Get started" }).click();
+    await accountSignup(page).click();
     const dock = accountDock(page);
     await expect(dock).toBeVisible();
     await page.evaluate(() =>
@@ -178,8 +199,8 @@ test("network picker only offers usable destinations and can return from the dem
   await expect(network("Sepolia")).toBeVisible();
   if (info.project.name === "macOS")
     await expect(page.locator(".environment-mode-pill")).toHaveText("Testnet");
-  await expect(balance).not.toContainText("$31,415");
-  await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
+  await expect(accountSignup(page)).toBeVisible();
+  await expect(page.getByText(/\$31,415/)).toHaveCount(0);
 });
 
 test("the seal ring gives one light impact per pull at the refresh threshold", async ({
@@ -292,9 +313,8 @@ test("a first visit can try a demo without a wallet or network access", async ({
   await expect(demo).toHaveCount(0);
   await page.goBack();
   await expect(demo).toBeVisible();
-  await expect(page.getByTestId("private-balance")).not.toContainText(
-    "$31,415",
-  );
+  await expect(accountSignup(page)).toBeVisible();
+  await expect(page.getByText(/\$31,415/)).toHaveCount(0);
 });
 
 test(

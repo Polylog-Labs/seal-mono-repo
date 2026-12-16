@@ -350,19 +350,7 @@
   }
 }
 
-/* ---------- The welcome card on a phone ----------
-   "Already have an account? Open or restore it" ran on one line into the seals' picture. It wraps
-   within the text column, and the picture is a little smaller, so the two keep clear. */
 @media (max-width: 760px) {
-  :root .peace-actions .text-button {
-    max-width: 100%;
-    white-space: normal;
-    text-align: left;
-    line-height: 1.35;
-  }
-  :root .peace-actions .peace-link-action {
-    display: block;
-  }
   :root .peace-card .privacy-mascot {
     width: 42%;
     max-width: 150px;

@@ -19,6 +19,11 @@ export async function shot(page: Page, name: string) {
   });
 }
 
+export const accountSignup = (page: Page) =>
+  page
+    .locator(".balance-card")
+    .getByRole("button", { name: /^(Create account|Get started)$/ });
+
 export const accountDock = (page: Page) => page.locator(".modal.account-dock");
 
 /**
