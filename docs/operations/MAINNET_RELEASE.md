@@ -271,6 +271,51 @@ just full-e2e-test --binaries "$dir" hash-based-batch.spec.ts --grep "a group of
 
 Check that the group payment test ran to settlement. A skipped test leaves this check open. Allow at least 6 GB of free space for the batch prover. Save `.local/app-ui-e2e/rfq-builder.json` after each builder drill, before starting the next one. Check that the retry after restart settled both payments once and that expiry instead left both inventories intact and repaired the unused nonce. Measure inclusion with the selected public network operators separately.
 
+#### Record the exact Solidity and cryptography candidate
+
+Use one clean checkout for the review and deployment. Run `just install`,
+`just check-ethereum-build`, `just build-contracts`, `just build-stark-cli`
+and `just check-recursion-vendor`. Keep the following output local until
+the release owner approves publication.
+
+```sh
+mkdir -p .local/review
+python3 -B scripts/hash-based/test_ethereum_review.py
+python3 -B scripts/hash-based/audit-ethereum-verifiers.py --candidate > .local/review/source.json
+```
+
+The source report requires no RPC or signer. It names the Git commit
+and tree, the generator and prover pins, the 16-slot key, and the direct
+transact and consolidate constants and data. For each of the 13 roles it
+records compiler settings, compiler input hashes, creation code hashes
+and immutable targets and locations. The five data contracts return table
+bytes from their constructors. Their hashes cover those bytes. The other
+runtime hashes cover templates before address substitution. The envelope
+inventory identifies five dependency locks and the memo and X-Wing code
+paths to review against the [hybrid encryption analysis](../../releases/qualification/pq-encryption/release-review.md).
+
+After deployment on a fork or L1, run the comparison below with
+`--candidate --run "$run"`. This additionally requires the receipt
+revision to equal the clean checkout and checks each linked runtime.
+Keep the environment, block hash and input digest with the comparison.
+`--run` alone remains available for comparisons across revisions.
+
+| Record separately for [#127](https://github.com/Polylog-Labs/seal-mono-repo/issues/127) | What the release owner needs |
+| --- | --- |
+| Code and measurements | Source and runtime reports from the same revision, signed build inputs, executed routes, receipt and payout reconciliation, skip and retry cases, and launch-host measurements. Keep fork evidence separate from live evidence. |
+| Conditional results | Name the theorem, model, query budget and outstanding premises. The interactive estimate leaves the joint Fiat–Shamir and local extractor bounds open in [#270](https://github.com/Polylog-Labs/seal-mono-repo/issues/270). |
+| Solidity custody | Record the independent review of asset backing, share conversion, fees, nullifiers, skipped and deferred payouts, privileged roles and direct exits. Include the findings and the revision used to retest them in [#3](https://github.com/Polylog-Labs/seal-mono-repo/issues/3). |
+| Cryptography and privacy | Record the reviewed Plonky3 changes and SEAL adapters, Poseidon1 roles, AIR and verifier correspondence, transcript hiding including retries, and recipient anonymity, classical and quantum assumptions, key commitment, authenticated headers, recovery, padding and metadata visibility for the [#23 envelope review](https://github.com/Polylog-Labs/seal-mono-repo/issues/23). Identify exclusions. |
+| Decisions | For each enabled route record the independent reviewer, reviewed commit, evidence, remaining assumptions, disposition, release owner and decision date. The generated reports contain no approvals. |
+
+Repeat the affected review when the corresponding source, dependency,
+compiler, prover, key, transcript, envelope or deployment configuration
+changes. Rebuild and compare new bytecode and immutable links after a
+change to any of their inputs. Repeat custody and privacy checks for
+changed routes. Use `just compare-release-sources` to identify differences
+against the reviewed revision. Preserve the prior evidence and link the
+new results to the change.
+
 #### Rebuild and compare the L1 verifiers
 
 From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.
