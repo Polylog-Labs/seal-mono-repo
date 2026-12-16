@@ -101,6 +101,37 @@ reproduction leaves the following work for an independent reviewer.
 | Preprocessing and root wiring | `OneToOne::new`, the W and R statement selectors and [RecAir](../../crates/seal-agg/src/recair.rs) |
 | Dependency scope | The [standalone manifest](../../vendor/p3-recursion-3a69ba6/Cargo.toml), upstream implementations, feature selection and the separate FRI and Merkle [patches](../../vendor/PATCHES.md) |
 
+### Reproduce the FRI and Merkle patches
+
+Run `just check-prover-vendor` from a clean release checkout. It includes
+the recursion check above. For [FRI](https://crates.io/crates/p3-fri/0.9.0-rc.2)
+and the [Merkle tree](https://crates.io/crates/p3-merkle-tree/0.9.0-rc.2)
+the lockfile resolves each package to a local directory. The comparison
+therefore pins the published archive checksums separately. It reads the
+archives from Cargo's registry cache or downloads missing archives from
+`static.crates.io`. For a fully offline run, fill the Cargo cache as
+above and point `SEAL_P3_ARCHIVES` at the directory holding both original
+`.crate` files.
+
+The check verifies the upstream revision recorded in each archive,
+replays both patches in temporary directories and compares every
+file, including the standalone manifests and the licenses from the
+[upstream revision](https://github.com/Plonky3/Plonky3/tree/fe5e46d755b8a7d9069778361e21b33e5978b377).
+Record both archive and patch hashes with the release commit.
+
+The check also compares Cargo's normal dependencies for the Linux
+batch prover and both WebAssembly configurations. Select
+`--package seal-stark-cli --bin seal-stark` in the virtual workspace.
+Selecting only the binary lets Cargo enable the browser's
+`seal-core/compact-prover` feature in the native build. The native package
+uses parallel recursion. Both browser profiles use compact proving and
+only the threaded browser enables parallel iteration. The three builds
+include the lazy LDE support in FRI.
+
+A feature change requires rebuilding the affected binaries, comparing
+the two independent Linux builds and repeating qualification on the launch
+host. A source comparison alone leaves behavior and performance open.
+
 ## The manifest
 
 [`manifest.ts`](manifest.ts) writes one JSON document:

@@ -215,6 +215,11 @@ check-generated: generate-verifiers build-contracts
 check-recursion-vendor:
     python3 -B scripts/hash-based/test_recursion_vendor.py
 
+# Check all three vendor patches and the native and browser dependency graphs.
+[group('prover')]
+check-prover-vendor: check-recursion-vendor
+    python3 -B scripts/hash-based/test_prover_vendor.py
+
 # Compare all six root interpreter programs to scalar arithmetic. Use SEAL_TEST_SEED to replay.
 [group('prover')]
 test-root-arithmetic:

@@ -460,6 +460,35 @@ test("native builds stage the same committed files at the same path in both chec
   assert.ok(!existsSync(first));
 });
 
+test("native builds select the release package before resolving features", async () => {
+  const { nativeCargoArgs, nativeNames, nativeTarget } = await import(
+    "../../build/release-native.ts"
+  );
+  const packages = {
+    seal: ["seal-cli", "seal-cli"],
+    "seal-intent-service": ["intent-service-rs", "seal-intent-service"],
+    "seal-stark": ["crates", "seal-stark-cli"],
+  };
+  for (const name of nativeNames) {
+    const [workspace, pkg] = packages[name];
+    assert.deepEqual(nativeCargoArgs(name, "build-dir"), [
+      "build",
+      "--release",
+      "--locked",
+      "--target",
+      nativeTarget,
+      "--manifest-path",
+      `${workspace}/Cargo.toml`,
+      "--package",
+      pkg,
+      "--bin",
+      name,
+      "--target-dir",
+      "build-dir",
+    ]);
+  }
+});
+
 async function nativeFixture(t: import("node:test").TestContext) {
   const { nativeNames, nativeInventory, pathMappings } = await import(
     "../../build/release-native.ts"
