@@ -298,7 +298,7 @@ test(
   },
 );
 
-test("the seal ring gives progressively stronger impacts only as the pull advances", async ({
+test("the seal ring gives fourteen stronger bumps while advancing and one full impact", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -324,17 +324,17 @@ test("the seal ring gives progressively stronger impacts only as the pull advanc
   await gesture("start", 28, "cancel");
   await gesture("start", 28);
   await expect(html).not.toHaveAttribute("data-impacts");
-  await gesture(29, 58, 87, 116);
-  if (ios)
-    await expect(html).toHaveAttribute("data-impacts", "0.12,0.17,0.23,0.29");
+  // The first 28px are still quiet. Then the ring ticks every 1/16 turn.
+  const halfway = "0.24,0.29,0.34,0.39,0.44,0.48,0.52";
+  await gesture(29, 44, 58, 73, 87, 102, 116);
+  if (ios) await expect(html).toHaveAttribute("data-impacts", halfway);
   // A resting finger, easing back and crossing the same detent stay silent.
   await gesture(116, 116, 90, 118, 116);
-  if (ios)
-    await expect(html).toHaveAttribute("data-impacts", "0.12,0.17,0.23,0.29");
-  await gesture(145, 174, 203, 231);
+  if (ios) await expect(html).toHaveAttribute("data-impacts", halfway);
+  await gesture(131, 145, 160, 174, 189, 203, 218, 231);
   await expect(ring).toBeVisible();
   await expect(ring).not.toHaveClass(/is-ready/);
-  const bumps = "0.12,0.17,0.23,0.29,0.36,0.44,0.54";
+  const bumps = halfway + ",0.56,0.6,0.64,0.68,0.72,0.76,0.8";
   if (ios) await expect(html).toHaveAttribute("data-impacts", bumps);
   await expect(html).not.toHaveAttribute("data-vibrations");
   await gesture(232);

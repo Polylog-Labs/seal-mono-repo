@@ -5,8 +5,12 @@ import "./pull-to-refresh.css";
 
 /** How far the page moves down (after resistance) for the ring to close. */
 const THRESHOLD = 116;
-/** Seven progressively stronger detents, then one firm impact at a full ring. */
-const IMPACTS = [0.12, 0.17, 0.23, 0.29, 0.36, 0.44, 0.54, 1];
+/** Sixteenths of the ring. Keep the first one silent so a small tug
+ * feels like scrolling, then give fourteen rising taps and a firm finish. */
+const IMPACTS = [
+  0, 0.24, 0.29, 0.34, 0.39, 0.44, 0.48, 0.52, 0.56, 0.6, 0.64, 0.68, 0.72,
+  0.76, 0.8, 1,
+];
 /** Where the page rests, the seal spinning, while the account syncs. */
 const REST = 76;
 /** The finger travels twice as far as the page: a pull, not a scroll. */
@@ -58,7 +62,9 @@ export function PullToRefresh({
       );
       if (step <= furthest) return;
       furthest = step;
-      if (impact) void impact(IMPACTS[step - 1]).catch(() => {});
+      const intensity = IMPACTS[step - 1];
+      if (!intensity) return;
+      if (impact) void impact(intensity).catch(() => {});
       else if (import.meta.env.VITE_SHELL !== "app" && step === IMPACTS.length)
         navigator.vibrate?.(10);
     };

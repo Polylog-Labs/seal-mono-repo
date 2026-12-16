@@ -88,7 +88,9 @@ mockIPC(
         };
       case "refresh_feedback": {
         const { intensity } = payload as { intensity: number };
-        device.impacts = [device.impacts, intensity].filter(Boolean).join(",");
+        device.impacts = device.impacts
+          ? `${device.impacts},${intensity}`
+          : String(intensity);
         if (device.noHaptics) throw new Error("Feedback unavailable");
         return;
       }
