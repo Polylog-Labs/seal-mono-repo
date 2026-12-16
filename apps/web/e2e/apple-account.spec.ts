@@ -170,8 +170,27 @@ test("recovery stays available when the first network sync fails", async ({
   const details = page.locator(".balance-retry details");
   await expect(details).toContainText(/RPC|network|request/i);
   await shot(page, info.project.name + "-Retry");
+  if (info.project.name === "macOS") {
+    // At the minimum window height, both the action and its explanation
+    // should be reachable without scrolling past the unavailable balance.
+    for (const width of [1280, 1021, 800, 380]) {
+      await page.setViewportSize({ width, height: 600 });
+      await expectReachable(retry);
+      await expectReachable(details.locator("summary"));
+      if (width > 760)
+        await expect(page.locator(".overview-top")).toBeInViewport({
+          ratio: 1,
+        });
+    }
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await shot(page, info.project.name + "-Retry");
+  }
   await details.locator("summary").click();
   await expect(details).toHaveAttribute("open", "");
+  expect(
+    await details.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
   await details.locator("summary").click();
   offline = false;
   await retry.click();

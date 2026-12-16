@@ -145,7 +145,32 @@
     padding-block: 15px 12px;
   }
   .app-shell[data-platform="macos"] .balance-card-spacer {
-    display: none;
+    flex-basis: 0;
+  }
+  /* Keep the failed sync and its retry together at the minimum window height. */
+  .app-shell[data-platform="macos"] .peace-card:has(.balance-retry) {
+    justify-content: center;
+    & .privacy-mascot {
+      display: none;
+    }
+    & .peace-text {
+      padding-block: 20px;
+      width: 100%;
+    }
+    & h2 {
+      max-width: none;
+      font-size: 23px;
+      letter-spacing: -0.025em;
+      margin-top: 12px;
+    }
+    & p {
+      max-width: 42ch;
+      color: var(--muted);
+    }
+    & .button {
+      white-space: normal;
+      max-width: 100%;
+    }
   }
   .app-shell[data-platform="macos"] .overview-top .peace-text .text-button {
     white-space: normal;
