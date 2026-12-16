@@ -2,9 +2,7 @@
  * The SEAL app's native commands (apps/native/src-tauri/src/lib.rs). Only an app build imports
  * this module (`appShell`, platform/shell.ts); the website never loads it.
  */
-// Load the layout with the host bridge, before the first native sidebar paints.
 import "./ios.css";
-import "./mac.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { StarkProofKind } from "../stark-prover";

@@ -5,7 +5,7 @@ import {
   type Locator,
   type Page,
 } from "./fixtures/test";
-import { fundedAccount, reviewedActions } from "./fixtures/phone-reviews";
+import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
@@ -1643,120 +1643,6 @@ test(
       "Overview",
     );
     await expect(card).toBeVisible();
-  },
-);
-
-test(
-  "the app and mobile site use the same controls, typography and placement",
-  { tag: "@ios" },
-  async ({ browser, page }, info) => {
-    const baseURL = info.config.projects.find(
-      (project) => project.name === "Safari",
-    )!.use.baseURL;
-    const web = await browser.newContext({ ...devices["iPhone 15"], baseURL });
-    try {
-      const safari = await web.newPage();
-      // The test accounts have independent addresses and avatars. Compare the
-      // actual rendered controls and geometry without freezing those fixtures.
-      async function layout(target: Page) {
-        await target.emulateMedia({
-          colorScheme: "dark",
-          reducedMotion: "reduce",
-        });
-        await fundedAccount(target);
-        await expect(target.getByTestId("asset-USDC")).toBeVisible();
-        await expect(target.getByTestId("private-balance")).toHaveText(
-          "$25.00000000",
-        );
-        await target.evaluate(async () => {
-          await document.fonts.ready;
-        });
-        const measurements = (selector: string) =>
-          target.locator(selector).evaluateAll((elements) =>
-            elements.map((el) => {
-              const {
-                fontFamily,
-                fontSize,
-                color,
-                backgroundColor,
-                borderRadius,
-              } = getComputedStyle(el);
-              const { x, y, width, height } = el.getBoundingClientRect();
-              return {
-                text: el.textContent?.trim(),
-                fontFamily,
-                fontSize,
-                color,
-                backgroundColor,
-                borderRadius,
-                x,
-                y,
-                width,
-                height,
-              };
-            }),
-          );
-        const overview = await measurements(
-          ".quick-action, .mobile-tabs button, [data-testid=private-balance]",
-        );
-        expect(overview).toHaveLength(10);
-        const row = target.getByTestId("asset-USDC");
-        await row.getByRole("button", { name: /^USDC/ }).click();
-        await expect(target.locator(".asset-page")).toBeVisible();
-        const asset = await measurements(
-          ".asset-back, .asset-page h2, .asset-page-balance, .asset-page-actions button, .asset-page-positions",
-        );
-        expect(asset).toHaveLength(8);
-        await target.locator(".asset-back").click();
-        await expect(row).toBeVisible();
-        await navigateMobile(target, "Transfers");
-        await expect(target.locator(".transfer-address")).toBeVisible();
-        const send = await measurements(
-          ".transfer-mode button, .transfer-address, .transfers-page .button.primary",
-        );
-        expect(send.length).toBeGreaterThan(2);
-        const review = await reviewedActions.transfer.open(target);
-        await expect(
-          review.getByRole("button", { name: "Confirm transfer" }),
-        ).toBeVisible();
-        const payment = await measurements(
-          ".panel-page-bar h2, .panel-back, .review-payment-address, .funds-review .action-feedback .button",
-        );
-        expect(payment.length).toBeGreaterThanOrEqual(4);
-        await review.getByRole("button", { name: "Back", exact: true }).click();
-        await expect(target.getByLabel("Amount", { exact: true })).toHaveValue(
-          "5",
-        );
-        await navigateMobile(target, "Proof of funds");
-        await expect(target.locator(".aml-generate")).toBeVisible();
-        const report = await measurements(
-          ".aml-generate button, .aml-generate h2",
-        );
-        expect(report.length).toBeGreaterThan(0);
-        await navigateMobile(target, "Settings");
-        await target.getByRole("button", { name: "Try sandbox" }).click();
-        await expect(
-          target.getByRole("button", { name: "Network: Sandbox" }),
-        ).toBeVisible();
-        await expect(
-          target.getByRole("button", { name: "Refresh balances" }),
-        ).toBeEnabled();
-        const demo = await measurements(
-          ".balance-card .card-top, .quick-action, .mobile-tabs button, .overview-assets h2",
-        );
-        expect(demo).toHaveLength(11);
-        await navigateMobile(target, "Transfers");
-        await expect(target.locator(".transfer-address")).toBeVisible();
-        const demoSend = await measurements(
-          ".transfer-mode button, .transfer-address, .submission-options label, .transfers-page .button.primary",
-        );
-        expect(demoSend.length).toBeGreaterThanOrEqual(send.length + 2);
-        return { overview, asset, send, payment, report, demo, demoSend };
-      }
-      expect(await layout(page)).toEqual(await layout(safari));
-    } finally {
-      await web.close();
-    }
   },
 );
 

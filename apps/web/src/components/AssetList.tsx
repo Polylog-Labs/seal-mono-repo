@@ -1,9 +1,5 @@
 import type { ReactNode } from "react";
-import { appShell } from "../platform/shell";
-import {
-  useMobileLayout,
-  usePhoneLayout,
-} from "../../../shared/use-phone-layout";
+import { usePhoneLayout } from "../../../shared/use-phone-layout";
 import { FinancialValue } from "./FinancialValue";
 import {
   ArrowUpFromLine,
@@ -130,7 +126,6 @@ export function AssetList({
   /** One row per asset in columns, as on a lending dashboard. */
   table?: boolean;
 }) {
-  const wholeRow = useMobileLayout() || appShell;
   const visibleAssets = holdingsOnly
     ? assets.filter(({ balance, pending }) => balance > 0 || (pending ?? 0) > 0)
     : assets;
@@ -196,20 +191,16 @@ export function AssetList({
                 <tr
                   key={asset.symbol}
                   data-testid={`asset-${asset.symbol}`}
-                  data-opens-asset={wholeRow || undefined}
+                  data-opens-asset
                   // The name is the accessible button. Extend its tap area to
                   // the rest of the row, keeping Earn yield independent.
-                  onClick={
-                    wholeRow
-                      ? (event) => {
-                          if (
-                            event.target instanceof Element &&
-                            !event.target.closest("button, a")
-                          )
-                            onSelect(asset.symbol);
-                        }
-                      : undefined
-                  }
+                  onClick={(event) => {
+                    if (
+                      event.target instanceof Element &&
+                      !event.target.closest("button, a")
+                    )
+                      onSelect(asset.symbol);
+                  }}
                 >
                   <td>
                     <button

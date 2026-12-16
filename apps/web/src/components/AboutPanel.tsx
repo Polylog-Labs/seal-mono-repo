@@ -6,12 +6,11 @@
  */
 import { useEffect, useState } from "react";
 import { DocumentationLink } from "./DocumentationLink";
+import { REPOSITORY } from "./GitHubLink";
 import { LegalLinks } from "./LegalLinks";
 import { appShell } from "../platform/shell";
 import type { NativeInfo } from "../platform/native";
 import { t } from "../../../shared/i18n/core";
-
-const REPOSITORY = "https://github.com/Polylog-Labs/seal-mono-repo";
 
 const meta = (name: string) =>
   document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);

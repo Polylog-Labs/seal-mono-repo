@@ -102,10 +102,8 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   await wallets(page, [["MetaMask", "io.metamask"]], 1500);
   await installPool(page, mock);
   const header = page.getByRole("banner");
-  const sections = page.locator(
-    "main :is(.balance-card, .account-intro, .assets-panel, .activity-panel)",
-  );
-  await expect(sections).toHaveCount(4);
+  const sections = page.locator("main :is(.balance-card, .account-intro)");
+  await expect(sections).toHaveCount(2);
   const layout = () =>
     sections.evaluateAll((cards) =>
       cards.map((card) => {
@@ -121,14 +119,14 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   await expect(
     header.getByRole("button", { name: "Connecting…" }),
   ).toBeDisabled();
-  await expect(sections).toHaveCount(4);
+  await expect(sections).toHaveCount(2);
   expect(await layout()).toEqual(before);
   await expect(
     header.getByRole("button", { name: /^MetaMask · 0x04e7…/i }),
   ).toBeVisible();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
-  await expect(sections).toHaveCount(4);
+  await expect(sections).toHaveCount(2);
   expect(await layout()).toEqual(before);
 });
 

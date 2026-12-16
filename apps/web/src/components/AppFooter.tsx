@@ -4,9 +4,10 @@ import { appShell } from "../platform/shell";
 import { DOCS } from "./DocumentationLink";
 import { XMark, X_URL } from "./XLink";
 import type { ShellNavigation } from "./use-shell-navigation";
+import { GitHubLink } from "./GitHubLink";
 
 export function AppFooter({ nav }: { nav: ShellNavigation }) {
-  const { items, navigate } = nav;
+  const { items, navigate, sidebar } = nav;
   return (
     <footer>
       <div className="footer-brand">
@@ -28,7 +29,7 @@ export function AppFooter({ nav }: { nav: ShellNavigation }) {
         ) : (
           <a href="/?page=gas">{t("Gas")}</a>
         )}
-        {!appShell && (
+        {!appShell && !sidebar && (
           <a href={DOCS} target="_blank" rel="noopener noreferrer">
             {t("Docs")} <ArrowUpRight size={12} aria-hidden="true" />
           </a>
@@ -42,6 +43,7 @@ export function AppFooter({ nav }: { nav: ShellNavigation }) {
           <XMark size={11} /> {"@sealpoolapp"}{" "}
           <ArrowUpRight size={12} aria-hidden="true" />
         </a>
+        {!appShell && <GitHubLink />}
       </nav>
     </footer>
   );

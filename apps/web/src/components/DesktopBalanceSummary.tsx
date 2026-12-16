@@ -63,7 +63,7 @@ function RateBasis({
   );
 }
 
-/** Labelled figures and their rate source. Pool and signed-out cards use these at any width. */
+/** Labelled figures and their rate source for the portfolio, pool, or reference rates. */
 export function DesktopBalanceSummary({
   rates,
   hidden,
@@ -83,6 +83,7 @@ export function DesktopBalanceSummary({
   rate,
   daily,
 }: BalanceCardProps & { rate?: string; daily: number }) {
+  if (locked) return null;
   const simulatedReserve = Boolean(referenceConfig?.testAssets);
   const rateEntries = Object.entries(rates ?? {});
   const assetApy = (asset: string) =>
@@ -92,7 +93,7 @@ export function DesktopBalanceSummary({
   return (
     <>
       <div className="balance-card-spacer" aria-hidden="true" />
-      {testnet && referenceConfig && !locked ? (
+      {testnet && referenceConfig ? (
         <MainnetReferenceYields config={referenceConfig} />
       ) : (
         <div className="balance-card-bottom">
@@ -109,8 +110,7 @@ export function DesktopBalanceSummary({
                       : t("Current net APY")}
             </span>
             <strong>
-              {loading ||
-              (ratesLoading && !locked && !unavailable && !disconnected) ? (
+              {loading || (ratesLoading && !unavailable && !disconnected) ? (
                 <span
                   className="balance-skeleton balance-skeleton-stat"
                   aria-hidden="true"
@@ -119,7 +119,7 @@ export function DesktopBalanceSummary({
                 <FinancialValue loading={rateEntries[0]?.[1] === "Loading…"}>
                   {say(rateEntries[0]?.[1] || "—")}
                 </FinancialValue>
-              ) : locked || unavailable || rate === undefined ? (
+              ) : unavailable || rate === undefined ? (
                 "—"
               ) : (
                 rate
@@ -146,7 +146,7 @@ export function DesktopBalanceSummary({
                 <FinancialValue loading={rateEntries[1]?.[1] === "Loading…"}>
                   {say(rateEntries[1]?.[1] || "0%")}
                 </FinancialValue>
-              ) : hidden || locked ? (
+              ) : hidden ? (
                 "••••"
               ) : ratesLoading && !unavailable ? (
                 <span
@@ -165,13 +165,13 @@ export function DesktopBalanceSummary({
               <span>{t("Privacy")}</span>
               <strong className="card-private">
                 <LockKeyhole size={15} />
-                {demo ? t("Demo") : locked ? t("Locked") : t("Shielded")}
+                {demo ? t("Demo") : t("Shielded")}
               </strong>
             </div>
           )}
         </div>
       )}
-      {!simulatedReserve && !locked && (
+      {!simulatedReserve && (
         <div className="yield-disclosure">
           {exampleRate ? (
             <span>{say(rateSource ?? "")}</span>

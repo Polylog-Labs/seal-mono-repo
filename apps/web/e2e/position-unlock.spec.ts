@@ -1,7 +1,6 @@
 import { expect, test, type Page, type Request } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
 import { serveAaveRates } from "./public-rates-fixture";
-import { navigateMobile } from "./mobile-navigation";
 import { accountWallet } from "./fixtures/account-wallet";
 import {
   accountCatalog,
@@ -673,8 +672,11 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   const hash = "#action=action=deposit&asset=NOPE&amount=1";
   await open(hash);
   await expect(
-    page.getByRole("button", { name: "Balance locked" }),
+    page.getByRole("button", { name: "Unlock account", exact: true }),
   ).toBeVisible();
+  await expect(page.getByTestId("private-balance")).toHaveText(
+    "Balance locked",
+  );
   expect(new URL(page.url()).hash).toBe(hash);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
@@ -977,15 +979,7 @@ for (const [width, theme] of [
     await installPool(page, mock);
     const title = page.getByRole("banner").getByRole("heading", { level: 1 });
     const navigate = async (name: string) => {
-      if (width < 760) await navigateMobile(page, name);
-      else
-        await (
-          name === "Settings"
-            ? page.getByRole("banner")
-            : page.getByRole("navigation", { name: "Main navigation" })
-        )
-          .getByRole("button", { name, exact: true })
-          .click();
+      await openPage(page, name);
       await expect(title).toHaveText(name);
     };
     const presentation = async (selector: string) =>

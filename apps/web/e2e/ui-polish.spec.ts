@@ -238,15 +238,10 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await page.setViewportSize({ width: 1024, height: 844 });
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".app-shell")).not.toHaveAttribute("inert", "");
-  // Every page is in the top bar or its overflow menu.
-  const header = page.locator("header");
-  const shown = await header
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button")
-    .count();
-  expect(shown).toBeGreaterThan(0);
-  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(10);
-  await header.getByRole("button", { name: "Settings", exact: true }).click();
+  // Rotation to a desktop width replaces More with the complete sidebar.
+  const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(sidebar.locator("button.nav-item")).toHaveCount(11);
+  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
   ).toBeFocused();

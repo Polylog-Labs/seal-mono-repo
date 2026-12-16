@@ -7,7 +7,7 @@ import { fundedSealPool } from "./fixtures/funded-pool";
 import { serveAaveRates } from "./public-rates-fixture";
 
 /** Widths the bar and pages must fit, including a browser beside a wallet's side panel. */
-const WIDTHS = [1600, 1280, 1100, 960, 768, 390] as const;
+const WIDTHS = [1600, 1280, 1100, 1021, 1020, 960, 768, 390] as const;
 const PAGES = [
   "Overview",
   "Shield",
@@ -97,7 +97,7 @@ async function open(page: Page, name: string, width: number) {
 }
 
 for (const width of WIDTHS) {
-  test(`the top bar fits ${width}px and folds the rest into the menu`, async ({
+  test(`navigation fits ${width}px and keeps every page reachable`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -109,7 +109,9 @@ for (const width of WIDTHS) {
     await page.evaluate(() => document.fonts.ready);
     const bar = await page.evaluate(() => {
       const header = document.querySelector<HTMLElement>("header.topnav")!;
-      const tabs = header.querySelector<HTMLElement>(".topnav-tabs")!;
+      const tabs = document.querySelector<HTMLElement>(
+        ".mac-sidebar, .topnav-tabs",
+      )!;
       const actions = header
         .querySelector(".topbar-actions")!
         .getBoundingClientRect();
@@ -133,7 +135,7 @@ for (const width of WIDTHS) {
     expect(bar.actionsRight).toBeLessThanOrEqual(width);
     const shown = await page
       .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("button")
+      .locator("button.nav-item")
       .evaluateAll((buttons) =>
         buttons
           .filter((button) => (button as HTMLElement).offsetParent !== null)
@@ -143,7 +145,23 @@ for (const width of WIDTHS) {
       name: width <= 760 ? "Quick settings" : "More",
       exact: true,
     });
-    if (width >= 1600) expect(shown).toEqual(PAGES);
+    if (width >= 1021) {
+      expect([...shown].sort()).toEqual(
+        [...PAGES, ...MORE_PAGES, "Settings"].sort(),
+      );
+      await expect(more).toHaveCount(0);
+      const nav = page.getByRole("navigation", { name: "Main navigation" });
+      await nav.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav.locator("button.nav-item:visible")).toHaveCount(
+        shown.length,
+      );
+      const settings = nav.getByRole("button", { name: "Settings" });
+      await settings.focus();
+      await page.keyboard.press("Enter");
+      await expect(title).toHaveText("Settings");
+      await expect(settings).toHaveAttribute("aria-current", "page");
+      return;
+    }
     // The sandbox keeps the same tools in More even when every main tab fits.
     expect(shown).toEqual(PAGES.filter((name) => shown.includes(name)));
     await expect(more).toBeVisible();

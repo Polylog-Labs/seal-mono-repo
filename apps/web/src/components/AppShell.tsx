@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { WifiOff } from "lucide-react";
 import { en, say, t } from "../../../shared/i18n/core";
+import { usePhonePage } from "../../../shared/use-phone-layout";
 import { registerDock } from "../dock";
 import { FirstFrame } from "../platform/FirstFrame";
 import { useMacApp } from "../platform/use-mac-app";
@@ -22,6 +23,7 @@ import {
 } from "./use-shell-navigation";
 import { useSidebar } from "./use-sidebar";
 import "./app-shell.css";
+import "./desktop.css";
 
 export function AppShell({
   config,
@@ -73,7 +75,8 @@ export function AppShell({
 }) {
   const online = useOnlineStatus();
   const mac = useMacApp();
-  const { sidebar, collapsed, toggle } = useSidebar(mac === true);
+  const desktop = !usePhonePage();
+  const { sidebar, collapsed, toggle } = useSidebar(desktop);
   // Resolve the host before showing a toolbar that would move into the sidebar.
   const held = bootHeld || faceIdPending || mac === undefined;
   const environment = sandbox ? !sidebar : config.chainId === 11155111;
@@ -96,6 +99,7 @@ export function AppShell({
   return (
     <div
       data-platform={mac ? "macos" : undefined}
+      data-layout={desktop ? "desktop" : undefined}
       data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >

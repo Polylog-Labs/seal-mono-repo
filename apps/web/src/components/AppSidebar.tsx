@@ -3,6 +3,8 @@ import { t } from "../../../shared/i18n/core";
 import { AppBrand } from "./AppBrand";
 import { NavigationButton } from "./NavigationButton";
 import type { ShellNavigation } from "./use-shell-navigation";
+import { appShell } from "../platform/shell";
+import { SidebarDocs } from "./SidebarDocs";
 
 export function AppSidebar({
   nav,
@@ -26,7 +28,12 @@ export function AppSidebar({
         <AppBrand navigate={navigate} celebration={celebration} />
       </header>
       <div>{tabs.map(itemButton)}</div>
-      {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
+      {(secondary.length > 0 || !appShell) && (
+        <div>
+          {secondary.map(itemButton)}
+          {!appShell && <SidebarDocs />}
+        </div>
+      )}
       <div className="mac-settings">
         {settings && itemButton(settings)}
         <button
