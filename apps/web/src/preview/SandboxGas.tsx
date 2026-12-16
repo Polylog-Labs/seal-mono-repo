@@ -14,6 +14,7 @@ import {
   formatMarkup,
   formatUsd,
   gasRows,
+  MEASURED_GAS_ALLOWANCE_BPS,
   operatorFee,
   PUBLIC_RPC,
   priceRows,
@@ -44,10 +45,13 @@ const exampleBase = {
 };
 const markup = DEFAULT_RELAYER_MARKUP_BPS;
 const send = gasRows().find((row) => row.id === "send")!.gas;
-const badge = (block: number) =>
-  block
-    ? t("Block {block}", { block: block.toLocaleString("en-US") })
-    : t("Demo");
+function blockStatus(block: number, cached: boolean) {
+  if (!block) return { tone: "unknown" as const, state: t("Demo") };
+  const value = { block: block.toLocaleString("en-US") };
+  return cached
+    ? { tone: "unknown" as const, state: t("Saved block {block}", value) }
+    : { tone: "good" as const, state: t("Block {block}", value) };
+}
 
 export function SandboxGas({ symbols }: { symbols: TokenSymbol[] }) {
   const [chosen, setChosen] = useState("USDC");
@@ -65,22 +69,24 @@ export function SandboxGas({ symbols }: { symbols: TokenSymbol[] }) {
   const base = reads.base.state === "ok" ? reads.base.value : exampleBase;
   const l1 = base.l1Fees[calldataKey(send.calldata)];
   const operator = operatorFee(send.gas, base);
-  const referenceEth = usdOf("WETH");
-  const ethUsd = referenceEth ?? Number(DEMO_USD_PRICES.ETH);
-  const feeToken = (symbol: TokenSymbol) => ({
-    symbol,
-    decimals: ASSETS[symbol].decimals,
-    usd:
-      symbol === "ETH" || symbol === "WETH"
-        ? ethUsd
-        : (usdOf(symbol) ?? Number(DEMO_USD_PRICES[symbol])),
-  });
+  const feeToken = (symbol: TokenSymbol) => {
+    const quote = usdOf(symbol === "ETH" ? "WETH" : symbol);
+    const usd = quote ?? Number(DEMO_USD_PRICES[symbol]);
+    const price = formatUsd(usd, "price");
+    return {
+      symbol,
+      decimals: ASSETS[symbol].decimals,
+      usd,
+      displayedPrice: quote === undefined ? `${price} · ${t("Demo")}` : price,
+    };
+  };
+  const eth = feeToken("WETH");
   const token = feeToken(symbols.find((symbol) => symbol === chosen) ?? "USDC");
   const usdc = feeToken("USDC");
   const pricing = {
     ethereum,
     base,
-    ethUsd,
+    ethUsd: eth.usd,
     markup: () => markup,
   };
   return (
@@ -100,25 +106,24 @@ export function SandboxGas({ symbols }: { symbols: TokenSymbol[] }) {
         <StatusCard
           icon={<Fuel size={18} />}
           title={t("Ethereum")}
-          tone={ethereum.block ? "good" : "unknown"}
-          state={badge(ethereum.block)}
+          {...blockStatus(
+            ethereum.block,
+            reads.ethereum.state === "ok" && !!reads.ethereum.cached,
+          )}
           rows={[
             [t("Base fee · next block"), formatGwei(ethereum.baseFee)],
             [t("Priority fee"), formatGwei(ethereum.priorityFee)],
             [t("Total"), formatGwei(ethereum.price)],
-            [
-              t("ETH price"),
-              referenceEth === undefined
-                ? `${formatUsd(ethUsd)} · ${t("Demo")}`
-                : formatUsd(ethUsd),
-            ],
+            [t("ETH price"), eth.displayedPrice],
           ]}
         />
         <StatusCard
           icon={<Layers size={18} />}
           title={t("Base")}
-          tone={base.block ? "good" : "unknown"}
-          state={badge(base.block)}
+          {...blockStatus(
+            base.block,
+            reads.base.state === "ok" && !!reads.base.cached,
+          )}
           rows={[
             [t("L2 gas price"), formatGwei(base.gasPrice)],
             l1 !== undefined && [t("L1 data fee · one send"), formatEth(l1)],
@@ -136,7 +141,7 @@ export function SandboxGas({ symbols }: { symbols: TokenSymbol[] }) {
           rows={[
             [t("Relayer markup"), formatMarkup(markup)],
             [t("Relayer fee token"), token.symbol],
-            [t("Price ({asset})", { asset: "USD" }), formatUsd(token.usd)],
+            [t("Price ({asset})", { asset: "USD" }), token.displayedPrice],
           ]}
         />
       </section>
@@ -155,6 +160,17 @@ export function SandboxGas({ symbols }: { symbols: TokenSymbol[] }) {
         usdc={usdc}
         onToken={setChosen}
       />
+      <div className="gas-copy">
+        <p>
+          {t(
+            "Relayer fees include a {allowance} gas allowance and any claim costs before the {markup} markup.",
+            {
+              allowance: formatMarkup(MEASURED_GAS_ALLOWANCE_BPS - 10_000),
+              markup: formatMarkup(markup),
+            },
+          )}
+        </p>
+      </div>
     </div>
   );
 }

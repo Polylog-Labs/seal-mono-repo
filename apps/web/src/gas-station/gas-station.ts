@@ -972,15 +972,16 @@ export const formatGwei = (wei: bigint) =>
 export const formatEth = (wei: bigint) =>
   `${decimal(Number(wei) / 1e18, 3)} ETH`;
 export const formatGas = (gas: number) => gas.toLocaleString("en-US");
-export function formatUsd(usd?: number) {
+/** Keep estimates conservative, but don't round a price of $1.0001 up to $1.01. */
+export function formatUsd(usd?: number, kind: "cost" | "price" = "cost") {
   if (usd === undefined) return undefined;
   if (usd > 0 && usd < 0.01) return "< $0.01";
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    roundingMode: "ceil",
+    maximumFractionDigits: kind === "price" && usd < 10 ? 4 : 2,
+    roundingMode: kind === "price" ? "halfExpand" : "ceil",
   } as Intl.NumberFormatOptions).format(usd);
 }
 export function formatToken(units: bigint, decimals: number, symbol: string) {

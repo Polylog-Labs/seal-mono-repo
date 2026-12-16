@@ -130,8 +130,10 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(demo.waitForExistence(timeout: 10))
       // WebKit exposes an aria-pressed toggle to iOS as a switch.
       let hide = page.switches["Hide balance"].firstMatch
-      let amount = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '$31,'"))
-        .firstMatch
+      // The rolling wheels expose a single dollar amount to VoiceOver.
+      let amount = controls.matching(
+        NSPredicate(format: "label BEGINSWITH 'Your example balance $31,'")
+      ).firstMatch
       XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertTrue(amount.waitForExistence(timeout: 5))
       capture("Demo")
@@ -155,9 +157,9 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
 
       start.tap()
-      let close = page.buttons["Close dialog"].firstMatch
-      XCTAssertTrue(close.waitForExistence(timeout: 5))
-      XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      let goBack = page.buttons["Back"].firstMatch
+      XCTAssertTrue(goBack.waitForExistence(timeout: 5))
+      XCTAssertTrue(goBack.wait(for: \.isHittable, toEqual: true, timeout: 5))
       capture("Create")
       let ownWords = "Advanced: use my own recovery words"
       let disclosure = page.buttons[ownWords].firstMatch
@@ -168,9 +170,9 @@ final class SEALUITests: XCTestCase {
         NSPredicate(format: "label == '24 recovery words (BIP39), in order'")
       ).firstMatch
       XCTAssertTrue(words.waitForExistence(timeout: 5))
-      if !close.isHittable { page.swipeDown() }
-      XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      close.tap()
+      if !goBack.isHittable { page.swipeDown() }
+      XCTAssertTrue(goBack.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      goBack.tap()
       XCTAssertTrue(start.waitForExistence(timeout: 5))
       device.orientation = .landscapeLeft
       XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))

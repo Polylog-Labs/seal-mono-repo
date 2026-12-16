@@ -130,7 +130,11 @@
   color: var(--muted);
 }
 
-@media (max-width: 1080px) {
+/* A sidebar or an open action can leave a desktop with less room than a tablet. */
+.overview-details {
+  container: position-details / inline-size;
+}
+@container position-details (max-width: 840px) {
   .position-workspace {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -161,7 +161,6 @@ export function BalanceCard(props: BalanceCardProps) {
     !disconnected &&
     (loading || (!unavailable && (ratesLoading || apr !== undefined)));
   const showStatus = !loading || (compact && demo);
-  const simulatedEarnings = demo && balance > 0 && (apr ?? 0) > 0;
   const priceNotice =
     compact && !valuationComplete && !hidden && !loading && valuationNote;
   const skeleton = (
@@ -251,11 +250,9 @@ export function BalanceCard(props: BalanceCardProps) {
             ? demo
               ? t("Example pool value")
               : t("Total pool balance")
-            : simulatedEarnings
-              ? t("Example balance with simulated earnings")
-              : demo
-                ? t("Your example balance")
-                : undefined
+            : demo
+              ? t("Your example balance")
+              : undefined
         }
         testId={pool ? "pool-balance" : "private-balance"}
       />

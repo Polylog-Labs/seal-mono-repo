@@ -54,7 +54,7 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   });
   await page
     .getByRole("dialog", { name: "Deposit", exact: true })
-    .getByRole("button", { name: "Close dialog" })
+    .getByRole("button", { name: "Back", exact: true })
     .click();
 
   // A phone's account actions are one row of tiles under the balance, each opening its page.
@@ -71,6 +71,7 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   await expect(page.locator(".account-avatar-lock")).toHaveCount(0);
 
   await lockAccount(page);
+  await expect(tiles).toHaveCount(0);
   for (const selector of [".balance-card", ".topnav-deposit"]) {
     const glyph = page.locator(`${selector} .account-avatar-lock svg`);
     await expect(glyph).toBeVisible();
@@ -435,14 +436,14 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     390,
   );
-  // No Cancel or Edit details: the review's ✕ goes back to the form, its amount kept.
+  // Back returns to the form with the original amount.
   await expect(
     review.getByRole("button", { name: /^(Cancel|Edit details)$/ }),
   ).toHaveCount(0);
-  await review.getByRole("button", { name: "Close dialog" }).click();
+  await review.getByRole("button", { name: "Back", exact: true }).click();
   await expect(modal.getByLabel("Deposit amount")).toHaveValue("12.34");
   await expect(modal).toContainText("Earns yield on Aave");
-  await modal.getByRole("button", { name: "Close dialog" }).click();
+  await modal.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
   expect(wallet.signatures()).toBe(0);
 });
@@ -1010,7 +1011,9 @@ for (const [width, theme] of [
         });
         if (width <= 760) {
           await expect(opened).toBeVisible();
-          await opened.getByRole("button", { name: "Close dialog" }).click();
+          await opened
+            .getByRole("button", { name: "Back", exact: true })
+            .click();
         } else await expect(opened).toHaveCount(0);
       }
       const layout: Record<string, unknown> = {};
@@ -1064,7 +1067,11 @@ for (const [width, theme] of [
         });
       }
       await page
-        .getByRole("button", { name: "Close dialog", exact: true })
+        .getByRole("dialog", { name: "Withdraw", exact: true })
+        .getByRole("button", {
+          name: width <= 760 ? "Back" : "Close dialog",
+          exact: true,
+        })
         .click();
       layouts.push(layout);
     }

@@ -140,7 +140,7 @@
 /* Open: the book takes the card's height beside it, orders span both below. */
 .app-shell main > .swap-page.swap-page-with-market {
   display: grid;
-  grid-template-columns: minmax(280px, 400px) minmax(0, 480px);
+  grid-template-columns: minmax(280px, 400px) minmax(416px, 480px);
   justify-content: center;
   align-items: stretch;
   gap: 16px;
@@ -525,12 +525,17 @@
   gap: 10px;
   padding-top: 4px;
 }
+/* The sidebar changes the width of the workspace without resizing the window.
+   Keep the ticket's tabs and both controls clear of the review as it opens. */
+.app-shell main:has(> .swap-page) {
+  container: swap-layout / inline-size;
+}
 /* Ticket and panel side by side, centred together. */
 .app-shell
   main
   > .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
   display: grid;
-  grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+  grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
   justify-content: center;
   align-items: start;
   gap: 16px;
@@ -573,14 +578,14 @@
   grid-column: 3;
   grid-row: 1;
 }
-@media (max-width: 1240px) {
+@container swap-layout (max-width: 1176px) {
   /* Not enough room for three: the book waits while the panel is open. */
   .app-shell
     main
     > .swap-page.swap-page-with-market:has(
       > .swap-page-dock > .dock-panel:not([hidden])
     ) {
-    grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+    grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
   }
   .swap-page.swap-page-with-market:has(
       > .swap-page-dock > .dock-panel:not([hidden])

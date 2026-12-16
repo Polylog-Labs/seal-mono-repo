@@ -66,6 +66,7 @@ export function odometerGlyphs(value: number, perSecond: number) {
     }
   }
   return {
+    amount: main,
     main: glyphs.slice(0, main.length),
     extra: glyphs.slice(main.length),
   };

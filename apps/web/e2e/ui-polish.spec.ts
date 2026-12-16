@@ -220,7 +220,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await expect(dialog).toHaveAttribute("aria-modal", "false");
   await page.keyboard.press("Tab");
   await expect(
-    dialog.getByRole("button", { name: "Close dialog", exact: true }),
+    dialog.getByRole("button", { name: "Back", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
   // Pages are listed alphabetically.
@@ -231,9 +231,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();
-  await dialog
-    .getByRole("button", { name: "Close dialog", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();

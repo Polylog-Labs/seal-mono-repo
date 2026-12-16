@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { en } from "../../../../shared/i18n/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { readFees, useFeeReading } from "./use-fee-reading";
 import { usePriceSource } from "../../price-preferences";
 import { useUsdPrices } from "../../prices";
 import {
@@ -14,16 +14,6 @@ import {
   type RelayerMarkup,
 } from "../../gas-station/gas-station";
 
-/** Retain the previous reading through a failed poll and keep its block number. */
-export type Reading<T> =
-  | { state: "loading" }
-  | { state: "ok"; value: T }
-  | { state: "unavailable"; reason: string };
-const reason = (error: unknown) =>
-  error instanceof Error &&
-  /RPC|Ethereum|Base|fee|block|chain/i.test(error.message)
-    ? error.message
-    : en("RPC unreachable");
 /** Quotes older than this are not used to price anything. */
 const PRICE_MAX_AGE = 15 * 60_000;
 
@@ -32,78 +22,81 @@ function useGasStationReads(
   relayerUrl: string | undefined,
   feedSymbols: string[] | undefined,
 ) {
-  const [ethereum, setEthereum] = useState<
-    Reading<{ fees: EthereumFees; usd: Record<string, number> }>
-  >({ state: "loading" });
-  const [base, setBase] = useState<Reading<BaseFees>>({ state: "loading" });
+  const [ethereum, setEthereum] = useFeeReading<{
+    fees: EthereumFees;
+    usd: Record<string, number>;
+  }>();
+  const [base, setBase] = useFeeReading<BaseFees>();
   const [relayer, setRelayer] = useState<RelayerMarkup>();
-  const [updatedAt, setUpdatedAt] = useState<number>();
   const [refreshing, setRefreshing] = useState(false);
-  const running = useRef(false);
   const feeds = useMemo(
     () => (feedSymbols ? ethereumUsdFeeds(feedSymbols) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [feedSymbols?.join()],
   );
-  const refresh = useCallback(
-    async (closed: () => boolean = () => false) => {
-      if (running.current) return;
-      running.current = true;
-      setRefreshing(true);
-      await Promise.all([
-        // A failed refresh keeps the last good reading: a public RPC that refuses one request
-        // should not blank a column that was fine two minutes ago.
-        readEthereumFees(urls.ethereum, { feeds }).then(
-          (value) => !closed() && setEthereum({ state: "ok", value }),
-          (error) =>
-            !closed() &&
-            setEthereum((last) =>
-              last.state === "ok"
-                ? last
-                : { state: "unavailable", reason: reason(error) },
-            ),
-        ),
-        readBaseFees(urls.base, baseShapes()).then(
-          (value) => !closed() && setBase({ state: "ok", value }),
-          (error) =>
-            !closed() &&
-            setBase((last) =>
-              last.state === "ok"
-                ? last
-                : { state: "unavailable", reason: reason(error) },
-            ),
-        ),
-        readRelayerMarkup(relayerUrl).then(
-          (value) => !closed() && setRelayer(value),
-        ),
-      ]);
-      running.current = false;
-      if (closed()) return;
-      setUpdatedAt(Date.now());
-      setRefreshing(false);
-    },
-    [urls.ethereum, urls.base, relayerUrl, feeds],
-  );
+  // Polling, returning to the app and an explicit refresh share one request
+  // per set of endpoints. A late response from an old endpoint has no owner.
+  const reload = useRef<() => void>(() => {});
   useEffect(() => {
     let closed = false;
-    const isClosed = () => closed;
-    void refresh(isClosed);
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh(isClosed);
-    }, GAS_STATION_POLL_MS);
+    let running = false;
+    let lastPoll = 0;
+    setEthereum({ state: "loading" });
+    setBase({ state: "loading" });
+    setRelayer(undefined);
+    const active = () => !closed;
+
+    async function refresh() {
+      if (running || closed) return;
+      running = true;
+      lastPoll = Date.now();
+      setRefreshing(true);
+      try {
+        await Promise.all([
+          readFees(
+            readEthereumFees(urls.ethereum, { feeds }),
+            setEthereum,
+            active,
+          ),
+          readFees(readBaseFees(urls.base, baseShapes()), setBase, active),
+          readRelayerMarkup(relayerUrl).then((value) => {
+            if (!closed) setRelayer(value);
+          }),
+        ]);
+      } finally {
+        running = false;
+        if (!closed) setRefreshing(false);
+      }
+    }
+    const poll = () => {
+      if (!document.hidden) void refresh();
+    };
+    const resume = () => {
+      if (Date.now() - lastPoll >= GAS_STATION_POLL_MS) poll();
+    };
+    reload.current = refresh;
+    void refresh();
+    const timer = setInterval(poll, GAS_STATION_POLL_MS);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       closed = true;
-      running.current = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [refresh]);
+  }, [urls.ethereum, urls.base, relayerUrl, feeds, setBase, setEthereum]);
   return {
     ethereum,
     base,
     relayer,
-    updatedAt,
+    updatedAt:
+      ethereum.state === "ok" &&
+      base.state === "ok" &&
+      !ethereum.cached &&
+      !base.cached
+        ? Math.min(ethereum.receivedAt, base.receivedAt)
+        : undefined,
     refreshing,
-    refresh: () => void refresh(),
+    refresh: () => reload.current(),
   };
 }
 
