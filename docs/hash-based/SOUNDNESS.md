@@ -998,13 +998,46 @@ and account for reuse of the same permutation across roles. The idealized
 digest estimate in §6 supplies no such reduction. Direct P100T and R use
 Keccak transcripts. K also uses Keccak to bind the serialized slot values.
 
+#### Final note compression under an ideal permutation
+
+[NoteBinding](../../formal-verification/hash-based/arklib/SealStark/NoteBinding.lean)
+models a uniform permutation on all p¹⁶ states, with p = 2130706433.
+A mixed input has any first digest and eight low-first 16-bit share
+limbs. An adaptive strategy may request either direction at each fresh
+disclosure. Count the claimed final calls and all other fresh uses of
+the same permutation, including calls from other roles.
+
+The target set starts with zero and grows by the first eight output
+lanes of every disclosed pair. For a forward request, at most
+`(1 + previous disclosures) · p⁸` replies hit a target. For an inverse
+request, at most `65536⁸ · p⁸` possible inputs are mixed. The proof
+counts both cases among the remaining pairs without replacement.
+For **q ≤ 2¹⁰⁰** fresh disclosures, `mixed` bounds the probability of
+a mixed input hitting a target by **q / 2¹¹⁹**. For example, the upper
+bound at q = 2⁶⁴ is 2⁻⁵⁵.
+
+Outside that event, `observed_notes` proves that the observed final
+commitments are nonzero and equal commitments imply equal first digests
+and equal 128-bit amounts. This leaves the first tagged compression,
+transfer to the fixed Poseidon1 permutation, other binding and hiding
+claims and the joint transcript in [ZK.md](ZK.md) open. The bound does
+not assign 119 bits of security to V1.
+
+To inspect the axioms after `just formally-verify-stark-arklib`, run
+`lake env lean ../evidence/NoteBindingAxioms.lean` in
+`formal-verification/hash-based/arklib`.
+
 Run `just test-poseidon1-constructions` against the committed Rust workspace.
 The [reference tests](../../scripts/hash-based/poseidon1_constructions.rs)
-use a dense matrix with the pinned round constants and field arithmetic.
-They compare tagged and mixed inputs, the slot tree, representative leaf
+regenerate all 448 constants from the Grain seed, compare them with
+the pinned constants and use a dense matrix with field arithmetic.
+Run `just test-contracts --match-contract Poseidon1KB16Test` for the
+same four mixed vectors in Solidity. The amounts cover zero, one, a
+non-symmetric 128-bit pattern and the maximum value.
+The Rust tests compare tagged and mixed inputs, the slot tree, representative leaf
 widths, quintic draws across a refill, new observations, witness checks and
 bit sampling against the native implementations. The vectors check
-implementation agreement. The security arguments above, the joint client
+implementation agreement. The remaining security arguments, the joint client
 privacy analysis in [ZK.md](ZK.md) and independent review remain open.
 
 ## 7. Against Plonky3's estimator

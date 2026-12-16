@@ -44,6 +44,28 @@ contract Poseidon1KB16Test is Test {
         }
     }
 
+    // The same NOT4 digest and low-limb-first shares as note_and_pending_encodings
+    // in scripts/hash-based/poseidon1_constructions.rs, derived with Grain constants.
+    function test_mixed_note_compression() public view {
+        bytes32 inner = 0x7e2a86444f2e625c5a079f1a17783a943576a7d923bc44821885bd820d9a2ca9;
+        uint256[4] memory amounts = [uint256(0), 1, 0x0123456789abcdeffedcba9876543210, type(uint128).max];
+        bytes32[4] memory expected = [
+            bytes32(0x6611c6d3040cf72e275e61ee6a4c2a1118a303a366b8790e4cbfbeb54abaffb8),
+            0x273fd99b0903d68246cb275b722b0647337b07ac049cfca659db9e8a15fa1ba7,
+            0x6e1656423fdb2c28750bab626620d8363b1bd23d034b296b55de70616d5b3fcf,
+            0x56f55cb60fa2ff804c2b50cd380e35957da018375b9ac9691d75bd7f5b4edcfb
+        ];
+        for (uint256 k; k < amounts.length; ++k) {
+            uint256 limbs;
+            for (uint256 i; i < 8; ++i) {
+                limbs = (limbs << 32) | ((amounts[k] >> (16 * i)) & 0xffff);
+            }
+            (bool ok, bytes memory out) = call(abi.encode(inner, limbs));
+            assertTrue(ok);
+            assertEq(abi.decode(out, (bytes32)), expected[k], "mixed note");
+        }
+    }
+
     function test_zero_subtrees() public view {
         bytes32[] memory z = vm.parseJsonBytes32Array(json, ".zeros");
         assertEq(z.length, 33);

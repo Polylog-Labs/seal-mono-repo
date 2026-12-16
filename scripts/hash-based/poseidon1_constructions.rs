@@ -1,5 +1,5 @@
 //! Reference computations for the Poseidon1 constructions in recursive V1.
-//! Share the pinned round constants and field arithmetic. Evaluate the dense
+//! Regenerate the round constants and share field arithmetic. Evaluate the dense
 //! matrix directly, without using the production permutation or sponge.
 use std::array::from_fn;
 
@@ -16,10 +16,53 @@ use seal_core::pending::PendingNote;
 
 type State = [F; 16];
 
+// Poseidon1 Grain-LFSR seed, MSB first. Prime field, power S-box, 31-bit
+// elements, width 16, eight full rounds and twenty partial rounds.
+fn round_constants() -> [State; 28] {
+    let mut state = [1u8; 80];
+    let mut pos = 0;
+    for (value, bits) in [(1u8, 2), (0, 4), (31, 12), (16, 12), (8, 10), (20, 10)] {
+        for i in (0..bits).rev() {
+            state[pos] = ((u16::from(value) >> i) & 1) as u8;
+            pos += 1;
+        }
+    }
+    let mut clock = || {
+        let bit = state[0] ^ state[13] ^ state[23] ^ state[38] ^ state[51] ^ state[62];
+        state.rotate_left(1);
+        state[79] = bit;
+        u32::from(bit)
+    };
+    for _ in 0..160 {
+        clock();
+    }
+    // Keep the second bit of each pair only when the first is set.
+    let mut field = || loop {
+        let mut value = 0;
+        for _ in 0..31 {
+            while clock() == 0 {
+                clock();
+            }
+            value = (value << 1) | clock();
+        }
+        if value < F::ORDER_U32 {
+            break F::new(value);
+        }
+    };
+    from_fn(|_| from_fn(|_| field()))
+}
+
+static CONSTANTS: std::sync::LazyLock<[State; 28]> = std::sync::LazyLock::new(round_constants);
+
+#[test]
+fn grain_parameters() {
+    assert_eq!(*CONSTANTS, KOALABEAR_POSEIDON1_RC_16);
+}
+
 fn permute(mut state: State) -> State {
     // First column as in SealStark.PoseidonRows.mdsColumn.
     const COL: [u32; 16] = [1, 3, 13, 22, 67, 2, 15, 63, 101, 1, 2, 17, 11, 1, 51, 1];
-    for (round, constants) in KOALABEAR_POSEIDON1_RC_16.iter().enumerate() {
+    for (round, constants) in CONSTANTS.iter().enumerate() {
         for (i, lane) in state.iter_mut().enumerate() {
             *lane += constants[i];
             if i == 0 || !(4..24).contains(&round) {
@@ -71,7 +114,21 @@ fn note_and_pending_encodings() {
     let pending_pre = tagged(b"PEN5", &[&pair, &rho]);
     let dummy = words(81);
 
-    for shares in [0, 1, 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210, u128::MAX] {
+    // These four digest words are also checked by Poseidon1KB16.t.sol.
+    let inner = tagged(b"NOT4", &[&pre, &asset, &[F::ZERO]]);
+    let word = |d: &Digest| hash::digest_word(d).map(|b| format!("{b:02x}")).concat();
+    assert_eq!(
+        word(&inner),
+        "7e2a86444f2e625c5a079f1a17783a943576a7d923bc44821885bd820d9a2ca9"
+    );
+    let expected = [
+        "6611c6d3040cf72e275e61ee6a4c2a1118a303a366b8790e4cbfbeb54abaffb8",
+        "273fd99b0903d68246cb275b722b0647337b07ac049cfca659db9e8a15fa1ba7",
+        "6e1656423fdb2c28750bab626620d8363b1bd23d034b296b55de70616d5b3fcf",
+        "56f55cb60fa2ff804c2b50cd380e35957da018375b9ac9691d75bd7f5b4edcfb",
+    ];
+    let amounts = [0, 1, 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210, u128::MAX];
+    for (shares, expected_word) in amounts.into_iter().zip(expected) {
         let pending = PendingNote {
             recipient_pk: pk,
             refund_pk,
@@ -84,6 +141,7 @@ fn note_and_pending_encodings() {
         let limbs = from_fn(|i| F::new(((shares >> (16 * i)) & 0xffff) as u32));
         let commit = |p: Digest| compress(tagged(b"NOT4", &[&p, &asset, &[F::ZERO]]), limbs);
         let cm = commit(pre);
+        assert_eq!(word(&cm), expected_word);
         let pending_cm = commit(pending_pre);
         assert_eq!(note::commitment(&pre, &asset, shares), cm);
         assert_eq!(pending.commitment(), pending_cm);
