@@ -10,7 +10,10 @@ import { WordDisclosure } from "./account/WordDisclosure";
 import { useHideOnBackground } from "./account/use-hide-on-background";
 import { CopyButton } from "./CopyButton";
 import {
+  EOA_LIMIT,
   keptWallets,
+  walletLimitReached,
+  walletLimitMessage,
   walletExport,
   walletName,
   type EthereumWalletRecord,
@@ -24,11 +27,9 @@ import "./app-wallet-panel.css";
 /** One wallet's seed phrase and key, blank until shown. */
 export function EthereumWalletExport({
   record,
-  records,
   done,
 }: {
   record: EthereumWalletRecord;
-  records: EthereumWalletRecord[];
   done: () => void;
 }) {
   const [shown, setShown] = useState<{
@@ -80,7 +81,7 @@ export function EthereumWalletExport({
   return (
     <div className="wallet-export">
       <p className="wallet-export-name">
-        <strong>{say(walletName(record, records))}</strong>
+        <strong>{say(walletName(record))}</strong>
         <span translate="no">{record.address}</span>
       </p>
       {record.kind !== "key" && (
@@ -178,7 +179,7 @@ export function EthereumWalletExport({
 
 const kindLabel = (record: EthereumWalletRecord) =>
   record.kind === "derived"
-    ? t("Made by SEAL")
+    ? t("Transparent EOA")
     : record.kind === "phrase"
       ? t("Imported seed phrase")
       : t("Imported private key");
@@ -187,17 +188,19 @@ const kindLabel = (record: EthereumWalletRecord) =>
 export function EthereumWalletsSettings({
   session,
   connection,
+  manage,
   connectFor,
 }: {
   session: Session | null | undefined;
   connection?: string;
+  manage?: () => void;
   /** Only the native app can connect a wallet opened by this account. */
   connectFor: (address: string) => (() => void) | undefined;
 }) {
   const [exporting, setExporting] = useState<string>();
   const records = session?.vault.ethereumWallets ?? [];
   const kept = keptWallets(records);
-  if (!session || !kept.length) return null;
+  if (!session || (!appShell && !kept.length)) return null;
   const open = kept.find((record) => record.address === exporting);
   return (
     <section
@@ -206,9 +209,21 @@ export function EthereumWalletsSettings({
     >
       <div className="panel-heading">
         <h2 id="ethereum-wallets">
-          {t("Ethereum wallets")}
-          <span className="ethereum-wallets-count">{kept.length}</span>
+          {t("Transparent EOA addresses")}
+          <span className="ethereum-wallets-count" dir="ltr">
+            {kept.length} / {EOA_LIMIT}
+          </span>
         </h2>
+        {appShell && !open && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={!manage}
+            onClick={manage}
+          >
+            {kept.length ? t("Manage") : t("Add address")}
+          </button>
+        )}
       </div>
       <p className="ethereum-wallets-lede">
         {appShell
@@ -219,11 +234,13 @@ export function EthereumWalletsSettings({
               "Made or imported in the SEAL app and saved with your account. Export one to use it in another wallet.",
             )}
       </p>
+      {appShell && !open && walletLimitReached(records) && (
+        <p className="ethereum-wallet-limit">{say(walletLimitMessage())}</p>
+      )}
       {open ? (
         <EthereumWalletExport
           key={open.address}
           record={open}
-          records={records}
           done={() => setExporting(undefined)}
         />
       ) : (
@@ -237,10 +254,16 @@ export function EthereumWalletsSettings({
                 <AddressAvatar address={record.address} wallet size={36} />
                 <div className="ethereum-wallet-text">
                   <div className="ethereum-wallet-title">
-                    <strong>{say(walletName(record, records))}</strong>
-                    <span className="ethereum-wallet-kind">
-                      {kindLabel(record)}
-                    </span>
+                    <strong>{kindLabel(record)}</strong>
+                    {record.kind !== "key" && (
+                      <span
+                        className="ethereum-wallet-kind"
+                        translate="no"
+                        dir="ltr"
+                      >
+                        HD/{record.index}
+                      </span>
+                    )}
                   </div>
                   <code translate="no" title={record.address}>
                     {record.address}
@@ -256,7 +279,7 @@ export function EthereumWalletsSettings({
                       <button
                         type="button"
                         className="button primary small-button"
-                        aria-description={say(walletName(record, records))}
+                        aria-description={say(walletName(record))}
                         disabled={!connect}
                         onClick={connect}
                       >

@@ -23,6 +23,8 @@ import {
   importedKey,
   importedPhrase,
   nextDerivedIndex,
+  walletLimitReached,
+  walletLimitMessage,
   walletFromKey,
   walletFromPhrase,
   withWallet,
@@ -108,13 +110,15 @@ export default function AppWalletPanel({
     0,
   );
   const records = session?.vault.ethereumWallets ?? [];
-  const made = records.some((record) => record.kind === "derived");
+  const full = walletLimitReached(records);
 
   async function add(
     make: () => Promise<EthereumWalletRecord>,
     label: string,
   ): Promise<void> {
     if (!session || working) return;
+    if (walletLimitReached(session.vault.ethereumWallets))
+      return setError(walletLimitMessage());
     setWorking(label);
     setError("");
     try {
@@ -129,7 +133,6 @@ export default function AppWalletPanel({
       onAdded(
         openWallet(
           record,
-          updated,
           config.chainId,
           () => accountRpc(config),
           config.tokens,
@@ -142,7 +145,8 @@ export default function AppWalletPanel({
     }
   }
   async function remove(wallet: AppWallet) {
-    if (!session) return;
+    if (!session || working) return;
+    setWorking(en("Removing address…"));
     setError("");
     try {
       await saveWallets(
@@ -153,6 +157,8 @@ export default function AppWalletPanel({
       onRemoved(wallet);
     } catch (failure) {
       setError((failure as Error).message);
+    } finally {
+      setWorking("");
     }
   }
   const exporting =
@@ -181,7 +187,7 @@ export default function AppWalletPanel({
     <Modal
       title={t("Connect wallet")}
       subtitle={t(
-        "An Ethereum wallet that lives in this app. It pays gas and funds your deposits.",
+        "Transparent EOA addresses pay gas and fund deposits. You can keep up to three per account.",
       )}
       close={close}
       compact
@@ -296,78 +302,83 @@ export default function AppWalletPanel({
                   )}
             </p>
           )}
-          <div className="wallet-options">
-            <button
-              type="button"
-              className="wallet-option"
-              disabled={!!working}
-              onClick={() =>
-                void add(
-                  async () =>
-                    derivedWallet(
-                      await recoveryPhrase(session),
-                      nextDerivedIndex(session.vault.ethereumWallets),
-                    ),
-                  en("Making your wallet…"),
-                )
-              }
-            >
-              <Sparkles size={23} aria-hidden="true" />
-              <span>
-                <strong>
-                  {made ? t("Make another wallet") : t("Make a new wallet")}
-                </strong>
-                <small>
-                  {t(
-                    "With a seed phrase of its own that you can export. Your recovery words bring it back too.",
-                  )}
-                </small>
-              </span>
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="wallet-option"
-              disabled={!!working}
-              onClick={() => {
-                setMode("phrase");
-                setError("");
-              }}
-            >
-              <FileKey2 size={23} aria-hidden="true" />
-              <span>
-                <strong>{t("Import a seed phrase")}</strong>
-                <small>
-                  {t("12 to 24 words, from MetaMask or another wallet.")}
-                </small>
-              </span>
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="wallet-option"
-              disabled={!!working}
-              onClick={() => {
-                setMode("key");
-                setError("");
-              }}
-            >
-              <KeyRound size={23} aria-hidden="true" />
-              <span>
-                <strong>{t("Import a private key")}</strong>
-                <small>
-                  {t("One account’s key, 64 hexadecimal characters.")}
-                </small>
-              </span>
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-          </div>
+          {full
+            ? !removing && (
+                <p className="field-note" role="status">
+                  {say(walletLimitMessage())}
+                </p>
+              )
+            : !removing && (
+                <div className="wallet-options">
+                  <button
+                    type="button"
+                    className="wallet-option"
+                    disabled={!!working}
+                    onClick={() =>
+                      void add(
+                        async () =>
+                          derivedWallet(
+                            await recoveryPhrase(session),
+                            nextDerivedIndex(session.vault.ethereumWallets),
+                          ),
+                        en("Making your wallet…"),
+                      )
+                    }
+                  >
+                    <Sparkles size={23} aria-hidden="true" />
+                    <span>
+                      <strong>{t("Create a transparent EOA")}</strong>
+                      <small>
+                        {t(
+                          "With a seed phrase of its own that you can export. Your recovery words bring it back too.",
+                        )}
+                      </small>
+                    </span>
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="wallet-option"
+                    disabled={!!working}
+                    onClick={() => {
+                      setMode("phrase");
+                      setError("");
+                    }}
+                  >
+                    <FileKey2 size={23} aria-hidden="true" />
+                    <span>
+                      <strong>{t("Import a seed phrase")}</strong>
+                      <small>
+                        {t("12 to 24 words, from MetaMask or another wallet.")}
+                      </small>
+                    </span>
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="wallet-option"
+                    disabled={!!working}
+                    onClick={() => {
+                      setMode("key");
+                      setError("");
+                    }}
+                  >
+                    <KeyRound size={23} aria-hidden="true" />
+                    <span>
+                      <strong>{t("Import a private key")}</strong>
+                      <small>
+                        {t("One account’s key, 64 hexadecimal characters.")}
+                      </small>
+                    </span>
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
         </>
       ) : exporting ? (
         <EthereumWalletExport
           key={exporting.address}
           record={exporting}
-          records={records}
           done={() => setMode("list")}
         />
       ) : mode === "phrase" ? (

@@ -137,13 +137,26 @@
   line-height: 1.4;
 }
 /* Settings' Ethereum wallets (EthereumWallets.tsx): rows like the other settings, one per wallet. */
+.settings-panel.ethereum-wallets > .panel-heading {
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.ethereum-wallets .panel-heading .text-button {
+  flex-shrink: 0;
+  max-width: 40%;
+  min-height: 44px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .ethereum-wallets h2 {
   display: inline-flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
 }
 .ethereum-wallets-count {
-  min-width: 22px;
+  white-space: nowrap;
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--input);
@@ -155,6 +168,11 @@
 .settings-panel > p.ethereum-wallets-lede {
   margin: 6px 0 14px;
   line-height: 1.5;
+}
+.settings-panel > p.ethereum-wallet-limit {
+  margin: 0 0 14px;
+  color: var(--text);
+  font-weight: 500;
 }
 .ethereum-wallet-rows {
   display: grid;
@@ -187,7 +205,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted);
-  font: 600 11px/1.5 var(--sans);
+  font: 600 11px/1.5 var(--mono);
   white-space: nowrap;
 }
 .ethereum-wallet-text code {
@@ -223,6 +241,18 @@
   }
   .ethereum-wallet-actions {
     grid-column: 1 / -1;
+  }
+}
+@container (max-width: 460px) {
+  .ethereum-wallets .panel-heading h2 {
+    flex-wrap: wrap;
+    column-gap: 6px;
+    row-gap: 4px;
+    font-size: 16px;
+    line-height: 1.25;
+  }
+  .ethereum-wallets .panel-heading .text-button {
+    font-size: 15px;
   }
 }
 @container (max-width: 360px) {

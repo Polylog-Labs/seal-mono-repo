@@ -434,7 +434,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       .click();
     const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
     await deposit.getByRole("button", { name: "Connect wallet" }).click();
-    const make = page.getByRole("button", { name: /^Make a new wallet/ });
+    const make = page.getByRole("button", {
+      name: /^Create a transparent EOA/,
+    });
     await make.click();
     await expect(make).toBeHidden();
     await expect(copies).toHaveAttribute("data-copies", "2");
@@ -459,7 +461,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await createAppWallet(page);
     await active.click();
     await expect(disconnect).toHaveAccessibleDescription(
-      "You can reconnect in Settings → Ethereum wallets.",
+      "You can reconnect in Settings → Transparent EOA addresses.",
     );
     await shot(page, info.project.name + "-WalletMenu");
     const address = await menu.locator(".wallet-address").innerText();
@@ -494,7 +496,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(connect).toBeVisible();
     await expect(active).toHaveCount(0);
     await openSettings(page, info.project.name);
-    const wallets = page.getByRole("region", { name: /Ethereum wallets/ });
+    const wallets = page.getByRole("region", {
+      name: /Transparent EOA addresses/,
+    });
     await expect(wallets.locator(".ethereum-wallet-text code")).toHaveText(
       address,
     );
@@ -518,12 +522,73 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(menu.locator(".wallet-address")).toHaveText(address);
   });
 
+  test("transparent EOA addresses keep their HD indices and require removal before a fourth", async ({
+    page,
+  }, info) => {
+    await createAppWallet(page);
+    await openSettings(page, info.project.name);
+    const section = page.getByRole("region", {
+      name: /Transparent EOA addresses/,
+    });
+    const manage = section.getByRole("button", { name: "Manage" });
+    const picker = page.getByRole("dialog", {
+      name: "Connect wallet",
+      exact: true,
+    });
+    const make = picker.getByRole("button", {
+      name: /^Create a transparent EOA/,
+    });
+    const indices = section.locator(".ethereum-wallet-kind");
+    await expect(indices).toHaveText(["HD/0"]);
+    for (let count = 2; count <= 3; count++) {
+      await manage.click();
+      await make.click();
+      await expect(picker).toBeHidden();
+      await expect(indices).toHaveCount(count);
+      await expect(
+        section
+          .locator(".ethereum-wallet-row")
+          .last()
+          .getByText("Connected", { exact: true }),
+      ).toBeVisible();
+    }
+    await expect(indices).toHaveText(["HD/0", "HD/1", "HD/2"]);
+    await expect(section.locator(".ethereum-wallets-count")).toHaveText(
+      "3 / 3",
+    );
+    await section.scrollIntoViewIfNeeded();
+    await shot(page, info.project.name + "-EOAs");
+    await manage.click();
+    await expect(
+      picker.getByText("Remove an address before adding another."),
+    ).toBeVisible();
+    await expect(picker.locator(".wallet-option")).toHaveCount(0);
+    const remove = picker.getByRole("button", {
+      name: "Remove Transparent EOA · HD/1",
+    });
+    await remove.click();
+    await picker.getByRole("button", { name: "Keep", exact: true }).click();
+    await expect(make).toBeHidden();
+    await remove.click();
+    await picker.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(make).toBeEnabled();
+    await make.click();
+    await expect(picker).toBeHidden();
+    await expect(indices).toHaveText(["HD/0", "HD/2", "HD/3"]);
+    await page.reload();
+    await unlockAccount(page);
+    await openSettings(page, info.project.name);
+    await expect(indices).toHaveText(["HD/0", "HD/2", "HD/3"]);
+  });
+
   test("wallet export reveals only the requested secret and conceals it on background", async ({
     page,
   }, info) => {
     await createAppWallet(page);
     await openSettings(page, info.project.name);
-    const wallets = page.getByRole("region", { name: /Ethereum wallets/ });
+    const wallets = page.getByRole("region", {
+      name: /Transparent EOA addresses/,
+    });
     await wallets.getByRole("button", { name: "Export", exact: true }).click();
     const show = wallets.getByRole("button", { name: "Show seed phrase" });
     const key = wallets.locator(".wallet-export-key code");

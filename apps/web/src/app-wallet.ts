@@ -27,7 +27,7 @@ import {
   keptWallets,
   signingKey,
   walletName,
-  withWallet,
+  mergeEthereumWallets,
   type EthereumWalletRecord,
 } from "./ethereum-wallets";
 import { saveVault } from "./storage";
@@ -50,7 +50,6 @@ export const appWalletId = (address: string) => `${ID}${address.toLowerCase()}`;
 /** A kept wallet of the account, open; one whose keys don't match its address is refused. */
 export function openWallet(
   record: EthereumWalletRecord,
-  records: EthereumWalletRecord[],
   chainId: number,
   rpc: () => Provider,
   tokens: readonly TokenConfig[] = [],
@@ -61,7 +60,7 @@ export function openWallet(
     record,
     injected: {
       id: appWalletId(record.address),
-      name: walletName(record, records),
+      name: walletName(record),
       provider: appWalletProvider(
         signing,
         chainId,
@@ -86,7 +85,7 @@ export function openWallets(
   const open: AppWallet[] = [];
   for (const record of keptWallets(records))
     try {
-      open.push(openWallet(record, records ?? [], chainId, rpc));
+      open.push(openWallet(record, chainId, rpc));
     } catch {
       /* Kept as it is: the account still holds its record. */
     }
@@ -159,7 +158,7 @@ export async function adoptEarlyWallets(
           ? importedPhrase(secret, wallet.index ?? 0)
           : importedKey(secret);
       if (record.address.toLowerCase() === wallet.address.toLowerCase())
-        records = withWallet(records, record);
+        records = mergeEthereumWallets(records, [record])!;
     } catch {
       /* Left where it is: nothing is removed that wasn't moved. */
       return;

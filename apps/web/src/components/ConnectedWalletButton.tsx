@@ -221,7 +221,7 @@ export function ConnectedWalletButton({
           {chain && <p className="wallet-chain">{chain}</p>}
           {saved && (
             <p id={id + "-reconnect"} className="wallet-reconnect">
-              {t("You can reconnect in Settings → Ethereum wallets.")}
+              {t("You can reconnect in Settings → Transparent EOA addresses.")}
             </p>
           )}
           <button

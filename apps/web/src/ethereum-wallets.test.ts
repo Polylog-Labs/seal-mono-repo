@@ -109,12 +109,40 @@ describe("a new wallet", () => {
     records = withoutWallet(records, records[0].address, 3);
     expect(nextDerivedIndex(records)).toBe(1);
     records = withWallet(records, derivedWallet(WORDS, 1, 4));
-    expect(walletName(records[2], records)).toBe("SEAL wallet 2");
-    expect(walletName(records[1], records)).toBe("Imported key");
+    expect(walletName(records[2])).toBe("Transparent EOA · HD/1");
+    expect(walletName(records[1])).toBe("Imported key");
+    expect(walletName(importedPhrase(PHRASE, 7))).toBe(
+      "Imported wallet · HD/7",
+    );
   });
 });
 
 describe("the account's records", () => {
+  it("caps active addresses across origins without limiting restores or reusing HD numbers", () => {
+    const zero = derivedWallet(WORDS, 0, 1);
+    const first = derivedWallet(WORDS, 1, 2);
+    const three = [zero, first, importedKey(FIRST_KEY, 3)];
+    const more = derivedWallet(WORDS, 2, 4);
+    expect(() => withWallet(three, more)).toThrow("Remove an address");
+    expect(() => withWallet(three, importedPhrase(PHRASE, 1))).toThrow(
+      "Remove an address",
+    );
+    expect(() => withWallet(three, importedKey(SECOND_KEY))).toThrow(
+      "Remove an address",
+    );
+    expect(() =>
+      withWallet([zero], importedKey(walletExport(zero).privateKey)),
+    ).toThrow("already saved");
+    const next = withWallet(withoutWallet(three, zero.address, 5), more);
+    expect(keptWallets(next)).toEqual([first, three[2], more]);
+    expect(walletName(keptWallets(next)[0])).toBe("Transparent EOA · HD/1");
+    expect(nextDerivedIndex(next)).toBe(3);
+    const restored = readEthereumWallets(mergeEthereumWallets(three, [more]));
+    expect(keptWallets(restored)).toHaveLength(4);
+    expect(() => withWallet(restored, importedKey(SECOND_KEY))).toThrow(
+      "Remove an address",
+    );
+  });
   it("are refused when one doesn't hold together", () => {
     const kept = importedPhrase(PHRASE, 0, 5);
     expect(

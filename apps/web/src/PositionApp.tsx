@@ -1021,7 +1021,6 @@ export function PositionApp({
             try {
               wallet = wallets.openWallet(
                 record,
-                records,
                 config.chainId,
                 () => accountRpc(config),
                 config.tokens,
@@ -10362,6 +10361,11 @@ export function PositionApp({
             </AdvancedProofBenchmarks>
             <EthereumWalletsSettings
               session={access.session}
+              manage={
+                appShell && walletSession && !busy && !walletConnecting
+                  ? () => setAppWalletPanel(true)
+                  : undefined
+              }
               connection={connection?.address}
               connectFor={(address) => {
                 if (!walletSession || busy || walletConnecting) return;

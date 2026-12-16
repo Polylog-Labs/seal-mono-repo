@@ -161,7 +161,7 @@ it("opens the account's kept wallets, and none it removed or whose key doesn't m
   expect(open[0].injected.id).toBe(`app:${FIRST.toLowerCase()}`);
   expect(open.map((w) => w.injected.name)).toEqual([
     "Imported key",
-    "Imported wallet",
+    "Imported wallet · HD/1",
   ]);
   const swapped = records.map((record) =>
     record.kind === "key" ? { ...record, privateKey: SECOND_KEY } : record,
