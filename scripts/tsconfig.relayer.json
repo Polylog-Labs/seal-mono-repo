@@ -21,6 +21,7 @@
     "tests/integration/relayer-seal-fork.ts",
     "tests/integration/ethereum-mixed-batches.ts",
     "tests/integration/sepolia-aave-fork.ts",
+    "tests/integration/sepolia-amsterdam.ts",
     "tests/integration/stark-sdk-fork.ts"
   ]
 }

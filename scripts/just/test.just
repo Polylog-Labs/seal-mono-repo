@@ -315,6 +315,12 @@ test-seal-fork *args: build-sdk build-contracts
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"
 
+# Replay the completed RC2 rehearsal offline with Geth's evm t8n and a read-only Sepolia origin.
+[group('fork')]
+test-sepolia-amsterdam:
+    @just --quiet build-sdk >&2
+    @{{node}} scripts/tests/integration/sepolia-amsterdam.ts
+
 # The relayer on the hash-based pool, as `just dev-fork --maker off` starts it: relayed transfer,
 # claim, withdrawal and consolidation with real proofs, the keeper, the memo store, and a recovery
 # from the words and the relayer's history.
