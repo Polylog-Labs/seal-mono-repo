@@ -320,8 +320,8 @@ body > .dock-panel[data-page] {
   align-items: center;
   flex: none;
   min-height: calc(56px + var(--safe-top));
-  margin: 0 -8px 12px;
-  padding: calc(6px + var(--safe-top)) 8px 6px 0;
+  margin: 0 0 12px -8px;
+  padding: calc(6px + var(--safe-top)) 0 6px;
   background: var(--bg);
 }
 .dock-panel .panel-page-bar h2 {

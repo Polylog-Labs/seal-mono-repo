@@ -400,6 +400,11 @@
   padding: var(--page-top, 28px) 20px 24px 4px;
   animation: dock-in 180ms cubic-bezier(0.17, 0.67, 0.45, 1);
 }
+/* With a sidebar the window is wider than the available workspace. Size the
+   dock against the workspace so both it and the ticket remain usable. */
+.mac-sidebar + .main-column {
+  --dock-width: clamp(360px, 44%, 468px);
+}
 /* Beside an open dock the page keeps the overview's own 22px gap between cards: its right
    padding and the dock's 4px left padding add up to it. */
 .app-body:has(> .side-dock > .dock-panel:not([hidden])) > main {

@@ -16,6 +16,7 @@ import { usePhonePage } from "../../../shared/use-phone-layout";
 import { ChevronLeft, ShieldCheck, Minimize2, X } from "lucide-react";
 import { useCardHighlight } from "../use-card-highlight";
 import { useDock } from "../dock";
+import { usePanelScroll } from "./use-panel-scroll";
 import { useSmoothHeight } from "../smooth-height";
 import { say, t } from "../../../shared/i18n/core";
 const FUNDS_ACTIONS: readonly AccountAction[] = ["deposit", "withdraw"];
@@ -66,16 +67,7 @@ export function Modal({
   const dock = useDock();
   const phonePage = usePhonePage();
   useSmoothHeight(ref, active && smoothHeight && !phonePage, dock);
-  // A phone replaces the previous screen. Keep the source form mounted and
-  // its scroll position intact when going back from a nested step.
-  useLayoutEffect(() => {
-    if (!active || !phonePage || !dock) return;
-    const before = dock.scrollTop;
-    dock.scrollTop = 0;
-    return () => {
-      dock.scrollTop = before;
-    };
-  }, [active, phonePage, dock, title]);
+  usePanelScroll(ref, dock, active, phonePage, title);
   const [scope, setScope] = useState<HTMLElement>();
   const titleId = useId();
   const subtitleId = useId();
@@ -105,26 +97,6 @@ export function Modal({
             '.action-tabs [aria-selected="true"]',
           );
     (selected ?? dialog).focus({ preventScroll: true });
-    // Panels sit in the page, not over it: bring a new one into view.
-    const reveal = requestAnimationFrame(() => {
-      // On phones the dock scrolls independently. Scrolling the hidden
-      // Overview underneath it would move the opener on return.
-      if (dock && getComputedStyle(dock).position === "fixed") return;
-      const top = dialog.getBoundingClientRect().top;
-      const nav =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue(
-            "--nav-height",
-          ),
-        ) || 68;
-      if (top < nav || top > innerHeight - 120)
-        window.scrollTo({
-          top: Math.max(0, scrollY + top - nav - 16),
-          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? "auto"
-            : "smooth",
-        });
-    });
     function key(event: KeyboardEvent) {
       if (!isTopModal(dialog) || event.defaultPrevented) return;
       if (event.key === "Escape" && !latest.current.locked) {
@@ -134,7 +106,6 @@ export function Modal({
     }
     document.addEventListener("keydown", key);
     return () => {
-      cancelAnimationFrame(reveal);
       const top = isTopModal(dialog);
       unregister();
       document.removeEventListener("keydown", key);

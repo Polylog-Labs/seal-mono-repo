@@ -229,8 +229,7 @@
    dock, and their terms run past the bottom navigation: the confirm (or Review…) sat at the end,
    out of sight under the navigation until scrolled to. On a phone the row sticks just above the
    navigation (above the keyboard while one is open) while the rest scrolls behind it, and settles
-   at the card's end. Its bottom padding is traded for margin and the fade above it is
-   no taller than the gap above it, so at rest the card looks as it did.
+   at the card's end. The fade is no taller than the gap above the row.
    A sticky row stops at its scroller's padding: the dock's room under its panel (the navigation
    and 32px, as shell.css has it) is named here, and the offset steps the row back down past it. */
 @media (max-width: 760px) {
@@ -247,7 +246,8 @@
     position: sticky;
     bottom: calc(var(--mobile-nav-space, 70px) - var(--dock-end-room));
     z-index: 2;
-    margin-bottom: -12px;
+    /* The full-page form has no card padding to borrow for its sticky action. */
+    margin-bottom: 0;
     padding-bottom: 12px;
     background: var(--surface);
   }
@@ -276,7 +276,7 @@
   }
 }
 
-/*/* A narrow non-touch window still uses a pinned review heading and close button. */
+/* A narrow non-touch window still uses a pinned review heading and close button. */
 @media (min-width: 761px) and (max-width: 1020px) and (pointer: fine) {
   :root
     .side-dock

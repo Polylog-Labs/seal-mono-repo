@@ -212,7 +212,11 @@ for (const width of WIDTHS) {
     await expectNoOverflow(page, "Overview with the deposit panel");
     await page.screenshot({ path: info.outputPath(`deposit-${width}.png`) });
     await page
-      .getByRole("button", { name: "Close dialog", exact: true })
+      .getByRole("dialog", { name: "Deposit", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     for (const name of ["Swap", "Shielded transfers"]) {
       await open(page, name, width);
@@ -260,10 +264,9 @@ test("an order larger than its note is one action: one fee, one progress, a quie
     review.locator(".swap-detail").filter({ hasText: label });
   // The split's relay fee is the order's one fee, charged in the sold token; nothing comes off
   // what it receives.
-  await expect(term("Relayer fee")).toHaveCount(1);
-  await expect(term("Relayer fee")).toContainText(
-    "0.05 USDC · on top of your sale",
-  );
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
+  await expect(term("Fee")).toHaveCount(1);
+  await expect(term("Fee")).toContainText("0.05 USDC · on top of your sale");
   await expect(term("You receive exactly")).toContainText("100.1 USDT");
   await expect(term("Preparation fee")).toHaveCount(0);
   await expect(term("Network & relay fee")).toHaveCount(0);
@@ -317,10 +320,11 @@ test("an order that splits offers one proof instead: a nearby amount, or holding
   await expect(term("Network gas")).toHaveText("Network gasPaid by the solver");
   await expect(term("Still spendable")).toContainText("99.63 USDC");
   // Held whole, no relayer is paid.
-  await expect(term("Relayer fee")).toHaveText("Relayer feeNone");
+  await expect(term("Fee")).toHaveCount(0);
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
   await expect(review).not.toContainText("This needs 2 private proofs");
   await split.check();
-  await expect(term("Relayer fee")).toContainText("0.05 USDC");
+  await expect(term("Fee")).toContainText("0.05 USDC");
   await expect(term("Still spendable")).toContainText("2,399.58 USDC");
   await expect(term("Held until it closes")).toContainText("100 USDC");
   // The suggested amount fills the field, and then one proof is all it needs.
@@ -433,9 +437,7 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("0.025 WETH");
   await expect(rows.first()).toContainText("Best");
-  await expect(rows.first()).toContainText(
-    "0xc6f4…0c51 · Relayer fee 0.42 USDC",
-  );
+  await expect(rows.first()).toContainText("0xc6f4…0c51 · Fee 0.42 USDC");
   await expect(rows.first().getByLabel("Quote valid for")).toHaveText(
     /^1:[34]\d$/,
   );
@@ -476,7 +478,10 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(review).toContainText("You receive exactly");
   await expect(review).toContainText("0xc6f4…0c51");
   await expect(review).toContainText("Quote valid for");
-  await expect(review).toContainText("Relayer fee");
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
+  await expect(
+    review.locator(".swap-detail").filter({ hasText: "Fee" }),
+  ).toContainText("0.42 USDC");
   await expect(review).toContainText("nothing is traded");
   await expect(review).not.toContainText("Auction");
   const ticketBox = (await ticket.locator(".swap-page-ticket").boundingBox())!;
