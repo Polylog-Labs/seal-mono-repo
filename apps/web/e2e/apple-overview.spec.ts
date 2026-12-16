@@ -28,6 +28,27 @@ async function sandbox(page: Page) {
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
 }
 
+test("only the iPhone app hides scroll indicators and the page still scrolls", async ({
+  page,
+}, info) => {
+  await sandbox(page);
+  const phoneApp = info.project.name === "iPhone";
+  const indicators = await page.evaluate(() =>
+    [document.documentElement, document.querySelector(".app-body")!].map(
+      (el) => getComputedStyle(el).scrollbarWidth,
+    ),
+  );
+  for (const value of indicators) expect(value === "none").toBe(phoneApp);
+  if (!phoneApp) return;
+  await page.evaluate(() => window.scrollBy(0, 160));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  await page
+    .getByTestId("asset-USDT")
+    .getByRole("button", { name: /^USDT/ })
+    .click();
+  await expect(page.locator(".asset-page")).toBeVisible();
+});
+
 test("the Mac toolbar groups language and notifications and keeps yield at the bottom @mac", async ({
   page,
 }) => {

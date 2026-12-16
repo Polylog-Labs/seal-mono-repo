@@ -3,6 +3,7 @@
  * this module (`appShell`, platform/shell.ts); the website never loads it.
  */
 // Load the layout with the host bridge, before the first native sidebar paints.
+import "./ios.css";
 import "./mac.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

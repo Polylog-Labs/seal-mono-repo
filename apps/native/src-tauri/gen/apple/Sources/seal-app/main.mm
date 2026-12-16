@@ -1,5 +1,19 @@
 #include "bindings/bindings.h"
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+
+// Only the wallet web view owns the page indicator. Leave UIKit sheets,
+// scrolling, bounce and gesture recognizers alone.
+static void hidePageIndicators(UIView *view) {
+    if ([view isKindOfClass:WKWebView.class]) {
+        UIScrollView *page = ((WKWebView *)view).scrollView;
+        page.showsVerticalScrollIndicator = NO;
+        page.showsHorizontalScrollIndicator = NO;
+        return;
+    }
+    for (UIView *child in view.subviews)
+        hidePageIndicators(child);
+}
 
 // A UIKit cover is committed synchronously, before the app switcher takes its
 // snapshot. This also works over a busy or suspended WebKit process. Tao owns
@@ -74,6 +88,7 @@ static void observeWalletScenes(void) {
                                   }
                               }
                               if (active) {
+                                  hidePageIndicators(window.rootViewController.viewIfLoaded);
                                   [cover removeFromSuperview];
                               } else if (cover) {
                                   [window bringSubviewToFront:cover];
