@@ -72,8 +72,8 @@ function write(
 
 /**
  * What a restore needs and the words and the chain can't give back: the pool state's records
- * (account-document.ts) and the contacts. The memo scan position is left out (it comes back from
- * the chain), and so are in-flight records once final (they only describe what happened).
+ * (account-document.ts), contacts and Ethereum wallets. The memo scan position comes back
+ * from the chain. Final in-flight records only describe what happened.
  */
 export function recoveryDigest(vault: AccountVault) {
   const material: Record<string, Json> = {};
@@ -91,6 +91,9 @@ export function recoveryDigest(vault: AccountVault) {
     };
   }
   if (vault.contacts?.length) material.contacts = encode(vault.contacts);
+  // Include removals so a restore can merge them with older copies.
+  if (vault.ethereumWallets?.length)
+    material.ethereumWallets = encode(vault.ethereumWallets);
   return accountDigest(material);
 }
 const NOTHING = accountDigest({});
