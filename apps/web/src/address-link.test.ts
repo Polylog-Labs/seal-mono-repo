@@ -62,6 +62,11 @@ it("rejects a damaged address in deep links, QR scans, pastes and generated link
   expect(() => scanAddress(damaged)).toThrow();
   expect(() => addressLink(damaged, "https://app.seal.test")).toThrow();
 });
+it("opens an address copied from the installed app on the recipient's device", () => {
+  const link = addressLink(address, "tauri://localhost/");
+  expect(link).toBe(`https://app.sealpool.app/#send=${address}`);
+  expect(scanAddress(link)).toBe(address);
+});
 // The app shows its own codes (address-qr.ts); a code made elsewhere from the copied link reads too.
 it("reads a QR code of the address's link through the camera decoder", () => {
   const link = addressLink(address, "https://app.sealpool.app");

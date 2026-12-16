@@ -1,7 +1,7 @@
 import * as providers from "ethers";
 import * as utils from "ethers";
 import { boundedRpcTransport, RpcResponseError } from "./rpcBatch.js";
-import { isRpcLogHeadLag, retryRpcLogHeadLag } from "./rpcLogRetry.js";
+import { isRpcReadHeadLag, retryRpcReadHeadLag } from "./rpcLogRetry.js";
 
 import { validateRpcPolicy, type RpcSafetyPolicy } from "./configValidation.js";
 export { validateRpcPolicy, type RpcSafetyPolicy } from "./configValidation.js";
@@ -31,7 +31,7 @@ function temporaryRpcError(error: RpcResponseError, method: string) {
   )
     return false;
   return (
-    isRpcLogHeadLag(method, error) ||
+    isRpcReadHeadLag(method, error) ||
     // PublicNode's pruned-history code survives gateway message sanitization.
     // Treat missing history as an endpoint failure only for read requests.
     (/^eth_(get\w+|call)$/.test(method) &&
@@ -126,7 +126,7 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
           if ((this.endpointFailures.get(url) ?? 0) !== generation)
             throw new Error("RPC endpoint temporarily unavailable");
           try {
-            return await retryRpcLogHeadLag(method, () =>
+            return await retryRpcReadHeadLag(method, () =>
               requestRaw(url, method, params),
             );
           } catch (error) {

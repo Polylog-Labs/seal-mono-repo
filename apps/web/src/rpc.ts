@@ -2,6 +2,7 @@ import { en } from "../../shared/i18n/core";
 import * as providers from "ethers";
 import * as utils from "ethers";
 import { GuardedRpcProvider } from "@seal-pool/sdk";
+import { retryRpcReadHeadLag } from "@seal-pool/sdk/rpc-retry";
 import type { Config } from "./types";
 
 export type MinedBlock = providers.Block & { hash: string };
@@ -196,7 +197,9 @@ export class HistoryFallbackRpc extends providers.JsonRpcProvider {
       });
     await this.checked;
     try {
-      return await super.send(method, params);
+      return await retryRpcReadHeadLag(method, () =>
+        super.send(method, params),
+      );
     } catch (error) {
       if (!/^eth_(get\w+|call)$/.test(method) || !prunedHistory(error))
         throw error;
@@ -264,8 +267,13 @@ export class WalletForkMismatchError extends Error {
 
 export async function assertWalletFork(
   config: Config,
-  walletProvider: { getBlock(block: number): Promise<{ hash: string | null } | null> } | undefined | null,
-  forkProvider?: { getBlock(block: number): Promise<{ hash: string | null } | null> },
+  walletProvider:
+    | { getBlock(block: number): Promise<{ hash: string | null } | null> }
+    | undefined
+    | null,
+  forkProvider?: {
+    getBlock(block: number): Promise<{ hash: string | null } | null>;
+  },
 ) {
   if (!config.local || !config.fork) return;
   if (!walletProvider) throw new WalletForkMismatchError(config);

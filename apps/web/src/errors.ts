@@ -1,4 +1,5 @@
 import { en } from "../../shared/i18n/core";
+import { isRpcReadHeadLag } from "@seal-pool/sdk/rpc-retry";
 import { safeErrorMessage, walletRejection } from "./wallet-errors";
 import { IntentServiceRequestError } from "./relay-queue";
 import { contractErrorText } from "./contract-errors";
@@ -20,6 +21,7 @@ function rpcFailureText(error: unknown): string | undefined {
     const message = [fields.message, fields.reason]
       .filter((text): text is string => typeof text === "string")
       .join(" ");
+    if (isRpcReadHeadLag("eth_getLogs", value)) interrupted = true;
     if (fields.code === 4444 || /pruned history unavailable/i.test(message))
       pruned = true;
     if (

@@ -25,7 +25,12 @@ import {
   decodeLinkBytes,
   encodeLinkBytes,
 } from "./payment-link-wire";
-import { NOT_A_PAYMENT, UNSUPPORTED_FILE, UNSUPPORTED_LINK } from "./seal-errors";
+import { shareBase } from "./network";
+import {
+  NOT_A_PAYMENT,
+  UNSUPPORTED_FILE,
+  UNSUPPORTED_LINK,
+} from "./seal-errors";
 
 /** The first byte of a hash-based payment link (`#claim=`). */
 export const HASH_LINK_VERSION = 0x10;
@@ -182,7 +187,7 @@ export function paymentLinkUrl(
   expiresAt?: number,
   base = window.location.href,
 ) {
-  const url = new URL("/", base);
+  const url = new URL("/", shareBase(base));
   url.hash = `${file.kind === "link" ? "claim" : "payment"}=${encodePaymentLink(file, expiresAt)}`;
   return url.href;
 }
@@ -197,7 +202,7 @@ export function readPaymentLinkHash(hash: string): LinkedPayment | null {
   if (!at) return null;
   const linked = decodePaymentLink(hash.slice(at));
   // A link's fragment never carries a payment to an address, nor the other way round.
-  if ((hash.startsWith("#claim=")) !== (linked.file.kind === "link"))
+  if (hash.startsWith("#claim=") !== (linked.file.kind === "link"))
     throw new Error(LINK_DAMAGED);
   return linked;
 }

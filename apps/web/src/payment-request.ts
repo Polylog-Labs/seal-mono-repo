@@ -1,5 +1,6 @@
 import { parsePaymentAddress, paymentAddress } from "./files";
 import { parseAmount } from "./math";
+import { shareBase } from "./network";
 import type { Config, TokenSymbol } from "./types";
 
 export interface PaymentRequest {
@@ -52,7 +53,7 @@ export function paymentRequestLink(
   base = window.location.href,
 ) {
   const valid = validatePaymentRequest(request, config);
-  const url = new URL(base);
+  const url = shareBase(base);
   url.search = "";
   // Fragments stay in the browser; they are not sent in HTTP requests or referrers.
   url.hash = `request=${encodeURIComponent(JSON.stringify(valid))}`;
