@@ -41,6 +41,7 @@ export default defineConfig({
     "fees.spec.ts",
     "rpc-settings.spec.ts",
     "responsive-layout.spec.ts",
+    "rfq-makers.spec.ts",
     "planned-features.spec.ts",
     "settings-phone.spec.ts",
   ],

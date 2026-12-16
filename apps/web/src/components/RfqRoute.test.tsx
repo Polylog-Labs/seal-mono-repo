@@ -10,12 +10,10 @@ import {
   RUN_A_MAKER_URL,
   darkPoolCheck,
   darkPoolReview,
-  listingSize,
-  makerChoiceLabel,
-  refusalText,
   type DarkPoolSlippage,
   type DarkPoolView,
 } from "./RfqRoute";
+import { listingSize, makerChoiceLabel, refusalText } from "./rfq/maker-terms";
 import type { ActionReviewDetails } from "./FundsReview";
 import {
   RFQ_STAGE_TEXT,

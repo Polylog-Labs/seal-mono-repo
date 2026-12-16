@@ -1025,31 +1025,33 @@ export function PositionSwapTicket({
         </p>
       )}
       {rfq && (
-        <DarkPoolQuotes
-          view={{ ...rfq, askAgain: askMakers }}
-          slippage={{
-            bps: slippageBps,
-            edit: busy ? undefined : () => setSettings(true),
-            market: Boolean(quoter),
-          }}
-          renewals={renewals}
-          positions={positions}
-          sell={sell}
-          buy={buy}
-          buyPositions={buyPositions}
-          amount={sellAmount}
-          size={
-            bucket > 0n
-              ? {
-                  text: `${Number(bucketText).toLocaleString("en-US", {
-                    maximumFractionDigits: Math.min(sell.decimals, 20),
-                  })} ${sell.symbol}`,
-                  rounded: bucket !== sellAmount,
-                }
-              : undefined
-          }
-          disabled={busy}
-        />
+        <div className="dark-pool-details">
+          <DarkPoolQuotes
+            view={{ ...rfq, askAgain: askMakers }}
+            slippage={{
+              bps: slippageBps,
+              edit: busy ? undefined : () => setSettings(true),
+              market: Boolean(quoter),
+            }}
+            renewals={renewals}
+            positions={positions}
+            sell={sell}
+            buy={buy}
+            buyPositions={buyPositions}
+            amount={sellAmount}
+            size={
+              bucket > 0n
+                ? {
+                    text: `${Number(bucketText).toLocaleString("en-US", {
+                      maximumFractionDigits: Math.min(sell.decimals, 20),
+                    })} ${sell.symbol}`,
+                    rounded: bucket !== sellAmount,
+                  }
+                : undefined
+            }
+            disabled={busy}
+          />
+        </div>
       )}
       <button
         className="button primary swap-page-review"
