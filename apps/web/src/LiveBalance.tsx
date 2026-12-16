@@ -78,6 +78,8 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   /** Restarts the animation loop once the motion changes (it stops while the figure holds still). */
   const wake = useRef(() => {});
 
+  const caption = say(label);
+  const captionRef = useRef(caption);
   const paint = (at: Moment, reduced = false) => {
     const current = motion.current;
     if (!current || !main.current) return;
@@ -94,9 +96,16 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     }
     wheels.main.paint(main.current, glyphs.main);
     wheels.extra.paint(extra.current, glyphs.extra);
+    // VoiceOver reads the whole amount once, instead of stopping on every
+    // wheel. Keep the hidden state free of amounts, including on a late frame.
+    const name = `${captionRef.current} ${glyphs.amount}`;
+    if (container.current && container.current.ariaLabel !== name) {
+      container.current.ariaLabel = name;
+    }
   };
 
   useLayoutEffect(() => {
+    captionRef.current = caption;
     const at = moment();
     const reduced = matchMedia(REDUCED_MOTION).matches;
     if (hidden) {
@@ -148,6 +157,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   }, [
     balance,
     apr,
+    caption,
     fetchedAt,
     holdingsKey,
     enabled,
@@ -213,14 +223,16 @@ export const AnimatedBalance = memo(function AnimatedBalance({
       ref={container}
       className="live-balance"
       role="group"
-      aria-label={hidden ? t("Balance hidden") : say(label)}
+      aria-label={hidden ? t("Balance hidden") : `${caption} ${digits.main}`}
       data-testid={testId}
     >
       {hidden ? (
         <span aria-hidden="true">••••••</span>
       ) : (
         <>
-          <span ref={main}>{digits.main}</span>
+          <span ref={main} aria-hidden="true">
+            {digits.main}
+          </span>
           <span className="micro-digits" aria-hidden="true">
             <span ref={extra} className="micro-digits-value">
               {digits.extra}

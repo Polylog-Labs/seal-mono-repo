@@ -411,7 +411,7 @@ test("a first visit can try a demo without a wallet or network access", async ({
   const balance = page.getByTestId("private-balance");
   await expect(balance).toHaveRole("group");
   await expect(balance).toHaveAccessibleName(
-    "Example balance with simulated earnings",
+    /^Your example balance \$31,\d{3}\.\d{2}$/,
   );
   await expect(balance).toContainText("$31,415.92");
   const fraction = balance.locator(".micro-digits");
@@ -420,7 +420,9 @@ test("a first visit can try a demo without a wallet or network access", async ({
   const initial = await fraction.textContent();
   await expect(fraction).not.toHaveText(initial!);
   await expect(balance).toContainText("$31,415.92");
-  expect(await balance.ariaSnapshot()).not.toMatch(/\.\d{8}/);
+  expect(await balance.ariaSnapshot()).toMatch(
+    /^- group "Your example balance \$31,\d{3}\.\d{2}"$/,
+  );
   await expect(page.locator(".balance-card .card-top")).toContainText(
     "2 assets · Sandbox",
   );
@@ -431,7 +433,7 @@ test("a first visit can try a demo without a wallet or network access", async ({
   expect(await balance.ariaSnapshot()).not.toMatch(/[0-9$•]/);
   await page.getByRole("button", { name: "Show balance" }).click();
   await expect(balance).toHaveAccessibleName(
-    "Example balance with simulated earnings",
+    /^Your example balance \$31,\d{3}\.\d{2}$/,
   );
   await expect(balance).toHaveText(/^\$31,\d{3}\.\d{8}$/);
   await expect(page.locator(".overview-assets")).toBeVisible();

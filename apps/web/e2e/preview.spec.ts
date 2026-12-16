@@ -818,7 +818,7 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   await expect(page.getByTestId("private-balance")).toContainText("$0.00");
   await expect(account).toContainText("0 assets · Sandbox");
   await expect(page.getByTestId("private-balance")).toHaveAccessibleName(
-    "Your example balance",
+    "Your example balance $0.00",
   );
   if (phone)
     await expect(balanceCard.locator(".balance-summary")).toHaveCount(0);

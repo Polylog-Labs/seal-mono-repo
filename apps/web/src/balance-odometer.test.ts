@@ -23,7 +23,8 @@ it("writes the figure's own text, whatever its wheels show", () => {
     for (const perSecond of [0, 3 * STEP, 0.0001, 500]) {
       const glyphs = odometerGlyphs(value, perSecond);
       const digits = balanceDigits(value);
-      expect(text(glyphs.main)).toBe(digits.main);
+      expect(glyphs.amount).toBe(digits.main);
+      expect(text(glyphs.main)).toBe(glyphs.amount);
       expect(text(glyphs.extra)).toBe(digits.extra);
     }
   }
