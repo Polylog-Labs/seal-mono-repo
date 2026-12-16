@@ -2,10 +2,6 @@
   position: relative;
   display: inline-flex;
 }
-/* Against the icon before it, so the bar keeps its tabs at 1440px. */
-.topnav-fold > .language-picker {
-  margin-left: -10px;
-}
 .language-menu {
   --menu-line: var(--border);
   --menu-panel: var(--surface);

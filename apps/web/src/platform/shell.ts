@@ -11,4 +11,5 @@
  * itself, not this export: the bundler drops a dead branch only within one module, so that is
  * what keeps the app's code out of the website's bundle.
  */
-export const appShell: boolean = import.meta.env.VITE_SHELL === "app";
+// Shared code also runs in Node tests and tools, where Vite's env is absent.
+export const appShell: boolean = import.meta.env?.VITE_SHELL === "app";

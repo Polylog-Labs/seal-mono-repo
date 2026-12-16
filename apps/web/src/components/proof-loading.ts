@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import type { ProofProgress } from "../types";
 import type { SingleThreadReason } from "../stark-prover";
 import { en } from "../../../shared/i18n/core";
@@ -75,9 +76,11 @@ export function proofView({
       progress: 100,
       estimated: false,
     };
-  const caption = en(
-    "Generating zk proof on this device. Keep this tab open; slower devices can take longer.",
-  );
+  const caption = appShell
+    ? en("Keep SEAL open while this device generates the proof.")
+    : en(
+        "Generating zk proof on this device. Keep this tab open; slower devices can take longer.",
+      );
   const prepared = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
   if (preparing || phase !== "proving")
     return {

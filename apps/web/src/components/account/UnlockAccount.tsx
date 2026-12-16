@@ -3,7 +3,7 @@ import { appShell } from "../../platform/shell";
 import { FileUp, KeyRound, Plus } from "lucide-react";
 import {
   adoptDeviceKey,
-  openPrivateAccount,
+  openWithPasskey,
   readAccessRecord,
   sameKdf,
   shareDevicePassword,
@@ -15,12 +15,11 @@ import type { SavedAccount } from "../../account-profile";
 import { headerAccount } from "../../saved-accounts";
 import { sealAddressLabel } from "../SealAddressChip";
 import { AccountAvatar } from "./AccountAvatar";
-import { WrongPasswordError, importVaultKey } from "../../account-file";
+import { WrongPasswordError } from "../../account-file";
 import {
   PasskeyCancelledError,
   PasskeyMismatchError,
   PasskeyUnsupportedError,
-  passkeyVaultKey,
 } from "../../passkey-unlock";
 import {
   PasskeyIcon,
@@ -132,7 +131,8 @@ export function UnlockAccount({
   }>();
   const account = accounts.find((entry) => entry.id === selected);
   const passkeyOnly = account?.passkeyOnly === true;
-  const supported = usePasskeySupport();
+  // Earlier Mac development builds may have an existing Touch ID unlock.
+  const supported = usePasskeySupport(true);
   const saved = useSavedPasskey(account?.id);
   /** Passkey unlock is on and this browser can do it: it comes first, the password below. */
   const passkey = Boolean(supported && saved);
@@ -157,8 +157,7 @@ export function UnlockAccount({
   }
   // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
   // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
-  // The screen shows only when asked for (Unlock, a deposit, a payment link), never at launch:
-  // the app opens on the locked overview.
+  // Launch verification on iPhone runs separately, before the overview is visible.
   const prompted = useRef(false);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
@@ -178,42 +177,30 @@ export function UnlockAccount({
     setError("");
     setMismatch(undefined);
     onBusy(true);
-    let raw: Uint8Array | undefined;
     try {
-      // The prompt first, straight from the tap: Safari shows it only then.
-      raw = await passkeyVaultKey(account.id, saved);
-      setWorking(en("Opening your account…"));
-      const record = await readAccessRecord(account.id);
-      if (!record?.passkey)
-        throw new Error(
-          en(
-            "Passkey unlock is off for this account. Enter your device password.",
-          ),
-        );
-      const key = await importVaultKey(raw);
-      const session = await claimed(account.id, () =>
-        openPrivateAccount(config, record, key),
+      const { session, vaultKey } = await openWithPasskey(
+        config,
+        account.id,
+        saved,
+        (open) => {
+          setWorking(en("Opening your account…"));
+          return claimed(account.id, open);
+        },
       );
-      // Zeroed by `onUnlocked` once held, as after a password unlock.
-      const vaultKey = raw;
-      raw = undefined;
       await onUnlocked(session, vaultKey);
     } catch (failure) {
+      // Cancelling the system sheet leaves this account locked. Keep the same
+      // retry button and recovery options in place without inserting an error.
+      if (appShell && passkeyOnly && failure instanceof PasskeyCancelledError)
+        return;
       setFallback(!passkeyOnly);
       setError(
-        passkeyOnly &&
+        !appShell &&
+          passkeyOnly &&
           (failure instanceof PasskeyCancelledError ||
             failure instanceof PasskeyUnsupportedError ||
             failure instanceof PasskeyMismatchError)
-          ? appShell
-            ? failure instanceof PasskeyCancelledError
-              ? en(
-                  "Try Face ID or Touch ID again, or restore with your 24 recovery words.",
-                )
-              : accountError(failure)
-            : en(
-                "Try your passkey again or restore with your 24 recovery words.",
-              )
+          ? en("Try your passkey again or restore with your 24 recovery words.")
           : failure instanceof PasskeyCancelledError
             ? appShell
               ? en(
@@ -225,7 +212,6 @@ export function UnlockAccount({
             : accountError(failure),
       );
     } finally {
-      raw?.fill(0);
       setWorking("");
       onBusy(false);
     }
@@ -306,7 +292,12 @@ export function UnlockAccount({
         className={`button full-width ${!phone && passkey ? "secondary" : "primary"}`}
         disabled={!password || !!working}
       >
-        <KeyRound size={16} /> {t("Unlock")}
+        {phone && working ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <KeyRound size={16} />
+        )}{" "}
+        {t("Unlock")}
       </button>
     </form>
   );
@@ -357,15 +348,19 @@ export function UnlockAccount({
         </p>
       )}
       {passkeyOnly ? (
-        known &&
-        (passkey ? (
+        !known || passkey ? (
           <button
             type="button"
-            className="button primary full-width"
-            disabled={!!working}
+            className={`button primary full-width${known ? "" : " unlock-pending"}`}
+            disabled={!known || !!working}
             onClick={() => void unlockWithPasskey()}
           >
-            <PasskeyIcon size={22} /> {unlockWithPasskeyLabel()}
+            {phone && working ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <PasskeyIcon size={22} />
+            )}{" "}
+            {unlockWithPasskeyLabel()}
           </button>
         ) : (
           <p role="alert">
@@ -377,7 +372,7 @@ export function UnlockAccount({
                   "Try your passkey again or restore with your 24 recovery words.",
                 )}
           </p>
-        ))
+        )
       ) : phone ? (
         <MobileUnlockMethods
           ready={known}
@@ -407,7 +402,13 @@ export function UnlockAccount({
           {passwordForm}
         </>
       )}
-      {working && <Working label={working} />}
+      {phone ? (
+        <span className="visually-hidden" role="status">
+          {working && say(working)}
+        </span>
+      ) : (
+        working && <Working label={working} />
+      )}
       {error && (
         <p className="form-error" role="alert">
           {say(error)}

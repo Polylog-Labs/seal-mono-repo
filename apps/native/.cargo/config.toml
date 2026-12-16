@@ -1,0 +1,4 @@
+# Keep C dependencies built by cc-rs compatible with the oldest iOS version in
+# tauri.conf.json, including when Cargo runs outside Xcode.
+[env]
+IPHONEOS_DEPLOYMENT_TARGET = "17.0"

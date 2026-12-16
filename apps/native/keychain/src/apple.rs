@@ -26,6 +26,50 @@ const ERR_MISSING_ENTITLEMENT: i32 = -34018;
 
 const BIOMETRICS: LAPolicy = LAPolicy::DeviceOwnerAuthenticationWithBiometrics;
 
+/// The data protection keychain uses the main executable's signed application
+/// identifier. Never substitute the login keychain for a new wallet when the
+/// build is unsigned. Checking our entitlements doesn't touch any user's items.
+#[cfg(target_os = "macos")]
+fn protected_access() -> bool {
+    use core_foundation::base::CFAllocatorRef;
+    use core_foundation::error::CFErrorRef;
+    use core_foundation::string::CFStringRef;
+    use std::ptr;
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecTaskCreateFromSelf(allocator: CFAllocatorRef) -> CFTypeRef;
+        fn SecTaskCopyValueForEntitlement(
+            task: CFTypeRef,
+            key: CFStringRef,
+            error: *mut CFErrorRef,
+        ) -> CFTypeRef;
+    }
+
+    let key = CFString::new("com.apple.application-identifier");
+    // SAFETY: Security.framework's SecTask.h returns owned Core Foundation
+    // objects or null from both calls. Keep the task and string alive for the
+    // second call. Each non-null result is released exactly once by its owner.
+    unsafe {
+        let raw = SecTaskCreateFromSelf(ptr::null());
+        if raw.is_null() {
+            return false;
+        }
+        let task = CFType::wrap_under_create_rule(raw);
+        let value = SecTaskCopyValueForEntitlement(
+            task.as_CFTypeRef(),
+            key.as_concrete_TypeRef(),
+            ptr::null_mut(),
+        );
+        if value.is_null() {
+            return false;
+        }
+        CFType::wrap_under_create_rule(value)
+            .downcast::<CFString>()
+            .is_some_and(|id| !id.to_string().is_empty())
+    }
+}
+
 pub fn status() -> Status {
     let context = unsafe { LAContext::new() };
     // biometryType is set only once canEvaluatePolicy has run.
@@ -39,6 +83,10 @@ pub fn status() -> Status {
     Status {
         method,
         ready: can.is_ok() && method.is_some(),
+        #[cfg(target_os = "macos")]
+        protected: protected_access(),
+        #[cfg(target_os = "ios")]
+        protected: true,
     }
 }
 
@@ -95,6 +143,11 @@ fn la_error(code: isize, message: String) -> Error {
 
 pub fn create(id: &str, salt: &[u8], reason: &str) -> Result<[u8; 32], Error> {
     let now = status();
+    if !now.protected {
+        return Err(Error::Unavailable(
+            "This build cannot create a protected Keychain item".into(),
+        ));
+    }
     if !now.ready {
         return Err(Error::Unavailable(
             "Face ID or Touch ID isn’t set up on this device".into(),
@@ -110,17 +163,8 @@ pub fn create(id: &str, salt: &[u8], reason: &str) -> Result<[u8; 32], Error> {
     }
 }
 
-/// Where `store` put the secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Keychain {
-    /// The data protection keychain, behind Face ID or Touch ID.
-    Protected,
-    /// The login keychain (an unsigned macOS build); this code asks for Touch ID first.
-    Login,
-}
-
-/// Saves a new random secret for `id`. Asks nothing.
-pub fn store(id: &str) -> Result<Keychain, Error> {
+/// Only the data protection keychain can satisfy this account's unlock policy.
+fn store(id: &str) -> Result<(), Error> {
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).map_err(|e| Error::Failed(e.to_string()))?;
     let access = SecAccessControl::create_with_protection(
@@ -132,16 +176,7 @@ pub fn store(id: &str) -> Result<Keychain, Error> {
     options.set_access_control(access);
     options.set_access_synchronized(Some(false));
     options.set_label("SEAL unlock");
-    let saved = set_generic_password_options(&secret, options).map(|()| Keychain::Protected);
-    #[cfg(target_os = "macos")]
-    let saved = match saved {
-        Err(error) if error.code() == ERR_MISSING_ENTITLEMENT => {
-            let mut options = login_keychain(id);
-            options.set_label("SEAL unlock");
-            set_generic_password_options(&secret, options).map(|()| Keychain::Login)
-        }
-        other => other,
-    };
+    let saved = set_generic_password_options(&secret, options);
     secret.fill(0);
     saved.map_err(keychain_error)
 }
@@ -163,16 +198,20 @@ pub fn unlock(id: &str, salt: &[u8], reason: &str) -> Result<[u8; 32], Error> {
     #[cfg(target_os = "macos")]
     let read = match read {
         Err(error) if [ERR_MISSING_ENTITLEMENT, ERR_NOT_FOUND].contains(&error.code()) => {
-            return from_login_keychain(id, salt, &context);
+            return read_legacy_login_keychain(id, salt, &context);
         }
         other => other,
     };
     derive(read.map_err(keychain_error)?, salt)
 }
 
-/// The unsigned macOS build's secret: Touch ID first, then the login keychain.
+/// Accounts from older unsigned Mac builds still need Touch ID to read their original item.
 #[cfg(target_os = "macos")]
-fn from_login_keychain(id: &str, salt: &[u8], context: &LAContext) -> Result<[u8; 32], Error> {
+fn read_legacy_login_keychain(
+    id: &str,
+    salt: &[u8],
+    context: &LAContext,
+) -> Result<[u8; 32], Error> {
     // Nothing to ask about when there is no secret.
     generic_password_exists(id)?;
     evaluate(context)?;

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Download, FileKey2 } from "lucide-react";
+import { appShell } from "../../platform/shell";
+import { Download, Share, FileKey2 } from "lucide-react";
 import type { TokenSymbol } from "../../types";
 import { TokenBadge } from "../TokenBadge";
 import { TransferId } from "../TransferId";
@@ -41,6 +42,7 @@ export function SentPaymentsTable({
   note?: ReactNode;
   disabled?: boolean;
 }) {
+  const FileIcon = appShell ? Share : Download;
   return (
     <section
       className="panel activity-panel sent-payments"
@@ -119,9 +121,9 @@ export function SentPaymentsTable({
                     disabled={disabled || !row.onDownload}
                     onClick={row.onDownload}
                   >
-                    <Download size={16} aria-hidden="true" />
+                    <FileIcon size={16} aria-hidden="true" />
                     {/* The name keeps the visible words, so voice control finds the button. */}
-                    {t("Download file")}
+                    {appShell ? t("Share payment file") : t("Download file")}
                     <span className="visually-hidden">{label}</span>
                   </button>
                 </td>

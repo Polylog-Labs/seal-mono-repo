@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { followTextSize } from "./text-size";
 import { Bootstrap } from "./Bootstrap";
 import { applyAppearance, readAppearance } from "./use-theme";
 import {
@@ -28,6 +29,11 @@ import "./compact-modals.css";
 import "./account-polish.css";
 import "./shell.css";
 import "./mobile-fit.css";
+import "./text-size.css";
+// Start the local balance face during boot, even when all other text uses
+// the system font. A missing font can still fall back without blocking startup.
+void document.fonts.load("600 1em Manrope", "$0").catch(() => {});
+followTextSize();
 applyAppearance(readAppearance());
 // What earlier releases kept outside the account vault, where removing an account can't reach.
 forgetRetiredKeys();

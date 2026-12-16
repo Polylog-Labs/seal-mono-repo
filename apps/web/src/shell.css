@@ -173,11 +173,12 @@
   gap: 10px;
   flex-shrink: 0;
 }
-/* Parts of the bar that fold into the menu as a group. */
+/* Icon buttons already have space on both sides of the glyph. Keep them
+   closer together than the adjacent network and deposit buttons. */
 .topnav .topnav-fold {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
 }
 .topnav-icon {
   width: 38px;
@@ -379,6 +380,8 @@
   --page-top: 28px;
 }
 .app-shell .app-body > main {
+  /* A taller details panel should push the footer down with it. */
+  align-self: stretch;
   flex: 1 1 0;
   min-width: 0;
   min-height: calc(100dvh - var(--nav-height));
@@ -399,6 +402,11 @@
   width: min(var(--dock-width), 46vw);
   padding: var(--page-top, 28px) 20px 24px 4px;
   animation: dock-in 180ms cubic-bezier(0.17, 0.67, 0.45, 1);
+}
+/* With a sidebar the window is wider than the available workspace. Size the
+   dock against the workspace so both it and the ticket remain usable. */
+.mac-sidebar + .main-column {
+  --dock-width: clamp(360px, 44%, 468px);
 }
 /* Beside an open dock the page keeps the overview's own 22px gap between cards: its right
    padding and the dock's 4px left padding add up to it. */
@@ -603,10 +611,14 @@ body > .dock-panel {
   width: 100% !important;
   max-width: 100% !important;
   min-width: 0 !important;
-  height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
   box-sizing: border-box;
+}
+/* The swap panel animates its height. An important rule would pin it to
+   its final size for the entire animation. */
+.side-dock > .dock-panel > .modal:not(.swap-status-panel) {
+  height: auto !important;
 }
 .side-dock > .dock-panel > .modal > .modal-content,
 .side-dock > .dock-panel > .modal > .modal-content > * {
@@ -714,7 +726,7 @@ body > .dock-panel {
 }
 .earn-yield-row > svg {
   flex-shrink: 0;
-  color: #16a34a;
+  color: var(--status-good);
 }
 .earn-yield-nudge {
   margin-left: auto;
@@ -722,7 +734,7 @@ body > .dock-panel {
   border: 1px solid color-mix(in srgb, #16a34a 38%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, #16a34a 10%, transparent);
-  color: #15803d;
+  color: var(--status-good);
   font: inherit;
   font-size: 12px;
   font-weight: 650;
@@ -732,10 +744,6 @@ body > .dock-panel {
 }
 .earn-yield-nudge:hover {
   background: color-mix(in srgb, #16a34a 18%, transparent);
-}
-[data-theme="blue"] .earn-yield-row > svg,
-[data-theme="blue"] .earn-yield-nudge {
-  color: #4ade80;
 }
 
 /* Toasts: centred now that there is no sidebar (a phone's spans the screen); above the page, not

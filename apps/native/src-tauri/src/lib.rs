@@ -2,13 +2,20 @@
 //! app (tauri.conf.json `frontendDist`): the app never loads the website. The page reaches the
 //! native side only through the commands below (apps/web/src/platform/native.ts).
 
+mod copies;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod payments;
+#[cfg(target_os = "macos")]
+mod zoom;
+
 use seal_app_core::{Proof, ProofKind};
+use seal_app_share::{Export, ShareOutcome};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::Url;
 use tauri::webview::DownloadEvent;
+use tauri::{Emitter, Url};
 use tauri_plugin_opener::OpenerExt;
 
 /// The app's own pages: the bundled site, on the scheme each platform serves it from
@@ -48,6 +55,75 @@ async fn prove(kind: ProofKind, witness: String) -> Result<Proof, String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+/// Only the launch cover has this tag (main.mm). This command can never
+/// remove the separate privacy cover used when the app is inactive.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+fn first_frame(app: tauri::AppHandle) -> Result<(), String> {
+    use objc2_ui_kit::{UIApplication, UIWindowScene};
+
+    app.run_on_main_thread(|| {
+        let Some(main) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        for scene in UIApplication::sharedApplication(main)
+            .connectedScenes()
+            .iter()
+        {
+            if let Some(scene) = scene.downcast_ref::<UIWindowScene>() {
+                for window in scene.windows().iter() {
+                    if let Some(launch) = window.viewWithTag(0x5345_414C) {
+                        launch.removeFromSuperview();
+                    }
+                }
+            }
+        }
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Open the Mac window once the sidebar, theme and initial account state
+/// have been laid out. Reloading or switching networks shouldn't raise it.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn first_frame(window: tauri::WebviewWindow) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if !SHOWN.swap(true, Ordering::Relaxed)
+        && let Err(error) = window.show()
+    {
+        SHOWN.store(false, Ordering::Relaxed);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// One detent on the Overview ring. Preparing the same generator between
+/// detents reduces latency without playing anything while the finger rests.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+fn refresh_feedback(app: tauri::AppHandle, intensity: f64) -> Result<(), String> {
+    use objc2::rc::Retained;
+    use objc2_ui_kit::UIImpactFeedbackGenerator;
+    use std::cell::OnceCell;
+
+    thread_local! {
+        static GENERATOR: OnceCell<Retained<UIImpactFeedbackGenerator>> = const { OnceCell::new() };
+    }
+    app.run_on_main_thread(move || {
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            GENERATOR.with(|cell| {
+                let impact = cell.get_or_init(|| UIImpactFeedbackGenerator::new(main));
+                impact.impactOccurredWithIntensity(intensity.clamp(0.0, 1.0));
+                if intensity < 1.0 {
+                    impact.prepare();
+                }
+            });
+        }
+    })
+    .map_err(|error| error.to_string())
+}
+
 /// Face ID or Touch ID unlock (seal_app_keychain): what the device has, and whether it's set up.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +131,7 @@ struct Biometrics {
     /// "Face ID", "Touch ID" or "Optic ID"; none without the hardware.
     method: Option<&'static str>,
     ready: bool,
+    protected: bool,
 }
 
 #[tauri::command]
@@ -63,6 +140,7 @@ fn biometric_status() -> Biometrics {
     Biometrics {
         method: status.method.map(seal_app_keychain::Method::name),
         ready: status.ready,
+        protected: status.protected,
     }
 }
 
@@ -103,136 +181,48 @@ async fn biometric_forget(id: String) -> Result<(), String> {
     keychain(move || seal_app_keychain::forget(&id)).await
 }
 
-/// The account copies the app keeps (apps/web/src/account-folder-backup.ts writes them): the
-/// encrypted account file, a new one a few seconds after each change, in the app's own data
-/// folder. Nothing to download or choose. The newest `KEPT_COPIES` of each account are kept.
-const KEPT_COPIES: usize = 30;
-const MAX_COPY_BYTES: usize = 16 << 20;
-
+/// SEAL's own copies stay in the application data directory.
 fn copies_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("accounts");
+    // A smoke check must never list, modify or delete the owner's backups.
+    let dir = if smoke_run() {
+        std::env::temp_dir().join(format!("seal-smoke-copies-{}", std::process::id()))
+    } else {
+        app.path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?
+            .join("accounts")
+    };
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(dir)
 }
 
-/// `seal-account-<8 hex of the id>-…​.json`, as account-folder-backup.ts names them; the prefix
-/// up to the second dash after "seal-account" is the account's.
-fn copy_name(name: &str) -> Result<&str, String> {
-    let rest = name.strip_prefix("seal-account-").unwrap_or("");
-    let account = rest.get(..8).unwrap_or("");
-    if name.len() > 200
-        || !name.ends_with(".json")
-        || account.len() != 8
-        || !account.bytes().all(|b| b.is_ascii_hexdigit())
-        || rest.as_bytes().get(8) != Some(&b'-')
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        || name.contains("..")
-    {
-        return Err("Not an account copy name.".into());
-    }
-    Ok(&name[..("seal-account-".len() + 9)])
-}
-
 #[tauri::command]
 async fn account_copy_read(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
-    copy_name(&name)?;
-    match std::fs::read_to_string(copies_dir(&app)?.join(&name)) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
+    copies::read(&copies_dir(&app)?, &name)
 }
 
-/// Saves a copy under a name not used yet (the same text again is fine), whole or not at all.
 #[tauri::command]
 async fn account_copy_write(
     app: tauri::AppHandle,
     name: String,
     text: String,
 ) -> Result<(), String> {
-    use std::io::Write;
-    let account = copy_name(&name)?.to_owned();
-    if text.len() > MAX_COPY_BYTES {
-        return Err("The account copy is too large.".into());
-    }
-    let dir = copies_dir(&app)?;
-    let path = dir.join(&name);
-    if let Ok(saved) = std::fs::read_to_string(&path) {
-        return if saved == text {
-            Ok(())
-        } else {
-            Err("The backup generation already contains different data.".into())
-        };
-    }
-    let partial = dir.join(format!(".{name}.partial"));
-    let mut file = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
-    file.write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| error.to_string())?;
-    drop(file);
-    std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
-    // Old copies of this account, beyond the newest few.
-    let mut own: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&account))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    own.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, old) in own.into_iter().skip(KEPT_COPIES) {
-        let _ = std::fs::remove_file(old);
-    }
-    Ok(())
+    copies::write(&copies_dir(&app)?, &name, &text)
 }
 
-/// Deletes the copies of one account (`account`: the 8 hex digits its copies are named by), or of
-/// every account: removing an account from this device, or erasing SEAL's data here, removes
-/// what the app kept of it too. Its 24 words (and any relayer backup) still restore it.
 #[tauri::command]
 async fn account_copies_forget(
     app: tauri::AppHandle,
     account: Option<String>,
+    include_legacy: bool,
 ) -> Result<(), String> {
-    let prefix = match &account {
-        Some(hex) if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("seal-account-{}-", hex.to_ascii_lowercase())
-        }
-        Some(_) => return Err("Not an account.".into()),
-        None => "seal-account-".into(),
-    };
-    for entry in std::fs::read_dir(copies_dir(&app)?).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.to_ascii_lowercase().starts_with(&prefix)
-            || name.to_ascii_lowercase().starts_with(&format!(".{prefix}"))
-        {
-            std::fs::remove_file(entry.path()).map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    copies::forget(&copies_dir(&app)?, account.as_deref(), include_legacy)
 }
 
-/// The names of the account copies the app holds, newest first.
 #[tauri::command]
 async fn account_copies(app: tauri::AppHandle) -> Result<Vec<String>, String> {
-    let mut found: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(copies_dir(&app)?)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            copy_name(&name).ok()?;
-            Some((entry.metadata().ok()?.modified().ok()?, name))
-        })
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(found.into_iter().map(|(_, name)| name).collect())
+    copies::list(&copies_dir(&app)?)
 }
 
 /// What the page shows about the native side: cores and platform.
@@ -243,6 +233,7 @@ struct NativeInfo {
     os: &'static str,
     arch: &'static str,
     version: &'static str,
+    build: &'static str,
 }
 
 #[tauri::command]
@@ -252,6 +243,7 @@ fn native_info() -> NativeInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         version: env!("CARGO_PKG_VERSION"),
+        build: concat!("seal-app-record:", env!("SEAL_APP_RECORD")),
     }
 }
 
@@ -270,27 +262,77 @@ async fn bench_prove(kind: ProofKind) -> Result<f64, String> {
 /// The scripted smoke run: started with SEAL_APP_SMOKE=1, the page runs src/smoke.js once it
 /// has loaded and reports here. Without it the command refuses and no script is injected.
 fn smoke_run() -> bool {
-    std::env::var_os("SEAL_APP_SMOKE").is_some_and(|value| value == "1")
+    cfg!(feature = "smoke") && std::env::var_os("SEAL_APP_SMOKE").is_some_and(|value| value == "1")
 }
 
-/// Prints the smoke report as one line (`SEAL_SMOKE {...}`) and exits: 0 if every check passed.
+/// The Mac process reports to stdout. The simulator runner reads a complete report from
+/// the app's temporary folder and stops the process itself. iOS owns the app lifecycle.
+#[cfg(feature = "smoke")]
 #[tauri::command]
 fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), String> {
     if !smoke_run() {
         return Err("Not a smoke run".into());
     }
-    let ok = report.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
-    println!("SEAL_SMOKE {report}");
-    app.exit(if ok { 0 } else { 1 });
+    #[cfg(target_os = "macos")]
+    let report = {
+        let mut report = report;
+        // Inspect the actual system menu after the page has installed its
+        // shortcuts. This also exercises the menu permissions in the bundle.
+        let menus = app
+            .menu()
+            .and_then(|menu| menu.items().ok())
+            .unwrap_or_default();
+        let has = |index: usize, id: &str| {
+            menus
+                .get(index)
+                .and_then(|menu| menu.as_submenu())
+                .is_some_and(|menu| menu.get(id).is_some())
+        };
+        let view = menus
+            .get(menus.len().saturating_sub(3))
+            .and_then(|menu| menu.as_submenu())
+            .and_then(|view| view.items().ok())
+            .unwrap_or_default();
+        let actions = view
+            .iter()
+            .map(|item| item.id().as_ref())
+            .filter(|id| id.starts_with("seal-"));
+        let installed = has(0, "seal-settings")
+            && has(0, "seal-lock")
+            && actions.eq([
+                "seal-overview",
+                "seal-shield",
+                "seal-swap",
+                "seal-notes",
+                "seal-activity",
+                "seal-pool",
+                "seal-refresh",
+                "seal-zoom-in",
+                "seal-zoom-out",
+                "seal-actual-size",
+            ])
+            && has(menus.len().saturating_sub(1), "seal-docs");
+        report["checks"]["menu"] = serde_json::json!({"ok":installed});
+        if !installed {
+            report["ok"] = serde_json::Value::Bool(false);
+        }
+        report
+    };
+    if cfg!(mobile) {
+        let file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        serde_json::to_writer(&file, &report).map_err(|e| e.to_string())?;
+        file.persist(std::env::temp_dir().join("seal-smoke.json"))
+            .map_err(|e| e.to_string())?;
+    } else {
+        let ok = report.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
+        println!("SEAL_SMOKE {report}");
+        app.exit(if ok { 0 } else { 1 });
+    }
     Ok(())
 }
 
-/// The main window (tauri.conf.json, `create: false`), made here so it can save downloads: the
-/// account file, statements, receipts. A download never replaces an existing file. On a desktop it
-/// goes to the Downloads folder (wry numbers a repeated name) and is then shown in its folder,
-/// ready to drag back in for the backup check. On iPhone it goes to the app's Documents folder,
-/// which the Files app shows as On My iPhone, SEAL (Info.ios.plist), where the backup check's file
-/// picker finds it.
+/// Hand only the app's own blob downloads to an Apple export sheet. Hold
+/// WebKit's private staging directory until the user makes their choice.
 fn main_window(app: &tauri::App) -> tauri::Result<()> {
     let config = app
         .config()
@@ -300,31 +342,38 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
         .find(|window| window.label == "main")
         .cloned()
         .expect("tauri.conf.json defines the main window");
-    // macOS reports no path when a download finishes: keep the one chosen when it started.
-    let destinations = Mutex::new(HashMap::<String, PathBuf>::new());
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .on_download(move |_webview, event| {
+    // WebKit reports the URL but no path when a download finishes.
+    let pending = Mutex::new(HashMap::<String, Export>::new());
+    let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible(false);
+    let _window = builder
+        .incognito(smoke_run())
+        .on_download(move |webview, event| {
             match event {
                 DownloadEvent::Requested { url, destination } => {
-                    #[cfg(mobile)]
-                    {
-                        use tauri::Manager;
-                        let name = destination.file_name().map(|name| name.to_owned());
-                        if let (Ok(dir), Some(name)) = (_webview.path().document_dir(), name) {
-                            *destination = unused_path(dir.join(name));
-                        }
+                    if url.scheme() != "blob" {
+                        return false;
                     }
-                    if let Ok(mut map) = destinations.lock() {
-                        map.insert(url.to_string(), destination.clone());
+                    if let Ok(export) = Export::new(destination)
+                        && let Ok(mut map) = pending.lock()
+                    {
+                        *destination = export.path().to_owned();
+                        map.insert(url.to_string(), export);
+                    } else {
+                        export_result(&webview, url.as_str(), "failed");
+                        return false;
                     }
                 }
-                DownloadEvent::Finished { url, path, success } => {
-                    let saved = destinations
+                DownloadEvent::Finished { url, success, .. } => {
+                    let saved = pending
                         .lock()
                         .ok()
                         .and_then(|mut map| map.remove(url.as_str()));
-                    if let (true, Some(path)) = (success, path.or(saved)) {
-                        downloaded(&path);
+                    if let Some(export) = saved.filter(|file| success && file.ready()) {
+                        downloaded(webview, export, url.to_string());
+                    } else {
+                        export_result(&webview, url.as_str(), "failed");
                     }
                 }
                 _ => {}
@@ -332,58 +381,141 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
             true
         })
         .build()?;
+    // Surface even a startup failure if the page never reaches the bridge.
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        let _ = first_frame(_window);
+    });
     Ok(())
 }
 
-/// `path`, or the first of `name (1).ext`, `name (2).ext`, … that doesn't exist yet.
-#[cfg(mobile)]
-fn unused_path(path: PathBuf) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    let mut candidate = path.clone();
-    let mut n = 1;
-    while candidate.exists() {
-        candidate.set_file_name(format!("{stem} ({n}){ext}"));
-        n += 1;
-    }
-    candidate
+/// Only the opaque blob URL is sent back. No file paths or data reach the event bus.
+fn export_result(webview: &tauri::Webview, url: &str, status: &str) {
+    let _ = webview.emit(
+        "seal-export",
+        serde_json::json!({ "url": url, "status": status }),
+    );
 }
 
-/// A finished download: shown in Finder on a desktop; in a smoke run, reported and removed.
-fn downloaded(path: &std::path::Path) {
+fn downloaded(webview: tauri::Webview, export: Export, url: String) {
     if smoke_run() {
-        println!("SEAL_SMOKE_DOWNLOAD {}", path.display());
-        let _ = std::fs::remove_file(path);
-    } else {
-        #[cfg(desktop)]
-        let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+        drop(export);
+        export_result(&webview, &url, "completed");
+        return;
     }
+    use tauri::Manager;
+    #[cfg(target_os = "macos")]
+    let payment = payments::shareable_document(export.path());
+    let view = webview.clone();
+    let id = url.clone();
+    if webview
+        .app_handle()
+        .run_on_main_thread(move || {
+            let callback = view.clone();
+            let key = id.clone();
+            let done = move |outcome| {
+                let status = match outcome {
+                    ShareOutcome::Completed => "completed",
+                    ShareOutcome::Cancelled => "cancelled",
+                    ShareOutcome::Failed => "failed",
+                };
+                export_result(&callback, &key, status);
+            };
+            #[cfg(target_os = "macos")]
+            let presented = if payment {
+                export.present_payment(done)
+            } else {
+                export.present(done)
+            };
+            #[cfg(not(target_os = "macos"))]
+            let presented = export.present(done);
+            if !presented {
+                export_result(&view, &id, "failed");
+            }
+        })
+        .is_err()
+    {
+        export_result(&webview, &url, "failed");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn telegram_payment(code: Option<String>) -> bool {
+    use seal_app_share::telegram;
+    if smoke_run() {
+        return false;
+    }
+    let Some(code) = code else {
+        return telegram::available();
+    };
+    let (opened, mut result) = tauri::async_runtime::channel(1);
+    telegram::compose(&code, move |success| {
+        let _ = opened.try_send(success);
+    });
+    result.recv().await.unwrap_or(false)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[tauri::command]
+fn payment_file(
+    inbox: tauri::State<'_, payments::Inbox>,
+    received: Option<u64>,
+) -> Option<payments::Payment> {
+    inbox.next(received)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default()
+    // Don't open the user's regular window if the wrong binary was used for a test.
+    #[cfg(all(target_os = "macos", not(feature = "smoke")))]
+    if std::env::var_os("SEAL_APP_SMOKE").is_some_and(|value| value == "1") {
+        eprintln!("Use the testnet build with the smoke feature");
+        std::process::exit(2);
+    }
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(navigation_guard());
-    if smoke_run() {
-        builder = builder.plugin(
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.manage(payments::Inbox::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(Mutex::new(zoom::Zoom::default()))
+        .on_menu_event(zoom::menu)
+        .on_window_event(zoom::resize);
+    #[cfg(feature = "smoke")]
+    let builder = if smoke_run() {
+        builder.plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("smoke")
                 .js_init_script(include_str!("smoke.js").to_string())
                 .build(),
-        );
-    }
+        )
+    } else {
+        builder
+    };
     builder
-        .setup(|app| Ok(main_window(app)?))
+        .setup(|app| {
+            #[cfg(target_os = "ios")]
+            if !smoke_run() {
+                seal_app_share::clear_leftovers();
+            }
+            #[cfg(target_os = "macos")]
+            zoom::plus_shortcut(app);
+            Ok(main_window(app)?)
+        })
         .invoke_handler(tauri::generate_handler![
             prove,
             native_info,
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
+            first_frame,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            payment_file,
+            #[cfg(target_os = "macos")]
+            telegram_payment,
+            #[cfg(target_os = "ios")]
+            refresh_feedback,
             bench_prove,
             biometric_status,
             biometric_create,
@@ -393,8 +525,15 @@ pub fn run() {
             account_copy_write,
             account_copies,
             account_copies_forget,
+            #[cfg(feature = "smoke")]
             smoke_report
         ])
-        .run(tauri::generate_context!())
-        .expect("the SEAL app failed to start");
+        .build(tauri::generate_context!())
+        .expect("the SEAL app failed to start")
+        .run(|_app, _event| {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                payments::opened(_app, &urls);
+            }
+        });
 }

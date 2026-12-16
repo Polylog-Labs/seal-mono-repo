@@ -4,6 +4,7 @@ import {
   Network,
   FileCheck,
   Fuel,
+  History,
   House,
   Layers3,
   Settings2,
@@ -42,7 +43,7 @@ export const navigation = [
     page: "activity",
     label: en("Activity"),
     description: en("Your history and the pool’s"),
-    icon: ArrowLeftRight,
+    icon: History,
   },
   {
     page: "pool",
@@ -64,7 +65,7 @@ export const navigation = [
   },
   {
     page: "aml",
-    label: en("AML"),
+    label: en("Proof of funds"),
     description: en("Source of funds report"),
     icon: FileCheck,
   },

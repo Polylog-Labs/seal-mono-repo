@@ -92,8 +92,14 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
     "Updated just now",
   );
   const nav = page.getByRole("navigation", { name: "Mobile navigation" });
-  await page.evaluate(() => window.scrollTo(0, 450));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  // The phone overview can be shorter than 450px of scrollable content.
+  // Restore an interior point, where a jump to the very bottom would also fail.
+  const overviewY = await page.evaluate(() =>
+    Math.floor((document.documentElement.scrollHeight - innerHeight) / 2),
+  );
+  expect(overviewY).toBeGreaterThan(0);
+  await page.evaluate((y) => window.scrollTo(0, y), overviewY);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await navigateMobile(page, "Pool");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(
@@ -101,7 +107,7 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
   ).toBeFocused();
   await page.evaluate(() => window.scrollTo(0, 250));
   await nav.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Pool", exact: true }),
@@ -214,20 +220,18 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await expect(dialog).toHaveAttribute("aria-modal", "false");
   await page.keyboard.press("Tab");
   await expect(
-    dialog.getByRole("button", { name: "Close dialog", exact: true }),
+    dialog.getByRole("button", { name: "Back", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
   // Pages are listed alphabetically.
   await expect(
-    dialog.getByRole("button", { name: "Pool", exact: true }),
+    dialog.getByRole("button", { name: "Gas", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();
-  await dialog
-    .getByRole("button", { name: "Close dialog", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();
@@ -241,7 +245,7 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
     .getByRole("button")
     .count();
   expect(shown).toBeGreaterThan(0);
-  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(6);
+  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(10);
   await header.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
@@ -304,7 +308,9 @@ for (const theme of ["light", "blue"]) {
     await expect(
       header.getByRole("button", { name: "Help", exact: true }),
     ).toHaveCount(0);
-    await header.getByRole("button", { name: "More", exact: true }).click();
+    await header
+      .getByRole("button", { name: "Quick settings", exact: true })
+      .click();
     const tools = page.locator(".nav-menu-panel");
     await expect(
       tools.getByRole("button", { name: "How SEAL works" }),
@@ -546,7 +552,7 @@ for (const mode of ["idle", "aave"] as const) {
   });
 }
 
-test("the phone Overview keeps the account card, action tiles and floating tabs together", async ({
+test("the phone Overview keeps signup, action tiles and edge-to-edge tabs together", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 440, height: 879 });
@@ -554,13 +560,20 @@ test("the phone Overview keeps the account card, action tiles and floating tabs 
   const top = page.locator(".overview-top");
   const actions = top.getByRole("navigation", { name: "Account actions" });
   const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
-  await expect(top.locator(".balance-card-bottom")).toBeVisible();
-  await expect(top.locator(".peace-text p").first()).toBeVisible();
+  await expect(top.locator(".balance-welcome")).toBeVisible();
+  await expect(
+    top.getByRole("link", { name: "Privacy policy" }),
+  ).toHaveAttribute("href", "https://sealpool.app/privacy");
+  await expect(top.locator(".balance-card-bottom")).toBeHidden();
+  await expect(
+    top.getByRole("region", { name: "Before you start" }),
+  ).toContainText("Keep your 24 words safe");
   await expect(actions).toBeInViewport();
   await expect(tabs).toBeInViewport();
   const bounds = await tabs.boundingBox();
-  expect(bounds!.x).toBeGreaterThan(0);
-  expect(bounds!.y + bounds!.height).toBeLessThan(879);
+  expect(bounds!.x).toBe(0);
+  expect(bounds!.width).toBe(440);
+  expect(bounds!.y + bounds!.height).toBe(879);
   await expect(actions.getByRole("button")).toHaveText([
     "Deposit",
     "Swap",
@@ -569,7 +582,7 @@ test("the phone Overview keeps the account card, action tiles and floating tabs 
     "Withdraw",
   ]);
   await expect(
-    top.locator(".balance-card + .quick-actions + .peace-card"),
+    top.locator(".balance-card + .quick-actions + .account-intro"),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     440,
@@ -673,7 +686,7 @@ test("the language menu stays on a phone's screen", async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page
       .getByRole("banner")
-      .getByRole("button", { name: /^More/ })
+      .getByRole("button", { name: "Quick settings" })
       .click();
     await page.getByRole("button", { name: "Language", exact: true }).click();
     const box = (await page

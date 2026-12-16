@@ -22,6 +22,7 @@ export function FrameScanner<T>({
   latest.current = { accept, onResult };
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState<{ read: number; count: number }>();
   useEffect(() => {
@@ -35,6 +36,15 @@ export function FrameScanner<T>({
       const preview = video.current;
       if (preview && preview.srcObject === stream) preview.srcObject = null;
     };
+    const pause = () => {
+      if (document.hidden && active) {
+        stop();
+        setReady(false);
+        setError("");
+        setPaused(true);
+      }
+    };
+    setPaused(false);
     setError("");
     setReady(false);
     setProgress(undefined);
@@ -130,8 +140,13 @@ export function FrameScanner<T>({
         );
       }
     }
-    void start();
-    return stop;
+    document.addEventListener("visibilitychange", pause);
+    if (document.hidden) pause();
+    else void start();
+    return () => {
+      document.removeEventListener("visibilitychange", pause);
+      stop();
+    };
   }, [attempt]);
   return (
     <div className="address-scanner frame-scanner">
@@ -150,16 +165,18 @@ export function FrameScanner<T>({
             )
           : ready
             ? say(hint)
-            : error
-              ? t("Camera unavailable")
-              : t("Opening camera…")}
+            : paused
+              ? t("Camera paused")
+              : error
+                ? t("Camera unavailable")
+                : t("Opening camera…")}
       </p>
       {error && (
         <p className="form-error" role="alert">
           {say(error)}
         </p>
       )}
-      {error && !ready && (
+      {(error || paused) && !ready && (
         <button
           type="button"
           className="button secondary"

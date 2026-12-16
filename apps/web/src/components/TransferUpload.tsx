@@ -48,7 +48,7 @@ export function TransferUpload({
         hidden
         ref={input}
         aria-label={label}
-        accept=".json,application/json,.txt,text/plain"
+        accept=".sealpayment,application/vnd.sealpool.payment+json,.json,application/json,.txt,text/plain"
         disabled={disabled}
         onChange={(event) => {
           const file = event.target.files?.[0];

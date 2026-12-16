@@ -1,0 +1,164 @@
+/* A separate confirmation for the app wallet. Pin both decisions inside the
+   safe area while long transaction data scrolls independently. */
+.wallet-approval-dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--text);
+  width: min(
+    448px,
+    calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right))
+  );
+  max-height: none;
+  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  box-shadow: 0 18px 80px #0003;
+}
+.wallet-approval-dialog::backdrop {
+  background: #06142988;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.wallet-approval {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(
+    100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px
+  );
+  font: 15px/1.4 var(--sans);
+}
+.wallet-approval-title,
+.wallet-approval-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.wallet-approval-title > svg {
+  color: var(--blue);
+  flex: none;
+}
+.wallet-approval-title h2 {
+  font: 650 20px/1.2 var(--sans);
+  letter-spacing: -0.025em;
+}
+.wallet-approval-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px;
+}
+.wallet-approval-body dl {
+  margin: 0;
+  background: var(--surface-soft);
+  border-radius: 14px;
+  padding: 14px;
+}
+.wallet-approval-body dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.wallet-approval-body dd {
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin: 2px 0 0;
+}
+.wallet-approval-body dd + dt {
+  margin-top: 12px;
+}
+.wallet-approval-body .wallet-address {
+  font:
+    500 14px/1.4 ui-monospace,
+    monospace;
+  text-wrap: balance;
+}
+.wallet-approval-body .wallet-limit {
+  padding-block: 11px;
+  margin-bottom: 10px;
+}
+.wallet-limit[data-unlimited] {
+  color: var(--danger-text);
+  background: var(--danger-surface);
+}
+.wallet-limit[data-unlimited] dt {
+  color: inherit;
+}
+.wallet-limit dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+.wallet-limit dd svg {
+  flex: none;
+}
+.wallet-approval-body pre {
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-block: 10px;
+}
+.wallet-approval-body summary {
+  min-height: 44px;
+  padding-block: 12px;
+  color: var(--blue);
+  cursor: pointer;
+}
+.wallet-approval-note {
+  font-size: 14px;
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.wallet-approval-actions .button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 46px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .wallet-approval-dialog {
+    width: calc(100% - 20px);
+    max-width: 100%;
+    margin: auto auto 10px;
+  }
+  .wallet-approval-title,
+  .wallet-approval-actions,
+  .wallet-approval-body {
+    padding-inline: 16px;
+  }
+  .wallet-approval-body .wallet-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(min(174px, 74%), 2fr);
+    align-items: baseline;
+    gap: 13px 8px;
+  }
+  .wallet-fields dt,
+  .wallet-fields dd {
+    overflow-wrap: anywhere;
+  }
+  .wallet-fields dd {
+    justify-self: end;
+    margin: 0;
+    text-align: end;
+  }
+  .wallet-fields .wallet-address {
+    /* Split a full Ethereum address into two equal lines when space allows. */
+    max-width: 21ch;
+    font-size: 13px;
+    word-break: break-all;
+  }
+  .wallet-fields dd + dt {
+    margin-top: 0;
+  }
+}
+@media (max-width: 360px) {
+  .wallet-approval-body .wallet-fields {
+    padding-inline: 10px;
+  }
+}

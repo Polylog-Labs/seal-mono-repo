@@ -41,6 +41,7 @@ import {
 } from "./demo";
 import { downloadDemo, type PreviewDialogKind } from "./PreviewDialog";
 import { DemoProofStatus } from "./DemoProofStatus";
+import { DemoSubmissionChoice } from "./DemoSubmissionChoice";
 import { DemoFeeSummary } from "./DemoFeeSummary";
 import { DemoProvingContext } from "./use-demo-proving";
 import {
@@ -69,6 +70,7 @@ export function PreviewTransfers({
   onSend,
   saveContact,
   initialTab,
+  initialAsset,
 }: {
   chainId: number;
   account: DemoState;
@@ -88,6 +90,7 @@ export function PreviewTransfers({
   ) => void;
   saveContact: (address: string, name: string) => void;
   initialTab?: "send" | "receive";
+  initialAsset?: TokenSymbol;
 }) {
   const proving = useContext(DemoProvingContext)!;
   const [operation, setOperation] =
@@ -280,6 +283,7 @@ export function PreviewTransfers({
     <>
       <TransfersPage
         initialTab={initialTab}
+        initialAsset={initialAsset}
         tokens={tokens}
         balances={balances}
         balancesLoaded
@@ -319,6 +323,7 @@ export function PreviewTransfers({
             disabled={proving.running}
           />
         )}
+        submission={<DemoSubmissionChoice proving={proving} />}
         amountProblem={(symbol, value) =>
           sendMode === "link" ? linkCapError(symbol, value) : undefined
         }

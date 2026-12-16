@@ -409,8 +409,14 @@ test("private quote: a refused leg needs a reviewed split before a market order 
     timeout: 60_000,
   });
   await expect(review.getByText(/Hold the whole/)).toHaveCount(0);
-  await expect(review).toContainText(
-    /Relayer fee|Gas paid in ETH by your wallet/,
+  // The split must disclose either the additional USDC cost or wallet gas.
+  const splitCost = review.getByRole("definition").filter({
+    hasText:
+      /^(?:[\d,.]*[1-9][\d,.]* USDC · on top of your sale|Gas paid in ETH by your wallet)$/,
+  });
+  await expect(splitCost).toBeVisible();
+  await expect(review.getByText(/^(Solver gas|Relayer fee|None)$/)).toHaveCount(
+    0,
   );
   expect(problems).toEqual([]);
 });

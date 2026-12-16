@@ -1,7 +1,9 @@
 import { orderRecord } from "./order-record";
 import { toBeHex } from "ethers";
 import { fixtureNotes } from "./native-notes";
-import { saveVault } from "../../src/storage";
+import { saveVault, vaultWords } from "../../src/storage";
+import { loadHelpers } from "../../src/stark-prover";
+import { paymentFileDownload } from "../../src/payment-share";
 import type { Config, Session } from "../../src/types";
 import { accountAccessFixture } from "./account-access";
 
@@ -33,6 +35,45 @@ export async function fundedAccountFixture(
   try {
     if (recoveryChecked) session.vault.recoveryVerifiedAt = Date.now();
     return await fundFixtureSession(config, session, position, shares, order);
+  } finally {
+    account.close();
+  }
+}
+
+/** Serve the note on chain, but leave the recipient's vault empty. Only opening the
+ * attachment can provide the blind and teach the test account about this payment. */
+export async function paymentDocumentFixture(
+  config: Config,
+  position: string,
+  shares: string,
+) {
+  const account = await accountAccessFixture(config);
+  await account.enroll();
+  const session = account.session()!;
+  try {
+    session.vault.recoveryVerifiedAt = Date.now();
+    await saveVault(session);
+    const helpers = await loadHelpers();
+    const blind = [8, 6, 1, 2, 3, 4, 5];
+    const precommitment = helpers.precommitment(
+      helpers.accountPk(vaultWords(session.vault)),
+      blind,
+    );
+    const commitment = helpers.noteCommitment(position, shares, precommitment);
+    const attachment = paymentFileDownload({
+      format: "seal-payment",
+      stack: "hash-based",
+      chainId: config.chainId,
+      pool: config.pool,
+      kind: "direct",
+      position,
+      shares,
+      commitment,
+      precommitment,
+      blind,
+    });
+    sessionStorage.setItem("fixture-attachment", attachment.text);
+    return commitment;
   } finally {
     account.close();
   }

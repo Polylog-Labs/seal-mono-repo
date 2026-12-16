@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "다른 기기에서 주소, 결제 링크 또는 계정을 받기 위해 QR 코드를 스캔해요. 카메라 영상은 이 기기 밖으로 전송되지 않아요.";
+"NSFaceIDUsageDescription" = "이 기기에서 Face ID로 SEAL 계정의 잠금을 해제해요. SEAL은 얼굴 데이터를 받지 않아요.";

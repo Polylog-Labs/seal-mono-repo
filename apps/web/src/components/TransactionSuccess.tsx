@@ -1,8 +1,9 @@
 import { useId, type ReactNode } from "react";
-import { ArrowRight, Check, Clock, Download, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Clock, ShieldCheck } from "lucide-react";
 import type { ProofTiming } from "./ProofStatus";
 import { CopyButton } from "./CopyButton";
-import { downloadText } from "../files";
+import { TelegramPayment } from "./TelegramPayment";
+import { PaymentFileButton } from "./PaymentFileButton";
 import { say, t } from "../../../shared/i18n/core";
 import "./transaction-success.css";
 
@@ -31,7 +32,7 @@ export function TransactionSuccess({
   /** Receipt rows under the amount, such as where the funds went. */
   details?: readonly { label: string; value: ReactNode }[];
   paymentLink?: string;
-  /** A payment no link can carry: its file, to save and send them instead. */
+  /** A file the recipient can open in SEAL, even when there is also a link. */
   paymentFile?: { name: string; text: string };
   /** A warning: something the person must act on. */
   notice?: string;
@@ -72,36 +73,33 @@ export function TransactionSuccess({
           </dl>
         )}
       </div>
-      {paymentLink && (
+      {(paymentLink || paymentFile) && (
         <div className="transaction-payment-link">
-          <label htmlFor={paymentLinkId}>{t("Payment link")}</label>
-          <div>
-            <input
-              id={paymentLinkId}
-              readOnly
-              spellCheck={false}
-              value={paymentLink}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-            <CopyButton text={paymentLink} label={t("Copy link")} />
-          </div>
-        </div>
-      )}
-      {!paymentLink && paymentFile && (
-        <div className="transaction-payment-link">
-          <p>
-            {t(
-              "Send them this payment file. They open it in SEAL under Transfers, with Open a transfer.",
-            )}
-          </p>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => downloadText(paymentFile.name, paymentFile.text)}
-          >
-            <Download size={16} aria-hidden="true" />{" "}
-            {t("Download payment file")}
-          </button>
+          {paymentLink ? (
+            <>
+              <label htmlFor={paymentLinkId}>{t("Payment link")}</label>
+              <div>
+                <input
+                  id={paymentLinkId}
+                  readOnly
+                  spellCheck={false}
+                  value={paymentLink}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+                <CopyButton text={paymentLink} label={t("Copy link")} />
+              </div>
+            </>
+          ) : (
+            <p>
+              {t(
+                "Send them this payment file. They open it in SEAL under Transfers, with Open a transfer.",
+              )}
+            </p>
+          )}
+          {paymentFile && <PaymentFileButton file={paymentFile} />}
+          {import.meta.env.VITE_SHELL === "app" && paymentLink && (
+            <TelegramPayment link={paymentLink} />
+          )}
         </div>
       )}
       {notice && (

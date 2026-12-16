@@ -1,3 +1,4 @@
+import { appShell } from "./platform/shell";
 import { en } from "../../shared/i18n/core";
 
 /** Encrypted account payloads live in transactional browser storage, not Web Storage. */
@@ -21,9 +22,13 @@ const isAccount = (key: string) =>
 export class AccountStorageError extends Error {
   constructor(cause?: unknown) {
     super(
-      en(
-        "Could not save the encrypted account on this device. Keep this tab open and download your account file. Free device disk space, then retry; do not clear SEAL browser data.",
-      ),
+      appShell
+        ? en(
+            "Couldn’t save the account. Keep SEAL open, save an account file and free up space on this device. Try again before closing the app.",
+          )
+        : en(
+            "Could not save the encrypted account on this device. Keep this tab open and download your account file. Free device disk space, then retry; do not clear SEAL browser data.",
+          ),
       { cause },
     );
     this.name = "AccountStorageError";

@@ -366,7 +366,7 @@ export function RestoreAccountFlow({
             <>
               <p>
                 {t(
-                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
+                  "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />

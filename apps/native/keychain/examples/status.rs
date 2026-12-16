@@ -1,5 +1,5 @@
 //! `cargo run -p seal-app-keychain --example status`: what Face ID or Touch ID this device offers,
-//! and which keychain this build's secrets go to (one is saved and deleted; nothing is asked).
+//! and whether this build can enroll a protected item. No Keychain data is read or written.
 fn main() {
     let status = seal_app_keychain::status();
     println!(
@@ -7,13 +7,5 @@ fn main() {
         status.method.map_or("none", |m| m.name()),
         status.ready
     );
-    let id = "c2VhbC1rZXljaGFpbi1wcm9iZQ==";
-    match seal_app_keychain::store_unopened(id) {
-        Ok(keychain) => println!("secrets go to: {keychain:?}"),
-        Err(error) => println!("saving failed: {error}"),
-    }
-    match seal_app_keychain::forget(id) {
-        Ok(()) => println!("deleted"),
-        Err(error) => println!("deleting failed: {error}"),
-    }
+    println!("protected storage: {}", status.protected);
 }

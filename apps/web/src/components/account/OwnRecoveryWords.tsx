@@ -5,6 +5,8 @@
  * go to Restore, which merges its saved copies: a new account from them would start without the
  * payments and history those copies hold.
  */
+import { useId, useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { deriveBackupKeys } from "../../account-backup-crypto";
 import { backupRelayers, fetchAllBackups } from "../../account-backup-relayer";
 import { normalizeRootPhrase, vaultKeysFromPhrase } from "../../account-root";
@@ -58,29 +60,48 @@ export function OwnRecoveryWords({
   onChange: (value: string) => void;
   disabled: boolean;
 }) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(!!value);
   const { error } = broughtWords(value);
+  const label = t("24 recovery words (BIP39), in order");
+  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
-    <details className="own-recovery-words" open={!!value}>
-      <summary>{t("Advanced: use my own recovery words")}</summary>
-      <label>
-        <span>{t("24 recovery words (BIP39), in order")}</span>
-        <textarea
-          rows={3}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          disabled={disabled}
-          autoComplete="off"
-          dir="ltr"
-          {...secretInput}
-        />
-      </label>
-      <p className={error ? "form-error" : "field-note"} role="status">
-        {error
-          ? say(error)
-          : t(
-              "Use words a wallet generated, never ones you made up: chosen words can be guessed. Leave this empty to get fresh words.",
-            )}
-      </p>
-    </details>
+    <div className="own-recovery-words">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {t("Advanced: use my own recovery words")}
+        <Chevron size={16} aria-hidden="true" />
+      </button>
+      <div id={id} hidden={!expanded}>
+        <label>
+          <span>{label}</span>
+          <textarea
+            rows={3}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            disabled={disabled}
+            autoComplete="off"
+            dir="ltr"
+            {...secretInput}
+          />
+        </label>
+      </div>
+      {/* Closing the disclosure conceals the entry, but it still applies. */}
+      {(expanded || value.trim()) && (
+        <p className={error ? "form-error" : "field-note"} role="status">
+          {error
+            ? say(error)
+            : expanded
+              ? t(
+                  "Use words a wallet generated, never ones you made up: chosen words can be guessed. Leave this empty to get fresh words.",
+                )
+              : label}
+        </p>
+      )}
+    </div>
   );
 }

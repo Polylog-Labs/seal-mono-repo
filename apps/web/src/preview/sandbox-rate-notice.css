@@ -4,10 +4,28 @@
   display: none;
 }
 .sandbox-rate-notice {
-  margin-bottom: 16px;
+  margin: 0 0 16px;
 }
 .sandbox-rate-notice > .public-rate-status {
   margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  border-radius: var(--radius-lg);
+}
+.sandbox-rate-notice .public-rate-status-copy {
+  display: grid;
+  gap: 2px;
+  line-height: 1.4;
+}
+.sandbox-rate-notice .public-rate-status-copy > span {
+  font-size: 14px;
+  font-weight: 600;
+}
+.sandbox-rate-notice .public-rate-status-copy small {
+  font-size: 12px;
 }
 /* A phone's Overview has no rates notice: rates retry by themselves, and a saved rate is marked
    in the assets' APY column. */

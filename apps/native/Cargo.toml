@@ -4,7 +4,7 @@
 # the prover builds from the same dependency versions as the browser's pinned prover.
 [workspace]
 resolver = "2"
-members = ["core", "keychain", "src-tauri"]
+members = ["core", "keychain", "share", "src-tauri"]
 
 [workspace.package]
 edition = "2024"

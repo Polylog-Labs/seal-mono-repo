@@ -36,26 +36,14 @@
   min-height: 38px;
   font-size: 13px;
 }
-.status-page .is-good {
-  --tone: #16a34a;
-}
 .status-page .is-warn {
-  --tone: #d97706;
+  --tone: var(--status-warn);
 }
 .status-page .is-bad {
-  --tone: #dc2626;
+  --tone: var(--status-bad);
 }
 .status-page .is-unknown {
   --tone: var(--muted);
-}
-[data-theme="blue"] .status-page .is-good {
-  --tone: #4ade80;
-}
-[data-theme="blue"] .status-page .is-warn {
-  --tone: #fbbf24;
-}
-[data-theme="blue"] .status-page .is-bad {
-  --tone: #f87171;
 }
 /* Scoped: the balance card's status dot shares the class, and has no tone. */
 .status-page .status-dot {

@@ -1,134 +1,33 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Fuel, Layers, RefreshCw, Server } from "lucide-react";
 import {
   DEFAULT_RELAYER_MARKUP_BPS,
-  GAS_STATION_POLL_MS,
   MEASURED,
   MEASURED_GAS_ALLOWANCE_BPS,
   appReadsMainnet,
-  baseShapes,
-  ethereumUsdFeeds,
   formatEth,
-  formatGas,
   formatGwei,
   formatMarkup,
-  formatToken,
   formatUsd,
   gasRows,
   gasStationRpcs,
   operatorFee,
   priceRows,
-  readBaseFees,
-  readEthereumFees,
-  readRelayerMarkup,
   type BaseFees,
   type EthereumFees,
-  type FeeToken,
-  type PricedFee,
-  type PricedRow,
   type RelayerMarkup,
 } from "../../gas-station/gas-station";
 import { useGasLevel, type GasLevel } from "../../gas-level";
+import { FeeCard } from "./FeeCard";
+import { GasPriceTable, type GasTokenSelection } from "./GasPriceTable";
 import { GasLevelNotice } from "../GasLevelNotice";
-import { useUsdPrices } from "../../prices";
-import { usePriceSource, type PriceSource } from "../../price-preferences";
+import { useGasStationMarket } from "./use-gas-station-market";
+import type { Reading } from "../../gas-station/fee-reading";
+import type { PriceSource } from "../../price-preferences";
 import type { Config } from "../../types";
 import { dateLocale, en, say, t } from "../../../../shared/i18n/core";
 import "../status/status.css";
 import "./gas-station.css";
-
-/** A live read: a value only while the last read succeeded, never a stale number. */
-export type Reading<T> =
-  | { state: "loading" }
-  | { state: "ok"; value: T }
-  | { state: "unavailable"; reason: string };
-const reason = (error: unknown) =>
-  error instanceof Error &&
-  /RPC|Ethereum|Base|fee|block|chain/i.test(error.message)
-    ? error.message
-    : en("RPC unreachable");
-/** Quotes older than this are not used to price anything. */
-const PRICE_MAX_AGE = 15 * 60_000;
-
-function useGasStationReads(
-  urls: { ethereum: string; base: string },
-  relayerUrl: string | undefined,
-  feedSymbols: string[] | undefined,
-) {
-  const [ethereum, setEthereum] = useState<
-    Reading<{ fees: EthereumFees; usd: Record<string, number> }>
-  >({ state: "loading" });
-  const [base, setBase] = useState<Reading<BaseFees>>({ state: "loading" });
-  const [relayer, setRelayer] = useState<RelayerMarkup>();
-  const [updatedAt, setUpdatedAt] = useState<number>();
-  const [refreshing, setRefreshing] = useState(false);
-  const running = useRef(false);
-  const feeds = useMemo(
-    () => (feedSymbols ? ethereumUsdFeeds(feedSymbols) : undefined),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [feedSymbols?.join()],
-  );
-  const refresh = useCallback(
-    async (closed: () => boolean = () => false) => {
-      if (running.current) return;
-      running.current = true;
-      setRefreshing(true);
-      await Promise.all([
-        // A failed refresh keeps the last good reading: a public RPC that refuses one request
-        // should not blank a column that was fine two minutes ago.
-        readEthereumFees(urls.ethereum, { feeds }).then(
-          (value) => !closed() && setEthereum({ state: "ok", value }),
-          (error) =>
-            !closed() &&
-            setEthereum((last) =>
-              last.state === "ok"
-                ? last
-                : { state: "unavailable", reason: reason(error) },
-            ),
-        ),
-        readBaseFees(urls.base, baseShapes()).then(
-          (value) => !closed() && setBase({ state: "ok", value }),
-          (error) =>
-            !closed() &&
-            setBase((last) =>
-              last.state === "ok"
-                ? last
-                : { state: "unavailable", reason: reason(error) },
-            ),
-        ),
-        readRelayerMarkup(relayerUrl).then(
-          (value) => !closed() && setRelayer(value),
-        ),
-      ]);
-      running.current = false;
-      if (closed()) return;
-      setUpdatedAt(Date.now());
-      setRefreshing(false);
-    },
-    [urls.ethereum, urls.base, relayerUrl, feeds],
-  );
-  useEffect(() => {
-    let closed = false;
-    const isClosed = () => closed;
-    void refresh(isClosed);
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh(isClosed);
-    }, GAS_STATION_POLL_MS);
-    return () => {
-      closed = true;
-      running.current = false;
-      clearInterval(timer);
-    };
-  }, [refresh]);
-  return {
-    ethereum,
-    base,
-    relayer,
-    updatedAt,
-    refreshing,
-    refresh: () => void refresh(),
-  };
-}
 
 /** Fee tokens: USDC first, then the deployment's other tokens. */
 function feeTokens(config: Pick<Config, "tokens">) {
@@ -140,35 +39,20 @@ function feeTokens(config: Pick<Config, "tokens">) {
 
 /**
  * What SEAL actions cost to execute now on Ethereum mainnet and on Base, from measured gas and
- * live fees. Always mainnet and Base, whichever network the app is on. Polled every 12 seconds.
+ * live fees. Always mainnet and Base, whichever network the app is on.
  */
 export function GasStationPage({ config }: { config: Config }) {
   const urls = useMemo(
     () => gasStationRpcs(config),
     [config.chainId, config.local, config.rpcUrl],
   );
-  const source = usePriceSource();
   const tokens = useMemo(() => feeTokens(config), [config.tokens]);
-  const reads = useGasStationReads(
+  const { reads, source, usdOf } = useGasStationMarket(
     { ethereum: urls.ethereum.url, base: urls.base.url },
+    tokens.map((token) => token.symbol),
     config.relayerUrl,
-    source === "onchain" ? tokens.map((token) => token.symbol) : undefined,
   );
-  // Binance and SEAL's cached feed in the default mode; nothing in on-chain mode, which reads
-  // Chainlink on mainnet through the same Ethereum RPC instead.
-  const { prices } = useUsdPrices(source === "binance");
   const [symbol, setSymbol] = useState("USDC");
-  const now = Date.now();
-  const fresh = (quote?: { usd: number; updatedAt: number }) =>
-    quote && now - quote.updatedAt < PRICE_MAX_AGE ? quote.usd : undefined;
-  const chainUsd =
-    reads.ethereum.state === "ok" ? reads.ethereum.value.usd : {};
-  const usdOf = (token: string) =>
-    source === "onchain"
-      ? token === "WETH"
-        ? chainUsd.ETH
-        : chainUsd[token]
-      : fresh(prices[token as keyof typeof prices]);
   const ethUsd = usdOf("WETH");
   const chosen = tokens.find((token) => token.symbol === symbol) ?? tokens[0];
   const gasLevel = useGasLevel();
@@ -176,7 +60,7 @@ export function GasStationPage({ config }: { config: Config }) {
     <GasStationView
       ethereum={
         reads.ethereum.state === "ok"
-          ? { state: "ok", value: reads.ethereum.value.fees }
+          ? { ...reads.ethereum, value: reads.ethereum.value.fees }
           : reads.ethereum
       }
       base={reads.base}
@@ -211,7 +95,7 @@ const hostOf = (url: string) => {
   }
 };
 
-export interface GasStationViewProps {
+export interface GasStationViewProps extends GasTokenSelection {
   ethereum: Reading<EthereumFees>;
   base: Reading<BaseFees>;
   /** Undefined until the first `/relay/info` read finishes. */
@@ -219,10 +103,6 @@ export interface GasStationViewProps {
   relayerConfigured: boolean;
   ethUsd?: number;
   priceSource: PriceSource;
-  token: FeeToken;
-  usdc: FeeToken;
-  tokens: string[];
-  onToken: (symbol: string) => void;
   testnet: boolean;
   hosts: { ethereum: string; base: string };
   updatedAt?: number;
@@ -312,7 +192,7 @@ export function GasStationView(props: GasStationViewProps) {
               [
                 t("ETH price"),
                 ethUsd
-                  ? `${formatUsd(ethUsd)} · ${priceLabel}`
+                  ? `${formatUsd(ethUsd, "price")} · ${priceLabel}`
                   : t("Unavailable"),
               ],
             ]
@@ -389,85 +269,16 @@ export function GasStationView(props: GasStationViewProps) {
         </article>
       </section>
 
-      <section
-        className="panel gas-table-panel"
-        aria-labelledby="gas-table-title"
-      >
-        <div className="gas-table-head">
-          <div>
-            <h3 id="gas-table-title">{t("Cost to execute now")}</h3>
-            <p>
-              {fees.ethereum
-                ? t("Ethereum as of block {block}", {
-                    block: fees.ethereum.block.toLocaleString("en-US"),
-                  })
-                : t("Ethereum unavailable")}
-              {" · "}
-              {fees.base
-                ? t("Base as of block {block}", {
-                    block: fees.base.block.toLocaleString("en-US"),
-                  })
-                : t("Base unavailable")}
-            </p>
-          </div>
-          <div
-            className="gas-token-picker"
-            role="radiogroup"
-            aria-label={t("Relayer fee token")}
-          >
-            {props.tokens.map((symbol) => (
-              <button
-                key={symbol}
-                type="button"
-                role="radio"
-                aria-checked={symbol === token.symbol}
-                className={symbol === token.symbol ? "is-selected" : ""}
-                onClick={() => props.onToken(symbol)}
-              >
-                {symbol}
-              </button>
-            ))}
-          </div>
-        </div>
-        <table className="gas-table">
-          <thead>
-            <tr>
-              <th scope="col">{t("Action")}</th>
-              <th scope="col">{t("Gas")}</th>
-              <th scope="col">{t("Ethereum")}</th>
-              <th scope="col">{t("Base")}</th>
-              <th scope="col">
-                {t("Relayer fee")}
-                <small>
-                  {uniform !== undefined
-                    ? t(
-                        "Relayers set their own fees. The SEAL relayer charges {markup} above the actual cost to submit, as a margin for error. Worst-case estimates for right now, paid from your balance in {asset}, no ETH needed.",
-                        { markup: formatMarkup(uniform), asset: token.symbol },
-                      )
-                    : t(
-                        "Relayers set their own fees. The SEAL relayer charges a per-action margin above the actual cost to submit, as a margin for error. Worst-case estimates for right now, paid from your balance in {asset}, no ETH needed.",
-                        { asset: token.symbol },
-                      )}
-                </small>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((priced, index) => (
-              <GasTableRow
-                key={priced.row.id}
-                priced={priced}
-                usdcRow={inUsdc?.[index]}
-                token={token}
-                usdc={usdc}
-                uniform={uniform}
-                ethereum={fees.ethereum}
-                base={fees.base}
-              />
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <GasPriceTable
+        fees={fees}
+        token={token}
+        usdc={usdc}
+        rows={rows}
+        inUsdc={inUsdc}
+        uniform={uniform}
+        tokens={props.tokens}
+        onToken={props.onToken}
+      />
 
       <section className="gas-copy" aria-label={t("About these numbers")}>
         <p>
@@ -503,133 +314,5 @@ export function GasStationView(props: GasStationViewProps) {
         </p>
       </section>
     </div>
-  );
-}
-
-function FeeCard({
-  icon,
-  title,
-  reading,
-  rows,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  reading: Reading<{ block: number }>;
-  rows?: [string, string][];
-}) {
-  const tone =
-    reading.state === "ok"
-      ? "good"
-      : reading.state === "loading"
-        ? "unknown"
-        : "bad";
-  return (
-    <article className={`panel status-card is-${tone}`}>
-      <header>
-        <span className="status-card-icon" aria-hidden="true">
-          {icon}
-        </span>
-        <h3>{title}</h3>
-        <span className="status-state">
-          <span className="status-dot" />
-          {reading.state === "ok"
-            ? t("As of block {block}", {
-                block: reading.value.block.toLocaleString("en-US"),
-              })
-            : reading.state === "loading"
-              ? t("Checking")
-              : t("Unavailable")}
-        </span>
-      </header>
-      {reading.state === "unavailable" ? (
-        <p className="gas-card-copy">
-          {t("{reason}. No estimate is shown.", {
-            reason: say(reading.reason),
-          })}
-        </p>
-      ) : (
-        <dl>
-          {(rows ?? [[t("Fees"), "—"]]).map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </article>
-  );
-}
-
-function Cost({ cost }: { cost?: { wei: bigint; usd?: number } }) {
-  if (!cost) return <span className="gas-unavailable">{t("Unavailable")}</span>;
-  return (
-    <>
-      <strong>{formatEth(cost.wei)}</strong>
-      <span>{formatUsd(cost.usd) ?? t("USD unavailable")}</span>
-    </>
-  );
-}
-
-function feeText(fee: PricedFee | undefined, token: FeeToken) {
-  if (!fee) return t("Unavailable");
-  return fee.units === undefined
-    ? t("{amount} · price unavailable", { amount: formatEth(fee.totalWei) })
-    : formatToken(fee.units, token.decimals, token.symbol);
-}
-
-function GasTableRow({
-  priced,
-  usdcRow,
-  token,
-  usdc,
-  uniform,
-}: {
-  priced: PricedRow;
-  usdcRow?: PricedRow;
-  token: FeeToken;
-  usdc: FeeToken;
-  uniform?: number;
-  ethereum?: EthereumFees;
-  base?: BaseFees;
-}) {
-  const { row, relay } = priced;
-  return (
-    <tr>
-      <th scope="row" data-label={t("Action")}>
-        <strong>{say(row.label)}</strong>
-        {row.detail && <span>{say(row.detail)}</span>}
-      </th>
-      <td data-label={t("Gas")}>
-        <strong>{formatGas(row.gas.gas)}</strong>
-        {row.oneNote && row.oneNote.gas !== row.gas.gas && (
-          <span>{t("1 note: {gas}", { gas: formatGas(row.oneNote.gas) })}</span>
-        )}
-      </td>
-      <td data-label={t("Ethereum")}>
-        <Cost cost={priced.ethereum} />
-      </td>
-      <td data-label={t("Base")}>
-        <Cost cost={priced.base} />
-      </td>
-      <td data-label={t("Relayer fee")}>
-        {row.payer === "solver" ? (
-          <span className="gas-muted">{t("Paid by the solver")}</span>
-        ) : !relay ? (
-          <span className="gas-muted">{t("Not relayed")}</span>
-        ) : (
-          <div className="gas-fee">
-            <strong>{feeText(relay.ethereum, token)}</strong>
-            <span>
-              {t("Base {fee}", { fee: feeText(relay.base, token) })}
-              {uniform === undefined && ` · +${formatMarkup(relay.markupBps)}`}
-            </span>
-            {usdcRow?.relay?.ethereum?.units !== undefined && (
-              <span>≈ {feeText(usdcRow.relay.ethereum, usdc)}</span>
-            )}
-          </div>
-        )}
-      </td>
-    </tr>
   );
 }

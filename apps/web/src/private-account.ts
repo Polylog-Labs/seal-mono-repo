@@ -64,6 +64,7 @@ import {
 import { recoveryDigest } from "./account-backup-status";
 import {
   forgetPasskeyCredential,
+  passkeyVaultKey,
   newPasskeyPrf,
   validatePasskeyUnlock,
   wrapForPasskey,
@@ -322,6 +323,36 @@ export async function openWithDeviceKey(
     return { session, vaultKey: raw };
   } catch (error) {
     raw.fill(0);
+    throw error;
+  }
+}
+
+/** A native launch and a manual passkey unlock both re-read the saved method
+ * after verification. The caller clears the returned bytes after opening. */
+export async function openWithPasskey(
+  config: Config,
+  id: string,
+  saved: PasskeyUnlock,
+  withLock: (open: () => Promise<Session>) => Promise<Session> = (open) =>
+    open(),
+) {
+  // Safari needs the first await to start the prompt directly from the tap.
+  const vaultKey = await passkeyVaultKey(id, saved);
+  try {
+    const record = await readAccessRecord(id);
+    if (record?.passkey?.credentialId !== saved.credentialId)
+      throw new Error(
+        en(
+          "Passkey unlock is off for this account. Enter your device password.",
+        ),
+      );
+    const key = await importVaultKey(vaultKey);
+    const session = await withLock(() =>
+      openPrivateAccount(config, record, key),
+    );
+    return { session, vaultKey };
+  } catch (error) {
+    vaultKey.fill(0);
     throw error;
   }
 }
@@ -760,9 +791,16 @@ export async function finishPasskeyAccount(
   phrase?: string,
 ) {
   // Creation can return a PRF result even if the next sign-in will fail. Exercise
-  // the same verified assertion as a future unlock before creating any wallet.
-  registrationPrf?.fill(0);
-  const prf = await newPasskeyPrf({ credentialId, salt });
+  // the same verified assertion as a future unlock before creating any wallet. In the app,
+  // creating already was that unlock (seal_app_keychain::create reads the new secret back
+  // through Face ID or Touch ID, as every unlock does): a second prompt would prove nothing.
+  let prf: Uint8Array;
+  if (import.meta.env.VITE_SHELL === "app" && registrationPrf)
+    prf = registrationPrf;
+  else {
+    registrationPrf?.fill(0);
+    prf = await newPasskeyPrf({ credentialId, salt });
+  }
   let account: NewVault | undefined;
   try {
     account = await prepareVault(config, { name, phrase });

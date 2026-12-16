@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, Network } from "lucide-react";
 import type { Config } from "../types";
@@ -93,9 +94,13 @@ export function RpcSettings({
           : t("Default RPCs")}
       </p>
       <p className="fine-print">
-        {t(
-          "Choose where this browser reads on-chain data. A custom RPC is saved only in this browser for this network. If it goes offline, reads stop until you change it.",
-        )}
+        {appShell
+          ? t(
+              "Choose where SEAL reads on-chain data. This device saves your RPC for this network only. If it goes offline, change it to resume reads.",
+            )
+          : t(
+              "Choose where this browser reads on-chain data. A custom RPC is saved only in this browser for this network. If it goes offline, reads stop until you change it.",
+            )}
       </p>
       <label htmlFor="custom-rpc-url">{t("Custom RPC URL")}</label>
       <div className="rpc-url-row">
@@ -123,9 +128,13 @@ export function RpcSettings({
         </button>
       </div>
       <p className="fine-print">
-        {t(
-          "Use HTTPS, or http://localhost / 127.0.0.1 for a test node. The node must serve this network and deployment, and allow browser requests (CORS). API keys in the URL are stored on this device; use a browser-scoped key.",
-        )}
+        {appShell
+          ? t(
+              "Use an HTTPS endpoint for this network and deployment that allows requests from the app. SEAL saves the URL on this device. Keep private keys out of the URL.",
+            )
+          : t(
+              "Use HTTPS, or http://localhost / 127.0.0.1 for a test node. The node must serve this network and deployment, and allow browser requests (CORS). API keys in the URL are stored on this device; use a browser-scoped key.",
+            )}
       </p>
       <div className="rpc-actions">
         <button

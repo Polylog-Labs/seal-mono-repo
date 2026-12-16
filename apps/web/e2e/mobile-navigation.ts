@@ -4,6 +4,8 @@ export async function navigateMobile(page: Page, name: string) {
   const navigation = page.getByRole("navigation", {
     name: "Mobile navigation",
   });
+  // After a reload the route can be ready before its tab bar is mounted.
+  await navigation.waitFor({ state: "visible" });
   const button = navigation.getByRole("button", {
     name: name === "Shielded transfers" ? "Transfers" : name,
     exact: true,

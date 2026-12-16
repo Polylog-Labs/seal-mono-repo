@@ -1,13 +1,11 @@
-/* The Swap page's Private quotes tab: its one-line promise, the makers' quotes,
-   their bounds and the maker list in the dock. Theme tokens only, so both
-   themes follow. */
+/* Quote details, request status and slippage on the Private quotes tab. */
 
 .dark-pool-intro {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 0 0 10px;
-  padding: 9px 12px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
   border-radius: 12px;
   background: var(--blue-soft);
   color: var(--text);
@@ -24,7 +22,7 @@
 .dark-pool-slippage {
   display: grid;
   gap: 2px;
-  margin: 2px 0 8px;
+  margin: 0;
   padding: 0 2px;
   font-size: 12.5px;
   line-height: 1.4;
@@ -53,7 +51,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 2px 0 12px;
+  margin: 0;
   padding: 8px 12px;
   border-radius: 12px;
   background: var(--surface-soft);
@@ -69,7 +67,7 @@
 .dark-pool-notice {
   display: grid;
   gap: 10px;
-  margin: 2px 0 12px;
+  margin: 0;
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -97,7 +95,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin: 10px 0 12px;
+  margin: 0;
   padding: 12px;
   border: 1px dashed var(--border);
   border-radius: 12px;
@@ -121,7 +119,7 @@
 /* The quotes: one row each, the picked one outlined. */
 .dark-pool-quotes {
   min-width: 0;
-  margin: 2px 0 12px;
+  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -243,43 +241,6 @@
   color: #4ade80;
 }
 
-/* The listed makers and what size each takes, from its signed listing. */
-.dark-pool-makers {
-  margin: 0 0 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--surface-soft);
-  font-size: 12px;
-}
-.dark-pool-makers-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--muted);
-  font-weight: 600;
-}
-.dark-pool-makers-head .text-button {
-  gap: 2px;
-}
-.dark-pool-makers > ul {
-  display: grid;
-  gap: 4px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.dark-pool-makers li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 10px;
-  color: var(--text);
-}
-.dark-pool-makers li > span:last-child {
-  color: var(--muted);
-}
-
 /* A maker trade that didn't settle, in the dock. */
 .maker-failed {
   display: grid;
@@ -297,81 +258,6 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
-}
-
-/* The maker list in the side dock. */
-.rfq-makers {
-  display: grid;
-  gap: 14px;
-}
-.rfq-makers > .segmented-control > button {
-  white-space: nowrap;
-}
-.rfq-maker-list {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.rfq-maker-list > li > label {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  cursor: pointer;
-}
-.rfq-maker-list > li.is-skipped > label {
-  opacity: 0.62;
-}
-.rfq-maker-list input {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  min-height: 0;
-  margin: 2px 0 0;
-  padding: 0;
-  accent-color: var(--blue);
-}
-.rfq-maker-body {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
-}
-.rfq-maker-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.rfq-maker-head > strong {
-  font-family: var(--mono);
-  font-size: 12.5px;
-}
-.rfq-maker-body > small {
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.rfq-maker-score {
-  flex: none;
-  color: var(--green);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.rfq-maker-score.has-refusals {
-  color: #a16207;
-}
-[data-theme="blue"] .rfq-maker-score.has-refusals {
-  color: #f2b45a;
-}
-.rfq-makers > .fine-print {
-  margin: 0;
 }
 
 /* Opt-in for one trade: the wallet settles if the relayer stalls. */

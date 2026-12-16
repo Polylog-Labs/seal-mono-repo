@@ -1,0 +1,14 @@
+/* UIKit owns the page indicator. WebKit draws separate indicators for
+   scrollable lists and sheets, including portals outside the app shell. */
+:root[data-native-os="ios"] {
+  &,
+  & * {
+    scrollbar-width: none;
+  }
+
+  /* Older iOS WebKit predates scrollbar-width. */
+  &::-webkit-scrollbar,
+  & *::-webkit-scrollbar {
+    display: none;
+  }
+}

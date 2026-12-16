@@ -515,39 +515,29 @@ export function ShieldPage({
     <div className="shield-activity">
       <header className="shield-activity-head">
         <h3>{t("Pool activity")}</h3>
-        <dl className="shield-stats" title={t("Last 24 hours")}>
-          <div>
-            <dd>
-              {loading ? (
-                <span className="balance-skeleton shield-skeleton-stat" />
-              ) : (
-                count("deposit")
-              )}
-            </dd>
-            <dt>{t("deposits")}</dt>
-          </div>
-          <div>
-            <dd>
-              {loading ? (
-                <span className="balance-skeleton shield-skeleton-stat" />
-              ) : (
-                count("action")
-              )}
-            </dd>
-            <dt>{t("private", undefined, "activity")}</dt>
-          </div>
-          <div>
-            <dd>
-              {loading ? (
-                <span className="balance-skeleton shield-skeleton-stat" />
-              ) : (
-                count("withdraw")
-              )}
-            </dd>
-            <dt>{t("withdrawals")}</dt>
-          </div>
-          <span>{t("24 h")}</span>
-        </dl>
+        <div className="shield-window" title={t("Last 24 hours")}>
+          <dl className="shield-stats" aria-label={t("Last 24 hours")}>
+            {(
+              [
+                ["deposit", t("deposits")],
+                ["action", t("private", undefined, "activity")],
+                ["withdraw", t("withdrawals")],
+              ] as const
+            ).map(([kind, label]) => (
+              <div key={kind}>
+                <dt>{label}</dt>
+                <dd>
+                  {loading ? (
+                    <span className="balance-skeleton shield-skeleton-stat" />
+                  ) : (
+                    count(kind)
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <span aria-hidden="true">{t("24 h")}</span>
+        </div>
       </header>
       {loading ? (
         <>

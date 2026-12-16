@@ -48,16 +48,15 @@ describe("gas level", () => {
     expect(gweiText(41_234_567n)).toBe("0.041");
   });
 
-  it("says so in one line, and nothing within 20%", () => {
-    expect(
-      renderToStaticMarkup(
-        createElement(GasLevelNotice, {
-          level: level(12_400_000_000n, 9_100_000_000n),
-        }),
-      ),
-    ).toContain(
-      "Gas is high: 36% above its 30-day median (12 gwei vs 9.1 gwei).",
+  it("groups the current price with the comparison and stays quiet within 20%", () => {
+    const html = renderToStaticMarkup(
+      createElement(GasLevelNotice, {
+        level: level(12_400_000_000n, 9_100_000_000n),
+      }),
     );
+    expect(html).toContain("Gas is high");
+    expect(html).toContain("12 gwei");
+    expect(html).toContain("36% above the 30-day median of 9.1 gwei");
     expect(
       renderToStaticMarkup(
         createElement(GasLevelNotice, { level: level(11n * GWEI, 10n * GWEI) }),

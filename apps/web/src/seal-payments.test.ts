@@ -64,6 +64,7 @@ describe("hash-based payment links", () => {
         link,
       ),
     ).toThrow("expired");
+    expect(paymentFileDownload(link).name).toMatch(/\.json$/);
     expect(readPaymentFile(paymentFileDownload(link, "Payment").text)).toEqual(
       link,
     );
@@ -94,9 +95,21 @@ describe("hash-based payment links", () => {
     expect(
       readPaymentText(paymentLinkUrl(direct, undefined, "http://x.test/")),
     ).toEqual({ file: direct });
+    for (const payment of [pending, direct]) {
+      const download = paymentFileDownload(payment);
+      expect(download.name).toMatch(
+        /^seal-transfer-Payment-[A-Za-z]{3}-\d{1,2}-\d{4}\.sealpayment$/,
+      );
+      expect(readPaymentFile(download.text)).toEqual(payment);
+      expect(download.text).not.toContain("linkSk");
+    }
     // A direct payment's code without its blind is not sent.
     expect(() =>
-      paymentLinkUrl({ ...direct, blind: undefined }, undefined, "http://x.test/"),
+      paymentLinkUrl(
+        { ...direct, blind: undefined },
+        undefined,
+        "http://x.test/",
+      ),
     ).toThrow(/no precommitment/);
     // A link's fragment never carries another kind.
     expect(() =>
@@ -135,7 +148,9 @@ describe("hash-based payment links", () => {
     expect(readPaymentText(paid)).toEqual({ file: pending });
     // A payment file's JSON, other fragments and words are no link.
     expect(paymentLinkFragment(paymentFileText(link))).toBeNull();
-    expect(paymentLinkFragment("https://app.sealpool.app/#send=SEAL_x")).toBeNull();
+    expect(
+      paymentLinkFragment("https://app.sealpool.app/#send=SEAL_x"),
+    ).toBeNull();
     expect(paymentLinkFragment("hello")).toBeNull();
     expect(paymentLinkFragment("A".repeat(80))).toBeNull();
     expect(() => readPaymentText("hello")).toThrow(/isn’t a SEAL payment/);
@@ -147,16 +162,17 @@ describe("hash-based payment links", () => {
       /incomplete or damaged/,
     );
     // Another network's or pool's link, however pasted, is refused.
-    expect(() => readTransferLink(` ${code} `, { ...link, chainId: 1 })).toThrow(
-      "different pool",
-    );
+    expect(() =>
+      readTransferLink(` ${code} `, { ...link, chainId: 1 }),
+    ).toThrow("different pool");
   });
 
   it("every link the app builds has its version's fixed size and reads back", () => {
     // ~1,000 USDT in Sepolia's USDT Aave position, as each builder hands it in: the receipt's
     // file (`sent.file`), and the saved copy Transfers' Copy link and the undelivered row build
     // from, which went through the account file's JSON.
-    const position = "0x000000000000000000000001aa8e23fb1079ea71e0a56f48a2aa51851d8433d0";
+    const position =
+      "0x000000000000000000000001aa8e23fb1079ea71e0a56f48a2aa51851d8433d0";
     const base = {
       format: "seal-payment",
       stack: "hash-based",
@@ -183,11 +199,21 @@ describe("hash-based payment links", () => {
         169,
       ],
       [{ ...base, kind: "pending", pending }, 201],
-      [{ ...base, kind: "link", pending, linkSk: [1, 2, 3, 4, 5, 6, 7, 8] }, 241, expiresAt],
+      [
+        { ...base, kind: "link", pending, linkSk: [1, 2, 3, 4, 5, 6, 7, 8] },
+        241,
+        expiresAt,
+      ],
     ];
     for (const [file, bytes, expires] of cases)
       for (const saved of [file, JSON.parse(paymentFileText(file))]) {
         const url = paymentLinkUrl(saved, expires, "https://app.sealpool.app/");
+        expect(
+          paymentLinkUrl(saved, expires, "tauri://localhost/#private"),
+        ).toBe(url);
+        expect(paymentLinkUrl(saved, expires, "https://mirror.example/")).toBe(
+          "https://mirror.example/" + new URL(url).hash,
+        );
         const hash = new URL(url).hash;
         const code = hash.slice(hash.indexOf("=") + 1);
         expect(code.length).toBe(Math.ceil((bytes * 4) / 3));

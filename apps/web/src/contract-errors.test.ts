@@ -43,6 +43,8 @@ it("does not describe an onchain failure as a rejected preflight", () => {
 it("reports RPC outages wrapped by ethers without claiming the contract rejected the read", () => {
   for (const nested of [
     { code: "TIMEOUT", message: "timeout" },
+    { code: -32000, message: "block not found: 0xbc6fa8" },
+    { info: { error: { code: -32000, message: "header not found" } } },
     {
       code: "SERVER_ERROR",
       body: JSON.stringify({

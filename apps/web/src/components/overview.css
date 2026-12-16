@@ -1,3 +1,25 @@
+.position-refresh {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
+/* On a phone, keep the flowing balance background without lighting its rim. */
+@media (max-width: 760px), (pointer: coarse) {
+  .overview-top > .balance-card {
+    --card-edge-gradient: none;
+    box-shadow: none;
+  }
+}
+
+/* The locked screen has no decorative edges. Keep keyboard focus on the controls. */
+.overview-top:has(.balance-locked) > :is(.balance-card, .peace-card) {
+  --card-edge-gradient: none;
+  border: 0;
+  box-shadow: none;
+}
+
 /* On desktop the two cards share a grid row. The syncing message takes the
    same space as the Activity link that replaces it. */
 @media (min-width: 761px) {
@@ -5,6 +27,117 @@
     margin-top: 14px;
     min-height: 40px;
   }
+}
+
+.balance-retry {
+  margin-top: 16px;
+}
+.balance-retry details {
+  max-width: 32ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.balance-retry summary {
+  padding-block: 12px;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.balance-card .balance-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 4px 16px;
+}
+.balance-card .balance-retry .button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  background: #f4f8ff;
+  border: 0;
+  border-radius: 999px;
+  color: #0c3978;
+}
+.balance-card .balance-retry details {
+  color: #bad1ee;
+}
+.balance-card .balance-retry summary {
+  color: #ebf4ff;
+}
+
+.account-intro {
+  grid-area: privacy;
+  align-content: center;
+  display: grid;
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 4px 18px;
+  min-width: 0;
+  border: 1px solid var(--border);
+}
+.account-intro > div {
+  grid-template-columns: 24px minmax(0, 1fr);
+}
+.account-intro .try-sandbox {
+  width: 100%;
+  grid-template-columns: 24px minmax(0, 1fr) 17px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+.try-sandbox > svg:last-child {
+  align-self: center;
+}
+.try-sandbox:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+@media (hover: hover) {
+  .try-sandbox:hover strong {
+    text-decoration: underline;
+  }
+}
+.account-intro .try-sandbox,
+.account-intro > div {
+  display: grid;
+  gap: 12px;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.account-intro svg,
+.account-intro .try-sandbox strong {
+  color: var(--blue);
+}
+.account-intro .try-sandbox strong,
+.account-intro h2 {
+  display: block;
+  margin: 0 0 4px;
+  font: 600 17px/1.25 var(--sans);
+  letter-spacing: -0.02em;
+}
+.account-intro .try-sandbox > span,
+.account-intro p {
+  margin: 0;
+  color: var(--muted);
+  font: 400 15px/1.35 var(--sans);
+}
+.account-intro .text-button {
+  white-space: normal;
+  text-align: start;
+  padding-block: 12px;
+  min-height: 48px;
+  font: 500 15px/1.35 var(--sans);
+  color: var(--text);
+}
+.account-intro .peace-link-action {
+  font-weight: 600;
+  color: var(--blue);
 }
 
 /* The Overview's layout on a phone, for the account (AccountOverview) and the landing
@@ -36,6 +169,11 @@
     flex-direction: column;
     gap: 18px;
     margin: 0;
+  }
+
+  /* The Activity tab already leads to history. Keep every actionable notice. */
+  .overview-top > .peace-card[data-all-clear] {
+    display: none;
   }
 
   /* The welcome card: the seal beside a few words, not a poster. */
@@ -80,6 +218,17 @@
   .overview-top > .peace-card .peace-text .text-button {
     font-size: 15px;
     font-weight: 650;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .overview-top > .peace-card .peace-text > .button.primary {
+    margin-top: 2px;
+    min-height: 46px;
+    max-width: 100%;
+    border-radius: 14px;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   :root .overview-top > .peace-card .privacy-mascot {
     position: static;
@@ -96,6 +245,77 @@
     right: 8px;
   }
 
+  /* The locked balance itself is a second way to open the account. */
+  .overview-top > .balance-card .balance-locked {
+    min-height: 44px;
+    margin-block: 6px 3px;
+  }
+  /* Keep unlock as one action, directly on the page below the account. */
+  .overview-top:has(.balance-locked) > .peace-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: clamp(4px, 4svh, 40px) 0 0;
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    text-align: center;
+  }
+  .overview-top:has(.balance-locked) > .peace-card .balance-flow {
+    display: none;
+  }
+  .overview-top:has(.balance-locked) > .peace-card .privacy-mascot {
+    order: -1;
+    width: clamp(72px, 12svh, 108px);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .overview-top:has(.balance-locked) > .peace-card .peace-text {
+    width: min(100%, 348px);
+  }
+  .overview-top:has(.balance-locked) > .peace-card .peace-text h2 {
+    font-size: 22px;
+    color: var(--text);
+    letter-spacing: -0.025em;
+  }
+  .overview-top:has(.balance-locked) > .peace-card .peace-text p {
+    margin: 0 auto 18px;
+    text-wrap: balance;
+    max-width: 34ch;
+  }
+  .overview-top:has(.balance-locked)
+    > .peace-card
+    .peace-text
+    > .button.primary {
+    min-height: 50px;
+    width: 100%;
+    margin: 0;
+    font-size: 17px;
+    border: 0;
+    box-shadow: none;
+  }
+
+  /* Preserve room for the button above the tab bar on short screens. */
+  @media (max-height: 740px) {
+    .overview-top:has(.balance-locked) {
+      gap: 12px;
+    }
+    .overview-top > .balance-card:has(.balance-locked) .card-top {
+      margin-bottom: 6px;
+    }
+    .overview-top > .balance-card .balance-locked {
+      margin-block: 0;
+    }
+    .overview-top:has(.balance-locked) > .peace-card {
+      padding: 12px 0 0;
+    }
+  }
+  @media (max-height: 640px) {
+    .overview-top:has(.balance-locked) > .peace-card .privacy-mascot {
+      display: none;
+    }
+  }
+
   /* Assets: a flat list of tokens. A row opens the asset; the tiles above do the rest, so a row
      has no buttons, and the leaf on the logo says it earns. */
   .app-shell .overview-assets > * {
@@ -107,6 +327,11 @@
   .app-shell .overview-assets .panel-heading h2,
   .app-shell .overview-assets h2 {
     font-size: 20px;
+  }
+  @media (max-width: 355px) {
+    .overview-assets .panel-heading .tag {
+      display: none;
+    }
   }
   .app-shell .overview-assets .asset-table-actions,
   .app-shell .overview-assets .asset-table td:last-child,
@@ -152,6 +377,13 @@
     height: 44px;
     flex-basis: 44px;
   }
+  .app-shell
+    .overview-assets
+    .asset-table
+    tr:active:not(:has(.earn-yield-nudge:active)) {
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--blue) 7%, transparent);
+  }
   .app-shell .overview-assets .asset-table-name {
     gap: 14px;
   }
@@ -174,12 +406,60 @@
     :is(.orders-panel, .account-activity-panel, .positions-section) {
     border-radius: 24px;
   }
+  .overview-orders .orders-panel:not([data-has-orders]) {
+    --orders-body: 44px;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-loading {
+    padding: 12px 0;
+  }
+  .overview-orders
+    .orders-panel:not([data-has-orders])
+    .orders-loading
+    .balance-skeleton
+    + .balance-skeleton {
+    display: none;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-tabs {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border: 0;
+    padding: 0;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) [role="tablist"] {
+    background: var(--surface-soft);
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-slots {
+    display: none;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-tools {
+    padding: 0;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-action {
+    width: 44px;
+    font-size: 0;
+    justify-content: center;
+    padding: 0;
+    gap: 0;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-action svg {
+    width: 18px;
+    height: 18px;
+  }
+  .overview-orders .orders-panel:not([data-has-orders]) .orders-empty {
+    padding: 12px 0 0;
+    color: var(--muted);
+  }
   .app-shell .orders-empty {
     padding: 18px 16px 20px;
     gap: 0;
   }
   .app-shell .orders-empty > strong {
-    font-size: 16px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 450;
   }
   .app-shell .orders-empty > span {
     display: none;

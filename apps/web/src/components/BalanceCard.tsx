@@ -1,8 +1,13 @@
 import type { ReactNode } from "react";
 import type { Config } from "../types";
+import { LegalLinks } from "./LegalLinks";
 import { DesktopBalanceSummary } from "./DesktopBalanceSummary";
 import { MobileBalanceSummary } from "./MobileBalanceSummary";
-import { usePhoneLayout } from "../../../shared/use-phone-layout";
+import { appShell } from "../platform/shell";
+import {
+  useMobileLayout,
+  usePhoneLayout,
+} from "../../../shared/use-phone-layout";
 import {
   ArrowRight,
   Eye,
@@ -68,12 +73,19 @@ export interface BalanceCardProps {
   ratesLoading?: boolean;
   unavailable?: boolean;
   unavailableLabel?: string;
+  /** A failed first sync needs a retry in reach of the missing balance. */
+  unavailableAction?: ReactNode;
   /** No account is open: the card keeps its layout, with a lock for figures. */
   locked?: boolean;
   /** Opens or unlocks the account from the locked balance. */
   onLockedClick?: () => void;
   /** First visit only. Open signup directly without asking for a deposit. */
-  welcome?: { create: () => void; restore: () => void; disabled: boolean };
+  welcome?: {
+    desktop: boolean;
+    create: () => void;
+    restore: () => void;
+    disabled: boolean;
+  };
   rateSource?: string;
   exampleRate?: boolean;
   /** Public TVL grows before the account yield fee is collected. */
@@ -127,7 +139,6 @@ export function BalanceCard(props: BalanceCardProps) {
     account,
     sync,
   } = props;
-  const highlight = useCardHighlight<HTMLElement>(interactiveHighlight);
   const syncing = sync === "syncing" && !locked;
   const live = sync ? sync === "synced" : fresh;
   const animate =
@@ -138,8 +149,13 @@ export function BalanceCard(props: BalanceCardProps) {
     (disconnected || (apr !== undefined && Number.isFinite(apr)));
   // A first sync has no saved figure, so loading and unavailable can both be true.
   // Keep the open account's layout until the sync actually fails.
+  const phone = usePhoneLayout();
+  const mobile = useMobileLayout();
+  const highlight = useCardHighlight<HTMLElement>(
+    interactiveHighlight && !mobile,
+  );
   const compact =
-    usePhoneLayout() &&
+    phone &&
     !pool &&
     !locked &&
     !disconnected &&
@@ -178,13 +194,16 @@ export function BalanceCard(props: BalanceCardProps) {
       skeleton
     ) : firstVisit ? (
       <div className="balance-welcome">
-        <h3 data-testid="private-balance">{say(unavailableLabel)}</h3>
+        {!firstVisit.desktop && (
+          <h3 data-testid="private-balance">{say(unavailableLabel)}</h3>
+        )}
         <button
           type="button"
           onClick={firstVisit.create}
           disabled={firstVisit.disabled}
         >
-          {t("Get started")} <ArrowRight size={17} aria-hidden="true" />
+          {firstVisit.desktop ? t("Create account") : t("Get started")}{" "}
+          <ArrowRight size={17} aria-hidden="true" />
         </button>
       </div>
     ) : locked && onLockedClick ? (
@@ -210,9 +229,8 @@ export function BalanceCard(props: BalanceCardProps) {
       <div
         className="live-balance balance-unavailable"
         data-testid="private-balance"
-        aria-label={say(unavailableLabel)}
       >
-        {disconnected ? "$0.000000" : say(unavailableLabel)}
+        {say(unavailableLabel)}
       </div>
     ) : !valuationComplete && !hidden ? (
       skeleton
@@ -226,14 +244,14 @@ export function BalanceCard(props: BalanceCardProps) {
         simulation={demo ? simulation : undefined}
         enabled={animate}
         hidden={hidden}
-        syncing={syncing}
+        syncing={syncing && !paused}
         label={
           pool
             ? demo
               ? t("Example pool value")
               : t("Total pool balance")
             : demo
-              ? t("Example balance with simulated earnings")
+              ? t("Your example balance")
               : undefined
         }
         testId={pool ? "pool-balance" : "private-balance"}
@@ -248,23 +266,39 @@ export function BalanceCard(props: BalanceCardProps) {
     <section
       ref={highlight}
       className={`balance-card ${pool ? "pool-balance-card" : ""}`}
+      data-overview-balance={
+        (interactiveHighlight && !locked && !firstVisit) || undefined
+      }
       aria-busy={loading}
     >
       <FlowingBackground variant={pool ? "pool" : "account"} />
       <div className="card-top">
-        {account ?? (
+        {firstVisit ? (
           <>
-            <div className="card-account-icon">
-              <Layers3 size={23} />
-            </div>
-            <div>
-              <h2>{pool ? t("SEAL") : t("Private savings account")}</h2>
-              <span>
-                {say(assetLabel)}
-                {demo ? ` · ${t("Demo account")}` : ""}
-              </span>
-            </div>
+            <img
+              className="balance-welcome-art"
+              src="/illustrations/seal-privacy.webp"
+              alt=""
+              width={84}
+              height={84}
+            />
+            <h2>{t("Save, swap and send privately")}</h2>
           </>
+        ) : (
+          (account ?? (
+            <>
+              <div className="card-account-icon">
+                <Layers3 size={23} />
+              </div>
+              <div>
+                <h2>{pool ? t("SEAL") : t("Private savings account")}</h2>
+                <span>
+                  {say(assetLabel)}
+                  {demo ? ` · ${t("Demo account")}` : ""}
+                </span>
+              </div>
+            </>
+          ))
         )}
         {onToggle && (
           <button
@@ -296,9 +330,13 @@ export function BalanceCard(props: BalanceCardProps) {
           title={
             demo
               ? t("Example assets in an interactive demo. No real funds.")
-              : t(
-                  "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
-                )
+              : appShell || mobile
+                ? t(
+                    "Your balance is calculated on this device. Deposits and withdrawals are public.",
+                  )
+                : t(
+                    "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
+                  )
           }
         >
           <Info size={14} />
@@ -312,7 +350,7 @@ export function BalanceCard(props: BalanceCardProps) {
       ) : (
         figure
       )}
-      {compact && (
+      {compact && (!demo || balance > 0) && (
         <MobileBalanceSummary
           rate={loading || ratesLoading ? undefined : rate}
           daily={daily}
@@ -349,15 +387,14 @@ export function BalanceCard(props: BalanceCardProps) {
             {!demo && !unavailable && !locked && balance > 0 && (
               <span className="estimated-label">{t("estimated balance")}</span>
             )}
-            {demo && !unavailable && balance > 0 && (apr || 0) > 0 && (
-              <span className="estimated-label">{t("simulated earnings")}</span>
-            )}
           </>
         )}
       </div>
-      {!compact && (
-        <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
-      )}
+      {firstVisit && <LegalLinks />}
+      {props.unavailableAction ||
+        (!compact && !firstVisit && !((mobile || appShell) && locked) && (
+          <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
+        ))}
     </section>
   );
 }

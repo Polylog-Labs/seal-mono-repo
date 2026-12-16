@@ -33,7 +33,7 @@ const events = new Interface(SEAL_POOL_ABI);
  * they are its first leaves, in one append). An idle position's share is one token unit, as
  * the pool's `previewRedeem` gives it; each Aave position holds 1,000 tokens (in 6 decimals) for
  * 1,000 shares (in 12) through its aToken, so 25 shares are worth 25 tokens, at a supply rate of
- * zero.
+ * zero unless `aaveAprBps` sets one.
  * Install it after `installPool`; every other call falls through to the empty pool. `hold` keeps
  * the sync's log read and the vaults' totals waiting until `release`. No root holds the notes, so
  * a relayed spend's quote prices the inline commit (`newRoot`); with `committed`, a
@@ -51,7 +51,10 @@ export async function fundedSealPool(
     salt: bigint;
     recoveryHash: string;
   },
-  { committed = false }: { committed?: boolean } = {},
+  {
+    committed = false,
+    aaveAprBps = 0,
+  }: { committed?: boolean; aaveAprBps?: number } = {},
 ) {
   // One past the empty pool's head: an account that already synced that one still reads this.
   const head = config.walletDeployment.fromBlock + 2;
@@ -117,9 +120,12 @@ export async function fundedSealPool(
       return coder.encode(["address"], [aToken]);
     if (at === aToken && method === selector("balanceOf(address)"))
       return uint(vault.assets);
-    // Each reserve's supply rate (yield-rates.ts): none, so no yield accrues while a test runs.
-    if (at === aavePool && method === selector("getReserveData(address)"))
-      return coder.encode(Array(15).fill("uint256"), Array(15).fill(0n));
+    if (at === aavePool && method === selector("getReserveData(address)")) {
+      const reserve = Array(15).fill(0n);
+      // The third word is the supply rate in ray units (10^27).
+      reserve[2] = BigInt(aaveAprBps) * 10n ** 23n;
+      return coder.encode(Array(15).fill("uint256"), reserve);
+    }
     return undefined;
   };
   let gate: Promise<void> | undefined;

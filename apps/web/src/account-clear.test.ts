@@ -194,7 +194,7 @@ const seal = (key: string) => /^seal[:.-]/.test(key);
 // These storage fixtures contain placeholder values, not decryptable account records.
 function verified(ids: string[]) {
   const verification = new RemovalVerification(ids);
-  vi.spyOn(verification, "consume").mockResolvedValue(undefined);
+  vi.spyOn(verification, "consume").mockResolvedValue([]);
   return verification;
 }
 

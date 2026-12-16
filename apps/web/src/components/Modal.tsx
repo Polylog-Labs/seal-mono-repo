@@ -12,9 +12,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isTopModal, ModalScope, registerModal } from "../modal-state";
-import { X, ShieldCheck, Minimize2 } from "lucide-react";
+import { usePhonePage } from "../../../shared/use-phone-layout";
+import { ChevronLeft, ShieldCheck, Minimize2, X } from "lucide-react";
 import { useCardHighlight } from "../use-card-highlight";
 import { useDock } from "../dock";
+import { usePanelScroll } from "./use-panel-scroll";
 import { useSmoothHeight } from "../smooth-height";
 import { say, t } from "../../../shared/i18n/core";
 const FUNDS_ACTIONS: readonly AccountAction[] = ["deposit", "withdraw"];
@@ -63,7 +65,9 @@ export function Modal({
     actions && !actions.disabled && tabs.includes(actions.value);
   const ref = useCardHighlight<HTMLDivElement>(active && swap);
   const dock = useDock();
-  useSmoothHeight(ref, active && smoothHeight, dock);
+  const phonePage = usePhonePage();
+  useSmoothHeight(ref, active && smoothHeight && !phonePage, dock);
+  usePanelScroll(ref, dock, active, phonePage, title);
   const [scope, setScope] = useState<HTMLElement>();
   const titleId = useId();
   const subtitleId = useId();
@@ -93,23 +97,6 @@ export function Modal({
             '.action-tabs [aria-selected="true"]',
           );
     (selected ?? dialog).focus({ preventScroll: true });
-    // Panels sit in the page, not over it: bring a new one into view.
-    const reveal = requestAnimationFrame(() => {
-      const top = dialog.getBoundingClientRect().top;
-      const nav =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue(
-            "--nav-height",
-          ),
-        ) || 68;
-      if (top < nav || top > innerHeight - 120)
-        window.scrollTo({
-          top: Math.max(0, scrollY + top - nav - 16),
-          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? "auto"
-            : "smooth",
-        });
-    });
     function key(event: KeyboardEvent) {
       if (!isTopModal(dialog) || event.defaultPrevented) return;
       if (event.key === "Escape" && !latest.current.locked) {
@@ -119,7 +106,6 @@ export function Modal({
     }
     document.addEventListener("keydown", key);
     return () => {
-      cancelAnimationFrame(reveal);
       const top = isTopModal(dialog);
       unregister();
       document.removeEventListener("keydown", key);
@@ -136,7 +122,11 @@ export function Modal({
   }, [active, previousHeight, dock]);
   return createPortal(
     <ModalScope.Provider value={scope}>
-      <div className="dock-panel" hidden={!active}>
+      <div
+        className="dock-panel"
+        data-page={phonePage || undefined}
+        hidden={!active}
+      >
         <section
           ref={ref}
           className={`modal ${compact ? "modal-compact" : ""} ${stable ? "modal-stable" : ""} ${className}${showActions ? " has-action-tabs" : ""}`}
@@ -147,16 +137,31 @@ export function Modal({
           aria-describedby={subtitle ? subtitleId : undefined}
           tabIndex={-1}
         >
-          <button
-            className="icon-button close-modal"
-            aria-label={
-              minimizable ? t("Minimize transaction") : t("Close dialog")
-            }
-            disabled={locked}
-            onClick={close}
-          >
-            {minimizable ? <Minimize2 size={20} /> : <X size={20} />}
-          </button>
+          {phonePage ? (
+            <header className="panel-page-bar">
+              <button
+                type="button"
+                className="icon-button panel-back"
+                aria-label={t("Back")}
+                disabled={locked}
+                onClick={close}
+              >
+                <ChevronLeft size={26} aria-hidden="true" />
+              </button>
+              <h2 id={titleId}>{say(title)}</h2>
+            </header>
+          ) : (
+            <button
+              className="icon-button close-modal"
+              aria-label={
+                minimizable ? t("Minimize transaction") : t("Close dialog")
+              }
+              disabled={locked}
+              onClick={close}
+            >
+              {minimizable ? <Minimize2 size={20} /> : <X size={20} />}
+            </button>
+          )}
           {showActions && (
             <ActionTabs
               {...actions}
@@ -168,7 +173,7 @@ export function Modal({
             />
           )}
           <header className="modal-header">
-            {!compact && !actions && (
+            {!phonePage && !compact && !actions && (
               <div
                 className={illustration ? "modal-illustration" : "modal-symbol"}
               >
@@ -179,8 +184,8 @@ export function Modal({
                 )}
               </div>
             )}
-            <h2 id={titleId}>{say(title)}</h2>
-            {swap ? (
+            {!phonePage && <h2 id={titleId}>{say(title)}</h2>}
+            {swap && !phonePage ? (
               <div className="swap-header-meta">
                 {subtitle && (
                   <p id={subtitleId} className="modal-subtitle">

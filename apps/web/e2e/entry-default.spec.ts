@@ -12,6 +12,11 @@ test("hosted root opens the Sepolia account and both app routes stay free of ana
     test.info().config.metadata.hostedURL ||
     "http://127.0.0.1:4176";
   const analytics: string[] = [];
+  // Check the actual deployment catalog and bundled UI with external services offline.
+  await page.context().route(
+    (url) => url.protocol === "https:",
+    (route) => route.abort(),
+  );
   page.on("request", (request) => {
     if (
       /vercel-insights|_vercel\/insights|va\.vercel-scripts/.test(request.url())
@@ -24,7 +29,9 @@ test("hosted root opens the Sepolia account and both app routes stay free of ana
   await expect(
     page.getByRole("button", { name: "Network: Sepolia", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".network-tag .network-logo-sandbox")).toHaveCount(0);
+  await expect(page.locator(".network-tag .network-logo-sandbox")).toHaveCount(
+    0,
+  );
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Network: Sepolia", exact: true }),

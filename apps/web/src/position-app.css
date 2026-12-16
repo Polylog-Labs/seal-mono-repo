@@ -7,12 +7,6 @@
 .position-locked p {
   margin-top: 4px;
 }
-.position-refresh {
-  min-width: 36px;
-  min-height: 36px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-}
 .position-dialog-content {
   display: grid;
   gap: 12px;

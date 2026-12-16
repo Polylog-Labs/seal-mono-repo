@@ -1,8 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   REVIEW_SYNC_FRESH_MS,
   REVIEW_SYNC_REUSE_MS,
   notesSignature,
+  optionalBatchQuote,
   reviewSyncPlan,
 } from "./review-sync";
 
@@ -63,7 +64,30 @@ it("a review's notes signature changes with the balance or the notes it would sp
     { ...read, plan: { ...read.plan, leaves: [12n, 11n] } },
     { ...read, plan: { ...read.plan, held: 900n } },
     { ...read, plan: { ...read.plan, resplit: true } },
+    { ...read, plan: { ...read.plan, route: "wallet" } },
     { available: 1_000n },
   ])
     expect(notesSignature(changed)).not.toBe(same);
+});
+
+it("includes an available batch comparison without holding a ready direct fee open", async () => {
+  const batch = { tier: "standard", fee: 2n };
+  expect(await optionalBatchQuote(Promise.resolve(batch))).toBe(batch);
+  expect(
+    await optionalBatchQuote(Promise.reject(new Error("offline"))),
+  ).toBeUndefined();
+  const stop = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(stop.signal);
+  try {
+    let finish!: (value: typeof batch) => void;
+    const delayed = new Promise<typeof batch>((resolve) => (finish = resolve));
+    const result = optionalBatchQuote(delayed);
+    expect(timeout).toHaveBeenCalledWith(900);
+    stop.abort();
+    await expect(result).resolves.toBeUndefined();
+    finish(batch);
+    await expect(result).resolves.toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
 });

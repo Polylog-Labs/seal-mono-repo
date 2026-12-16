@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { formatSwapAmount } from "../swap-amount";
 import { normalizeAmountInput } from "../math";
 import { blendedAssetApy } from "../asset-yield";
-import { ArrowRight, ArrowUpFromLine, Wallet } from "lucide-react";
+import { ArrowRight, ArrowUpFromLine, Send, Wallet } from "lucide-react";
 import type { TokenSymbol } from "../types";
 import { TokenBadge } from "./TokenBadge";
 import { FundsAmountField } from "./FundsEntry";
@@ -25,6 +25,7 @@ export function AssetYieldDialog({
   close,
   deposit,
   withdraw,
+  send,
   convert,
 }: {
   symbol: TokenSymbol;
@@ -37,7 +38,8 @@ export function AssetYieldDialog({
   close: () => void;
   deposit: () => void;
   /** Withdraw this asset to a wallet. */
-  withdraw?: () => void;
+  withdraw: () => void;
+  send: () => void;
   convert: (earn: boolean) => void;
 }) {
   const balance = (amount: bigint) =>
@@ -51,7 +53,6 @@ export function AssetYieldDialog({
       compact
       stable={false}
       fitContent
-
       title={symbol}
       close={close}
       className="asset-yield-dialog"
@@ -114,17 +115,24 @@ export function AssetYieldDialog({
             <Wallet size={17} aria-hidden="true" />
             {t("Deposit")}
           </button>
-          {withdraw && (
-            <button
-              type="button"
-              className="button primary"
-              disabled={total === 0n}
-              onClick={withdraw}
-            >
-              <ArrowUpFromLine size={17} aria-hidden="true" />
-              {t("Withdraw")}
-            </button>
-          )}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={total === 0n}
+            onClick={withdraw}
+          >
+            <ArrowUpFromLine size={17} aria-hidden="true" />
+            {t("Withdraw")}
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            disabled={total === 0n}
+            onClick={send}
+          >
+            <Send size={17} aria-hidden="true" />
+            {t("Send")}
+          </button>
         </div>
       </div>
     </Modal>

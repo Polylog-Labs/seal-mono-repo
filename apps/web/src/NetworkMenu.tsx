@@ -1,3 +1,4 @@
+import { popupType } from "../../shared/apple-webkit";
 import {
   Fragment,
   useEffect,
@@ -16,6 +17,8 @@ import { networkName, sandboxPathForChain } from "./network";
 import type { Config } from "./types";
 import { useDeployments } from "./deployment-context";
 import { mockSepoliaDeployment } from "./config";
+import { appShell } from "./platform/shell";
+import { useMobileLayout } from "../../shared/use-phone-layout";
 import { en, say, t } from "../../shared/i18n/core";
 
 function NetworkLogo({ chainId }: { chainId: number }) {
@@ -94,9 +97,13 @@ export function NetworkMenu({ config }: { config: Config | null }) {
         entry.chainId !== 11155111 ||
         entry.deploymentId === sepolia.deploymentId),
   );
-  const onLocalhost = ["localhost", "127.0.0.1", "[::1]"].includes(
-    location.hostname,
-  );
+  // The installed app also runs on a localhost origin. Its bundled networks
+  // and the mobile site's configured networks are the only usable choices.
+  const mobile = useMobileLayout();
+  const desktopSite = !mobile && !appShell;
+  const onLocalhost =
+    desktopSite &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const networks = [
     ...(onLocalhost && !configured.some((entry) => entry.local && entry.fork)
       ? [
@@ -158,6 +165,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
     ]
       .filter(
         (network) =>
+          desktopSite &&
           !configured.some(
             (entry) => !entry.local && entry.chainId === network.id,
           ),
@@ -201,9 +209,9 @@ export function NetworkMenu({ config }: { config: Config | null }) {
               })
             : t("Network: {network}", { network: say(networkName(config)) })
         }
-        aria-haspopup="menu"
+        aria-haspopup={popupType("menu")}
         aria-expanded={open}
-        aria-controls="network-menu"
+        aria-controls={open ? "network-menu" : undefined}
         disabled={!config || switching}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {

@@ -121,7 +121,9 @@ export function sameAddressOwner(a: string, b: string) {
     return false;
   }
 }
-export function downloadText(
+/** On Apple platforms the shell reports the outcome of the system save
+ * dialog or share sheet. Browsers only expose the request. */
+export async function downloadText(
   filename: string,
   text: string | Uint8Array,
   type = "application/json",
@@ -130,9 +132,26 @@ export function downloadText(
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
+  const start = () => {
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+  if (import.meta.env.VITE_SHELL === "app") {
+    try {
+      const { exportFile } = await import("./platform/native");
+      const status = await exportFile(url, start);
+      if (status === "completed") return;
+      if (status === "cancelled")
+        throw new DOMException(en("Saving cancelled."), "AbortError");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    throw new Error(en("Couldn’t save the file. Try again."));
+  }
+  start();
   // Chrome on iPhone reads the file only once its download prompt is accepted, which can take a
   // person longer than a second: revoked sooner, the saved file is empty or missing.
   setTimeout(() => URL.revokeObjectURL(url), 120_000);
@@ -151,7 +170,7 @@ export function datedDownloadName(
   kind: "account" | "transfer",
   label: string | undefined,
   at: number,
-  extension: "pdf" | "json",
+  extension: "pdf" | "json" | "sealpayment",
 ) {
   const trimmed = label
     ?.normalize("NFKC")

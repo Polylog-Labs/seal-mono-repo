@@ -453,7 +453,7 @@ test("an account unlocked with a passkey moves to another tab without the passwo
 });
 
 for (const mobile of [true, false])
-  test(`the first visit offers signup beside the title on ${mobile ? "iPhone" : "desktop"}`, async ({
+  test(`the first visit offers signup on the balance card on ${mobile ? "iPhone" : "desktop"}`, async ({
     browser,
   }) => {
     const { defaultBrowserType: _, ...phone } = devices["iPhone 15"];
@@ -469,15 +469,19 @@ for (const mobile of [true, false])
       const card = page.locator(".overview-top .balance-card");
       const title = card.getByText("Open an account", { exact: true });
       const start = card.getByRole("button", {
-        name: "Get started",
+        name: mobile ? "Get started" : "Create account",
         exact: true,
       });
       await expect(start).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const a = (await title.boundingBox())!;
       const b = (await start.boundingBox())!;
-      expect(b.x).toBeGreaterThan(a.x + a.width);
-      expect(Math.abs(b.y + b.height / 2 - a.y - a.height / 2)).toBeLessThan(2);
+      if (mobile) {
+        const a = (await title.boundingBox())!;
+        expect(b.x).toBeGreaterThan(a.x + a.width);
+        expect(Math.abs(b.y + b.height / 2 - a.y - a.height / 2)).toBeLessThan(
+          2,
+        );
+      } else await expect(title).toHaveCount(0);
       expect(b.height).toBeGreaterThanOrEqual(44);
       await shot(page, "welcome");
       if (mobile) {
@@ -657,7 +661,7 @@ test("a phone without passkey encryption can still create an account with a pass
     await expect(
       dock.getByLabel("Device password", { exact: true }),
     ).toBeVisible();
-    await dock.getByRole("button", { name: "Close dialog" }).tap();
+    await dock.getByRole("button", { name: "Back", exact: true }).tap();
     await card
       .getByRole("button", { name: "Restore with recovery words" })
       .tap();

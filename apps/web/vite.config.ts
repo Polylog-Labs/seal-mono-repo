@@ -176,14 +176,22 @@ function sourceCommit() {
   }
 }
 export default defineConfig(({ command, mode, isPreview }) => {
-  const env = { ...loadEnv(mode, appRoot, "VITE_"), ...process.env };
+  // An installed app must not inherit the developer's local web integrations.
+  const nativeBuild = command === "build" && process.env.VITE_SHELL === "app";
+  const env = nativeBuild
+    ? process.env
+    : { ...loadEnv(mode, appRoot, "VITE_"), ...process.env };
   const shell = env.VITE_SHELL === "app" ? "app" : "web";
   // The app reaches no Vercel function, so it screens no deposits (as the mirrors).
   const screening = shell === "web" && depositScreeningEnabled(env);
   const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
   const testnetConfig =
     configName === "mainnet-config.json"
-      ? join(process.env.SEAL_WALLET_REHEARSAL_RUN || fileURLToPath(new URL("../../config/ethereum", import.meta.url)), configName)
+      ? join(
+          process.env.SEAL_WALLET_REHEARSAL_RUN ||
+            fileURLToPath(new URL("../../config/ethereum", import.meta.url)),
+          configName,
+        )
       : configName === "testnet-config.json"
         ? join(
             process.env.SEAL_TESTNET_RUN ||
@@ -193,6 +201,13 @@ export default defineConfig(({ command, mode, isPreview }) => {
         : undefined;
 
   return {
+    envDir: nativeBuild ? false : appRoot,
+    // The Apple parity suite starts two servers with different defines.
+    // Sharing optimized dependencies can invalidate an in-flight page load.
+    cacheDir:
+      process.env.SEAL_APPLE_TEST === "1"
+        ? `node_modules/.vite-apple/${shell}`
+        : undefined,
     define: {
       // Where this build serves its prover: /prover/<version>/ (scripts/build/stark-prover-version.ts).
       "import.meta.env.VITE_STARK_PROVER": JSON.stringify(starkProverVersion()),

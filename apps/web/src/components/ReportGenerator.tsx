@@ -10,6 +10,8 @@ import {
 } from "../statements";
 import { statementScreening } from "../deposit-screening";
 import { StatementView } from "./StatementView";
+import { appShell } from "../platform/shell";
+import { useMobileLayout } from "../../../shared/use-phone-layout";
 import type { Config, Session } from "../types";
 import { en, say, t } from "../../../shared/i18n/core";
 import "./statements.css";
@@ -32,18 +34,24 @@ function plain(failure: unknown) {
 }
 
 /**
- * "Your report" on the AML page: what to include, then one button that reads the chain, screens
- * the funding addresses, makes the key proofs and downloads the PDF. Nothing is sent anywhere; the
- * file is the person's to hand over.
+ * The report is generated locally. On mobile and in the installed apps the
+ * user can review it before explicitly opening an export sheet.
  */
 export function ReportGenerator({ config, session }: { config: Config; session: Session }) {
   const id = useId();
+  const mobile = useMobileLayout();
+  const previewFirst = appShell || mobile;
+  const form = useRef<HTMLElement>(null);
   const [choice, setChoice] = useState<Choice>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [audience, setAudience] = useState("");
   const [reference, setReference] = useState("");
-  const [step, setStep] = useState<{ step: StatementBuildStep | "pdf"; done?: number; total?: number }>();
+  const [step, setStep] = useState<{
+    step: StatementBuildStep | "pdf";
+    done?: number;
+    total?: number;
+  }>();
   const [error, setError] = useState("");
   const [made, setMade] = useState<MadeStatement>();
   const working = step !== undefined;
@@ -52,23 +60,51 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
     if (made && !working) result.current?.focus();
   }, [made, working]);
 
+  // A changed audience, reference or date range needs a new signed statement.
+  function revise() {
+    setMade(undefined);
+    setError("");
+  }
+
+  async function savePdf(report: MadeStatement) {
+    setError("");
+    setStep({ step: "pdf" });
+    try {
+      await downloadStatementPdf(report, config);
+    } catch (failure) {
+      if (!(failure instanceof Error && failure.name === "AbortError"))
+        setError(en("Couldn’t save the file. Try again."));
+    } finally {
+      setStep(undefined);
+    }
+  }
+
   async function generate() {
     setError("");
     let scope;
     if (choice === "range") {
       if (!from || !to) return setError(en("Choose both dates."));
-      scope = { kind: "range" as const, from: toSeconds(from), to: toSeconds(to, true) };
-      if (scope.to < scope.from) return setError(en("The range ends before it starts."));
+      scope = {
+        kind: "range" as const,
+        from: toSeconds(from),
+        to: toSeconds(to, true),
+      };
+      if (scope.to < scope.from)
+        return setError(en("The range ends before it starts."));
     } else scope = { kind: "all" as const };
     setMade(undefined);
     setStep({ step: "chain" });
     try {
-      const statement = await makeStatement(config, session, { scope, audience, reference }, (s, done, total) =>
-        setStep({ step: s, done, total }),
+      const statement = await makeStatement(
+        config,
+        session,
+        { scope, audience, reference },
+        (s, done, total) => setStep({ step: s, done, total }),
       );
-      setStep({ step: "pdf" });
-      downloadStatementPdf(statement, config);
+      // A slow proof can finish after navigation, an account switch or a lock.
+      if (!form.current) return;
       setMade(statement);
+      if (!previewFirst) await savePdf(statement);
     } catch (failure) {
       setError(plain(failure));
     } finally {
@@ -91,7 +127,11 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
 
   return (
     <div className="report-generator">
-      <section className="panel aml-generate" aria-labelledby={`${id}-title`}>
+      <section
+        ref={form}
+        className="panel aml-generate"
+        aria-labelledby={`${id}-title`}
+      >
         <div className="aml-card-head">
           <span className="aml-card-icon">
             <FileText size={20} aria-hidden="true" />
@@ -99,23 +139,26 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
           <div>
             <h3 id={`${id}-title`}>{t("Generate report")}</h3>
             <p>
-              {t("A PDF of your own history, proved with your account’s key. It downloads to this device; you choose who gets it.")}
+              {t(
+                "Your PDF includes private activity. Only share it with someone you trust.",
+              )}
             </p>
           </div>
         </div>
-        <fieldset className="report-scope" disabled={working}>
+        <fieldset className="report-scope" disabled={working} onChange={revise}>
           <legend>{t("What to include")}</legend>
           <div className="report-choices">
             {CHOICES.map(([value, label, hint]) => (
-              <label key={value} className="report-choice" data-selected={choice === value || undefined}>
+              <label
+                key={value}
+                className="report-choice"
+                data-selected={choice === value || undefined}
+              >
                 <input
                   type="radio"
                   name={`${id}-scope`}
                   checked={choice === value}
-                  onChange={() => {
-                    setChoice(value);
-                    setError("");
-                  }}
+                  onChange={() => setChoice(value)}
                 />
                 <span>
                   <strong>{say(label)}</strong>
@@ -129,11 +172,19 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
               <div className="statement-dates">
                 <label>
                   {t("From (UTC)")}
-                  <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  <input
+                    type="date"
+                    value={from}
+                    onChange={(e) => setFrom(e.target.value)}
+                  />
                 </label>
                 <label>
                   {t("To (UTC)")}
-                  <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+                  <input
+                    type="date"
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                  />
                 </label>
               </div>
             </div>
@@ -141,9 +192,10 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
         </fieldset>
         <details className="report-more">
           <summary>
-            {t("Add a name or reference")} <ChevronDown size={15} aria-hidden="true" />
+            {t("Add a name or reference")}{" "}
+            <ChevronDown size={15} aria-hidden="true" />
           </summary>
-          <div className="report-fields">
+          <div className="report-fields" onChange={revise}>
             <label>
               {t("For")}
               <input
@@ -165,12 +217,20 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
               />
             </label>
             <p className="statement-hint">
-              {t("Both are bound by your key proofs, so the report can’t be passed off as made for someone else.")}
+              {t(
+                "Both are bound by your key proofs, so the report can’t be passed off as made for someone else.",
+              )}
             </p>
           </div>
         </details>
-        <button type="button" className="button primary full-width" onClick={() => void generate()} disabled={working}>
-          <FileDown size={16} aria-hidden="true" /> {working ? t("Making your report…") : t("Generate report")}
+        <button
+          type="button"
+          className={`button ${made && previewFirst ? "secondary" : "primary"} full-width`}
+          onClick={() => void generate()}
+          disabled={working}
+        >
+          <FileDown size={16} aria-hidden="true" />{" "}
+          {working && !made ? t("Making your report…") : t("Generate report")}
         </button>
         {progress && (
           <p className="report-progress" role="status">
@@ -182,19 +242,33 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
             {say(error)}
           </p>
         )}
-        {made && !working && (
-          <div className="report-result" role="status" tabIndex={-1} ref={result}>
+        {made && (
+          <div
+            className="report-result"
+            role="status"
+            tabIndex={-1}
+            ref={result}
+          >
             <p>
-              <strong>{t("Report downloaded:")}</strong> {statementFileName(made.statement)} · {reportSummary(made)}
+              <strong>{t("Report ready")}</strong>{" "}
+              {statementFileName(made.statement)} · {reportSummary(made)}
             </p>
-            <button type="button" className="button secondary" onClick={() => downloadStatementPdf(made, config)}>
-              <Download size={15} aria-hidden="true" /> {t("Download again")}
+            <button
+              type="button"
+              className={previewFirst ? "button primary" : "button secondary"}
+              disabled={working}
+              onClick={() => void savePdf(made)}
+            >
+              <Download size={15} aria-hidden="true" /> {t("Save PDF")}
             </button>
           </div>
         )}
       </section>
-      {made && !working && (
-        <section className="panel report-preview" aria-labelledby={`${id}-contents`}>
+      {made && (
+        <section
+          className="panel report-preview"
+          aria-labelledby={`${id}-contents`}
+        >
           <h3 id={`${id}-contents`}>{t("What your report contains")}</h3>
           <StatementView
             statement={made.statement}
@@ -204,7 +278,8 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
           />
           <details className="report-more">
             <summary>
-              {t("What this file reveals to whoever holds it")} <ChevronDown size={15} aria-hidden="true" />
+              {t("What this file reveals to whoever holds it")}{" "}
+              <ChevronDown size={15} aria-hidden="true" />
             </summary>
             <ul className="report-reveals">
               {statementDisclosure(made.statement).map((line) => (

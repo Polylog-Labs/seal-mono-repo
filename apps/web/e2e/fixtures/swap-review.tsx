@@ -88,12 +88,16 @@ const review = {
       At <strong>1 USDT = 0.991916 DAI</strong> or better
     </>
   ) : undefined,
-  noteTip: limit,
+  noteTip: limit
+    ? "Your funds stay in your account until a solver fills the order. The order is published without your address or balance."
+    : undefined,
   details: [
     { label: "Sell from", value: "USDT · Idle" },
     { label: "Receive into", value: "DAI · Idle" },
   ],
-  note: "Your funds stay in your account until a solver fills the order. The order is published without your address or balance.",
+  note: limit
+    ? undefined
+    : "Your funds stay in your account until a solver fills the order. The order is published without your address or balance.",
   terms: orderTerms({
     symbol: buy.symbol,
     decimals: buy.decimals,

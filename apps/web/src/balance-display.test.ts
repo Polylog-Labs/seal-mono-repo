@@ -174,3 +174,30 @@ it("waits for subprecision yield to accumulate instead of inventing a tick", () 
   expect(text(300_000)).toBe("$0.01000000");
   expect(text(600_000)).toBe("$0.01000001");
 });
+
+it("keeps dust and outlying values readable with the same precision", () => {
+  expect(balanceDigits(0.000001)).toEqual({ main: "$0.00", extra: "000100" });
+  expect(balanceDigits(1e21)).toEqual({
+    main: "$1,000,000,000,000,000,000,000.00",
+    extra: "000000",
+  });
+  expect(balanceDigits(Number.NaN)).toEqual({ main: "—", extra: "" });
+});
+
+it("shows sub-cent growth and carries into the same cents", () => {
+  const display = new BalanceDisplay({
+    ...initial,
+    balance: 1488,
+    apr: 0.05,
+    fetchedAt: 0,
+  });
+  const start = balanceDigits(display.value(0));
+  const next = balanceDigits(display.value(1000));
+  expect(start.main).toBe("$1,488.00");
+  expect(next.main).toBe(start.main);
+  expect(Number(next.extra)).toBeGreaterThan(Number(start.extra));
+  expect(balanceDigits(9.999999999)).toEqual({
+    main: "$10.00",
+    extra: "000000",
+  });
+});

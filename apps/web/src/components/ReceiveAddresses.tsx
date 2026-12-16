@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, QrCode, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, QrCode, Trash2 } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
 import { AddressAvatar } from "./AddressAvatar";
 import {
   SealAddressChip,
@@ -104,16 +105,17 @@ export function ReceiveAddresses({
       .catch((error) => setRemoveProblem((error as Error).message))
       .finally(() => setSaving(false));
   };
-  return (
-    <div className="receive-addresses">
+  // With one address, the share card already identifies it. Keep the
+  // picker whenever there are additional or archived addresses.
+  let picker;
+  if (owners.length > 0 || returned.length > 0) {
+    picker = (
       <section
         className="receive-owners"
         aria-labelledby="receive-owners-title"
       >
         <div className="receive-owners-head">
-          <h3 id="receive-owners-title">
-            {owners.length ? t("Your addresses") : t("Your address")}
-          </h3>
+          <h3 id="receive-owners-title">{t("Your addresses")}</h3>
           <p>
             {t(
               "Share your address as often as you like: each payment to it is private.",
@@ -135,7 +137,7 @@ export function ReceiveAddresses({
                 aria-label={t("Dismiss")}
                 onClick={() => dismissReturned(item.index)}
               >
-                <X size={14} />
+                <CloseLabel size={14} dismiss />
               </button>
             )}
           </p>
@@ -350,7 +352,11 @@ export function ReceiveAddresses({
           </details>
         )}
       </section>
-
+    );
+  }
+  return (
+    <div className="receive-addresses">
+      {picker}
       <section className="receive-share" aria-label={t("Share an address")}>
         <div className="receive-share-head">
           {current && (

@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
+import { appShell } from "../platform/shell";
+import {
+  useMobileLayout,
+  usePhoneLayout,
+} from "../../../shared/use-phone-layout";
 import { FinancialValue } from "./FinancialValue";
 import {
   ArrowUpFromLine,
   ArrowUpRight,
   Plus,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sprout,
@@ -13,6 +19,43 @@ import { ASSETS, formatAssetUnits } from "../assets";
 import type { TokenSymbol } from "../types";
 import { en, plural, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
+
+export function RefreshBalances({
+  busy,
+  refreshing,
+  onRefresh,
+}: {
+  busy: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  // Pull to refresh is the visible phone control. Keep an equivalent action
+  // for VoiceOver and hardware keyboards, without a second touch target.
+  const phone = usePhoneLayout();
+  return (
+    <button
+      type="button"
+      className={
+        phone ? "phone-refresh-action" : "icon-button position-refresh"
+      }
+      aria-label={t("Refresh balances")}
+      disabled={busy || refreshing}
+      aria-busy={refreshing}
+      onClick={onRefresh}
+    >
+      {phone ? (
+        t("Refresh balances")
+      ) : (
+        <RefreshCw
+          size={18}
+          className={refreshing ? "refresh-spinning" : undefined}
+          aria-hidden="true"
+        />
+      )}
+    </button>
+  );
+}
+
 export interface AssetDisplay {
   symbol: TokenSymbol;
   balance: number;
@@ -87,6 +130,7 @@ export function AssetList({
   /** One row per asset in columns, as on a lending dashboard. */
   table?: boolean;
 }) {
+  const wholeRow = useMobileLayout() || appShell;
   const visibleAssets = holdingsOnly
     ? assets.filter(({ balance, pending }) => balance > 0 || (pending ?? 0) > 0)
     : assets;
@@ -125,23 +169,15 @@ export function AssetList({
             <span className="balance-skeleton history-value-skeleton" />
           </div>
         )}
-        {!loading &&
-          !unavailable &&
-          holdingsOnly &&
-          visibleAssets.length === 0 && (
-            <div className="empty-assets">
-              <p>{t("No assets deposited yet.")}</p>
-              <button
-                className="button secondary"
-                onClick={() =>
-                  onAction ? onAction("deposit", "USDC") : onSelect("USDC")
-                }
-              >
-                {t("Deposit an asset")}
-              </button>
-            </div>
-          )}
         {unavailable && <p className="empty-assets">{say(unavailableLabel)}</p>}
+        {holdingsOnly &&
+          !loading &&
+          !unavailable &&
+          visibleAssets.length === 0 && (
+            <p className="empty-assets">
+              {t("Assets you deposit will appear here.")}
+            </p>
+          )}
         {table && !loading && !unavailable && visibleAssets.length > 0 && (
           <table className="asset-table">
             <thead>
@@ -157,11 +193,29 @@ export function AssetList({
             </thead>
             <tbody>
               {visibleAssets.map((asset) => (
-                <tr key={asset.symbol} data-testid={`asset-${asset.symbol}`}>
+                <tr
+                  key={asset.symbol}
+                  data-testid={`asset-${asset.symbol}`}
+                  data-opens-asset={wholeRow || undefined}
+                  // The name is the accessible button. Extend its tap area to
+                  // the rest of the row, keeping Earn yield independent.
+                  onClick={
+                    wholeRow
+                      ? (event) => {
+                          if (
+                            event.target instanceof Element &&
+                            !event.target.closest("button, a")
+                          )
+                            onSelect(asset.symbol);
+                        }
+                      : undefined
+                  }
+                >
                   <td>
                     <button
                       type="button"
                       className="asset-table-name"
+                      data-asset={asset.symbol}
                       onClick={() => onSelect(asset.symbol)}
                     >
                       <TokenBadge

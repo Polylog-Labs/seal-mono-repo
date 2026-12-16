@@ -226,7 +226,7 @@ export function PositionReceiveDialog({
                 </button>
                 <TransferUpload
                   title={t("Drop an encrypted payment here")}
-                  hint={t("or choose a .json file")}
+                  hint={t("or choose a .sealpayment or .json file")}
                   label={t("Import encrypted payment")}
                   disabled={busy}
                   onFile={take}

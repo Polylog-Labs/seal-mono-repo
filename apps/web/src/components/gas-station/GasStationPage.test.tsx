@@ -33,8 +33,8 @@ const base: BaseFees = {
 const render = (overrides: Partial<GasStationViewProps> = {}) =>
   renderToStaticMarkup(
     <GasStationView
-      ethereum={{ state: "ok", value: ethereum }}
-      base={{ state: "ok", value: base }}
+      ethereum={{ state: "ok", value: ethereum, receivedAt: 1 }}
+      base={{ state: "ok", value: base, receivedAt: 1 }}
       relayer={parseRelayerMarkup({ pricing: { serviceMarkupBps: 1000 } })}
       relayerConfigured
       ethUsd={3000}

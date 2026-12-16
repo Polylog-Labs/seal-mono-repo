@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Scan a QR code to receive an address, a payment link, or an account from another device. Camera images stay on this device.";
+"NSFaceIDUsageDescription" = "Use Face ID to unlock your SEAL account on this device. SEAL never receives your facial data.";

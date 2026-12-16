@@ -106,58 +106,41 @@ const NET: Record<TradeRoute, { label: string; why: string }> = {
 const titled = (exact: string | undefined, why: string) =>
   exact ? `${exact}. ${say(why)}` : why;
 
-/**
- * One fee as the terms say it: "None"; "−0.49 DAI" when it comes out of what is received; or
- * "0.42 USDC · on top of your sale" when it is charged in the sold token. Rounded up, with every
- * digit and the token it is charged in in the tooltip.
- */
-export function feeTerm(fee: TradeFee, route: TradeRoute): OrderTerm {
-  if (fee.unpriced)
-    return {
-      label: fee.label,
-      value: en("Not priced"),
-      title: en(
-        "The gas price couldn’t be read, so the auction opens at the quote less the protocol fee. A solver fills once it falls enough to pay its gas, never below your minimum.",
-      ),
-    };
-  if (fee.amount <= 0n)
-    return {
-      label: fee.label,
-      value: en("None"),
-      title:
-        fee.label === "Relayer fee"
-          ? route === "rfq"
-            ? en("No relayer is paid: your wallet submits the trade.")
-            : en(
-                "No relayer takes a fee from this order: it is published for free and solvers fill it.",
-              )
-          : undefined,
-    };
+/** Show charges the user pays separately. The expected amount already
+ * includes the solver's gas. Never change the quote or signed minimum here. */
+export function feeTerms(receive: TradeReceive): OrderTerm[] {
+  return receive.fees
+    .filter(
+      (fee) => fee.amount > 0n && !fee.unpriced && fee.label !== "Solver gas",
+    )
+    .map(feeTerm);
+}
+
+function feeTerm(fee: TradeFee): OrderTerm {
+  const label = fee.label === "Relayer fee" ? en("Fee") : fee.label;
   const shown = `${formatTokenAmount(fee.amount, fee.decimals, fee.symbol, "up")} ${fee.symbol}`;
   const exact = `${exactUnits(fee.amount, fee.decimals)} ${fee.symbol}`;
   if (fee.side === "sell") {
     const title = en`${exact}, charged in ${fee.symbol}: paid from your ${fee.symbol} on top of what you sell. Nothing comes out of what you receive.`;
     return {
-      label: fee.label,
+      label,
       value: en`${shown} · on top of your sale`,
       title,
     };
   }
   const title =
-    fee.label === "Solver gas"
-      ? en`${exact}, charged in ${fee.symbol}. The swap’s one transaction is the solver’s fill, and the solver pays its gas: the auction opens below the quote by it.`
-      : fee.label === "Protocol fee"
-        ? en`${exact}, charged in ${fee.symbol}. The solver pays the protocol fee on top of what you receive, so the auction opens below the quote by it.`
-        : en`${exact}, charged in ${fee.symbol}. It comes out of what you receive.`;
+    fee.label === "Protocol fee"
+      ? en`${exact}, charged in ${fee.symbol}. The solver pays the protocol fee on top of what you receive, so the auction opens below the quote by it.`
+      : en`${exact}, charged in ${fee.symbol}. It comes out of what you receive.`;
   return {
-    label: fee.label,
+    label,
     value: `−${shown}`,
     title,
   };
 }
 
 /**
- * A trade's arithmetic, as its terms show it: what it pays before fees, each fee with the token
+ * A trade’s terms: what it pays before costs, additional fees with the token
  * it is charged in, then in bold what lands after every fee: exactly (a private quote, a limit
  * order) or at least (a market swap, after its expected amount, where its auction opens).
  */
@@ -180,7 +163,7 @@ export function receiveTerms(
       title: titled(gross.title, source.why),
     });
   }
-  rows.push(...receive.fees.map((fee) => feeTerm(fee, route)));
+  rows.push(...feeTerms(receive));
   if (receive.expected !== undefined) {
     const expected = amount(receive.expected);
     rows.push({
@@ -206,11 +189,10 @@ export function receiveTerms(
 }
 
 /**
- * A swap's or limit order's terms, as its review lists them: what it pays before fees, each fee,
+ * A swap's or limit order's terms, as its review lists them: the quote, additional costs,
  * what it receives after them (a swap's expected amount and its minimum, a limit order's exact
  * amount), a swap's auction from its opening down to that minimum, what one way of placing it
- * adds, then how it fills, when it expires, and who pays the network gas, unless a Solver gas row
- * says it already. Amounts show at the app's precision (`formatTokenAmount`): minimums rounded
+ * adds, then how it fills and when it expires. Amounts show at the app's precision (`formatTokenAmount`): minimums rounded
  * down, fees up, the rest to the nearest, with the exact amount in their tooltip.
  */
 export function orderTerms({
@@ -257,7 +239,7 @@ export function orderTerms({
               minimum: floor.text,
               seconds: auctionSeconds,
             }),
-            title: en`Opens at ${opening.title ?? opening.text}: the quote less fees and solver gas. Falls to your minimum over ${auctionSeconds} seconds.`,
+            title: en`Opens at ${opening.title ?? opening.text}. Falls to your minimum over ${auctionSeconds} seconds.`,
           },
         ]
       : []),
@@ -271,7 +253,7 @@ export function orderTerms({
         timeStyle: "short",
       }),
     },
-    // Gas is said once: by the Solver gas row where the terms have one.
+    // For market quotes this cost is already reflected in the expected amount.
     ...(receive.fees.some((fee) => fee.label === "Solver gas")
       ? []
       : [network]),

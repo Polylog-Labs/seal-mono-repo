@@ -217,12 +217,14 @@ export type PasskeyMethod =
   | "Windows Hello"
   | null;
 /** The SEAL app: what the device said it has (passkeySupported asks), once it has. */
-let appBiometrics: { method: PasskeyMethod; ready: boolean } | undefined;
+let appBiometrics:
+  | { method: PasskeyMethod; ready: boolean; protected: boolean }
+  | undefined;
 export function passkeyMethod(
   agent = globalThis.navigator?.userAgent ?? "",
   touch = globalThis.navigator?.maxTouchPoints ?? 0,
 ): PasskeyMethod {
-  if (appShell && appBiometrics?.method) return appBiometrics.method;
+  if (appShell) return appBiometrics?.method ?? null;
   // iPadOS reports itself as a Mac; a Mac has no touch screen.
   if (/iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && touch > 1))
     return "Face ID";
@@ -256,18 +258,18 @@ let support: Promise<boolean> | undefined;
  * where the browser says (`getClientCapabilities`). Browsers that don't say are checked when the
  * passkey is made.
  */
-export function passkeySupported(): Promise<boolean> {
-  support ??= (async () => {
-    if (import.meta.env.VITE_SHELL === "app") {
-      try {
-        appBiometrics = await (
-          await import("./platform/native")
-        ).biometricStatus(true);
-        return appBiometrics.ready;
-      } catch {
-        return false;
-      }
+export async function passkeySupported(existing = false): Promise<boolean> {
+  if (import.meta.env.VITE_SHELL === "app") {
+    try {
+      appBiometrics = await (
+        await import("./platform/native")
+      ).biometricStatus(true);
+      return appBiometrics.ready && (existing || appBiometrics.protected);
+    } catch {
+      return false;
     }
+  }
+  support ??= (async () => {
     if (!usableOrigin()) return false;
     const credential = PublicKeyCredential as typeof PublicKeyCredential & {
       getClientCapabilities?: () => Promise<Capabilities>;

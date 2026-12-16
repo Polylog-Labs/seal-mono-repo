@@ -1,17 +1,31 @@
-/* Gas more than 20% over its 24-hour median: one quiet line in a small warning tone. */
 .gas-level-notice {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  margin: 10px 0 0;
-  color: var(--gas-high, #a15c07);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.gas-level-notice > svg {
-  flex: none;
-  margin-top: 2px;
+  --gas-high: #854606;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 11px 13px;
+  margin: 12px 0 0;
+  border: 1px solid color-mix(in srgb, var(--gas-high) 21%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gas-high) 7%, transparent);
+  color: var(--gas-high);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 [data-theme="blue"] .gas-level-notice {
-  --gas-high: #f5c26b;
+  --gas-high: #f6c46c;
+}
+.gas-level-price {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gas-level-median {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  text-wrap: pretty;
 }

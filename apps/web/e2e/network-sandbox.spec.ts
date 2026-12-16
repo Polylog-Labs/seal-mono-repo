@@ -74,9 +74,10 @@ test("switches Sepolia and Sandbox repeatedly without reloading or wallet reques
     await page
       .getByRole("button", { name: "Network: Sandbox", exact: true })
       .click();
-    await expect(
-      page.getByRole("menuitemradio", { name: /Base/ }),
-    ).toBeDisabled();
+    const base = page.getByRole("menuitemradio", { name: /Base/ });
+    if (await page.locator(".mobile-tabs").isVisible())
+      await expect(base).toHaveCount(0);
+    else await expect(base).toBeDisabled();
     await expect(
       page.getByRole("menuitemradio", { name: /Sepolia/ }),
     ).toContainText("Testnet · Test funds");
@@ -304,10 +305,13 @@ test("keyboard navigation skips unavailable Base and switches without reload", a
     page.getByRole("menuitemradio", { name: /Sandbox/ }),
   ).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(
-    page.getByRole("menuitemradio", { name: /Devnet fork/ }),
-  ).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  const devnet = page.getByRole("menuitemradio", { name: /Devnet fork/ });
+  if (await page.locator(".mobile-tabs").isVisible()) {
+    await expect(devnet).toHaveCount(0);
+  } else {
+    await expect(devnet).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+  }
   await expect(
     page.getByRole("menuitemradio", { name: /Sepolia/ }),
   ).toBeFocused();

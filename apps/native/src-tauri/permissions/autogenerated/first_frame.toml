@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-first-frame"
+description = "Enables the first_frame command without any pre-configured scope."
+commands.allow = ["first_frame"]
+
+[[permission]]
+identifier = "deny-first-frame"
+description = "Denies the first_frame command without any pre-configured scope."
+commands.deny = ["first_frame"]

@@ -4007,14 +4007,19 @@ dependencies = [
 name = "seal-app"
 version = "0.1.0"
 dependencies = [
+ "objc2",
+ "objc2-ui-kit",
  "seal-app-core",
  "seal-app-keychain",
+ "seal-app-share",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-opener",
+ "tempfile",
 ]
 
 [[package]]
@@ -4046,6 +4051,20 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "seal-app-share"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,10 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { AccountNotification } from "../../src/components/AccountNotification";
-import {
-  paymentsDetail,
-  paymentsTitle,
-  type ArrivedPayment,
-} from "../../src/payment-arrivals";
+import { PaymentNotice } from "../../src/components/PaymentNotice";
+import type { ArrivedPayment } from "../../src/payment-arrivals";
 import "../../src/styles.css";
 import "../../src/ui-polish.css";
 import "../../src/shell.css";
@@ -23,11 +19,16 @@ const payments = query.has("many")
   ? [payment("USDC", "25 USDC"), payment("WETH", "0.5 WETH")]
   : [payment("USDC", "1,000.000182 USDC")];
 
-createRoot(document.getElementById("root")!).render(
-  <AccountNotification
-    message={paymentsTitle(payments)}
-    detail={paymentsDetail(payments)}
-    payments={payments}
-    dismiss={() => {}}
-  />,
+const root = createRoot(document.getElementById("root")!);
+root.render(
+  <main style={{ height: "200vh", transform: "translateY(24px)" }}>
+    <PaymentNotice
+      payments={payments}
+      openActivity={() => {
+        location.hash = "activity";
+        root.unmount();
+      }}
+      dismiss={() => root.unmount()}
+    />
+  </main>,
 );

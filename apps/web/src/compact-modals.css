@@ -75,9 +75,4 @@
     right: 0;
     bottom: 0;
   }
-  /* The wide two-seal picture sits lower and a little in from the edge. */
-  :root .peace-card-long .privacy-mascot {
-    right: 56px;
-    bottom: -30px;
-  }
 }

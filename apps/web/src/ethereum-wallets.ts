@@ -213,6 +213,18 @@ const defined = <T extends object>(value: T): T =>
 export const keptWallets = (records: EthereumWalletRecord[] | undefined) =>
   (records ?? []).filter((record) => record.removedAt === undefined);
 
+/** Only new additions are capped. Opening, upgrading or merging a backup must never drop an address. */
+export const EOA_LIMIT = 3;
+
+export function walletLimitReached(
+  records: EthereumWalletRecord[] | undefined,
+) {
+  return keptWallets(records).length >= EOA_LIMIT;
+}
+
+export const walletLimitMessage = () =>
+  en("Remove an address before adding another.");
+
 /** Two copies' records, joined (see the module comment). */
 export function mergeEthereumWallets(
   first: EthereumWalletRecord[] | undefined,
@@ -245,11 +257,19 @@ function prefer(a: EthereumWalletRecord, b: EthereumWalletRecord) {
   return canonical(a as unknown as Json) <= canonical(b as unknown as Json);
 }
 
-/** `records` with `record` added; one already kept at its address is replaced. */
+/** User-initiated creation and import share a limit. Re-importing an active address cannot
+ * replace a derived record with an imported key and lose its HD index. */
 export function withWallet(
   records: EthereumWalletRecord[] | undefined,
   record: EthereumWalletRecord,
 ): EthereumWalletRecord[] {
+  const saved = keptWallets(records).find(
+    (held) => held.address.toLowerCase() === record.address.toLowerCase(),
+  );
+  if (saved?.kind === "derived" && record.kind !== "derived")
+    throw new Error(en("This address is already saved."));
+  if (!saved && walletLimitReached(records))
+    throw new Error(walletLimitMessage());
   return [
     ...(records ?? []).filter(
       (held) => held.address.toLowerCase() !== record.address.toLowerCase(),
@@ -372,19 +392,12 @@ export function walletExport(record: EthereumWalletRecord): {
       };
 }
 
-/** How the account names a wallet. */
+/** The actual child index, independent of display order and removed addresses. */
 export function walletName(
   record: Pick<EthereumWalletRecord, "kind" | "index">,
-  records?: EthereumWalletRecord[],
 ) {
-  if (record.kind === "derived") {
-    // Numbered among the account's own wallets, removed ones included, as they were made.
-    const made = (records ?? [])
-      .filter((held) => held.kind === "derived")
-      .map((held) => held.index ?? 0)
-      .sort((a, b) => a - b);
-    const number = made.indexOf(record.index ?? 0) + 1;
-    return number > 1 ? en`SEAL wallet ${number}` : en("SEAL wallet");
-  }
-  return record.kind === "phrase" ? en("Imported wallet") : en("Imported key");
+  if (record.kind === "derived")
+    return en`Transparent EOA · HD/${record.index}`;
+  if (record.kind === "phrase") return en`Imported wallet · HD/${record.index}`;
+  return en("Imported key");
 }

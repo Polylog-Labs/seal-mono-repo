@@ -1,3 +1,4 @@
+import { CloseLabel } from "./CloseLabel";
 import { useId, useState, type ReactNode } from "react";
 import {
   ArrowDownLeft,
@@ -5,11 +6,13 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  CirclePlay,
   ExternalLink,
+  FlaskConical,
+  KeyRound,
   Lock,
   ShieldCheck,
   TrendingUp,
-  X,
 } from "lucide-react";
 import { illustrations } from "../../../shared/illustrations";
 import { SealMascot } from "../SealMascot";
@@ -21,8 +24,13 @@ import { Modal } from "./Modal";
 import { IntentTimeoutSetting } from "./IntentTimeoutSetting";
 import { PaymentSoundSetting } from "./PaymentSoundSetting";
 import { AutoCollectSetting } from "./AutoCollectSetting";
+import { SettingsSections } from "./SettingsPage";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
+import { Rich } from "../../../shared/i18n/Rich";
+import { selectAccountDeployment } from "../config";
+import { networkName } from "../network";
+import { useDeployments } from "../deployment-context";
 import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
 import "./overview.css";
@@ -43,7 +51,7 @@ export function AccountWelcome({
   stats,
   illustration = illustrations.overview,
   onDismiss,
-  long = false,
+  allClear = false,
 }: {
   title: string;
   description: string;
@@ -52,12 +60,12 @@ export function AccountWelcome({
   stats?: { label: string; value: string }[];
   illustration?: string;
   onDismiss?: () => void;
-  /** A longer title and text: a smaller heading and wider lines. */
-  long?: boolean;
+  allClear?: boolean;
 }) {
   return (
     <section
-      className={`peace-card${long ? " peace-card-long" : ""}`}
+      className="peace-card"
+      data-all-clear={allClear || undefined}
       aria-live="polite"
     >
       <FlowingBackground variant="illustration" />
@@ -75,7 +83,7 @@ export function AccountWelcome({
             aria-label={t("Dismiss")}
             onClick={onDismiss}
           >
-            <X size={16} />
+            <CloseLabel size={16} dismiss />
           </button>
         )}
         <h2>{say(title)}</h2>
@@ -101,6 +109,137 @@ export function AccountWelcome({
         height="260"
         fetchPriority="high"
       />
+    </section>
+  );
+}
+
+/** Use the network switcher's normal disconnect and history handling. */
+/** Use only the networks this build offers. A demo-only build has no account to return to. */
+function SandboxSwitch({
+  disabled,
+  placement,
+}: {
+  disabled: boolean;
+  placement: "welcome" | "account" | "sandbox";
+}) {
+  const deployments = useDeployments();
+  const [switching, setSwitching] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const description = useId();
+  if (!deployments) return null;
+  const leaving = placement === "sandbox";
+  const next = leaving
+    ? selectAccountDeployment(deployments.catalog, "")
+    : deployments.catalog.deployments.find(
+        (entry) => entry.preview && entry.chainId === 1,
+      );
+  if (!next || (leaving && next.preview)) return null;
+  const label = leaving
+    ? t("Switch to {network}", { network: say(networkName(next)) })
+    : t("Try sandbox");
+  const detail = leaving
+    ? t("Example assets in an interactive demo. No real funds.")
+    : t("Try private savings and payments with demo funds. No wallet needed.");
+  const action = {
+    disabled: disabled || switching,
+    "aria-describedby": description,
+    onClick: async () => {
+      setSwitching(true);
+      setFailed(false);
+      try {
+        await deployments.select(next.deploymentId);
+      } catch {
+        setFailed(true);
+      } finally {
+        setSwitching(false);
+      }
+    },
+  };
+  return (
+    <>
+      {placement === "welcome" ? (
+        <button
+          className="try-sandbox"
+          type="button"
+          aria-label={label}
+          {...action}
+        >
+          <CirclePlay aria-hidden="true" size={21} />
+          <span>
+            <strong>{label}</strong>
+            <span id={description}>{detail}</span>
+          </span>
+          <ChevronRight aria-hidden="true" size={17} />
+        </button>
+      ) : (
+        <div className="setting-row">
+          <div>
+            <strong>{t("Sandbox")}</strong>
+            <p id={description}>{detail}</p>
+          </div>
+          <button type="button" className="button secondary" {...action}>
+            {label}
+          </button>
+        </div>
+      )}
+      {failed && (
+        <p role="alert">{t("Couldn’t switch networks. Try again.")}</p>
+      )}
+    </>
+  );
+}
+
+/** Keep recovery and the sandbox available alongside the signup card. */
+export function FirstVisit({
+  testnet,
+  open,
+  disabled,
+}: {
+  testnet: boolean;
+  open: () => void;
+  disabled: boolean;
+}) {
+  const options = (
+    <button className="text-button" disabled={disabled} onClick={open}>
+      <span>
+        <Rich
+          text="Already have an account? <a>Open or restore it</a>"
+          tags={{
+            a: (text) => <span className="peace-link-action">{text}</span>,
+          }}
+        />
+      </span>
+    </button>
+  );
+  const NetworkIcon = testnet ? FlaskConical : ShieldCheck;
+  return (
+    <section className="account-intro" aria-label={t("Before you start")}>
+      <SandboxSwitch disabled={disabled} placement="welcome" />
+      <div>
+        <NetworkIcon aria-hidden="true" size={21} />
+        <div>
+          <h2>{testnet ? t("Testnet") : t("Private transfers")}</h2>
+          <p>
+            {testnet
+              ? t("Use test tokens only. They have no real value.")
+              : t(
+                  "Transfers within SEAL are private. Deposits and withdrawals are public.",
+                )}
+          </p>
+        </div>
+      </div>
+      <div>
+        <KeyRound aria-hidden="true" size={21} />
+        <div>
+          <h2>{t("Recovery words")}</h2>
+          <p>
+            {t(
+              "Keep your 24 words safe. Anyone with them can open your account.",
+            )}
+          </p>
+        </div>
+      </div>
+      {options}
     </section>
   );
 }
@@ -238,11 +377,15 @@ export function PoolOverview({
 }
 
 export function AccountPreferences({
+  sandbox,
+  switchDisabled,
   theme,
   setTheme,
   celebration,
   setCelebration,
 }: {
+  sandbox: boolean;
+  switchDisabled: boolean;
   theme: Appearance;
   setTheme: (value: Appearance) => void;
   celebration: number;
@@ -252,9 +395,8 @@ export function AccountPreferences({
     <section className="panel settings-panel" aria-label={t("Your experience")}>
       <div className="panel-heading">
         <h2>{t("Your experience")}</h2>
+        <SettingsSections />
       </div>
-      <PaymentSoundSetting />
-      <AutoCollectSetting />
       <div className="setting-row">
         <div>
           <strong>{t("Appearance")}</strong>
@@ -262,6 +404,12 @@ export function AccountPreferences({
         </div>
         <AppearanceControl value={theme} onChange={setTheme} />
       </div>
+      <SandboxSwitch
+        placement={sandbox ? "sandbox" : "account"}
+        disabled={switchDisabled}
+      />
+      <PaymentSoundSetting />
+      <AutoCollectSetting />
       <div className="setting-row">
         <div className="seal-preview-label">
           <SealMascot celebration={celebration} />

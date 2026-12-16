@@ -2,8 +2,87 @@
  * The SEAL app's native commands (apps/native/src-tauri/src/lib.rs). Only an app build imports
  * this module (`appShell`, platform/shell.ts); the website never loads it.
  */
+// Load the layout with the host bridge, before the first native sidebar paints.
+import "./ios.css";
+import "./mac.css";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { StarkProofKind } from "../stark-prover";
+
+export type OpenedPayment = { id: number; text: string | null };
+
+/** Subscribe first, then check for an attachment delivered before the web view was ready.
+ * Acknowledge a document by id only after handling it. No path ever crosses this bridge. */
+export function watchPaymentFiles(
+  show: (payment: OpenedPayment | null) => void,
+) {
+  let live = true;
+  let stop: (() => void) | undefined;
+  let pending = Promise.resolve();
+  function read(received?: number) {
+    pending = pending
+      .then(async () => {
+        if (!live && received === undefined) return;
+        const file = await call<OpenedPayment | null>("payment_file", {
+          received: received ?? null,
+        });
+        if (live) show(file);
+      })
+      .catch(() => {
+        // Older native hosts do not expose the document inbox.
+      });
+    return pending;
+  }
+  void listen("seal-payment-ready", () => {
+    void read();
+  }).then(
+    (unlisten) => {
+      if (!live) return unlisten();
+      stop = unlisten;
+      void read();
+    },
+    () => {
+      void read();
+    },
+  );
+  return {
+    received: (id: number) => read(id),
+    close: () => {
+      live = false;
+      stop?.();
+    },
+  };
+}
+
+/** A null code only checks for an installed desktop client. */
+export const telegramPayment = (code: string | null) =>
+  call<boolean>("telegram_payment", { code });
+
+type FileExport = {
+  url: string;
+  status: "completed" | "cancelled" | "failed";
+};
+
+/** Listen before starting the download. Simultaneous exports have different
+ * object URLs even when both files have the same name. */
+export async function exportFile(url: string, start: () => void) {
+  let timer: number | undefined;
+  let finish!: (status: FileExport["status"]) => void;
+  const result = new Promise<FileExport["status"]>((resolve) => {
+    finish = resolve;
+  });
+  const stop = await listen<FileExport>("seal-export", ({ payload }) => {
+    if (payload.url === url) finish(payload.status);
+  });
+  try {
+    timer = window.setTimeout(() => finish("failed"), 5 * 60_000);
+    start();
+    return await result;
+  } finally {
+    window.clearTimeout(timer);
+    stop();
+  }
+}
 
 /** A natively proved and checked proof: the browser prover's result, its time and threads. */
 export interface NativeProof<R> {
@@ -50,8 +129,19 @@ export function proveNatively<R>(
   return call<NativeProof<R>>("prove", { kind, witness });
 }
 
+let info: Promise<NativeInfo> | undefined;
 export function nativeInfo(): Promise<NativeInfo> {
-  return call<NativeInfo>("native_info");
+  return (info ??= call<NativeInfo>("native_info"));
+}
+
+/** Signal the initial paint once, without sending any account state. */
+export function firstFrame() {
+  return call<void>("first_frame");
+}
+
+/** iOS only. The caller resolves the platform before the gesture starts. */
+export function refreshFeedback(intensity: number) {
+  return call<void>("refresh_feedback", { intensity });
 }
 
 /** Opens an http(s) URL in the system browser (tauri-plugin-opener; the capability allows https). */
@@ -100,6 +190,8 @@ export interface NativeBiometrics {
   method: "Face ID" | "Touch ID" | "Optic ID" | null;
   /** Enrolled and usable now. */
   ready: boolean;
+  /** Enrollment can create a device-only, biometry-protected Keychain item. */
+  protected: boolean;
 }
 
 let biometrics: NativeBiometrics | undefined;
@@ -197,17 +289,28 @@ export const appFolder = {
 };
 
 /** Deletes one account's copies (`id`, its 0x address), or every account's. */
-export function forgetAccountCopies(id?: string) {
+export function forgetAccountCopies(id?: string, includeLegacy = true) {
   return call<void>("account_copies_forget", {
-    account: id ? id.slice(2, 10).toLowerCase() : null,
+    account: id === undefined ? null : id.slice(2).toLowerCase(),
+    includeLegacy,
   });
+}
+
+/** Builds before 0.1.0 used only the first four bytes of the ID. */
+function readLegacyCopyName(name: string, id: string) {
+  return name
+    .toLowerCase()
+    .startsWith(`seal-account-${id.slice(2, 10).toLowerCase()}-`);
 }
 
 /** The newest `limit` copies of one account (`id`, its 0x address), as text, for a restore. */
 export async function readAccountCopies(id: string, limit = 3) {
-  const prefix = `seal-account-${id.slice(2, 10).toLowerCase()}-`;
+  const prefix = `seal-account-${id.slice(2).toLowerCase()}-`;
   const names = (await accountCopies())
-    .filter((name) => name.toLowerCase().startsWith(prefix))
+    .filter(
+      (name) =>
+        name.toLowerCase().startsWith(prefix) || readLegacyCopyName(name, id),
+    )
     .slice(0, limit);
   const texts: string[] = [];
   for (const name of names) {

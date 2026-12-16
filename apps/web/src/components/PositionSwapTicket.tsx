@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import { stableCentsAmount } from "../assets";
 import {
   formatSwapAmount,
@@ -6,7 +7,7 @@ import {
 } from "../swap-amount";
 import { useIntentFeeBps } from "../fee-policy";
 import { marketReceive, quoteNet } from "../trade-receive";
-import { feeTerm, reviewAmount } from "../order-terms";
+import { feeTerms, reviewAmount } from "../order-terms";
 import { SwapDetail } from "./SwapDetail";
 import { SwapTicket } from "./SwapTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -34,12 +35,7 @@ import {
   parseSlippageBps,
   SWAP_QUOTE_DEBOUNCE_MS,
 } from "../slippage";
-import {
-  Info,
-  LoaderCircle,
-  SlidersHorizontal,
-  TrendingUp,
-} from "lucide-react";
+import { Info, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import { TWO_PROOFS_TIP } from "../order-preparation";
 import { SwapSettingsPopover } from "./SwapSettingsPopover";
 import {
@@ -57,7 +53,6 @@ import {
 import { SwapAmountCards, SwapPrivacyNote, SwapQuoteRefresh } from "./SwapForm";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
 import { ExpiryChips } from "./trade/ExpiryChips";
-import { MarketPanel, MarketToggle } from "./trade/MarketPanel";
 import { inputNumber, type Book } from "./trade/order-book";
 import "./trade/trade.css";
 import { useSwapRefresh } from "../use-swap-refresh";
@@ -272,13 +267,6 @@ export function PositionSwapTicket({
     if (reviewedTerms.current !== edited) onEdit?.();
   }, [edited, reviewing, onEdit]);
   const [priceEdited, setPriceEdited] = useState(false);
-  const [showMarket, setShowMarket] = useState(false);
-  // A newly placed order opens the panel so it can be seen and managed.
-  const seenOrders = useRef(ordersCount);
-  useEffect(() => {
-    if (ordersCount > seenOrders.current) setShowMarket(true);
-    seenOrders.current = ordersCount;
-  }, [ordersCount]);
   const [revision, setRevision] = useState(0);
   const [quote, setQuote] = useState<{
     key: string;
@@ -681,15 +669,10 @@ export function PositionSwapTicket({
     }
     select(nextSell, nextBuy);
   };
-  // The book shows resting limit orders. A market swap is filled by solvers
-  // against outside liquidity, not against these, so it is a limit-only view.
-  const marketData =
-    mode === "limit" && showMarket && book
-      ? book(sell.symbol as TokenSymbol, buy.symbol as TokenSymbol)
-      : undefined;
   return (
     <SwapTicket
       orders={orders}
+      ordersCount={ordersCount}
       mode={
         <div
           className="swap-order-tabs"
@@ -738,7 +721,7 @@ export function PositionSwapTicket({
             ref={settingsTrigger}
             type="button"
             className="swap-settings-toggle"
-            aria-haspopup="dialog"
+            aria-haspopup={popupType("dialog")}
             aria-label={t("Swap settings")}
             aria-expanded={settings}
             onClick={() => setSettings(!settings)}
@@ -757,34 +740,21 @@ export function PositionSwapTicket({
               earn={{ value: earnYield, onChange: setEarnYield }}
             />
           )}
-          {book && mode === "limit" && (
-            <MarketToggle
-              open={showMarket}
-              toggle={() => setShowMarket(!showMarket)}
-              orders={ordersCount}
-              icon={<TrendingUp size={20} />}
-            />
-          )}
         </>
       }
       market={
-        showMarket && marketData ? (
-          <MarketPanel
-            base={sell.symbol}
-            quote={buy.symbol}
-            price={marketPrice}
-            book={marketData.book}
-            note={marketData.note}
-            onPrice={
-              busy
+        mode === "limit" && book
+          ? {
+              base: sell.symbol,
+              quote: buy.symbol,
+              price: marketPrice,
+              readBook: () =>
+                book(sell.symbol as TokenSymbol, buy.symbol as TokenSymbol),
+              onPrice: busy
                 ? undefined
-                : (price) => {
-                    setMode("limit");
-                    changePrice(inputNumber(price, 12));
-                  }
+                : (price) => changePrice(inputNumber(price, 12)),
             }
-          />
-        ) : undefined
+          : undefined
       }
     >
       {rfq && <DarkPoolIntro />}
@@ -976,8 +946,7 @@ export function PositionSwapTicket({
         </p>
       )}
       {quoting && current?.amount && minimum && market ? (
-        // Top to bottom: what the market pays for the sale, each fee in the token it is charged
-        // in, where the swap opens after them, then the least it receives at max slippage.
+        // Keep the ticket and its review on the same quote and fee presentation.
         <dl className="swap-breakdown" aria-label={t("How your swap adds up")}>
           <SwapDetail
             label={en`Market quote for ${formatSwapAmount(sellAmount, sell.decimals, sell.symbol, "nearest")} ${sell.symbol}`}
@@ -991,14 +960,11 @@ export function PositionSwapTicket({
                 .text
             }
           </SwapDetail>
-          {market.fees.map((fee) => {
-            const term = feeTerm(fee, "market");
-            return (
-              <SwapDetail key={fee.label} label={term.label} title={term.title}>
-                {term.value}
-              </SwapDetail>
-            );
-          })}
+          {feeTerms(market).map((term) => (
+            <SwapDetail key={term.label} label={term.label} title={term.title}>
+              {term.value}
+            </SwapDetail>
+          ))}
           <SwapDetail
             label={en("Expected")}
             title={
@@ -1059,31 +1025,33 @@ export function PositionSwapTicket({
         </p>
       )}
       {rfq && (
-        <DarkPoolQuotes
-          view={{ ...rfq, askAgain: askMakers }}
-          slippage={{
-            bps: slippageBps,
-            edit: busy ? undefined : () => setSettings(true),
-            market: Boolean(quoter),
-          }}
-          renewals={renewals}
-          positions={positions}
-          sell={sell}
-          buy={buy}
-          buyPositions={buyPositions}
-          amount={sellAmount}
-          size={
-            bucket > 0n
-              ? {
-                  text: `${Number(bucketText).toLocaleString("en-US", {
-                    maximumFractionDigits: Math.min(sell.decimals, 20),
-                  })} ${sell.symbol}`,
-                  rounded: bucket !== sellAmount,
-                }
-              : undefined
-          }
-          disabled={busy}
-        />
+        <div className="dark-pool-details">
+          <DarkPoolQuotes
+            view={{ ...rfq, askAgain: askMakers }}
+            slippage={{
+              bps: slippageBps,
+              edit: busy ? undefined : () => setSettings(true),
+              market: Boolean(quoter),
+            }}
+            renewals={renewals}
+            positions={positions}
+            sell={sell}
+            buy={buy}
+            buyPositions={buyPositions}
+            amount={sellAmount}
+            size={
+              bucket > 0n
+                ? {
+                    text: `${Number(bucketText).toLocaleString("en-US", {
+                      maximumFractionDigits: Math.min(sell.decimals, 20),
+                    })} ${sell.symbol}`,
+                    rounded: bucket !== sellAmount,
+                  }
+                : undefined
+            }
+            disabled={busy}
+          />
+        </div>
       )}
       <button
         className="button primary swap-page-review"

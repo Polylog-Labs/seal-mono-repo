@@ -1,8 +1,8 @@
-import { LockKeyhole, TrendingUp } from "lucide-react";
+import { TrendingUp } from "lucide-react";
 import { t } from "../../../shared/i18n/core";
 import { money } from "../math";
 
-/** The same three slots while the account, its prices or its rates are loading. */
+/** Keep the estimated rate and daily earnings together beneath the balance. */
 export function MobileBalanceSummary({
   rate,
   daily,
@@ -31,17 +31,18 @@ export function MobileBalanceSummary({
               ? t("{rate} testnet APY", { rate })
               : t("{rate} APY", { rate })}
           </span>
-          <span>
-            {hidden
-              ? t("•••• a day")
-              : t("+{amount} a day", { amount: money(daily, 2) })}
-          </span>
+          {(hidden || daily > 0) && (
+            <span>
+              {hidden
+                ? t("•••• a day")
+                : t("+{amount} a day", {
+                    amount: daily < 0.01 ? "<$0.01" : money(daily, 2),
+                  })}
+            </span>
+          )}
         </>
       )}
-      <span>
-        <LockKeyhole size={14} aria-hidden="true" />
-        {demo ? t("Demo") : t("Shielded")}
-      </span>
+      {demo && <span>{t("Demo")}</span>}
     </p>
   );
 }

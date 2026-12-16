@@ -1,6 +1,62 @@
 /* The app's frame on a phone: the header under the status bar, the page's padding above the tab
    bar (mobile-navigation.css), and how taps feel. Wide screens keep shell.css's layout. */
 
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* Wide phones in landscape and iPads use the full toolbar. Its fit calculation
+   subtracts these insets before placing the last visible tab. */
+@media (min-width: 761px) and (pointer: coarse) {
+  :root {
+    --nav-height: calc(56px + var(--safe-top));
+    --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --display: var(--sans);
+    scroll-padding-block: calc(var(--nav-height) + 8px)
+      calc(var(--safe-bottom) + 12px);
+  }
+  :root .app-shell {
+    --page-top: 16px;
+  }
+  :root .app-shell .topbar.topnav {
+    padding: var(--safe-top) calc(16px + var(--safe-right)) 0
+      calc(16px + var(--safe-left));
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  :root .topbar.topnav::before {
+    display: none;
+  }
+  :root
+    .topnav
+    :is(
+      .nav-item,
+      .topnav-icon,
+      .nav-menu-trigger,
+      .topnav-deposit,
+      .connect-button,
+      .network-tag
+    ) {
+    min-height: 44px;
+  }
+  :root .app-body {
+    padding-inline: var(--safe-left) var(--safe-right);
+    padding-bottom: var(--safe-bottom);
+  }
+  :root .app-shell .app-body > main {
+    padding-inline: 16px;
+  }
+  @media (max-width: 1020px) {
+    :root .side-dock:has(> .dock-panel:not([hidden])) {
+      padding-inline: calc(12px + var(--safe-left))
+        calc(12px + var(--safe-right));
+    }
+  }
+}
+
 @media (max-width: 760px) {
   button,
   a,
@@ -12,21 +68,32 @@
      sideways. */
   :root .side-dock:has(> .dock-panel:not([hidden])) {
     overflow-x: hidden;
+    padding-inline: calc(12px + var(--safe-left)) calc(12px + var(--safe-right));
+    /* It starts under the header, which in the app is taller by the status bar (--safe-top). */
+    top: calc(var(--nav-height) + var(--safe-top));
   }
 
   :root {
     -webkit-tap-highlight-color: transparent;
-    --safe-top: env(safe-area-inset-top, 0px);
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
-    /* The tab bar floats this far above the screen's bottom edge (or the home indicator). */
-    --tab-bar-gap: max(12px, var(--safe-bottom));
-    --tab-bar-height: 64px;
-    /* What the bar covers of the page's bottom: everything that sits above it is measured from
-       this (ui-polish.css, mobile-fit.css). */
-    --mobile-nav-space: calc(var(--tab-bar-height) + var(--tab-bar-gap) + 8px);
+    --nav-height: 56px;
+    --mobile-nav-space: calc(58px + var(--safe-bottom));
+    --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --display: var(--sans);
     --press-scale: 0.96;
+    --segment-selected: var(--surface);
+  }
+  :root[data-theme="blue"] {
+    --segment-selected: #233955;
+  }
+  .app-shell .appearance-control button[aria-pressed="true"],
+  .app-shell .orders-tabs [role="tab"][aria-selected="true"],
+  .app-shell .activity-scope button[aria-pressed="true"] {
+    background: var(--segment-selected);
+    box-shadow: 0 1px 4px #0001;
   }
   html {
+    scroll-padding-block: calc(var(--nav-height) + var(--safe-top) + 12px)
+      calc(var(--mobile-nav-space) + 12px);
     /* The app, not the page, scrolls: no rubber band past the top of the screen. */
     overscroll-behavior-y: none;
   }
@@ -38,21 +105,55 @@
   }
 
   /* ----- Header: the app's own, under the status bar ----- */
-  .app-shell .topbar.topnav {
-    padding-top: var(--safe-top);
+  :root .app-shell .topbar.topnav {
+    padding: var(--safe-top) calc(12px + var(--safe-right)) 0
+      calc(16px + var(--safe-left));
     height: calc(var(--nav-height) + var(--safe-top));
+    min-height: 0;
+    gap: 4px;
+    background: var(--bg);
   }
-  /* Solid behind the bar, then a short fade: scrolled content never shows between its buttons. */
-  .app-shell .topbar.topnav::before {
-    inset: 0 0 -20px;
-    background: linear-gradient(
-      to bottom,
-      var(--bg) calc(100% - 20px),
-      transparent 100%
-    );
+  :root .app-shell .topbar.topnav::before {
+    content: none;
+  }
+  .topnav .brand {
+    min-width: 44px;
+    justify-content: center;
+    margin: 0;
+    min-height: 44px;
+    gap: 6px;
   }
   .topnav .brand > span {
-    font-size: 20px;
+    font:
+      800 22px/1 "Manrope",
+      var(--sans);
+    letter-spacing: -0.075em;
+  }
+  :root
+    .app-shell
+    .topbar.topnav[data-section]
+    .brand
+    > span:not(.seal-avatar) {
+    display: none;
+  }
+  :root .topnav[data-section] .topnav-title {
+    position: static;
+    order: 1;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    margin: 0 4px;
+    font: 650 18px/1.15 var(--sans);
+    letter-spacing: -0.025em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .topnav .topnav-links {
+    order: 2;
+    flex: 1 0 44px;
+  }
+  .topnav .topbar-actions {
+    order: 3;
   }
   .topnav .brand > .seal-avatar,
   .topnav .brand img {
@@ -66,23 +167,22 @@
   :root .topbar-actions .connect-button,
   :root .topbar-actions .network-tag,
   :root .topnav .nav-menu-trigger {
-    width: 42px;
-    min-width: 42px;
-    height: 42px;
-    min-height: 42px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
     padding: 0;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--surface) 80%, transparent);
-    box-shadow: 0 1px 0 #ffffff0d inset;
+    border-radius: 50%;
+    border: 0;
+    background: none;
+    box-shadow: none;
   }
   :root .topnav .topbar-actions {
-    gap: 8px;
+    gap: 2px;
     flex-wrap: nowrap;
   }
-  /* Icons only at every phone width, not just below 420 px (shell.css): a Pro Max has room for
-     "Sandbox" and "Connect wallet" in words, but not inside round buttons. The accessible
-     names stay ("Network: …", "Connect wallet"). */
+  /* Keep the full network name on Overview when there is room. On
+     other pages leave that space for the title and retain the accessible name. */
   :root .topbar-actions .network-tag,
   :root .topbar-actions .connect-button {
     gap: 0;
@@ -93,22 +193,63 @@
   :root .topbar-actions .network-tag > :not(svg:first-child) {
     display: none;
   }
-  /* No "Connect wallet" in a phone's header: a wallet only funds deposits and receives
-     withdrawals, and the deposit form asks for one when it needs it (ShieldPage). A wallet
-     already connected (a wallet app's own browser) keeps its pill, to see or disconnect it. */
-  :root .topbar-actions .connected-wallet:has(> .wallet-pill-connect) {
+  @media (min-width: 360px) {
+    :root .topnav:not([data-section]) .topbar-actions .network-tag {
+      width: auto;
+      gap: 6px;
+      padding-inline: 8px;
+      border-radius: 12px;
+      font: 550 13px/1.15 var(--sans);
+      color: var(--text);
+    }
+    :root
+      .topnav:not([data-section])
+      .topbar-actions
+      .network-tag
+      .network-name {
+      display: block;
+      max-width: 30vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :root
+      .topnav:not([data-section])
+      .topbar-actions
+      .network-tag
+      .network-logo {
+      width: 20px;
+      height: 20px;
+    }
+  }
+  :root .topbar-actions .network-tag .network-logo {
+    width: 24px;
+    height: 24px;
+  }
+  .topnav .topbar-actions .offline-pill {
+    display: none;
+  }
+  /* Start in Deposit. Once a wallet is available, keep the same spot for
+     reconnecting so Disconnect never strands the phone user. */
+  :root
+    .topbar-actions
+    .connected-wallet:not([data-reconnect]):has(> .wallet-pill-connect) {
     display: none;
   }
 
-  /* The page: clear of the tab bar at its end, and of the storage reminder while one floats
-     above the bar (BackupReminder.tsx publishes its height). The footer's links are in More
-     (Status, Gas) and the docs, so on a phone the page ends with its content. */
-  .app-shell .app-body > main {
-    padding: 4px 16px
-      calc(var(--mobile-nav-space) + 20px + var(--storage-reminder-space, 0px));
+  :root .app-shell .app-body > main {
+    padding: 10px calc(16px + var(--safe-right))
+      calc(var(--mobile-nav-space) + 20px) calc(16px + var(--safe-left));
   }
   .app-shell main > footer {
     display: none;
+  }
+
+  .app-shell .button.primary:disabled {
+    background: var(--surface-soft);
+    color: var(--muted);
+    opacity: 1;
+    border-color: var(--border);
+    box-shadow: none;
   }
 
   /* Cards press in a little, as a native list's rows do. */
@@ -116,4 +257,87 @@
   .icon-button:active:not(:disabled) {
     transform: scale(var(--press-scale));
   }
+}
+
+/* Phone steps occupy the whole page between the safe areas and the tab bar.
+   Keep the form mounted for Back but expose only the current page header. */
+.main-column:has(
+    > .app-body > .side-dock > .dock-panel[data-page]:not([hidden])
+  )
+  > .topbar.topnav {
+  display: none;
+}
+:root .app-body > .side-dock:has(> .dock-panel[data-page]:not([hidden])),
+body > .dock-panel[data-page] {
+  --dock-start-room: 0px;
+  animation: none;
+  top: 0;
+  padding-top: 0;
+  padding-inline: calc(16px + var(--safe-left)) calc(16px + var(--safe-right));
+  background: var(--bg);
+  scroll-padding-top: calc(var(--safe-top) + 60px);
+}
+body > .dock-panel[data-page] {
+  width: 100%;
+  inset: 0;
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+:root .dock-panel[data-page] > .modal {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: var(--bg);
+  box-shadow: none;
+  outline: none;
+
+  & > .action-tabs {
+    margin-inline-end: 0;
+  }
+  & > .modal-header {
+    padding: 0;
+    margin: 0;
+  }
+  & > .modal-header:empty {
+    display: none;
+  }
+  & .modal-subtitle {
+    margin: 0 0 16px;
+    font-size: 15px;
+  }
+  & :is(.funds-review, .transaction-form) > .action-feedback {
+    background: var(--bg);
+  }
+  & :is(.funds-review, .transaction-form) > .action-feedback::before {
+    background: linear-gradient(transparent, var(--bg));
+  }
+}
+.panel-page-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  min-height: calc(56px + var(--safe-top));
+  margin: 0 0 12px -8px;
+  padding: calc(6px + var(--safe-top)) 0 6px;
+  background: var(--bg);
+}
+.dock-panel .panel-page-bar h2 {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  font: 650 19px/1.2 var(--sans);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.panel-page-bar .panel-back {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  color: var(--blue);
+  background: transparent;
 }

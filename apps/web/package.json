@@ -12,6 +12,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:preview": "playwright test --config playwright.preview.config.ts",
+    "pretest:apple": "VITE_SHELL=app vitest run src/platform/native.test.ts",
+    "test:apple": "playwright test --config playwright.apple.config.ts",
     "test:ui": "playwright test --config playwright.interactions.config.ts",
     "test:ui:smoke": "playwright test --config playwright.ci.config.ts",
     "test:security": "playwright test --config playwright.security.config.ts",

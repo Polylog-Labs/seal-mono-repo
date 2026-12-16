@@ -2,8 +2,8 @@
 // SEAL_APP_SMOKE=1: once the page has loaded, check what an account needs from the web view,
 // then prove through the page's own code (runBenchmarkProof: witnesses from the pinned WASM
 // helpers, proofs through stark-prover.ts, which the app sends to the native prover, and the
-// WASM verifier over the native proof), and hand the report to the shell, which prints it and
-// exits. Synthetic inputs only: it opens no account and reads no chain.
+// WASM verifier over the native proof), and hand the report to the shell.
+// Synthetic inputs only. It opens no account and reads no chain.
 (() => {
   if (window.top !== window.self) return;
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
@@ -37,7 +37,9 @@
     const report = { checks: {} };
     const check = async (name, run) => {
       try {
-        report.checks[name] = { ok: true, value: await run() };
+        const value = await run();
+        if (value === false) throw new Error("check returned false");
+        report.checks[name] = { ok: true, value };
       } catch (error) {
         report.checks[name] = {
           ok: false,
@@ -60,22 +62,57 @@
         localStorage.setItem("seal-smoke", "1");
         return localStorage.getItem("seal-smoke") === "1";
       });
-      await check("workers", () => ({
-        worker: typeof Worker === "function",
-        sharedWorker: typeof SharedWorker === "function",
-      }));
+      await check("workers", () => {
+        if (typeof Worker !== "function") throw new Error("no web workers");
+        return {
+          worker: true,
+          sharedWorker: typeof SharedWorker === "function",
+        };
+      });
       await check("rendered", () =>
         waitFor(
-          () => (document.getElementById("root")?.children.length ?? 0) > 0,
+          () =>
+            document.querySelector(
+              ".app-shell:not(.app-shell-held) .balance-welcome button",
+            )?.offsetHeight > 0,
           30000,
         ),
       );
       await check("nativeInfo", () => invoke("native_info"));
+      if (report.checks.nativeInfo.value?.os === "ios")
+        await check("refreshFeedback", () =>
+          invoke("refresh_feedback", { intensity: 0.2 }),
+        );
+      await check("navigation", async () => {
+        const { os } = report.checks.nativeInfo.value;
+        const phone = innerWidth <= 760;
+        const selector = phone
+          ? ".mobile-tabs button"
+          : os === "macos" && innerWidth >= 1021
+            ? ".mac-sidebar button"
+            : ".topnav button";
+        await waitFor(
+          () => document.querySelector(selector)?.offsetHeight > 0,
+          5000,
+        );
+        if (document.documentElement.scrollWidth > innerWidth + 1)
+          throw new Error("page overflows the window");
+        if (phone) {
+          const tabs = Array.from(document.querySelectorAll(selector));
+          if (
+            tabs.length !== 4 ||
+            tabs.some((tab) => tab.offsetWidth < 44 || tab.offsetHeight < 44)
+          )
+            throw new Error("missing or undersized tab");
+        }
+        return { os, width: innerWidth, height: innerHeight };
+      });
       // Face ID or Touch ID: what the device offers (unlocking needs a person at the sensor).
       await check("biometrics", () => invoke("biometric_status"));
       // The account copies the app keeps: write, read back, list, delete. A made-up account.
       await check("accountCopies", async () => {
-        const name = `seal-account-00000000-smoke-${Date.now()}.json`;
+        const account = "0".repeat(40);
+        const name = `seal-account-${account}-smoke-${Date.now()}.json`;
         const text = JSON.stringify({ smoke: true });
         await invoke("account_copy_write", { name, text });
         await invoke("account_copy_write", { name, text });
@@ -90,7 +127,7 @@
           throw new Error("read back differs");
         if (!(await invoke("account_copies")).includes(name))
           throw new Error("not listed");
-        await invoke("account_copies_forget", { account: "00000000" });
+        await invoke("account_copies_forget", { account, includeLegacy: true });
         if ((await invoke("account_copies")).includes(name))
           throw new Error("not deleted");
         await invoke("account_copy_read", { name: "../escape.json" }).then(
@@ -101,37 +138,44 @@
         );
         return true;
       });
-      // A download as the account file makes one (files.ts): the shell prints where it went.
-      await check("download", () => {
+      // Match the very same opaque URL as the UI, and wait until the native
+      // side actually sees a populated file. Smoke mode removes it in tmp.
+      await check("download", async () => {
         const url = URL.createObjectURL(
           new Blob(["seal smoke\n"], { type: "text/plain" }),
         );
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "seal-smoke-download.txt";
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-        return true;
+        let result;
+        const handler = window.__TAURI_INTERNALS__.transformCallback(
+          ({ payload }) => {
+            if (payload.url === url) result = payload.status;
+          },
+        );
+        const event = "seal-export";
+        const eventId = await invoke("plugin:event|listen", {
+          event,
+          handler,
+          target: { kind: "Any" },
+        });
+        try {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "seal-smoke-download.txt";
+          document.body.append(link);
+          link.click();
+          link.remove();
+          await waitFor(() => result, 15000);
+          if (result !== "completed") throw new Error("download failed");
+          return result;
+        } finally {
+          URL.revokeObjectURL(url);
+          await invoke("plugin:event|unlisten", { event, eventId });
+          window.__TAURI_INTERNALS__.unregisterCallback(handler);
+        }
       });
       const manifest = await (await fetch("/.vite/manifest.json")).json();
       // An injected script has no base URL of its own: import by the page's absolute URL.
       // The receive panel's QR code (AddressQr.tsx): the same encoder, a frame as long as an
       // address part, drawn to a data URL and loaded as an image.
-      // Paste reads the clipboard natively. Only whether text came back is reported, never the text.
-      await check("clipboardRead", async () => {
-        const text = await invoke("plugin:clipboard-manager|read_text").catch(
-          (error) => {
-            // An empty or non-text clipboard is a plugin error, not a missing permission.
-            if (/not allowed|permission|not found/i.test(String(error)))
-              throw new Error(String(error));
-            return "";
-          },
-        );
-        if (typeof text !== "string") throw new Error("no text");
-        return "readable";
-      });
       await check("qrCode", async () => {
         const entry = Object.keys(manifest).find((key) =>
           key.endsWith("/qrcode/lib/browser.js"),

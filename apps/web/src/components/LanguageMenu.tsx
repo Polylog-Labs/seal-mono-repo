@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import {
   useEffect,
   useRef,
@@ -10,7 +11,7 @@ import { chooseLanguage, useLocale } from "../language";
 import "./language-menu.css";
 
 /** Languages by their own names, so anyone can find theirs whatever the app shows now. */
-export function LanguageMenu() {
+export function LanguageMenu({ row = false }: { row?: boolean }) {
   const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -75,13 +76,14 @@ export function LanguageMenu() {
       <button
         ref={trigger}
         type="button"
-        className="icon-button topnav-icon"
+        className={row ? "nav-menu-row" : "icon-button topnav-icon"}
         aria-label={t("Language")}
-        aria-haspopup="menu"
+        aria-haspopup={popupType("menu")}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
         <Languages size={19} aria-hidden="true" />
+        {row && <span>{t("Language")}</span>}
       </button>
       {open && (
         <div

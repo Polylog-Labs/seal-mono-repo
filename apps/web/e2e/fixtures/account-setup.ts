@@ -19,6 +19,11 @@ export async function shot(page: Page, name: string) {
   });
 }
 
+export const accountSignup = (page: Page) =>
+  page
+    .locator(".balance-card")
+    .getByRole("button", { name: /^(Create account|Get started)$/ });
+
 export const accountDock = (page: Page) => page.locator(".modal.account-dock");
 
 /**
@@ -250,22 +255,35 @@ export async function openOverviewDeposit(page: Page) {
 }
 
 /**
- * A position's own Deposit or Withdraw: its row's button, or on a phone, where a row is one
- * button, what the row opens: the asset's panel (the sandbox), or the account's Withdraw.
+ * Use a position's inline actions or open its detail panel on a phone.
+ * An asset without separate yield positions opens Withdraw directly.
  */
 export async function openAssetAction(
   page: Page,
   symbol: string,
-  action: "Deposit" | "Withdraw",
+  action: "Deposit" | "Withdraw" | "Send",
 ) {
+  const detail = page.locator(".asset-page");
+  if (await detail.isVisible()) {
+    if (
+      (await detail.locator(".asset-page-identity").innerText()).includes(
+        symbol,
+      )
+    )
+      return detail.getByRole("button", { name: action, exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  }
   const row = page.getByTestId(`asset-${symbol}`).first();
+  await expect(row).toBeVisible();
   const own = row.getByRole("button", {
     name: `${action} ${symbol}`,
     exact: true,
   });
   if (await own.isVisible()) return own.click();
   await row.getByRole("button", { name: new RegExp(`^${symbol}`) }).click();
-  const panel = page.getByRole("dialog", { name: symbol, exact: true });
+  const panel = page
+    .getByRole("dialog", { name: symbol, exact: true })
+    .or(detail);
   const opened = page.getByRole("dialog", { name: action, exact: true });
   await expect(panel.or(opened).first()).toBeVisible();
   if (await panel.isVisible())
@@ -333,7 +351,10 @@ export async function readPrivateAddress(page: Page) {
   const address = await page
     .getByRole("textbox", { name: "Your private address", exact: true })
     .inputValue();
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Your private address" })
+    .getByRole("button", { name: /^(Back|Close dialog)$/ })
+    .click();
   expect(address).toMatch(/^SEAL_[A-Za-z]{1753}$/);
   return address;
 }

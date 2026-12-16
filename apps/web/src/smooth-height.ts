@@ -5,9 +5,9 @@ const EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 /**
  * While `active`, a panel whose content changes size glides to its new height instead of jumping
- * (as the landing page's action card does). The panel keeps `height: auto`: its children are
- * watched, and each change plays a short height animation from the old size to the new one, so no
- * wrapper element (and no CSS that targets the panel's children) is touched. Reduced motion: none.
+ * (as the landing page's action card does). Animate content changes before the browser measures
+ * the panel for its dock. Changing height inside a resize callback would notify the dock about
+ * its own resize and could leave the buttons clipped. Keep height automatic between changes.
  */
 export function useSmoothHeight(
   target: RefObject<HTMLElement | null>,
@@ -28,7 +28,14 @@ export function useSmoothHeight(
       animation = undefined;
       const to = element.getBoundingClientRect().height;
       last = to;
-      if (Math.abs(to - from) < 1 || still.matches || !element.animate) return;
+      if (
+        !from ||
+        !to ||
+        Math.abs(to - from) < 1 ||
+        still.matches ||
+        !element.animate
+      )
+        return;
       animation = element.animate(
         [{ height: `${from}px` }, { height: `${to}px` }],
         { duration: DURATION, easing: EASING },
@@ -37,19 +44,21 @@ export function useSmoothHeight(
         animation = undefined;
       };
     };
-    const observer = new ResizeObserver(resize);
-    const watch = () => {
-      observer.disconnect();
-      for (const child of element.children) observer.observe(child);
-    };
-    watch();
-    // Children come and go (a header's subtitle, a footer): watch the new ones too.
-    const children = new MutationObserver(() => {
-      watch();
-      resize();
+    // A window resize or a font loading changes the starting height, too.
+    // Observe the panel read-only, including when its content wraps.
+    const observer = new ResizeObserver(() => {
+      if (!animation) last = element.getBoundingClientRect().height;
     });
-    children.observe(element, { childList: true });
+    observer.observe(element);
+    const children = new MutationObserver(resize);
+    children.observe(element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    still.addEventListener("change", resize);
     return () => {
+      still.removeEventListener("change", resize);
       observer.disconnect();
       children.disconnect();
       animation?.cancel();

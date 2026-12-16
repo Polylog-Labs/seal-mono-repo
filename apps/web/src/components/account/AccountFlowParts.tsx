@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Check, FileUp } from "lucide-react";
 import { en, say, t } from "../../../../shared/i18n/core";
-import { appleWebKit } from "../../browser-support";
+import { appleWebKit } from "../../../../shared/apple-webkit";
 
 export function FlowSteps({
   steps,

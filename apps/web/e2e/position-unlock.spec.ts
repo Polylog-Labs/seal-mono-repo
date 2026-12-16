@@ -55,7 +55,7 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   });
   await page
     .getByRole("dialog", { name: "Deposit", exact: true })
-    .getByRole("button", { name: "Close dialog" })
+    .getByRole("button", { name: "Back", exact: true })
     .click();
 
   // A phone's account actions are one row of tiles under the balance, each opening its page.
@@ -72,6 +72,7 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   await expect(page.locator(".account-avatar-lock")).toHaveCount(0);
 
   await lockAccount(page);
+  await expect(tiles).toHaveCount(0);
   for (const selector of [".balance-card", ".topnav-deposit"]) {
     const glyph = page.locator(`${selector} .account-avatar-lock svg`);
     await expect(glyph).toBeVisible();
@@ -356,26 +357,24 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
   expect(extension.signatures()).toBe(0);
 });
 
-test("Deposit asks for an account first, then opens the token picker", async ({
+test("Desktop signup leaves the account open until Deposit opens the token picker", async ({
   page,
   context,
 }) => {
   const wallet = await accountWallet(context);
   await installPool(page, mock);
   await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
-  // No account yet: the top button creates one, and the deposit opens once it exists.
   const banner = page.getByRole("banner");
-  await expect(
-    banner.getByRole("button", { name: "Deposit", exact: true }),
-  ).toHaveCount(0);
+  const deposit = banner.getByRole("button", { name: "Deposit", exact: true });
+  await expect(deposit).toHaveCount(0);
   await createAccount(page, {
-    opener: banner.getByRole("button", { name: "Create account", exact: true }),
+    opener: page.getByRole("button", { name: "Create account", exact: true }),
   });
   const modal = page.getByRole("dialog", { name: "Deposit", exact: true });
-  await expect(modal).toBeVisible();
-  await expect(
-    banner.getByRole("button", { name: "Deposit", exact: true }),
-  ).toBeVisible();
+  await expect(deposit).toBeVisible();
+  await expect(modal).toHaveCount(0);
+  await openOverviewDeposit(page);
+  await expect(deposit).toBeVisible();
   await modal.evaluate((dialog) =>
     dialog.setAttribute("data-deposit-dialog", "original"),
   );
@@ -438,14 +437,14 @@ test("Deposit asks for an account first, then opens the token picker", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     390,
   );
-  // No Cancel or Edit details: the review's ✕ goes back to the form, its amount kept.
+  // Back returns to the form with the original amount.
   await expect(
     review.getByRole("button", { name: /^(Cancel|Edit details)$/ }),
   ).toHaveCount(0);
-  await review.getByRole("button", { name: "Close dialog" }).click();
+  await review.getByRole("button", { name: "Back", exact: true }).click();
   await expect(modal.getByLabel("Deposit amount")).toHaveValue("12.34");
   await expect(modal).toContainText("Earns yield on Aave");
-  await modal.getByRole("button", { name: "Close dialog" }).click();
+  await modal.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
   expect(wallet.signatures()).toBe(0);
 });
@@ -680,10 +679,10 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("a payment link naming /app opens the app at the root with its query and fragment unchanged", async ({
-  page,
-}) => {
+async function claimLink(page: Page) {
   await installPool(page, mock);
+  // Let the initial page load its modules before following the link in WebKit.
+  await expect(page.locator(".balance-welcome")).toBeVisible();
   const { paymentLinkUrl } = await import("../src/seal-payments");
   const { examplePaymentFile } = await import(
     "../test-support/payment-recipient"
@@ -693,7 +692,37 @@ test("a payment link naming /app opens the app at the root with its query and fr
     Date.now() + 86_400_000,
     page.url(),
   );
-  const link = new URL(urlText);
+  return new URL(urlText);
+}
+
+test("a transfer review keeps its column height without a resize loop", async ({
+  page,
+}) => {
+  await page.goto((await claimLink(page)).href);
+  const panel = page.getByRole("dialog", { name: "Claim a payment" });
+  await expect(panel).toBeVisible();
+  // Reproduce a fractional row height during expansion, independent of font metrics.
+  const result = await panel.evaluate(async (element) => {
+    const column = element.closest<HTMLElement>(".shield-side")!;
+    const errors: string[] = [];
+    window.addEventListener("error", (event) => {
+      if (event.message.includes("ResizeObserver")) errors.push(event.message);
+    });
+    const height = Math.ceil(column.getBoundingClientRect().height) + 320.75;
+    column.style.minHeight = height + "px";
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+    return { height, actual: element.getBoundingClientRect().height, errors };
+  });
+  expect(result.errors).toEqual([]);
+  expect(result.actual).toBe(result.height);
+});
+
+test("a payment link naming /app opens the app at the root with its query and fragment unchanged", async ({
+  page,
+}) => {
+  const link = await claimLink(page);
   // New links open the app at the root.
   expect(link.pathname).toBe("/");
   // Older links name /app, sometimes with a query.
@@ -976,18 +1005,22 @@ for (const [width, theme] of [
       await expect(title).toHaveText("Overview");
       await page.evaluate(() => document.fonts.ready);
       if (mode === "sepolia") {
-        // Sepolia asks for an account before the first deposit; the deposit then opens itself.
         await createAccount(page, {
-          opener: page
-            .getByRole("banner")
-            .getByRole("button", { name: "Create account", exact: true }),
+          opener: page.getByRole("button", {
+            name: "Create account",
+            exact: true,
+          }),
         });
         const opened = page.getByRole("dialog", {
           name: "Deposit",
           exact: true,
         });
-        await expect(opened).toBeVisible();
-        await opened.getByRole("button", { name: "Close dialog" }).click();
+        if (width <= 760) {
+          await expect(opened).toBeVisible();
+          await opened
+            .getByRole("button", { name: "Back", exact: true })
+            .click();
+        } else await expect(opened).toHaveCount(0);
       }
       const layout: Record<string, unknown> = {};
       for (const name of [
@@ -1040,7 +1073,11 @@ for (const [width, theme] of [
         });
       }
       await page
-        .getByRole("button", { name: "Close dialog", exact: true })
+        .getByRole("dialog", { name: "Withdraw", exact: true })
+        .getByRole("button", {
+          name: width <= 760 ? "Back" : "Close dialog",
+          exact: true,
+        })
         .click();
       layouts.push(layout);
     }

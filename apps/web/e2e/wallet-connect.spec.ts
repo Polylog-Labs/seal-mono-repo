@@ -55,7 +55,11 @@ async function wallets(page: Page, names: [string, string][], delay = 600) {
               dialog.querySelector("h2")?.textContent ??
               "dialog",
           );
-      }).observe(document, { subtree: true, childList: true, attributes: true });
+      }).observe(document, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
       sessionStorage.setItem(
         "loads",
         String(Number(sessionStorage.getItem("loads") ?? 0) + 1),
@@ -99,20 +103,54 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   await installPool(page, mock);
   const header = page.getByRole("banner");
   const sections = page.locator(
-    "main :is(.balance-card, .peace-card, .assets-panel, .activity-panel)",
+    "main :is(.balance-card, .account-intro, .assets-panel, .activity-panel)",
   );
   await expect(sections).toHaveCount(4);
+  const layout = () =>
+    sections.evaluateAll((cards) =>
+      cards.map((card) => {
+        const { x, y, width, height } = card.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const before = await layout();
   await header.getByRole("button", { name: "Connect wallet" }).click();
   await expect(
     header.getByRole("button", { name: "Connecting…" }),
   ).toBeDisabled();
   await expect(sections).toHaveCount(4);
+  expect(await layout()).toEqual(before);
   await expect(
     header.getByRole("button", { name: /^MetaMask · 0x04e7…/i }),
   ).toBeVisible();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
   await expect(sections).toHaveCount(4);
+  expect(await layout()).toEqual(before);
+});
+
+test("a disconnected browser wallet can reconnect from the phone header", async ({
+  page,
+}) => {
+  await wallets(page, [["MetaMask", "io.metamask"]]);
+  await installPool(page, mock);
+  const header = page.getByRole("banner");
+  const connect = header.getByRole("button", { name: "Connect wallet" });
+  const connected = header.getByRole("button", {
+    name: /^MetaMask · 0x04e7…/i,
+  });
+  await connect.click();
+  await expect(connected).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await connected.click();
+  await expect(header.locator(".wallet-reconnect")).toHaveCount(0);
+  await header.getByRole("button", { name: "Disconnect wallet" }).click();
+  await expect(connect).toBeInViewport({ ratio: 1 });
+  await connect.click();
+  await expect(connected).toBeVisible();
 });
 
 test("the wallet chooser closes with Escape and connects nothing", async ({
@@ -127,9 +165,15 @@ test("the wallet chooser closes with Escape and connects nothing", async ({
     .getByRole("banner")
     .getByRole("button", { name: "Connect wallet" });
   await trigger.click();
-  await expect(page.getByRole("menu", { name: "Choose a wallet" })).toBeVisible();
+  await expect(
+    page.getByRole("menu", { name: "Choose a wallet" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu", { name: "Choose a wallet" })).toHaveCount(0);
+  await expect(page.getByRole("menu", { name: "Choose a wallet" })).toHaveCount(
+    0,
+  );
   await expect(trigger).toBeFocused();
-  expect(await page.evaluate(() => (window as any).__connected)).toBeUndefined();
+  expect(
+    await page.evaluate(() => (window as any).__connected),
+  ).toBeUndefined();
 });

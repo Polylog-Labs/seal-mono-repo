@@ -70,6 +70,7 @@ export class RemovalVerification {
     const ids = target === "all" ? savedAccessIds() : [target];
     if (!ids.length || this.next || ids.length !== this.verified.size)
       throw changed();
+    const credentials: string[] = [];
     for (const id of ids) {
       const proof = this.verified.get(id);
       const record = await readAccessRecord(id);
@@ -79,13 +80,16 @@ export class RemovalVerification {
         JSON.stringify(record[proof.method]) !== proof.wrap
       )
         throw changed();
+      if (record.passkey) credentials.push(record.passkey.credentialId);
     }
+    return credentials;
   }
 
   /** The storage operation rechecks after the lock and uses up this confirmation. */
   async consume(target: string) {
-    await this.requireCurrent(target);
+    const credentials = await this.requireCurrent(target);
     if (!this.verified.size) throw changed();
     this.verified.clear();
+    return credentials;
   }
 }

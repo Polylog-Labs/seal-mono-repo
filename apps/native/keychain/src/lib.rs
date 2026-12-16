@@ -15,11 +15,8 @@
 //! Enrolling another face or finger makes the item unreadable: the account then opens with its
 //! password, if it has one, or its 24 words, and Face ID can be turned on again.
 //!
-//! An unsigned macOS build has no Keychain entitlement, so the data protection keychain refuses
-//! it (`errSecMissingEntitlement`). There the secret goes to the login keychain, which no other
-//! app reads without asking, and this code asks for Touch ID before it reads it: the check is
-//! the app's rather than the Keychain's. Signed builds (and every iPhone build) never take
-//! this path.
+//! Unsigned macOS builds can unlock earlier development accounts. They offer
+//! device passwords for new accounts until the signed build has a Keychain entitlement.
 
 use std::fmt;
 
@@ -52,6 +49,8 @@ pub struct Status {
     pub method: Option<Method>,
     /// Enrolled and usable now.
     pub ready: bool,
+    /// The host can enroll a new secret protected by the Keychain.
+    pub protected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,16 +96,7 @@ fn check(id: &str, salt: Option<&[u8]>) -> Result<(), Error> {
 mod apple;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use apple::{Keychain, forget, status};
-
-/// Saves a secret for `id` without opening it, and says where: for checking a build's Keychain
-/// access (`cargo run --example status`). The app uses `create`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-#[doc(hidden)]
-pub fn store_unopened(id: &str) -> Result<Keychain, Error> {
-    check(id, None)?;
-    apple::store(id)
-}
+pub use apple::{forget, status};
 
 /// Makes the secret for `id` and opens it once, so one Face ID or Touch ID can't be relied on
 /// before it has worked. Returns HMAC-SHA256(secret, salt).
@@ -131,6 +121,7 @@ mod other {
         Status {
             method: None,
             ready: false,
+            protected: false,
         }
     }
     pub fn create(_: &str, _: &[u8], _: &str) -> Result<[u8; 32], Error> {

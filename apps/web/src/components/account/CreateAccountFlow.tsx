@@ -86,7 +86,7 @@ export async function downloadRecoveryFile(session: Session, config: Config) {
   );
   // The browser cannot tell us whether the download finished. Check the actual
   // attachment locally before offering confirmation with the printed code.
-  downloadText(filename, pdf, "application/pdf");
+  await downloadText(filename, pdf, "application/pdf");
   if ((await readRecoveryFile(pdf)) !== phrase)
     throw new Error(
       "The recovery file couldn’t be checked. Download it again.",
@@ -119,8 +119,8 @@ type RecoveryStepsProps = {
 };
 
 /**
- * Saving the recovery words. The SEAL app keeps the account itself, so it downloads nothing: the
- * words are written down from the screen and some typed back (RecoveryWords.tsx).
+ * Both clients use the same PDF. In the app the account is kept locally and the
+ * person can also write down the words directly (RecoveryWords.tsx).
  */
 export function RecoveryFileSteps(props: RecoveryStepsProps) {
   if (appShell) return <RecoveryWordsSteps {...props} />;
@@ -205,7 +205,7 @@ function RecoveryPdfSteps({
   const skip = later && (
     <button
       type="button"
-      className="button secondary full-width"
+      className={step === 0 ? "text-button" : "button secondary full-width"}
       disabled={!!working}
       onClick={later}
     >
@@ -215,11 +215,11 @@ function RecoveryPdfSteps({
   return (
     <>
       {step === 0 && (
-        <div className="account-step">
-          <span className="account-step-icon">
-            <Download size={22} />
-          </span>
-          <h3>{t("Save your recovery file")}</h3>
+        <div className="account-step recovery-step">
+          <h3>
+            <Download size={20} aria-hidden="true" />
+            {t("Save your recovery file")}
+          </h3>
           <p>
             {t(
               "This PDF contains your 24 recovery words. Save it before receiving money. You’ll need to check it before your first deposit.",
@@ -234,15 +234,18 @@ function RecoveryPdfSteps({
               />
             </span>
           </p>
-          <button
-            type="button"
-            className="button primary full-width"
-            disabled={!!working || session.locked}
-            onClick={download}
-          >
-            <Download size={16} /> {t("Save recovery file")}
-          </button>
-          {skip}
+          <div className="recovery-actions">
+            <button
+              type="button"
+              className="button primary full-width"
+              disabled={!!working || session.locked}
+              onClick={download}
+            >
+              <Download size={16} aria-hidden="true" />{" "}
+              {t("Save recovery file")}
+            </button>
+            {skip}
+          </div>
         </div>
       )}
       {step === 1 && (
@@ -649,11 +652,6 @@ export function CreateAccountFlow({
             })();
           }}
         >
-          <p className="account-lede">
-            {t(
-              "No email or wallet needed. You can save your recovery file now or later.",
-            )}
-          </p>
           {asks === "nothing" && (
             <p className="account-lede">
               {t("Your device password will unlock this account.")}
@@ -680,7 +678,7 @@ export function CreateAccountFlow({
             <>
               <p className="account-lede">
                 {t(
-                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
+                  "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />

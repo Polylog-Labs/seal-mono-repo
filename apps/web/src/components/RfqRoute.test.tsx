@@ -10,12 +10,10 @@ import {
   RUN_A_MAKER_URL,
   darkPoolCheck,
   darkPoolReview,
-  listingSize,
-  makerChoiceLabel,
-  refusalText,
   type DarkPoolSlippage,
   type DarkPoolView,
 } from "./RfqRoute";
+import { listingSize, makerChoiceLabel, refusalText } from "./rfq/maker-terms";
 import type { ActionReviewDetails } from "./FundsReview";
 import {
   RFQ_STAGE_TEXT,
@@ -177,7 +175,7 @@ describe("the private quotes", () => {
     expect(html).toContain("0.025 WETH");
     expect(html).toContain("0.024 WETH");
     expect(html).toContain("0xc6f4…0c51");
-    expect(html).toContain("Relayer fee 0.42 USDC");
+    expect(html).toContain("Fee 0.42 USDC");
     expect(html).toMatch(/aria-label="Quote valid for">1:[23]\d</);
     expect(html).toContain(">Best<");
     // The best is preselected.
@@ -425,7 +423,7 @@ describe("the review of a private-quote trade", () => {
     ]);
     expect(review.terms.map((t) => t.label)).toEqual([
       "Maker pays",
-      "Relayer fee",
+      "Fee",
       "You receive exactly",
       "Maker",
       "Quote valid for",
@@ -491,7 +489,7 @@ describe("the review of a private-quote trade", () => {
     const rows = review.terms.slice(0, 3).map((t) => [t.label, t.value]);
     expect(rows).toEqual([
       ["Maker pays", "0.025 WETH"],
-      ["Relayer fee", "−0.00042 WETH"],
+      ["Fee", "−0.00042 WETH"],
       ["You receive exactly", "0.02458 WETH"],
     ]);
     expect(review.receive?.amount).toBe("0.02458 WETH");

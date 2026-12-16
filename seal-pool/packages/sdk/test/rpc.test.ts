@@ -396,16 +396,15 @@ it.each([
   },
 );
 
-it("recovers the same pinned log read on a custom RPC without contacting a public fallback", async () => {
+it.each([
+  "block range extends beyond current head block: requested 20, head 19",
+  "block not found: 0x14",
+])("recovers a pinned log read on the same RPC after %s", async (message) => {
   const states: Endpoint[] = [
     {
       calls: [],
       logFailures: 2,
-      logError: {
-        code: -32000,
-        message:
-          "block range extends beyond current head block: requested 20, head 19",
-      },
+      logError: { code: -32000, message },
     },
   ];
   const rpc = new GuardedRpcProvider(await endpoints(states), 1, policy);

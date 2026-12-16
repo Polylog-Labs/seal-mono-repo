@@ -105,3 +105,10 @@ it("remembers the chosen folder per account and forgets it", async () => {
   await forgetBackupFolder(id);
   expect(await backupFolder(id)).toBeNull();
 });
+
+it("does not save an in-flight copy once the account has closed", async () => {
+  const handle = folder("granted");
+  const active = vi.fn(() => false);
+  await writeFolderBackup(handle, id, "phone", Date.now(), "encrypted", active);
+  expect(handle.files.size).toBe(0);
+});

@@ -31,7 +31,7 @@
   display: grid;
   gap: 10px;
 }
-.receive-share {
+.receive-owners + .receive-share {
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }

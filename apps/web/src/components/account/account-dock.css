@@ -458,13 +458,24 @@
   font-size: 13px;
   color: var(--muted);
 }
-.own-recovery-words summary {
+.own-recovery-words > button {
+  width: 100%;
   min-height: 44px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  font: inherit;
   color: var(--blue);
   font-weight: 600;
   cursor: pointer;
+}
+.own-recovery-words > button svg {
+  flex-shrink: 0;
 }
 .own-recovery-words label {
   display: grid;
@@ -630,10 +641,25 @@ main > .recovery-notice {
   font-size: 16px;
 }
 
-/* The SEAL app's recovery words (RecoveryWords.tsx): numbered tiles reading down three columns,
-   as on the recovery PDF. Blank under a cover until shown. */
+@media (min-width: 761px) {
+  .account-dock .recovery-step {
+    margin-top: 14px;
+  }
+}
+.recovery-step h3 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.recovery-step h3 svg {
+  flex: none;
+  color: var(--blue);
+}
+.recovery-step .account-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
 .recovery-words-panel {
-  position: relative;
   container-type: inline-size;
   padding: 10px;
   border: 1px solid var(--border);
@@ -643,7 +669,7 @@ main > .recovery-notice {
 .recovery-words {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(8, auto);
+  grid-template-rows: repeat(var(--word-rows), auto);
   grid-auto-flow: column;
   gap: 6px;
   margin: 0;
@@ -676,53 +702,56 @@ main > .recovery-notice {
   white-space: nowrap;
   user-select: text;
 }
-.recovery-words.concealed .recovery-word {
-  color: var(--muted);
-  filter: blur(3px);
-  opacity: 0.5;
-  user-select: none;
-}
-.recovery-words-cover {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 8px;
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--input) 55%, transparent);
-  backdrop-filter: blur(2px);
-}
-.recovery-words-cover span {
-  color: var(--muted);
-  font-size: 12px;
-}
 .recovery-words-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 4px 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.recovery-words-tools {
-  display: inline-flex;
   gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.recovery-words-head > span {
+  order: -1;
+  flex: 1 1 125px;
+  padding-inline: 4px;
+}
+.recovery-words-head:has([aria-expanded="false"]) {
+  gap: 3px;
+  text-align: center;
+}
+.recovery-words-head > [aria-expanded="false"] + span {
+  order: 0;
+  flex-basis: 100%;
+  padding-bottom: 5px;
+}
+.recovery-words-head + .recovery-words {
+  margin-top: 10px;
 }
 .recovery-words-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--surface);
-  color: var(--muted);
-  font: 600 11px/1.4 var(--sans);
+  color: var(--blue);
+  font: 600 13px/1.3 var(--sans);
+}
+.recovery-words-toggle svg {
+  flex: none;
+}
+.recovery-words-head .recovery-words-toggle[aria-expanded="false"] {
+  width: 100%;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 15px;
 }
 .recovery-words-toggle:hover {
-  color: var(--text);
+  background: var(--blue-soft);
 }
 .recovery-actions {
   display: grid;
@@ -755,9 +784,64 @@ main > .recovery-notice {
     font-size: 13px;
   }
 }
-@container (max-width: 300px) {
+@container (max-width: 346px) {
   .recovery-words {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(12, auto);
+    grid-template-rows: repeat(var(--narrow-word-rows), auto);
+  }
+}
+
+@media (max-width: 760px) {
+  .recovery-notice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding: 14px;
+    border-radius: 16px;
+    font-size: 14px;
+  }
+  .recovery-notice p {
+    font-size: 13px;
+  }
+  .recovery-notice .button {
+    grid-column: 1 / -1;
+    min-height: 44px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+  .account-dock .account-flow .account-lede {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .account-dock .secret-field > label,
+  .account-dock .account-flow .text-button,
+  .account-dock .own-recovery-words > button {
+    font-size: 14px;
+  }
+  .account-dock .secret-input input {
+    min-height: 48px;
+    background: var(--surface);
+    border-radius: 13px;
+  }
+  .account-dock .account-flow .button.primary {
+    min-height: 48px;
+    font-size: 16px;
+    border-radius: 14px;
+  }
+  .account-dock .recovery-step {
+    gap: 12px;
+  }
+  .account-dock .recovery-step > p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .account-dock .recovery-step .account-warning,
+  .account-dock .recovery-step .field-note {
+    font-size: 13px;
+  }
+  .account-dock .account-flow .text-button,
+  .recovery-words-toggle,
+  .wallet-export-key-toggle .text-button {
+    min-height: 44px;
   }
 }

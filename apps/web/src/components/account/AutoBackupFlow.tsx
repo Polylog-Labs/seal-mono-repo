@@ -79,6 +79,11 @@ export function AutoBackupFlow({
           "SEAL encrypts your account with a key from your recovery words and keeps the copy with relayers. They can’t read it, and only your words open it.",
         )}
       </p>
+      <p className="field-note">
+        {t(
+          "The backup includes wallet keys, contacts and history. Turning it off stops new uploads on this device. Copies already sent stay with the relayers.",
+        )}
+      </p>
       <button
         type="button"
         className="button primary full-width"
@@ -88,7 +93,8 @@ export function AutoBackupFlow({
           setError("");
           onBusy(true);
           void enableAutoBackup(session)
-            .then(() => {
+            .then((enabled) => {
+              if (!enabled) throw new Error("Automatic backup is unavailable.");
               setOn(true);
               kickAutoBackup(session, "relayer", true);
             })

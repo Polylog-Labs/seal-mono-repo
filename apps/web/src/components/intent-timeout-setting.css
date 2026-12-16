@@ -19,6 +19,7 @@
 /* Same segmented look as the Appearance control above it. */
 .intent-timeout-presets {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   min-width: 0;
@@ -153,10 +154,11 @@
   }
   .intent-timeout-presets span {
     padding: 9px 6px;
+    min-height: 44px;
   }
   .intent-timeout-custom {
     flex: 1 1 100%;
-    height: 42px;
+    height: 44px;
   }
   .intent-timeout-custom input {
     flex: 1;

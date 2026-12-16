@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Clock3 } from "lucide-react";
 import { plural, t } from "../../../shared/i18n/core";
@@ -93,7 +94,7 @@ function ExpiryUnitSelect({
         type="button"
         ref={trigger}
         aria-label={t("Expiry unit, {value}", { value: unitLabel(value) })}
-        aria-haspopup="listbox"
+        aria-haspopup={popupType("listbox")}
         aria-expanded={open && !disabled}
         aria-controls={open && !disabled ? id : undefined}
         disabled={disabled}

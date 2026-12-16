@@ -5,14 +5,16 @@
  * (`appWalletProvider`), so `wallet.ts` connects it as it connects an extension.
  *
  * The keys are in memory only while the account is unlocked; locking closes every provider. The
- * app's own code is the only code that can reach them, and every transaction it sends has passed
- * SEAL's review first, so there is no separate wallet pop-up.
+ * wallet shows exactly what it will sign, including the destination and gas limit, after the
+ * page's action review. Locking or switching accounts cancels an outstanding request.
  */
 import {
   HDNodeWallet,
   Wallet,
   getAddress,
   getBytes,
+  hexlify,
+  toUtf8Bytes,
   isHexString,
   type Provider,
   type TransactionRequest,
@@ -25,11 +27,11 @@ import {
   keptWallets,
   signingKey,
   walletName,
-  withWallet,
+  mergeEthereumWallets,
   type EthereumWalletRecord,
 } from "./ethereum-wallets";
 import { saveVault } from "./storage";
-import type { Session } from "./types";
+import type { Session, TokenConfig } from "./types";
 import { en } from "../../shared/i18n/core";
 
 type Signing = Wallet | HDNodeWallet;
@@ -48,9 +50,9 @@ export const appWalletId = (address: string) => `${ID}${address.toLowerCase()}`;
 /** A kept wallet of the account, open; one whose keys don't match its address is refused. */
 export function openWallet(
   record: EthereumWalletRecord,
-  records: EthereumWalletRecord[],
   chainId: number,
   rpc: () => Provider,
+  tokens: readonly TokenConfig[] = [],
 ): AppWallet {
   const signing = signingKey(record);
   return {
@@ -58,8 +60,18 @@ export function openWallet(
     record,
     injected: {
       id: appWalletId(record.address),
-      name: walletName(record, records),
-      provider: appWalletProvider(signing, chainId, rpc),
+      name: walletName(record),
+      provider: appWalletProvider(
+        signing,
+        chainId,
+        rpc,
+        async (review, signal) => {
+          const { confirmWalletAction } = await import(
+            "./components/WalletApproval"
+          );
+          return confirmWalletAction(review, signal, tokens);
+        },
+      ),
     },
   };
 }
@@ -73,7 +85,7 @@ export function openWallets(
   const open: AppWallet[] = [];
   for (const record of keptWallets(records))
     try {
-      open.push(openWallet(record, records ?? [], chainId, rpc));
+      open.push(openWallet(record, chainId, rpc));
     } catch {
       /* Kept as it is: the account still holds its record. */
     }
@@ -146,7 +158,7 @@ export async function adoptEarlyWallets(
           ? importedPhrase(secret, wallet.index ?? 0)
           : importedKey(secret);
       if (record.address.toLowerCase() === wallet.address.toLowerCase())
-        records = withWallet(records, record);
+        records = mergeEthereumWallets(records, [record])!;
     } catch {
       /* Left where it is: nothing is removed that wasn't moved. */
       return;
@@ -157,6 +169,27 @@ export async function adoptEarlyWallets(
 
 // ---------------------------------------------------------------------------------------------
 // The provider.
+
+export type WalletReview = {
+  address: string;
+  chainId: number;
+} & (
+  | {
+      kind: "transaction";
+      to: string;
+      value: bigint;
+      data: string;
+      maxGasCost: bigint;
+      nonce: number;
+    }
+  | { kind: "message"; data: string }
+  | { kind: "typed"; data: string }
+);
+
+export type WalletApproval = (
+  review: WalletReview,
+  signal: AbortSignal,
+) => Promise<boolean>;
 
 export type AppWalletProvider = InjectedProvider & {
   /** Drops the key: every later request fails until the account opens the wallet again. */
@@ -178,13 +211,15 @@ export function appWalletProvider(
   key: Signing,
   chainId: number,
   rpc: () => Provider,
+  approve: WalletApproval,
 ): AppWalletProvider {
   let signing: Signing | undefined = key;
   const address = key.address;
+  const lifetime = new AbortController();
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const own = (from: unknown) => {
     if (
-      typeof from === "string" &&
+      typeof from !== "string" ||
       from.toLowerCase() !== address.toLowerCase()
     )
       throw failure(4100, "This wallet signs only for its own address.");
@@ -193,6 +228,16 @@ export function appWalletProvider(
     if (!signing)
       throw failure(4100, en("Unlock your account to use its wallet."));
     return signing;
+  };
+  const network = (id: unknown) => {
+    if (id !== undefined && Number(id) !== chainId)
+      throw failure(4902, en("This wallet uses the network SEAL is on."));
+  };
+  const confirm = async (review: WalletReview) => {
+    current();
+    if (!(await approve(review, lifetime.signal)))
+      throw failure(4001, en("Signature request rejected"));
+    current();
   };
   const chainHex = `0x${chainId.toString(16)}`;
   return {
@@ -224,25 +269,48 @@ export function appWalletProvider(
         case "personal_sign": {
           const [message, from] = args as [string, string];
           own(from);
-          return current().signMessage(
-            isHexString(message) ? getBytes(message) : message,
-          );
+          const bytes = isHexString(message)
+            ? getBytes(message)
+            : toUtf8Bytes(message);
+          await confirm({
+            kind: "message",
+            address,
+            chainId,
+            data: hexlify(bytes),
+          });
+          return current().signMessage(bytes);
         }
         case "eth_signTypedData_v4": {
           const [from, json] = args as [string, string | object];
           own(from);
-          const typed = typeof json === "string" ? JSON.parse(json) : json;
+          // Snapshot the data before a person starts reading it.
+          const typed =
+            typeof json === "string" ? JSON.parse(json) : structuredClone(json);
+          network(typed.domain?.chainId);
           const { EIP712Domain: _domain, ...types } = typed.types as Record<
             string,
             TypedDataField[]
           >;
+          await confirm({
+            kind: "typed",
+            address,
+            chainId,
+            data: JSON.stringify(
+              typed,
+              (_, v) => (typeof v === "bigint" ? v.toString() : v),
+              2,
+            ),
+          });
           return current().signTypedData(typed.domain, types, typed.message);
         }
         case "eth_sendTransaction": {
           const tx = args[0] as Record<string, string | undefined>;
           own(tx.from);
+          network(tx.chainId);
+          current();
+          if (!tx.to) throw failure(4200, "A wallet destination is required.");
           const request: TransactionRequest = {
-            to: tx.to,
+            to: getAddress(tx.to),
             data: tx.data ?? tx.input,
             value: quantity(tx.value),
             gasLimit: quantity(tx.gas ?? tx.gasLimit),
@@ -253,7 +321,33 @@ export function appWalletProvider(
             type: tx.type === undefined ? undefined : Number(tx.type),
             chainId,
           };
-          const sent = await current().connect(rpc()).sendTransaction(request);
+          const provider = rpc();
+          const populated = await current()
+            .connect(provider)
+            .populateTransaction(request);
+          network(populated.chainId);
+          const perGas = populated.maxFeePerGas ?? populated.gasPrice;
+          if (
+            perGas == null ||
+            populated.gasLimit == null ||
+            populated.nonce == null
+          )
+            throw failure(4200, "The transaction fee could not be determined.");
+          await confirm({
+            kind: "transaction",
+            address,
+            chainId,
+            to: getAddress(String(populated.to)),
+            data: populated.data ?? "0x",
+            value: BigInt(populated.value ?? 0),
+            maxGasCost: BigInt(populated.gasLimit) * BigInt(perGas),
+            nonce: populated.nonce,
+          });
+          // No second fee estimate between approval and signing. A lock while
+          // signing must also keep the transaction from being broadcast.
+          const signed = await current().signTransaction(populated);
+          current();
+          const sent = await provider.broadcastTransaction(signed);
           return sent.hash;
         }
         case "eth_sign":
@@ -281,6 +375,7 @@ export function appWalletProvider(
     close() {
       if (!signing) return;
       signing = undefined;
+      lifetime.abort();
       for (const listener of listeners.get("accountsChanged") ?? [])
         listener([]);
     },

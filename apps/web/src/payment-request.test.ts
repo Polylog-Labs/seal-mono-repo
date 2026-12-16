@@ -21,6 +21,15 @@ const request = {
   recipient,
 };
 describe("payment requests", () => {
+  it("opens a native request on the web without exposing its contents in a query", () => {
+    const url = new URL(
+      paymentRequestLink(request, config, "tauri://localhost/?old=1#stale"),
+    );
+    expect(url.origin + url.pathname + url.search).toBe(
+      "https://app.sealpool.app/",
+    );
+    expect(readPaymentRequest(url.hash, config)).toEqual(request);
+  });
   it("round trips with no request data in path or query", () => {
     const url = new URL(
       paymentRequestLink(request, config, "https://seal.example/?old=1"),

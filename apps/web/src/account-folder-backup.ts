@@ -136,12 +136,11 @@ export async function rememberBackupFolder(
   return record;
 }
 /**
- * Stops saving `id` to its folder. In the SEAL app, whose copies are in the app's own storage,
- * it deletes them instead: this is called when the account is removed from the device.
+ * Stops saving `id` to its chosen web folder. The app removes its own
+ * generations only during verified account removal (account-clear.ts).
  */
 export async function forgetBackupFolder(id: string) {
-  if (import.meta.env.VITE_SHELL === "app")
-    return (await import("./platform/native")).forgetAccountCopies(id);
+  if (import.meta.env.VITE_SHELL === "app") return;
   await run("readwrite", (store) => store.delete(key(id)));
 }
 
@@ -199,6 +198,7 @@ export async function writeFolderBackup(
   writer: string,
   exportedAt: number,
   text: string,
+  active: () => boolean = () => true,
 ) {
   const hash = await crypto.subtle.digest(
     "SHA-256",
@@ -208,11 +208,15 @@ export async function writeFolderBackup(
     b.toString(16).padStart(2, "0"),
   ).join("");
   const time = new Date(exportedAt).toISOString().replaceAll(":", "-");
-  const name = `seal-account-${id.slice(2, 10).toLowerCase()}-${writer}-${time}-${digest}.json`;
+  // Within the private app directory, keep accounts distinct even when their first four bytes match.
+  const account = (
+    import.meta.env.VITE_SHELL === "app" ? id.slice(2) : id.slice(2, 10)
+  ).toLowerCase();
+  const name = `seal-account-${account}-${writer}-${time}-${digest}.json`;
   const file = await handle.getFileHandle(name, { create: true });
   const saved = await (await file.getFile()).text();
   if (saved === text) return;
   if (saved)
     throw new Error("The backup generation already contains different data.");
-  await writeFile(file, text);
+  if (active()) await writeFile(file, text);
 }

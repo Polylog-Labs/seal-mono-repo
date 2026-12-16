@@ -12,32 +12,43 @@ made natively instead of in WebAssembly.
   core. It then checks each proof with the verifier the browser's proof worker uses before the page
   gets it. In the app, `apps/web/src/stark-prover.ts` sends proofs there
   (`apps/web/src/platform/native.ts`). The synchronous helpers still use the pinned WASM build.
-- **Face ID and Touch ID by default.** A new account in the app is unlocked with Face ID or
-  Touch ID; a password is there if the person picks "Use a password instead". The website's
+- **Face ID and Touch ID.** When protected enrollment is available, new accounts can use
+  Face ID or Touch ID. A device password is also available. The website's
   passkey unlock does the same job (`apps/web/src/passkey-unlock.ts`): a passkey's PRF output wraps
   the account's vault key. In the app those 32 bytes come from `keychain/`
   (`seal-app-keychain`) instead: HMAC-SHA256 of the account's salt under a random secret in a
   Keychain item that only the current Face ID or Touch ID enrolment opens, kept on this device
   only (never synced, never in a backup). Enrolling another face or finger closes it, and the
-  account then opens with its password or its 24 words.
+  account then opens with its password (if set) or its 24 words. Unsigned Macs offer password
+  setup. Earlier login-keychain items still require a biometric prompt. Restore starts with the
+  device password and supports enabling biometrics afterwards.
 - **The account lives in the app.** There is nothing to download. A few seconds after each
   change, the app saves the encrypted account file to its own data folder, through the website's
   folder auto-save (`account-folder-backup.ts`). It keeps the newest 30 per account, and a restore
-  in the app reads them. Removing the account from the device deletes them.
-- **Recovery words, no quiz.** The 24 words show on screen, to copy or write down, and the
-  website's recovery PDF is one tap away (either restores the account on the website or in the
-  app). Nothing is checked and no deposit waits for it: copying the words or saving the PDF only
-  ends the reminders (`account-root.ts` `recoveryKept`). The website keeps its own check.
+  in the app reads them. Encrypted uploads to a backup relayer require opting in for each account
+  on this device. Turning them off stops new uploads. Restore can still look for existing copies.
+  Clearing local data requires confirmation and fresh authentication. It removes local accounts,
+  native copies and unlock items. It cannot withdraw funds or erase exported files, copies on
+  other devices, relayer backups or blockchain history.
+- **Account recovery.** The 24 words stay hidden until requested. Leaving the app or starting
+  a PDF export hides them again. Either the words or the PDF can restore the account in the app
+  or on the website. Copying the words or saving the PDF ends the reminders
+  (`account-root.ts` `recoveryKept`). A cancelled export leaves the reminder in place.
+  Only the website requires a recovery check before the first deposit.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
   backup relayer, go to Restore, which keeps their history.
-- **Its own wallets.** The app has no browser extensions, so Connect wallet uses the account's own
-  Ethereum wallets (`apps/web/src/ethereum-wallets.ts`, `app-wallet.ts`): a new one gets a 12-word
-  seed phrase of its own, BIP-85 child n of the recovery words (the words make it again, and
-  exporting it reveals nothing of them), or one is imported from a seed phrase or a private key.
-  They are saved in the account (`ethereumWallets` in the account document), so the account file,
-  its backups and every client carry them; the website's Settings lists and exports them. Their
-  keys are in memory only while the account is unlocked.
+- **Transparent EOA addresses.** Connect wallet uses the account’s own Ethereum addresses
+  (`apps/web/src/ethereum-wallets.ts`, `app-wallet.ts`). Each account can add up to three.
+  The HD number stays with the address even when another address is removed.
+  SEAL derives a separate 12-word phrase for each address it creates, using that HD number
+  as the BIP-85 child index. Imported addresses use a seed phrase or private key.
+  The account document stores these wallets in `ethereumWallets`, so the encrypted
+  account file and its backups include imported wallets. Keep a current backup to restore
+  imports. Settings on the website also lists saved addresses and supports export.
+  Before signing, the app shows the request for approval. Locking cancels pending approvals.
+  Disconnecting leaves the wallet saved. To reconnect after unlocking, tap the wallet icon
+  in the header or select **Connect** in **Settings → Transparent EOA addresses**.
 - **Share to another device, by QR codes.** Settings → Share to another device moves the account
   to SEAL on a phone or another computer through the screen and the camera, with no network
   (`apps/web/src/account-transfer.ts`). The receiving device (Restore → Receive from another
@@ -46,73 +57,133 @@ made natively instead of in WebAssembly.
   encrypted to that key) as QR codes in turn. Filming the codes gets nothing the one-time key
   doesn't open. The receiver then restores as from the words and an account file. An account too
   large for 255 codes (about 70 kB compressed) is moved with its account file instead.
-- **Locked at launch.** With an account saved, the app opens on the locked overview, never on
-  the welcome page. Face ID or Touch ID asks only once Unlock is tapped (or a deposit, or a
-  payment link, needs the account).
-- **A small surface.** The page can call only the commands in `src-tauri/src/lib.rs` (proofs,
-  biometrics, account copies by name in the app's own folder, the smoke report) and the opener's
-  `open_url` for https links (`src-tauri/capabilities/`). The window never navigates away from
-  the app's own pages. A link to another site opens in the system browser. Tauri's
-  `freezePrototype` stays off: the QR encoder (`qrcode`) assigns `exports.toString`, which a
-  frozen `Object.prototype` rejects, and the website's tests run without it.
+- **Opening a saved account.** On iPhone, a saved Face ID account asks once on launch while the
+  seal stays visible. Cancelling leaves the locked overview with a manual Unlock button.
+  Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
+  until you choose Unlock or an action that requires the account. Both apps wait for WebKit
+  to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
+- **Sharing payments.** On iPhone, use the system share sheet. On Mac, choose Share payment file
+  for AirDrop, Mail, an installed sharing extension, or Save. The Mac receipt also offers Telegram
+  when the desktop client is available. It opens a recipient chooser with the address payment link.
+  The sender still chooses a recipient and confirms. Bearer links have a separate expiry flow.
+- **Private exports.** WebKit writes each export to a private temporary directory. The app keeps the
+  file until the system reports completion, cancellation or failure. Recovery files use the Save
+  panel on Mac. Sharing recovery information gives the destination access to the account.
+- **Overview.** Small digits after the cents show estimated interest between syncs. A saved
+  balance stays still until the first successful sync. Open an asset for its balance, APY,
+  estimated daily earnings in that token and available actions. The balance card has a plain
+  edge on iPhone. On Mac its edge follows the pointer and respects Reduce Motion.
+  Tap a green payment notice to open Activity. On iPhone it stays visible while you scroll
+  and can be swiped away sideways.
+- **Refresh.** Pull down on Overview to refresh on iPhone. The ring around the seal gives
+  progressively stronger taps as you pull, then one firm tap when it fills. Holding or easing
+  back is silent.
+- **Documentation.** Open Docs from Settings in either installed app.
+- **Sandbox.** Gas uses public Ethereum and Base fee readings and the chosen price source.
+  It falls back to labeled examples offline. The demo relayer markup is illustrative.
+  Proof of funds, Status and Relayers use local examples. The sample report cannot be signed.
+- **Reading size.** The iPhone app and mobile Safari follow increases in the system body
+  size. Reading text can double in size. Headings and buttons scale in smaller steps, and
+  the tabs and live amounts stay compact. The picker beside **Your experience** jumps
+  directly to a Settings section.
+- **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
+  windows. The button beside Settings remembers your preference for labels
+  or icons. Opening a panel keeps that choice. Use ⌘1–6 for primary pages, ⌘, for
+  Settings, ⌘R to refresh and ⌘L to lock. Zoom with ⌘+ or ⌘− and reset with ⌘0. Narrowing
+  the window can temporarily reduce zoom. Widen it again to restore the chosen size.
+  The window stays on bundled pages. External HTTPS links open in the system browser.
+  See `src-tauri/capabilities/` for plugin permissions.
 
-## Layout
+## Development
 
-| Path                     | What it is                                                              |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `core/`                  | `seal-app-core`: native proving and its checks, with no Tauri types     |
-| `keychain/`              | `seal-app-keychain`: the Face ID / Touch ID secret; the only `unsafe`   |
-| `src-tauri/`             | The Tauri app: commands, window, navigation guard, downloads, smoke run |
-| `src-tauri/gen/apple/`   | The generated Xcode project for iPhone                                  |
-| `apps/web/src/platform/` | The UI's seam: `shell.ts` (web or app, fixed at build) and `native.ts`  |
-
-`apps/native` is its own Cargo workspace, like `seal-cli`. It repeats the `[patch]` entries of
-`crates/Cargo.toml` and builds on the repository's stable Rust (`rust-toolchain.toml`).
-
-## Build and run
-
-Setup: Node 24 and the repository's npm install, Rust 1.94.1, and Xcode with its license accepted.
-For iPhone builds you also need `brew install xcodegen cocoapods` and an Apple ID in Xcode
-(Settings, Accounts).
+Use an Apple silicon Mac, Xcode with command-line tools and an iOS Simulator runtime,
+[the pinned Node.js version](../../config/node-version) and rustup. Run `just install` at the
+repository root. This Cargo workspace pins Rust 1.94.1 and the macOS, iOS and simulator
+targets. The deployment targets are macOS 13 and iOS 17. All commands below run in `apps/native`.
 
 ```sh
-cd apps/native
-npm run build:mac      # the UI for Sepolia, then target/release/bundle/macos/SEAL.app
-npm run smoke:mac      # the scripted check below; exits 0 when every check passes
-npm run build:ios      # the UI, then an iPhone build (needs a development team)
+npm run build:ui                           # bundle Sepolia UI, no signing needed
+npx tauri build --bundles app --no-sign --features smoke -- --locked
+npm run smoke:mac
+npm run check:apple -- target/release/bundle/macos/SEAL.app
+npm run build:ios:sim                     # unsigned simulator, bundled UI
+npm run build:ios:unsigned                # unsigned device build for inspection
+npm run check:apple -- \
+  target/xcode-iphonesimulator/Build/Products/debug-iphonesimulator/SEAL.app \
+  target/xcode-iphoneos/Build/Products/release-iphoneos/SEAL.app
 ```
 
-## Smoke run
+The unsigned builds in `scripts/build-ios.sh` link the locked Cargo library into the checked-in
+Xcode project. They work with a compatible simulator runtime even when the exact SDK patch
+version is unavailable. For a **development** build on a phone, configure your development team
+in Xcode and use `npm run build:ios` with the matching Tauri tools and runtime. See
+[the release checklist](APP_REVIEW.md) for production builds. All normal development commands
+above use test tokens.
 
-macOS has no WebDriver for the app's web view, so the app checks itself. Started with
-`SEAL_APP_SMOKE=1`, it injects `src-tauri/src/smoke.js`. Once the page has loaded, the script
-checks the web view: secure context, Web Crypto, IndexedDB, local storage, workers, a file
-download, the native bridge, the Face ID or Touch ID status, an account copy written, read,
-listed and deleted, and the receive panel's QR code drawn. It then proves a send, a withdrawal and a combine through the
-page's own benchmark code. That code builds witnesses with the WASM helpers, proves natively and
-verifies with the WASM verifier. The app prints one `SEAL_SMOKE {...}` line and exits. The run
-uses synthetic inputs only: it opens no account and reads no chain.
+Edit `src-tauri/gen/apple/project.yml` as the source of the project. After `npm run build:ui`,
+regenerate with `(cd src-tauri/gen/apple && xcodegen generate)` (tested with XcodeGen 2.49.1).
+Commit the generated project, scheme and Info.plist with the source change. Keep the Cargo,
+npm, Tauri and Xcode versions in sync. Increment the platform build number for each upload.
 
-Face ID and Touch ID themselves need a person at the sensor. `cargo run -p seal-app-keychain
---example status` shows what the device offers and which keychain the build's secrets go to.
+## Regression tests
 
-## Known gaps
+```sh
+npm run build:ui
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p seal-app --features smoke --target aarch64-apple-ios-sim -- -D warnings
+cargo test --locked --workspace
+npm --prefix ../web run test:apple
+xcrun simctl list devices available
+npm run test:ios -- "$SIMULATOR_UDID"
+```
 
-- The app's wallet sends what SEAL's own review shows, with no second confirmation of its own.
-- An unsigned macOS build has no Keychain entitlement, so the data protection keychain refuses
-  it. Its secret goes to the login keychain, and the app asks for Touch ID before reading it,
-  rather than the Keychain enforcing that. Signed builds and every iPhone build use the
-  protected item. macOS may ask for the login password after a rebuild changes the unsigned
-  binary.
-- Restore in the app protects the account with a device password; Face ID for a restored
-  account is still to do.
-- The app's storage is its own. Accounts made on the website open here from their 24 words or
-  account file.
-- The QR transfer's camera asks twice the first time: macOS for the app, then the web view for
-  the page. A signed build with the hardened runtime needs the `com.apple.security.device.camera`
-  entitlement. A received account unlocks with a device password, as any restore does.
-- Builds are unsigned, and there is no updater yet. Signed releases come later (k-of-n release
-  manifests, `scripts/release/`).
+Set `SIMULATOR_UDID` to a **fresh test iPhone simulator** with no accounts. XCUITest launches
+the packaged web view, checks the first-run and settings flows, portrait and landscape, tap
+targets and the native share sheet. It checks the keyboard’s Next key with two different
+letters and stops before creating an account. It saves screenshots in the test result. The separate
+Playwright suite runs WebKit against both app and website builds with a simulated native bridge.
+It tests phone layout parity, desktop resizing, menus, approvals, biometric cancellation,
+backup consent, encrypted copies after wallet changes, account removal and recovery during a
+network outage. Use a real phone and signed Mac for hardware checks.
+
+Repeat the iPhone tests at the largest text size to check label scaling, recovery controls
+and dismissal of a full-height share sheet. The subshell restores the original text size.
+
+```sh
+(
+  set -e
+  xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+  original=$(xcrun simctl ui "$SIMULATOR_UDID" content_size)
+  trap 'xcrun simctl ui "$SIMULATOR_UDID" content_size "$original"' EXIT
+  xcrun simctl ui "$SIMULATOR_UDID" content_size accessibility-extra-extra-extra-large
+  npm run test:ios -- "$SIMULATOR_UDID"
+)
+```
+
+### Smoke tests
+
+The local Mac and simulator commands above enable the `smoke` feature on Sepolia.
+The device and production builds omit the script and its command. Mainnet builds with
+this feature fail at compile time. In a smoke build, `SEAL_APP_SMOKE=1` opens a private
+web view and a separate temporary account-copy directory.
+The run checks Web Crypto, storage, workers, rendering, host integration, a disposable download,
+and account-copy I/O. It proves synthetic transfers, withdrawals and combines natively and
+verifies the results with the browser verifier. No unlock or real funds are required.
+The Mac prints `SEAL_SMOKE` and exits. Use a dedicated simulator for the iOS test. The runner
+installs the debug app, starts a new smoke run, verifies the report against the build, checks
+that the process is still alive and then stops it. The report remains in the simulator.
+
+```sh
+npm run build:ios:sim
+npm run smoke:ios -- "$SIMULATOR_UDID"
+# Optional detailed timings
+data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" app.sealpool.wallet data)
+cat "$data/tmp/seal-smoke.json"
+```
+
+Simulator proof times reflect the Mac's hardware. The status check reports the available
+biometric method and whether enrollment is protected. It does not authenticate a person.
 
 ## Xcode 27.2 strip
 

@@ -115,6 +115,7 @@ export type RecipientField =
  */
 export function TransfersPage({
   initialTab = "send",
+  initialAsset,
   tokens,
   balances,
   balancesLoaded = false,
@@ -147,6 +148,7 @@ export function TransfersPage({
 }: {
   /** The tab it opens on: the phone's Send and Receive tiles open their own. */
   initialTab?: "send" | "receive";
+  initialAsset?: TokenSymbol;
   tokens: readonly TokenSymbol[];
   /** Private balance per asset, in units. */
   balances: Partial<Record<TokenSymbol, number>>;
@@ -284,7 +286,11 @@ export function TransfersPage({
     : undefined;
   const fundedOptions = picker?.options ?? tokens;
   const pickerBalances = picker?.balances;
-  const [entry, enter] = useState<{ symbol: TokenSymbol; amount: string }>();
+  // Seed the ordinary picker once. Its funded options still determine what
+  // can be sent, and a manual change lasts across refreshes and review.
+  const [entry, enter] = useState(() =>
+    initialAsset ? { symbol: initialAsset, amount: "" } : undefined,
+  );
   const setEntry = (next: { symbol: TokenSymbol; amount: string }) => {
     enter(next);
     onEdit?.();

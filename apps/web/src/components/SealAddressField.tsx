@@ -1,6 +1,6 @@
 import { PendingContent } from "./PendingContent";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
-import { Camera, ClipboardPaste, Fingerprint, X } from "lucide-react";
+import { Camera, ClipboardPaste, Eraser, Fingerprint } from "lucide-react";
 import type { Config } from "../types";
 import { pasteText } from "../clipboard";
 import { scanAddress } from "../address-link";
@@ -143,7 +143,7 @@ export function SealAddressField({
       >
         {value ? (
           <>
-            <X size={16} aria-hidden="true" /> {t("Clear address")}
+            <Eraser size={16} aria-hidden="true" /> {t("Clear address")}
           </>
         ) : (
           <>

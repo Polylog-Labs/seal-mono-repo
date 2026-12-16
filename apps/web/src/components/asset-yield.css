@@ -77,8 +77,7 @@
   gap: 8px;
 }
 
-/* Without a withdraw button, deposit takes the whole row. */
-.asset-yield-actions > :last-child:nth-child(odd) {
+.asset-yield-actions > .primary {
   grid-column: 1 / -1;
 }
 

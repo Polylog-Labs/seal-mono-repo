@@ -1,5 +1,8 @@
 import * as utils from "ethers";
-import { isRpcLogHeadLag, retryRpcLogHeadLag } from "@seal-pool/sdk/rpc-retry";
+import {
+  isRpcReadHeadLag,
+  retryRpcReadHeadLag,
+} from "@seal-pool/sdk/rpc-retry";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 const MAX_BODY = 131072;
@@ -279,9 +282,9 @@ export function createRpcGateway(
     for (const url of available.length ? available : ordered) {
       try {
         await qualify(url);
-        const result = await retryRpcLogHeadLag(value.method, async () => {
+        const result = await retryRpcReadHeadLag(value.method, async () => {
           const reply = await request(url, value);
-          if (isRpcLogHeadLag(value.method, reply.error)) throw reply.error;
+          if (isRpcReadHeadLag(value.method, reply.error)) throw reply.error;
           return reply;
         });
         if (result.error) {
@@ -441,6 +444,7 @@ export default async function sepoliaRpcHandler(
             url,
             "https://sepolia.gateway.tenderly.co",
             "https://ethereum-sepolia.publicnode.com",
+            "https://ethereum-sepolia-rpc.publicnode.com",
           ],
           fetch,
           policy,
