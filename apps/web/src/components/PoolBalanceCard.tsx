@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { plural, say, t } from "../../../shared/i18n/core";
 import type { TokenSymbol } from "../assets";
 import { PRICE_FRESH_AGE, type UsdPrices } from "../market-data";
@@ -9,7 +9,13 @@ import type { Config } from "../types";
 import type { PositionMarkets } from "../use-position-markets";
 import { BalanceCard } from "./BalanceCard";
 
-type PoolBalance = { totalUsd: number; apr?: number; fetchedAt: number };
+type PoolBalance = {
+  totalUsd: number;
+  apr?: number;
+  fetchedAt: number;
+  /** Oldest rate in the weighted APR. Older snapshots only dated the total. */
+  rateAt?: number;
+};
 
 /** Public totals only. No account balances or addresses enter this cache. */
 function savedBalance(key: string): PoolBalance | undefined {
@@ -24,6 +30,10 @@ function savedBalance(key: string): PoolBalance | undefined {
         (Number.isFinite(saved.apr) && saved.apr >= 0)) &&
       Number.isSafeInteger(saved.fetchedAt) &&
       saved.fetchedAt > 0 &&
+      (saved.rateAt === undefined ||
+        (Number.isSafeInteger(saved.rateAt) &&
+          saved.rateAt >= 0 &&
+          saved.rateAt <= saved.fetchedAt)) &&
       saved.fetchedAt <= Date.now() + 30_000
     )
       return saved;
@@ -46,9 +56,15 @@ export function PoolBalanceCard({
 }) {
   const key = `seal:public-pool-balance:v1:${config.chainId}:${config.pool.toLowerCase()}`;
   const [last, setLast] = useState(() => savedBalance(key));
+  const now = Date.now();
+  const { fetchedAt } = markets;
+  let rateAt = fetchedAt;
   const pooled = valuePortfolio(
     config.walletDeployment!.positions.map((position) => {
       const vault = markets.vaults[position.id];
+      // A failed rate read can leave an older rate beside new vault assets.
+      if (vault?.assets && position.mode === "aave")
+        rateAt = Math.min(rateAt, vault.rateAt ?? 0);
       return {
         token: {
           symbol: position.symbol as TokenSymbol,
@@ -61,6 +77,7 @@ export function PoolBalanceCard({
       };
     }),
     prices,
+    now,
   );
   // Inventory has its own retry loop. Refresh only the selected price source here, even
   // with no account open, and only for quotes needed by a nonempty vault.
@@ -77,27 +94,37 @@ export function PoolBalanceCard({
 
   // A missing vault or price would give a partial sum. Never replace the last whole
   // balance with it. A successfully read empty pool really is $0.
-  const { fetchedAt } = markets;
   const totalUsd =
-    markets.poolComplete &&
-    Date.now() - fetchedAt < PRICE_FRESH_AGE &&
-    pooled.complete
+    markets.poolComplete && now - fetchedAt < PRICE_FRESH_AGE && pooled.complete
       ? pooled.totalUsd
       : undefined;
-  const apr = pooled.ratesComplete ? pooled.weightedApr : undefined;
+  const apr =
+    pooled.ratesComplete && now - rateAt < PRICE_FRESH_AGE
+      ? pooled.weightedApr
+      : undefined;
   useEffect(() => {
     if (totalUsd === undefined) return;
-    const next = { totalUsd, apr, fetchedAt };
+    const next = { totalUsd, apr, fetchedAt, rateAt };
     setLast(next);
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
       // Keep the last read in memory when browser storage is blocked.
     }
-  }, [key, totalUsd, apr, fetchedAt]);
+  }, [key, totalUsd, apr, fetchedAt, rateAt]);
 
   const live = totalUsd !== undefined;
-  const shown = live ? { totalUsd, apr, fetchedAt } : last;
+  const shown = live ? { totalUsd, apr, fetchedAt, rateAt } : last;
+  // Keep estimating from the last whole read at its own rate during a reload or retry.
+  // Stop when that read ages out, even if the next RPC request is still pending.
+  const expiresAt = (shown?.rateAt ?? shown?.fetchedAt ?? 0) + PRICE_FRESH_AGE;
+  const expired = now >= expiresAt;
+  const [, checkAge] = useReducer((tick: number) => tick + 1, 0);
+  useEffect(() => {
+    if (expired) return;
+    const timer = setTimeout(checkAge, Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expired, expiresAt]);
   const network = say(networkName(config));
   return (
     <BalanceCard
@@ -115,8 +142,10 @@ export function PoolBalanceCard({
           ? t("{network} · Live vault balances", { network })
           : t("{network} · Saved balance", { network })
       }
-      fresh={live}
-      paused={!live}
+      sync={
+        live && apr !== undefined && rateAt === fetchedAt ? "synced" : "syncing"
+      }
+      paused={expired}
       loading={!shown}
       ratesLoading={shown?.apr === undefined}
     />

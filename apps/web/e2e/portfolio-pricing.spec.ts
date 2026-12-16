@@ -298,6 +298,73 @@ async function sepoliaOracle(page: Page, price: () => bigint | undefined) {
   });
 }
 
+test("Pool estimates yield from its recent total while the vaults sync, then reconciles", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installPool(page, positionMocks);
+  const pool = await fundedSealPool(page, positionMocks, []);
+  const usdc = positionMocks.tokens.find((t) => t.symbol === "USDC")!;
+  // Only the Aave USDC vault holds assets. The reserve pays 5% APR.
+  layerPoolRpc(page, (q) => {
+    if (q.method !== "eth_call") return;
+    const data: string = q.params[0].data;
+    const answer = (result: string) => ({ jsonrpc: "2.0", id: q.id, result });
+    if (
+      data.startsWith(selector("totalShares(uint256)")) &&
+      BigInt("0x" + data.slice(10)) >> 160n === 0n
+    )
+      return answer(coder.encode(["uint256"], [0n]));
+    if (
+      data.startsWith(selector("aTokenOf(address)")) &&
+      !data.toLowerCase().endsWith(usdc.address.slice(2).toLowerCase())
+    )
+      return answer(coder.encode(["uint256"], [0n]));
+    if (data.startsWith(selector("getReserveData(address)")))
+      return answer(
+        coder.encode(
+          ["uint256[15]"],
+          [[0n, 0n, 5n * 10n ** 25n, ...Array(12).fill(0n)]],
+        ),
+      );
+  });
+  pool.earn(95000_000001n);
+  await openPage(page, "Pool");
+  const card = page.locator(".pool-balance-card");
+  const badge = card.getByTestId("balance-sync");
+  const total = card.getByTestId("pool-balance");
+  const amount = async () =>
+    Number((await total.textContent())!.replace(/[$,]/g, ""));
+  await expect(total).toHaveText(/^\$95,000\.00/);
+  await expect(card).toContainText("5.13%");
+  await expect(badge).toHaveCount(0);
+  pool.hold();
+  await page.reload();
+  await openPage(page, "Pool");
+  await expect(card).toContainText("Saved balance");
+  await expect(badge).toHaveText("Syncing");
+  await expect(badge.locator("svg")).toBeVisible();
+  const initial = await amount();
+  await page.clock.fastForward(2_000);
+  // Two seconds at the weighted rate, well above a decorative tick.
+  expect((await amount()) - initial).toBeCloseTo(
+    (95000 * 0.05 * 2) / (365 * 86400),
+    4,
+  );
+  // A blocked read must not let the display estimate yield indefinitely.
+  await page.clock.fastForward(5 * 60_000);
+  await page.clock.fastForward(1_000);
+  await expect(total).toHaveText("$95,000.00000000");
+  await expect(badge).toHaveText("Syncing");
+  pool.release();
+  await expect(card).toContainText("Live vault balances");
+  await expect(badge).toHaveCount(0);
+  await page.clock.fastForward(1_000);
+  const live = await amount();
+  await page.clock.fastForward(2_000);
+  expect(await amount()).toBeGreaterThan(live);
+});
+
 test("Pool keeps its last complete total across missing prices, a reload and a failed vault read", async ({
   page,
 }) => {
@@ -349,9 +416,11 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
   await openPage(page, "Pool");
   const total = page.getByTestId("pool-balance");
   const status = page.locator(".pool-balance-card .earning-status");
+  const badge = page.getByTestId("balance-sync");
   await expect.poll(() => reads).toBeGreaterThan(0);
   await expect(page.locator(".pool-assets")).toContainText("$500.00");
   await expect(page.getByTestId("pool-balance-skeleton")).toBeVisible();
+  await expect(badge).toHaveText("Syncing");
   const card = page.locator(".pool-balance-card");
   await page.evaluate(() => document.fonts.ready);
   const loading = await card.boundingBox();
@@ -359,12 +428,14 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
   await page.clock.fastForward(6_000);
   await expect(total).toHaveText(/^\$2,500\.00/);
   await expect(status).toContainText("Live vault balances");
+  await expect(badge).toHaveCount(0);
   expect(await card.boundingBox()).toEqual(loading);
 
   // The price is too old, then the page reloads with the oracle still unavailable.
   price = undefined;
   await page.clock.fastForward(6 * 60_000);
   await expect(status).toContainText("Saved balance");
+  await expect(badge).toHaveText("Syncing");
   await expect(total).toHaveText(/^\$2,500\.00/);
   expect(await card.boundingBox()).toEqual(loading);
   await page.reload();
@@ -382,11 +453,14 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
   failVault = empty = true;
   await page.clock.fastForward(61_000);
   await expect(status).toContainText("Saved balance");
-  await expect(total).toHaveText(/^\$2,600\.00/);
+  await expect(badge).toHaveText("Syncing");
+  await page.clock.fastForward(1_000);
+  await expect(total).toHaveText("$2,600.00000000");
   failVault = false;
   await page.clock.fastForward(6_000);
   await expect(total).toHaveText(/^\$0\.00/);
   await expect(status).toContainText("Live vault balances");
+  await expect(badge).toHaveCount(0);
 });
 
 test("an aged on-chain price keeps the Overview's dollar total, as a syncing estimate, until a fresh one arrives", async ({

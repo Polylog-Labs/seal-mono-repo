@@ -10,6 +10,7 @@ import {
   Info,
   Layers3,
   Lock,
+  RefreshCw,
   RotateCcw,
 } from "lucide-react";
 import { AnimatedBalance, LiveBalance } from "../LiveBalance";
@@ -21,8 +22,7 @@ import type { BalanceSync } from "../overview-status";
 import { en, say, t } from "../../../shared/i18n/core";
 import "./balance-card.css";
 
-/** A pulsing dot and a label while the account syncs. */
-function SyncBadge() {
+function SyncBadge({ pool = false }: { pool?: boolean }) {
   return (
     <span
       className="balance-sync"
@@ -30,7 +30,11 @@ function SyncBadge() {
       data-testid="balance-sync"
       aria-label={t("Syncing balance")}
     >
-      <span className="sync-dot" aria-hidden="true" />
+      {pool ? (
+        <RefreshCw size={14} className="rate-refreshing" aria-hidden="true" />
+      ) : (
+        <span className="sync-dot" aria-hidden="true" />
+      )}
       {t("Syncing")}
     </span>
   );
@@ -84,8 +88,7 @@ export interface BalanceCardProps {
   /** The account's own header (its picture, name and address) in place of the generic title. */
   account?: ReactNode;
   /**
-   * An open account's sync (`balanceSync`): a pulsing dot beside the balance while it syncs,
-   * a steady one in the status line once synced. Without it, `fresh` colours the status dot.
+   * The account or public pool's sync. Without it, `fresh` colours the status dot.
    */
   sync?: BalanceSync;
 }
@@ -226,7 +229,9 @@ export function BalanceCard(props: BalanceCardProps) {
         simulation={demo ? simulation : undefined}
         enabled={animate}
         hidden={hidden}
-        syncing={syncing}
+        // Only the account uses the slow last-digit animation. The Pool moves
+        // solely with its measured rate or a new balance.
+        syncing={syncing && !pool}
         label={
           pool
             ? demo
@@ -266,6 +271,7 @@ export function BalanceCard(props: BalanceCardProps) {
             </div>
           </>
         )}
+        {pool && syncing && <SyncBadge pool />}
         {onToggle && (
           <button
             className="icon-button balance-visibility"
@@ -304,7 +310,7 @@ export function BalanceCard(props: BalanceCardProps) {
           <Info size={14} />
         </span>
       </div>
-      {sync ? (
+      {sync && !pool ? (
         <div className="balance-figure">
           {figure}
           {syncing && <SyncBadge />}
@@ -341,8 +347,8 @@ export function BalanceCard(props: BalanceCardProps) {
           />
         ) : (
           <>
-            {/* While it syncs, the pulsing dot beside the balance says so. */}
-            {!syncing && (
+            {/* Only the account moves its status dot into the sync badge. */}
+            {(pool || !syncing) && (
               <span className={`status-dot ${!live ? "idle" : ""}`} />
             )}
             {say(status)}
