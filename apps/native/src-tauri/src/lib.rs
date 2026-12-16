@@ -192,9 +192,8 @@ fn smoke_run() -> bool {
     cfg!(feature = "smoke") && std::env::var_os("SEAL_APP_SMOKE").is_some_and(|value| value == "1")
 }
 
-/// Prints the smoke report as one line (`SEAL_SMOKE {...}`) and exits: 0 if every check passed.
-/// On a phone it also writes the report to the app's tmp folder (`seal-smoke.json`), since a
-/// simulator run's printed output is hard to catch.
+/// The Mac process reports to stdout. The simulator runner reads a complete report from
+/// the app's temporary folder and stops the process itself. iOS owns the app lifecycle.
 #[cfg(feature = "smoke")]
 #[tauri::command]
 fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), String> {
@@ -227,14 +226,16 @@ fn smoke_report(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), 
         }
         report
     };
-    let ok = report.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
-    println!("SEAL_SMOKE {report}");
-    #[cfg(mobile)]
-    let _ = std::fs::write(
-        std::env::temp_dir().join("seal-smoke.json"),
-        report.to_string(),
-    );
-    app.exit(if ok { 0 } else { 1 });
+    if cfg!(mobile) {
+        let file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        serde_json::to_writer(&file, &report).map_err(|e| e.to_string())?;
+        file.persist(std::env::temp_dir().join("seal-smoke.json"))
+            .map_err(|e| e.to_string())?;
+    } else {
+        let ok = report.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
+        println!("SEAL_SMOKE {report}");
+        app.exit(if ok { 0 } else { 1 });
+    }
     Ok(())
 }
 

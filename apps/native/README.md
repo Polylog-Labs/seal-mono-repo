@@ -30,11 +30,11 @@ made natively instead of in WebAssembly.
   Clearing local data requires confirmation and fresh authentication. It removes local accounts,
   native copies and unlock items. It cannot withdraw funds or erase exported files, copies on
   other devices, relayer backups or blockchain history.
-- **Recovery words, no quiz.** The 24 words show on screen, to copy or write down, and the
-  website's recovery PDF is one tap away (either restores the account on the website or in the
-  app). Nothing is checked and no deposit waits for it: copying the words or saving the PDF only
-  ends the reminders (`account-root.ts` `recoveryKept`). A cancelled export leaves the reminder
-  in place. The website keeps its own check.
+- **Account recovery.** The 24 words stay hidden until requested. Leaving the app or starting
+  a PDF export hides them again. Either the words or the PDF can restore the account in the app
+  or on the website. Copying the words or saving the PDF ends the reminders
+  (`account-root.ts` `recoveryKept`). A cancelled export leaves the reminder in place.
+  Only the website requires a recovery check before the first deposit.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a
   backup relayer, go to Restore, which keeps their history.
@@ -115,7 +115,8 @@ the packaged web view, checks the first-run and settings flows, portrait and lan
 targets and the native share sheet. It saves screenshots in the test result. The separate
 Playwright suite runs WebKit against both app and website builds with a simulated native bridge.
 It tests phone layout parity, desktop resizing, menus, approvals, biometric cancellation,
-backup consent and account removal. Use a real phone and signed Mac for hardware checks.
+backup consent, encrypted copies after wallet changes, account removal and recovery during a
+network outage. Use a real phone and signed Mac for hardware checks.
 
 ### Smoke tests
 
@@ -126,14 +127,14 @@ web view and a separate temporary account-copy directory.
 The run checks Web Crypto, storage, workers, rendering, host integration, a disposable download,
 and account-copy I/O. It proves synthetic transfers, withdrawals and combines natively and
 verifies the results with the browser verifier. No unlock or real funds are required.
-The Mac prints `SEAL_SMOKE` and exits. On iOS, use a dedicated simulator after building.
+The Mac prints `SEAL_SMOKE` and exits. Use a dedicated simulator for the iOS test. The runner
+installs the debug app, starts a new smoke run, verifies the report against the build, checks
+that the process is still alive and then stops it. The report remains in the simulator.
 
 ```sh
-xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-app=target/xcode-iphonesimulator/Build/Products/debug-iphonesimulator/SEAL.app
-xcrun simctl install "$SIMULATOR_UDID" "$app"
-SIMCTL_CHILD_SEAL_APP_SMOKE=1 xcrun simctl launch "$SIMULATOR_UDID" app.sealpool.wallet
-# After the app exits, inspect the new report and check that ok is true.
+npm run build:ios:sim
+npm run smoke:ios -- "$SIMULATOR_UDID"
+# Optional detailed timings
 data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" app.sealpool.wallet data)
 cat "$data/tmp/seal-smoke.json"
 ```

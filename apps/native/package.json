@@ -9,6 +9,7 @@
     "build:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app",
     "build:mac": "npm run build:ui && tauri build --bundles app --features smoke",
     "smoke:mac": "SEAL_APP_SMOKE=1 target/release/bundle/macos/SEAL.app/Contents/MacOS/seal-app",
+    "smoke:ios": "node --experimental-strip-types ../../scripts/tests/integration/smoke-ios.ts",
     "build:ios": "npm run build:ui && tauri ios build",
     "build:ios:sim": "npm run build:ui && sh scripts/build-ios.sh simulator",
     "build:ios:unsigned": "npm run build:ui && sh scripts/build-ios.sh device",

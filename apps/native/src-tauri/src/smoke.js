@@ -2,8 +2,8 @@
 // SEAL_APP_SMOKE=1: once the page has loaded, check what an account needs from the web view,
 // then prove through the page's own code (runBenchmarkProof: witnesses from the pinned WASM
 // helpers, proofs through stark-prover.ts, which the app sends to the native prover, and the
-// WASM verifier over the native proof), and hand the report to the shell, which prints it and
-// exits. Synthetic inputs only: it opens no account and reads no chain.
+// WASM verifier over the native proof), and hand the report to the shell.
+// Synthetic inputs only. It opens no account and reads no chain.
 (() => {
   if (window.top !== window.self) return;
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
