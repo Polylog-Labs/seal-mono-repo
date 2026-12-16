@@ -1,3 +1,10 @@
+.position-refresh {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
 /* On desktop the two cards share a grid row. The syncing message takes the
    same space as the Activity link that replaces it. */
 @media (min-width: 761px) {

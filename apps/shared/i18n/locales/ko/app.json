@@ -1318,7 +1318,7 @@
   "Explore deposits, swaps and private payments.": "입금, 스왑, 프라이빗 결제를 살펴보세요.",
   "Explore the app’s screens with example data.": "예시 데이터로 앱 화면을 살펴보세요.",
   "Explore transfers": "전송 살펴보기",
-  "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.": "데모 자금과 모의 트랜잭션으로 살펴보세요. 샌드박스 활동은 이 기기에 저장돼요. 데모를 초기화하면 이를 지우고 예시 잔액을 복원해요. 지갑을 연결하면 샌드박스를 나가 별도의 실제 계정이 열려요.",
+  "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.": "샌드박스 활동은 이 기기에 저장돼요. 데모를 초기화하면 이를 지우고 예시 잔액을 복원해요.",
   "Failed": "실패",
   "Failed: ": "실패: ",
   "Fallback": "대체",

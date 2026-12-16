@@ -41,6 +41,7 @@ import {
 } from "./demo";
 import { downloadDemo, type PreviewDialogKind } from "./PreviewDialog";
 import { DemoProofStatus } from "./DemoProofStatus";
+import { DemoSubmissionChoice } from "./DemoSubmissionChoice";
 import { DemoFeeSummary } from "./DemoFeeSummary";
 import { DemoProvingContext } from "./use-demo-proving";
 import {
@@ -319,6 +320,7 @@ export function PreviewTransfers({
             disabled={proving.running}
           />
         )}
+        submission={<DemoSubmissionChoice proving={proving} />}
         amountProblem={(symbol, value) =>
           sendMode === "link" ? linkCapError(symbol, value) : undefined
         }

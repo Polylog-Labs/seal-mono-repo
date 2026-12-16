@@ -1364,7 +1364,7 @@
   "Explore deposits, swaps and private payments.": "Yatırma, takas ve gizli ödemeleri keşfedin.",
   "Explore the app’s screens with example data.": "Uygulamanın ekranlarını örnek verilerle keşfedin.",
   "Explore transfers": "Transferleri keşfet",
-  "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.": "Demo fonları ve simüle işlemlerle keşfedin. Deneme ortamı etkinliğiniz bu cihaza kaydedilir. Bunu temizlemek ve örnek bakiyeleri geri yüklemek için demoyu sıfırlayın. Cüzdan bağlamak deneme ortamından çıkar ve ayrı gerçek hesabınızı açar.",
+  "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.": "Deneme ortamı etkinliğiniz bu cihaza kaydedilir. Bunu temizlemek ve örnek bakiyeleri geri yüklemek için demoyu sıfırlayın.",
   "Failed": "Başarısız",
   "Failed: ": "Başarısız: ",
   "Fallback": "Yedek",

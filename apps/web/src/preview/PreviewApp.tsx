@@ -49,7 +49,9 @@ import { AppShell } from "../components/AppShell";
 import { BalanceCard } from "../components/BalanceCard";
 import { portfolioYield as valueTotalPortfolio } from "../portfolio-yield";
 import { blendedAssetApy } from "../asset-yield";
-import { AssetList } from "../components/AssetList";
+import { appShell } from "../platform/shell";
+import { AccountAvatar } from "../components/account/AccountAvatar";
+import { AssetList, RefreshBalances } from "../components/AssetList";
 import { AssetYieldDialog } from "../components/AssetYield";
 import { DemoAssetYieldConversion } from "./DemoAssetYieldConversion";
 import { DemoDepositAddress } from "./DemoDepositAddress";
@@ -346,6 +348,10 @@ export default function PreviewApp({
   // Each visit opens as a real account's overview does: the balance as last seen, syncing, then
   // rolling to today's figure.
   const demoSync = useDemoSync(`${accrualScope}:account`, loading);
+  function refreshDemo() {
+    retry();
+    return demoSync.resync();
+  }
   const poolSimulation = useDemoBalance(`${accrualScope}:pool`, {
     balance: totalValue(account.pool),
     apr: poolYield.apr,
@@ -644,7 +650,6 @@ export default function PreviewApp({
           : accountPrincipal
       }
       paused={demoSync.syncing}
-      loading={demoSync.loading}
       interactiveHighlight={page === "overview"}
       apr={apr}
       netApy={accountPortfolio?.apy}
@@ -656,22 +661,27 @@ export default function PreviewApp({
       simulation={accountSimulation}
       hidden={hidden}
       onToggle={() => setHidden(!hidden)}
-      assetLabel={plural(heldTokens.length, "# asset", "# assets")}
+      account={
+        <>
+          <AccountAvatar
+            size={39}
+            account={{ avatar: sandboxAddress("You") }}
+          />
+          <div>
+            <h2>{t("Demo account")}</h2>
+            <span>
+              {plural(heldTokens.length, "# asset", "# assets")} ·{" "}
+              {t("Sandbox")}
+            </span>
+          </div>
+        </>
+      }
       rateSource={
         accountYield.fallback
           ? t("Includes example Aave rates")
           : `Aave V3 · ${config.chainName}`
       }
       demo
-      valuationNote={
-        earning
-          ? t(
-              "Demo prices are fixed. Earnings while away use your last saved net rate.",
-            )
-          : heldTokens.length
-            ? t("Demo estimate · Example prices")
-            : undefined
-      }
       sync={demoSync.syncing ? "syncing" : earning ? "synced" : "none"}
       status={
         !earning
@@ -708,7 +718,7 @@ export default function PreviewApp({
         config={config}
         page={page}
         onNavigate={navigate}
-        onRefresh={demoSync.resync}
+        onRefresh={refreshDemo}
         onNavigateIntent={(next) => {
           const pane =
             next === "swap"
@@ -730,18 +740,12 @@ export default function PreviewApp({
         }
         incoming={incoming.length}
         celebration={celebration}
-        walletButton={<ConnectWalletButton onClick={() => open("connect")} />}
+        walletButton={
+          appShell ? null : (
+            <ConnectWalletButton onClick={() => open("connect")} />
+          )
+        }
       >
-        {page === "overview" && (
-          <SandboxRateNotice
-            rates={rates}
-            expected={config.tokens.length}
-            loading={loading}
-            online={online}
-            now={ratesNow}
-            retry={retry}
-          />
-        )}
         {requestError && (
           <div className="form-error" role="alert">
             {say(requestError)}
@@ -851,6 +855,7 @@ export default function PreviewApp({
             }
             welcome={
               <AccountWelcome
+                allClear
                 badge={incoming.length ? t("TRY IT OUT") : t("PRIVATE SAVINGS")}
                 title={
                   incoming.length
@@ -891,17 +896,36 @@ export default function PreviewApp({
                 }
               />
             }
+            insights={
+              <SandboxRateNotice
+                rates={rates}
+                expected={config.tokens.length}
+                loading={loading}
+                online={online}
+                now={ratesNow}
+                retry={retry}
+              />
+            }
             growth={growth}
             assets={(growthToggle) => (
               <AssetList
                 table
-                headerAction={growthToggle}
+                heading={t("Your positions")}
+                headerAction={
+                  <>
+                    <RefreshBalances
+                      busy={proving.running}
+                      refreshing={demoSync.syncing}
+                      onRefresh={refreshDemo}
+                    />
+                    {growthToggle}
+                  </>
+                }
                 onAction={(kind, symbol) => open(kind, symbol)}
                 assets={assets()}
                 holdingsOnly
                 compact
                 hidden={hidden}
-                loading={demoSync.loading}
                 rateSource={config.chainName}
                 demo
                 onEarn={(symbol) =>
@@ -1150,6 +1174,8 @@ export default function PreviewApp({
             key={demoStartedAt}
             config={config}
             preferences={{
+              sandbox: true,
+              switchDisabled: proving.running,
               theme,
               setTheme,
               celebration,

@@ -4,6 +4,7 @@ import {
   ArrowUpFromLine,
   ArrowUpRight,
   Plus,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sprout,
@@ -13,6 +14,34 @@ import { ASSETS, formatAssetUnits } from "../assets";
 import type { TokenSymbol } from "../types";
 import { en, plural, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
+
+export function RefreshBalances({
+  busy,
+  refreshing,
+  onRefresh,
+}: {
+  busy: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon-button position-refresh"
+      aria-label={t("Refresh balances")}
+      disabled={busy || refreshing}
+      aria-busy={refreshing}
+      onClick={onRefresh}
+    >
+      <RefreshCw
+        size={18}
+        className={refreshing ? "refresh-spinning" : undefined}
+        aria-hidden="true"
+      />
+    </button>
+  );
+}
+
 export interface AssetDisplay {
   symbol: TokenSymbol;
   balance: number;

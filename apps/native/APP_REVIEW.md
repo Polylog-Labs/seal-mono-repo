@@ -109,10 +109,11 @@ approval before relying on demo mode in its place. Confirm that reviewers can ex
 every feature. The sample balance alone cannot demonstrate funded mainnet flows.
 
 1. On first launch choose **Try sandbox**, or open the network menu and select **Sandbox**.
-   The demo uses simulated funds. Use the eye button to hide or reveal balances, then try
-   receiving the sample transfer. Use the network menu to return to the original network.
-2. Choose **Get started** and create a disposable account. Choose a password
-   if biometric unlock is unavailable. Keep its recovery words private.
+   From an existing account choose **Settings → Try sandbox**. Use the eye button to hide
+   or reveal simulated balances. Open **Transfers** and claim the example payment. From
+   **Settings**, switch back to the original network. The demo has separate balances.
+2. Choose **Get started** on iPhone or **Create account** on Mac to create a disposable
+   account. Choose a password if biometric unlock is unavailable. Keep its recovery words private.
 3. Open **Transfers → Receive** to see the account address and QR. **More → Settings**
    contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.
 4. Open **Settings → Advanced → Run proof benchmark**. This computes sample proofs

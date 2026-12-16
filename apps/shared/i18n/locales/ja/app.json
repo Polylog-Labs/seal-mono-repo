@@ -1318,7 +1318,7 @@
   "Explore deposits, swaps and private payments.": "入金、スワップ、プライベートな支払いを試せます。",
   "Explore the app’s screens with example data.": "サンプルデータでアプリの画面を確認できます。",
   "Explore transfers": "送金を試す",
-  "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.": "デモ資金とシミュレーションのトランザクションで試せます。サンドボックスのアクティビティは、この端末に保存されます。デモをリセットすると、これが消去され、残高の例が復元されます。ウォレットを接続するとサンドボックスが終了し、別になっている実際のアカウントが開きます。",
+  "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.": "サンドボックスのアクティビティは、この端末に保存されます。デモをリセットすると、これが消去され、残高の例が復元されます。",
   "Failed": "失敗",
   "Failed: ": "不合格：",
   "Fallback": "予備",

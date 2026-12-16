@@ -34,10 +34,8 @@ function saveSeenAt(scope: string) {
  */
 export function useDemoSync(scope: string, ratesLoading: boolean) {
   const [startedAt, setStartedAt] = useState(() => Date.now());
-  const [seenAt] = useState(() => readSeenAt(scope, startedAt));
+  const [seenAt, setSeenAt] = useState(() => readSeenAt(scope, startedAt));
   const [synced, setSynced] = useState(false);
-  // A sync asked for (a pull on the Overview): the figures go back to their loading state.
-  const [forced, setForced] = useState(false);
   useEffect(() => {
     if (synced || ratesLoading) return;
     const timer = setTimeout(
@@ -62,19 +60,17 @@ export function useDemoSync(scope: string, ratesLoading: boolean) {
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [scope, synced]);
-  /** Syncs again, as a visit does, with the figures loading until it ends. */
+  /** A manual refresh starts from the current figure. The local positions stay visible. */
   const resync = useCallback(
     () =>
       new Promise<void>((resolve) => {
-        setForced(true);
+        const now = Date.now();
+        setSeenAt(now);
         setSynced(false);
-        setStartedAt(Date.now());
+        setStartedAt(now);
         setTimeout(resolve, DEMO_SYNC_MS);
       }),
     [],
   );
-  useEffect(() => {
-    if (synced) setForced(false);
-  }, [synced]);
-  return { syncing: !synced, loading: forced && !synced, seenAt, resync };
+  return { syncing: !synced, seenAt, resync };
 }

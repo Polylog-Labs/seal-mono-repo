@@ -1410,7 +1410,7 @@
   "Explore deposits, swaps and private payments.": "Explora depósitos, swaps y pagos privados.",
   "Explore the app’s screens with example data.": "Explora las pantallas de la app con datos de ejemplo.",
   "Explore transfers": "Explorar transferencias",
-  "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.": "Explora con fondos de demostración y transacciones simuladas. Tu actividad del sandbox se guarda en este dispositivo. Restablece la demo para borrarla y recuperar los saldos de ejemplo. Conectar una billetera sale del sandbox y abre tu cuenta real, que va aparte.",
+  "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.": "Tu actividad del sandbox se guarda en este dispositivo. Restablece la demo para borrarla y recuperar los saldos de ejemplo.",
   "Failed": "Fallido",
   "Failed: ": "Falló: ",
   "Fallback": "Alternativo",

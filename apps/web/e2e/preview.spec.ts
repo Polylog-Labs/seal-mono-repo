@@ -541,7 +541,7 @@ test("complete demo journey conserves account and pool balances without a wallet
   await checkBalance("$31,515.92");
   await transaction(page, "send", "40");
   await checkBalance("$31,475.92");
-  await page.getByRole("button", { name: "Try receiving" }).click();
+  await action(page, "Receive");
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Open transfer", exact: true })
@@ -802,10 +802,13 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   ).toBeVisible();
   const balanceCard = page.locator(".balance-card");
   const account = balanceCard.locator(".card-top");
-  await expect(account).toContainText("2 assets · Demo account");
+  await expect(
+    account.getByRole("heading", { name: "Demo account" }),
+  ).toBeVisible();
+  await expect(account).toContainText("2 assets · Sandbox");
   await resetSandbox(page, true);
   await expect(page.getByTestId("private-balance")).toContainText("$0.00");
-  await expect(account).toContainText("0 assets · Demo account");
+  await expect(account).toContainText("0 assets · Sandbox");
   await expect(page.getByTestId("private-balance")).toHaveAccessibleName(
     "Your example balance",
   );
@@ -821,7 +824,7 @@ test("empty accounts, unavailable rates, retry and config failure have useful re
   ).toBeVisible();
   await nav(page, "Overview");
   await resetSandbox(page);
-  await expect(account).toContainText("2 assets · Demo account");
+  await expect(account).toContainText("2 assets · Sandbox");
   await expect(balanceCard).toContainText("earning an illustrative yield");
   await nav(page, "Shielded transfers");
   await expect(

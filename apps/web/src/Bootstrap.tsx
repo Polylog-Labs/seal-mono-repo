@@ -142,7 +142,14 @@ export function Bootstrap() {
       const path = demo
         ? sandboxPathForChain(1)
         : `/?deployment=${encodeURIComponent(next.deploymentId)}`;
-      if (push) history.pushState(null, "", path + location.hash);
+      // Sandbox tabs and payment links belong to the current mode. Switching
+      // modes starts at Overview. Back still restores the original URL.
+      if (push)
+        history.pushState(
+          null,
+          "",
+          demo === sandbox ? path + location.hash : path,
+        );
       setInitialWallet(demo ? undefined : wallet);
       setSandbox(demo);
       // A custom relayer never inherits the default relayer's pinned key.
@@ -159,7 +166,7 @@ export function Bootstrap() {
         );
       }
     },
-    [],
+    [sandbox],
   );
   useEffect(() => {
     const path = initialAppPath(

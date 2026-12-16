@@ -61,7 +61,7 @@ import {
 } from "./activity-detail";
 import { listedAsOrder, summaryRow, swapRow } from "./activity-swaps";
 import { blendedAssetApy, formatAssetApy } from "./asset-yield";
-import { AssetList } from "./components/AssetList";
+import { AssetList, RefreshBalances } from "./components/AssetList";
 import {
   AssetYieldDialog,
   AssetYieldEntry,
@@ -9586,21 +9586,11 @@ export function PositionApp({
                     headerAction={
                       <>
                         {session && (
-                          <button
-                            type="button"
-                            className="icon-button position-refresh"
-                            aria-label={t("Refresh balances")}
-                            disabled={busy || refreshing}
-                            aria-busy={refreshing}
-                            onClick={refreshQuietly}
-                          >
-                            <RefreshCw
-                              size={18}
-                              className={
-                                refreshing ? "refresh-spinning" : undefined
-                              }
-                            />
-                          </button>
+                          <RefreshBalances
+                            busy={busy}
+                            refreshing={refreshing}
+                            onRefresh={refreshQuietly}
+                          />
                         )}
                         {growthToggle}
                       </>
@@ -10221,6 +10211,8 @@ export function PositionApp({
           // here, and the live app has no Dev section.
           <SettingsPage>
             <AccountPreferences
+              sandbox={false}
+              switchDisabled={busy || accountBusy}
               theme={theme}
               setTheme={setTheme}
               celebration={celebration}

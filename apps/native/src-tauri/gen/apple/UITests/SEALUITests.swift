@@ -187,6 +187,31 @@ final class SEALUITests: XCTestCase {
       capture("More")
       settings.tap()
       XCTAssertTrue(page.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
+      // Settings also offers a round trip without any wallet or real transaction.
+      let tryDemo = page.buttons["Try sandbox"].firstMatch
+      reveal(tryDemo, in: page)
+      checkTarget(tryDemo, "Try sandbox")
+      tryDemo.tap()
+      XCTAssertTrue(demo.waitForExistence(timeout: 10))
+      XCTAssertTrue(amount.waitForExistence(timeout: 5))
+      let send = page.buttons["Send"].firstMatch
+      reveal(send, in: page)
+      checkTarget(send, "Send")
+      send.tap()
+      XCTAssertTrue(page.buttons["Review transfer"].firstMatch.waitForExistence(timeout: 10))
+      capture("DemoSend")
+      more.tap()
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      settings.tap()
+      let back = page.buttons["Switch to Sepolia"].firstMatch
+      reveal(back, in: page)
+      checkTarget(back, "Switch to Sepolia")
+      back.tap()
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      XCTAssertFalse(amount.exists)
+      more.tap()
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      settings.tap()
       let help = page.links["Learn more"].firstMatch
       reveal(help, in: page)
       checkTarget(help, "Learn more")

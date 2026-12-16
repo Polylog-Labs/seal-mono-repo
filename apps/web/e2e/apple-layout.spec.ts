@@ -297,7 +297,7 @@ test("a first visit can try a demo without a wallet or network access", async ({
   await expect(balance).toContainText("$31,415.92");
   expect(await balance.ariaSnapshot()).not.toMatch(/\.\d{8}/);
   await expect(page.locator(".balance-card .card-top")).toContainText(
-    "2 assets · Demo account",
+    "2 assets · Sandbox",
   );
   await page.getByRole("button", { name: "Hide balance" }).click();
   await expect(balance).toHaveAccessibleName("Balance hidden");
@@ -543,6 +543,91 @@ test("payment and yield labels are readable in both appearances", async ({
     );
     await expectReadable(statuses);
   }
+});
+
+test("Settings switches between a funded account and the separate sandbox", async ({
+  page,
+}, info) => {
+  const mac = info.project.name === "macOS";
+  const go = async (label: string) => {
+    if (mac)
+      await page
+        .locator(".mac-sidebar")
+        .getByRole("button", { name: label, exact: true })
+        .click();
+    else await navigateMobile(page, label);
+  };
+  const amount = page.getByTestId("private-balance");
+  const actions = page.getByRole("navigation", { name: "Account actions" });
+  const positions = page.locator(".overview-assets");
+  const refresh = positions.getByRole("button", { name: "Refresh balances" });
+  const layout = async () => {
+    await expect(actions).toBeVisible();
+    await expect(
+      positions.getByRole("heading", { name: "Your positions" }),
+    ).toBeVisible();
+    await expect(refresh).toBeVisible();
+    await expect(page.locator(".overview-top > .peace-card")).toBeHidden();
+    return actions.locator("button").allTextContents();
+  };
+  await fundedAccount(page);
+  await expect(amount).toContainText("$25.00");
+  const live = await layout();
+  expect(live).toEqual(["Deposit", "Swap", "Send", "Receive", "Withdraw"]);
+  await go("Settings");
+  const start = page.getByRole("button", { name: "Try sandbox", exact: true });
+  await expect(start).toHaveAccessibleDescription(/demo funds/);
+  await shot(page, info.project.name + "-TryDemo");
+  await start.click();
+  await expect(amount).toContainText("$31,415.92");
+  await expect(
+    page.getByRole("heading", { name: "Demo account", exact: true }),
+  ).toBeVisible();
+  expect(await layout()).toEqual(live);
+  await expect(refresh).toBeEnabled();
+  const rows = positions.locator("tbody tr");
+  const before = await rows.count();
+  expect(before).toBeGreaterThan(0);
+  await refresh.click();
+  await expect(refresh).toHaveAttribute("aria-busy", "true");
+  // The demo has local balances. A rates refresh keeps the amount and rows in place.
+  expect(await amount.isVisible()).toBe(true);
+  expect(await rows.count()).toBe(before);
+  await expect(refresh).toBeEnabled();
+  await expect(amount).toContainText("$31,415.92");
+  await actions.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator(".transfers-page")).toBeVisible();
+  const methods = page.getByRole("group", { name: "Submit with" });
+  const relay = methods.getByRole("radio", { name: /ZK Intent Service.*Demo/ });
+  await expect(relay).toBeChecked();
+  await shot(page, info.project.name + "-DemoSend");
+  const wallet = methods.getByRole("radio", { name: /Wallet/ });
+  await wallet.check();
+  await expect(wallet).toBeChecked();
+  await expect(page.locator(".transfers-page")).toContainText(
+    "Demo funds only.",
+  );
+  await go("Settings");
+  const back = page.getByRole("button", {
+    name: "Switch to Sepolia",
+    exact: true,
+  });
+  await expect(back).toHaveAccessibleDescription(/No real funds/);
+  await shot(page, info.project.name + "-LeaveDemo");
+  const reset = page.getByRole("button", { name: "Start empty", exact: true });
+  await reset.click();
+  await back.click();
+  await expect(
+    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
+  ).toBeVisible();
+  await expect(amount).toContainText("$25.00");
+  await expect(page.locator(".sandbox-shell")).toHaveCount(0);
+  await go("Settings");
+  await start.click();
+  await expect(amount).toHaveText("$0.00");
+  await expect(
+    page.getByRole("button", { name: "Network: Sandbox", exact: true }),
+  ).toBeVisible();
 });
 
 test("a synced Aave balance grows below a cent while a saved balance waits", async ({
@@ -1305,7 +1390,25 @@ test(
           ".aml-generate button, .aml-generate h2",
         );
         expect(report.length).toBeGreaterThan(0);
-        return { overview, send, report };
+        await navigateMobile(target, "Settings");
+        await target.getByRole("button", { name: "Try sandbox" }).click();
+        await expect(
+          target.getByRole("button", { name: "Network: Sandbox" }),
+        ).toBeVisible();
+        await expect(
+          target.getByRole("button", { name: "Refresh balances" }),
+        ).toBeEnabled();
+        const demo = await measurements(
+          ".balance-card .card-top, .quick-action, .mobile-tabs button, .overview-assets h2, .position-refresh",
+        );
+        expect(demo).toHaveLength(12);
+        await navigateMobile(target, "Transfers");
+        await expect(target.locator(".transfer-address")).toBeVisible();
+        const demoSend = await measurements(
+          ".transfer-mode button, .transfer-address, .submission-options label, .transfers-page .button.primary",
+        );
+        expect(demoSend.length).toBeGreaterThanOrEqual(send.length + 2);
+        return { overview, send, report, demo, demoSend };
       }
       expect(await layout(page)).toEqual(await layout(safari));
     } finally {

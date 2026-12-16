@@ -1318,7 +1318,7 @@
   "Explore deposits, swaps and private payments.": "体验存入、兑换和隐私付款。",
   "Explore the app’s screens with example data.": "用示例数据浏览应用的各个界面。",
   "Explore transfers": "了解转账",
-  "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.": "用演示资金和模拟交易来体验。你的沙盒活动保存在这台设备上。重置演示可清除它并恢复示例余额。连接钱包会退出沙盒，打开你独立的真实账户。",
+  "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.": "你的沙盒活动保存在这台设备上。重置演示可清除它并恢复示例余额。",
   "Failed": "失败",
   "Failed: ": "失败：",
   "Fallback": "备用",
