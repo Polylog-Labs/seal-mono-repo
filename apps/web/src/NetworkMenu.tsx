@@ -211,7 +211,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
         }
         aria-haspopup={popupType("menu")}
         aria-expanded={open}
-        aria-controls="network-menu"
+        aria-controls={open ? "network-menu" : undefined}
         disabled={!config || switching}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {

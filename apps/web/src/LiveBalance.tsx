@@ -13,7 +13,7 @@ import {
   type Moment,
 } from "./balance-motion";
 import { OdometerText, odometerGlyphs } from "./balance-odometer";
-import { en, say } from "../../shared/i18n/core";
+import { en, say, t } from "../../shared/i18n/core";
 
 type AnimatedBalanceProps = BalanceQuote & {
   enabled: boolean;
@@ -223,11 +223,12 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     <div
       ref={container}
       className="live-balance"
-      aria-label={say(label)}
+      role="group"
+      aria-label={hidden ? t("Balance hidden") : say(label)}
       data-testid={testId}
     >
       {hidden ? (
-        "••••••"
+        <span aria-hidden="true">••••••</span>
       ) : centsOnly ? (
         <span
           className="balance-cents"
@@ -265,9 +266,14 @@ export function LiveBalance({
 }) {
   const digits = balanceDigits(value);
   return (
-    <div className="live-balance" aria-label={say(label)} data-testid={testId}>
+    <div
+      className="live-balance"
+      role="group"
+      aria-label={hidden ? t("Balance hidden") : say(label)}
+      data-testid={testId}
+    >
       {hidden ? (
-        "••••••"
+        <span aria-hidden="true">••••••</span>
       ) : centsOnly ? (
         <span>{compactBalance(value)}</span>
       ) : (

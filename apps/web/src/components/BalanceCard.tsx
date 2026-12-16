@@ -221,9 +221,8 @@ export function BalanceCard(props: BalanceCardProps) {
       <div
         className="live-balance balance-unavailable"
         data-testid="private-balance"
-        aria-label={say(unavailableLabel)}
       >
-        {disconnected ? "$0.000000" : say(unavailableLabel)}
+        {say(unavailableLabel)}
       </div>
     ) : !valuationComplete && !hidden ? (
       skeleton

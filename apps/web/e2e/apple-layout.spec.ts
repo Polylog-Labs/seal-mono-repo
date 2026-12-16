@@ -149,7 +149,13 @@ test("network picker only offers usable destinations and can return from the dem
     page.getByRole("button", { name: "Network: " + name, exact: true });
   const options = page.getByRole("menuitemradio");
   const balance = page.getByTestId("private-balance");
+  await expect(network("Sepolia")).not.toHaveAttribute("aria-controls");
   await network("Sepolia").click();
+  await expect(network("Sepolia")).toHaveAttribute(
+    "aria-controls",
+    "network-menu",
+  );
+  await expect(page.locator("#network-menu")).toBeVisible();
   await expect(options).toHaveCount(2);
   await expect(options.first()).toContainText("Sandbox");
   await expect(options.last()).toContainText("Sepolia");
@@ -185,7 +191,21 @@ test("a first visit can try a demo without a wallet or network access", async ({
   const demo = page.getByRole("button", { name: "Try sandbox", exact: true });
   await expect(demo).toHaveAccessibleDescription(/demo funds/);
   await demo.click();
-  await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
+  const balance = page.getByTestId("private-balance");
+  await expect(balance).toHaveRole("group");
+  await expect(balance).toHaveAccessibleName(
+    "Example balance with simulated earnings",
+  );
+  await expect(balance).toContainText("$31,415.92");
+  await page.getByRole("button", { name: "Hide balance" }).click();
+  await expect(balance).toHaveAccessibleName("Balance hidden");
+  await expect(balance).toHaveText("••••••");
+  expect(await balance.ariaSnapshot()).not.toMatch(/[0-9$•]/);
+  await page.getByRole("button", { name: "Show balance" }).click();
+  await expect(balance).toHaveAccessibleName(
+    "Example balance with simulated earnings",
+  );
+  await expect(balance).toContainText(/^\$31,\d{3}\.\d{2}/);
   await expect(page.locator(".overview-assets")).toBeVisible();
   await expect(demo).toHaveCount(0);
   await page.goBack();
