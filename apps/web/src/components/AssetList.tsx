@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { appShell } from "../platform/shell";
-import { useMobileLayout } from "../../../shared/use-phone-layout";
+import {
+  useMobileLayout,
+  usePhoneLayout,
+} from "../../../shared/use-phone-layout";
 import { FinancialValue } from "./FinancialValue";
 import {
   ArrowUpFromLine,
@@ -26,20 +29,29 @@ export function RefreshBalances({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
+  // Pull to refresh is the visible phone control. Keep an equivalent action
+  // for VoiceOver and hardware keyboards, without a second touch target.
+  const phone = usePhoneLayout();
   return (
     <button
       type="button"
-      className="icon-button position-refresh"
+      className={
+        phone ? "phone-refresh-action" : "icon-button position-refresh"
+      }
       aria-label={t("Refresh balances")}
       disabled={busy || refreshing}
       aria-busy={refreshing}
       onClick={onRefresh}
     >
-      <RefreshCw
-        size={18}
-        className={refreshing ? "refresh-spinning" : undefined}
-        aria-hidden="true"
-      />
+      {phone ? (
+        t("Refresh balances")
+      ) : (
+        <RefreshCw
+          size={18}
+          className={refreshing ? "refresh-spinning" : undefined}
+          aria-hidden="true"
+        />
+      )}
     </button>
   );
 }

@@ -3,6 +3,7 @@ import sandbox from "../public/preview-config.json" with { type: "json" };
 import sepolia from "../test-support/fork-deployment.ts";
 import walletDeployment from "../test-support/fork-deployment.ts";
 import { serveSwapQuotes } from "./swap-quote-fixture";
+import { servePublicGas } from "./public-gas-fixture";
 import { navigateMobile } from "./mobile-navigation";
 import { openSandboxDeposit } from "./fixtures/account-setup";
 import { accountCatalog } from "./fixtures/seal-pool";
@@ -238,13 +239,15 @@ for (const width of [390, 1440]) {
 test("sandbox submission method reaches the proof and review for both choices", async ({
   page,
 }) => {
+  // Keep both methods under the fee limit, independent of live network prices.
+  await servePublicGas(page);
   await setup(page);
   await page.goto("/sandbox#overview");
   for (const method of ["Wallet", "ZK Intent Service"]) {
     await openSandboxDeposit(page);
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("radio", { name: new RegExp(method) }).check();
-    await dialog.getByLabel("You deposit", { exact: true }).fill("10");
+    await dialog.getByLabel("You deposit", { exact: true }).fill("100");
     await dialog.getByRole("button", { name: /Review deposit/i }).click();
     await dialog.getByRole("button", { name: /Confirm demo deposit/i }).click();
     await expect(dialog).toContainText(

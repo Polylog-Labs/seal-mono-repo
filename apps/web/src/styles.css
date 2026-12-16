@@ -1836,6 +1836,10 @@ input::placeholder {
   font-size: 10px;
   color: var(--muted);
 }
+.phone-refresh-action:not(:focus-visible) {
+  pointer-events: none;
+}
+.phone-refresh-action:not(:focus-visible),
 .visually-hidden {
   position: absolute;
   width: 1px;

@@ -5,6 +5,14 @@
   background: var(--surface-soft);
 }
 
+/* On a phone, keep the flowing balance background without lighting its rim. */
+@media (max-width: 760px), (pointer: coarse) {
+  .overview-top > .balance-card {
+    --card-edge-gradient: none;
+    box-shadow: none;
+  }
+}
+
 /* The locked screen has no decorative edges. Keep keyboard focus on the controls. */
 .overview-top:has(.balance-locked) > :is(.balance-card, .peace-card) {
   --card-edge-gradient: none;

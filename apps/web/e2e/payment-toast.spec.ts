@@ -1,7 +1,19 @@
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures/test";
 
 /** The notification of a payment that came in (fixtures/payment-toast.tsx). */
 const fixture = (query = "") => `/e2e/fixtures/payment-toast.html?${query}`;
+
+async function expectGreenRim(toast: Locator) {
+  const green = await toast
+    .locator(".payment-toast-title")
+    .evaluate((el) => getComputedStyle(el).color);
+  for (const side of ["top", "right", "bottom", "left"]) {
+    await expect(toast).toHaveCSS("border-" + side + "-color", green);
+    await expect(toast).toHaveCSS("border-" + side + "-style", "solid");
+    await expect(toast).toHaveCSS("border-" + side + "-width", "1px");
+  }
+}
 
 for (const [name, width] of [
   ["desktop", 1440],
@@ -15,6 +27,7 @@ for (const [name, width] of [
     await page.goto(fixture("dark=1"));
     const toast = page.getByRole("status");
     await expect(toast).toContainText("Payment received");
+    await expectGreenRim(toast);
     // A stablecoin to the cent.
     await expect(toast.locator(".payment-toast-amount")).toHaveText(
       "+1,000.00 USDC",
@@ -38,6 +51,7 @@ test("several payments share one card, each token shown once", async ({
   await page.goto(fixture("many=1"));
   const toast = page.getByRole("status");
   await expect(toast).toContainText("2 payments received");
+  await expectGreenRim(toast);
   await expect(toast).toContainText("25 USDC and 0.5 WETH");
   await expect(toast.locator(".token-badge")).toHaveCount(2);
 });

@@ -215,7 +215,7 @@ test(
   },
 );
 
-test("the balance outline follows input and respects Reduce Motion", async ({
+test("only the desktop balance has a pointer outline and it respects Reduce Motion", async ({
   page,
 }, info) => {
   await sandbox(page);
@@ -231,6 +231,16 @@ test("the balance outline follows input and respects Reduce Motion", async ({
     if (info.project.name === "macOS") await page.mouse.move(x, y);
     else await page.touchscreen.tap(x, y);
   };
+  if (info.project.name !== "macOS") {
+    // The blue fill can stay. The border uses a separate conic gradient.
+    await expect(card).not.toHaveCSS("background-image", /conic-gradient/);
+    await expect(card).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(card).toHaveCSS("box-shadow", "none");
+    await point(0.2);
+    await point(0.8);
+    expect(await angle()).toBe("");
+    return;
+  }
   await expect(card).toHaveCSS("background-image", /gradient.*gradient/);
   await point(0.2);
   await expect.poll(angle).not.toBe("");

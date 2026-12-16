@@ -21,6 +21,7 @@ export default defineConfig({
     "slippage.spec.ts",
     "account-contacts.spec.ts",
     "account-sync-notice.spec.ts",
+    "payment-toast.spec.ts",
     "position-unlock.spec.ts",
     "overview-boot.spec.ts",
     "token-picker.spec.ts",

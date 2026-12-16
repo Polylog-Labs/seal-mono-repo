@@ -76,10 +76,10 @@ made natively instead of in WebAssembly.
   On iPhone, the ring around the seal gives progressively stronger taps as you
   pull, then one firm tap when it fills. Holding or easing back is silent.
   Tap a position to see its balance and APY and start an action in that asset.
-  Edge lighting follows touch on iPhone and the pointer on Mac. It respects
-  Reduce Motion and uses no motion sensors.
+  The balance card has a plain edge on iPhone. On Mac its edge follows the
+  pointer and respects Reduce Motion. Incoming payments have a solid green rim.
 - **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
-  windows. The button beside the logo remembers your preference for labels
+  windows. The button beside Settings remembers your preference for labels
   or icons. Opening a panel keeps that choice. Use ⌘1–6 for primary pages, ⌘, for
   Settings, ⌘R to refresh and ⌘L to lock. Zoom with ⌘+ or ⌘− and reset with ⌘0. Narrowing
   the window can temporarily reduce zoom. Widen it again to restore the chosen size.

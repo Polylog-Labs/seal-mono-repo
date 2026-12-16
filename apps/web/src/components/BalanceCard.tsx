@@ -139,7 +139,6 @@ export function BalanceCard(props: BalanceCardProps) {
     account,
     sync,
   } = props;
-  const highlight = useCardHighlight<HTMLElement>(interactiveHighlight, true);
   const syncing = sync === "syncing" && !locked;
   const live = sync ? sync === "synced" : fresh;
   const animate =
@@ -152,6 +151,9 @@ export function BalanceCard(props: BalanceCardProps) {
   // Keep the open account's layout until the sync actually fails.
   const phone = usePhoneLayout();
   const mobile = useMobileLayout();
+  const highlight = useCardHighlight<HTMLElement>(
+    interactiveHighlight && !mobile,
+  );
   const compact =
     phone &&
     !pool &&

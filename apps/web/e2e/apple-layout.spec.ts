@@ -661,7 +661,11 @@ test("Settings switches between a funded account and the separate sandbox", asyn
     await expect(
       positions.getByRole("heading", { name: "Your positions" }),
     ).toBeVisible();
-    await expect(refresh).toBeVisible();
+    await expect(positions.locator(".position-refresh")).toHaveCount(
+      mac ? 1 : 0,
+    );
+    if (mac) await expect(refresh).toBeVisible();
+    else await expect(refresh).toHaveCSS("pointer-events", "none");
     await expect(page.locator(".overview-top > .peace-card")).toBeHidden();
     return actions.locator("button").allTextContents();
   };
@@ -685,7 +689,13 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   const rows = positions.locator("tbody tr");
   const before = await rows.count();
   expect(before).toBeGreaterThan(0);
-  await refresh.click();
+  if (mac) await refresh.click();
+  else
+    await pullGesture(page.locator(".overview-top > .balance-card"))(
+      "start",
+      246,
+      "end",
+    );
   await expect(refresh).toHaveAttribute("aria-busy", "true");
   // The demo has local balances. A rates refresh keeps the amount and rows in place.
   expect(await amount.isVisible()).toBe(true);
@@ -1686,9 +1696,9 @@ test(
           target.getByRole("button", { name: "Refresh balances" }),
         ).toBeEnabled();
         const demo = await measurements(
-          ".balance-card .card-top, .quick-action, .mobile-tabs button, .overview-assets h2, .position-refresh",
+          ".balance-card .card-top, .quick-action, .mobile-tabs button, .overview-assets h2",
         );
-        expect(demo).toHaveLength(12);
+        expect(demo).toHaveLength(11);
         await navigateMobile(target, "Transfers");
         await expect(target.locator(".transfer-address")).toBeVisible();
         const demoSend = await measurements(
