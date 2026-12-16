@@ -16,11 +16,11 @@ import type { AmountRounding } from "./token-amount";
  * avoid it.
  */
 export type HoldReason =
-  /** No relayer on this deployment and no wallet to pay the network fee. */
+  /** A wallet is required to pay for the split or commit its new root. */
   | "no-payer"
   /** The relayer couldn't be reached, and no wallet is connected to pay the network fee. */
   | "offline"
-  /** No relayer, and the connected wallet holds no ETH for the network fee. */
+  /** The wallet cannot pay for the split or commit its new root. */
   | "no-gas"
   /** The relayer did not quote the split. */
   | "relayer"

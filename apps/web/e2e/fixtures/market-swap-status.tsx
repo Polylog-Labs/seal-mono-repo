@@ -119,13 +119,13 @@ const review = {
       At <strong>1 USDC = 0.991916 DAI</strong> or better
     </>
   ) : undefined,
-  noteTip: limit,
+  noteTip: limit ? orderReviewNote(false) : undefined,
   details: [
     { label: "Sell from", value: "USDC · Idle" },
     { label: "Receive into", value: "DAI · Idle" },
   ],
   // As the app builds it.
-  note: orderReviewNote(!limit),
+  note: limit ? undefined : orderReviewNote(true),
   terms: orderTerms({
     symbol: buy.symbol,
     decimals: buy.decimals,

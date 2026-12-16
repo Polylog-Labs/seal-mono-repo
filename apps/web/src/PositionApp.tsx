@@ -223,13 +223,13 @@ import { makerFailureText } from "./rfq-client";
 import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
-  orderNotes,
   quoteSplit,
   spendNotes,
   splitFeeHold,
   splitsFirst,
-  worthSplitting,
 } from "./order-notes";
+import { orderFunding } from "./order-funding";
+import { LimitHoldNote } from "./components/LimitHoldNote";
 import { orderPreparation, type HoldReason } from "./order-preparation";
 import {
   notesSignature,
@@ -620,6 +620,9 @@ const PROVING_ALLOWANCE_SECONDS = 20n;
 /** A split's notes are always new, so the order after it needs a commit only a wallet sends. */
 const LIMIT_SPLIT_NEEDS_WALLET = en(
   "Connect a wallet to place this limit order. Splitting your balance first makes new funds, and a wallet must commit them on chain before the order can wait for a fill. Or hold the whole balance instead.",
+);
+const REFRESH_NEEDS_WALLET = en(
+  "A maker you asked for a private quote saw the notes that would pay for this order. Connect a wallet with a little ETH to pay the network fee for refreshing them first.",
 );
 const LIMIT_NEEDS_WALLET = en(
   "Connect a wallet to place a limit order with funds that just arrived, or place it in a few minutes.",
@@ -1271,6 +1274,8 @@ export function PositionApp({
       result?: [string, string, string];
       /** An order published to the order hub: no wallet transaction. */
       publish?: boolean;
+      /** This review can only ask for funding, never publish an order. */
+      needsFunding?: boolean;
       /** A market order whose progress continues after publication. */
       marketSwap?: boolean;
       /** The exact address this review parsed for an address-bound payment. */
@@ -1894,6 +1899,11 @@ export function PositionApp({
    * than one wallet in the browser (Brave Wallet beside MetaMask, say) and none chosen here
    * before, the pill first asks which one.
    */
+  /** Return to the filled ticket. Connecting is never consent to place the order. */
+  function openOrderWallet() {
+    setReview(undefined);
+    connectWallet();
+  }
   function connectWallet(chosen?: InjectedWallet) {
     if (walletConnecting) return;
     // The app has no extensions: its own wallets are chosen, made or imported in their panel.
@@ -3184,12 +3194,7 @@ export function PositionApp({
           ? besideSync(() => sealMarketReady(config))
           : undefined;
       await synced;
-      // An order no relayer's book lists is never proved: the review says so (`seal-market.ts`).
-      if (
-        operation === "order" &&
-        orderType !== "rfq" &&
-        !(listedBeside && (await listedBeside()))
-      ) {
+      const unavailableOrder = (note: string): NonNullable<typeof review> => {
         const sold = reviewAmount(
           parseUnits(amount, selected.decimals),
           selected.decimals,
@@ -3202,9 +3207,9 @@ export function PositionApp({
           target.symbol,
           "down",
         );
-        setReview({
+        return {
           ...reviewFields(
-            en("Review limit order"),
+            marketOrder ? en("Review swap") : en("Review limit order"),
             sold.text,
             en("Order terms"),
           ),
@@ -3215,14 +3220,28 @@ export function PositionApp({
           ],
           terms: [
             {
-              label: en("Receive at least"),
+              label: marketOrder
+                ? en("Receive at least")
+                : en("You receive exactly"),
               value: floor.text,
               title: floor.title,
               emphasis: true,
             },
           ],
-          note: en("Publishing requires an order hub for this deployment."),
-        });
+          note,
+        };
+      };
+      // An order no relayer's book lists is never proved.
+      if (
+        operation === "order" &&
+        orderType !== "rfq" &&
+        !(listedBeside && (await listedBeside()))
+      ) {
+        setReview(
+          unavailableOrder(
+            en("Publishing requires an order hub for this deployment."),
+          ),
+        );
         return;
       }
       // What is free now: never notes an open order holds or an action in flight spends.
@@ -3406,45 +3425,88 @@ export function PositionApp({
           : en("Review limit order");
         // A public order names the reviewed inputs, or an exact new note
         // when the review includes a split. A maker quote uses the SDK pick.
+        let canCommit = Boolean(connection);
         const readOrderFunds = () => {
           const free = wallet.freeNotes(source);
           return {
             free,
             available: free.reduce((sum, n) => sum + n.shares, 0n),
-            plan: orderNotes(free, shares, wallet.rfqExposedNotes(source)),
+            plan: orderFunding({
+              notes: free,
+              shares,
+              exposed: wallet.rfqExposedNotes(source),
+              market: marketOrder,
+              canCommit,
+            }),
           };
         };
-        const funds = readOrderFunds();
+        let funds = readOrderFunds();
+        // Even a sponsored split creates a fresh root. Check the gas wallet
+        // only for a limit order that would actually need a commitment.
+        if (
+          !marketOrder &&
+          connection &&
+          funds.plan &&
+          (funds.plan.route === "split" ||
+            wallet.commitsRoot(source, shares, funds.plan.leaves)) &&
+          !(await walletHasGas(connection))
+        ) {
+          canCommit = false;
+          funds = readOrderFunds();
+        }
+        const orderNotesRead = () => notesSignature(readOrderFunds());
         const plan = funds.plan;
         if (!plan)
           throw new Error(
             "Collect your notes first, or choose a smaller amount.",
           );
+        if (plan.route === "wallet") {
+          const blocked = {
+            ...unavailableOrder(
+              connection
+                ? en(
+                    "Your wallet needs more ETH on this network to pay gas. Add ETH and try again.",
+                  )
+                : plan.resplit
+                  ? REFRESH_NEEDS_WALLET
+                  : LIMIT_NEEDS_WALLET,
+            ),
+            publish: true,
+            needsFunding: true,
+          };
+          setReview(blocked);
+          followSync(blocked, orderNotesRead, () =>
+            reviewOperation(minimum, estimate, solverGas, belowMarket),
+          );
+          return;
+        }
         const heldShares = plan.held;
         const entry = balances[source];
         const toAssets = (value: bigint) =>
           entry?.shares ? (value * entry.assets) / entry.shares : 0n;
         const heldAssets = toAssets(heldShares);
-        const holdsMore = worthSplitting(heldShares, shares);
         const resplit = plan.resplit === true;
-        // A swap fills within about a minute, so holding its whole note that long costs nothing,
-        // and a split first would mean a second proof. A limit order can hold its note for hours:
-        // only it is split. A note a maker saw is always split, swap or not.
-        let split = (holdsMore && !marketOrder) || resplit;
+        let split = plan.route === "split";
         // The relayer sends the split when it serves transfers, on this quote, its fee from the
         // note split; otherwise the funding wallet sends it.
         let splitRelay:
           | { feeShares: bigint; relay: PositionActionRelay }
           | undefined;
         /** Why the split can't happen: the order then holds the whole note. */
-        let hold: HoldReason | undefined;
+        let hold: HoldReason | undefined =
+          plan.route === "hold"
+            ? connection
+              ? "no-gas"
+              : "no-payer"
+            : undefined;
         if (split) {
           // The split's relay fee: the review waits for its quote.
           preparingFor(en("Getting fee…"));
           const relay = await splitQuote(source, shares);
           if (relay) splitRelay = { relay, feeShares: relay.fee?.shares ?? 0n };
           else if (!connection) hold = relayerDown ? "offline" : "no-payer";
-          else if (!(await walletHasGas(connection))) hold = "no-gas";
+          else if (marketOrder && !(await walletHasGas(connection)))
+            hold = "no-gas";
           if (!hold && splitRelay)
             hold = splitFeeHold(funds.free, plan, shares, splitRelay.feeShares);
           if (hold && resplit)
@@ -3453,9 +3515,7 @@ export function PositionApp({
                 ? en(
                     "Your balance can’t cover the order and the fee to refresh notes a maker saw. Choose a smaller amount.",
                   )
-                : en(
-                    "A maker you asked for a private quote saw the notes that would pay for this order. Connect a wallet with a little ETH to pay the network fee for refreshing them first.",
-                  ),
+                : REFRESH_NEEDS_WALLET,
             );
           if (hold) {
             split = false;
@@ -3640,10 +3700,7 @@ export function PositionApp({
             review: {
               terms: terms(option.terms, option.network, option.relayFee),
               proofNote: option.proofNote,
-              noteTip: !marketOrder && !option.note,
-              note: option.note
-                ? `${say(option.note)} ${orderNote}`
-                : orderNote,
+              note: option.note,
             },
           })),
           onChange: (id) => {
@@ -3651,7 +3708,6 @@ export function PositionApp({
           },
         };
         /** What this review read from the notes: the balance, and the notes the order spends. */
-        const orderNotesRead = () => notesSignature(readOrderFunds());
         const reviewedNotes = notesSignature(funds);
         const orderReview: NonNullable<typeof review> = {
           ...reviewFields(
@@ -3665,9 +3721,7 @@ export function PositionApp({
           marketSwap: marketOrder,
           // Published through the relayer, and its fees priced at the gas price now.
           relayed: true,
-          // The title names the order; the explanation sits in a tooltip,
-          // unless the order holds more than its amount: that is said plainly.
-          noteTip: !marketOrder && !preparation.note,
+          noteTip: marketOrder ? undefined : orderNote,
           // Two proofs read as one action: a quiet line, and a choice to hold the note whole.
           proofNote: preparation.proofNote,
           choice,
@@ -3694,15 +3748,20 @@ export function PositionApp({
             { label: en("Receive into"), value: liveLabel(target) },
           ],
           // A market quote well below the reference prices is said again before it is placed.
-          note: [
-            marketOrder && belowMarket !== undefined
-              ? belowMarketText(belowMarket)
-              : undefined,
-            preparation.note ? say(preparation.note) : undefined,
-            orderNote,
-          ]
-            .filter(Boolean)
-            .join(" "),
+          note: marketOrder ? (
+            [
+              belowMarket !== undefined
+                ? belowMarketText(belowMarket)
+                : undefined,
+              orderNote,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          ) : hold === "no-payer" && preparation.note ? (
+            <LimitHoldNote text={preparation.note} connect={openOrderWallet} />
+          ) : (
+            preparation.note
+          ),
           terms: terms(
             preparation.terms,
             preparation.network,
@@ -8984,31 +9043,33 @@ export function PositionApp({
    * beside the review on a wide screen. On a phone or tablet the review takes the ticket's place,
    * so it shows the same button itself (`ActionReview`'s `submit`).
    */
-  const orderSubmit =
-    review?.publish && review.pending && !completed && !feedbackError
-      ? // Still being prepared: the ticket's button waits, saying for what.
-        { label: review.pending, submit: () => {}, disabled: true }
-      : review?.publish &&
-          review.execute &&
-          !executingReview &&
-          // Placed: the panel shows its result, not this review.
-          !completed &&
-          // A quote that was taken is not offered again.
-          (!review.rfq || rfq.selected)
-        ? {
-            label: review.rfq
-              ? t("Accept quote")
-              : review.title === "Review limit order"
-                ? t("Place limit order")
-                : t("Submit swap"),
-            // No argument: the review's recipient name never comes from a click event.
-            submit: () => confirmReview(),
-            // The quote under review ran out.
-            disabled: Boolean(
-              review.rfq && !(rfq.selected && offerLive(rfq.selected)),
-            ),
-          }
-        : undefined;
+  function orderAction() {
+    if (!review?.publish || completed || executingReview) return;
+    if (review.pending)
+      return feedbackError
+        ? undefined
+        : { label: review.pending, submit: () => {}, disabled: true };
+    if (review.needsFunding)
+      return {
+        label: connection ? t("Try again") : t("Connect wallet"),
+        disabled: walletConnecting,
+        submit: connection ? () => preparedLast.current?.() : openOrderWallet,
+      };
+    // A quote that was already taken is never offered again.
+    if (!review.execute || (review.rfq && !rfq.selected)) return;
+    return {
+      label: review.rfq
+        ? t("Accept quote")
+        : review.title === "Review limit order"
+          ? t("Place limit order")
+          : t("Submit swap"),
+      submit: () => confirmReview(),
+      disabled: Boolean(
+        review.rfq && !(rfq.selected && offerLive(rfq.selected)),
+      ),
+    };
+  }
+  const orderSubmit = orderAction();
   /** A market swap the panel follows, step by step, in place of a receipt. */
   const followedSwap =
     visibleReceipt?.swap && marketSwap?.id === visibleReceipt.swap
@@ -9842,6 +9903,7 @@ export function PositionApp({
               proofAdvice={
                 session && wallet && (positionRelayConfigured || connection)
                   ? (id, assets, market, minimum) => {
+                      if (!market && !connection) return undefined;
                       const entry = balances[id];
                       if (!entry?.shares || !entry.assets) return undefined;
                       const notes = wallet.freeNotes(id);

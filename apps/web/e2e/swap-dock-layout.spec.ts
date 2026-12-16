@@ -208,11 +208,13 @@ for (const book of [true, false])
       `${stage} review`,
       false,
     );
-    // One proof, the order's own: hold the note whole rather than split it first.
+    // No gas wallet. A relayer could split the note but cannot commit its
+    // new root, so only the reviewed whole-note path can reach the proof.
     const review = page.getByRole("dialog", { name: "Review limit order" });
-    await review
-      .getByRole("radio", { name: /^Hold the whole 25 USDC/ })
-      .check();
+    await expect(review.getByRole("radio")).toHaveCount(0);
+    await expect(review).toContainText("This limit order holds 25 USDC");
+    await expect(review).toContainText("Still spendable");
+    await expect(ticket).not.toContainText("2 private proofs");
     await ticket.getByRole("button", { name: "Place limit order" }).click();
     const placing = page.getByRole("dialog", { name: "Placing limit order" });
     await expect(

@@ -64,6 +64,7 @@ it("a review's notes signature changes with the balance or the notes it would sp
     { ...read, plan: { ...read.plan, leaves: [12n, 11n] } },
     { ...read, plan: { ...read.plan, held: 900n } },
     { ...read, plan: { ...read.plan, resplit: true } },
+    { ...read, plan: { ...read.plan, route: "wallet" } },
     { available: 1_000n },
   ])
     expect(notesSignature(changed)).not.toBe(same);
