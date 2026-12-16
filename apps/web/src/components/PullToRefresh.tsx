@@ -35,11 +35,23 @@ export function PullToRefresh({
     let done = false;
     let disposed = false;
     let armed = false;
+    let signalled = false;
     const arm = (on: boolean) => {
       if (on === armed) return;
       armed = on;
       setReady(on);
-      if (on) navigator.vibrate?.(10);
+      // A finger can cross the threshold several times on the same pull.
+      if (!on || signalled) return;
+      signalled = true;
+      if (import.meta.env.VITE_SHELL === "app") {
+        void import("../platform/native")
+          .then((native) => native.refreshFeedback())
+          .catch(() => {
+            // Feedback is optional. Releasing the gesture still refreshes.
+          });
+      } else {
+        navigator.vibrate?.(10);
+      }
     };
     // "drag" follows the finger exactly; "settle" eases to where the page rests.
     const show = (distance: number, mode: "drag" | "settle" = "drag") => {
@@ -76,6 +88,7 @@ export function PullToRefresh({
       const go = armed && !done;
       start = undefined;
       vertical = undefined;
+      signalled = false;
       arm(false);
       if (go) sync();
       else if (!done && root.dataset.pull === "drag") close();

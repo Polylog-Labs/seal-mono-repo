@@ -75,6 +75,10 @@ mockIPC(
           threads: 4,
           version: "0.1.0",
         };
+      case "refresh_feedback":
+        device.impacts = String(Number(device.impacts ?? 0) + 1);
+        if (device.noHaptics) throw new Error("Feedback unavailable");
+        return;
       case "biometric_status":
         if (device.waitForBiometry)
           await new Promise((resolve) =>

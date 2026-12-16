@@ -64,6 +64,7 @@ try {
   const report = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(report.checks.nativeInfo.value.os, "ios");
   assert.equal(report.checks.nativeInfo.value.build, expected);
+  assert.ok(report.checks.refreshFeedback?.ok, "Missing refresh feedback");
   for (const proof of ["Send 2", "Withdraw 1", "Combine 3"])
     assert.ok(report.checks["proof " + proof]?.ok, "Missing proof " + proof);
   assert.ok(report.ok, "Smoke checks failed. See " + path);

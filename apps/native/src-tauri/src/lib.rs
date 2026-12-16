@@ -53,6 +53,18 @@ async fn prove(kind: ProofKind, witness: String) -> Result<Proof, String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+/// A light impact when the Overview's pull-to-refresh ring closes.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+fn refresh_feedback(app: tauri::AppHandle) -> Result<(), String> {
+    app.run_on_main_thread(|| {
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            objc2_ui_kit::UIImpactFeedbackGenerator::new(main).impactOccurredWithIntensity(0.4);
+        }
+    })
+    .map_err(|error| error.to_string())
+}
+
 /// Face ID or Touch ID unlock (seal_app_keychain): what the device has, and whether it's set up.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -390,6 +402,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             prove,
             native_info,
+            #[cfg(target_os = "ios")]
+            refresh_feedback,
             bench_prove,
             biometric_status,
             biometric_create,

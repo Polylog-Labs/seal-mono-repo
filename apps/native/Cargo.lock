@@ -4007,6 +4007,8 @@ dependencies = [
 name = "seal-app"
 version = "0.1.0"
 dependencies = [
+ "objc2",
+ "objc2-ui-kit",
  "seal-app-core",
  "seal-app-keychain",
  "seal-app-share",

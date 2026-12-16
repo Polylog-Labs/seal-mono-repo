@@ -84,6 +84,11 @@ export function nativeInfo(): Promise<NativeInfo> {
   return (info ??= call<NativeInfo>("native_info"));
 }
 
+/** A compact Mac window can show the same ring. Only iOS has this command. */
+export async function refreshFeedback() {
+  if ((await nativeInfo()).os === "ios") await call<void>("refresh_feedback");
+}
+
 /** Opens an http(s) URL in the system browser (tauri-plugin-opener; the capability allows https). */
 export function openOutside(url: string): Promise<void> {
   return call<void>("plugin:opener|open_url", { url });

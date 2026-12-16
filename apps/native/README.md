@@ -67,6 +67,9 @@ made natively instead of in WebAssembly.
   size. Reading text can double in size. Headings and buttons scale in smaller steps, and
   the tabs and live amounts stay compact. The picker beside **Your experience** jumps
   directly to a Settings section.
+- **Overview.** Small digits after the cents show estimated interest between syncs. A saved
+  balance stays still until the first successful sync. Pull down to refresh on a phone.
+  On iPhone, the app requests one light haptic when the ring around the seal closes.
 - **System integration.** iOS covers the wallet in the app switcher. The Mac sidebar fits large
   windows, with a compact toolbar or tabs as space shrinks. Use ⌘1–6 for primary pages, ⌘, for
   Settings, ⌘R to refresh and ⌘L to lock. Zoom with ⌘+ or ⌘− and reset with ⌘0. Narrowing

@@ -182,6 +182,75 @@ test("network picker only offers usable destinations and can return from the dem
   await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
 });
 
+test("the seal ring gives one light impact per pull at the refresh threshold", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installPool(page, mock);
+  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  const card = page.locator(".overview-top > .balance-card");
+  await expect(card.locator(".balance-fraction")).toHaveText(/^\d{6}$/);
+  const html = page.locator("html");
+  const ring = page.locator(".pull-refresh");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "vibrate", {
+      configurable: true,
+      value: () => {
+        const state = document.documentElement.dataset;
+        state.vibrations = String(Number(state.vibrations ?? 0) + 1);
+        return true;
+      },
+    });
+  });
+  const gesture = (...steps: (number | "start" | "end" | "cancel")[]) =>
+    card.evaluate((element, steps) => {
+      for (const step of steps) {
+        const move = typeof step === "number";
+        const event = new Event(move ? "touchmove" : "touch" + step, {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(event, "touches", {
+          value:
+            move || step === "start"
+              ? [{ clientX: 100, clientY: 100 + (move ? step : 0) }]
+              : [],
+        });
+        element.dispatchEvent(event);
+      }
+    }, steps);
+  await gesture("start", 160, "cancel");
+  await gesture("start", 231);
+  await expect(ring).toBeVisible();
+  await expect(ring).not.toHaveClass(/is-ready/);
+  await expect(html).not.toHaveAttribute("data-impacts");
+  await expect(html).not.toHaveAttribute("data-vibrations");
+  await gesture(232);
+  await expect(ring).toHaveClass(/is-ready/);
+  const ios = info.project.name === "iPhone";
+  const browser = info.project.name === "Safari";
+  const feedback = async (count: number) => {
+    if (ios) await expect(html).toHaveAttribute("data-impacts", String(count));
+    else await expect(html).not.toHaveAttribute("data-impacts");
+    if (browser)
+      await expect(html).toHaveAttribute("data-vibrations", String(count));
+    else await expect(html).not.toHaveAttribute("data-vibrations");
+  };
+  await feedback(1);
+  await gesture(272, 210, 250, "end");
+  await expect(ring).toHaveClass(/is-syncing/);
+  await gesture("start", 290, "end");
+  await expect(html).not.toHaveAttribute("data-pull");
+  await feedback(1);
+  await page.evaluate(() => {
+    document.documentElement.dataset.noHaptics = "1";
+  });
+  await gesture("start", 280, "end");
+  await expect(ring).toHaveClass(/is-syncing/);
+  await feedback(2);
+  await expect(html).not.toHaveAttribute("data-pull");
+});
+
 test("a first visit can try a demo without a wallet or network access", async ({
   page,
 }) => {
