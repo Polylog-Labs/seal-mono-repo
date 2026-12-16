@@ -7865,7 +7865,7 @@ export function PositionApp({
                 : t("Saved on this device · Unlock to see your balance")
               : t("Restore with recovery words")
       }
-      interactiveHighlight
+      interactiveHighlight={!!access.session}
       account={
         access.accounts.length > 0 ? (
           <AccountSwitcher
@@ -9558,17 +9558,14 @@ export function PositionApp({
             <AccountOverview
               balance={accountBalance}
               quickActions={
-                desktopSetup ? null : (
+                (access.session || (firstVisit && !desktopSetup)) && (
                   <QuickActions
                     disabled={busy}
                     onAction={(action) => {
                       if (action !== "deposit") quickPages.go(action);
-                      else if (
-                        access.session ||
-                        access.state === "opening-local"
-                      )
+                      else if (access.session)
                         showDeposit(() => navigate("shield"));
-                      // An account comes first: create or unlock one, and the deposit follows.
+                      // On first visit, create the account before depositing.
                       else openAction("deposit");
                     }}
                   />

@@ -13,6 +13,7 @@ import { mockAppleBridge } from "./fixtures/apple-bridge";
 import {
   accountDock,
   accountSignup,
+  lockAccount,
   shot,
   unlockAccount,
 } from "./fixtures/account-setup";
@@ -771,13 +772,14 @@ test(
 );
 
 test(
-  "iPhone relaunch presents only the saved account and unlock controls",
-  { tag: "@ios" },
+  "phone relaunch presents only the saved account and unlock controls",
+  { tag: "@phone" },
   async ({ page }, info) => {
     await fundedAccount(page);
     await expect(page.getByTestId("private-balance")).toHaveText(
       "$25.00000000",
     );
+    if (info.project.name === "Safari") await lockAccount(page);
     await page.reload();
     await expect(page.getByTestId("private-balance")).toHaveText(
       "Balance locked",
@@ -790,6 +792,12 @@ test(
       exact: true,
     });
     await expect(unlock).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".quick-actions")).toHaveCount(0);
+    for (const card of [".balance-card", ".peace-card"]) {
+      const surface = page.locator(".overview-top > " + card);
+      await expect(surface).toHaveCSS("border-top-width", "0px");
+      await expect(surface).toHaveCSS("box-shadow", "none");
+    }
     await shot(page, info.project.name + "-Locked");
     await unlock.click();
     await expect(accountDock(page)).toBeVisible();

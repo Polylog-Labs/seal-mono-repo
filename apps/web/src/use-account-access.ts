@@ -1,7 +1,13 @@
 import { en } from "../../shared/i18n/core";
 import { initializeAccountStorage } from "./account-storage";
 import { scopeAccountKeyCache } from "./account-key-cache";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Config, Session } from "./types";
 import {
   openSavedAccount,
@@ -303,12 +309,20 @@ export function useAccountAccess(
         queueMicrotask(() => retryLatest.current());
     }
   }, [config, setSession, refreshAccounts]);
+  useLayoutEffect(() => {
+    retryLatest.current = () => void retry();
+  }, [retry]);
+  // A relayer answering in the background updates the configuration, even
+  // after the account is on screen. Keep the local account and its lock
+  // alive across discovery. Reopen only when its deployment or endpoints
+  // change, and use the latest configuration on focus and on return.
   useEffect(() => {
     mounted.current = true;
     watchActivity();
     // A StrictMode remount reopens from the key still held in memory.
     paused.current = false;
-    void retry();
+    const show = () => retryLatest.current();
+    show();
     const hide = (next: AccountAccessState = "closed") => {
       generation.current++;
       current.current?.releaseLock?.();
@@ -318,7 +332,6 @@ export function useAccountAccess(
       setState(next);
     };
     const leave = () => hide();
-    const show = () => void retry();
     // Leaving the page (a reload, a navigation, the back/forward cache) closes the account here
     // and drops the key from memory (account-session); the next load asks the other tabs and the
     // unlock worker for it, while the person is still around.
@@ -334,8 +347,15 @@ export function useAccountAccess(
       window.removeEventListener("pageshow", show);
       window.removeEventListener("focus", show);
     };
-  }, [retry]);
-  retryLatest.current = () => void retry();
+  }, [
+    config.chainId,
+    config.deploymentId,
+    config.pool,
+    config.local,
+    config.preview,
+    config.rpcUrl,
+    config.relayerUrl,
+  ]);
   // Every place that names an account knows which one is open here. Its profile (main address
   // and identicon) is saved for when it is locked.
   useEffect(() => {

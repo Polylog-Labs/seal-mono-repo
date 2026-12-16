@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "./fixtures/test";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, rpcUrl } from "./fixtures/seal-pool";
+import { accountCatalog, installPool, rpcUrl } from "./fixtures/seal-pool";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
 import {
@@ -277,8 +277,7 @@ for (const method of ["Face ID", "password"]) {
       }
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
-      // With two rows of actions, even a small overlap with the tab bar
-      // would scroll the page before the unlock panel opens.
+      // An overlap with the tab bar would scroll the page when unlock opens.
       if (!biometric) await page.setViewportSize({ width: 320, height: 568 });
       await page.addInitScript(() => {
         const frames = new Map<string, Set<string>>();
@@ -318,6 +317,7 @@ for (const method of ["Face ID", "password"]) {
         exact: true,
       });
       const balance = page.getByRole("button", { name: "Balance locked" });
+      await expect(page.locator(".quick-actions")).toHaveCount(0);
       await expectReachable(balance);
       expect((await balance.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await expectReachable(unlock);
@@ -527,6 +527,94 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(show).toBeVisible();
     await expect(words).toHaveCount(0);
     await expect(key).toHaveCount(0);
+  });
+
+  test("late relayer discovery never replaces the locked balance and unlock card", async ({
+    page,
+  }) => {
+    await installPool(page, mock);
+    const dock = await createAccount(page);
+    await dock.getByRole("button", { name: "Do this later" }).click();
+    await expect(dock).toBeHidden();
+
+    // The installed app reads its bundled catalog first. Hold discovery until
+    // the saved account has painted, then answer with the service's key.
+    await page.route(accountCatalog, (route) =>
+      route.fulfill({
+        json: {
+          ...mock,
+          rpcUrl,
+          rpcFallbacks: [],
+          relayerSubmissionKey: undefined,
+        },
+      }),
+    );
+    await page.addInitScript(
+      (reply) => {
+        const request = window.fetch.bind(window);
+        let released = false;
+        const pending = new Promise<void>((resolve) => {
+          window.addEventListener(
+            "release-discovery",
+            () => {
+              released = true;
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        window.fetch = async (input, options) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (!url.endsWith("/relay/info")) return request(input, options);
+          // RelayerStatus checks again with the discovered key.
+          if (released) document.documentElement.dataset.checkedKey = "1";
+          await pending;
+          return Response.json(reply);
+        };
+      },
+      {
+        transport: "private-queue",
+        chainId: String(mock.chainId),
+        pool: mock.pool,
+        submissionKey: mock.relayerSubmissionKey,
+      },
+    );
+    await page.reload();
+    const html = page.locator("html");
+    const balance = page.getByTestId("private-balance");
+    const unlock = page.getByRole("button", {
+      name: "Unlock account",
+      exact: true,
+    });
+    await expect(html).toHaveAttribute("data-first-frame", "1");
+    await expect(balance).toHaveText("Balance locked");
+    await expect(unlock).toBeVisible();
+    await unlock.evaluate((button) => {
+      const amount = document.querySelector('[data-testid="private-balance"]')!;
+      const observer = new MutationObserver(() => {
+        if (
+          !button.isConnected ||
+          !amount.isConnected ||
+          amount.textContent !== "Balance locked" ||
+          document.querySelector(".app-shell-held")
+        ) {
+          document.documentElement.dataset.flashed = "1";
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      window.dispatchEvent(new Event("release-discovery"));
+    });
+    await expect(html).toHaveAttribute("data-checked-key", "1");
+    await expect(balance).toHaveText("Balance locked");
+    await expect(unlock).toBeEnabled();
+    await expect(html).not.toHaveAttribute("data-flashed");
   });
 
   test("biometric cancellation, locked launch, unlock and failed removal are recoverable", async ({
