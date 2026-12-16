@@ -9550,6 +9550,8 @@ export function PositionApp({
               !(panelPage === "swap" && (review || completed))
             }
             action={(kind) => {
+              if (kind === "send")
+                return quickPages.go("send", detailToken.symbol);
               if (kind === "swap") {
                 lastSwap.current = defaultSwapPair(
                   positions,
@@ -9996,6 +9998,7 @@ export function PositionApp({
           <TransfersPage
             key={session?.storageKey ?? "closed"}
             initialTab={quickPages.transfersTab}
+            initialAsset={quickPages.transferAsset}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}

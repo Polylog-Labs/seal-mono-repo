@@ -803,6 +803,8 @@ export default function PreviewApp({
             busy={proving.running}
             canSwap={symbols.length > 1 && !swapPanel}
             action={(kind) => {
+              if (kind === "send")
+                return quickPages.go("send", detailToken.symbol);
               if (kind === "swap") {
                 const destination = symbols.find(
                   (symbol) => symbol !== detailToken.symbol,
@@ -1103,6 +1105,7 @@ export default function PreviewApp({
         {page === "notes" && (
           <PreviewTransfers
             initialTab={quickPages.transfersTab}
+            initialAsset={quickPages.transferAsset}
             chainId={config.chainId}
             account={account}
             tokens={demoTokens.map((token) => token.symbol)}

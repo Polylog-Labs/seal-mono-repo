@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Page } from "./navigation";
+import type { TokenSymbol } from "../types";
 import { t } from "../../../shared/i18n/core";
 import "./quick-actions.css";
 
@@ -58,23 +59,31 @@ export function useQuickActionPages(
   page: Page,
   navigate: (page: Page) => void,
 ) {
-  const [tab, setTab] = useState<QuickAction>();
+  const [shortcut, setShortcut] = useState<{
+    page: Page;
+    action: QuickAction;
+    asset?: TokenSymbol;
+  }>();
   useEffect(() => {
-    if (page !== "notes" && page !== "shield") setTab(undefined);
-  }, [page]);
+    if (shortcut && page !== shortcut.page) setShortcut(undefined);
+  }, [page, shortcut]);
   return {
-    go(action: QuickAction) {
-      setTab(action);
-      navigate(
+    go(action: QuickAction, asset?: TokenSymbol) {
+      const destination =
         action === "swap"
           ? "swap"
           : action === "send" || action === "receive"
             ? "notes"
-            : "shield",
-      );
+            : "shield";
+      setShortcut({ page: destination, action, asset });
+      navigate(destination);
     },
-    transfersTab: tab === "receive" ? ("receive" as const) : ("send" as const),
+    transfersTab:
+      shortcut?.action === "receive" ? ("receive" as const) : ("send" as const),
+    transferAsset: shortcut?.action === "send" ? shortcut.asset : undefined,
     shieldAction:
-      tab === "withdraw" ? ("withdraw" as const) : ("deposit" as const),
+      shortcut?.action === "withdraw"
+        ? ("withdraw" as const)
+        : ("deposit" as const),
   };
 }

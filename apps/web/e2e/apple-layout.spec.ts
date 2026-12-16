@@ -1186,20 +1186,19 @@ test("the asset page opens from the balance, restores Overview and starts a priv
   await expect(send).toBeEnabled();
   await shot(page, info.project.name + "-Asset");
   await send.click();
-  const transfer = page.getByRole("dialog", {
-    name: "Send privately",
-    exact: true,
-  });
+  const transfer = page.getByRole("tabpanel", { name: "Send" });
   await expect(transfer).toBeVisible();
-  await expect(transfer).toContainText("USDC");
-  await expect(transfer.getByLabel("Recipient SEAL address")).toHaveValue("");
-  if (mac) {
-    await transfer.getByRole("button", { name: "Close dialog" }).click();
-  } else {
-    await expect(transfer.locator(".close-modal, .phone-close")).toHaveCount(0);
-    await transfer.getByRole("button", { name: "Back", exact: true }).click();
-  }
-  await expect(sheet).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(sheet).toBeHidden();
+  await expect(
+    transfer.getByRole("button", { name: "Transfer asset" }),
+  ).toContainText("USDC");
+  await expect(transfer.getByLabel("To", { exact: true })).toHaveValue("");
+  await expect(transfer.getByLabel("Amount", { exact: true })).toHaveValue("");
+  await expect(
+    page.locator(mac ? ".mac-sidebar .active" : ".mobile-tabs .active"),
+  ).toHaveAccessibleName(/Transfers|Shielded transfers/);
+  await shot(page, info.project.name + "-AssetSend");
 });
 
 test(
@@ -1468,6 +1467,12 @@ test("denied camera access keeps the recipient field available and the timings f
     .first()
     .click();
   const scanner = form.getByRole("region", { name: "Scan SEAL address" });
+  await expect(scanner).toBeVisible();
+  const preview = scanner.locator("video");
+  await expect(preview).toBeVisible();
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(
+    (await form.locator(".transfer-address").boundingBox())!.width * 0.75,
+  );
   await expect(scanner.getByRole("alert")).toContainText(
     info.project.name === "Safari" ? "your browser" : "Settings",
   );

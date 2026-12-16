@@ -92,7 +92,7 @@ test("asset actions keep the selected sandbox token", async ({
   const asset = page.locator(".asset-page");
   await expect(asset).toContainText("2,500");
   await shot(page, info.project.name + "-Tether");
-  for (const label of ["Deposit", "Withdraw", "Send"]) {
+  for (const label of ["Deposit", "Withdraw"]) {
     await asset.getByRole("button", { name: label, exact: true }).click();
     const panel = page.getByRole("dialog");
     await expect(panel).toBeVisible();
@@ -107,6 +107,23 @@ test("asset actions keep the selected sandbox token", async ({
     }
     await expect(asset).toBeVisible();
   }
+  await asset.getByRole("button", { name: "Send", exact: true }).click();
+  const send = page.getByRole("tabpanel", { name: "Send" });
+  const picker = send.getByRole("button", { name: "Transfer asset" });
+  await expect(picker).toContainText("USDT");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(send.getByLabel("Amount", { exact: true })).toHaveValue("");
+  await shot(page, info.project.name + "-TetherSend");
+  await picker.click();
+  await page.getByRole("option", { name: /USDC/ }).click();
+  await expect(picker).toContainText("USDC");
+  if (info.project.name === "macOS")
+    await page
+      .locator(".mac-sidebar")
+      .getByRole("button", { name: "Overview" })
+      .click();
+  else await navigateMobile(page, "Overview");
+  await row.getByRole("button", { name: /^USDT/ }).click();
   await asset.getByRole("button", { name: "Swap", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Swap from", exact: true }),
