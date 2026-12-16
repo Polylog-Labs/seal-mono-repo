@@ -123,12 +123,11 @@ for (const [name, viewport] of [
     await shot(page, `review-${name}`);
     // A limit order's review says the same, beside its price.
     await page.goto(fixture("&view=review&order=limit"));
-    await expect(
-      page.locator(".review-amount-caption .review-note-tip"),
-    ).toHaveAttribute(
-      "aria-label",
-      new RegExp(PRIVACY.replace(/[.?]/g, "\\$&")),
-    );
+    await page
+      .locator(".review-amount-caption")
+      .getByRole("button", { name: "How it works" })
+      .click();
+    await expect(page.getByRole("tooltip")).toContainText(PRIVACY);
   });
 
   test(`a swap's status: published, the auction's countdown, waiting, then filled with its transaction (${name})`, async ({

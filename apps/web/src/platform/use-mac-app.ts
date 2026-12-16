@@ -18,6 +18,7 @@ export function useMacApp() {
       .then((native) => native.nativeInfo())
       .then(
         (info) => {
+          document.documentElement.dataset.nativeOs = info.os;
           hostIsMac = info.os === "macos";
           if (live) setMac(hostIsMac);
         },

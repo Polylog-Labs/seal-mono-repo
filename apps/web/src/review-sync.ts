@@ -57,7 +57,12 @@ export function reviewSyncPlan({
  */
 export function notesSignature(read: {
   available: bigint;
-  plan?: { leaves?: readonly bigint[]; held: bigint; resplit?: boolean };
+  plan?: {
+    leaves?: readonly bigint[];
+    held: bigint;
+    resplit?: boolean;
+    route?: string;
+  };
 }) {
   return JSON.stringify([
     read.available.toString(),
@@ -66,6 +71,7 @@ export function notesSignature(read: {
           (read.plan.leaves ?? []).map(String),
           read.plan.held.toString(),
           read.plan.resplit === true,
+          read.plan.route,
         ]
       : null,
   ]);
