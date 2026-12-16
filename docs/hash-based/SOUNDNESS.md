@@ -1146,6 +1146,46 @@ The following envelope also applies when sizing different batch shapes.
 | 23 | 106.18 | 105.43 | 105.13 | 104.15 | 103.57 | 103.02 |
 | 24 | 105.43 | 104.86 | 104.15 | 103.30 | 103.02 | 102.02 |
 
+#### What the 34-call traversal proves
+
+[ExtractionTraversal](../../formal-verification/hash-based/arklib/SealStark/ExtractionTraversal.lean)
+takes eight local algorithms as inputs. Each receives a checked packet,
+its precise statement and the history extended by all earlier calls. A
+parent supplies the requests for its actual children. In preorder the
+traversal visits R, W, K, the top pair and its two subtrees. A successful
+run visits each of the 34 sites once, even for repeated padding. It
+returns sixteen sets of client trace data in slot order. The theorem
+`settlement` connects these data to the packed settlement relation,
+retaining its ledger, authentication and hash-collision alternatives.
+A failed call ends the run at a prefix of the same schedule.
+
+If each local budget covers both its new journal entries and its other
+work, the total additional charge is bounded by
+`R + W + K + L4 + 2 L3 + 4 L2 + 8 L1 + 16 C`. The initial history is
+counted once. The model assumes the local cost annotations and complete
+journaling. The caller must include preprocessing, oracle calls, retries,
+grinding and any rewinding in the appropriate budgets.
+
+In one experiment let S be a shared exception, Vᵢ the event of visiting
+site i outside S, and Fᵢ the event of failure there. For each i the caller
+must prove `Pr[Vᵢ ∩ Fᵢ] ≤ εᵢ Pr[Vᵢ]` for the actual adaptive history.
+Then `reached_bound` gives
+
+```text
+Pr[accepted root packet and no returned output] ≤ Pr[S] + Σᵢ εᵢ Pr[Vᵢ].
+```
+
+A rejected root makes no call. No independence is needed. To use the
+bound for V1, one must still construct those algorithms, relate the
+packet predicates and trace checks to the compiled verifiers and AIRs,
+and bound shared commitment errors and local failures under the joint
+Fiat–Shamir experiment. The 103.6620-bit interactive calculation does
+not supply the εᵢ. See [#270](https://github.com/Polylog-Labs/seal-mono-repo/issues/270).
+
+Run `just formally-verify-stark-arklib` and then, from
+`formal-verification/hash-based/arklib`,
+`lake env lean ../evidence/ExtractionTraversalAxioms.lean`.
+
 ### 8.4 Settlement keys
 
 Both direct circuits carry the enabled-input commitment check, and the batch uses 22
