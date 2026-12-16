@@ -174,17 +174,19 @@
   .app-shell[data-platform="macos"] .balance-label {
     margin-top: 20px;
   }
-  /* Give the amount more breathing room as the window grows. Keep the
-     invitation and locked states compact and fixed through startup. */
+  /* Keep a single inset around the card. Extra height belongs between the
+     balance and the metrics, including when a neighbouring card is taller. */
   .app-shell[data-platform="macos"] .overview-top > [data-overview-balance] {
-    --balance-space: clamp(6px, 1.2vh, 14px);
-    padding-block: calc(22px + var(--balance-space))
-      calc(18px + var(--balance-space));
-  }
-  .app-shell[data-platform="macos"]
-    [data-overview-balance]
-    :is(.balance-label, .balance-card-bottom) {
-    margin-top: calc(20px + var(--balance-space));
+    padding-block: 24px;
+    & .balance-card-spacer {
+      flex-basis: clamp(34px, 10px + 4.8vh, 66px);
+    }
+    & .yield-disclosure {
+      margin-bottom: 0;
+    }
+    & .balance-card-bottom:last-child {
+      padding-bottom: 0;
+    }
   }
   .app-shell[data-platform="macos"] .balance-card-bottom {
     margin-top: 20px;

@@ -1026,7 +1026,10 @@ test(
       expect((await footer.boundingBox())!.y).toBeGreaterThanOrEqual(
         y + (await dock.boundingBox())!.height,
       );
-      await footer.getByRole("link", { name: "Docs" }).click({ trial: true });
+      await expect(page.getByRole("link", { name: "Docs" })).toHaveCount(0);
+      await footer
+        .getByRole("link", { name: /SEAL on X/ })
+        .click({ trial: true });
       expect({ x, y, width: panelWidth }).toEqual({
         x: slot!.x,
         y: slot!.y,
@@ -1188,9 +1191,11 @@ test("the asset page opens from the balance, restores Overview and starts a priv
     sheet.getByRole("group", { name: "Actions" }).getByRole("button"),
   ).toHaveText(["Deposit", "Swap", "Send", "Withdraw"]);
   await sheet.getByRole("button", { name: "Hide balance" }).click();
-  await expect(sheet.locator(".asset-page-balance strong")).toContainText(
+  // Hiding the balance must also hide the derived daily amount.
+  await expect(sheet.locator(".asset-page-balance strong")).toHaveText([
+    "•••• USDC",
     "••••",
-  );
+  ]);
   await sheet.getByRole("button", { name: "Show balance" }).click();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(rowButton).toBeFocused();
@@ -1363,6 +1368,15 @@ test("Settings jumps to the selected section and moves keyboard focus", async ({
   else await navigateMobile(page, "Settings");
   const picker = page.getByRole("combobox", { name: "Jump to section" });
   await expect(picker).toBeVisible();
+  if (info.project.name !== "Safari") {
+    const docs = page.getByRole("link", { name: "Docs", exact: true });
+    await expect(docs).toHaveAttribute("href", "https://docs.sealpool.app/");
+    await expect(
+      page
+        .locator(".settings-panel")
+        .getByRole("link", { name: "Docs", exact: true }),
+    ).toBeVisible();
+  }
   const heading = page.getByRole("heading", { name: "Account and backup" });
   await picker.selectOption({ label: "Account and backup" });
   await expect(heading).toBeFocused();
