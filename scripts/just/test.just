@@ -171,6 +171,19 @@ audit-contracts *args: setup-contracts
 
 # Hash-based stack (crates/). Its recipes run cargo from crates/ to use crates/rust-toolchain.toml.
 
+# Compare Poseidon1 compression, tree sponges and transcript draws with a dense reference.
+[group('prover')]
+test-poseidon1-constructions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Run the test against committed sources without writing into the frozen crates.
+    review=$(mktemp -d)
+    trap 'rm -rf "$review"' EXIT
+    git archive HEAD -- crates vendor | tar -x -C "$review"
+    cp scripts/hash-based/poseidon1_constructions.rs "$review/crates/seal-agg/tests/"
+    cd "$review/crates"
+    CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p seal-agg --test poseidon1_constructions
+
 # Exceptions are scoped to one file each. Also: seeds only in fixtures, OS randomness, the
 # verifier's dependencies, EIP-170.
 [doc('Audit the hash-based stack: no elliptic curves or pairings in the proof system or the pool.')]

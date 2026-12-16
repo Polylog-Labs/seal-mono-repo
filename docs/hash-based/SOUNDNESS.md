@@ -968,6 +968,42 @@ Run `just formally-verify-stark-arklib` from the root. To inspect the
 axioms, run `lake env lean ../evidence/SparseRoundsAxioms.lean` in
 `formal-verification/hash-based/arklib`.
 
+### 6.3 Poseidon1 constructions in recursive V1
+
+Keep the [KoalaBear width-16 permutation](https://github.com/Plonky3/Plonky3/blob/fe5e46d755b8a7d9069778361e21b33e5978b377/koala-bear/src/poseidon1.rs#L25-L50)
+under review. Its eight full and twenty partial rounds are shared across
+several constructions. Write `T(x)` for the first eight output lanes of a
+single permutation on 16 field elements, and `C(a,b)` for `T(a ‖ b)`.
+Each four-character tag occupies one big-endian field word.
+
+| Use | Exact input or transition | What needs justification |
+| --- | --- | --- |
+| [Key and precommitment](../../crates/seal-core/src/note.rs) | `T(PK04 ‖ sk[8] ‖ 0⁷)`, then `T(PRE4 ‖ pk[8] ‖ blind[7])` | Ownership binding and hiding for the key and blinding distributions |
+| Note commitment | `C(T(NOT4 ‖ pre[8] ‖ position[6] ‖ 0), shares[8])` with low limbs first, 27 bits per position limb and 16 bits per share limb | Binding for a digest paired with an encoded amount, including zero shares and the empty-leaf case in §6.1 |
+| [Pending precommitment](../../crates/seal-core/src/pending.rs) | `T(PEN5 ‖ C(recipientPk, refundPk) ‖ rho[7])` | Binding of the ordered pair and hiding under fresh randomness |
+| Ordinary and dummy nullifiers | `C(cm, T(NF04 ‖ sk[8] ‖ index[2] ‖ scope[5]))`. The dummy form substitutes a random digest for `cm` and uses `NFD4` | Scope and index binding, and unlinkability for the two input classes |
+| Pending nullifier | `C(cm, T(NFP5 ‖ pendingPre[8] ‖ scope[5] ‖ index[2]))` | Same nullifier for claim and refund, with the scope preceding the two little-endian index limbs |
+| Pool tree | `C(left, right)` for each ordered branch, including the empty subtree sequence | Binding over reachable trees and the zero leaf |
+| [Recursive slot tree](../../crates/seal-agg/src/batch.rs) | A [rate-eight overwrite sponge](https://github.com/Plonky3/Plonky3/blob/fe5e46d755b8a7d9069778361e21b33e5978b377/symmetric/src/sponge.rs#L198-L231) starting from zero over 76 fields per leaf and 16 per parent. The last four untouched rate lanes persist in a leaf | Binding of those two fixed input shapes, with all 16 slots in order including repeated padding |
+| [Recursive commitments](../../crates/seal-agg/src/cfg.rs) | The overwrite sponge hashes rows. The hiding client MMCS appends five salt fields per matrix row. Internal nodes use `C` | Binding across widths and height injections, plus hiding and salt independence where required |
+| Client, pair, K and W transcripts | The [duplex challenger](https://github.com/Plonky3/Plonky3/blob/fe5e46d755b8a7d9069778361e21b33e5978b377/challenger/src/duplex_challenger.rs#L86-L112) clears unused rate lanes and adds the absorbed count to lane eight. It consumes the rate in reverse order. An empty squeeze permutes the current state | A joint adaptive challenge argument covering prior calls, refills, rejection or retry rules where applicable, grinding and the low-bit bias in §4.5 |
+
+The [upstream pseudo-compression interface](https://github.com/Plonky3/Plonky3/blob/fe5e46d755b8a7d9069778361e21b33e5978b377/symmetric/src/compression.rs#L1-L10)
+limits its claim to tree-like inputs. For example, the eight share limbs
+come directly from an amount. A reviewer must justify that domain separately
+and account for reuse of the same permutation across roles. The idealized
+digest estimate in §6 supplies no such reduction. Direct P100T and R use
+Keccak transcripts. K also uses Keccak to bind the serialized slot values.
+
+Run `just test-poseidon1-constructions` against the committed Rust workspace.
+The [reference tests](../../scripts/hash-based/poseidon1_constructions.rs)
+use a dense matrix with the pinned round constants and field arithmetic.
+They compare tagged and mixed inputs, the slot tree, representative leaf
+widths, quintic draws across a refill, new observations, witness checks and
+bit sampling against the native implementations. The vectors check
+implementation agreement. The security arguments above, the joint client
+privacy analysis in [ZK.md](ZK.md) and independent review remain open.
+
 ## 7. Against Plonky3's estimator
 
 The estimator is `p3-security` 0.9.0-rc.2 (`Profile::security_of`, `shape::proven_bits`). It
